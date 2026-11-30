@@ -4,9 +4,12 @@
 //! CPU (étape 2), la pluie et la neige sur le GPU (étape 3, feature `rendu`, [`McfPrecipitationsPlugin`]), les
 //! abris (étape 4a) et les surfaces mouillées, flaques et neige au sol (étape 4b, [`SurfacesMeteo`],
 //! `McfMateriauMeteoPlugin`), puis l'océan : houle de Gerstner calée sur JONSWAP ([`Ocean`], aussi pour la
-//! flottaison) et son rendu (étape 5a, `McfOceanPlugin`).
+//! flottaison) et son rendu (étape 5a, `McfOceanPlugin`), avec les cascades FFT de la mer du vent (étape 5b) et
+//! les vagues de bord ([`rivage`], étape 6), et enfin les nuages volumétriques traversables (étape 7,
+//! `McfNuagesPlugin`). Ambiance sonore synthétisée (mer, ressac, vent, pluie, tonnerre) et éclairs (étape 8,
+//! [`son`], [`Orage`], `McfSonPlugin` avec la feature `son`).
 //! Sans la feature `rendu`, aucune dépendance au rendu : le serveur dédié peut piloter la météo et la diffuser.
-//! Les étapes suivantes (humidité, océan, nuages, son) sont décrites dans `mcf/docs/meteo.md`.
+//! L'étape suivante (banc d'essai) est décrite dans `mcf/docs/meteo.md`.
 //!
 //! Utilisation :
 //! ```no_run
@@ -27,15 +30,33 @@ use bevy::prelude::*;
 
 #[cfg(feature = "rendu")]
 pub mod abris;
+#[cfg(feature = "son")]
+pub mod audio;
 pub mod bruit;
+#[cfg(feature = "rendu")]
+pub mod ciel_nuages;
+#[cfg(feature = "rendu")]
+pub mod eclaboussures;
+#[cfg(feature = "rendu")]
+pub mod embruns;
 pub mod etat;
 pub mod houle;
 #[cfg(feature = "rendu")]
 pub mod materiau_meteo;
+pub mod mer_du_vent;
+#[cfg(feature = "rendu")]
+pub mod nuages;
 #[cfg(feature = "rendu")]
 pub mod ocean;
 #[cfg(feature = "rendu")]
+pub mod ocean_fft;
+#[cfg(feature = "rendu")]
+pub mod ombre_nuages;
+pub mod orage;
+#[cfg(feature = "rendu")]
 pub mod precipitations;
+pub mod rivage;
+pub mod son;
 pub mod surfaces;
 #[cfg(feature = "rendu")]
 pub mod traces;
@@ -44,14 +65,28 @@ pub mod vent;
 
 #[cfg(feature = "rendu")]
 pub use abris::{AbriPrecipitations, CarteAbris};
+#[cfg(feature = "son")]
+pub use audio::{AuditeurMeteo, McfSonPlugin};
+#[cfg(feature = "rendu")]
+pub use eclaboussures::{EclaboussuresPluie, ReglagesEclaboussures};
+#[cfg(feature = "rendu")]
+pub use embruns::{Embruns, EmbrunsVagues, ReglagesEmbruns};
 pub use etat::{EtatMeteo, PresetMeteo};
 pub use houle::Ocean;
 #[cfg(feature = "rendu")]
 pub use materiau_meteo::{MateriauMeteo, McfMateriauMeteoPlugin, ObjetMeteo, materiau_meteo, materiau_objet};
+pub use mer_du_vent::{MerDuVent, ReglagesFft};
+#[cfg(feature = "rendu")]
+pub use nuages::{McfNuagesPlugin, NuagesVolumetriques, ReglagesNuages};
 #[cfg(feature = "rendu")]
 pub use ocean::{McfOceanPlugin, ReglagesOcean};
 #[cfg(feature = "rendu")]
+pub use ombre_nuages::{OmbreNuages, ReglagesOmbreNuages};
+pub use orage::{Eclair, Orage};
+#[cfg(feature = "rendu")]
 pub use precipitations::{McfPrecipitationsPlugin, ReglagesPrecipitations};
+pub use rivage::{CarteRivage, ParametresRivage, SourceFond};
+pub use son::ReglagesSon;
 pub use surfaces::{ParametresSurfaces, SurfacesMeteo};
 #[cfg(feature = "rendu")]
 pub use traces::{LaisseTraces, McfTracesPlugin, ReglagesTraces};
@@ -75,6 +110,18 @@ pub(crate) fn centre_meteo(cameras: &Query<(&GlobalTransform, Has<CameraMeteo>),
         .map_or(Vec3::ZERO, |(t, _)| t.translation())
 }
 
+/// Charge une seule fois la bibliothèque WGSL de bruit (`nuages_commun.wesl`), partagée par les nuages et l'océan.
+#[cfg(feature = "rendu")]
+pub(crate) fn charger_bruit_wesl(app: &mut App) {
+    #[derive(Resource)]
+    struct BruitWeslCharge;
+    if app.world().contains_resource::<BruitWeslCharge>() {
+        return;
+    }
+    bevy::shader::load_shader_library!(app, "nuages_commun.wesl");
+    app.insert_resource(BruitWeslCharge);
+}
+
 /// Ensemble de systèmes de la météo, pour ordonner les autres systèmes (rendu, son, gameplay) après lui.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MiseAJourMeteo;
@@ -92,6 +139,15 @@ impl Plugin for McfMeteoPlugin {
             .register_type::<SurfacesMeteo>()
             .register_type::<Ocean>()
             .register_type::<ParametresSurfaces>()
+            .register_type::<ParametresRivage>()
+            .register_type::<Orage>()
+            .register_type::<ReglagesFft>()
+            .init_resource::<ReglagesFft>()
+            .init_resource::<MerDuVent>()
+            .init_resource::<Orage>()
+            .add_message::<Eclair>()
+            .init_resource::<ParametresRivage>()
+            .init_resource::<CarteRivage>()
             .init_resource::<EtatMeteo>()
             .init_resource::<TransitionMeteo>()
             .init_resource::<ChampVent>()
@@ -105,6 +161,8 @@ impl Plugin for McfMeteoPlugin {
                     vent::avancer_vent,
                     surfaces::avancer_surfaces,
                     houle::avancer_ocean,
+                    mer_du_vent::avancer_mer,
+                    orage::avancer_orage,
                 )
                     .chain()
                     .in_set(MiseAJourMeteo),

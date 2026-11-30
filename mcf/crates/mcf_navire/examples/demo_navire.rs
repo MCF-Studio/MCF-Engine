@@ -21,8 +21,8 @@ use bevy::pbr::AtmosphereSettings;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use mcf_meteo::{
-    CameraMeteo, ChangerMeteo, McfMateriauMeteoPlugin, McfMeteoPlugin, McfOceanPlugin, McfPrecipitationsPlugin,
-    PresetMeteo,
+    CameraMeteo, ChangerMeteo, McfMateriauMeteoPlugin, McfMeteoPlugin, McfOceanPlugin,
+    McfPrecipitationsPlugin, PresetMeteo,
 };
 use mcf_navire::{Barre, EtatNavigation, McfNavirePlugin, McfNavireRenduPlugin, Navire, NavireAuto};
 

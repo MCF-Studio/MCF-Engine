@@ -4,9 +4,7 @@
 
 use bevy::mesh::{Indices, VertexAttributeValues};
 use bevy::prelude::*;
-use mcf_meteo::precipitations::{
-    EtatPrecipitations, PERIODE_S, calculer_uniformes, luminance_reference, maillage_particules,
-};
+use mcf_meteo::precipitations::{EtatPrecipitations, PERIODE_S, calculer_uniformes, maillage_particules};
 use mcf_meteo::{EtatMeteo, PresetMeteo, ReglagesPrecipitations};
 
 #[test]
@@ -28,7 +26,7 @@ fn maillage_un_quad_par_particule() {
 #[test]
 fn quantite_selon_les_precipitations() {
     let r = ReglagesPrecipitations::default();
-    let clair = calculer_uniformes(&PresetMeteo::Clair.etat(), Vec3::ZERO, &r, Vec3::ZERO, 0.0, None);
+    let clair = calculer_uniformes(&PresetMeteo::Clair.etat(), Vec3::ZERO, &r, None, Vec3::ZERO, 0.0);
     // `actives` est privé côté Rust : on le vérifie par égalité avec un état sans précipitations.
     let sec = calculer_uniformes(
         &EtatMeteo {
@@ -37,18 +35,18 @@ fn quantite_selon_les_precipitations() {
         },
         Vec3::ZERO,
         &r,
+        None,
         Vec3::ZERO,
         0.0,
-        None,
     );
     assert_eq!(clair, sec);
     let tempete = calculer_uniformes(
         &PresetMeteo::Tempete.etat(),
         Vec3::ZERO,
         &r,
+        None,
         Vec3::ZERO,
         0.0,
-        None,
     );
     assert_ne!(tempete, sec);
 }
@@ -77,13 +75,22 @@ fn valeurs_non_finies_ignorees() {
 }
 
 #[test]
-fn luminance_suit_le_soleil_de_la_scene() {
-    // Plein soleil (~130 klx) : un blanc diffuse vaut ~41 000 cd/m² ; avec l'exposition « plein jour » de
-    // l'éditeur (~2,5e-5), environ 1 : blanc, pas noir comme avec l'ancienne luminance fixe de 2 500 cd/m².
-    let plein = luminance_reference(Some(130_000.0), 2500.0, 1.0);
-    assert!((plein - 130_000.0 / std::f32::consts::PI).abs() < 1.0);
-    assert!(plein * 2.54e-5 > 0.9, "{plein}");
-    // Sans soleil dans la scène : luminance des réglages, atténuée par la météo.
-    assert_eq!(luminance_reference(None, 2500.0, 1.0), 2500.0);
-    assert!(luminance_reference(Some(0.0), 2500.0, 0.0) < 2500.0);
+fn luminance_suit_l_eclairage_de_la_scene() {
+    use mcf_meteo::precipitations::luminance_precipitations;
+    let r = ReglagesPrecipitations::default();
+    let pluie = PresetMeteo::Pluie.etat();
+    // Soleil physique (≈ 130 000 lux) : bien plus lumineux que la valeur fixe, sinon la pluie sort noire avec une
+    // exposition EV100 13 (facteur ≈ 1e-4).
+    let physique = luminance_precipitations(&pluie, &r, Some(130_000.0));
+    assert!(physique * 1e-4 > 0.5, "{physique}");
+    // Proportionnelle à l'éclairement, et plus faible quand les nuages cachent le soleil.
+    let demi = luminance_precipitations(&pluie, &r, Some(65_000.0));
+    assert!((physique / demi - 2.0).abs() < 1e-4);
+    assert!(luminance_precipitations(&PresetMeteo::Tempete.etat(), &r, Some(130_000.0)) < physique);
+    // Sans lumière directionnelle : la valeur fixe des réglages.
+    assert!(
+        (luminance_precipitations(&pluie, &r, None) - 2500.0 * (0.35 + 0.65 * pluie.intensite_soleil)).abs()
+            < 1e-3
+    );
+    assert!(luminance_precipitations(&pluie, &r, Some(f32::NAN)).is_finite());
 }

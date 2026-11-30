@@ -40,11 +40,13 @@ mod auto;
 pub mod rendu;
 
 use bevy::prelude::*;
-use mcf_meteo::{ChampVent, EtatMeteo, Ocean};
+use mcf_meteo::rivage::{hauteur_eau, params_bord};
+use mcf_meteo::{CarteRivage, ChampVent, EtatMeteo, MerDuVent, Ocean, ParametresRivage};
 
 pub use carene::Carene;
 pub use physique::{
-    Allure, Barre, EtatNavigation, Gouvernail, Mouvement, Navire, ReglagesNavigation, Resistance, pas_simulation,
+    Allure, Barre, EtatNavigation, Gouvernail, Mouvement, Navire, ReglagesNavigation, Resistance,
+    pas_simulation,
 };
 pub use voile::{TypeVoile, Voile};
 
@@ -77,6 +79,9 @@ fn simuler(
     ocean: Option<Res<Ocean>>,
     meteo: Option<Res<EtatMeteo>>,
     champ: Option<Res<ChampVent>>,
+    mer: Option<Res<MerDuVent>>,
+    rivage: Option<Res<CarteRivage>>,
+    parametres_rivage: Option<Res<ParametresRivage>>,
     mut navires: Query<(
         &mut Navire,
         &mut Transform,
@@ -87,7 +92,16 @@ fn simuler(
 ) {
     let dt = temps.delta_secs();
     let n = reglages.sous_pas.max(1);
-    let eau = |x: f32, z: f32| ocean.as_ref().map_or(0.0, |o| o.hauteur(x, z));
+    // Même eau que celle qu'on voit : houle, mer du vent (FFT, réplique CPU) et vagues de bord près des côtes.
+    let bord = match (&meteo, &parametres_rivage) {
+        (Some(m), Some(p)) => Some(params_bord(m, p)),
+        _ => None,
+    };
+    let eau = |x: f32, z: f32| match (&ocean, &rivage, &bord) {
+        (Some(o), Some(c), Some(b)) => hauteur_eau(o, mer.as_deref(), c, b, x, z),
+        (Some(o), ..) => o.hauteur(x, z),
+        _ => 0.0,
+    };
     let vent = |p: Vec3| match (&champ, &meteo) {
         (Some(c), Some(m)) => {
             let v = c.echantillonner(m, p).vitesse;

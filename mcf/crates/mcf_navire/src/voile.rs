@@ -177,7 +177,10 @@ mod tests {
     fn allures_portantes_et_travers() {
         for v in [foc(), carree()] {
             let (travers, largue, arriere) = (poussee(&v, 90.0), poussee(&v, 135.0), poussee(&v, 180.0));
-            assert!(travers > 0.0 && largue > 0.0 && arriere > 0.0, "{travers} {largue} {arriere}");
+            assert!(
+                travers > 0.0 && largue > 0.0 && arriere > 0.0,
+                "{travers} {largue} {arriere}"
+            );
         }
         // La voile carrée excelle vent arrière.
         assert!(poussee(&carree(), 180.0) > poussee(&carree(), 60.0));

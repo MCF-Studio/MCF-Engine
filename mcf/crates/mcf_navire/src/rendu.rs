@@ -122,10 +122,7 @@ impl Plugin for McfNavireRenduPlugin {
         embedded_asset!(app, "voile.wesl");
         app.add_plugins(MaterialPlugin::<MateriauVoile>::default())
             .add_systems(Startup, creer_ecume)
-            .add_systems(
-                Update,
-                (crate::auto::construire, voiles, sillage).chain(),
-            );
+            .add_systems(Update, (crate::auto::construire, voiles, sillage).chain());
     }
 }
 
@@ -222,8 +219,16 @@ fn voiles(
             continue;
         };
         let etendue = r.max - r.min;
-        let axe = if r.type_voile == TypeVoile::Carree { 0.0 } else { 2.0 };
-        let largeur = if r.type_voile == TypeVoile::Carree { etendue.z } else { etendue.x };
+        let axe = if r.type_voile == TypeVoile::Carree {
+            0.0
+        } else {
+            2.0
+        };
+        let largeur = if r.type_voile == TypeVoile::Carree {
+            etendue.z
+        } else {
+            etendue.x
+        };
         let u = UniformesVoile {
             min: r.min.extend(0.0),
             max: r.max.extend(0.0),

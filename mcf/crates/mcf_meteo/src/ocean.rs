@@ -1,8 +1,13 @@
-//! Rendu de l'océan (étape 5a) : un maillage radial qui suit la caméra, déplacé dans le shader par la houle de
-//! [`crate::houle`] et éclairé par le PBR de Bevy (reflets de l'environnement, soleil, brouillard).
+//! Rendu de l'océan (étapes 5a et 5b) : un maillage radial qui suit la caméra, déplacé dans le shader par la houle
+//! de [`crate::houle`] et par les cascades FFT de [`crate::ocean_fft`], éclairé par le PBR de Bevy (reflets de
+//! l'environnement, soleil, brouillard).
 //!
 //! Utilisation : ajouter [`McfOceanPlugin`] ; l'océan apparaît au niveau [`Ocean::niveau`]. Le gameplay lit la
-//! hauteur de l'eau avec [`Ocean::hauteur`].
+//! hauteur de l'eau avec [`Ocean::hauteur`], ou [`crate::rivage::hauteur_eau`] près des côtes.
+//!
+//! Vagues de bord (étape 6) : si le jeu fournit une [`SourceFond`], la grille du rivage suit la caméra et est
+//! envoyée au shader (fond, distance signée au rivage, normale) ; la houle s'atténue en eau peu profonde, les
+//! vagues de bord déferlent, l'eau laisse voir le fond près du bord et l'écume borde le rivage.
 
 use bevy::asset::{AssetPath, RenderAssetUsages, embedded_asset, embedded_path};
 use bevy::camera::visibility::NoFrustumCulling;
@@ -11,14 +16,34 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::shader::ShaderRef;
+use bevy::tasks::futures::check_ready;
+use bevy::tasks::{AsyncComputeTaskPool, Task};
 
 use crate::MiseAJourMeteo;
 use crate::etat::EtatMeteo;
 use crate::houle::Ocean;
+use crate::ocean_fft::{McfOceanFftPlugin, ReglagesFft, TexturesOcean};
+use crate::rivage::{
+    CarteRivage, DemandeGrille, GrilleRivage, ParametresRivage, SourceFond, amplitude_houle, params_bord,
+};
 
 /// Matériau de l'océan : `StandardMaterial` (couleur de l'eau profonde, réflectance) + extension.
 pub type MateriauOcean = ExtendedMaterial<StandardMaterial, ExtensionOcean>;
+
+/// Luminance minimale de l'écume (cd/m²) : un blanc d'albédo 0,9 éclairé par le ciel seul, de 5 000 lux sous
+/// couverture totale à 25 000 lux par ciel dégagé (mêmes valeurs que les embruns).
+pub fn lueur_ecume(etat: &EtatMeteo) -> f32 {
+    let couverture = etat.couverture_nuageuse;
+    let degage = if couverture.is_finite() {
+        1.0 - couverture.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    // × 1,5, réglé à l'œil : à 1,0 l'écume restait gris-lilas sous la pluie (l'horizon clair éclaire aussi).
+    1.5 * 0.9 * (5_000.0 + 20_000.0 * degage) / std::f32::consts::PI
+}
 
 /// Réglages du maillage et de l'aspect.
 #[derive(Resource, Reflect, Debug, Clone, PartialEq)]
@@ -28,19 +53,28 @@ pub struct ReglagesOcean {
     pub quads: u32,
     /// Rayon couvert autour de la caméra (m).
     pub rayon: f32,
-    /// Part linéaire de la répartition des sommets (le reste est cubique : dense au centre).
+    /// Part linéaire de la répartition des sommets (le reste est en puissance 5 : dense au centre).
     pub part_lineaire: f32,
     /// Intensité de l'écume.
     pub ecume: f32,
+    /// Distance (m) au-delà de laquelle la plus petite cascade (rides) ne déplace plus les sommets.
+    pub lod_proche: f32,
+    /// Distance (m) au-delà de laquelle les cascades FFT s'effacent (il ne reste que la houle).
+    pub lod_loin: f32,
+    /// Couleur du fond vu à travers l'eau peu profonde (sable clair par défaut).
+    pub couleur_fond: Color,
 }
 
 impl Default for ReglagesOcean {
     fn default() -> Self {
         Self {
-            quads: 256,
+            quads: 512,
             rayon: 6000.0,
-            part_lineaire: 0.02,
+            part_lineaire: 0.03,
             ecume: 1.0,
+            lod_proche: 50.0,
+            lod_loin: 1500.0,
+            couleur_fond: Color::linear_rgb(0.70, 0.62, 0.45),
         }
     }
 }
@@ -57,7 +91,22 @@ pub struct UniformesOcean {
     quads: f32,
     ecume: f32,
     vent: f32,
-    remplissage: f32,
+    /// Amplitude crête totale de la houle (m), pour la limiter en eau peu profonde.
+    amplitude_houle: f32,
+    /// Taille du motif de chaque cascade (m), w = 0 si la FFT est désactivée.
+    tailles: Vec4,
+    lod_proche: f32,
+    lod_loin: f32,
+    /// Intensité de la pluie, `[0, 1]` : ronds d'impact près de la caméra, mer plus mate.
+    pluie: f32,
+    /// Luminance minimale de l'écume (cd/m²), voir [`lueur_ecume`].
+    lueur_ecume: f32,
+    /// Grille du rivage : origine x, origine z, côté (m), 1 si active.
+    rivage: Vec4,
+    /// Vagues de bord : amplitude (m), longueur d'onde (m), jet de rive (m), pulsation (rad/s).
+    bord: Vec4,
+    /// Couleur linéaire du fond (rgb).
+    couleur_fond: Vec4,
 }
 
 /// Extension océan du `StandardMaterial`.
@@ -66,6 +115,16 @@ pub struct ExtensionOcean {
     /// Uniformes mis à jour chaque image.
     #[uniform(100)]
     pub uniformes: UniformesOcean,
+    /// Déplacement FFT (xyz) et écume (w), une couche par cascade.
+    #[texture(101, dimension = "2d_array")]
+    #[sampler(102)]
+    pub deplacement: Handle<Image>,
+    /// Pentes et termes du jacobien FFT.
+    #[texture(103, dimension = "2d_array")]
+    pub derivees: Handle<Image>,
+    /// Grille du rivage : (fond, distance signée, normale x, normale z), lue sans filtrage.
+    #[texture(104, sample_type = "float", filterable = false)]
+    pub rivage: Handle<Image>,
 }
 
 impl MaterialExtension for ExtensionOcean {
@@ -127,11 +186,19 @@ pub struct McfOceanPlugin;
 impl Plugin for McfOceanPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "ocean.wesl");
-        app.add_plugins(MaterialPlugin::<MateriauOcean>::default())
+        crate::charger_bruit_wesl(app);
+        crate::embruns::construire(app);
+        app.add_plugins((MaterialPlugin::<MateriauOcean>::default(), McfOceanFftPlugin))
             .register_type::<ReglagesOcean>()
             .init_resource::<ReglagesOcean>()
+            .init_resource::<ConstructionRivage>()
             .add_systems(Startup, creer_ocean)
-            .add_systems(Update, mettre_a_jour_ocean.after(MiseAJourMeteo));
+            .add_systems(
+                Update,
+                (mettre_a_jour_rivage, mettre_a_jour_ocean)
+                    .chain()
+                    .after(MiseAJourMeteo),
+            );
     }
 }
 
@@ -144,7 +211,11 @@ fn creer_ocean(
     reglages: Res<ReglagesOcean>,
     mut maillages: ResMut<Assets<Mesh>>,
     mut materiaux: ResMut<Assets<MateriauOcean>>,
+    textures: Res<TexturesOcean>,
+    mut images: ResMut<Assets<Image>>,
 ) {
+    let rivage = images.add(image_rivage(1, vec![[0.0, -LOIN, 0.0, 0.0], [0.0; 4]]));
+    commandes.insert_resource(TextureRivage(rivage.clone()));
     let eau = StandardMaterial {
         // Eau profonde : presque noire, c'est le reflet du ciel qui la colore.
         base_color: Color::linear_rgb(0.004, 0.018, 0.035),
@@ -159,7 +230,12 @@ fn creer_ocean(
         Mesh3d(maillages.add(maillage_grille(reglages.quads))),
         MeshMaterial3d(materiaux.add(MateriauOcean {
             base: eau,
-            extension: ExtensionOcean::default(),
+            extension: ExtensionOcean {
+                uniformes: UniformesOcean::default(),
+                deplacement: textures.deplacement.clone(),
+                derivees: textures.derivees.clone(),
+                rivage,
+            },
         })),
         Transform::IDENTITY,
         NoFrustumCulling,
@@ -167,8 +243,110 @@ fn creer_ocean(
     ));
 }
 
+const LOIN: f32 = crate::rivage::LOIN_DU_RIVAGE;
+
+/// Texture de la grille du rivage (une case pour « pas de rivage »).
+#[derive(Resource, Debug, Clone)]
+pub struct TextureRivage(pub Handle<Image>);
+
+fn image_rivage(n: u32, donnees: Vec<[f32; 4]>) -> Image {
+    let octets: Vec<u8> = donnees
+        .iter()
+        .flat_map(|c| c.iter().flat_map(|v| v.to_le_bytes()))
+        .collect();
+    Image::new(
+        // Deux moitiés côte à côte, voir `GrilleRivage::donnees_gpu`.
+        Extent3d {
+            width: 2 * n,
+            height: n,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        octets,
+        TextureFormat::Rgba32Float,
+        RenderAssetUsages::default(),
+    )
+}
+
+/// Grille du rivage en cours de construction en tâche de fond.
+#[derive(Resource, Default)]
+struct ConstructionRivage(Option<(DemandeGrille, Task<GrilleRivage>)>);
+
+/// Suit la caméra météo (`CameraMeteo`, sinon la première `Camera3d`) et renvoie la grille au GPU quand elle est reconstruite.
+///
+/// Une reconstruction coûte ~15 ms (256 × 256 appels au fond + transformée de distance) : faite dans l'image,
+/// elle faisait un à-coup tous les 128 m de caméra (mesuré au banc, RTX 3070). Elle tourne maintenant en tâche
+/// de fond ; l'ancienne grille, qui couvre encore la caméra (décalage d'un quart de grille), reste en place
+/// jusqu'à la fin. Première grille et changement de source ou de réglages : construites tout de suite.
+fn mettre_a_jour_rivage(
+    source: Option<Res<SourceFond>>,
+    parametres: Res<ParametresRivage>,
+    ocean: Res<Ocean>,
+    cameras: Query<(&GlobalTransform, Has<crate::CameraMeteo>), With<Camera3d>>,
+    texture: Option<Res<TextureRivage>>,
+    mut carte: ResMut<CarteRivage>,
+    mut construction: ResMut<ConstructionRivage>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    // Caméra météo désignée (l'éditeur a aussi une vue Plan), voir `CameraMeteo`.
+    let centre = crate::centre_meteo(&cameras).xz();
+    let forcer = source.as_ref().is_some_and(|s| s.is_changed()) || parametres.is_changed();
+    let mut change = false;
+    match source.as_deref() {
+        None => {
+            construction.0 = None;
+            change = carte.installer(None);
+        }
+        Some(source) => {
+            if let Some((_, tache)) = construction.0.as_mut()
+                && let Some(g) = check_ready(tache)
+            {
+                construction.0 = None;
+                change |= carte.installer(Some(g));
+            }
+            if let Some(d) = carte.demande(centre, ocean.niveau, &parametres, forcer) {
+                if forcer || carte.grille().is_none() {
+                    construction.0 = None;
+                    change |= carte.installer(Some(d.construire(source.0.as_ref())));
+                } else if !construction.0.as_ref().is_some_and(|(e, _)| e.meme_grille(&d)) {
+                    // Nouvelle demande (la précédente, périmée, est abandonnée).
+                    let fond = source.0.clone();
+                    let tache = AsyncComputeTaskPool::get().spawn(async move { d.construire(fond.as_ref()) });
+                    construction.0 = Some((d, tache));
+                }
+            }
+        }
+    }
+    if !change {
+        return;
+    }
+    let Some(texture) = texture else {
+        return;
+    };
+    let image = match carte.grille() {
+        Some(g) => image_rivage(g.n(), g.donnees_gpu()),
+        None => image_rivage(1, vec![[0.0, -LOIN, 0.0, 0.0], [0.0; 4]]),
+    };
+    if let Some(mut i) = images.get_mut(&texture.0) {
+        *i = image;
+    }
+}
+
 /// Uniformes de l'image (fonction pure).
-pub fn calculer_uniformes(ocean: &Ocean, etat: &EtatMeteo, reglages: &ReglagesOcean) -> UniformesOcean {
+pub fn calculer_uniformes(
+    ocean: &Ocean,
+    etat: &EtatMeteo,
+    reglages: &ReglagesOcean,
+    fft: &ReglagesFft,
+    carte: &CarteRivage,
+    rivage: &ParametresRivage,
+) -> UniformesOcean {
+    let grille = carte
+        .grille()
+        .map(|g| Vec4::new(g.origine().x, g.origine().y, g.taille_m(), 1.0))
+        .unwrap_or(Vec4::ZERO);
+    let b = params_bord(etat, rivage);
+    let fond = reglages.couleur_fond.to_linear();
     let (vague_a, vague_b) = ocean.uniformes_vagues();
     UniformesOcean {
         vague_a,
@@ -180,7 +358,15 @@ pub fn calculer_uniformes(ocean: &Ocean, etat: &EtatMeteo, reglages: &ReglagesOc
         quads: reglages.quads.max(1) as f32,
         ecume: reglages.ecume,
         vent: etat.vent_vitesse,
-        remplissage: 0.0,
+        amplitude_houle: amplitude_houle(ocean),
+        tailles: Vec4::new(fft.tailles[0], fft.tailles[1], fft.tailles[2], 1.0),
+        lod_proche: reglages.lod_proche,
+        lod_loin: reglages.lod_loin,
+        pluie: etat.pluie().clamp(0.0, 1.0),
+        lueur_ecume: lueur_ecume(etat),
+        rivage: grille,
+        bord: Vec4::new(b.amplitude, b.longueur, b.jet, b.omega),
+        couleur_fond: Vec4::new(fond.red, fond.green, fond.blue, 1.0),
     }
 }
 
@@ -188,13 +374,69 @@ fn mettre_a_jour_ocean(
     ocean: Res<Ocean>,
     etat: Res<EtatMeteo>,
     reglages: Res<ReglagesOcean>,
+    fft: Res<ReglagesFft>,
+    carte: Res<CarteRivage>,
+    rivage: Res<ParametresRivage>,
     surfaces: Query<&MeshMaterial3d<MateriauOcean>, With<SurfaceOcean>>,
     mut materiaux: ResMut<Assets<MateriauOcean>>,
 ) {
-    let u = calculer_uniformes(&ocean, &etat, &reglages);
+    let u = calculer_uniformes(&ocean, &etat, &reglages, &fft, &carte, &rivage);
     for m in &surfaces {
         if let Some(mut mat) = materiaux.get_mut(&m.0) {
             mat.extension.uniformes = u;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// La première grille est construite tout de suite ; quand la caméra s'éloigne, l'ancienne reste en place
+    /// pendant que la nouvelle se construit en tâche de fond, puis elle est remplacée.
+    #[test]
+    fn rivage_reconstruit_en_tache_de_fond() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .insert_resource(SourceFond::new(|x, _| x * 0.05))
+            .insert_resource(ParametresRivage {
+                taille: 64,
+                ..default()
+            })
+            .init_resource::<Ocean>()
+            .init_resource::<CarteRivage>()
+            .init_resource::<ConstructionRivage>()
+            .add_systems(Update, mettre_a_jour_rivage);
+        let camera = app
+            .world_mut()
+            .spawn((Camera3d::default(), GlobalTransform::IDENTITY))
+            .id();
+        app.update();
+        let carte = app.world().resource::<CarteRivage>();
+        let o0 = carte.grille().expect("première grille tout de suite").origine();
+        let g0 = carte.generation();
+
+        app.world_mut()
+            .entity_mut(camera)
+            .insert(GlobalTransform::from_translation(Vec3::new(300.0, 0.0, 0.0)));
+        app.update();
+        let mut images = 1;
+        loop {
+            let carte = app.world().resource::<CarteRivage>();
+            if carte.generation() != g0 {
+                break;
+            }
+            // Ancienne grille gardée en attendant.
+            assert_eq!(carte.grille().expect("grille gardée").origine(), o0);
+            assert!(images < 500, "grille jamais reconstruite");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            app.update();
+            images += 1;
+        }
+        let carte = app.world().resource::<CarteRivage>();
+        assert_eq!(carte.generation(), g0 + 1);
+        assert!(carte.echantillonner(Vec2::new(300.0, 0.0)).is_some());
+        assert!(app.world().resource::<ConstructionRivage>().0.is_none());
     }
 }

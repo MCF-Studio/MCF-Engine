@@ -198,7 +198,7 @@ mod tests {
         let mut s = Vec::new();
         for i in 0..=20 {
             let x = -7.0 + i as f32 * 0.7;
-            let effile = 1.0 - (x / 7.0).powi(2);
+            let effile = 1.0 - (x / 7.0) * (x / 7.0);
             for j in 0..=6 {
                 let y = j as f32 * 0.5;
                 let demi = 2.2 * effile * (y / 3.0).sqrt();
@@ -208,7 +208,11 @@ mod tests {
         }
         let c = Carene::depuis_sommets(&s, 0.5).expect("carène");
         let boite = 14.0 * 4.4 * 3.0;
-        assert!(c.volume() > 0.2 * boite && c.volume() < 0.8 * boite, "{}", c.volume());
+        assert!(
+            c.volume() > 0.2 * boite && c.volume() < 0.8 * boite,
+            "{}",
+            c.volume()
+        );
         // Symétrique : centroïde sur l'axe.
         assert!(c.centroide().z.abs() < 0.05);
     }

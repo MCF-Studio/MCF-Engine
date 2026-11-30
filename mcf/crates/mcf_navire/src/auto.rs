@@ -35,7 +35,15 @@ impl Default for NavireAuto {
             masse_kg: None,
             nom_coque: "Coque".into(),
             mots_voiles: [
-                "voile", "hunier", "foc", "misaine", "perroquet", "brigantine", "trinquette", "artimon", "sail",
+                "voile",
+                "hunier",
+                "foc",
+                "misaine",
+                "perroquet",
+                "brigantine",
+                "trinquette",
+                "artimon",
+                "sail",
                 "jib",
             ]
             .map(String::from)
@@ -68,7 +76,9 @@ fn piece(entite: Entity, mesh: &Mesh, rel: Affine3A) -> Option<Piece> {
         None => (0..sommets.len()).collect(),
     };
     let triangles = indices
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .filter_map(|t| Some([*sommets.get(t[0])?, *sommets.get(t[1])?, *sommets.get(t[2])?]))
         .collect();
     Some(Piece {
@@ -93,7 +103,11 @@ fn voile_de(nom: &str, pieces: &[&Piece]) -> Option<Voile> {
     if !e.is_finite() || e.max_element() <= 0.0 {
         return None;
     }
-    let type_voile = if e.x <= e.z { TypeVoile::Carree } else { TypeVoile::Longitudinale };
+    let type_voile = if e.x <= e.z {
+        TypeVoile::Carree
+    } else {
+        TypeVoile::Longitudinale
+    };
     let axe = match type_voile {
         TypeVoile::Carree => Vec3::X,
         TypeVoile::Longitudinale => Vec3::Z,
@@ -198,7 +212,10 @@ pub(crate) fn construire(
             .flat_map(|(_, p)| p.sommets.iter().copied())
             .collect();
         let Some(carene) = Carene::depuis_sommets(&sommets_coque, auto.pas_carene_m) else {
-            warn!("Navire : coque « {} » introuvable ou trop petite dans le modèle.", auto.nom_coque);
+            warn!(
+                "Navire : coque « {} » introuvable ou trop petite dans le modèle.",
+                auto.nom_coque
+            );
             commandes.entity(racine).remove::<NavireAuto>();
             continue;
         };
@@ -218,7 +235,9 @@ pub(crate) fn construire(
         let mut voiles = Vec::new();
         let mut rendus = Vec::new();
         for (cle, morceaux) in &groupes {
-            let Some(v) = voile_de(cle, morceaux) else { continue };
+            let Some(v) = voile_de(cle, morceaux) else {
+                continue;
+            };
             let index = voiles.len();
             for p in morceaux {
                 let (lmin, lmax) = englobant(p.locaux.iter().copied());

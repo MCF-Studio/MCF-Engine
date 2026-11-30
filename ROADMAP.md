@@ -366,6 +366,30 @@ Portage de SkyForge (C++ / DX12) en plugin Bevy, en petites PR. Ne passe pas dev
 - ✅ Étape 4a : pas de pluie sous les abris (`AbriPrecipitations`).
 - ✅ Étape 4b : sol mouillé, flaques et neige au sol (`SurfacesMeteo`, `MateriauMeteo`).
 - ✅ Étape 5a : océan (houle de Gerstner, flottaison, rendu), démo `demo_ocean`.
+- ✅ Étape 5b : océan FFT sur le GPU (3 cascades JONSWAP, écume).
+- ✅ Étape 6 : vagues de bord (levée, déferlement, jet de rive, écume), démo `demo_plage`.
+- ✅ Étape 7 : nuages volumétriques traversables (coût GPU pas encore mesuré).
+- ✅ Étape 8 : ambiance sonore synthétisée (mer, ressac, vent, pluie, tonnerre) et éclairs.
+- ✅ Étape 9 : banc d'essai GPU `bench_meteo` + temps GPU par passe (`passes.csv`). Mesuré sur RTX 3070 le 2026-11-28 (voir plus bas).
+- ✅ Étape 10 : flottaison sur la mer du vent (réplique CPU des cascades FFT, vérifiée contre le GPU).
+- ✅ Étape 11 : hauteur des vagues calée sur la météo (Hs à ±5 %, au lieu de ×2,2 en tempête).
+- ✅ Étape 12 : pluie et neige éclairées par la scène (elles sortaient noires sous un soleil physique).
+- ✅ Étape 13 : écume calée sur la loi de Monahan (14,4 % mesurés pour 14,5 % en tempête, 0,68 % pour 0,69 % à 9 m/s).
+- ✅ Étape 14 : reprojection temporelle des nuages (marche des nuages ÷ 3 sur llvmpipe : ~31 → ~10 ms + 1,2 ms de reconstruction).
+- ✅ Étape 15 : ombre des nuages au sol et sur la mer, sur tous les matériaux (1,8 ms sur llvmpipe ; feature Bevy `pbr_light_textures`).
+- ✅ Étape 16 : nuages dans les reflets et la lumière ambiante (mer de tempête grise au lieu de bleue, 2,2 ms sur llvmpipe).
+- ✅ Étape 17 : sable mouillé par les vagues de bord (bande sous la hauteur du jet de rive, matériau météo).
+- ✅ Étape 18 : nuages compatibles avec le MSAA (il n'est plus coupé sur la caméra ; marche des nuages inchangée).
+- 📏 Mesure sur vrai GPU (RTX 3070, 1080p, tempête) : module météo ~0,9 ms GPU sur 4 ms de budget, 341 FPS tout allumé (détail dans `mcf/docs/bancs-essai.md`).
+- ✅ Étape 19 : grille du rivage reconstruite en tâche de fond (à-coups de 13–16 ms tous les 128 m mesurés au banc ; après correction, pire image 6,8 ms tout allumé).
+- ✅ Étape 20 : éclaboussures de la pluie là où les gouttes touchent (sol, objets, mer), trouvées dans le tampon de profondeur ; +0,03 ms GPU mesurés (RTX 3070).
+- ✅ Étape 21 : ronds d'impact de la pluie sur la mer et sur tout sol mouillé, ruissellement sur les faces raides ; coût invisible au banc (à isoler au ras du sol).
+- ✅ Étape 22 : gouttes de pluie plus fines (2,5–4,5 mm, tête nette, traînée), ajoutées en lumière au lieu de masquer.
+- ✅ Étape 23 : son d'ambiance moins fort (×0,2) et limiteur transparent sous 0,6 : plus de saturation mesurée, validé à l'écoute.
+- ✅ Étape 24 : écume du rivage en réseau de rubans blancs + bourrelet au front, exposition adaptée au ciel couvert (RTX 3070 : coût moyen dans le bruit, complet 2,39 → 2,42 ms).
+- ✅ Étape 25 : sable mouillé moins sombre, écume du large recalée sur la mesure RTX 3070 (remesurée : −16 % à +22 % de la cible, contre +13 à +43 % avant).
+- ✅ Étape 26 : embruns des vagues qui cassent au rivage (aspect et coût à mesurer sur GPU réel).
+- 🚧 Étape 27 : rouleaux près du bord (vagues qui ralentissent et se resserrent selon le fond, hauteur gardée jusqu'au bord, masse d'écume sur la crête, maillage ×4, embruns fins) : mur visible en capture logicielle, aspect et coût à juger sur GPU réel.
 
 ---
 

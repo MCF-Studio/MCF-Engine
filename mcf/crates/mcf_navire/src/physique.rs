@@ -85,7 +85,11 @@ impl Navire {
         for t in carene.tranches() {
             let m = masse_kg * t.volume / volume;
             let r = t.centre - com;
-            i += m * Vec3::new(r.y * r.y + r.z * r.z, r.x * r.x + r.z * r.z, r.x * r.x + r.y * r.y);
+            i += m * Vec3::new(
+                r.y * r.y + r.z * r.z,
+                r.x * r.x + r.z * r.z,
+                r.x * r.x + r.y * r.y,
+            );
         }
         let i = (i * 1.2).max(Vec3::splat(1.0));
         let longueur = carene.max.x - carene.min.x;
@@ -205,6 +209,9 @@ pub struct ReglagesNavigation {
     pub spectacle: f32,
     /// Sous-pas par pas fixe.
     pub sous_pas: u32,
+    /// Points où la hauteur d'eau est lue sous la coque (longueur × largeur), interpolés pour chaque tranche :
+    /// l'eau exacte (houle + mer du vent + vagues de bord) coûte ~33 µs par point.
+    pub grille_eau: [u32; 2],
 }
 
 impl Default for ReglagesNavigation {
@@ -212,6 +219,7 @@ impl Default for ReglagesNavigation {
         Self {
             spectacle: 1.6,
             sous_pas: 2,
+            grille_eau: [5, 3],
         }
     }
 }
@@ -241,14 +249,39 @@ pub fn pas_simulation(
     res.lineaire.x /= s * s;
     res.quadratique.x /= s * s;
 
-    // 1. Carène : Archimède et résistance de l'eau, tranche par tranche.
+    // 1. Carène : Archimède et résistance de l'eau, tranche par tranche. L'eau est lue sur une petite grille sous
+    // la coque puis interpolée (bilinéaire dans le repère du navire).
+    let (gx, gz) = (
+        reglages.grille_eau[0].clamp(2, 32) as usize,
+        reglages.grille_eau[1].clamp(2, 32) as usize,
+    );
+    let (cmin, cmax) = (navire.carene.min, navire.carene.max);
+    let etendue = (cmax - cmin).max(Vec3::splat(1e-3));
+    let mut grille = vec![0.0f32; gx * gz];
+    for i in 0..gx {
+        for k in 0..gz {
+            let lx = cmin.x + etendue.x * i as f32 / (gx - 1) as f32;
+            let lz = cmin.z + etendue.z * k as f32 / (gz - 1) as f32;
+            let w = t.translation + rot * Vec3::new(lx, 0.0, lz);
+            grille[i * gz + k] = eau(w.x, w.z);
+        }
+    }
+    let eau_locale = |lx: f32, lz: f32| {
+        let fx = ((lx - cmin.x) / etendue.x * (gx - 1) as f32).clamp(0.0, (gx - 1) as f32);
+        let fz = ((lz - cmin.z) / etendue.z * (gz - 1) as f32).clamp(0.0, (gz - 1) as f32);
+        let (i0, k0) = ((fx as usize).min(gx - 2), (fz as usize).min(gz - 2));
+        let (tx, tz) = (fx - i0 as f32, fz - k0 as f32);
+        let g = |i: usize, k: usize| grille[i * gz + k];
+        let a = g(i0, k0) + (g(i0 + 1, k0) - g(i0, k0)) * tx;
+        let b = g(i0, k0 + 1) + (g(i0 + 1, k0 + 1) - g(i0, k0 + 1)) * tx;
+        a + (b - a) * tz
+    };
     let (mut immerge, total) = (0.0, navire.carene.volume().max(1e-6));
     for col in &navire.carene.colonnes {
         let Some(milieu) = col.tranches.get(col.tranches.len() / 2) else {
             continue;
         };
-        let pm = t.translation + rot * milieu.centre;
-        let h = eau(pm.x, pm.z);
+        let h = eau_locale(milieu.centre.x, milieu.centre.z);
         for tr in &col.tranches {
             let c = t.translation + rot * tr.centre;
             let v = tr.volume * immersion(h - c.y, tr.hauteur);
@@ -277,7 +310,7 @@ pub fn pas_simulation(
             0.0,
             -q * 1.2 * bevy::math::ops::sin(2.0 * angle),
         );
-        let f = rot * fl * part.min(1.0).max(0.0).sqrt();
+        let f = rot * fl * part.clamp(0.0, 1.0).sqrt();
         force += f;
         couple += (p - com).cross(f);
     }
@@ -404,7 +437,11 @@ mod tests {
             ..default()
         };
         simuler(&mut n, &mut t, &mut m, &sans_toile, Vec3::ZERO, 30.0);
-        assert!((t.translation.y - attendu).abs() < 0.05, "{} vs {attendu}", t.translation.y);
+        assert!(
+            (t.translation.y - attendu).abs() < 0.05,
+            "{} vs {attendu}",
+            t.translation.y
+        );
         assert!(m.vitesse.length() < 0.05, "au repos : {}", m.vitesse);
     }
 
@@ -468,7 +505,14 @@ mod tests {
         let mut t = Transform::from_xyz(0.0, y, 0.0);
         let mut m = Mouvement::default();
         // Vent de face (souffle vers −X).
-        let e = simuler(&mut n, &mut t, &mut m, &Barre::default(), Vec3::NEG_X * 10.0, 30.0);
+        let e = simuler(
+            &mut n,
+            &mut t,
+            &mut m,
+            &Barre::default(),
+            Vec3::NEG_X * 10.0,
+            30.0,
+        );
         assert!(e.vitesse_noeuds < 0.5, "{} nd face au vent", e.vitesse_noeuds);
         assert_eq!(e.allure, Allure::BoutAuVent);
     }

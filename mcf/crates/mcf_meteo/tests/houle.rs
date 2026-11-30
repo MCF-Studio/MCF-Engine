@@ -17,13 +17,13 @@ fn pic_jonswap_plausible() {
 
 #[test]
 fn pulsations_bouclent_sur_la_periode() {
-    for v in vagues(&PresetMeteo::Tempete.etat(), 1.0) {
+    for v in vagues(&PresetMeteo::Tempete.etat(), 1.0, 0.0) {
         let cycles = v.omega * PERIODE_HOULE_S / std::f32::consts::TAU;
         assert!((cycles - cycles.round()).abs() < 1e-3, "{cycles}");
     }
     assert!(quantifier_pulsation(1e-6) > 0.0, "au moins un cycle");
     // La surface est identique à t et t + période.
-    let v = vagues(&PresetMeteo::Pluie.etat(), 1.0);
+    let v = vagues(&PresetMeteo::Pluie.etat(), 1.0, 0.0);
     let p = Vec2::new(12.3, -45.6);
     let a = deplacement(&v, p, 3.0);
     let b = deplacement(&v, p, 3.0 + PERIODE_HOULE_S);
@@ -36,7 +36,7 @@ fn vagues_dans_le_sens_du_vent() {
         vent_angle_deg: 90.0,
         ..PresetMeteo::Nuageux.etat()
     };
-    let v = vagues(&etat, 1.0);
+    let v = vagues(&etat, 1.0, 0.0);
     // La vague principale va vers +X.
     assert!(v[0].direction.abs_diff_eq(Vec2::X, 1e-4), "{}", v[0].direction);
 }
@@ -44,7 +44,7 @@ fn vagues_dans_le_sens_du_vent() {
 #[test]
 fn raideur_bornee_pas_de_boucles() {
     for p in PresetMeteo::TOUS {
-        for v in vagues(&p.etat(), 1.0) {
+        for v in vagues(&p.etat(), 1.0, 0.0) {
             // Q k A ≤ 0,15 par vague : la surface ne se recoupe pas.
             assert!(v.raideur * v.k * v.amplitude <= 0.15 + 1e-4);
         }
@@ -82,4 +82,68 @@ fn temps_borne() {
     assert!((0.0..PERIODE_HOULE_S).contains(&ocean.temps()));
     ocean.avancer(&etat, f32::NAN);
     assert!(ocean.hauteur(0.0, 0.0).is_finite());
+}
+
+#[cfg(feature = "rendu")]
+mod fft {
+    use bevy::prelude::*;
+    use mcf_meteo::ocean_fft::{EtatFft, ReglagesFft, bandes, calculer_params};
+    use mcf_meteo::{EtatMeteo, Ocean, PresetMeteo};
+
+    #[test]
+    fn bandes_contigues_et_apres_le_pic() {
+        let (k_min, k_max) = bandes([250.0, 47.0, 9.0], 0.1, 1.5);
+        assert!((k_min.x - 0.15).abs() < 1e-6);
+        // Pic de tempête tout près de k = 0 : la première cascade saute au moins 3 mailles de sa grille.
+        let (k_min_tempete, _) = bandes([250.0, 47.0, 9.0], 0.015, 1.5);
+        assert!((k_min_tempete.x - 3.0 * std::f32::consts::TAU / 250.0).abs() < 1e-6);
+        // La fin d'une cascade est le début de la suivante : pas de trou ni de double comptage.
+        assert_eq!(k_max.x, k_min.y);
+        assert_eq!(k_max.y, k_min.z);
+        assert!(k_max.z > 1e8);
+    }
+
+    #[test]
+    fn ecume_seulement_par_vent_fort() {
+        let o = Ocean::default();
+        let r = ReglagesFft::default();
+        let calme = calculer_params(
+            &EtatMeteo {
+                vent_vitesse: 2.0,
+                ..default()
+            },
+            &o,
+            &r,
+            0.016,
+        );
+        let tempete = calculer_params(&PresetMeteo::Tempete.etat(), &o, &r, 0.016);
+        // Seuil calé sur la loi de Monahan (le jacobien varie peu par brise légère : même un seuil proche de 0,7
+        // ne donne presque pas d'écume).
+        assert!(calme.seuil_ecume < tempete.seuil_ecume, "{}", calme.seuil_ecume);
+        assert!(tempete.seuil_ecume > 0.7, "{}", tempete.seuil_ecume);
+        assert!(calculer_params(&PresetMeteo::Clair.etat(), &o, &r, f32::NAN).dt == 0.0);
+    }
+
+    #[test]
+    fn spectre_recalcule_seulement_si_le_vent_change() {
+        let o = Ocean::default();
+        let r = ReglagesFft::default();
+        let mut e = EtatFft::default();
+        let p = calculer_params(&PresetMeteo::Nuageux.etat(), &o, &r, 0.016);
+        assert!(e.avancer(&p), "première image : calcul initial");
+        assert!(!e.avancer(&p));
+        let leger = calculer_params(
+            &EtatMeteo {
+                vent_vitesse: 9.1,
+                ..PresetMeteo::Nuageux.etat()
+            },
+            &o,
+            &r,
+            0.016,
+        );
+        assert!(!e.avancer(&leger), "écart de 0,1 m/s : inchangé");
+        let fort = calculer_params(&PresetMeteo::Tempete.etat(), &o, &r, 0.016);
+        assert!(e.avancer(&fort));
+        assert_eq!(e.generation_spectre, 2);
+    }
 }

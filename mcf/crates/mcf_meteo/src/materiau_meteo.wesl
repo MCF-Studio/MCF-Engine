@@ -12,7 +12,7 @@
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::alpha_discard,
-    mesh_view_bindings::globals,
+    mesh_view_bindings::{globals, view},
 };
 
 @if(PREPASS_PIPELINE)
@@ -33,13 +33,19 @@ struct ExtensionMeteo {
     pluie: f32,          // intensité de la pluie (ondulations dans les flaques)
     porosite: f32,       // 0 = métal / verre, 1 = très poreux (terre, béton brut)
     reception_flaques: f32, // 0 = jamais de flaques (murs, toits en pente), 1 = sol
+    niveau_mer: f32,     // niveau de la mer (m)
+    hauteur_mouillee: f32, // hauteur au-dessus de la mer jusqu'où les vagues mouillent le sable (m)
     givre: f32,          // givre sur les objets, [0, 1]
     reception_givre: f32, // 1 = objet (reçoit le givre), 0 = sol, routes
+    _r0: f32,
+    _r1: f32,
     abris: vec4<f32>,    // carte des abris : origine x, origine z, côté d'une case, cases par côté
+    rivage: vec4<f32>,   // grille du rivage : origine x, origine z, côté (m), 1 si active
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> meteo: ExtensionMeteo;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var carte_abris: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var carte_rivage: texture_2d<f32>;
 
 fn hachage(x_in: u32) -> u32 {
     var x = x_in;
@@ -88,6 +94,27 @@ fn sous_abri(p: vec3<f32>) -> bool {
     return p.y < textureLoad(carte_abris, c, 0).r - 0.05;
 }
 
+// Sable mouillé par les vagues de bord : sous la hauteur atteinte par l'eau (jet de rive), et seulement près du
+// rivage (distance signée de la grille du rivage, lue au plus proche : les cases font 2 m).
+fn rive_mouillee(p: vec3<f32>) -> f32 {
+    if (meteo.rivage.w <= 0.0) {
+        return 0.0;
+    }
+    // La carte fait 2n × n texels : la moitié gauche porte le fond et la distance.
+    let n = vec2<i32>(i32(textureDimensions(carte_rivage).y));
+    let c = vec2<i32>(floor((p.xz - meteo.rivage.xy) / meteo.rivage.z * vec2<f32>(n)));
+    if (any(c < vec2<i32>(0)) || any(c >= n)) {
+        return 0.0;
+    }
+    let distance = textureLoad(carte_rivage, c, 0).g;
+    let pres = 1.0 - smoothstep(40.0, 60.0, distance);
+    // Limite légèrement ondulée (motif de ~7 m, ±4 cm de hauteur : sur une plage en pente douce, une plus grande
+    // variation donnait des taches sur des dizaines de mètres), fondu sur 25 cm (sable humide puis sec).
+    let bord = (bruit_valeur(p.xz * 0.15) - 0.5) * 0.08;
+    let h = p.y - meteo.niveau_mer;
+    return pres * (1.0 - smoothstep(meteo.hauteur_mouillee - 0.25, meteo.hauteur_mouillee, h + bord));
+}
+
 // Ondulations des impacts de pluie : anneaux qui s'élargissent, une goutte par cellule et par période.
 fn ondulations(xz: vec2<f32>, temps: f32, intensite: f32) -> vec3<f32> {
     var grad = vec2<f32>(0.0);
@@ -112,6 +139,23 @@ fn ondulations(xz: vec2<f32>, temps: f32, intensite: f32) -> vec3<f32> {
     return normalize(vec3<f32>(-grad.x, 1.0, -grad.y));
 }
 
+// Ruissellement sur les faces raides (murs, carrosseries, poteaux) : des filets d'eau verticaux, légèrement
+// sinueux, parcourus par des gouttes qui descendent. Renvoie (intensité, écart au centre du filet).
+fn ruissellement(p: vec3<f32>, tangente: vec3<f32>, temps: f32) -> vec2<f32> {
+    let u = dot(p, tangente) * 22.0;   // filets tous les ~4,5 cm
+    let colonne = i32(floor(u));
+    let h = hachage33(vec3<i32>(colonne, 91, 13));
+    if (h.x > 0.4) {
+        return vec2<f32>(0.0);
+    }
+    let sinuosite = (bruit_valeur(vec2<f32>(f32(colonne) * 7.3, p.y * 2.5)) - 0.5) * 0.5;
+    let ecart = fract(u) - 0.5 - sinuosite;
+    let filet = 1.0 - smoothstep(0.1, 0.28, abs(ecart));
+    // Goutte qui descend le filet : tête nette en bas, traînée qui s'efface au-dessus.
+    let s = fract(-p.y * 0.7 - temps * (0.5 + 0.8 * h.y) + h.z);
+    return vec2<f32>(filet * (0.2 + 0.8 * smoothstep(0.55, 1.0, s)), ecart);
+}
+
 @fragment
 fn fragment(
     in: VertexOutput,
@@ -131,10 +175,11 @@ fn fragment(
     let vers_ciel = saturate(n.y);
 
     // 1-2. Surface mouillée (les faces verticales reçoivent moins de pluie).
-    let mouillage = meteo.mouillage * expose * mix(0.6, 1.0, vers_ciel);
+    // Les vagues mouillent aussi sous un abri (un ponton), et toutes les faces.
+    let mouillage = max(meteo.mouillage * expose * mix(0.6, 1.0, vers_ciel), rive_mouillee(p));
     let porosite = meteo.porosite;
     pbr_input.material.base_color = vec4<f32>(
-        pbr_input.material.base_color.rgb * mix(1.0, mix(0.85, 0.3, porosite), mouillage),
+        pbr_input.material.base_color.rgb * mix(1.0, mix(0.85, 0.45, porosite), mouillage),
         pbr_input.material.base_color.a,
     );
     pbr_input.material.perceptual_roughness = mix(
@@ -154,8 +199,35 @@ fn fragment(
             pbr_input.material.base_color.a,
         );
         pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.02, flaque);
-        let n_flaque = ondulations(p.xz, globals.time, meteo.pluie);
-        pbr_input.N = normalize(mix(pbr_input.N, n_flaque, flaque));
+        // L'eau d'une flaque est plane, quel que soit le relief dessous.
+        pbr_input.N = normalize(mix(pbr_input.N, vec3<f32>(0.0, 1.0, 0.0), flaque));
+    }
+    // Ronds d'impact : pleinement dans les flaques, plus discrets sur le film d'eau de tout sol mouillé exposé
+    // à la pluie. Seulement près de la caméra (plus loin, ils sont plus petits qu'un pixel).
+    let distance = length(view.world_position - p);
+    let pres = 1.0 - smoothstep(18.0, 35.0, distance);
+    let film = mouillage * smoothstep(0.85, 0.97, n.y) * expose * 0.4;
+    let ronds = max(flaque, film) * step(0.01, meteo.pluie) * pres;
+    if (ronds > 0.01) {
+        let n_ronds = ondulations(p.xz, globals.time, meteo.pluie);
+        pbr_input.N = normalize(mix(pbr_input.N, n_ronds, ronds));
+    }
+
+    // Ruissellement sur les faces raides exposées, tant qu'il pleut ou que la surface est encore mouillée.
+    // Moins visible sur un matériau poreux, qui boit l'eau.
+    let raide = (1.0 - smoothstep(0.55, 0.8, abs(n.y))) * expose * pres;
+    let force = raide * max(meteo.pluie, meteo.mouillage * 0.3) * (1.0 - 0.6 * porosite);
+    if (force > 0.01) {
+        let tangente = normalize(cross(n, vec3<f32>(0.0, 1.0, 0.0)));
+        let r = ruissellement(p, tangente, globals.time);
+        let eau = r.x * force;
+        pbr_input.material.base_color = vec4<f32>(
+            pbr_input.material.base_color.rgb * mix(1.0, 0.72, eau),
+            pbr_input.material.base_color.a,
+        );
+        pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.04, eau);
+        // Filet bombé : la normale penche de part et d'autre de son centre.
+        pbr_input.N = normalize(pbr_input.N + tangente * r.y * 2.0 * eau);
     }
 
     // 4. Neige : comme les flaques, elle vient par plaques qui grandissent avec la couche (bruit à trois

@@ -21,7 +21,7 @@ struct Uniformes {
     luminosite: f32,
     quantum_vitesse: f32,       // pas des vitesses de chute : hauteur de boîte / période (m/s)
     periode: f32,               // période de bouclage (s)
-    total: f32,                 // particules du maillage : indice / total = calibre de la goutte
+    _remplissage: f32,
     abris: vec4<f32>,           // carte des abris : origine x, origine z, côté d'une case, cases par côté
 };
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> u: Uniformes;
@@ -54,9 +54,6 @@ struct Particule {
     vitesse: vec3<f32>,
     neige: bool,
     alpha: f32,
-    // Calibre de la goutte, de 0 (bruine : petite, lente, discrète) à 1 (averse : grosse traînée). Les premières
-    // particules allumées sont les plus fines : une pluie légère n'est pas une averse clairsemée.
-    calibre: f32,
 };
 
 fn particule(i: u32) -> Particule {
@@ -64,12 +61,11 @@ fn particule(i: u32) -> Particule {
     let h = hachage(i * 0x9E3779B9u + 0x632BE5ABu);
     let r = vec3<f32>(hachage_f(h), hachage_f(h ^ 0x85EBCA6Bu), hachage_f(h ^ 0xC2B2AE35u));
     p.neige = hachage_f(h ^ 0x27D4EB2Fu) < u.facteur_neige;
-    p.calibre = saturate(f32(i) / max(u.total, 1.0) * 1.3 + (hachage_f(h ^ 0x5BD1E995u) - 0.5) * 0.3);
 
     // Vitesse de chute, arrondie à un multiple de `quantum_vitesse` : en `periode` secondes, chaque particule
     // parcourt un nombre entier de hauteurs de boîte.
     let variation = 0.85 + 0.3 * hachage_f(h ^ 0x165667B1u);
-    let chute_visee = select(mix(4.0, 9.5, p.calibre), 1.1, p.neige) * variation;
+    let chute_visee = select(9.0, 1.1, p.neige) * variation;
     let chute = max(round(chute_visee / u.quantum_vitesse), 1.0) * u.quantum_vitesse;
 
     var rel = r * u.boite + u.decalage_vent - vec3<f32>(0.0, chute * u.temps, 0.0);
@@ -91,7 +87,10 @@ fn particule(i: u32) -> Particule {
 
     let distance = length(camera - p.position);
     let demi = 0.5 * min(u.boite.x, u.boite.z);
-    p.alpha = saturate(1.0 - distance / demi) * saturate(distance / 0.5) * u.luminosite;
+    // Tout près de la caméra, une goutte floue remplirait l'écran d'une barre : elle s'efface entre 2,5 et 0,6 m
+    // (un flocon, lent et petit, peut passer plus près).
+    let proche = select(saturate((distance - 0.6) / 1.9), saturate(distance / 0.5), p.neige);
+    p.alpha = saturate(1.0 - distance / demi) * proche * u.luminosite;
     if (f32(i) >= u.actives || sous_abri(p.position)) {
         p.alpha = 0.0;
     }
@@ -107,7 +106,6 @@ struct VersFragment {
     @location(0) uv: vec2<f32>,
     @location(1) alpha: f32,
     @location(2) @interpolate(flat) neige: f32,
-    @location(3) @interpolate(flat) calibre: f32,
 };
 
 @vertex
@@ -118,6 +116,7 @@ fn vertex(s: Sommet) -> VersFragment {
     let vers_camera = normalize(view.world_position - p.position);
 
     var monde: vec3<f32>;
+    var couverture = 1.0;
     if (p.neige) {
         // Flocon : petit carré face caméra (rond dans le fragment), légère traînée.
         let h = hachage(u32(s.position.z) ^ 0xB5297A4Du);
@@ -127,10 +126,17 @@ fn vertex(s: Sommet) -> VersFragment {
         let q = vec2<f32>(coin.x, coin.y * 2.0 - 1.0);
         monde = p.position + (droite * q.x + haut * q.y) * taille - p.vitesse * u.trainee * 0.15 * coin.y;
     } else {
-        // Goutte : trait étiré selon la vitesse (flou de mouvement simulé), tourné vers la caméra. Bruine : trait
-        // fin et court.
-        let axe = p.vitesse * u.trainee * mix(0.5, 1.2, p.calibre);
-        let cote = normalize(cross(normalize(axe + 1e-5), vers_camera)) * mix(0.0025, 0.007, p.calibre);
+        // Goutte : étirée selon la vitesse (flou de mouvement simulé), tournée vers la caméra. Diamètre réel de
+        // 2,5 à 4,5 mm ; au loin, elle garde au moins ~1,5 pixel de large et s'éclaircit d'autant (sinon le
+        // trait, plus fin qu'un pixel, se hache en pointillés).
+        let h = hachage(u32(s.position.z) ^ 0xB5297A4Du);
+        let rayon = mix(0.00125, 0.00225, hachage_f(h));
+        let distance = length(view.world_position - p.position);
+        let pixel = 2.0 * distance / (view.clip_from_view[1][1] * view.viewport.w);
+        let demi = max(rayon * 2.0, pixel * 0.75);
+        couverture = rayon * 2.0 / demi;
+        let axe = p.vitesse * u.trainee;
+        let cote = normalize(cross(normalize(axe + 1e-5), vers_camera)) * demi;
         monde = p.position + cote * coin.x - axe * coin.y;
     }
 
@@ -140,24 +146,31 @@ fn vertex(s: Sommet) -> VersFragment {
         o.clip = vec4<f32>(0.0, 0.0, -1.0, 1.0);
     }
     o.uv = coin;
-    o.alpha = p.alpha;
+    o.alpha = p.alpha * couverture;
     o.neige = select(0.0, 1.0, p.neige);
-    o.calibre = p.calibre;
     return o;
 }
 
 @fragment
 fn fragment(i: VersFragment) -> @location(0) vec4<f32> {
-    // `couleur` : luminance d'une surface blanche sous le soleil de la scène (voir `luminance_reference`).
     let lumiere = u.couleur * view.exposure;
     if (i.neige > 0.5) {
-        // Flocon blanc, bord doux.
         let r = length(vec2<f32>(i.uv.x, i.uv.y * 2.0 - 1.0));
-        let flocon = 1.0 - smoothstep(0.35, 1.0, r);
-        return vec4<f32>(lumiere * vec3<f32>(0.95, 0.97, 1.0), i.alpha * flocon * 0.95);
+        let flocon = 1.0 - smoothstep(0.4, 1.0, r);
+        // Alpha prémultiplié : un flocon est opaque, il cache ce qui est derrière lui.
+        let a = i.alpha * flocon * 0.9;
+        return vec4<f32>(lumiere * 1.6 * a, a);
     }
-    // Goutte : eau claire qui renvoie le ciel (gris bleuté pâle), plus transparente en bruine.
-    let bord = 1.0 - abs(i.uv.x);
-    let couleur = lumiere * vec3<f32>(0.72, 0.78, 0.85);
-    return vec4<f32>(couleur, i.alpha * bord * mix(0.22, 0.4, i.calibre));
+    // Goutte : bords doux, tête nette en bas (uv.y = 0) et traînée qui s'efface vers le haut. L'eau fait
+    // lentille : un filet de lumière plus vif au centre.
+    // (uv bornés : avec le MSAA, ils débordent un peu aux bords du quad, et pow d'un négatif donne NaN.)
+    let x = clamp(i.uv.x, -1.0, 1.0);
+    let y = saturate(i.uv.y);
+    let travers = exp(-x * x * 3.5);
+    let long = smoothstep(0.0, 0.06, y) * pow(1.0 - y, 1.5);
+    let coeur = exp(-x * x * 24.0);
+    // Une goutte est transparente : elle ajoute la lumière qu'elle renvoie, sans rien cacher (alpha nul en
+    // prémultiplié). Mélangée normalement, elle faisait des points sombres devant un ciel plus lumineux qu'elle.
+    let a = i.alpha * travers * long * 0.6;
+    return vec4<f32>(lumiere * (1.0 + 1.4 * coeur) * a, 0.0);
 }
