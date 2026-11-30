@@ -1,0 +1,256 @@
+//! Démo jouable : le voilier pirate sur l'océan de `mcf_meteo`.
+//!
+//! `cargo run -p mcf_navire --example demo_navire --release`
+//!
+//! Touches (physiques, AZERTY entre parenthèses) :
+//! - A / D (Q / D) : barre à bâbord / tribord (relâcher : la barre revient au centre) ;
+//! - W / S (Z / S) : établir / réduire la toile ;
+//! - 1 à 5 : Clair, Nuageux, Pluie, Tempête, Neige (transition de 8 s) ;
+//! - clic droit + souris : tourner autour du navire ; molette : distance.
+//!
+//! `MCF_PRESET=tempete|clair|pluie|neige` au départ ; `MCF_CAPTURE=fichier.png` (+ `MCF_IMAGES=n`) : capture puis
+//! quitte ; `MCF_BARRE=-1..1` : barre tenue (essais sans clavier).
+
+use bevy::camera::Exposure;
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
+use bevy::light::atmosphere::ScatteringMedium;
+use bevy::light::light_consts::lux;
+use bevy::light::{Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfigBuilder};
+use bevy::pbr::AtmosphereSettings;
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use mcf_meteo::{
+    CameraMeteo, ChangerMeteo, McfMateriauMeteoPlugin, McfMeteoPlugin, McfOceanPlugin, McfPrecipitationsPlugin,
+    PresetMeteo,
+};
+use mcf_navire::{Barre, EtatNavigation, McfNavirePlugin, McfNavireRenduPlugin, Navire, NavireAuto};
+
+fn main() {
+    App::new()
+        .add_plugins((
+            DefaultPlugins.set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "MCF Engine — navire".into(),
+                    resolution: (1600, 900).into(),
+                    ..default()
+                }),
+                ..default()
+            }),
+            McfMeteoPlugin,
+            McfPrecipitationsPlugin,
+            McfMateriauMeteoPlugin,
+            McfOceanPlugin,
+            McfNavirePlugin,
+            McfNavireRenduPlugin,
+        ))
+        .add_systems(Startup, scene)
+        .add_systems(Update, (commandes_navire, meteo, camera, tableau, capture))
+        .run();
+}
+
+#[derive(Component)]
+struct Voilier;
+
+#[derive(Component)]
+struct Tableau;
+
+/// Caméra qui suit le navire.
+#[derive(Component)]
+struct Suivi {
+    lacet: f32,
+    tangage: f32,
+    distance: f32,
+}
+
+fn scene(
+    mut commandes: Commands,
+    assets: Res<AssetServer>,
+    mut milieux: ResMut<Assets<ScatteringMedium>>,
+    mut demandes: MessageWriter<ChangerMeteo>,
+) {
+    commandes.spawn(Atmosphere::earth(milieux.add(ScatteringMedium::earth(256, 256))));
+    commandes.spawn((
+        DirectionalLight {
+            illuminance: lux::RAW_SUNLIGHT,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        CascadeShadowConfigBuilder {
+            maximum_distance: 200.0,
+            ..default()
+        }
+        .build(),
+        Transform::from_xyz(1.0, 0.45, -0.6).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+    commandes.spawn((
+        Camera3d::default(),
+        CameraMeteo,
+        Transform::from_xyz(-30.0, 10.0, 25.0).looking_at(Vec3::ZERO, Vec3::Y),
+        AtmosphereSettings::default(),
+        Exposure::SUNLIGHT,
+        Tonemapping::AcesFitted,
+        AtmosphereEnvironmentMapLight::default(),
+        Suivi {
+            lacet: 2.4,
+            tangage: 0.28,
+            distance: 34.0,
+        },
+    ));
+    commandes.spawn((
+        Voilier,
+        WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset("bateaux/voilier_pirate.glb"))),
+        NavireAuto::default(),
+        Barre::default(),
+        Transform::from_xyz(0.0, 0.5, 0.0),
+    ));
+    commandes.spawn((
+        Tableau,
+        Text::new(""),
+        TextFont {
+            font_size: bevy::text::FontSize::Px(18.0),
+            ..default()
+        },
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(16.0),
+            top: px(14.0),
+            ..default()
+        },
+        TextShadow::default(),
+    ));
+    let preset = match std::env::var("MCF_PRESET").as_deref() {
+        Ok("tempete") => PresetMeteo::Tempete,
+        Ok("clair") => PresetMeteo::Clair,
+        Ok("pluie") => PresetMeteo::Pluie,
+        Ok("neige") => PresetMeteo::Neige,
+        _ => PresetMeteo::Nuageux,
+    };
+    demandes.write(ChangerMeteo {
+        cible: preset.etat(),
+        duree_s: 0.0,
+    });
+}
+
+fn commandes_navire(
+    clavier: Res<ButtonInput<KeyCode>>,
+    temps: Res<Time>,
+    mut navires: Query<&mut Barre, With<Voilier>>,
+) {
+    let dt = temps.delta_secs();
+    let tenue: Option<f32> = std::env::var("MCF_BARRE").ok().and_then(|v| v.parse().ok());
+    for mut b in &mut navires {
+        let mut voulu = 0.0;
+        if clavier.pressed(KeyCode::KeyA) {
+            voulu -= 1.0;
+        }
+        if clavier.pressed(KeyCode::KeyD) {
+            voulu += 1.0;
+        }
+        let voulu = tenue.unwrap_or(voulu);
+        // La barre se manœuvre (≈ 1,5 s de butée à butée), elle ne saute pas.
+        b.barre += (voulu - b.barre).clamp(-1.4 * dt, 1.4 * dt);
+        if clavier.pressed(KeyCode::KeyW) {
+            b.voilure = (b.voilure + 0.35 * dt).min(1.0);
+        }
+        if clavier.pressed(KeyCode::KeyS) {
+            b.voilure = (b.voilure - 0.35 * dt).max(0.0);
+        }
+    }
+}
+
+fn meteo(clavier: Res<ButtonInput<KeyCode>>, mut demandes: MessageWriter<ChangerMeteo>) {
+    let choix = [
+        (KeyCode::Digit1, PresetMeteo::Clair),
+        (KeyCode::Digit2, PresetMeteo::Nuageux),
+        (KeyCode::Digit3, PresetMeteo::Pluie),
+        (KeyCode::Digit4, PresetMeteo::Tempete),
+        (KeyCode::Digit5, PresetMeteo::Neige),
+    ];
+    for (touche, preset) in choix {
+        if clavier.just_pressed(touche) {
+            demandes.write(ChangerMeteo {
+                cible: preset.etat(),
+                duree_s: 8.0,
+            });
+        }
+    }
+}
+
+fn camera(
+    souris: Res<ButtonInput<MouseButton>>,
+    mouvement: Res<AccumulatedMouseMotion>,
+    molette: Res<AccumulatedMouseScroll>,
+    temps: Res<Time>,
+    navires: Query<&GlobalTransform, With<Voilier>>,
+    mut cameras: Query<(&mut Transform, &mut Suivi)>,
+) {
+    let Ok(navire) = navires.single() else {
+        return;
+    };
+    let Ok((mut t, mut s)) = cameras.single_mut() else {
+        return;
+    };
+    if souris.pressed(MouseButton::Right) {
+        s.lacet -= mouvement.delta.x * 0.005;
+        s.tangage = (s.tangage + mouvement.delta.y * 0.004).clamp(0.03, 1.3);
+    }
+    s.distance = (s.distance * (1.0 - molette.delta.y * 0.1)).clamp(8.0, 250.0);
+    let cible = navire.translation() + Vec3::Y * 5.0;
+    let (sl, cl) = bevy::math::ops::sin_cos(s.lacet);
+    let (st, ct) = bevy::math::ops::sin_cos(s.tangage);
+    let voulu = cible + Vec3::new(cl * ct, st, sl * ct) * s.distance;
+    // Suivi souple : la caméra ne tremble pas avec la houle.
+    let k = (temps.delta_secs() * 4.0).min(1.0);
+    t.translation = t.translation.lerp(voulu, k);
+    t.look_at(cible, Vec3::Y);
+}
+
+fn tableau(
+    navires: Query<(&EtatNavigation, &Barre, &Navire), With<Voilier>>,
+    meteo: Res<mcf_meteo::EtatMeteo>,
+    mut textes: Query<&mut Text, With<Tableau>>,
+) {
+    let Ok(mut texte) = textes.single_mut() else {
+        return;
+    };
+    let Ok((e, b, n)) = navires.single() else {
+        texte.0 = "Chargement du navire…".into();
+        return;
+    };
+    let vent = e.vent_reel.length();
+    let gonflees = n.voiles.iter().map(|v| v.gonflement).sum::<f32>() / n.voiles.len().max(1) as f32;
+    texte.0 = format!(
+        "{:.1} nœuds · {}\nVent {:.0} nd ({:.0} m/s) à {:.0}° du cap · gîte {:+.0}°\nToile {:.0} % · voiles pleines à {:.0} % · barre {:+.0}°\nHoule : vent {:.0} m/s, fetch {:.0} km\n\nQ/D barre · Z/S toile · 1-5 météo · clic droit : caméra",
+        e.vitesse_noeuds,
+        e.allure.nom(),
+        vent * mcf_navire::physique::NOEUDS_PAR_MS,
+        vent,
+        e.angle_vent_deg,
+        e.gite_deg,
+        b.voilure * 100.0,
+        gonflees * 100.0,
+        b.barre * mcf_navire::physique::BARRE_MAX_DEG,
+        meteo.vent_vitesse,
+        meteo.fetch_km,
+    );
+}
+
+fn capture(mut commandes: Commands, mut images: Local<u32>, mut sortie: MessageWriter<AppExit>) {
+    let Ok(chemin) = std::env::var("MCF_CAPTURE") else {
+        return;
+    };
+    let n: u32 = std::env::var("MCF_IMAGES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(600);
+    *images += 1;
+    if *images == n {
+        commandes
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(chemin));
+    }
+    if *images == n + 20 {
+        sortie.write(AppExit::Success);
+    }
+}

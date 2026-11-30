@@ -1,0 +1,475 @@
+//! Physique d'un navire : corps rigide à 6 degrés de liberté, intégré à pas fixe (`FixedUpdate`), sans moteur
+//! physique externe — le même calcul tourne sur le client et sur le serveur (autorité), avec la même houle
+//! ([`mcf_meteo::Ocean`]) et le même vent ([`mcf_meteo::ChampVent`]).
+//!
+//! Forces : poids au centre de masse ; par tranche de carène, poussée d'Archimède (immersion partielle) et
+//! résistance de l'eau (faible vers l'avant, forte de côté : la quille, et verticalement : amortissement du
+//! tangage et du roulis) ; gouvernail (portance à l'arrière, proportionnelle au carré de la vitesse) ; voiles
+//! (vent apparent, voir [`crate::voile`]). La gîte, le tangage et le roulis en découlent : rien n'est scripté.
+
+use bevy::prelude::*;
+
+use crate::carene::{Carene, immersion};
+use crate::voile::{INCIDENCE_FASEYEMENT_DEG, Voile, force_voile, reglage_optimal};
+
+/// Pesanteur (m/s²).
+pub const G: f32 = 9.81;
+/// Masse volumique de l'eau de mer (kg/m³).
+pub const RHO_EAU: f32 = 1025.0;
+/// Mètres par seconde → nœuds.
+pub const NOEUDS_PAR_MS: f32 = 1.943_844;
+/// Angle maximal de barre (degrés).
+pub const BARRE_MAX_DEG: f32 = 35.0;
+
+/// Résistance de l'eau par m³ immergé, dans le repère du navire (x avant, y haut, z travers).
+#[derive(Debug, Clone, Copy, PartialEq, Reflect)]
+pub struct Resistance {
+    /// Terme linéaire (N par m/s et par m³).
+    pub lineaire: Vec3,
+    /// Terme quadratique (N par (m/s)² et par m³).
+    pub quadratique: Vec3,
+    /// Amortissement angulaire propre (1/s), en plus de celui que donnent les tranches.
+    pub angulaire: f32,
+}
+
+impl Default for Resistance {
+    fn default() -> Self {
+        Self {
+            // Avant : coque fine (≈ 250 N à 1 m/s pour 20 m³ immergés) ; travers : quille ; vertical : tangage et
+            // pilonnement amortis à ~30 % du critique pour un voilier de 20 t.
+            lineaire: Vec3::new(5.0, 2700.0, 300.0),
+            quadratique: Vec3::new(12.5, 400.0, 300.0),
+            angulaire: 0.15,
+        }
+    }
+}
+
+/// Gouvernail.
+#[derive(Debug, Clone, Copy, PartialEq, Reflect)]
+pub struct Gouvernail {
+    /// Position (repère du navire).
+    pub position: Vec3,
+    /// Surface (m²).
+    pub surface_m2: f32,
+}
+
+/// Description physique d'un navire. Construite par [`Navire::nouveau`] (ou automatiquement depuis le modèle avec
+/// [`crate::NavireAuto`]).
+#[derive(Component, Debug, Clone)]
+pub struct Navire {
+    /// Masse (kg).
+    pub masse_kg: f32,
+    /// Centre de masse (repère du navire) : bas, c'est le lest qui redresse le navire.
+    pub centre_masse: Vec3,
+    /// Inertie (kg·m²) autour des axes du navire, au centre de masse.
+    pub inertie: Vec3,
+    /// Carène.
+    pub carene: Carene,
+    /// Gréement.
+    pub voiles: Vec<Voile>,
+    /// Gouvernail.
+    pub gouvernail: Gouvernail,
+    /// Résistance de l'eau.
+    pub resistance: Resistance,
+}
+
+impl Navire {
+    /// Navire d'après sa carène et sa masse. `centre_masse` : `None` = centroïde de la carène, abaissé de 40 % de
+    /// sa hauteur au-dessus de la quille (lest). Inertie : masse répartie comme le volume de la carène, +20 % pour
+    /// la mâture. Gouvernail à l'arrière, 5 % de la surface du plan de dérive.
+    pub fn nouveau(carene: Carene, masse_kg: f32, centre_masse: Option<Vec3>, voiles: Vec<Voile>) -> Self {
+        let c = carene.centroide();
+        let com = centre_masse.unwrap_or(Vec3::new(c.x, carene.min.y + (c.y - carene.min.y) * 0.6, 0.0));
+        let volume = carene.volume().max(1e-6);
+        let mut i = Vec3::ZERO;
+        for t in carene.tranches() {
+            let m = masse_kg * t.volume / volume;
+            let r = t.centre - com;
+            i += m * Vec3::new(r.y * r.y + r.z * r.z, r.x * r.x + r.z * r.z, r.x * r.x + r.y * r.y);
+        }
+        let i = (i * 1.2).max(Vec3::splat(1.0));
+        let longueur = carene.max.x - carene.min.x;
+        let tirant = carene.flottaison_au_repos(masse_kg, RHO_EAU) - carene.min.y;
+        let gouvernail = Gouvernail {
+            position: Vec3::new(carene.min.x, carene.min.y + tirant * 0.5, 0.0),
+            surface_m2: (0.05 * longueur * tirant).max(0.2),
+        };
+        Self {
+            masse_kg,
+            centre_masse: com,
+            inertie: i,
+            carene,
+            voiles,
+            gouvernail,
+            resistance: Resistance::default(),
+        }
+    }
+}
+
+/// Vitesses du navire.
+#[derive(Component, Debug, Clone, Copy, Default, PartialEq, Reflect)]
+pub struct Mouvement {
+    /// Vitesse du centre de masse (m/s, monde).
+    pub vitesse: Vec3,
+    /// Vitesse angulaire (rad/s, monde).
+    pub vitesse_angulaire: Vec3,
+}
+
+/// Ordres de l'équipage (le jeu les écrit : joueur, IA, réseau).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Reflect)]
+pub struct Barre {
+    /// Barre, −1 (bâbord) à 1 (tribord).
+    pub barre: f32,
+    /// Voilure établie, 0 (voiles serrées) à 1 (toute la toile).
+    pub voilure: f32,
+    /// L'équipage règle les voiles tout seul (sinon le jeu écrit `Voile::reglage_deg`).
+    pub reglage_auto: bool,
+}
+
+impl Default for Barre {
+    fn default() -> Self {
+        Self {
+            barre: 0.0,
+            voilure: 1.0,
+            reglage_auto: true,
+        }
+    }
+}
+
+/// Allure (angle entre le cap et la direction d'où vient le vent réel).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Reflect)]
+pub enum Allure {
+    /// Moins de 35° : zone morte, on n'avance pas à la voile.
+    #[default]
+    BoutAuVent,
+    /// 35° à 60°.
+    Pres,
+    /// 60° à 110°.
+    Travers,
+    /// 110° à 160°.
+    Largue,
+    /// Plus de 160°.
+    VentArriere,
+}
+
+impl Allure {
+    /// Allure pour un angle au vent réel (degrés, 0 = vent de face).
+    pub fn depuis_angle(deg: f32) -> Self {
+        match deg.abs() {
+            a if a < 35.0 => Self::BoutAuVent,
+            a if a < 60.0 => Self::Pres,
+            a if a < 110.0 => Self::Travers,
+            a if a < 160.0 => Self::Largue,
+            _ => Self::VentArriere,
+        }
+    }
+
+    /// Nom affiché.
+    pub const fn nom(self) -> &'static str {
+        match self {
+            Self::BoutAuVent => "bout au vent",
+            Self::Pres => "près",
+            Self::Travers => "vent de travers",
+            Self::Largue => "largue",
+            Self::VentArriere => "vent arrière",
+        }
+    }
+}
+
+/// État lisible du navire (interface, son, réseau), recalculé à chaque pas.
+#[derive(Component, Debug, Clone, Copy, Default, PartialEq, Reflect)]
+pub struct EtatNavigation {
+    /// Vitesse sur l'avant (nœuds).
+    pub vitesse_noeuds: f32,
+    /// Vitesse horizontale totale (m/s).
+    pub vitesse_sol: f32,
+    /// Gîte (degrés, positive sur tribord).
+    pub gite_deg: f32,
+    /// Vent réel (m/s, monde).
+    pub vent_reel: Vec3,
+    /// Vent apparent (m/s, monde).
+    pub vent_apparent: Vec3,
+    /// Angle du vent réel au cap (degrés, 0 = de face).
+    pub angle_vent_deg: f32,
+    /// Allure.
+    pub allure: Allure,
+    /// Part de la carène sous l'eau (0 à 1).
+    pub immersion: f32,
+}
+
+/// Réglages globaux de la navigation.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Reflect)]
+pub struct ReglagesNavigation {
+    /// Facteur « spectacle » sur les vitesses : 1 = physique, 1,6 = 60 % plus rapide (la résistance à l'avance est
+    /// divisée par son carré). Logique gardée : les allures, la gîte et les manœuvres ne changent pas.
+    pub spectacle: f32,
+    /// Sous-pas par pas fixe.
+    pub sous_pas: u32,
+}
+
+impl Default for ReglagesNavigation {
+    fn default() -> Self {
+        Self {
+            spectacle: 1.6,
+            sous_pas: 2,
+        }
+    }
+}
+
+/// Un pas de simulation. `eau(x, z)` : hauteur de l'eau ; `vent(p)` : vent réel au point `p` (monde). Fonction
+/// pure : testable et rejouable (serveur).
+#[allow(clippy::too_many_arguments)]
+pub fn pas_simulation(
+    navire: &mut Navire,
+    t: &mut Transform,
+    m: &mut Mouvement,
+    barre: &Barre,
+    eau: &dyn Fn(f32, f32) -> f32,
+    vent: &dyn Fn(Vec3) -> Vec3,
+    reglages: &ReglagesNavigation,
+    dt: f32,
+) -> EtatNavigation {
+    let dt = if dt.is_finite() { dt.clamp(0.0, 0.1) } else { 0.0 };
+    let rot = t.rotation;
+    let inv = rot.inverse();
+    let com = t.translation + rot * navire.centre_masse;
+    let mut force = Vec3::NEG_Y * navire.masse_kg * G;
+    let mut couple = Vec3::ZERO;
+    let vitesse_point = |p: Vec3| m.vitesse + m.vitesse_angulaire.cross(p - com);
+    let s = reglages.spectacle.max(0.1);
+    let mut res = navire.resistance;
+    res.lineaire.x /= s * s;
+    res.quadratique.x /= s * s;
+
+    // 1. Carène : Archimède et résistance de l'eau, tranche par tranche.
+    let (mut immerge, total) = (0.0, navire.carene.volume().max(1e-6));
+    for col in &navire.carene.colonnes {
+        let Some(milieu) = col.tranches.get(col.tranches.len() / 2) else {
+            continue;
+        };
+        let pm = t.translation + rot * milieu.centre;
+        let h = eau(pm.x, pm.z);
+        for tr in &col.tranches {
+            let c = t.translation + rot * tr.centre;
+            let v = tr.volume * immersion(h - c.y, tr.hauteur);
+            if v <= 0.0 {
+                continue;
+            }
+            immerge += v;
+            let vl = inv * vitesse_point(c);
+            let fl = -v * (res.lineaire * vl + res.quadratique * vl * vl.abs());
+            let f = Vec3::Y * RHO_EAU * G * v + rot * fl;
+            force += f;
+            couple += (c - com).cross(f);
+        }
+    }
+    let part = (immerge / total).clamp(0.0, 1.0);
+
+    // 2. Gouvernail : portance latérale ∝ vitesse² de l'eau sur la pelle (barre tribord : l'arrière part sur bâbord).
+    {
+        let g = navire.gouvernail;
+        let p = t.translation + rot * g.position;
+        let u = (inv * vitesse_point(p)).x;
+        let angle = (barre.barre.clamp(-1.0, 1.0) * BARRE_MAX_DEG).to_radians();
+        let q = 0.5 * RHO_EAU * g.surface_m2 * s * u * u.abs();
+        let fl = Vec3::new(
+            -q.abs() * 0.1 * bevy::math::ops::sin(angle).abs(),
+            0.0,
+            -q * 1.2 * bevy::math::ops::sin(2.0 * angle),
+        );
+        let f = rot * fl * part.min(1.0).max(0.0).sqrt();
+        force += f;
+        couple += (p - com).cross(f);
+    }
+
+    // 3. Voiles.
+    let haut = rot * Vec3::Y;
+    let mut vent_reel = Vec3::ZERO;
+    let mut vent_apparent = Vec3::ZERO;
+    for voile in &mut navire.voiles {
+        let p = t.translation + rot * voile.centre;
+        let w = vent(p);
+        vent_reel = w;
+        let apparent = w - vitesse_point(p);
+        vent_apparent = apparent;
+        let mut al = inv * apparent;
+        al.y = 0.0;
+        if barre.reglage_auto {
+            // L'équipage borde à son rythme (30° par seconde), pas instantanément.
+            let vise = reglage_optimal(voile, al);
+            let ecart = vise - voile.reglage_deg;
+            voile.reglage_deg += ecart.clamp(-30.0 * dt, 30.0 * dt);
+        }
+        let surface = voile.surface_m2 * barre.voilure.clamp(0.0, 1.0) * haut.y.max(0.0);
+        let (fl, alpha, cote) = force_voile(al, voile.normale(voile.reglage_deg), surface);
+        let f = rot * fl;
+        force += f;
+        couple += (p - com).cross(f);
+        let force_vent = (al.length() / 12.0).clamp(0.0, 1.0);
+        let fasey = if al.length() > 1.5 {
+            1.0 - (alpha.to_degrees() / INCIDENCE_FASEYEMENT_DEG).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        voile.faseyement = fasey;
+        voile.gonflement = (force_vent * (1.0 - fasey) * barre.voilure.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        voile.cote = cote;
+        voile.force = f;
+    }
+
+    // 4. Amortissement angulaire propre, puis intégration (Euler semi-implicite ; masse ajoutée de l'eau : +15 %).
+    let i_monde_inv = |v: Vec3| rot * ((inv * v) / navire.inertie);
+    couple -= m.vitesse_angulaire * res.angulaire * (navire.inertie.length() / 3f32.sqrt());
+    m.vitesse += force / (navire.masse_kg * 1.15) * dt;
+    m.vitesse_angulaire += i_monde_inv(couple) * dt;
+    if !m.vitesse.is_finite() || !m.vitesse_angulaire.is_finite() {
+        *m = Mouvement::default();
+    }
+    // Le point suivi est le centre de masse : l'origine du modèle tourne autour de lui.
+    let com_suivant = com + m.vitesse * dt;
+    let w = m.vitesse_angulaire * dt;
+    let rot_suivante = if w.length_squared() > 1e-12 {
+        (Quat::from_scaled_axis(w) * rot).normalize()
+    } else {
+        rot
+    };
+    t.rotation = rot_suivante;
+    t.translation = com_suivant - rot_suivante * navire.centre_masse;
+
+    // 5. État lisible.
+    let avant = rot_suivante * Vec3::X;
+    let avant_h = Vec3::new(avant.x, 0.0, avant.z).normalize_or(Vec3::X);
+    let vient_de = -Vec3::new(vent_reel.x, 0.0, vent_reel.z).normalize_or(Vec3::X);
+    let angle_vent = bevy::math::ops::acos(avant_h.dot(vient_de).clamp(-1.0, 1.0)).to_degrees();
+    let tribord = rot_suivante * Vec3::Z;
+    EtatNavigation {
+        vitesse_noeuds: m.vitesse.dot(avant_h) * NOEUDS_PAR_MS,
+        vitesse_sol: Vec3::new(m.vitesse.x, 0.0, m.vitesse.z).length(),
+        gite_deg: bevy::math::ops::asin((-tribord.y).clamp(-1.0, 1.0)).to_degrees(),
+        vent_reel,
+        vent_apparent,
+        angle_vent_deg: angle_vent,
+        allure: Allure::depuis_angle(angle_vent),
+        immersion: part,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::voile::TypeVoile;
+
+    fn voilier() -> Navire {
+        let carene = Carene::boite(14.0, 4.4, 3.0, 0.5);
+        let voile = Voile {
+            nom: "grand".into(),
+            type_voile: TypeVoile::Carree,
+            centre: Vec3::new(1.5, 8.0, 0.0),
+            pivot: Vec3::new(1.0, 8.0, 0.0),
+            surface_m2: 90.0,
+            reglage_deg: 0.0,
+            gonflement: 0.0,
+            faseyement: 0.0,
+            cote: 1.0,
+            force: Vec3::ZERO,
+        };
+        Navire::nouveau(carene, 40_000.0, Some(Vec3::new(0.0, 0.6, 0.0)), vec![voile])
+    }
+
+    fn simuler(
+        n: &mut Navire,
+        t: &mut Transform,
+        m: &mut Mouvement,
+        b: &Barre,
+        vent: Vec3,
+        secondes: f32,
+    ) -> EtatNavigation {
+        let r = ReglagesNavigation::default();
+        let mut e = EtatNavigation::default();
+        let dt = 1.0 / 120.0;
+        for _ in 0..(secondes / dt) as u32 {
+            e = pas_simulation(n, t, m, b, &|_, _| 0.0, &|_| vent, &r, dt);
+        }
+        e
+    }
+
+    #[test]
+    fn flotte_a_son_tirant_d_eau_en_eau_calme() {
+        let mut n = voilier();
+        let attendu = -n.carene.flottaison_au_repos(n.masse_kg, RHO_EAU);
+        let mut t = Transform::from_xyz(0.0, 1.0, 0.0);
+        let mut m = Mouvement::default();
+        let sans_toile = Barre {
+            voilure: 0.0,
+            ..default()
+        };
+        simuler(&mut n, &mut t, &mut m, &sans_toile, Vec3::ZERO, 30.0);
+        assert!((t.translation.y - attendu).abs() < 0.05, "{} vs {attendu}", t.translation.y);
+        assert!(m.vitesse.length() < 0.05, "au repos : {}", m.vitesse);
+    }
+
+    #[test]
+    fn se_redresse_apres_une_gite() {
+        let mut n = voilier();
+        let y = -n.carene.flottaison_au_repos(n.masse_kg, RHO_EAU);
+        let mut t = Transform::from_xyz(0.0, y, 0.0).with_rotation(Quat::from_rotation_x(0.35));
+        let mut m = Mouvement::default();
+        let b = Barre {
+            voilure: 0.0,
+            ..default()
+        };
+        let e = simuler(&mut n, &mut t, &mut m, &b, Vec3::ZERO, 40.0);
+        assert!(e.gite_deg.abs() < 2.0, "gîte restante {}", e.gite_deg);
+    }
+
+    #[test]
+    fn avance_vent_arriere_et_gite_vent_de_travers() {
+        let mut n = voilier();
+        let y = -n.carene.flottaison_au_repos(n.masse_kg, RHO_EAU);
+        let mut t = Transform::from_xyz(0.0, y, 0.0);
+        let mut m = Mouvement::default();
+        // Vent arrière de 10 m/s (souffle vers +X).
+        let e = simuler(&mut n, &mut t, &mut m, &Barre::default(), Vec3::X * 10.0, 60.0);
+        assert!(e.vitesse_noeuds > 3.0, "vitesse {} nd", e.vitesse_noeuds);
+        assert_eq!(e.allure, Allure::VentArriere);
+        // Vent de travers (souffle vers +Z, vient de bâbord) : on avance et on gîte sous le vent (tribord).
+        let mut t = Transform::from_xyz(0.0, y, 0.0);
+        let mut m = Mouvement::default();
+        let e = simuler(&mut n, &mut t, &mut m, &Barre::default(), Vec3::Z * 10.0, 60.0);
+        assert!(e.vitesse_noeuds > 1.0, "vitesse {} nd", e.vitesse_noeuds);
+        assert!(e.gite_deg > 0.3, "gîte sous le vent attendue : {}", e.gite_deg);
+        assert!(e.gite_deg < 30.0, "chavire presque : {}", e.gite_deg);
+    }
+
+    #[test]
+    fn la_barre_fait_tourner_quand_on_avance() {
+        let mut n = voilier();
+        let y = -n.carene.flottaison_au_repos(n.masse_kg, RHO_EAU);
+        let mut t = Transform::from_xyz(0.0, y, 0.0);
+        let mut m = Mouvement {
+            vitesse: Vec3::X * 4.0,
+            ..default()
+        };
+        let b = Barre {
+            barre: 1.0,
+            voilure: 0.0,
+            ..default()
+        };
+        simuler(&mut n, &mut t, &mut m, &b, Vec3::ZERO, 6.0);
+        // Barre à tribord : l'avant part vers +Z (tribord).
+        let avant = t.rotation * Vec3::X;
+        assert!(avant.z > 0.1, "cap {avant}");
+    }
+
+    #[test]
+    fn zone_morte_on_n_avance_pas_face_au_vent() {
+        let mut n = voilier();
+        let y = -n.carene.flottaison_au_repos(n.masse_kg, RHO_EAU);
+        let mut t = Transform::from_xyz(0.0, y, 0.0);
+        let mut m = Mouvement::default();
+        // Vent de face (souffle vers −X).
+        let e = simuler(&mut n, &mut t, &mut m, &Barre::default(), Vec3::NEG_X * 10.0, 30.0);
+        assert!(e.vitesse_noeuds < 0.5, "{} nd face au vent", e.vitesse_noeuds);
+        assert_eq!(e.allure, Allure::BoutAuVent);
+    }
+}

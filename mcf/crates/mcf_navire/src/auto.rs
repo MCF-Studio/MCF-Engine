@@ -1,0 +1,317 @@
+//! Construction automatique d'un navire depuis son modèle glTF ([`NavireAuto`]) : carène depuis le maillage de la
+//! coque, voiles reconnues à leur nom (type, centre, surface, axe mesurés sur leur maillage), vergues associées,
+//! masse déduite d'un tirant d'eau raisonnable. Le modèle reçoit aussi la météo (mouillé, neige, givre).
+
+use bevy::math::Affine3A;
+use bevy::prelude::*;
+use mcf_meteo::MateriauMeteo;
+
+use crate::carene::Carene;
+use crate::physique::{EtatNavigation, Mouvement, Navire, RHO_EAU};
+use crate::rendu::{Sillage, VoileRendu};
+use crate::voile::{TypeVoile, Voile};
+
+/// Pose sur la racine d'un modèle de navire (`WorldAssetRoot`) : il devient un [`Navire`] dès que son modèle est
+/// chargé. Le modèle suit la convention du moteur : avant vers +X, Y en haut, origine sous la quille ou à la
+/// flottaison.
+#[derive(Component, Debug, Clone)]
+#[require(mcf_meteo::ObjetMeteo, Transform, Visibility)]
+pub struct NavireAuto {
+    /// Masse (kg). `None` : celle qui enfonce la coque de 35 % de sa hauteur.
+    pub masse_kg: Option<f32>,
+    /// Nom (ou début de nom) du nœud de la coque.
+    pub nom_coque: String,
+    /// Mots qui désignent une voile dans le nom d'un nœud (minuscules).
+    pub mots_voiles: Vec<String>,
+    /// Mots qui désignent une vergue (elle tourne avec la voile carrée la plus proche en dessous).
+    pub mots_vergues: Vec<String>,
+    /// Pas de la carène (m) : 0,5 m pour un voilier de 15 m.
+    pub pas_carene_m: f32,
+}
+
+impl Default for NavireAuto {
+    fn default() -> Self {
+        Self {
+            masse_kg: None,
+            nom_coque: "Coque".into(),
+            mots_voiles: [
+                "voile", "hunier", "foc", "misaine", "perroquet", "brigantine", "trinquette", "artimon", "sail",
+                "jib",
+            ]
+            .map(String::from)
+            .to_vec(),
+            mots_vergues: ["vergue", "yard"].map(String::from).to_vec(),
+            pas_carene_m: 0.5,
+        }
+    }
+}
+
+/// Un maillage du modèle, dans le repère de la racine.
+struct Piece {
+    entite: Entity,
+    sommets: Vec<Vec3>,
+    triangles: Vec<[Vec3; 3]>,
+    /// Sommets dans le repère du maillage (pour le shader des voiles).
+    locaux: Vec<Vec3>,
+}
+
+fn piece(entite: Entity, mesh: &Mesh, rel: Affine3A) -> Option<Piece> {
+    let locaux: Vec<Vec3> = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)?
+        .as_float3()?
+        .iter()
+        .map(|p| Vec3::from_array(*p))
+        .collect();
+    let sommets: Vec<Vec3> = locaux.iter().map(|p| rel.transform_point3(*p)).collect();
+    let indices: Vec<usize> = match mesh.indices() {
+        Some(i) => i.iter().collect(),
+        None => (0..sommets.len()).collect(),
+    };
+    let triangles = indices
+        .chunks_exact(3)
+        .filter_map(|t| Some([*sommets.get(t[0])?, *sommets.get(t[1])?, *sommets.get(t[2])?]))
+        .collect();
+    Some(Piece {
+        entite,
+        sommets,
+        triangles,
+        locaux,
+    })
+}
+
+fn englobant(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
+    points.fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(a, b), p| {
+        (a.min(p), b.max(p))
+    })
+}
+
+/// Voile d'après ses morceaux de maillage : axe le plus mince = normale (X : voile carrée, Z : longitudinale),
+/// surface = aire projetée sur son plan (divisée par deux si le maillage a les deux faces).
+fn voile_de(nom: &str, pieces: &[&Piece]) -> Option<Voile> {
+    let (min, max) = englobant(pieces.iter().flat_map(|p| p.sommets.iter().copied()));
+    let e = max - min;
+    if !e.is_finite() || e.max_element() <= 0.0 {
+        return None;
+    }
+    let type_voile = if e.x <= e.z { TypeVoile::Carree } else { TypeVoile::Longitudinale };
+    let axe = match type_voile {
+        TypeVoile::Carree => Vec3::X,
+        TypeVoile::Longitudinale => Vec3::Z,
+    };
+    let (mut absolue, mut signee, mut centre) = (0.0f32, 0.0f32, Vec3::ZERO);
+    for t in pieces.iter().flat_map(|p| p.triangles.iter()) {
+        let a = 0.5 * (t[1] - t[0]).cross(t[2] - t[0]).dot(axe);
+        absolue += a.abs();
+        signee += a;
+        centre += (t[0] + t[1] + t[2]) / 3.0 * a.abs();
+    }
+    if absolue <= 1e-4 {
+        return None;
+    }
+    let centre = centre / absolue;
+    // Deux faces (ou voile épaissie) : les aires signées s'annulent.
+    let surface = if signee.abs() < 0.3 * absolue {
+        absolue * 0.5
+    } else {
+        absolue
+    };
+    Some(Voile {
+        nom: nom.to_owned(),
+        type_voile,
+        centre,
+        pivot: Vec3::new(centre.x, centre.y, 0.0),
+        surface_m2: surface,
+        reglage_deg: 0.0,
+        gonflement: 0.0,
+        faseyement: 0.0,
+        cote: 1.0,
+        force: Vec3::ZERO,
+    })
+}
+
+/// Construit les navires dont le modèle est prêt (maillages chargés, transformations propagées, matériaux météo
+/// posés).
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(crate) fn construire(
+    mut commandes: Commands,
+    racines: Query<(Entity, &NavireAuto, &GlobalTransform), Without<Navire>>,
+    enfants: Query<&Children>,
+    noeuds: Query<(Option<&Name>, &GlobalTransform, &Transform, Option<&ChildOf>)>,
+    maillages_q: Query<&Mesh3d>,
+    standards: Query<(), With<MeshMaterial3d<StandardMaterial>>>,
+    meteo_mats: Option<Res<Assets<MateriauMeteo>>>,
+    maillages: Res<Assets<Mesh>>,
+    mut attente: Local<std::collections::HashMap<Entity, u8>>,
+) {
+    for (racine, auto, gt_racine) in &racines {
+        let descendants: Vec<Entity> = enfants.iter_descendants(racine).collect();
+        let avec_maillage: Vec<Entity> = descendants
+            .iter()
+            .copied()
+            .filter(|e| maillages_q.contains(*e))
+            .collect();
+        if avec_maillage.is_empty()
+            || avec_maillage
+                .iter()
+                .any(|e| maillages_q.get(*e).is_ok_and(|m| maillages.get(&m.0).is_none()))
+            // Matériaux météo pas encore posés sur le modèle (`ObjetMeteo`) : on attend, sinon ils remplaceraient
+            // ceux des voiles après coup.
+            || (meteo_mats.is_some() && avec_maillage.iter().any(|e| standards.contains(*e)))
+        {
+            continue;
+        }
+        // Deux images de suite prêtes : les transformations du modèle sont propagées.
+        let n = attente.entry(racine).or_insert(0);
+        *n += 1;
+        if *n < 2 {
+            continue;
+        }
+        attente.remove(&racine);
+
+        let inverse = gt_racine.affine().inverse();
+        // Nom d'un maillage : celui de son nœud glTF (le parent du maillage) ou le sien.
+        let nom_de = |e: Entity| -> String {
+            let (nom, _, _, parent) = noeuds.get(e).ok().unzip4();
+            let propre = nom.flatten().map(|n| n.as_str().to_owned()).unwrap_or_default();
+            let du_parent = parent
+                .flatten()
+                .and_then(|p| noeuds.get(p.parent()).ok())
+                .and_then(|(n, ..)| n.map(|n| n.as_str().to_owned()))
+                .unwrap_or_default();
+            format!("{du_parent} {propre}")
+        };
+        let mut pieces: Vec<(String, Piece)> = Vec::new();
+        for e in &avec_maillage {
+            let (Ok(m), Ok((_, gt, _, _))) = (maillages_q.get(*e), noeuds.get(*e)) else {
+                continue;
+            };
+            let Some(mesh) = maillages.get(&m.0) else { continue };
+            let rel = inverse * gt.affine();
+            if let Some(p) = piece(*e, mesh, rel) {
+                pieces.push((nom_de(*e).to_lowercase(), p));
+            }
+        }
+        let coque = auto.nom_coque.to_lowercase();
+        let sommets_coque: Vec<Vec3> = pieces
+            .iter()
+            .filter(|(n, _)| n.split_whitespace().any(|m| m.starts_with(&coque)))
+            .flat_map(|(_, p)| p.sommets.iter().copied())
+            .collect();
+        let Some(carene) = Carene::depuis_sommets(&sommets_coque, auto.pas_carene_m) else {
+            warn!("Navire : coque « {} » introuvable ou trop petite dans le modèle.", auto.nom_coque);
+            commandes.entity(racine).remove::<NavireAuto>();
+            continue;
+        };
+        let est_voile = |n: &str| {
+            auto.mots_voiles.iter().any(|m| n.contains(m.as_str()))
+                && !auto.mots_vergues.iter().any(|m| n.contains(m.as_str()))
+        };
+        // Voiles : regroupées par nœud (un maillage à plusieurs matériaux a plusieurs morceaux).
+        let mut groupes: Vec<(String, Vec<&Piece>)> = Vec::new();
+        for (n, p) in pieces.iter().filter(|(n, _)| est_voile(n)) {
+            let cle = n.split_whitespace().next().unwrap_or(n).to_owned();
+            match groupes.iter_mut().find(|(c, _)| *c == cle) {
+                Some((_, v)) => v.push(p),
+                None => groupes.push((cle, vec![p])),
+            }
+        }
+        let mut voiles = Vec::new();
+        let mut rendus = Vec::new();
+        for (cle, morceaux) in &groupes {
+            let Some(v) = voile_de(cle, morceaux) else { continue };
+            let index = voiles.len();
+            for p in morceaux {
+                let (lmin, lmax) = englobant(p.locaux.iter().copied());
+                rendus.push((p.entite, index, lmin, lmax, v.type_voile));
+            }
+            voiles.push(v);
+        }
+        let masse = auto.masse_kg.unwrap_or_else(|| {
+            RHO_EAU * carene.volume_sous(carene.min.y + 0.35 * (carene.max.y - carene.min.y))
+        });
+        info!(
+            "Navire construit : carène {:.1} m³ en {} colonnes, {:.1} t, {} voile(s) ({:.0} m²).",
+            carene.volume(),
+            carene.colonnes.len(),
+            masse / 1000.0,
+            voiles.len(),
+            voiles.iter().map(|v| v.surface_m2).sum::<f32>()
+        );
+        let navire = Navire::nouveau(carene, masse, None, voiles.clone());
+        // Vergues : chacune suit la voile carrée dont le haut est le plus proche sous elle.
+        let vergues: Vec<(Entity, Vec3)> = descendants
+            .iter()
+            .filter_map(|e| {
+                let (Some(nom), gt, _, _) = noeuds.get(*e).ok()? else {
+                    return None;
+                };
+                let n = nom.as_str().to_lowercase();
+                auto.mots_vergues
+                    .iter()
+                    .any(|m| n.contains(m.as_str()))
+                    .then(|| (*e, (inverse * gt.affine()).translation.into()))
+            })
+            .collect();
+        for (e, index, lmin, lmax, type_voile) in rendus {
+            let v = &voiles[index];
+            // Le nœud qui tourne : le parent du maillage (nœud glTF) ; son parent donne le repère.
+            let noeud = noeuds
+                .get(e)
+                .ok()
+                .and_then(|(.., p)| p.map(ChildOf::parent))
+                .unwrap_or(e);
+            let mut tournants = vec![noeud];
+            if type_voile == TypeVoile::Carree {
+                let haut = lmax.y.max(v.centre.y);
+                if let Some((vergue, _)) = vergues
+                    .iter()
+                    .filter(|(_, p)| p.y >= v.centre.y)
+                    .min_by(|a, b| (a.1.y - haut).abs().total_cmp(&(b.1.y - haut).abs()))
+                {
+                    tournants.push(*vergue);
+                }
+            }
+            let tournants = tournants
+                .into_iter()
+                .filter_map(|t| {
+                    let (_, gt, local, parent) = noeuds.get(t).ok()?;
+                    let parent_rel = parent
+                        .and_then(|p| noeuds.get(p.parent()).ok())
+                        .map_or(Affine3A::IDENTITY, |(_, pgt, _, _)| inverse * pgt.affine());
+                    let _ = gt;
+                    Some((t, *local, parent_rel))
+                })
+                .collect();
+            commandes.entity(e).insert(VoileRendu {
+                navire: racine,
+                index,
+                min: lmin,
+                max: lmax,
+                type_voile,
+                tournants,
+                pret: false,
+            });
+        }
+        commandes.entity(racine).insert((
+            navire,
+            Mouvement::default(),
+            EtatNavigation::default(),
+            Sillage::default(),
+        ));
+        commandes.entity(racine).insert_if_new(crate::Barre::default());
+    }
+}
+
+/// `Option<(A, B, C, D)>` → `(Option<A>, …)`.
+trait Unzip4<A, B, C, D> {
+    fn unzip4(self) -> (Option<A>, Option<B>, Option<C>, Option<D>);
+}
+
+impl<A, B, C, D> Unzip4<A, B, C, D> for Option<(A, B, C, D)> {
+    fn unzip4(self) -> (Option<A>, Option<B>, Option<C>, Option<D>) {
+        match self {
+            Some((a, b, c, d)) => (Some(a), Some(b), Some(c), Some(d)),
+            None => (None, None, None, None),
+        }
+    }
+}

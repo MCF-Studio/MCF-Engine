@@ -3995,6 +3995,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcf_navire"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "mcf_meteo",
+]
+
+[[package]]
 name = "mcf_server"
 version = "0.1.0"
 dependencies = [
