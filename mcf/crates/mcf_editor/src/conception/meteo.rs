@@ -9,6 +9,8 @@
 //! - Les matériaux texturés de la 3D (`textures::Surfaces`) sont remplacés par leur version météo
 //!   (`MateriauMeteo` : mouillé, flaques, neige) au moment où une entité les reçoit.
 //! - L'océan suit le niveau d'eau de la carte (`Manifeste::niveau_eau_m`) ; pas de niveau, pas d'océan.
+//! - Vagues de bord, écume et sable mouillé du rivage : le fond est le terrain de la carte, copié par fenêtres de
+//!   2 km autour de la caméra 3D (`SourceFond`), recopiées quand la caméra s'éloigne ou que le terrain change.
 //!
 //! Rien ici n'écrit dans la carte : la météo est un réglage de visualisation, pas une donnée du document.
 
@@ -88,6 +90,7 @@ impl Plugin for MeteoPlugin {
                 soleil,
                 brancher_materiaux,
                 rafraichir_materiaux,
+                fond_rivage,
             ),
         );
     }
@@ -382,4 +385,78 @@ pub fn fenetre(
 
 fn pourcent(v: f32) -> String {
     format!("{:>3.0} %", v.clamp(0.0, 1.0) * 100.0)
+}
+
+/// Demi-côté de la fenêtre de terrain donnée au rivage (m) : sa grille couvre 512 m autour de la caméra.
+const DEMI_FENETRE_FOND_M: f32 = 1000.0;
+/// La fenêtre est recopiée quand la caméra s'éloigne de plus de cette distance de son centre (m).
+const RECENTRAGE_FOND_M: f32 = 600.0;
+
+/// Copie d'une fenêtre du terrain final, pour `SourceFond` (fonction pure, partagée avec la tâche de fond du
+/// rivage) : bilinéaire, bornée à la fenêtre.
+struct FenetreFond {
+    origine: Vec2,
+    pas: f32,
+    n: usize,
+    h: Vec<f32>,
+}
+
+impl FenetreFond {
+    fn hauteur(&self, x: f32, z: f32) -> f32 {
+        let f =
+            ((Vec2::new(x, z) - self.origine) / self.pas).clamp(Vec2::ZERO, Vec2::splat((self.n - 1) as f32));
+        let (i, k) = ((f.x as usize).min(self.n - 2), (f.y as usize).min(self.n - 2));
+        let (tx, tz) = (f.x - i as f32, f.y - k as f32);
+        let g = |a: usize, b: usize| self.h[b * self.n + a];
+        let a = g(i, k) + (g(i + 1, k) - g(i, k)) * tx;
+        let b = g(i, k + 1) + (g(i + 1, k + 1) - g(i, k + 1)) * tx;
+        a + (b - a) * tz
+    }
+}
+
+/// Donne au rivage la forme du fond autour de la caméra 3D (sans niveau d'eau : rien). Au plus toutes les 2 s :
+/// pendant un coup de pinceau, le rivage ne se reconstruit pas à chaque image.
+fn fond_rivage(
+    mut commandes: Commands,
+    temps: Res<Time>,
+    mut projet: ResMut<Projet>,
+    cameras: Query<&GlobalTransform, With<mcf_meteo::CameraMeteo>>,
+    mut etat: Local<Option<(Vec2, mcf_carte::Revisions, f32)>>,
+) {
+    if projet.carte.manifeste.niveau_eau_m.is_none() {
+        if etat.take().is_some() {
+            commandes.remove_resource::<mcf_meteo::SourceFond>();
+        }
+        return;
+    }
+    let Some(camera) = cameras.iter().next() else {
+        return;
+    };
+    let oeil = camera.translation().xz();
+    let maintenant = temps.elapsed_secs();
+    let revisions = projet.carte.revisions;
+    let a_faire = match *etat {
+        None => true,
+        Some((centre, r, quand)) => {
+            maintenant - quand > 2.0 && (centre.distance(oeil) > RECENTRAGE_FOND_M || r != revisions)
+        }
+    };
+    if !a_faire {
+        return;
+    }
+    // Lire les dérivés ne modifie pas le projet.
+    let terrain = &projet.bypass_change_detection().carte.derive().terrain;
+    let pas = (terrain.resolution as f32).max(1.0);
+    let n = ((2.0 * DEMI_FENETRE_FOND_M / pas) as usize + 1).clamp(2, 2048);
+    let origine = oeil - Vec2::splat(DEMI_FENETRE_FOND_M);
+    let mut h = Vec::with_capacity(n * n);
+    for k in 0..n {
+        for i in 0..n {
+            let p = origine + Vec2::new(i as f32, k as f32) * pas;
+            h.push(terrain.hauteur([f64::from(p.x), f64::from(p.y)]) as f32);
+        }
+    }
+    let fenetre = std::sync::Arc::new(FenetreFond { origine, pas, n, h });
+    commandes.insert_resource(mcf_meteo::SourceFond::new(move |x, z| fenetre.hauteur(x, z)));
+    *etat = Some((oeil, revisions, maintenant));
 }
