@@ -171,6 +171,28 @@ impl Relief {
         a + (b - a) * tz
     }
 
+    /// Altitude **du maillage affiché** au point `p` : mêmes triangles que l'éditeur (diagonale de `(x1, z0)` à
+    /// `(x0, z1)` dans chaque case), pas l'interpolation bilinéaire de [`Relief::hauteur`]. Sur une maille de 4 m les
+    /// deux diffèrent de plusieurs centimètres : ce qui doit **toucher** le sol affiché (pieds) prend celle-ci.
+    pub fn hauteur_maillage(&self, p: P2) -> f64 {
+        if self.nx == 0 || self.nz == 0 {
+            return 0.0;
+        }
+        let fx = ((p[0] - self.origine[0]) / self.resolution).clamp(0.0, (self.nx - 1) as f64);
+        let fz = ((p[1] - self.origine[1]) / self.resolution).clamp(0.0, (self.nz - 1) as f64);
+        let (x0, z0) = (fx.floor() as usize, fz.floor() as usize);
+        let (x1, z1) = ((x0 + 1).min(self.nx - 1), (z0 + 1).min(self.nz - 1));
+        let (tx, tz) = (fx - x0 as f64, fz - z0 as f64);
+        let g = |x: usize, z: usize| f64::from(self.h[self.index(x, z)]);
+        if tx + tz <= 1.0 {
+            // Triangle (x0, z0), (x1, z0), (x0, z1).
+            g(x0, z0) + (g(x1, z0) - g(x0, z0)) * tx + (g(x0, z1) - g(x0, z0)) * tz
+        } else {
+            // Triangle (x1, z1), (x0, z1), (x1, z0).
+            g(x1, z1) + (g(x0, z1) - g(x1, z1)) * (1.0 - tx) + (g(x1, z0) - g(x1, z1)) * (1.0 - tz)
+        }
+    }
+
     /// Normale du terrain (Y vers le haut).
     pub fn normale(&self, p: P2) -> [f64; 3] {
         let e = self.resolution;
@@ -1000,6 +1022,38 @@ mod tests {
         assert!((a - profil.altitude(110.0)).abs() < 0.05);
         // Loin de la route : terrain d'origine.
         assert_eq!(fin.hauteur([10.0, 100.0]), src.hauteur([10.0, 100.0]));
+    }
+
+    /// Case en selle (deux coins hauts en diagonale) : le maillage affiché coupe par la diagonale (x1, z0)–(x0, z1),
+    /// l'interpolation bilinéaire passe 1 m plus bas au centre. `hauteur_maillage` suit les triangles.
+    #[test]
+    fn hauteur_du_maillage_suit_ses_triangles() {
+        let m = m();
+        let mut r = Relief::plat(&m, 0.0);
+        let (ix, iz) = (10, 10);
+        let (i10, i01) = (r.index(ix + 1, iz), r.index(ix, iz + 1));
+        r.h[i10] = 2.0;
+        r.h[i01] = 2.0;
+        let a = r.position(ix, iz);
+        let res = r.resolution;
+        let centre = [a[0] + res * 0.5, a[1] + res * 0.5];
+        assert!((r.hauteur(centre) - 1.0).abs() < 1e-9);
+        assert!(
+            (r.hauteur_maillage(centre) - 2.0).abs() < 1e-9,
+            "sur la diagonale haute"
+        );
+        // Aux sommets, les deux coïncident.
+        for q in [
+            a,
+            [a[0] + res, a[1]],
+            [a[0], a[1] + res],
+            [a[0] + res, a[1] + res],
+        ] {
+            assert!((r.hauteur(q) - r.hauteur_maillage(q)).abs() < 1e-9);
+        }
+        // Quart de case près du coin bas (x0, z0) : plan du triangle (0 + 2·tx + 2·tz).
+        let q = [a[0] + res * 0.25, a[1] + res * 0.25];
+        assert!((r.hauteur_maillage(q) - 1.0).abs() < 1e-9);
     }
 
     /// Relief ondulé : la route en suit les bosses (à peine lissées), et chaque chaussée arrive au carrefour plat à

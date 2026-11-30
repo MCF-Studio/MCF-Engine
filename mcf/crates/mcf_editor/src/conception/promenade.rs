@@ -594,7 +594,7 @@ fn marcher(
         promenade.cap += ecart * (dt * 12.0).min(1.0);
     }
     let p = promenade.position;
-    let h = projet.carte.derive().terrain.hauteur(p) as f32;
+    let h = hauteur_pieds(&mut projet.carte, p) as f32;
     let pied = Vec3::new(p[0] as f32, h, p[1] as f32);
     // Caméra : la cible suit le personnage (la caméra 3D remet sa hauteur au sol, `elevation` = hauteur du regard).
     orbite.cible = pied;
@@ -627,6 +627,29 @@ fn marcher(
         }
         promenade.allure = allure;
     }
+}
+
+/// Demi-pointure : les pieds se posent sur le point le plus haut du sol dans ce rayon (m), pour qu'aucun ne
+/// s'enfonce dans une bosse du terrain.
+const DEMI_PIED_M: f64 = 0.12;
+/// Surélévation de la chaussée et des trottoirs au-dessus du terrain terrassé (maillages de `scene`, 10 à 12 cm).
+const DESSUS_VOIRIE_M: f64 = 0.11;
+
+/// Altitude où poser les pieds : le sol **affiché** (triangles du maillage, pas l'interpolation bilinéaire qui
+/// passait jusqu'à plusieurs centimètres sous la surface vue), au plus haut sous les deux pieds, plus la chaussée
+/// sur une route ou un carrefour (sinon les pieds s'enfonçaient de 10 cm dans l'asphalte).
+fn hauteur_pieds(carte: &mut mcf_carte::Carte, p: P2) -> f64 {
+    let profils = carte.manifeste.profils;
+    let d = carte.derive();
+    let t = &d.terrain;
+    let mut h = t.hauteur_maillage(p);
+    for (dx, dz) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+        h = h.max(t.hauteur_maillage([p[0] + dx * DEMI_PIED_M, p[1] + dz * DEMI_PIED_M]));
+    }
+    if d.geo.sur_emprise(p, &profils) {
+        h += DESSUS_VOIRIE_M;
+    }
+    h
 }
 
 #[cfg(test)]
