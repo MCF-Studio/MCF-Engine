@@ -1,4 +1,4 @@
-//! Démo jouable : le voilier pirate sur l'océan de `mcf_meteo`.
+//! Démo jouable : le voilier pirate et la goélette sur l'océan de `mcf_meteo`.
 //!
 //! `cargo run -p mcf_navire --example demo_navire --release`
 //!
@@ -6,10 +6,12 @@
 //! - A / D (Q / D) : barre à bâbord / tribord (relâcher : la barre revient au centre) ;
 //! - W / S (Z / S) : établir / réduire la toile ;
 //! - 1 à 5 : Clair, Nuageux, Pluie, Tempête, Neige (transition de 8 s) ;
+//! - Tab : passer d'un navire à l'autre (barre, toile, caméra et tableau suivent) ;
 //! - clic droit + souris : tourner autour du navire ; molette : distance.
 //!
 //! `MCF_PRESET=tempete|clair|pluie|neige` au départ ; `MCF_CAPTURE=fichier.png` (+ `MCF_IMAGES=n`) : capture puis
-//! quitte ; `MCF_BARRE=-1..1` : barre tenue (essais sans clavier).
+//! quitte ; `MCF_BARRE=-1..1` : barre tenue (essais sans clavier) ; `MCF_NAVIRE=goelette` : piloter la goélette
+//! au départ.
 
 use bevy::camera::Exposure;
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -45,12 +47,20 @@ fn main() {
             McfNavireRenduPlugin,
         ))
         .add_systems(Startup, scene)
-        .add_systems(Update, (commandes_navire, meteo, camera, tableau, capture))
+        .add_systems(
+            Update,
+            (changer_navire, commandes_navire, meteo, camera, tableau, capture),
+        )
         .run();
 }
 
+/// Navire de la démo (nom affiché).
 #[derive(Component)]
-struct Voilier;
+struct Bateau(&'static str);
+
+/// Le navire piloté (un seul) : barre, toile, caméra et tableau.
+#[derive(Component)]
+struct Pilote;
 
 #[derive(Component)]
 struct Tableau;
@@ -106,13 +116,33 @@ fn scene(
             }
         },
     ));
-    commandes.spawn((
-        Voilier,
-        WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset("bateaux/voilier_pirate.glb"))),
-        NavireAuto::default(),
-        Barre::default(),
-        Transform::from_xyz(0.0, 0.5, 0.0),
-    ));
+    // Deux navires côte à côte, cap à l'est (+X). Chacun se construit depuis son modèle (`NavireAuto`).
+    let goelette_d_abord = std::env::var("MCF_NAVIRE").as_deref() == Ok("goelette");
+    for (nom, fichier, position, pilote) in [
+        (
+            "Voilier pirate",
+            "bateaux/voilier_pirate.glb",
+            Vec3::new(0.0, 0.5, 0.0),
+            !goelette_d_abord,
+        ),
+        (
+            "Goelette",
+            "bateaux/goelette.glb",
+            Vec3::new(0.0, 0.5, -60.0),
+            goelette_d_abord,
+        ),
+    ] {
+        let mut e = commandes.spawn((
+            Bateau(nom),
+            WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(fichier))),
+            NavireAuto::default(),
+            Barre::default(),
+            Transform::from_translation(position),
+        ));
+        if pilote {
+            e.insert(Pilote);
+        }
+    }
     commandes.spawn((
         Tableau,
         Text::new(""),
@@ -141,10 +171,33 @@ fn scene(
     });
 }
 
+/// Tab : le navire suivant devient le navire piloté.
+fn changer_navire(
+    mut commandes: Commands,
+    clavier: Res<ButtonInput<KeyCode>>,
+    bateaux: Query<(Entity, Has<Pilote>), With<Bateau>>,
+    mut barres: Query<&mut Barre>,
+) {
+    if !clavier.just_pressed(KeyCode::Tab) {
+        return;
+    }
+    let liste: Vec<(Entity, bool)> = bateaux.iter().collect();
+    let Some(i) = liste.iter().position(|(_, p)| *p) else {
+        return;
+    };
+    let (ancien, suivant) = (liste[i].0, liste[(i + 1) % liste.len()].0);
+    // L'ancien navire garde sa toile, barre au centre.
+    if let Ok(mut b) = barres.get_mut(ancien) {
+        b.barre = 0.0;
+    }
+    commandes.entity(ancien).remove::<Pilote>();
+    commandes.entity(suivant).insert(Pilote);
+}
+
 fn commandes_navire(
     clavier: Res<ButtonInput<KeyCode>>,
     temps: Res<Time>,
-    mut navires: Query<&mut Barre, With<Voilier>>,
+    mut navires: Query<&mut Barre, With<Pilote>>,
 ) {
     let dt = temps.delta_secs();
     let tenue: Option<f32> = std::env::var("MCF_BARRE").ok().and_then(|v| v.parse().ok());
@@ -191,7 +244,7 @@ fn camera(
     mouvement: Res<AccumulatedMouseMotion>,
     molette: Res<AccumulatedMouseScroll>,
     temps: Res<Time>,
-    navires: Query<&GlobalTransform, With<Voilier>>,
+    navires: Query<&GlobalTransform, With<Pilote>>,
     mut cameras: Query<(&mut Transform, &mut Suivi)>,
 ) {
     let Ok(navire) = navires.single() else {
@@ -216,14 +269,14 @@ fn camera(
 }
 
 fn tableau(
-    navires: Query<(&EtatNavigation, &Barre, &Navire), With<Voilier>>,
+    navires: Query<(&EtatNavigation, &Barre, &Navire, &Bateau), With<Pilote>>,
     meteo: Res<mcf_meteo::EtatMeteo>,
     mut textes: Query<&mut Text, With<Tableau>>,
 ) {
     let Ok(mut texte) = textes.single_mut() else {
         return;
     };
-    let Ok((e, b, n)) = navires.single() else {
+    let Ok((e, b, n, bateau)) = navires.single() else {
         texte.0 = "Chargement du navire…".into();
         return;
     };
@@ -231,7 +284,8 @@ fn tableau(
     let gonflees = n.voiles.iter().map(|v| v.gonflement).sum::<f32>() / n.voiles.len().max(1) as f32;
     texte.0 = format!(
         // La police par défaut n'a pas les accents : texte sans caractères spéciaux.
-        "{:.1} noeuds - {}\nVent {:.0} nd ({:.0} m/s) a {:.0} deg du cap - gite {:+.0} deg\nToile {:.0} % - voiles pleines a {:.0} % - barre {:+.0} deg\nHoule : vent {:.0} m/s, fetch {:.0} km\n\nQ/D barre - Z/S toile - 1-5 meteo - clic droit : camera",
+        "{} - {:.1} noeuds - {}\nVent {:.0} nd ({:.0} m/s) a {:.0} deg du cap - gite {:+.0} deg\nToile {:.0} % - voiles pleines a {:.0} % - barre {:+.0} deg\nHoule : vent {:.0} m/s, fetch {:.0} km\n\nQ/D barre - Z/S toile - 1-5 meteo - Tab : navire - clic droit : camera",
+        bateau.0,
         e.vitesse_noeuds,
         e.allure.nom(),
         vent * mcf_navire::physique::NOEUDS_PAR_MS,

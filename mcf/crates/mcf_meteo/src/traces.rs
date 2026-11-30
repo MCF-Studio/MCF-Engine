@@ -1,6 +1,8 @@
 //! Traces de pas dans la neige, natives : une entité marquée [`LaisseTraces`] (joueur, PNJ, animal) laisse des
-//! empreintes dès que la neige couvre le sol ([`SurfacesMeteo::neige`]). Chaque empreinte reste nette un moment, puis
-//! la neige la recouvre peu à peu (plus vite s'il neige fort) et elle disparaît. Leur nombre est plafonné.
+//! empreintes dès que la neige couvre le sol ([`SurfacesMeteo::neige`]). Une empreinte **reste** tant qu'il ne neige
+//! pas (on peut dessiner dans la neige : les joueurs le feront) ; la neige qui tombe la recouvre peu à peu, selon la
+//! quantité tombée (~4 min de forte neige) ; elle part avec la fonte. Les plus anciennes partent au-delà du plafond
+//! ([`ReglagesTraces::max_empreintes`], ~4 km de pas par défaut).
 //!
 //! L'entité doit avoir ses **pieds à son origine** (le `Transform` posé au sol), ce qui est la convention des
 //! personnages du moteur. Ses `RenderLayers` éventuels sont recopiés sur les empreintes. Sous un abri
@@ -41,11 +43,10 @@ impl Default for LaisseTraces {
 /// Réglages des traces.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct ReglagesTraces {
-    /// Empreintes vivantes au plus (les plus anciennes partent d'abord).
+    /// Empreintes vivantes au plus (les plus anciennes partent d'abord) : 6 000 pas de 0,7 m ≈ 4 km.
     pub max_empreintes: usize,
-    /// Durée pendant laquelle une empreinte reste nette (s).
-    pub nette_s: f32,
-    /// Durée du recouvrement par la neige, ensuite (s) ; raccourcie quand il neige fort.
+    /// Durée de chute de neige à pleine intensité qui recouvre entièrement une empreinte (s) ; une chute plus
+    /// faible met plus longtemps. Sans neige qui tombe, l'empreinte reste.
     pub recouvrement_s: f32,
     /// Couverture de neige au sol à partir de laquelle on marque (0 à 1).
     pub neige_min: f32,
@@ -54,9 +55,8 @@ pub struct ReglagesTraces {
 impl Default for ReglagesTraces {
     fn default() -> Self {
         Self {
-            max_empreintes: 400,
-            nette_s: 10.0,
-            recouvrement_s: 8.0,
+            max_empreintes: 6000,
+            recouvrement_s: 240.0,
             neige_min: 0.25,
         }
     }
@@ -70,7 +70,8 @@ const PALIERS: usize = 12;
 #[derive(Debug, Clone, Copy)]
 struct Empreinte {
     entite: Entity,
-    age: f32,
+    /// Part recouverte par la neige tombée depuis (0 = nette, 1 = disparue).
+    couverture: f32,
     palier: usize,
 }
 
@@ -88,14 +89,15 @@ struct DernierPas {
     gauche: bool,
 }
 
-/// Opacité (0 à 1) d'une empreinte de cet âge : nette, puis recouverte. `vitesse` > 1 quand il neige fort.
-pub fn opacite(age: f32, nette_s: f32, recouvrement_s: f32, vitesse: f32) -> f32 {
-    let t = age * vitesse.max(0.1);
-    if t <= nette_s {
-        1.0
-    } else {
-        (1.0 - (t - nette_s) / recouvrement_s.max(0.01)).clamp(0.0, 1.0)
-    }
+/// Recouvrement d'une empreinte : `couverture` augmentée de la neige tombée pendant `dt` (intensité `chute`, 0 à
+/// 1). Une première couche légère ne l'efface pas : elle reste lisible jusqu'aux deux tiers.
+pub fn recouvrir(couverture: f32, chute: f32, dt: f32, recouvrement_s: f32) -> f32 {
+    (couverture + chute.clamp(0.0, 1.0) * dt.max(0.0) / recouvrement_s.max(1.0)).clamp(0.0, 1.0)
+}
+
+/// Opacité (0 à 1) d'une empreinte à cette couverture : nette jusqu'à un tiers, puis s'efface.
+pub fn opacite(couverture: f32) -> f32 {
+    ((1.0 - couverture) / 0.67).clamp(0.0, 1.0)
 }
 
 /// Plugin des traces de pas. Nécessite [`crate::McfMeteoPlugin`] et le rendu 3D.
@@ -194,7 +196,7 @@ fn marquer(
         let entite = ec.id();
         etat.empreintes.push_back(Empreinte {
             entite,
-            age: 0.0,
+            couverture: 0.0,
             palier: 0,
         });
         while etat.empreintes.len() > reglages.max_empreintes {
@@ -214,8 +216,8 @@ fn vieillir(
     mut etat: ResMut<EtatTraces>,
 ) {
     let dt = temps.delta_secs();
-    // Il neige fort : recouvertes plus vite ; la neige fond : elles partent avec elle.
-    let vitesse = 1.0 + 1.5 * meteo.neige();
+    // Seule la neige qui tombe les recouvre ; la neige fond : elles partent avec elle.
+    let chute = meteo.neige();
     let fondue = surfaces.neige < reglages.neige_min * 0.5;
     let EtatTraces {
         empreintes,
@@ -223,8 +225,8 @@ fn vieillir(
         ..
     } = &mut *etat;
     empreintes.retain_mut(|v| {
-        v.age += dt;
-        let a = opacite(v.age, reglages.nette_s, reglages.recouvrement_s, vitesse);
+        v.couverture = recouvrir(v.couverture, chute, dt, reglages.recouvrement_s);
+        let a = opacite(v.couverture);
         if a <= 0.0 || fondue {
             commandes.entity(v.entite).try_despawn();
             return false;
@@ -244,13 +246,28 @@ fn vieillir(
 mod tests {
     use super::*;
 
+    /// Avance `secondes` par pas de 1/30 s.
+    fn sous_la_neige(chute: f32, secondes: f32) -> f32 {
+        let mut c = 0.0;
+        for _ in 0..(secondes * 30.0) as u32 {
+            c = recouvrir(c, chute, 1.0 / 30.0, 240.0);
+        }
+        c
+    }
+
     #[test]
-    fn empreinte_nette_puis_recouverte() {
-        assert_eq!(opacite(0.0, 10.0, 8.0, 1.0), 1.0);
-        assert_eq!(opacite(9.9, 10.0, 8.0, 1.0), 1.0);
-        assert!((opacite(14.0, 10.0, 8.0, 1.0) - 0.5).abs() < 1e-6);
-        assert_eq!(opacite(18.0, 10.0, 8.0, 1.0), 0.0);
-        // Forte neige : recouverte plus tôt.
-        assert_eq!(opacite(12.0, 10.0, 8.0, 2.5), 0.0);
+    fn sans_neige_qui_tombe_l_empreinte_reste() {
+        // Une heure sans chute : intacte (on peut dessiner dans la neige).
+        assert_eq!(opacite(sous_la_neige(0.0, 3600.0)), 1.0);
+    }
+
+    #[test]
+    fn la_neige_qui_tombe_la_recouvre_selon_la_quantite() {
+        // Forte neige : encore lisible après 1 min, effacée après 4 min.
+        assert_eq!(opacite(sous_la_neige(1.0, 60.0)), 1.0);
+        assert_eq!(opacite(sous_la_neige(1.0, 241.0)), 0.0);
+        // Neige faible (0,25) : 4 min ne suffisent pas.
+        let faible = opacite(sous_la_neige(0.25, 240.0));
+        assert!(faible > 0.9, "{faible}");
     }
 }

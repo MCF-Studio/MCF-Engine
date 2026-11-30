@@ -25,6 +25,10 @@ pub struct NavireAuto {
     pub mots_voiles: Vec<String>,
     /// Mots qui désignent une vergue (elle tourne avec la voile carrée la plus proche en dessous).
     pub mots_vergues: Vec<String>,
+    /// Mots qui désignent un mât (début d'un mot du nom) : axe de rotation des voiles auriques.
+    pub mots_mats: Vec<String>,
+    /// Mots qui désignent une bôme ou une corne : elles tournent avec la voile aurique de même nom.
+    pub mots_espars: Vec<String>,
     /// Pas de la carène (m) : 0,5 m pour un voilier de 15 m.
     pub pas_carene_m: f32,
 }
@@ -43,12 +47,18 @@ impl Default for NavireAuto {
                 "brigantine",
                 "trinquette",
                 "artimon",
+                "fleche",
+                "flèche",
                 "sail",
                 "jib",
             ]
             .map(String::from)
             .to_vec(),
             mots_vergues: ["vergue", "yard"].map(String::from).to_vec(),
+            mots_mats: ["mat", "mât", "mast"].map(String::from).to_vec(),
+            mots_espars: ["bome", "bôme", "corne", "boom", "gaff"]
+                .map(String::from)
+                .to_vec(),
             pas_carene_m: 0.5,
         }
     }
@@ -219,10 +229,54 @@ pub(crate) fn construire(
             commandes.entity(racine).remove::<NavireAuto>();
             continue;
         };
-        let est_voile = |n: &str| {
-            auto.mots_voiles.iter().any(|m| n.contains(m.as_str()))
-                && !auto.mots_vergues.iter().any(|m| n.contains(m.as_str()))
+        // Mots du nom du nœud (avant l'espace : le nom du maillage suit).
+        let mots = |n: &str| -> Vec<String> {
+            n.split_whitespace()
+                .next()
+                .unwrap_or(n)
+                .split(['_', '-', '.'])
+                .filter(|m| !m.is_empty())
+                .map(str::to_owned)
+                .collect()
         };
+        let commence = |n: &str, liste: &[String]| {
+            mots(n)
+                .iter()
+                .any(|m| liste.iter().any(|l| m.starts_with(l.as_str())))
+        };
+        // Le rôle d'un nœud se lit à son premier mot (« Mat_Misaine » est un mât, « Voile_Misaine » une voile :
+        // misaine, artimon… nomment aussi bien le mât que sa voile).
+        let premier = |n: &str| mots(n).into_iter().next().unwrap_or_default();
+        let debute = |n: &str, liste: &[String]| {
+            let p = premier(n);
+            liste.iter().any(|l| p.starts_with(l.as_str()))
+        };
+        let est_espar = |n: &str| debute(n, &auto.mots_espars) || commence(n, &auto.mots_vergues);
+        let est_mat = |n: &str| debute(n, &auto.mots_mats);
+        let est_voile =
+            |n: &str| auto.mots_voiles.iter().any(|m| n.contains(m.as_str())) && !est_espar(n) && !est_mat(n);
+        // Mâts : centre en x de chaque nœud de mât.
+        let mut mats: Vec<(String, f32)> = Vec::new();
+        for (n, p) in pieces.iter().filter(|(n, _)| est_mat(n)) {
+            let (a, b) = englobant(p.sommets.iter().copied());
+            let cle = n.split_whitespace().next().unwrap_or(n).to_owned();
+            if !mats.iter().any(|(c, _)| *c == cle) {
+                mats.push((cle, (a.x + b.x) * 0.5));
+            }
+        }
+        // Espars (bômes, cornes) : nœud, mots, centre.
+        let espars: Vec<(Entity, Vec<String>, Vec3)> = pieces
+            .iter()
+            .filter(|(n, _)| debute(n, &auto.mots_espars))
+            .filter_map(|(n, p)| {
+                let (a, b) = englobant(p.sommets.iter().copied());
+                let noeud = noeuds
+                    .get(p.entite)
+                    .ok()
+                    .and_then(|(.., c)| c.map(ChildOf::parent))?;
+                Some((noeud, mots(n), (a + b) * 0.5))
+            })
+            .collect();
         // Voiles : regroupées par nœud (un maillage à plusieurs matériaux a plusieurs morceaux).
         let mut groupes: Vec<(String, Vec<&Piece>)> = Vec::new();
         for (n, p) in pieces.iter().filter(|(n, _)| est_voile(n)) {
@@ -280,6 +334,43 @@ pub(crate) fn construire(
                 .and_then(|(.., p)| p.map(ChildOf::parent))
                 .unwrap_or(e);
             let mut tournants = vec![noeud];
+            // Voile aurique : elle pivote autour du mât le plus proche de son guindant (son bord avant), avec sa
+            // bôme et sa corne. Un foc (guindant loin de tout mât, sur l'étai) ne pivote pas.
+            let mut corde0 = None;
+            let mut pivot = Vec3::new(v.pivot.x, 0.0, 0.0);
+            if type_voile == TypeVoile::Longitudinale {
+                let morceaux = groupes
+                    .iter()
+                    .find(|(c, _)| *c == v.nom)
+                    .map(|(_, m)| m.as_slice())
+                    .unwrap_or(&[]);
+                let (smin, smax) = englobant(morceaux.iter().flat_map(|p| p.sommets.iter().copied()));
+                if let Some((_, x)) = mats
+                    .iter()
+                    .filter(|(_, x)| (smax.x - x).abs() < 1.5)
+                    .min_by(|a, b| (smax.x - a.1).abs().total_cmp(&(smax.x - b.1).abs()))
+                {
+                    pivot = Vec3::new(*x, 0.0, 0.0);
+                    let c = Vec2::new(v.centre.x - x, v.centre.z);
+                    corde0 = (c.length() > 0.1).then(|| c.normalize());
+                    let _ = smin;
+                    // Espars de la voile : le plus de mots communs (hors mots de type), puis le plus proche.
+                    let propres: Vec<String> = mots(&v.nom)
+                        .into_iter()
+                        .filter(|m| !auto.mots_voiles.iter().any(|l| m.starts_with(l.as_str())))
+                        .collect();
+                    let est_fleche = mots(&v.nom).iter().any(|m| m.starts_with("fl"));
+                    if !est_fleche {
+                        for (noeud_espar, mots_espar, centre) in &espars {
+                            let communs = mots_espar.iter().filter(|m| propres.contains(m)).count();
+                            let pres = (*centre - v.centre).length() < 12.0;
+                            if communs > 0 && pres {
+                                tournants.push(*noeud_espar);
+                            }
+                        }
+                    }
+                }
+            }
             if type_voile == TypeVoile::Carree {
                 let haut = lmax.y.max(v.centre.y);
                 if let Some((vergue, _)) = vergues
@@ -308,6 +399,8 @@ pub(crate) fn construire(
                 max: lmax,
                 type_voile,
                 tournants,
+                pivot,
+                corde0,
                 pret: false,
             });
         }

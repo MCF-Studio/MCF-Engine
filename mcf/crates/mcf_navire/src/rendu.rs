@@ -85,6 +85,11 @@ pub struct VoileRendu {
     /// Nœuds qui tournent avec le réglage (voile, vergue) : transformation locale d'origine, repère du parent
     /// dans celui du navire.
     pub tournants: Vec<(Entity, Transform, Affine3A)>,
+    /// Axe de rotation (repère du navire, sur l'axe vertical) : mât.
+    pub pivot: Vec3,
+    /// Voile aurique : direction horizontale (x, z) du mât vers le centre de la voile, telle que modélisée. `None`
+    /// pour un foc (il ne pivote pas).
+    pub corde0: Option<Vec2>,
     /// Le matériau de voile est posé.
     pub pret: bool,
 }
@@ -274,11 +279,24 @@ fn voiles(
         {
             x.extension.uniformes = u;
         }
-        // Vergue et voile carrée tournent autour du mât.
-        if r.type_voile == TypeVoile::Carree {
-            let p = Vec3::new(v.pivot.x, 0.0, 0.0);
+        // Vergue et voile carrée tournent autour du mât du réglage ; voile aurique, bôme et corne tournent autour
+        // de leur mât de l'angle qui amène la corde modélisée sur la corde réglée.
+        let angle = match (r.type_voile, r.corde0) {
+            (TypeVoile::Carree, _) => Some(v.reglage_deg.to_radians()),
+            (TypeVoile::Longitudinale, Some(c0)) => {
+                let d = v.reglage_deg.to_radians();
+                // Corde au réglage d : vers l'arrière, écartée de d (même convention que `Voile::normale`).
+                let cd = Vec2::new(-bevy::math::ops::cos(d), bevy::math::ops::sin(d));
+                let phi = bevy::math::ops::atan2(c0.x * cd.y - c0.y * cd.x, c0.dot(cd));
+                // `from_rotation_y(a)` tourne (x, z) de −a dans le plan (x, z).
+                Some(-phi)
+            }
+            _ => None,
+        };
+        if let Some(angle) = angle {
+            let p = r.pivot;
             let rot = Affine3A::from_translation(p)
-                * Affine3A::from_rotation_y(v.reglage_deg.to_radians())
+                * Affine3A::from_rotation_y(angle)
                 * Affine3A::from_translation(-p);
             for (t, local, parent) in &r.tournants {
                 if let Ok(mut tr) = transforms.get_mut(*t) {
