@@ -125,7 +125,9 @@ impl Bibliotheque {
             return Err("trop de sections".into());
         }
         let (mut familles, mut objets) = (0usize, 0usize);
-        let mut ids = HashSet::new();
+        // Un même objet peut être rangé à plusieurs endroits (ex. section « Panics » et « Maisons ») : un identifiant
+        // repris doit alors désigner exactement le même objet.
+        let mut ids: std::collections::HashMap<&str, &Objet> = std::collections::HashMap::new();
         for s in &self.sections {
             if !nom_sur(&s.id) || !texte_ok(&s.nom, MAX_NOM) || s.icone.chars().count() > 8 {
                 return Err(format!("section invalide : {:?}", s.id));
@@ -137,7 +139,7 @@ impl Bibliotheque {
                 }
                 for o in &f.objets {
                     objets += 1;
-                    if !nom_sur(&o.id) || !ids.insert(o.id.as_str()) {
+                    if !nom_sur(&o.id) || ids.insert(o.id.as_str(), o).is_some_and(|autre| autre != o) {
                         return Err(format!("identifiant d'objet invalide ou en double : {:?}", o.id));
                     }
                     if !texte_ok(&o.nom, MAX_NOM) {
@@ -192,6 +194,8 @@ impl Bibliotheque {
             return Vec::new();
         }
         let mut out = Vec::new();
+        // Un objet rangé à plusieurs endroits n'est proposé qu'une fois.
+        let mut vus = HashSet::new();
         for (is, s) in self.sections.iter().enumerate() {
             for (jf, f) in s.familles.iter().enumerate() {
                 let contexte = normaliser(&format!("{} {}", s.nom, f.nom));
@@ -201,7 +205,7 @@ impl Bibliotheque {
                         normaliser(&o.nom),
                         normaliser(&o.mots.join(" "))
                     );
-                    if termes.iter().all(|t| texte.contains(t.as_str())) {
+                    if termes.iter().all(|t| texte.contains(t.as_str())) && vus.insert(o.id.as_str()) {
                         out.push((is, jf, ko));
                         if out.len() >= max {
                             return out;
@@ -299,10 +303,14 @@ mod tests {
             r#"{"id":"a","nom":"","fichier":"a.glb"}"#,
             r#"{"id":"a","nom":"A","fichier":"../a.glb"}"#,
             r#"{"id":"a","nom":"A","fichier":"a.glb","script":"x"}"#,
-            &format!("{bon},{bon}"),
+            // Même identifiant pour deux objets différents.
+            &format!(r#"{bon},{{"id":"a","nom":"A","fichier":"b.glb"}}"#),
         ] {
             assert!(Bibliotheque::depuis_json(&base(mauvais)).is_err(), "{mauvais}");
         }
+        // Le même objet rangé deux fois (deux catégories) est accepté, et la recherche ne le donne qu'une fois.
+        let double = Bibliotheque::depuis_json(&base(&format!("{bon},{bon}"))).expect("même objet deux fois");
+        assert_eq!(double.chercher("a", 10).len(), 1);
     }
 
     #[test]

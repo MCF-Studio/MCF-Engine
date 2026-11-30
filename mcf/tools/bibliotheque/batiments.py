@@ -47,6 +47,12 @@ CHOIX = [
     ("caserne", "Caserne de pompiers", "services", "buildings/Caserne.gltf", "buildings/Caserne.glb"),
     ("commissariat", "Commissariat", "services", "buildings/Commissariat.gltf", "buildings/Commissariat.glb"),
     ("hopital", "Hôpital", "services", "buildings/Hopital.gltf", "buildings/Hopital.glb"),
+    # Contributions de Panics (déposées directement dans `bibliotheque/buildings/Panics/`, voir importer.py).
+    # Entrée côté −Z dans ces modèles (convention du jeu : façade vers +Z) : à tourner de 180° (R) à la pose.
+    ("panics_maison_plein_pied", "Maison toulousaine de plain-pied", "residentiel",
+     "buildings/Panics/maison_plein_pied/maison_plein_pied.glb", "buildings/Panics/maison_plein_pied/maison_plein_pied.glb"),
+    ("panics_maison_surelevee", "Maison toulousaine surélevée (R+1)", "residentiel",
+     "buildings/Panics/maison_surelevee/maison_surelevee.glb", "buildings/Panics/maison_surelevee/maison_surelevee.glb"),
 ]
 
 

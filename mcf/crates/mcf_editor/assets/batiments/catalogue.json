@@ -300,6 +300,32 @@
         0.0,
         1.14
       ]
+    },
+    {
+      "id": "panics_maison_plein_pied",
+      "nom": "Maison toulousaine de plain-pied",
+      "famille": "residentiel",
+      "fichier": "buildings/Panics/maison_plein_pied/maison_plein_pied.glb",
+      "largeur_m": 15.82,
+      "profondeur_m": 10.9,
+      "hauteur_m": 4.69,
+      "centre_m": [
+        0.24,
+        0.0
+      ]
+    },
+    {
+      "id": "panics_maison_surelevee",
+      "nom": "Maison toulousaine surélevée (R+1)",
+      "famille": "residentiel",
+      "fichier": "buildings/Panics/maison_surelevee/maison_surelevee.glb",
+      "largeur_m": 14.62,
+      "profondeur_m": 10.9,
+      "hauteur_m": 7.47,
+      "centre_m": [
+        0.24,
+        0.0
+      ]
     }
   ]
 }

@@ -3,6 +3,46 @@
  "version": 1,
  "sections": [
   {
+   "id": "panics",
+   "nom": "Panics",
+   "icone": "🧩",
+   "familles": [
+    {
+     "id": "panics_00",
+     "nom": "Bâtiments",
+     "objets": [
+      {
+       "id": "panics_maison_plein_pied",
+       "nom": "Maison toulousaine de plain-pied",
+       "fichier": "buildings/Panics/maison_plein_pied/maison_plein_pied.glb",
+       "mots": [
+        "de",
+        "maison",
+        "panics",
+        "pied",
+        "plain-pied",
+        "plein",
+        "toulousaine"
+       ]
+      },
+      {
+       "id": "panics_maison_surelevee",
+       "nom": "Maison toulousaine surélevée (R+1)",
+       "fichier": "buildings/Panics/maison_surelevee/maison_surelevee.glb",
+       "mots": [
+        "(r+1)",
+        "maison",
+        "panics",
+        "surelevee",
+        "surélevée",
+        "toulousaine"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
    "id": "batiments",
    "nom": "Bâtiments et lieux",
    "icone": "🏠",
@@ -321,6 +361,33 @@
         "house",
         "maison",
         "maisons"
+       ]
+      },
+      {
+       "id": "panics_maison_plein_pied",
+       "nom": "Maison toulousaine de plain-pied",
+       "fichier": "buildings/Panics/maison_plein_pied/maison_plein_pied.glb",
+       "mots": [
+        "de",
+        "maison",
+        "panics",
+        "pied",
+        "plain-pied",
+        "plein",
+        "toulousaine"
+       ]
+      },
+      {
+       "id": "panics_maison_surelevee",
+       "nom": "Maison toulousaine surélevée (R+1)",
+       "fichier": "buildings/Panics/maison_surelevee/maison_surelevee.glb",
+       "mots": [
+        "(r+1)",
+        "maison",
+        "panics",
+        "surelevee",
+        "surélevée",
+        "toulousaine"
        ]
       }
      ]

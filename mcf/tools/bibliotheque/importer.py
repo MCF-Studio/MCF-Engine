@@ -352,13 +352,111 @@ def uris(chemin: Path) -> list[str]:
     return [x["uri"] for k in ("images", "buffers") for x in doc.get(k, []) if "uri" in x]
 
 
+# Contributeurs : leurs modèles sont déposés directement dans la bibliothèque, dans un dossier à leur nom
+# (`<catégorie>/<Contributeur>/<objet>/<objet>.glb`, LOD et collisions à côté). Chacun a sa section, et chaque objet
+# est AUSSI rangé dans la famille habituelle de sa catégorie (même identifiant : le catalogue l'accepte quand c'est
+# exactement le même objet).
+CONTRIBUTEURS = {"Panics": ("panics", "Panics", "🧩")}
+# Catégorie (premier dossier) → (section habituelle, famille habituelle selon un mot du nom, famille par défaut).
+RANGEMENT = {
+    "buildings": ("batiments", [("maison", "Maisons")], "Bâtiments publics et immeubles"),
+}
+# Noms affichés des objets de contributeurs (clé : nom du fichier sans extension).
+NOMS_CONTRIBUTIONS = {
+    "maison_plein_pied": "Maison toulousaine de plain-pied",
+    "maison_surelevee": "Maison toulousaine surélevée (R+1)",
+}
+
+
+def ajouter_contributions(catalogue: dict, dest: Path) -> list[str]:
+    """Range les modèles des contributeurs dans le catalogue (en remplaçant ceux d'un passage précédent)."""
+    rapport = []
+    sections = catalogue["sections"]
+    # Retire un passage précédent.
+    prefixes = tuple(f"/{c}/" for c in CONTRIBUTEURS)
+    for s in sections:
+        for f in s["familles"]:
+            f["objets"] = [o for o in f["objets"] if not any(p in "/" + o["fichier"] for p in prefixes)]
+        s["familles"] = [f for f in s["familles"] if f["objets"]]
+    catalogue["sections"] = sections = [s for s in sections if s["familles"]]
+    for contributeur, (sid, snom, sicone) in CONTRIBUTEURS.items():
+        modeles = []
+        for f in sorted(dest.rglob("*")):
+            rel = f.relative_to(dest)
+            parts = rel.parts
+            # <catégorie>/<Contributeur>/<objet>/<objet>.glb : le modèle principal seulement (pas les LOD ni les
+            # collisions, pas les archives).
+            if (
+                len(parts) == 4
+                and parts[1] == contributeur
+                and f.suffix.lower() in MODELES
+                and f.stem == parts[2]
+                and f.is_file()
+                and not f.is_symlink()
+            ):
+                try:
+                    liens = uris(f)
+                except (ValueError, json.JSONDecodeError, struct.error) as e:
+                    rapport.append(f"refusé : {rel.as_posix()} : {e}")
+                    continue
+                if any(not u.startswith("data:") for u in liens):
+                    # Liens externes : à confiner comme pour le reste de la bibliothèque ; aucun cas aujourd'hui.
+                    hors = [u for u in liens if not u.startswith("data:")
+                            and dest not in (f.parent / PurePosixPath(u)).resolve().parents]
+                    if hors:
+                        rapport.append(f"refusé : {rel.as_posix()} : lien hors de la bibliothèque ({hors[0]})")
+                        continue
+                modeles.append((parts[0], f, rel))
+        if not modeles:
+            continue
+        section = {"id": sid, "nom": snom, "icone": sicone, "familles": []}
+        par_famille: dict[str, list] = {}
+        for categorie, f, rel in modeles:
+            nom = NOMS_CONTRIBUTIONS.get(f.stem) or f.stem.replace("_", " ").capitalize()
+            oid = re.sub(r"[^a-z0-9_]+", "_", f"{sid}_{f.stem}".lower())[:64]
+            mots = sorted({m.lower() for m in separer(f.stem)} | set(nom.lower().split()) | {contributeur.lower()})
+            objet = {"id": oid, "nom": nom[:80], "fichier": rel.as_posix(), "mots": [m for m in mots if 1 < len(m) <= 32][:24]}
+            sec_hab, regles, defaut = RANGEMENT.get(categorie, ("divers", [], "Divers"))
+            famille = next((fam for mot, fam in regles if mot in f.stem.lower()), defaut)
+            par_famille.setdefault({"buildings": "Bâtiments"}.get(categorie, "Objets"), []).append(objet)
+            # Rangement habituel.
+            s = next((s for s in sections if s["id"] == sec_hab), None)
+            if s is not None:
+                fam = next((x for x in s["familles"] if x["nom"] == famille), None)
+                if fam is None:
+                    fam = {"id": f"{sec_hab}_{len(s['familles']):02}", "nom": famille, "objets": []}
+                    s["familles"].append(fam)
+                fam["objets"].append(dict(objet))
+                fam["objets"].sort(key=lambda o: o["nom"].lower())
+            rapport.append(f"{contributeur} : {nom} ({rel.as_posix()}) → « {snom} » et « {famille} »")
+        for i, (fnom, objets) in enumerate(sorted(par_famille.items())):
+            section["familles"].append({"id": f"{sid}_{i:02}", "nom": fnom, "objets": sorted(objets, key=lambda o: o["nom"].lower())})
+        # Section du contributeur en tête : ses objets se trouvent tout de suite.
+        sections.insert(0, section)
+    return rapport
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", type=Path, default=SRC)
     ap.add_argument("--dest", type=Path, default=DEST)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument(
+        "--contributions",
+        action="store_true",
+        help="ne range que les modèles des contributeurs dans le catalogue existant (sans relire le projet Godot)",
+    )
     a = ap.parse_args()
     src, dest = a.src.resolve(), a.dest.resolve()
+
+    if a.contributions:
+        catalogue = json.loads(CATALOGUE.read_text(encoding="utf-8"))
+        for ligne in ajouter_contributions(catalogue, dest):
+            print(ligne)
+        if not a.dry_run:
+            CATALOGUE.write_text(json.dumps(catalogue, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+            print(f"catalogue : {CATALOGUE}")
+        return 0
 
     sections: dict[str, dict] = {}
     inconnus: Counter = Counter()
@@ -466,6 +564,8 @@ def main() -> int:
             familles.append({"id": f"{sid}_{i:02}", "nom": fam["nom"], "objets": fam["objets"]})
         sortie_sections.append({"id": sid, "nom": s["nom"], "icone": s["icone"], "familles": familles})
     catalogue = {"format": "mcfbibliotheque", "version": 1, "sections": sortie_sections}
+    for ligne in ajouter_contributions(catalogue, dest):
+        print(ligne)
 
     n_obj = sum(len(f["objets"]) for s in sortie_sections for f in s["familles"])
     n_fam = sum(len(s["familles"]) for s in sortie_sections)
