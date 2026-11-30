@@ -472,6 +472,8 @@ fn basculer(
         let e = commands
             .spawn((
                 Marcheur,
+                // Empreintes dans la neige (mcf_meteo), pieds à l'origine.
+                mcf_meteo::LaisseTraces::default(),
                 Transform::default(),
                 Visibility::default(),
                 RenderLayers::layer(COUCHE_3D),

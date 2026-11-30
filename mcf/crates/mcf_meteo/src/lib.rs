@@ -37,6 +37,8 @@ pub mod ocean;
 #[cfg(feature = "rendu")]
 pub mod precipitations;
 pub mod surfaces;
+#[cfg(feature = "rendu")]
+pub mod traces;
 pub mod transition;
 pub mod vent;
 
@@ -51,6 +53,8 @@ pub use ocean::{McfOceanPlugin, ReglagesOcean};
 #[cfg(feature = "rendu")]
 pub use precipitations::{McfPrecipitationsPlugin, ReglagesPrecipitations};
 pub use surfaces::{ParametresSurfaces, SurfacesMeteo};
+#[cfg(feature = "rendu")]
+pub use traces::{LaisseTraces, McfTracesPlugin, ReglagesTraces};
 pub use transition::{ChangerMeteo, TransitionMeteo};
 pub use vent::{ChampVent, EchantillonVent, ParametresVent};
 

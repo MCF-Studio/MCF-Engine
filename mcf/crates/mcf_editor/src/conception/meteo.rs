@@ -73,6 +73,7 @@ impl Plugin for MeteoPlugin {
             McfMeteoPlugin,
             McfPrecipitationsPlugin,
             McfMateriauMeteoPlugin,
+            mcf_meteo::McfTracesPlugin,
             McfOceanPlugin,
         ))
         .init_resource::<PanneauMeteo>()
