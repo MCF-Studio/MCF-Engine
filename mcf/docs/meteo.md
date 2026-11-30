@@ -58,5 +58,20 @@ sans toucher à `crates/bevy_*`. Repère MCF : Y vers le haut, main droite, avan
   bord ni d'eau peu profonde, coût GPU non mesuré.
 - ⬜ Étape 5b : cascades FFT. ⬜ Étapes 6 à 9.
 
-Ce travail est **hors feuille de route** : il ne passe pas devant la phase 2. Le crate n'est branché ni au client
-ni à l'éditeur tant que l'équipe ne l'a pas décidé.
+Ce travail est **hors feuille de route** : il ne passe pas devant la phase 2. Pas encore branché au client.
+
+## Dans l'éditeur de carte (décision d'Aroun, 2026-11-27)
+
+Module `mcf_editor/src/conception/meteo.rs` :
+- bouton « Météo » de la barre du haut (préréglages, durée de transition, état : vent, pluie, neige, sol mouillé,
+  flaques, océan) ; raccourcis F5 Clair, F6 Nuageux, F7 Pluie, F8 Tempête, F9 Neige ; `MCF_METEO=pluie` (ou
+  clair, nuageux, tempete, neige) applique la météo dès le lancement ;
+- pluie et océan sur la couche de la vue 3D seulement ; la caméra 3D porte `CameraMeteo` (ajouté au crate : sans
+  lui, la pluie, le vent et les abris prenaient la première caméra 3D trouvée, la vue Plan dans l'éditeur) ;
+- matériaux texturés de la 3D (herbe, terre, asphalte, trottoir, façades, toits) remplacés par leur `MateriauMeteo` ;
+- l'océan remplace l'ancien plan d'eau, au niveau d'eau de la carte (caché sans niveau d'eau) ;
+- le soleil faiblit avec `intensite_soleil` (l'exposition reste celle du plein jour).
+
+Pas encore : abris (le bâti de l'éditeur est fusionné par case, une boîte englobante abriterait toute la case),
+nuages (étape 7), coût GPU mesuré.
+Vu à l'écran le 2026-11-30 sur `ma_carte` (32 km) : pluie / tempête, sol mouillé, océan autour de l'île.
