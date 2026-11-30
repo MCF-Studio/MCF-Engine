@@ -91,10 +91,19 @@ fn scene(
         Exposure::SUNLIGHT,
         Tonemapping::AcesFitted,
         AtmosphereEnvironmentMapLight::default(),
-        Suivi {
-            lacet: 2.4,
-            tangage: 0.28,
-            distance: 34.0,
+        // `MCF_VUE=haut` : vue plongeante (sillage).
+        if std::env::var("MCF_VUE").as_deref() == Ok("haut") {
+            Suivi {
+                lacet: 2.6,
+                tangage: 0.9,
+                distance: 70.0,
+            }
+        } else {
+            Suivi {
+                lacet: 2.4,
+                tangage: 0.28,
+                distance: 34.0,
+            }
         },
     ));
     commandes.spawn((
@@ -221,7 +230,8 @@ fn tableau(
     let vent = e.vent_reel.length();
     let gonflees = n.voiles.iter().map(|v| v.gonflement).sum::<f32>() / n.voiles.len().max(1) as f32;
     texte.0 = format!(
-        "{:.1} nœuds · {}\nVent {:.0} nd ({:.0} m/s) à {:.0}° du cap · gîte {:+.0}°\nToile {:.0} % · voiles pleines à {:.0} % · barre {:+.0}°\nHoule : vent {:.0} m/s, fetch {:.0} km\n\nQ/D barre · Z/S toile · 1-5 météo · clic droit : caméra",
+        // La police par défaut n'a pas les accents : texte sans caractères spéciaux.
+        "{:.1} noeuds - {}\nVent {:.0} nd ({:.0} m/s) a {:.0} deg du cap - gite {:+.0} deg\nToile {:.0} % - voiles pleines a {:.0} % - barre {:+.0} deg\nHoule : vent {:.0} m/s, fetch {:.0} km\n\nQ/D barre - Z/S toile - 1-5 meteo - clic droit : camera",
         e.vitesse_noeuds,
         e.allure.nom(),
         vent * mcf_navire::physique::NOEUDS_PAR_MS,

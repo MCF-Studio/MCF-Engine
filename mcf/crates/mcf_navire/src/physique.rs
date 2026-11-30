@@ -172,10 +172,10 @@ impl Allure {
     pub const fn nom(self) -> &'static str {
         match self {
             Self::BoutAuVent => "bout au vent",
-            Self::Pres => "près",
+            Self::Pres => "pres",
             Self::Travers => "vent de travers",
             Self::Largue => "largue",
-            Self::VentArriere => "vent arrière",
+            Self::VentArriere => "vent arriere",
         }
     }
 }

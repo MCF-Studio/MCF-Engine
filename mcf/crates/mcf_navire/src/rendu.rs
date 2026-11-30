@@ -106,6 +106,12 @@ pub struct Sillage {
     maillage: Option<(Entity, Handle<Mesh>)>,
 }
 
+/// Hauteur du sillage au-dessus de la houle (m) : la mer du vent (FFT) ajoute des vagues de quelques dizaines de cm
+/// que la houle seule (seule assez rapide pour chaque sommet) ne connaît pas ; plus bas, elles le recouvrent.
+const HAUTEUR_SILLAGE_M: f32 = 0.25;
+/// Vitesse (m/s) à partir de laquelle le sillage est franc : 1,5 m/s ≈ 3 nœuds.
+const VITESSE_SILLAGE_FRANC: f32 = 1.5;
+
 /// Durée de vie d'une trace de sillage (s).
 const VIE_SILLAGE_S: f32 = 14.0;
 
@@ -339,7 +345,7 @@ fn sillage(
                 let l = Vec2::new(-d.y, d.x) * *w;
                 for (k, cote) in [(0.0, -1.0), (1.0, 1.0)] {
                     let x = *q + l * cote;
-                    pos.push([x.x, eau(x.x, x.y) + 0.06, x.y]);
+                    pos.push([x.x, eau(x.x, x.y) + HAUTEUR_SILLAGE_M, x.y]);
                     uv.push([x.x / 6.0, x.y / 6.0]);
                     col.push([1.0, 1.0, 1.0, *a * (0.6 + 0.4 * k)]);
                 }
@@ -351,14 +357,18 @@ fn sillage(
         };
         let opacite = |t: &Trace| {
             let vie = 1.0 - t.age / VIE_SILLAGE_S;
-            (t.vitesse / 3.0).clamp(0.0, 1.0) * vie * vie
+            (t.vitesse / VITESSE_SILLAGE_FRANC).clamp(0.0, 1.0) * vie * vie
         };
         let mut centre: Vec<(Vec2, f32, f32)> = s
             .traces
             .iter()
             .map(|t| (t.poupe, largeur * (0.3 + 0.12 * t.age), opacite(t)))
             .collect();
-        centre.push((p, largeur * 0.3, (vitesse / 3.0).clamp(0.0, 1.0)));
+        centre.push((
+            p,
+            largeur * 0.3,
+            (vitesse / VITESSE_SILLAGE_FRANC).clamp(0.0, 1.0),
+        ));
         bande(&centre, &mut pos);
         for cote in [-1.0, 1.0] {
             let bras: Vec<(Vec2, f32, f32)> = s
@@ -371,6 +381,16 @@ fn sillage(
                 })
                 .collect();
             bande(&bras, &mut pos);
+        }
+        // Rien à dessiner (navire arrêté depuis longtemps) : sillage masqué, pas de maillage vide.
+        if idx.is_empty() {
+            if let Some((e, _)) = &s.maillage {
+                commandes.entity(*e).insert(Visibility::Hidden);
+            }
+            continue;
+        }
+        if let Some((e, _)) = &s.maillage {
+            commandes.entity(*e).insert(Visibility::Inherited);
         }
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
         let n = pos.len();
