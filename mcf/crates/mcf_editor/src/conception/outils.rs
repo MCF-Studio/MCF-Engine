@@ -452,7 +452,14 @@ fn souris(
         // de la fenêtre ne doit pas laisser le glisser actif.
         if !boutons.pressed(MouseButton::Left) {
             edition.glisse = None;
-            *vue_glisse = None;
+            let origine = vue_glisse.take().flatten().or(vue);
+            if let CibleGlisse::Rectangle { ajouter } = g.cible {
+                let cam = origine
+                    .and_then(|v| cameras.iter().find(|(x, ..)| **x == v))
+                    .map(|(_, cam, gt)| (cam, gt));
+                fin_rectangle(&mut projet, &mut edition, g, ajouter, cam);
+                return;
+            }
             appliquer_glisse(&mut projet, &edition, g, alt);
             // Un tronçon retracé (croisements) change d'identifiant : on ne garde pas une sélection vers le vide.
             nettoyer_selection(&projet, &mut edition);
@@ -876,8 +883,28 @@ fn selectionner(
         suivre_selection(edition);
         return;
     }
-    // 4. Ligne électrique (un trait fin, cliqué à quelques pixels près : avant la route qu'elle longe peut-être),
-    // 5. tronçon, 6. quartier.
+    // Rien de petit sous le curseur : un glisser tire un rectangle de sélection, un clic simple (relâché sans
+    // bouger, voir `fin_rectangle`) choisit la ligne, la route ou le quartier.
+    if let Some((_, _, c)) = viseur {
+        edition.glisse = Some(Glisse {
+            depart: p,
+            actuel: p,
+            ecran: [c, c],
+            cible: CibleGlisse::Rectangle { ajouter: ctrl },
+        });
+        return;
+    }
+    selectionner_au_sol(projet, edition, p, viseur);
+}
+
+/// Clic sur ce qui reste quand ni objet ni bâtiment n'est visé : 4. ligne électrique (un trait fin, cliqué à
+/// quelques pixels près : avant la route qu'elle longe peut-être), 5. tronçon, 6. quartier.
+fn selectionner_au_sol(
+    projet: &mut Projet,
+    edition: &mut Edition,
+    p: P2,
+    viseur: Option<(&Camera, &GlobalTransform, Vec2)>,
+) {
     let profils = projet.carte.manifeste.profils;
     let marge = marge_ecran_m(projet, p, viseur);
     let ligne = projet.carte.reseau.ligne_electrique_proche(p, marge);
@@ -892,6 +919,95 @@ fn selectionner(
         Selection::Rien
     };
     suivre_selection(edition);
+}
+
+/// En deçà (pixels), un rectangle de sélection relâché est un simple clic.
+const SEUIL_RECTANGLE_PX: f32 = 5.0;
+
+/// Rectangle de sélection relâché : bâtiments dont le centre (au sol) tombe dedans à l'écran, sinon objets de décor.
+/// Trop petit, c'est un clic au point de départ. `viseur` : caméra de la vue où le rectangle a été tiré.
+fn fin_rectangle(
+    projet: &mut Projet,
+    edition: &mut Edition,
+    g: Glisse,
+    ajouter: bool,
+    viseur: Option<(&Camera, &GlobalTransform)>,
+) {
+    let [a, b] = g.ecran;
+    let Some((cam, gt)) = viseur.filter(|_| a.distance(b) >= SEUIL_RECTANGLE_PX) else {
+        selectionner_au_sol(projet, edition, g.depart, viseur.map(|(c, t)| (c, t, a)));
+        return;
+    };
+    let (min, max) = (a.min(b), a.max(b));
+    let carte = &mut projet.carte;
+    let bats: Vec<(Id, P2)> = carte.batiments.iter().map(|(id, b)| (*id, b.centre())).collect();
+    let objets: Vec<(Id, P2)> = carte.decor.iter().map(|(id, o)| (*id, o.position)).collect();
+    let terrain = &carte.derive().terrain;
+    let dedans = |v: Vec<(Id, P2)>| -> Vec<Id> {
+        v.into_iter()
+            .filter(|(_, q)| {
+                let w = Vec3::new(q[0] as f32, terrain.hauteur(*q) as f32, q[1] as f32);
+                cam.world_to_viewport(gt, w)
+                    .is_ok_and(|s| s.cmpge(min).all() && s.cmple(max).all())
+            })
+            .map(|(id, _)| id)
+            .collect()
+    };
+    let (bats, objets) = (dedans(bats), dedans(objets));
+    let fusion = |mut v: Vec<Id>, ajout: Vec<Id>| {
+        for id in ajout {
+            if !v.contains(&id) {
+                v.push(id);
+            }
+        }
+        v
+    };
+    let ancienne = std::mem::take(&mut edition.selection);
+    edition.selection = match ancienne {
+        // Les bâtiments passent avant le décor (un seul genre par sélection).
+        Selection::Batiments(v) if ajouter && !bats.is_empty() => Selection::Batiments(fusion(v, bats)),
+        _ if !bats.is_empty() => Selection::Batiments(bats),
+        Selection::Objets(v) if ajouter && !objets.is_empty() => Selection::Objets(fusion(v, objets)),
+        _ if !objets.is_empty() => Selection::Objets(objets),
+        ancienne if ajouter => ancienne,
+        _ => Selection::Rien,
+    };
+    match &edition.selection {
+        Selection::Batiments(v) => projet.info(format!("{} bâtiment(s) sélectionné(s).", v.len())),
+        Selection::Objets(v) => projet.info(format!("{} objet(s) de décor sélectionné(s).", v.len())),
+        _ => projet.info("Aucun bâtiment ni objet dans le rectangle."),
+    }
+    suivre_selection(edition);
+}
+
+/// Rectangle de sélection en cours, par-dessus les vues (coordonnées logiques de la fenêtre, celles d'egui).
+pub fn dessiner_rectangle(mut contexts: bevy_egui::EguiContexts, edition: Res<Edition>) -> Result {
+    let Some(Glisse {
+        ecran: [a, b],
+        cible: CibleGlisse::Rectangle { .. },
+        ..
+    }) = edition.glisse
+    else {
+        return Ok(());
+    };
+    if a.distance(b) < SEUIL_RECTANGLE_PX {
+        return Ok(());
+    }
+    use bevy_egui::egui;
+    let ctx = contexts.ctx_mut()?;
+    let r = egui::Rect::from_two_pos(egui::pos2(a.x, a.y), egui::pos2(b.x, b.y));
+    let peintre = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("rectangle_selection"),
+    ));
+    peintre.rect_filled(r, 0.0, egui::Color32::from_rgba_unmultiplied(255, 200, 30, 28));
+    peintre.rect_stroke(
+        r,
+        0.0,
+        egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 210, 40)),
+        egui::StrokeKind::Inside,
+    );
+    Ok(())
 }
 
 /// Distance (m) qui fait `TOLERANCE_PX` pixels à l'écran autour de `p` : une route se clique à quelques pixels
@@ -982,6 +1098,8 @@ fn appliquer_glisse(projet: &mut Projet, edition: &Edition, g: Glisse, alt: bool
         return;
     }
     match g.cible {
+        // Traité au relâchement par `fin_rectangle` (il lui faut la caméra).
+        CibleGlisse::Rectangle { .. } => {}
         CibleGlisse::Batiments | CibleGlisse::Gizmo(_) => {
             let (Selection::Batiments(ids), Some(t)) =
                 (&edition.selection, super::gizmo::transformation(&g, alt))

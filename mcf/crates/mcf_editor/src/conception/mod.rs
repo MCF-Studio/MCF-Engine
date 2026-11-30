@@ -256,6 +256,12 @@ pub enum CibleGlisse {
     },
     /// Une poignée du gizmo des bâtiments sélectionnés (poignée, pivot, repères d'écran pris à la saisie).
     Gizmo(gizmo::Saisie),
+    /// Rectangle de sélection tiré à la souris depuis un endroit vide (`Glisse::ecran` : ses deux coins). Un
+    /// relâchement sans avoir bougé vaut un clic simple. `ajouter` : Ctrl tenu, la sélection courante est gardée.
+    Rectangle {
+        /// Ajouter à la sélection au lieu de la remplacer.
+        ajouter: bool,
+    },
     /// Un point de contrôle d'un tronçon (`index` dans la polyligne de contrôle, extrémités comprises).
     Poignee {
         /// Tronçon.
@@ -529,7 +535,13 @@ pub fn lancer(dossier: Option<PathBuf>, distant: Option<OptionsDistant>) -> AppE
     .add_systems(Startup, (notifications::bienvenue, preparer))
     .add_systems(
         EguiPrimaryContextPass,
-        (ui::interface, meteo::fenetre, notifications::afficher).chain(),
+        (
+            ui::interface,
+            meteo::fenetre,
+            outils::dessiner_rectangle,
+            notifications::afficher,
+        )
+            .chain(),
     );
     match distant {
         #[cfg(feature = "remote")]

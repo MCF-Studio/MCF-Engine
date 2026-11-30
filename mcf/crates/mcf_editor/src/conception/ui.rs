@@ -698,7 +698,8 @@ fn etape_bati(
             "Lotir : cliquez un quartier (façades sur les bords, rangées et allées à l'intérieur) ; relancer ne \
              touche que les blocs « générés ».",
             "Ajuster : cliquez un bâtiment (Plan ou 3D, même avec « Lotir »), glissez-le (il devient « manuel »). \
-             Ctrl+clic : sélection multiple.",
+             Ctrl+clic : sélection multiple. Glisser depuis un endroit vide : rectangle de sélection (Ctrl : \
+             ajouter).",
             "Gizmo : flèche rouge = axe X, bleue = axe Z, carré = libre, anneau vert = tourner (crans de 5°, Alt : \
              libre). R / Maj+R : tourner de 90°.",
             "Suppr : supprimer. Verrou, position, cap et niveaux dans l'inspecteur.",
