@@ -150,13 +150,18 @@ fn vagues_bord(xz: vec2<f32>, r: Rivage, profondeur: f32) -> Bord {
     let h = max(profondeur, 0.05);
     var a = ocean.bord.x * clamp(pow(4.0 / h, 0.25), 0.6, 1.7);     // levée de la houle (Green)
     let a_max = 0.39 * h + 0.03;                                     // déferlement (McCowan)
-    let deferlement = saturate((a / a_max - 0.7) * 3.0);
+    let deferlement_brut = saturate((a / a_max - 0.7) * 3.0);
     // La hauteur est bornée par la profondeur un peu plus au large (la vague garde son élan : sur une plage
     // raide elle arrive encore haute au bord), puis la vague s'écrase sur les 30 derniers centimètres d'eau.
     let h_amont = max(h, profondeur + r.fond - r.fond_amont);
     // Hauteur inégale le long de la crête : la vague casse par sections, pas d'un bloc.
     let section = 0.85 + 0.15 * perlin3(vec3<f32>(xz.x * 0.07, 7.1, xz.y * 0.07), 0);
     a = min(a, 0.39 * h_amont + 0.03) * section * smoothstep(0.0, 0.3, profondeur) * enveloppe;
+    // Berge raide (pente du fond > ~12 %) : clapot réfléchi, pas de rouleau ; sinon la vague se dressait en paroi
+    // verticale contre la berge. Même calcul que `rivage::raideur_berge` (PART_AMONT = 0,2).
+    let berge = smoothstep(0.12, 0.35, max(r.fond - r.fond_amont, 0.0) / (0.2 * max(ocean.bord.y, 1.0)));
+    a *= 1.0 - 0.85 * berge;
+    let deferlement = deferlement_brut * (1.0 - berge);
     // Rouleau. En eau peu profonde la vague n'est plus une sinusoïde : sa crête devient pointue et son creux
     // plat (profil (½ + ½ cos θ)ⁿ, n de 1 au large à 4 près du bord, recentré pour garder le niveau moyen), et
     // quand elle déferle elle se penche vers la plage jusqu'à dresser sa face presque à la verticale.
@@ -178,7 +183,7 @@ fn vagues_bord(xz: vec2<f32>, r: Rivage, profondeur: f32) -> Bord {
     o.pente = n * (2.0 * a * k * dpc / etirement);
     // Jet de rive.
     let ressac = pow(saturate(0.5 + 0.5 * cos(phase_bord(xz, 0.0))), 1.5);
-    o.deplacement.y += ocean.bord.z * ressac * smoothstep(-70.0, -20.0, d);
+    o.deplacement.y += ocean.bord.z * (1.0 - 0.7 * berge) * ressac * smoothstep(-70.0, -20.0, d);
     // Écume de déferlement : la crête, toute la face avant du rouleau (côté plage), et la traînée derrière.
     let crete = pow(saturate(c), 6.0);
     // Seul le haut de la face blanchit : le bas du mur reste de l'eau sombre, c'est ce qui le fait voir.
