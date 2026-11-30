@@ -195,6 +195,7 @@ fn synchroniser(
                     .spawn((
                         ModeleDecor,
                         WorldAssetRoot(scene),
+                        mcf_meteo::ObjetMeteo,
                         t,
                         RenderLayers::layer(COUCHE_3D),
                     ))

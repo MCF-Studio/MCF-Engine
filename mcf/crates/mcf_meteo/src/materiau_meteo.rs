@@ -3,6 +3,9 @@
 //! Utilisation : remplacer `MeshMaterial3d<StandardMaterial>` par `MeshMaterial3d<MateriauMeteo>` sur les
 //! surfaces qui doivent réagir à la météo (sol, routes, toits, rochers), avec [`materiau_meteo`]. Les valeurs
 //! globales sont recopiées dans chaque matériau seulement quand elles changent de façon visible.
+//!
+//! Objets (bâtiments, véhicules, décor) : poser [`ObjetMeteo`] sur leur racine suffit. Tous les maillages en
+//! dessous, même chargés plus tard (scène glTF), passent au matériau météo avec le givre : rien à faire à la main.
 
 use bevy::asset::{AssetPath, embedded_asset, embedded_path};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -33,8 +36,10 @@ pub struct UniformesSurface {
     pub porosite: f32,
     /// 0 = jamais de flaques (murs, toits en pente), 1 = sol.
     pub reception_flaques: f32,
-    remplissage0: f32,
-    remplissage1: f32,
+    /// Givre sur les objets (arêtes, vitres), `[0, 1]`.
+    pub givre: f32,
+    /// Le matériau reçoit le givre (objets : bâtiments, véhicules, décor) ; 0 pour le sol et les routes.
+    pub reception_givre: f32,
     /// Carte des abris : origine x, origine z, côté d'une case, cases par côté (0 = pas de carte).
     pub abris: Vec4,
 }
@@ -48,8 +53,8 @@ impl Default for UniformesSurface {
             pluie: 0.0,
             porosite: 0.5,
             reception_flaques: 1.0,
-            remplissage0: 0.0,
-            remplissage1: 0.0,
+            givre: 0.0,
+            reception_givre: 0.0,
             abris: Vec4::new(0.0, 0.0, 1.0, 0.0),
         }
     }
@@ -101,6 +106,84 @@ pub fn materiau_meteo(
     }
 }
 
+/// Marque un objet (bâtiment, véhicule, décor) : ses maillages et ceux de ses descendants reçoivent la météo
+/// (mouillé, neige sur le dessus, givre), sans flaques. Voir [`convertir_objets`].
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct ObjetMeteo;
+
+/// Matériau météo d'un objet, d'après son `StandardMaterial` : porosité devinée (métal, verre / surface lisse,
+/// reste), pas de flaques, givre.
+pub fn materiau_objet(base: StandardMaterial, carte: Option<&CarteAbris>) -> MateriauMeteo {
+    let porosite = if base.metallic > 0.5 {
+        0.1
+    } else if base.perceptual_roughness < 0.3 {
+        0.2
+    } else {
+        0.6
+    };
+    MateriauMeteo {
+        base,
+        extension: ExtensionMeteo {
+            uniformes: UniformesSurface {
+                porosite,
+                reception_flaques: 0.0,
+                reception_givre: 1.0,
+                ..default()
+            },
+            carte_abris: carte.map(|c| c.image.clone()).unwrap_or_default(),
+        },
+    }
+}
+
+/// Matériaux d'objets déjà convertis : un `StandardMaterial` partagé (glTF instancié des centaines de fois) ne donne
+/// qu'un seul matériau météo.
+#[derive(Resource, Default)]
+struct ConversionsObjets(std::collections::HashMap<AssetId<StandardMaterial>, Handle<MateriauMeteo>>);
+
+/// Passe au matériau météo chaque maillage nouvellement apparu sous un [`ObjetMeteo`]. Un maillage dont le
+/// `StandardMaterial` n'est pas encore chargé est repris aux images suivantes.
+#[allow(clippy::too_many_arguments)]
+fn convertir_objets(
+    mut commandes: Commands,
+    ajoutes: Query<Entity, Added<MeshMaterial3d<StandardMaterial>>>,
+    materiaux_std: Query<&MeshMaterial3d<StandardMaterial>>,
+    parents: Query<&ChildOf>,
+    marques: Query<(), With<ObjetMeteo>>,
+    standards: Res<Assets<StandardMaterial>>,
+    mut meteo: ResMut<Assets<MateriauMeteo>>,
+    carte: Option<Res<CarteAbris>>,
+    mut conversions: ResMut<ConversionsObjets>,
+    mut en_attente: Local<Vec<Entity>>,
+) {
+    let candidats: Vec<Entity> = en_attente.drain(..).chain(ajoutes.iter()).collect();
+    for e in candidats {
+        // Déjà converti ou disparu.
+        let Ok(m) = materiaux_std.get(e) else {
+            continue;
+        };
+        if !(marques.contains(e) || parents.iter_ancestors(e).any(|a| marques.contains(a))) {
+            continue;
+        }
+        let id = m.0.id();
+        let h = match conversions.0.get(&id) {
+            Some(h) => h.clone(),
+            None => {
+                let Some(base) = standards.get(id) else {
+                    en_attente.push(e);
+                    continue;
+                };
+                let h = meteo.add(materiau_objet(base.clone(), carte.as_deref()));
+                conversions.0.insert(id, h.clone());
+                h
+            }
+        };
+        commandes
+            .entity(e)
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .insert(MeshMaterial3d(h));
+    }
+}
+
 /// Écart en dessous duquel on ne renvoie pas le matériau au GPU (1/256 : invisible à l'œil).
 const SEUIL: f32 = 1.0 / 256.0;
 
@@ -111,6 +194,7 @@ pub fn appliquer(u: &mut UniformesSurface, surfaces: &SurfacesMeteo, pluie: f32,
     if proche(u.mouillage, surfaces.mouillage)
         && proche(u.flaques, surfaces.flaques)
         && proche(u.neige, surfaces.neige)
+        && proche(u.givre, surfaces.givre)
         && proche(u.pluie, pluie)
         && u.abris == abris
     {
@@ -119,6 +203,7 @@ pub fn appliquer(u: &mut UniformesSurface, surfaces: &SurfacesMeteo, pluie: f32,
     u.mouillage = surfaces.mouillage;
     u.flaques = surfaces.flaques;
     u.neige = surfaces.neige;
+    u.givre = surfaces.givre;
     u.pluie = pluie;
     u.abris = abris;
     true
@@ -133,7 +218,11 @@ impl Plugin for McfMateriauMeteoPlugin {
         embedded_asset!(app, "materiau_meteo.wesl");
         app.add_plugins(MaterialPlugin::<MateriauMeteo>::default())
             .register_type::<ExtensionMeteo>()
-            .add_systems(Update, mettre_a_jour_materiaux.after(MiseAJourMeteo));
+            .init_resource::<ConversionsObjets>()
+            .add_systems(
+                Update,
+                (convertir_objets, mettre_a_jour_materiaux).after(MiseAJourMeteo),
+            );
     }
 }
 

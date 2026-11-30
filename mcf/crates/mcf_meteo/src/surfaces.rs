@@ -4,7 +4,10 @@
 //! - le sol se mouille sous la pluie, puis sèche avec le vent, le soleil et la chaleur (pas sous la pluie) ;
 //! - les flaques se remplissent quand la surface est saturée et sèchent plus lentement ;
 //! - la neige tient quand il gèle (~1 couche complète en 2 min de forte neige), fond au-dessus de 0 °C (plus vite
-//!   au soleil et sous la pluie), et l'eau de fonte mouille le sol.
+//!   au soleil et sous la pluie), et l'eau de fonte mouille le sol ;
+//! - le givre (bâtiments, véhicules, objets : arêtes, vitres) ne prend que si la neige couvre le sol **depuis un
+//!   moment** et qu'il gèle : ~8 min après une couche bien installée pour le givre complet ; il fond au-dessus de
+//!   0 °C (plus vite au soleil).
 //!
 //! Les zones abritées restent sèches : c'est le shader qui l'applique, avec la carte des abris.
 //! Sans rendu : le serveur peut simuler et diffuser ces valeurs.
@@ -31,6 +34,8 @@ pub struct ParametresSurfaces {
     pub sechage_flaques: f32,
     /// Accumulation de neige par unité de chute de neige.
     pub vitesse_neige: f32,
+    /// Prise du givre par seconde, quand il gèle sous une couche de neige installée.
+    pub vitesse_givre: f32,
 }
 
 impl Default for ParametresSurfaces {
@@ -43,6 +48,7 @@ impl Default for ParametresSurfaces {
             sechage_soleil: 0.01,
             sechage_flaques: 0.35,
             vitesse_neige: 0.008,
+            vitesse_givre: 1.0 / 480.0,
         }
     }
 }
@@ -57,6 +63,8 @@ pub struct SurfacesMeteo {
     pub flaques: f32,
     /// Couverture de neige.
     pub neige: f32,
+    /// Givre sur les objets (arêtes, vitres), très lent à venir.
+    pub givre: f32,
     /// Vitesses du modèle.
     pub parametres: ParametresSurfaces,
 }
@@ -96,6 +104,14 @@ impl SurfacesMeteo {
             // L'eau de fonte mouille le sol.
             self.mouillage = (self.mouillage + (avant - self.neige) * 2.0).clamp(0.0, 1.0);
         }
+
+        // Givre : il ne commence qu'une fois la neige bien installée (couche > 0,6) et par gel franc ; plus il fait
+        // froid, plus il prend vite. Il fond au-dessus de 0 °C, plus vite au soleil.
+        let installee = ((self.neige - 0.6) / 0.4).clamp(0.0, 1.0);
+        let gel = ((-t) / 3.0).clamp(0.0, 1.0);
+        let prise = p.vitesse_givre * installee * gel;
+        let fonte_givre = if t > 0.0 { 0.004 * t + 0.01 * soleil } else { 0.0 };
+        self.givre = (self.givre + (prise - fonte_givre) * dt).clamp(0.0, 1.0);
     }
 }
 

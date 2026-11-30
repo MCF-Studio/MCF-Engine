@@ -45,7 +45,7 @@ pub use abris::{AbriPrecipitations, CarteAbris};
 pub use etat::{EtatMeteo, PresetMeteo};
 pub use houle::Ocean;
 #[cfg(feature = "rendu")]
-pub use materiau_meteo::{MateriauMeteo, McfMateriauMeteoPlugin, materiau_meteo};
+pub use materiau_meteo::{MateriauMeteo, McfMateriauMeteoPlugin, ObjetMeteo, materiau_meteo, materiau_objet};
 #[cfg(feature = "rendu")]
 pub use ocean::{McfOceanPlugin, ReglagesOcean};
 #[cfg(feature = "rendu")]

@@ -230,6 +230,8 @@ fn synchroniser(
                     .spawn((
                         ModeleBatiment,
                         WorldAssetRoot(scene),
+                        // Mouillé, neige sur le dessus, givre : matériaux du modèle convertis par mcf_meteo.
+                        mcf_meteo::ObjetMeteo,
                         t,
                         RenderLayers::layer(COUCHE_3D),
                     ))

@@ -5,6 +5,8 @@
 //  3. Dans les flaques (surfaces planes, creux du bruit), l'eau domine : rugosité ~0, normale plate avec les
 //     ondulations des impacts de pluie.
 //  4. La neige recouvre les faces tournées vers le ciel.
+//  5. Le givre (objets seulement : bâtiments, véhicules, décor), discret : fleurs de givre sur les vitres, liseré
+//     sur les arêtes arrondies, quelques cristaux sur les faces planes, une légère pellicule ailleurs.
 // Les zones abritées (carte des abris) restent sèches et sans neige.
 
 import bevy_pbr::render::{
@@ -31,8 +33,8 @@ struct ExtensionMeteo {
     pluie: f32,          // intensité de la pluie (ondulations dans les flaques)
     porosite: f32,       // 0 = métal / verre, 1 = très poreux (terre, béton brut)
     reception_flaques: f32, // 0 = jamais de flaques (murs, toits en pente), 1 = sol
-    _r0: f32,
-    _r1: f32,
+    givre: f32,          // givre sur les objets, [0, 1]
+    reception_givre: f32, // 1 = objet (reçoit le givre), 0 = sol, routes
     abris: vec4<f32>,    // carte des abris : origine x, origine z, côté d'une case, cases par côté
 };
 
@@ -62,6 +64,18 @@ fn bruit_valeur(p: vec2<f32>) -> f32 {
     let c = hachage33(vec3<i32>(i + vec2<i32>(0, 1), 7)).x;
     let d = hachage33(vec3<i32>(i + vec2<i32>(1, 1), 7)).x;
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// Coordonnées dans le plan de la face (projection sur l'axe dominant de la normale) : motifs sur toute orientation.
+fn plan_local(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
+    let a = abs(n);
+    if (a.y >= a.x && a.y >= a.z) {
+        return p.xz;
+    }
+    if (a.x >= a.z) {
+        return p.zy;
+    }
+    return p.xy;
 }
 
 fn sous_abri(p: vec3<f32>) -> bool {
@@ -107,6 +121,12 @@ fn fragment(
 
     let p = pbr_input.world_position.xyz;
     let n = pbr_input.N;
+    // Matériau d'origine (avant l'eau) : repère le verre et les surfaces lisses pour le givre.
+    let rugosite0 = pbr_input.material.perceptual_roughness;
+    let metal0 = pbr_input.material.metallic;
+    // Arêtes arrondies : la normale y tourne vite d'un pixel à l'autre. Dérivée calculée ici, hors de toute
+    // branche (WGSL exige un flot de contrôle uniforme).
+    let arete = saturate(length(fwidth(pbr_input.world_normal)) * 4.0);
     let expose = select(1.0, 0.0, sous_abri(p));
     let vers_ciel = saturate(n.y);
 
@@ -153,6 +173,36 @@ fn fragment(
         pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.75, neige);
         pbr_input.material.metallic = mix(pbr_input.material.metallic, 0.0, neige);
         pbr_input.N = normalize(mix(pbr_input.N, vec3<f32>(0.0, 1.0, 0.0), neige * 0.5));
+    }
+
+    // 5. Givre : seulement sur les objets, lent à venir (voir `SurfacesMeteo::givre`), toujours discret.
+    let givre = meteo.givre * meteo.reception_givre * mix(0.6, 1.0, expose);
+    if (givre > 0.001) {
+        let q = plan_local(p, n);
+        // Verre et surfaces très lisses non métalliques.
+        let vitre = (1.0 - smoothstep(0.12, 0.3, rugosite0)) * (1.0 - metal0);
+        // Fleurs de givre : bruit fractal fin qui gagne du terrain avec le givre.
+        let motif = bruit_valeur(q * 3.0) * 0.5 + bruit_valeur(q * 9.0) * 0.3 + bruit_valeur(q * 27.0) * 0.2;
+        let seuil_vitre = 1.0 - givre * 0.85;
+        let fleurs = smoothstep(seuil_vitre, seuil_vitre + 0.12, motif) * vitre;
+        // Liseré blanc sur les arêtes, une fois le givre bien pris.
+        let lisere = arete * smoothstep(0.2, 0.8, givre) * 0.55;
+        // Cristaux épars sur les faces planes tournées vers le ciel (hors vitres).
+        let grain = hachage33(vec3<i32>(vec2<i32>(floor(q * 60.0)), 3)).x;
+        let cristaux = step(1.0 - 0.12 * givre, grain) * smoothstep(0.6, 0.9, vers_ciel) * (1.0 - vitre) * 0.6;
+        // Pellicule très légère partout.
+        let pellicule = givre * givre * 0.1;
+        let total = saturate(max(max(fleurs * 0.75, lisere), max(cristaux, pellicule)));
+        pbr_input.material.base_color = vec4<f32>(
+            mix(pbr_input.material.base_color.rgb, vec3<f32>(0.86, 0.9, 0.96), total),
+            // Une vitre gelée laisse moins passer le jour.
+            mix(pbr_input.material.base_color.a, 1.0, fleurs * 0.6),
+        );
+        pbr_input.material.perceptual_roughness = mix(
+            pbr_input.material.perceptual_roughness,
+            0.55,
+            max(fleurs, lisere),
+        );
     }
 
     pbr_input.material.base_color = alpha_discard(
