@@ -128,7 +128,8 @@ aurait des bords flous, pas de bordure en relief et des lignes blanches illisibl
 donnée source est uniquement le tracé et sa classe : modifier un virage régénère tout.
 
 ### 4.4 Routes et relief
-Le profil en long d'un tronçon suit le terrain, lissé pour respecter la pente maximale de sa classe. Si la pente est
+Le profil en long d'un tronçon suit le terrain sculpté (lissé sur ±8 m contre le bruit de la grille), plat à
+l'altitude du carrefour jusqu'au bout de chaque bras. La pente maximale n'est pas imposée : si elle est
 dépassée, la portion est signalée en rouge sur le plan. Sous l'emprise, le terrain final est **terrassé** : plat en
 travers, raccordé par des talus à 1 pour 2. Les ponts et tunnels sont réservés pour plus tard : un tronçon pourra
 porter un drapeau `ouvrage`.

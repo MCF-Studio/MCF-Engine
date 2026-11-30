@@ -309,8 +309,9 @@ pub struct ProfilLong {
     pub pas: f64,
     /// Altitudes, de `0` à la longueur de l'axe.
     pub h: Vec<f64>,
-    /// La pente maximale de la classe a-t-elle forcé un écart notable (> 1 m) avec le terrain ?
-    pub pente_contrainte: bool,
+    /// Portions plus raides que la pente maximale de la classe : intervalles `[début, fin]` d'abscisses (m), à
+    /// signaler (la pente n'est pas imposée, voir `profil_troncon`).
+    pub trop_raide: Vec<[f64; 2]>,
 }
 
 impl ProfilLong {
@@ -418,7 +419,12 @@ pub fn englobant(points: &[P2]) -> [P2; 2] {
     [mn, mx]
 }
 
-/// Profil en long d'un tronçon (bouts tenus à `ha` / `hb` quand ils sont connus).
+/// Profil en long d'un tronçon (spec §4.4) : la route **suit le relief sculpté** sous son axe, à peine lissée (le
+/// bruit d'une maille de relief), et reste plate à l'altitude du carrefour sur toute la longueur de son recul (`ha`
+/// / `hb` quand ils sont connus) : la chaussée arrive au carrefour plat sans marche. La pente maximale de la classe
+/// n'est **pas** imposée : une portion trop raide est signalée ([`ProfilLong::trop_raide`]) et se corrige en
+/// sculptant le relief. (L'ancienne règle bornait la pente : sur un relief raide la route s'écartait du terrain de
+/// plusieurs dizaines de mètres et le terrassement le défigurait.)
 fn profil_troncon(
     g: &crate::geometrie::GeoTroncon,
     ha: Option<f64>,
@@ -431,9 +437,35 @@ fn profil_troncon(
     let mut h: Vec<f64> = (0..=n)
         .map(|i| relief.hauteur(mcf_geo::point_a(&g.axe, i as f64 * pas).unwrap_or(g.axe[0])))
         .collect();
-    let terrain = h.clone();
-    // Moyenne glissante sur ±LISSAGE_PROFIL_M, trois passes (≈ gaussienne) : la route ne suit pas chaque bosse
-    // du relief (un relief de 4 m de maille porte le bruit de l'image source), extrémités tenues aux carrefours.
+    // Échantillons tenus : plat du carrefour de départ jusqu'à un pas après son recul (l'altitude au bout de la
+    // chaussée interpole deux échantillons tenus : exactement celle du carrefour), de même à l'arrivée.
+    let (fin_plat_a, debut_plat_b) = (g.recul_debut + pas, g.longueur - g.recul_fin - pas);
+    // Tronçon court entre deux carrefours : pas la place de raccorder au terrain, pente régulière entre les plats.
+    let court = debut_plat_b - fin_plat_a < 2.0 * pas;
+    let tenu: Vec<Option<f64>> = (0..=n)
+        .map(|i| {
+            let d = i as f64 * pas;
+            match (ha, hb) {
+                (Some(a), _) if i == 0 || d < fin_plat_a => Some(a),
+                (_, Some(b)) if i == n || d > debut_plat_b => Some(b),
+                (Some(a), Some(b)) if court => {
+                    let t = ((d - fin_plat_a) / (debut_plat_b - fin_plat_a).max(1e-9)).clamp(0.0, 1.0);
+                    Some(a + (b - a) * t)
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    let tenir = |h: &mut [f64]| {
+        for (hi, t) in h.iter_mut().zip(&tenu) {
+            if let Some(v) = t {
+                *hi = *v;
+            }
+        }
+    };
+    tenir(&mut h);
+    // Moyenne glissante sur ±LISSAGE_PROFIL_M, trois passes (≈ gaussienne) : efface le bruit de la maille du relief
+    // et raccorde en douceur les plats des carrefours au terrain.
     let k = ((LISSAGE_PROFIL_M / pas).round() as usize).max(1);
     for _ in 0..3 {
         let mut cumul = Vec::with_capacity(n + 2);
@@ -446,36 +478,25 @@ fn profil_troncon(
             let b = (i + k).min(n);
             *hi = (cumul[b + 1] - cumul[a]) / (b - a + 1) as f64;
         }
-        if let Some(v) = ha {
-            h[0] = v;
-        }
-        if let Some(v) = hb {
-            h[n] = v;
-        }
+        tenir(&mut h);
     }
+    // Portions plus raides que la classe ne le permet, en intervalles d'abscisses fusionnés.
     let g_max = profils.get(g.classe).pente_max * pas;
-    for _ in 0..2 {
-        for i in 1..=n {
-            h[i] = h[i].clamp(h[i - 1] - g_max, h[i - 1] + g_max);
-        }
-        for i in (0..n).rev() {
-            h[i] = h[i].clamp(h[i + 1] - g_max, h[i + 1] + g_max);
+    let mut trop_raide: Vec<[f64; 2]> = Vec::new();
+    for (i, w) in h.windows(2).enumerate() {
+        if (w[1] - w[0]).abs() > g_max + 1e-9 {
+            let (a, b) = (i as f64 * pas, (i + 1) as f64 * pas);
+            match trop_raide.last_mut() {
+                Some(r) if (r[1] - a).abs() < 1e-9 => r[1] = b,
+                _ => trop_raide.push([a, b]),
+            }
         }
     }
-    let contrainte = h
-        .iter()
-        .zip(&terrain)
-        .any(|(a, b)| (a - b).abs() > 1.0 + 2.0 * g_max)
-        && h.windows(2).any(|w| ((w[1] - w[0]).abs() - g_max).abs() < 1e-9);
-    ProfilLong {
-        pas,
-        h,
-        pente_contrainte: contrainte,
-    }
+    ProfilLong { pas, h, trop_raide }
 }
 
-/// Demi-fenêtre de lissage du profil en long (m).
-pub const LISSAGE_PROFIL_M: f64 = 40.0;
+/// Demi-fenêtre de lissage du profil en long (m) : deux mailles d'un relief à 4 m.
+pub const LISSAGE_PROFIL_M: f64 = 8.0;
 /// Pente des talus (largeur horizontale / hauteur) : 1 pour 3, un talus herbeux qui se raccorde au paysage.
 pub const TALUS: f64 = 3.0;
 /// Largeur maximale d'un talus (m). Au-delà de `TALUS_MAX_M / TALUS` de dénivelé, le talus se raidit (il reste
@@ -959,10 +980,15 @@ mod tests {
         let geo = geometrie::calculer(&res, &m.profils);
         let alt = altitudes_reseau(&res, &geo, &src, &m.profils);
         let profil = alt.troncons.values().next().expect("profil");
-        // Pente bornée à 6 % (avenue).
-        for w in profil.h.windows(2) {
-            assert!((w[1] - w[0]).abs() <= 0.06 * profil.pas + 1e-9);
+        // La route suit le relief (20 %) : la pente de l'avenue (6 %) n'est pas imposée, elle est signalée.
+        for (i, h) in profil.h.iter().enumerate() {
+            // Hors des bouts (impasses : altitude moyennée sur ±5 m, au bord de la carte).
+            let x = -100.0 + i as f64 * profil.pas;
+            if x.abs() < 80.0 {
+                assert!((h - (x * 0.2 + 30.0)).abs() < 0.05, "{h} à x = {x}");
+            }
         }
+        assert_eq!(profil.trop_raide.len(), 1, "{:?}", profil.trop_raide);
         let fin = terrain_final(&src, &geo, &alt, &m.profils);
         // Plat en travers dans l'emprise.
         let (a, b) = (fin.hauteur([10.0, -11.0]), fin.hauteur([10.0, 11.0]));
@@ -970,6 +996,51 @@ mod tests {
         assert!((a - profil.altitude(110.0)).abs() < 0.05);
         // Loin de la route : terrain d'origine.
         assert_eq!(fin.hauteur([10.0, 100.0]), src.hauteur([10.0, 100.0]));
+    }
+
+    /// Relief ondulé : la route en suit les bosses (à peine lissées), et chaque chaussée arrive au carrefour plat à
+    /// sa hauteur exacte (plus de marche entre la chaussée et le carrefour).
+    #[test]
+    fn route_collee_au_relief_et_carrefours_sans_marche() {
+        let m = Manifeste::nouveau("t", 1024.0);
+        let mut src = Relief::plat(&m, 0.0);
+        let relief = |p: P2| 50.0 + 6.0 * (p[0] / 40.0).sin() + 0.08 * p[1];
+        for iz in 0..src.nz {
+            for ix in 0..src.nx {
+                let p = src.position(ix, iz);
+                let i = src.index(ix, iz);
+                src.h[i] = relief(p) as f32;
+            }
+        }
+        let mut res = Reseau::default();
+        res.tracer(ClasseRoute::Rue, &[[-300.0, 0.0], [300.0, 0.0]], 2.0, &m)
+            .expect("rue");
+        res.tracer(ClasseRoute::Avenue, &[[37.0, -300.0], [37.0, 300.0]], 2.0, &m)
+            .expect("avenue");
+        let geo = geometrie::calculer(&res, &m.profils);
+        let alt = altitudes_reseau(&res, &geo, &src, &m.profils);
+        let mut carrefours = 0;
+        for (id, g) in &geo.troncons {
+            let (p, t) = (&alt.troncons[id], &res.troncons[id]);
+            for (noeud, s) in [(t.de, g.recul_debut), (t.vers, g.longueur - g.recul_fin)] {
+                if geo.noeuds[&noeud].carrefour.chaussee.is_empty() {
+                    continue;
+                }
+                carrefours += 1;
+                let marche = (p.altitude(s) - alt.noeuds[&noeud]).abs();
+                assert!(marche < 1e-6, "marche de {marche:.3} m au carrefour");
+            }
+            // Loin des carrefours, la chaussée colle au relief sculpté (lissage de quelques mètres seulement).
+            for (i, h) in p.h.iter().enumerate() {
+                let s = i as f64 * p.pas;
+                if s > g.recul_debut + 40.0 && s < g.longueur - g.recul_fin - 40.0 {
+                    let q = mcf_geo::point_a(&g.axe, s).expect("point");
+                    let e = (h - relief(q)).abs();
+                    assert!(e < 0.8, "écart de {e:.2} m au relief en {q:?}");
+                }
+            }
+        }
+        assert_eq!(carrefours, 4, "un carrefour en croix, quatre bras");
     }
 
     /// Une route qui traverse une colline de 40 m : talus en pente douce, pas de falaise au bord de la plate-forme.
