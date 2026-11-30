@@ -480,14 +480,16 @@ fn profil_troncon(
         }
         tenir(&mut h);
     }
-    // Portions plus raides que la classe ne le permet, en intervalles d'abscisses fusionnés.
-    let g_max = profils.get(g.classe).pente_max * pas;
+    // Portions plus raides que la classe ne le permet, pente mesurée sur [`BASE_PENTE_M`] (pas sur un seul pas : le
+    // bruit de la maille du relief), en intervalles d'abscisses fusionnés.
+    let pente_max = profils.get(g.classe).pente_max;
+    let k = ((BASE_PENTE_M / pas).round() as usize).clamp(1, n);
     let mut trop_raide: Vec<[f64; 2]> = Vec::new();
-    for (i, w) in h.windows(2).enumerate() {
-        if (w[1] - w[0]).abs() > g_max + 1e-9 {
-            let (a, b) = (i as f64 * pas, (i + 1) as f64 * pas);
+    for i in 0..=n - k {
+        if (h[i + k] - h[i]).abs() > pente_max * k as f64 * pas + 1e-9 {
+            let (a, b) = (i as f64 * pas, (i + k) as f64 * pas);
             match trop_raide.last_mut() {
-                Some(r) if (r[1] - a).abs() < 1e-9 => r[1] = b,
+                Some(r) if r[1] >= a - 1e-9 => r[1] = r[1].max(b),
                 _ => trop_raide.push([a, b]),
             }
         }
@@ -495,6 +497,8 @@ fn profil_troncon(
     ProfilLong { pas, h, trop_raide }
 }
 
+/// Longueur sur laquelle la pente d'une route est mesurée pour la signaler (m).
+pub const BASE_PENTE_M: f64 = 10.0;
 /// Demi-fenêtre de lissage du profil en long (m) : deux mailles d'un relief à 4 m.
 pub const LISSAGE_PROFIL_M: f64 = 8.0;
 /// Pente des talus (largeur horizontale / hauteur) : 1 pour 3, un talus herbeux qui se raccorde au paysage.

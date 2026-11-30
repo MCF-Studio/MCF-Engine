@@ -85,7 +85,12 @@ impl Plugin for OutilsPlugin {
             .init_gizmo_group::<GizmosDessus>()
             .init_gizmo_group::<GizmosPlanDessus>()
             .add_systems(Startup, regler_gizmos)
-            .add_systems(Update, (souris, clavier, dessiner).chain().in_set(SystemesOutils));
+            .add_systems(
+                Update,
+                (souris, clavier, dessiner, dessiner_pentes)
+                    .chain()
+                    .in_set(SystemesOutils),
+            );
     }
 }
 
@@ -978,6 +983,55 @@ fn fin_rectangle(
         _ => projet.info("Aucun bâtiment ni objet dans le rectangle."),
     }
     suivre_selection(edition);
+}
+
+/// Portions de route plus raides que la pente maximale de leur classe (spec §4.4) : la pente n'est pas imposée, elle
+/// est signalée en rouge (Plan et 3D) et se corrige en sculptant le relief. Polylignes recalculées seulement quand la
+/// carte change.
+pub fn dessiner_pentes(
+    mut dessus_3d: Gizmos<GizmosDessus>,
+    mut dessus_plan: Gizmos<GizmosPlanDessus>,
+    mut projet: ResMut<Projet>,
+    mut cache: Local<Option<(mcf_carte::Revisions, Vec<Vec<Vec3>>)>>,
+) {
+    let revisions = projet.carte.revisions;
+    if cache.as_ref().is_none_or(|(r, _)| *r != revisions) {
+        // `bypass_change_detection` : lire les dérivés ne modifie pas le projet.
+        let carte = &mut projet.bypass_change_detection().carte;
+        let d = carte.derive();
+        let mut traits = Vec::new();
+        for (id, g) in &d.geo.troncons {
+            let Some(p) = d.altitudes.troncons.get(id) else {
+                continue;
+            };
+            for [a, b] in &p.trop_raide {
+                let n = ((b - a) / 2.0).ceil().max(1.0) as usize;
+                let pts: Vec<Vec3> = (0..=n)
+                    .filter_map(|k| {
+                        let s = a + (b - a) * k as f64 / n as f64;
+                        let q = mcf_geo::point_a(&g.axe, s)?;
+                        Some(Vec3::new(q[0] as f32, (p.altitude(s) + 0.7) as f32, q[1] as f32))
+                    })
+                    .collect();
+                if pts.len() >= 2 {
+                    traits.push(pts);
+                }
+            }
+        }
+        *cache = Some((revisions, traits));
+    }
+    let Some((_, traits)) = cache.as_ref() else {
+        return;
+    };
+    let mut dessus = Reperes {
+        d3: &mut dessus_3d,
+        plan: &mut dessus_plan,
+        y_plan: (projet.carte.manifeste.altitude_max_m + REPERES_PLAN_M - 1.0) as f32,
+    };
+    let rouge = Color::srgb(0.95, 0.12, 0.1);
+    for t in traits {
+        dessus.linestrip(t.iter().copied(), rouge);
+    }
 }
 
 /// Rectangle de sélection en cours, par-dessus les vues (coordonnées logiques de la fenêtre, celles d'egui).

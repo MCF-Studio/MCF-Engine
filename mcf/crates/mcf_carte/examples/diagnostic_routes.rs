@@ -92,5 +92,16 @@ fn main() {
         println!("   {e:+.2} m en ({:.0} ; {:.0})", p[0], p[1]);
     }
     println!("3. chaussée − relief sculpté sous l'axe : {}", quantiles(sculpte));
+    let raides: Vec<f64> = d
+        .altitudes
+        .troncons
+        .values()
+        .flat_map(|p| p.trop_raide.iter().map(|[a, b]| b - a))
+        .collect();
+    println!(
+        "4. portions plus raides que leur classe : {} pour {:.1} km",
+        raides.len(),
+        raides.iter().sum::<f64>() / 1000.0
+    );
     println!("résolution du relief : {} m", relief.resolution);
 }
