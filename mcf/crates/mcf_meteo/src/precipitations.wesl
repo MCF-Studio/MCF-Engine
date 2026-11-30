@@ -21,7 +21,7 @@ struct Uniformes {
     luminosite: f32,
     quantum_vitesse: f32,       // pas des vitesses de chute : hauteur de boîte / période (m/s)
     periode: f32,               // période de bouclage (s)
-    _remplissage: f32,
+    total: f32,                 // particules du maillage : indice / total = calibre de la goutte
     abris: vec4<f32>,           // carte des abris : origine x, origine z, côté d'une case, cases par côté
 };
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> u: Uniformes;
@@ -54,6 +54,9 @@ struct Particule {
     vitesse: vec3<f32>,
     neige: bool,
     alpha: f32,
+    // Calibre de la goutte, de 0 (bruine : petite, lente, discrète) à 1 (averse : grosse traînée). Les premières
+    // particules allumées sont les plus fines : une pluie légère n'est pas une averse clairsemée.
+    calibre: f32,
 };
 
 fn particule(i: u32) -> Particule {
@@ -61,11 +64,12 @@ fn particule(i: u32) -> Particule {
     let h = hachage(i * 0x9E3779B9u + 0x632BE5ABu);
     let r = vec3<f32>(hachage_f(h), hachage_f(h ^ 0x85EBCA6Bu), hachage_f(h ^ 0xC2B2AE35u));
     p.neige = hachage_f(h ^ 0x27D4EB2Fu) < u.facteur_neige;
+    p.calibre = saturate(f32(i) / max(u.total, 1.0) * 1.3 + (hachage_f(h ^ 0x5BD1E995u) - 0.5) * 0.3);
 
     // Vitesse de chute, arrondie à un multiple de `quantum_vitesse` : en `periode` secondes, chaque particule
     // parcourt un nombre entier de hauteurs de boîte.
     let variation = 0.85 + 0.3 * hachage_f(h ^ 0x165667B1u);
-    let chute_visee = select(9.0, 1.1, p.neige) * variation;
+    let chute_visee = select(mix(4.0, 9.5, p.calibre), 1.1, p.neige) * variation;
     let chute = max(round(chute_visee / u.quantum_vitesse), 1.0) * u.quantum_vitesse;
 
     var rel = r * u.boite + u.decalage_vent - vec3<f32>(0.0, chute * u.temps, 0.0);
@@ -103,6 +107,7 @@ struct VersFragment {
     @location(0) uv: vec2<f32>,
     @location(1) alpha: f32,
     @location(2) @interpolate(flat) neige: f32,
+    @location(3) @interpolate(flat) calibre: f32,
 };
 
 @vertex
@@ -122,9 +127,10 @@ fn vertex(s: Sommet) -> VersFragment {
         let q = vec2<f32>(coin.x, coin.y * 2.0 - 1.0);
         monde = p.position + (droite * q.x + haut * q.y) * taille - p.vitesse * u.trainee * 0.15 * coin.y;
     } else {
-        // Goutte : trait étiré selon la vitesse (flou de mouvement simulé), tourné vers la caméra.
-        let axe = p.vitesse * u.trainee;
-        let cote = normalize(cross(normalize(axe + 1e-5), vers_camera)) * 0.006;
+        // Goutte : trait étiré selon la vitesse (flou de mouvement simulé), tourné vers la caméra. Bruine : trait
+        // fin et court.
+        let axe = p.vitesse * u.trainee * mix(0.5, 1.2, p.calibre);
+        let cote = normalize(cross(normalize(axe + 1e-5), vers_camera)) * mix(0.0025, 0.007, p.calibre);
         monde = p.position + cote * coin.x - axe * coin.y;
     }
 
@@ -136,17 +142,22 @@ fn vertex(s: Sommet) -> VersFragment {
     o.uv = coin;
     o.alpha = p.alpha;
     o.neige = select(0.0, 1.0, p.neige);
+    o.calibre = p.calibre;
     return o;
 }
 
 @fragment
 fn fragment(i: VersFragment) -> @location(0) vec4<f32> {
+    // `couleur` : luminance d'une surface blanche sous le soleil de la scène (voir `luminance_reference`).
     let lumiere = u.couleur * view.exposure;
     if (i.neige > 0.5) {
+        // Flocon blanc, bord doux.
         let r = length(vec2<f32>(i.uv.x, i.uv.y * 2.0 - 1.0));
-        let flocon = 1.0 - smoothstep(0.4, 1.0, r);
-        return vec4<f32>(lumiere * 1.6, i.alpha * flocon * 0.9);
+        let flocon = 1.0 - smoothstep(0.35, 1.0, r);
+        return vec4<f32>(lumiere * vec3<f32>(0.95, 0.97, 1.0), i.alpha * flocon * 0.95);
     }
+    // Goutte : eau claire qui renvoie le ciel (gris bleuté pâle), plus transparente en bruine.
     let bord = 1.0 - abs(i.uv.x);
-    return vec4<f32>(lumiere, i.alpha * bord * 0.35);
+    let couleur = lumiere * vec3<f32>(0.72, 0.78, 0.85);
+    return vec4<f32>(couleur, i.alpha * bord * mix(0.22, 0.4, i.calibre));
 }

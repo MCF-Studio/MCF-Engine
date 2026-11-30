@@ -138,9 +138,13 @@ fn fragment(
         pbr_input.N = normalize(mix(pbr_input.N, n_flaque, flaque));
     }
 
-    // 4. Neige : recouvre les faces tournées vers le ciel, bord irrégulier.
-    let irregularite = bruit_valeur(p.xz * 2.1) * 0.25;
-    let neige = smoothstep(0.0, 0.25, meteo.neige * expose * smoothstep(0.35, 0.8, vers_ciel) - irregularite * (1.0 - meteo.neige));
+    // 4. Neige : comme les flaques, elle vient par plaques qui grandissent avec la couche (bruit à trois
+    // échelles), d'abord en pellicule claire, puis couvre tout. Seulement les faces tournées vers le ciel.
+    let couche = meteo.neige * expose * smoothstep(0.35, 0.8, vers_ciel);
+    let relief_neige = bruit_valeur(p.xz * 0.45) * 0.55 + bruit_valeur(p.xz * 1.7) * 0.3 + bruit_valeur(p.xz * 6.3) * 0.15;
+    let seuil_neige = 1.0 - couche * 1.2;
+    let plaque = smoothstep(seuil_neige - 0.08, seuil_neige + 0.08, relief_neige);
+    let neige = plaque * mix(0.5, 1.0, saturate(couche * 1.6)) * step(0.001, couche);
     if (neige > 0.0) {
         pbr_input.material.base_color = vec4<f32>(
             mix(pbr_input.material.base_color.rgb, vec3<f32>(0.9, 0.92, 0.95), neige),

@@ -4,7 +4,9 @@
 
 use bevy::mesh::{Indices, VertexAttributeValues};
 use bevy::prelude::*;
-use mcf_meteo::precipitations::{EtatPrecipitations, PERIODE_S, calculer_uniformes, maillage_particules};
+use mcf_meteo::precipitations::{
+    EtatPrecipitations, PERIODE_S, calculer_uniformes, luminance_reference, maillage_particules,
+};
 use mcf_meteo::{EtatMeteo, PresetMeteo, ReglagesPrecipitations};
 
 #[test]
@@ -26,7 +28,7 @@ fn maillage_un_quad_par_particule() {
 #[test]
 fn quantite_selon_les_precipitations() {
     let r = ReglagesPrecipitations::default();
-    let clair = calculer_uniformes(&PresetMeteo::Clair.etat(), Vec3::ZERO, &r, Vec3::ZERO, 0.0);
+    let clair = calculer_uniformes(&PresetMeteo::Clair.etat(), Vec3::ZERO, &r, Vec3::ZERO, 0.0, None);
     // `actives` est privé côté Rust : on le vérifie par égalité avec un état sans précipitations.
     let sec = calculer_uniformes(
         &EtatMeteo {
@@ -37,9 +39,17 @@ fn quantite_selon_les_precipitations() {
         &r,
         Vec3::ZERO,
         0.0,
+        None,
     );
     assert_eq!(clair, sec);
-    let tempete = calculer_uniformes(&PresetMeteo::Tempete.etat(), Vec3::ZERO, &r, Vec3::ZERO, 0.0);
+    let tempete = calculer_uniformes(
+        &PresetMeteo::Tempete.etat(),
+        Vec3::ZERO,
+        &r,
+        Vec3::ZERO,
+        0.0,
+        None,
+    );
     assert_ne!(tempete, sec);
 }
 
@@ -64,4 +74,16 @@ fn valeurs_non_finies_ignorees() {
     e.avancer(Vec3::splat(f32::NAN), Vec3::splat(70.0), f32::NAN);
     e.avancer(Vec3::ONE, Vec3::splat(70.0), f32::INFINITY);
     assert_eq!(e.temps(), 0.0);
+}
+
+#[test]
+fn luminance_suit_le_soleil_de_la_scene() {
+    // Plein soleil (~130 klx) : un blanc diffuse vaut ~41 000 cd/m² ; avec l'exposition « plein jour » de
+    // l'éditeur (~2,5e-5), environ 1 : blanc, pas noir comme avec l'ancienne luminance fixe de 2 500 cd/m².
+    let plein = luminance_reference(Some(130_000.0), 2500.0, 1.0);
+    assert!((plein - 130_000.0 / std::f32::consts::PI).abs() < 1.0);
+    assert!(plein * 2.54e-5 > 0.9, "{plein}");
+    // Sans soleil dans la scène : luminance des réglages, atténuée par la météo.
+    assert_eq!(luminance_reference(None, 2500.0, 1.0), 2500.0);
+    assert!(luminance_reference(Some(0.0), 2500.0, 0.0) < 2500.0);
 }

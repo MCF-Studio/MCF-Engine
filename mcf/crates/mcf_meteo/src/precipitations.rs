@@ -41,7 +41,8 @@ pub struct ReglagesPrecipitations {
     pub trainee: f32,
     /// Multiplicateur d'opacité.
     pub luminosite: f32,
-    /// Luminance des gouttes par ciel dégagé (cd/m², multipliée par l'exposition de la caméra).
+    /// Luminance de référence (cd/m², multipliée par l'exposition de la caméra) quand la scène n'a pas de
+    /// `DirectionalLight` : sinon elle suit l'éclairement du soleil, voir [`luminance_reference`].
     pub luminance: f32,
 }
 
@@ -72,7 +73,8 @@ pub struct UniformesPrecipitations {
     luminosite: f32,
     quantum_vitesse: f32,
     periode: f32,
-    remplissage: f32,
+    /// Nombre total de particules du maillage : l'indice rapporté au total choisit la taille des gouttes.
+    total: f32,
     /// Carte des abris : origine x, origine z, côté d'une case, nombre de cases par côté.
     abris: Vec4,
 }
@@ -215,6 +217,7 @@ pub fn calculer_uniformes(
     reglages: &ReglagesPrecipitations,
     decalage_vent: Vec3,
     temps: f32,
+    eclairement_lux: Option<f32>,
 ) -> UniformesPrecipitations {
     let boite = Vec3::new(
         reglages.demi_largeur * 2.0,
@@ -229,13 +232,28 @@ pub fn calculer_uniformes(
         actives,
         vent: vent_local,
         facteur_neige: meteo.facteur_neige(),
-        couleur: Vec3::splat(reglages.luminance * (0.35 + 0.65 * meteo.intensite_soleil)),
+        couleur: Vec3::splat(luminance_reference(
+            eclairement_lux,
+            reglages.luminance,
+            meteo.intensite_soleil,
+        )),
         trainee: reglages.trainee,
         luminosite: reglages.luminosite,
         quantum_vitesse: reglages.hauteur / PERIODE_S,
         periode: PERIODE_S,
-        remplissage: 0.0,
+        total: reglages.max_particules as f32,
         abris: Vec4::new(0.0, 0.0, 1.0, 0.0),
+    }
+}
+
+/// Luminance (cd/m²) d'une surface blanche diffuse sous le soleil de la scène : `E / π`. Avec la caméra réglée
+/// pour le plein jour (`Exposure::SUNLIGHT`), une luminance fixe de quelques milliers de cd/m² donnait des flocons
+/// et des gouttes presque noirs. Le soleil de la scène porte déjà l'atténuation par les nuages ; sans soleil, on
+/// retombe sur `luminance` atténuée par la météo.
+pub fn luminance_reference(eclairement_lux: Option<f32>, luminance: f32, intensite_soleil: f32) -> f32 {
+    match eclairement_lux {
+        Some(e) if e > 0.0 => e / std::f32::consts::PI,
+        _ => luminance * (0.35 + 0.65 * intensite_soleil.clamp(0.0, 1.0)),
     }
 }
 
@@ -266,6 +284,7 @@ fn mettre_a_jour_precipitations(
     mut etat: ResMut<EtatPrecipitations>,
     temps: Res<Time>,
     cameras: Query<(&GlobalTransform, Has<crate::CameraMeteo>), With<Camera3d>>,
+    soleils: Query<&DirectionalLight>,
     porteurs: Query<&MeshMaterial3d<MateriauPrecipitations>>,
     mut materiaux: ResMut<Assets<MateriauPrecipitations>>,
     carte: Option<Res<CarteAbris>>,
@@ -273,7 +292,8 @@ fn mettre_a_jour_precipitations(
     // Vent mesuré à la caméra météo (la pluie l'entoure), voir `CameraMeteo`.
     let centre = crate::centre_meteo(&cameras);
     let vent_local = champ.echantillonner(&meteo, centre).vitesse;
-    let u0 = calculer_uniformes(&meteo, vent_local, &reglages, Vec3::ZERO, 0.0);
+    let eclairement = soleils.iter().map(|s| s.illuminance).reduce(f32::max);
+    let u0 = calculer_uniformes(&meteo, vent_local, &reglages, Vec3::ZERO, 0.0, eclairement);
     etat.avancer(vent_local, u0.boite, temps.delta_secs());
 
     let Some(porteur) = etat.entite.and_then(|e| porteurs.get(e).ok()) else {
