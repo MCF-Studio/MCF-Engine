@@ -701,7 +701,7 @@ fn etape_bati(
              Ctrl+clic : sélection multiple. Glisser depuis un endroit vide : rectangle de sélection (Ctrl : \
              ajouter).",
             "Gizmo : flèche rouge = axe X, bleue = axe Z, carré = libre, anneau vert = tourner (crans de 5°, Alt : \
-             libre). R / Maj+R : tourner de 90°.",
+             libre). R / Maj+R : tourner de 90°. G : afficher / masquer le gizmo (aussi sur les objets de décor).",
             "Suppr : supprimer. Verrou, position, cap et niveaux dans l'inspecteur.",
         ],
     );

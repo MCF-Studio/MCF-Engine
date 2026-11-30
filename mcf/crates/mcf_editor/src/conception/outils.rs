@@ -518,12 +518,12 @@ fn souris(
         edition.disposition = Disposition::Partagee;
         return;
     }
-    // Gizmo des bâtiments sélectionnés : il passe avant tout autre clic.
+    // Gizmo de la sélection (bâtiments, objets) : il passe avant tout autre clic.
     if appui
-        && matches!(edition.outil, Outil::Selection | Outil::Lotir)
-        && let Selection::Batiments(ids) = &edition.selection
+        && super::gizmo::actif(&edition)
         && let (Some((v, cam, gt)), Some(c)) = (camera, curseur)
-        && let Some(saisie) = super::gizmo::poignee_sous(*v, cam, gt, c, &mut projet, &ids.clone())
+        && let Some(saisie) =
+            super::gizmo::poignee_sous(*v, cam, gt, c, &mut projet, &edition.selection.clone())
     {
         edition.glisse = Some(Glisse {
             depart: p,
@@ -1154,6 +1154,18 @@ fn appliquer_glisse(projet: &mut Projet, edition: &Edition, g: Glisse, alt: bool
     match g.cible {
         // Traité au relâchement par `fin_rectangle` (il lui faut la caméra).
         CibleGlisse::Rectangle { .. } => {}
+        CibleGlisse::Gizmo(_) if matches!(edition.selection, Selection::Objets(_)) => {
+            let (Selection::Objets(ids), Some(t)) =
+                (&edition.selection, super::gizmo::transformation(&g, alt))
+            else {
+                return;
+            };
+            if t.est_nulle() {
+                return;
+            }
+            let r = projet.carte.transformer_objets(ids, &t);
+            projet.resultat(r, |n| format!("{n} objet(s) transformé(s)."));
+        }
         CibleGlisse::Batiments | CibleGlisse::Gizmo(_) => {
             let (Selection::Batiments(ids), Some(t)) =
                 (&edition.selection, super::gizmo::transformation(&g, alt))
@@ -1297,6 +1309,16 @@ fn clavier(
             enregistrer(&mut projet, &edition);
         }
         return;
+    }
+    // G : afficher / masquer le gizmo de transformation.
+    if touches.just_pressed(KeyCode::KeyG) {
+        edition.gizmo_visible = !edition.gizmo_visible;
+        let etat = if edition.gizmo_visible {
+            "affiché"
+        } else {
+            "masqué (G pour le réafficher)"
+        };
+        projet.info(format!("Gizmo {etat}."));
     }
     if touches.just_pressed(KeyCode::KeyR) {
         let sens = if maj { -90.0 } else { 90.0 };

@@ -109,14 +109,24 @@ fn oeil(orbite: &Orbite) -> (Vec3, f32) {
 fn vu(edition: &Edition, id: Id, o: &ObjetDecor) -> ObjetDecor {
     let mut v = o.clone();
     if let (Some(g), Selection::Objets(ids)) = (&edition.glisse, &edition.selection)
-        && g.cible == CibleGlisse::Objets
         && ids.contains(&id)
         && !o.verrou
     {
-        v.position = [
-            o.position[0] + g.actuel[0] - g.depart[0],
-            o.position[1] + g.actuel[1] - g.depart[1],
-        ];
+        match g.cible {
+            CibleGlisse::Objets => {
+                v.position = [
+                    o.position[0] + g.actuel[0] - g.depart[0],
+                    o.position[1] + g.actuel[1] - g.depart[1],
+                ];
+            }
+            // Geste sur le gizmo : aperçu avec les crans (Alt n'est pas lu ici).
+            CibleGlisse::Gizmo(_) => {
+                if let Some(t) = super::gizmo::transformation(g, false) {
+                    v.transformer(&t);
+                }
+            }
+            _ => {}
+        }
     }
     v
 }

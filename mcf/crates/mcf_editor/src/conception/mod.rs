@@ -377,6 +377,8 @@ pub struct Edition {
     pub nouvelle_plage_m: (f64, f64),
     /// Cap du prochain bâtiment modélisé posé (degrés).
     pub cap_pose: f64,
+    /// Gizmo de transformation affiché (touche G).
+    pub gizmo_visible: bool,
 }
 
 impl Default for Edition {
@@ -419,6 +421,7 @@ impl Default for Edition {
             calque_gris: 0.5,
             nouvelle_plage_m: (-64.0, 448.0),
             cap_pose: 0.0,
+            gizmo_visible: true,
         }
     }
 }

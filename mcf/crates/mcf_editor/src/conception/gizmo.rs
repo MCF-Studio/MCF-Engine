@@ -1,4 +1,7 @@
-//! Gizmo de transformation des bâtiments sélectionnés (spec §6.5), dans le Plan et la 3D.
+//! Gizmo de transformation des bâtiments ou des objets de décor sélectionnés (spec §6.5), dans le Plan et la 3D.
+//!
+//! Affiché dès qu'une sélection se transforme et que l'outil permet de le saisir (Sélection, ou Lotir pour les
+//! bâtiments) ; la touche **G** le masque ou le réaffiche.
 //!
 //! Couleurs d'axe habituelles : X rouge, Y vert, Z bleu.
 //! - flèches : déplacement sur X, Y (monter / descendre, 3D seulement) et Z ;
@@ -15,7 +18,7 @@ use mcf_carte::{Transformation, batiments::tourner};
 use mcf_geo::P2;
 
 use super::{
-    COUCHE_3D, COUCHE_PLAN, CibleGlisse, Disposition, Edition, Glisse, Projet, Selection, camera::Vue,
+    COUCHE_3D, COUCHE_PLAN, CibleGlisse, Disposition, Edition, Glisse, Outil, Projet, Selection, camera::Vue,
 };
 
 /// Longueur d'une flèche à l'écran (pixels).
@@ -212,6 +215,23 @@ pub fn pivot(projet: &Projet, ids: &[mcf_carte::Id]) -> Option<P2> {
     ])
 }
 
+/// La sélection porte-t-elle un gizmo (bâtiments ou objets de décor) ?
+pub fn transformable(selection: &Selection) -> bool {
+    matches!(selection, Selection::Batiments(_) | Selection::Objets(_))
+}
+
+/// Le gizmo est-il affiché et saisissable avec cet outil ? Sélection : toujours ; Lotir : bâtiments seulement (un
+/// clic y sélectionne un bâtiment).
+pub fn actif(edition: &Edition) -> bool {
+    edition.gizmo_visible
+        && !edition.promenade
+        && match (&edition.outil, &edition.selection) {
+            (Outil::Selection, s) => transformable(s),
+            (Outil::Lotir, Selection::Batiments(_)) => true,
+            _ => false,
+        }
+}
+
 /// Repère du gizmo pour la sélection : position du centre (pivot, décalage vertical moyen) et, pour un seul
 /// bâtiment modélisé, sa rotation (axes des anneaux d'inclinaison).
 struct Repere {
@@ -220,27 +240,50 @@ struct Repere {
     rotation: Option<Quat>,
 }
 
-fn repere(projet: &Projet, ids: &[mcf_carte::Id], t: Option<&Transformation>) -> Option<Repere> {
-    let mut bats: Vec<mcf_carte::Batiment> = ids
-        .iter()
-        .filter_map(|i| projet.carte.batiments.get(i).cloned())
-        .collect();
-    if let Some(t) = t {
-        for b in bats.iter_mut().filter(|b| !b.verrou) {
-            b.transformer(t);
-        }
-    }
-    let n = bats.len();
+fn repere(projet: &Projet, selection: &Selection, t: Option<&Transformation>) -> Option<Repere> {
+    // (centre, décalage vertical, rotation du modèle) de chaque élément, transformation d'aperçu appliquée.
+    let elements: Vec<(P2, f64, Option<Quat>)> = match selection {
+        Selection::Batiments(ids) => ids
+            .iter()
+            .filter_map(|i| projet.carte.batiments.get(i).cloned())
+            .map(|mut b| {
+                if let Some(t) = t
+                    && !b.verrou
+                {
+                    b.transformer(t);
+                }
+                (
+                    b.centre(),
+                    b.decalage_y_m,
+                    b.modele.as_ref().map(super::modeles::rotation),
+                )
+            })
+            .collect(),
+        Selection::Objets(ids) => ids
+            .iter()
+            .filter_map(|i| projet.carte.decor.get(i).cloned())
+            .map(|mut o| {
+                if let Some(t) = t
+                    && !o.verrou
+                {
+                    o.transformer(t);
+                }
+                // Pas d'inclinaison pour le décor.
+                (o.position, o.decalage_y_m, None)
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let n = elements.len();
     if n == 0 {
         return None;
     }
-    let somme = bats.iter().fold([0.0, 0.0], |s, b| {
-        let c = b.centre();
-        [s[0] + c[0], s[1] + c[1]]
-    });
-    let dy = bats.iter().map(|b| b.decalage_y_m).sum::<f64>() / n as f64;
-    let rotation = match bats.as_slice() {
-        [b] => b.modele.as_ref().map(super::modeles::rotation),
+    let somme = elements
+        .iter()
+        .fold([0.0, 0.0], |s, (c, ..)| [s[0] + c[0], s[1] + c[1]]);
+    let dy = elements.iter().map(|(_, d, _)| d).sum::<f64>() / n as f64;
+    let rotation = match elements.as_slice() {
+        [(_, _, r)] => *r,
         _ => None,
     };
     Some(Repere {
@@ -317,9 +360,9 @@ pub fn poignee_sous(
     gt: &GlobalTransform,
     curseur: Vec2,
     projet: &mut Projet,
-    ids: &[mcf_carte::Id],
+    selection: &Selection,
 ) -> Option<Saisie> {
-    let r = repere(projet, ids, None)?;
+    let r = repere(projet, selection, None)?;
     let f = formes(vue, cam, gt, projet, &r)?;
     let (c, l) = (f.c, f.l);
     let ecran = |w: Vec3| cam.world_to_viewport(gt, w).ok();
@@ -381,15 +424,12 @@ fn dessiner(
     edition: Res<Edition>,
     mut projet: ResMut<Projet>,
 ) {
-    let Selection::Batiments(ids) = &edition.selection else {
-        return;
-    };
-    if edition.promenade {
+    if !actif(&edition) {
         return;
     }
     let alt = touches.pressed(KeyCode::AltLeft) || touches.pressed(KeyCode::AltRight);
     let apercu = apercu(&edition, alt);
-    let Some(r) = repere(&projet, ids, apercu.as_ref()) else {
+    let Some(r) = repere(&projet, &edition.selection, apercu.as_ref()) else {
         return;
     };
     let actif = match edition.glisse {
