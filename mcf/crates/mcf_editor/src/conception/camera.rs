@@ -116,6 +116,8 @@ fn creer(mut commands: Commands, projet: Res<Projet>) {
     ));
     commands.spawn((
         Vue::Perspective,
+        // La pluie, la neige et la carte des abris suivent cette caméra (pas celle du Plan).
+        mcf_meteo::CameraMeteo,
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection {
             near: 0.5,

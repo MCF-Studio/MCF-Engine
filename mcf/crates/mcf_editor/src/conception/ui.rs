@@ -101,6 +101,7 @@ pub fn interface(
     mut deposes: MessageReader<FileDragAndDrop>,
     biblio: Res<super::bibliotheque::Catalogue>,
     mut etat_biblio: ResMut<super::bibliotheque::Etat>,
+    mut meteo: ResMut<super::meteo::PanneauMeteo>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     if !*style_pose {
@@ -171,6 +172,15 @@ pub fn interface(
             }
             ui.separator();
             super::bibliotheque::bouton(ui, &mut etat_biblio);
+            ui.separator();
+            let titre = format!("{} Météo", super::meteo::icone(meteo.actuel));
+            if ui
+                .selectable_label(meteo.ouvert, titre)
+                .on_hover_text("Pluie, neige, vent, sol mouillé, océan. F5 à F9 : Clair, Nuageux, Pluie, Tempête, Neige.")
+                .clicked()
+            {
+                meteo.ouvert = !meteo.ouvert;
+            }
         });
     });
 
@@ -402,7 +412,7 @@ fn cadre(
                     remplacer(projet, edition, c, plan, orbite);
                     edition.chemin.clear();
                     // On reste dans le Cadre : c'est là qu'on importe et cale les calques de référence.
-                    projet.info(format!(
+                    projet.succes("Carte créée", format!(
                         "Carte « {nom} » créée. Importez un calque de référence si besoin, puis passez au relief."
                     ));
                 }
@@ -426,14 +436,14 @@ fn cadre(
         if ui.button("Ouvrir").clicked() {
             let chemin = PathBuf::from(edition.chemin.trim());
             if !projet.carte.sale.propre() && !projet.erreur {
-                projet.echec(
+                projet.attention(
                     "Modifications non enregistrées : enregistrez, ou cliquez encore pour les abandonner.",
                 );
             } else {
                 match Carte::ouvrir(&chemin) {
                     Ok(c) => {
                         remplacer(projet, edition, c, plan, orbite);
-                        projet.info(format!("Carte ouverte depuis {}.", chemin.display()));
+                        projet.succes("Carte ouverte", format!("Depuis {}.", chemin.display()));
                     }
                     Err(e) => projet.echec(format!("Ouverture refusée : {e}")),
                 }
@@ -778,7 +788,9 @@ fn etape_export(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition) {
         for (s, nom) in [(StylePlan::Complet, "Plan stylisé"), (StylePlan::Jeu, "Minimap")] {
             if ui.button(nom).clicked() {
                 let r = export::exporter_apercu(&mut projet.carte, s);
-                projet.resultat(r, |p| format!("Aperçu écrit : {}", p.display()));
+                projet.resultat_succes("Aperçu exporté", r, |p| {
+                    format!("Aperçu écrit : {}", p.display())
+                });
             }
         }
     });
@@ -787,11 +799,15 @@ fn etape_export(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition) {
     ui.checkbox(&mut edition.ecraser_export, "Remplacer un export existant");
     if ui.button("Plan en tuiles (0,5 m/px)").clicked() {
         let r = export::exporter(&mut projet.carte, 0.5, StylePlan::Complet, edition.ecraser_export);
-        projet.resultat(r, |v| format!("{} tuile(s) exportée(s).", v.len()));
+        projet.resultat_succes("Plan exporté", r, |v| {
+            format!("{} tuile(s) exportée(s).", v.len())
+        });
     }
     if ui.button("Pyramide minimap / GPS").clicked() {
         let r = export::exporter(&mut projet.carte, 0.5, StylePlan::Jeu, edition.ecraser_export);
-        projet.resultat(r, |v| format!("{} tuile(s) de minimap exportée(s).", v.len()));
+        projet.resultat_succes("Minimap exportée", r, |v| {
+            format!("{} tuile(s) de minimap exportée(s).", v.len())
+        });
     }
     ui.separator();
     ui.strong("Graphe routier (GPS, IA)");

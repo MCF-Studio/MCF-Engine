@@ -12,7 +12,9 @@ mod decor;
 mod distant;
 mod fichiers;
 mod gizmo;
+mod meteo;
 mod modeles;
+mod notifications;
 mod outils;
 mod promenade;
 mod references;
@@ -36,15 +38,8 @@ use bevy::{
 use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
 use mcf_carte::{Carte, Densite, Famille, Id, relief::Pinceau};
 use mcf_geo::{ClasseRoute, P2};
-use mcf_meteo::{
-    McfMeteoPlugin,
-    McfPrecipitationsPlugin,
-    McfOceanPlugin,
-    ChangerMeteo,
-    PresetMeteo,
-    Ocean
-};
-use mcf_meteo::ocean::SurfaceOcean;
+use notifications::{Niveau, Nouvelle};
+
 /// Couche de rendu vue seulement par la caméra Plan.
 pub const COUCHE_PLAN: usize = 1;
 /// Couche de rendu vue seulement par la caméra 3D.
@@ -57,19 +52,53 @@ pub struct Projet {
     pub carte: Carte,
     /// Dernier message pour la barre d'état.
     pub message: String,
-    /// Le message est une erreur.
+    /// Le message est une erreur ou une mise en garde.
     pub erreur: bool,
+    /// Notifications à afficher (relevées à chaque image par `notifications::afficher`).
+    pub nouvelles: Vec<Nouvelle>,
 }
 
 impl Projet {
-    fn info(&mut self, m: impl Into<String>) {
+    /// Message de la barre d'état, doublé d'une notification.
+    fn noter(&mut self, niveau: Niveau, titre: Option<String>, m: impl Into<String>) {
         self.message = m.into();
-        self.erreur = false;
+        // Une mise en garde compte comme une erreur pour la barre d'état (et pour « cliquez encore pour
+        // abandonner » de l'ouverture).
+        self.erreur = matches!(niveau, Niveau::Attention | Niveau::Erreur);
+        self.nouvelles.push(Nouvelle {
+            niveau,
+            titre,
+            texte: self.message.clone(),
+        });
+    }
+
+    fn info(&mut self, m: impl Into<String>) {
+        self.noter(Niveau::Info, None, m);
+    }
+
+    /// Action réussie qui mérite d'être vue (enregistrement, export, ouverture).
+    fn succes(&mut self, titre: impl Into<String>, m: impl Into<String>) {
+        self.noter(Niveau::Succes, Some(titre.into()), m);
+    }
+
+    /// À surveiller, sans échec.
+    fn attention(&mut self, m: impl Into<String>) {
+        self.noter(Niveau::Attention, None, m);
     }
 
     fn echec(&mut self, m: impl Into<String>) {
-        self.message = m.into();
-        self.erreur = true;
+        self.noter(Niveau::Erreur, None, m);
+    }
+
+    /// Note le résultat d'une commande dont la réussite mérite une notification verte.
+    fn resultat_succes<T>(&mut self, titre: &str, r: Result<T, String>, ok: impl FnOnce(T) -> String) {
+        match r {
+            Ok(v) => {
+                let m = ok(v);
+                self.succes(titre, m);
+            }
+            Err(e) => self.echec(e),
+        }
     }
 
     /// Note le résultat d'une commande.
@@ -462,17 +491,19 @@ pub fn lancer(dossier: Option<PathBuf>, distant: Option<OptionsDistant>) -> AppE
         ..default()
     }))
     .add_plugins((EguiPlugin::default(), crate::icone::IconePlugin))
-    .add_plugins((
-        McfMeteoPlugin,
-        McfPrecipitationsPlugin,
-        McfOceanPlugin
-    ))
-    .add_systems(Update, (
-        touches_meteo,
-        initialiser_ocean,
-        synchroniser_ocean
-    ).chain())
     .insert_resource(Projet {
+        nouvelles: vec![Nouvelle {
+            niveau: if erreur { Niveau::Erreur } else { Niveau::Succes },
+            titre: Some(
+                if erreur {
+                    "Ouverture refusée"
+                } else {
+                    "Carte prête"
+                }
+                .into(),
+            ),
+            texte: message.clone(),
+        }],
         carte,
         message,
         erreur,
@@ -480,6 +511,7 @@ pub fn lancer(dossier: Option<PathBuf>, distant: Option<OptionsDistant>) -> AppE
     .insert_resource(edition)
     .init_resource::<ZoneVues>()
     .init_resource::<fichiers::Dialogue>()
+    .init_resource::<notifications::Notifications>()
     .add_plugins((
         camera::CamerasPlugin,
         scene::ScenePlugin,
@@ -492,9 +524,13 @@ pub fn lancer(dossier: Option<PathBuf>, distant: Option<OptionsDistant>) -> AppE
         decor::DecorPlugin,
         bibliotheque::BibliothequePlugin,
         terrain_fin::TerrainFinPlugin,
+        meteo::MeteoPlugin,
     ))
-    .add_systems(Startup, preparer)
-    .add_systems(EguiPrimaryContextPass, ui::interface);
+    .add_systems(Startup, (notifications::bienvenue, preparer))
+    .add_systems(
+        EguiPrimaryContextPass,
+        (ui::interface, meteo::fenetre, notifications::afficher).chain(),
+    );
     match distant {
         #[cfg(feature = "remote")]
         Some(o) => distant::installer(&mut app, o),
@@ -599,64 +635,5 @@ mod tests {
         assert!(eclaire.z < 0.0 && eclaire.x > 0.0, "{eclaire}");
         let hauteur = ops::asin(-eclaire.y).to_degrees();
         assert!((hauteur - 38.0).abs() < 1e-3, "{hauteur}");
-    }
-}
-
-fn initialiser_ocean(
-    mut commands: Commands,
-    surfaces: Query<Entity, Added<SurfaceOcean>>,
-) {
-    for entity in &surfaces {
-        commands.entity(entity).insert((
-            RenderLayers::layer(COUCHE_3D),
-            Visibility::Hidden,
-        ));
-    }
-}
-
-fn touches_meteo(
-    clavier: Res<ButtonInput<KeyCode>>,
-    mut demandes: MessageWriter<ChangerMeteo>,
-) {
-    let choix = [
-        (KeyCode::F5, PresetMeteo::Clair),
-        (KeyCode::F6, PresetMeteo::Nuageux),
-        (KeyCode::F7, PresetMeteo::Pluie),
-        (KeyCode::F8, PresetMeteo::Tempete),
-        (KeyCode::F9, PresetMeteo::Neige),
-    ];
-
-    for (touche, preset) in choix {
-        if clavier.just_pressed(touche) {
-            demandes.write(ChangerMeteo {
-                cible: preset.etat(),
-                duree_s: 5.0,
-            });
-        }
-    }
-}
-
-fn synchroniser_ocean(
-    projet: Res<Projet>,
-    mut ocean: ResMut<Ocean>,
-    mut surfaces: Query<
-        (&mut Visibility, &mut RenderLayers),
-        With<SurfaceOcean>,
-    >,
-) {
-    let niveau = projet.carte.manifeste.niveau_eau_m;
-
-    if let Some(niveau) = niveau {
-        ocean.niveau = niveau as f32;
-    }
-
-    for (mut visibilite, mut couches) in &mut surfaces {
-        *couches = RenderLayers::layer(COUCHE_3D);
-
-        *visibilite = if niveau.is_some() {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
     }
 }

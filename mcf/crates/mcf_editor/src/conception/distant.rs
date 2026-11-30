@@ -1054,6 +1054,7 @@ mod tests {
             carte: carte.clone(),
             message: String::new(),
             erreur: false,
+            nouvelles: Vec::new(),
         }
     }
 

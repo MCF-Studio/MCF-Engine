@@ -306,7 +306,7 @@ pub fn enregistrer(projet: &mut Projet, edition: &Edition) {
     };
     let r = projet.carte.enregistrer(cible.as_deref());
     let dossier = projet.carte.dossier.clone();
-    projet.resultat(r, |()| match dossier {
+    projet.resultat_succes("Carte enregistrée", r, |()| match dossier {
         Some(d) => format!("Enregistré dans {}.", d.display()),
         None => "Enregistré.".into(),
     });

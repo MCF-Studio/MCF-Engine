@@ -547,6 +547,7 @@ mod tests {
             carte,
             message: String::new(),
             erreur: false,
+            nouvelles: Vec::new(),
         };
         (projet, edition)
     }

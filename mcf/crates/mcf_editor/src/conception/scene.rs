@@ -33,8 +33,8 @@ pub enum Partie {
     Bati,
     /// Teintes des quartiers (Plan seulement).
     Quartiers,
-    /// Plan d'eau.
-    Eau,
+    /// Fond du Plan hors carte (refait avec le manifeste). Le plan d'eau de la 3D est l'océan de `mcf_meteo`.
+    Fond,
 }
 
 /// Données d'affichage dérivées, conservées entre deux reconstructions.
@@ -190,12 +190,6 @@ fn materiaux(materials: &mut Assets<StandardMaterial>) -> Materiaux {
             alpha_mode: AlphaMode::Blend,
             ..default()
         }),
-        // eau: materials.add(StandardMaterial {
-        //     base_color: Color::srgba(0.22, 0.42, 0.62, 0.82),
-        //     perceptual_roughness: 0.15,
-        //     alpha_mode: AlphaMode::Blend,
-        //     ..default()
-        // }),
     }
 }
 
@@ -354,7 +348,7 @@ fn reconstruire(
                 // Courbes de niveau sans morceau (n'arrive pas) : refaites avec le terrain.
                 (None, z) => !z.rien(),
             },
-            Partie::Eau => manifeste_change,
+            Partie::Fond => manifeste_change,
             Partie::Routes => match (case, &sol) {
                 (_, ARefaire::Tout) => true,
                 (Some(c), z) => z.touche(&rect_case(*c)),
@@ -472,7 +466,7 @@ fn reconstruire(
         });
         ajouter(
             &mut commands,
-            Partie::Eau,
+            Partie::Fond,
             Plane3d::default()
                 .mesh()
                 .size(w * 30.0, h * 30.0)
@@ -482,21 +476,7 @@ fn reconstruire(
             COUCHE_PLAN,
         );
     }
-    // if manifeste_change && let Some(niveau) = eau {
-    //     let (w, h) = ((fin[0] - coin[0]) as f32, (fin[1] - coin[1]) as f32);
-    //     let c = Vec3::new(
-    //         ((coin[0] + fin[0]) * 0.5) as f32,
-    //         niveau as f32,
-    //         ((coin[1] + fin[1]) * 0.5) as f32,
-    //     );
-    //     ajouter(
-    //         &mut commands,
-    //         Partie::Eau,
-    //         Plane3d::default().mesh().size(w, h).build().translated_by(c),
-    //         mats.eau.clone(),
-    //         COUCHE_3D,
-    //     );
-    // }
+    // Plan d'eau de la 3D : l'océan de `mcf_meteo` (module `meteo`), qui suit `niveau_eau_m`.
 
     if !sol.rien() {
         // Routes par case : chaque tronçon va dans la case du centre de son axe, chaque carrefour dans celle de son
