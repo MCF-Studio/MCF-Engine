@@ -33,6 +33,10 @@ use super::{COUCHE_3D, Disposition, Edition, Projet, ZoneVues, camera::Orbite, o
 const MODELE: &str = "personnages/perso_homme.glb";
 /// Échelle du modèle dans le jeu (`ShopKeeper3D.tscn`) : 10,8 unités → 1,65 m.
 const ECHELLE: f32 = 0.153;
+/// Plante des pieds sous l'origine du modèle (unités du modèle) : minimum en y du maillage `Perso_Homme_Pieds` en
+/// pose de repos, mesuré dans le glTF (−0,413 → 6,3 cm à l'échelle du jeu). Sans ce décalage, les pieds
+/// s'enfonçaient de ~6 cm dans le sol. (Le jeu Godot a sans doute le même défaut.)
+const SEMELLE: f32 = 0.413;
 /// Vitesses (m/s) : marche et course légère.
 const MARCHE: f32 = 1.4;
 const COURSE: f32 = 3.6;
@@ -464,7 +468,7 @@ fn basculer(
         let modele = commands
             .spawn((
                 WorldAssetRoot(scene),
-                Transform::from_scale(Vec3::splat(ECHELLE)),
+                Transform::from_xyz(0.0, SEMELLE * ECHELLE, 0.0).with_scale(Vec3::splat(ECHELLE)),
                 RenderLayers::layer(COUCHE_3D),
             ))
             .observe(preparer_animations)
