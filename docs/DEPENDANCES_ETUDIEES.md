@@ -11,7 +11,7 @@ Le contrôle applicable avant une modification est détaillé dans le
 | Moteur | Bevy 0.20.1 (fork local) | référence technique | Socle actuel ; synchronisation amont à préserver. |
 | UI éditeur | bevy_egui 0.43.1 | adopté pour la base | Versions compatibles avec Bevy 0.20 et egui 0.36 ; maintenir les contrôles de compilation. |
 | UI éditeur | egui_dock 0.21.x | adopté, intégration à terminer | Dépendance disponible ; panneaux dockables et persistance de layout à mettre en œuvre. |
-| Réseau | Lightyear | à prototyper | Comparaison obligatoire contre Replicon + Renet sur les paliers 32→256 bots. |
+| Réseau | Lightyear 0.31.0 | prototype P0 fait (MCF Network) | MIT OR Apache-2.0, compile avec le fork (sous-crates Bevy redirigées), 10 tests verts, `chrono` non maintenu en transitif (exception deny). Prototype seulement : comparaison obligatoire contre Replicon + Renet sur les paliers 32→256 bots avant production. [ADR-0002](adr/ADR-0002-reseau-backend-mcf-network.md) |
 | Réseau | bevy_replicon + Renet | à prototyper | Même protocole, mêmes métriques et conditions que Lightyear. |
 | Physique | Avian | à prototyper | Personnage, pentes, véhicules, headless et coût réseau. |
 | Physique | Rapier | à prototyper | Même scène et mêmes critères qu'Avian. |

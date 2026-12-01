@@ -267,6 +267,15 @@ La bibliothèque est choisie par le test B.
 - Authentification avec les comptes existants (rp.mcfstudio.fr) par jeton court signé, révocable côté serveur.
 - Persistance (personnages, inventaires, biens) en **PostgreSQL**, migrations versionnées, backups testés.
 
+**MCF Network** (module générique, spec `docs/MCF_Network_Specification_v0.2.md`, 2026-12-01) : sessions hôte
+joueur / invité / serveur dédié, lobbies, LAN, pour d'autres jeux (premier consommateur : Dead or Alive
+Paintball). **MCF RP reste exclusivement sur serveur dédié** (§1.1) : le module n'est branché ni à `mcf_client`
+ni à `mcf_server`, et la feature `listen_host` ne sera jamais compilée pour le jeu RP. État : **P0 fait** sur
+la branche `reseau/p0` (crate `mcf/crates/mcf_network`, lightyear 0.31.0, 10 tests verts : hôte + invité, même
+validation, pas de double simulation, dédié, protocole refusé, profil dédié exclusif, module désactivé par
+défaut). ADR : `docs/adr/ADR-0002-reseau-backend-mcf-network.md` (proposée). Suivant : P1 (façade, sessions,
+lobby, jetons de connexion).
+
 ---
 
 ## Phase 7 — Briques RP

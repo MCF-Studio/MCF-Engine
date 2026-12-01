@@ -21,6 +21,7 @@ mcf/
 │   ├── mcf_editor   éditeur de base : hiérarchie, inspecteur, plan 2D, scène 3D et calques `.mcfmap`
 │   ├── mcf_scene    scènes du jeu `.mcfscene.json` : format validé, projet, prefabs, instanciation Bevy (`rendu`)
 │   ├── mcf_godot    conversion partielle `.tscn` (Godot) → `.mcfscene.json`, en ligne de commande
+│   ├── mcf_network  🧪 MCF Network (P0) : hôte joueur / invité / dédié, lightyear ; pas pour MCF RP (dédié exclusif), voir docs/adr/ADR-0002
 │   ├── mcf_client   jeu (squelette)
 │   └── mcf_server   serveur dédié headless (squelette)
 ├── jeu/scenes/      scènes du jeu (projet ouvert par `cargo editor -- --scenes`)

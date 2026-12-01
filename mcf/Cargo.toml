@@ -72,6 +72,20 @@ bevy_ui_render = { path = "../crates/bevy_ui_render" }
 bevy_utils = { path = "../crates/bevy_utils" }
 bevy_window = { path = "../crates/bevy_window" }
 bevy_winit = { path = "../crates/bevy_winit" }
+# Sous-crates tirées par lightyear / bevy_replicon (MCF Network, ADR-0002) : sans redirection, une
+# seconde copie de bevy_state / bevy_tasks / bevy_ptr… ne compile pas avec notre ECS.
+bevy_curve = { path = "../crates/bevy_curve" }
+bevy_diagnostic = { path = "../crates/bevy_diagnostic" }
+bevy_input_focus = { path = "../crates/bevy_input_focus" }
+bevy_macro_utils = { path = "../crates/bevy_macro_utils" }
+bevy_ptr = { path = "../crates/bevy_ptr" }
+bevy_sprite = { path = "../crates/bevy_sprite" }
+bevy_state = { path = "../crates/bevy_state" }
+bevy_state_macros = { path = "../crates/bevy_state/macros" }
+bevy_tasks = { path = "../crates/bevy_tasks" }
+bevy_text = { path = "../crates/bevy_text" }
+bevy_ui = { path = "../crates/bevy_ui" }
+bevy_ui_widgets = { path = "../crates/bevy_ui_widgets" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

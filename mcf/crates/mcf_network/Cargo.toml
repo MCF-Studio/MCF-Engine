@@ -1,0 +1,46 @@
+[package]
+name = "mcf_network"
+description = "MCF Network : sessions hôte / invité, lobbies et réplication (P0 : preuve de concept)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Aucun rendu, aucune fenêtre : la crate doit rester utilisable par le serveur headless.
+bevy = { workspace = true, features = ["std", "multi_threaded", "bevy_log", "bevy_state"] }
+serde.workspace = true
+# Backend réseau retenu pour P0 (ADR-001) : MIT OR Apache-2.0, cible Bevy 0.20 / Rust 1.97.1.
+# Fonctionnalités limitées au strict nécessaire : ni prédiction, ni interpolation, ni WebTransport
+# pour l'instant (elles viendront quand un besoin mesuré les justifiera).
+#   netcode   : connexion authentifiée et chiffrée (netcode.io), identité de client au-delà de l'IP ;
+#   udp       : transport réseau réel (connexion directe, LAN) ;
+#   crossbeam : transport en mémoire, pour les tests multi-applications dans un seul processus.
+lightyear = { version = "=0.31.0", default-features = false, features = [
+  "std",
+  "replication",
+  "netcode",
+  "udp",
+  "crossbeam",
+] }
+
+thiserror.workspace = true
+
+[features]
+# Aucun rôle par défaut : un projet choisit explicitement ce qu'il compile (spec v0.2, §1.1).
+default = []
+# Invité : se connecter à un serveur (dédié ou hôte joueur).
+client = ["lightyear/client"]
+# Autorité headless : serveur dédié.
+server = ["lightyear/server"]
+# Hébergement par un joueur (listen server). Feature distincte pour **exclure** ce code des builds clients
+# qui ne l'autorisent pas (MCF RP : serveur dédié exclusif, jamais cette feature).
+listen_host = ["client", "server"]
+
+[dev-dependencies]
+# Les tests couvrent tous les rôles.
+mcf_network = { path = ".", features = ["listen_host"] }
+
+[lints]
+workspace = true
