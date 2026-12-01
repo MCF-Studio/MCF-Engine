@@ -1,0 +1,48 @@
+# Remontées moteur — ce que le premier jeu (paintball) a fait apparaître
+
+Liste de travail : chaque point dit **ce qui se passe**, **où**, **pourquoi c'est un problème** et **la piste de
+correction**. On coche ✅ quand c'est corrigé (avec le commit). Ouverte le 2026-12-01 à la fusion des PR #35 / #36,
+d'après la session paintball (`I:/Aa_MCF_Studio/MCF-PaintBall`, dépôt privé `MCF-Studio/MCF-PaintBall`).
+
+Priorité : **P1** bloque ou fait perdre du travail ; **P2** gêne à chaque jeu ; **P3** confort.
+
+## 1. Dépôt et outillage
+
+| # | Prio | Constat | Piste |
+|---|---|---|---|
+| 1.1 | P1 | `gh pr list` / `gh pr merge` sans `--repo` visent **le dépôt amont de Bevy** (le fork a `bevyengine/bevy` pour parent) : la liste affichée était celle des PR de Bevy. Une fusion « de toutes les PR » aurait pu partir chez Bevy. | Corrigé sur ce PC : `gh repo set-default MCF-Studio/MCF-Engine`. À faire **sur chaque clone** (Joaquine aussi) : l'ajouter à `mcf/README.md`, section « Début ». |
+| 1.2 | P2 | `cargo fmt` (racine et `mcf/`) échoue : le workspace de Bevy inclut `tools/*`, et le dossier local non suivi `tools/editor_scripts/` n'a pas de `Cargo.toml`. | Ranger ces scripts ailleurs (ex. `mcf/outils/`), ou leur donner un `Cargo.toml`. La CI n'est pas touchée (clone propre). |
+| 1.3 | P3 | Beaucoup de fichiers non suivis à la racine (`mcf/cartes*`, sauvegardes du 2026-11-26, `relief/`, `relief.png`, `mcf/test/`). Risque de perte, et ils polluent `git status`. | Décider pour chacun : versionner (cartes de référence), ignorer (sauvegardes), ou déplacer hors du dépôt. |
+
+| 1.4 | P3 | `cargo build --workspace` échoue sous Windows quand l'éditeur ou le serveur MCP (`mcf_mcp`, lancé par Claude Code) tournent : leur `.exe` est verrouillé (« Accès refusé », os error 5). | Lancer le serveur MCP depuis une copie de l'exécutable (ex. `target/outils/`), pas depuis `target/debug`. |
+
+## 2. Personnage et pipeline d'assets
+
+| # | Prio | Constat | Piste |
+|---|---|---|---|
+| 2.1 | P1 | Le personnage existe en **trois copies** : générateur `MCF-Remember-this-life/assets/personnages/perso_civil_h/`, éditeur du moteur `mcf/crates/mcf_editor/assets/personnages/perso_civil_h.glb` (**non suivi par git**), jeu. `synchro_assets.py` (jeu) recopie **depuis le moteur** dès que les fichiers diffèrent : un moteur en retard écrase le personnage du jeu (clips accroupis et yeux perdus). Le 2026-12-01 les trois copies ont été alignées à la main. | Une seule source : versionner le GLB du moteur (Git LFS, ~22 Mo) et faire du moteur la référence, ou faire lire `synchro_assets.py` directement dans la sortie du générateur. Ajouter une empreinte (hash) dans le rapport pour détecter un retard. |
+| 2.2 | P1 | Générateur `gen_perso_mpfb_v1.py` : le matériau des **yeux** était exporté opaque alors que la texture a une cornée transparente → **yeux tout blancs**. | Corrigé dans le générateur (`alpha=True` sur Eyes) — **modification non commitée dans MCF-Remember-this-life** : à relire et commiter. |
+| 2.3 | P2 | Les matériaux « alpha » du générateur (yeux, cils, sourcils, cheveux) sortent en `alphaMode BLEND` alors que le code commente « glTF : alphaMode MASK » (Blender 5.2 + `DITHERED`). BLEND = tri par profondeur, artefacts possibles. Le jeu force `AlphaMode::Mask(0.5)` au chargement (`MCF-PaintBall/src/avatars.rs`, `MATERIAUX_DECOUPES`). | Exporter en MASK depuis le générateur (réglage d'export ou `blend_method`), puis retirer le contournement du jeu ; ou fournir ce réglage dans le moteur (chargeur d'avatar commun). |
+| 2.4 | P2 | Clips accroupis ajoutés par Aroun (`idle_crouching`, `crouched_run`, `walk_crouching_*`) : le rapport les marque `boucle: false` (première et dernière image différentes) alors que le jeu les joue en boucle → petit saut à chaque tour possible. `crouched_run` a 1,96 m de déplacement retiré (jeu : vitesse du clip réglée sur la vitesse réelle). | Vérifier à l'œil ; si besoin, fondu de bouclage dans le générateur (comme pour les autres clips en boucle). |
+| 2.5 | P3 | Le générateur MPFB ne tourne pas avec `--factory-startup` (l'extension MPFB n'est pas chargée). | Le dire dans `mcf/docs/personnage.md` (la commande documentée est déjà la bonne). |
+| 2.6 | P2 | L'éditeur ne connaît pas les modèles de la bibliothèque **du jeu** (`assets/bibliotheque/paintball/` : village, bois, épaves, sécurité) : les cartes du jeu sont retouchées par script, pas dans l'éditeur. | Bibliothèques additionnelles déclarées par projet de jeu (chemin dans le projet de scènes). Étape suivante demandée par Aroun : éditeur de cartes avec tous les assets du jeu. |
+
+## 3. Fonctions qui manquent au moteur (le jeu les a faites lui-même)
+
+| # | Prio | Constat | Piste |
+|---|---|---|---|
+| 3.1 | P1 | **Pas de recherche de chemin.** Les bots marchaient droit vers le drapeau et restaient plantés dans les murs (0 élimination en 4 min). Le jeu contourne par un point libre au hasard (`bots.rs`, `point_libre_proche`) : ça marche, mais sans garantie. | Crate `mcf_nav` : grille de navigation calculée depuis les collisions de la scène (`-col`, boîtes), A* + lissage ; plus tard navmesh. Utile au RP (PNJ). |
+| 3.2 | P2 | **Pas de physique générique** : le jeu a ses collisions (boîtes orientées, capsules, sol plan). | Décider : avian3d (vérifier licence + `cargo deny`) ou collisions MCF communes (extraire celles du jeu). |
+| 3.3 | P2 | **Pas de système de particules** : gouttes de peinture = petites sphères partagées. | Module de particules simple (instanciation GPU) dans le moteur. |
+| 3.4 | P2 | **Animation : pas de couches / masques d'os.** Le jeu impose la pose des bras (tenir l'arme) en écrasant les rotations après l'animation (`tenir_marqueur`), et l'ancien accroupi ajoutait des rotations par-dessus la marche (jambes qui moulinaient). | Graphe d'animation Bevy avec `AnimationMask` (haut / bas du corps) dans un module d'avatar commun du moteur. |
+| 3.5 | P1 | **MCF Network : jetons de connexion** absents (P1 de la spec). Le jeu a une clé netcode commune (`insecure_dev`) → interdit de distribuer le jeu. | Chantier MCF Network P1 (jetons émis par l'hôte / le serveur). |
+| 3.6 | P3 | Pas de découverte LAN (les parties du réseau local n'apparaissent pas seules) ni d'instantané d'état pour un joueur qui arrive en cours de partie. | Découverte LAN dans `mcf_network` ; instantané segmenté borné (mécanisme générique, contenu fourni par le jeu). |
+
+## 4. Dépendances (éditeur)
+
+| # | Prio | Constat | Piste |
+|---|---|---|---|
+| 4.1 | ✅ | `cargo deny` rouge : police Ubuntu d'egui (licence hors liste) et `paste` plus maintenue (RUSTSEC-2024-0436). | Corrigé (`51e95d10b`) : polices de l'éditeur à nous (Mona Sans, Fira Mono, Noto Emoji, emoji-icon-font, licences à côté), `paste` remplacée par `mcf_paste`. Aucune exception ajoutée. |
+| 4.2 | P3 | Icônes **⛰ 🪄 🪑** utilisées dans l'éditeur mais absentes de toutes les polices (déjà le cas avec celles d'egui) : carré vide à l'écran. | Remplacer ces trois icônes par des symboles présents, ou ajouter une police d'icônes. |
+| 4.3 | P3 | egui 0.36 : `has_glyph` répond « absent » pour tout caractère servi par la police du glyphe de remplacement (TODO dans `epaint/src/text/font.rs`). Empêche de tester la couverture des icônes. | Signaler en amont (egui) ; en attendant, couverture vérifiée hors jeu (fontTools). |
+| 4.4 | P3 | `mcf_paste` : à supprimer quand egui_dock ne dépendra plus de `paste`. | Surveiller les versions d'egui_dock. |
