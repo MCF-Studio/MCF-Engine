@@ -1,0 +1,65 @@
+{
+  "format": "mcfscene",
+  "version": 1,
+  "nom": "VehicleFire3D",
+  "entites": [
+    {
+      "id": "331e607bcb8f34f0",
+      "nom": "VehicleFire3D"
+    },
+    {
+      "id": "7a024f481babc9f2",
+      "nom": "Smoke",
+      "parent": "331e607bcb8f34f0"
+    },
+    {
+      "id": "cd251ff434dc9751",
+      "nom": "Flames",
+      "parent": "331e607bcb8f34f0"
+    },
+    {
+      "id": "004fef9ba12ecace",
+      "nom": "Core",
+      "parent": "331e607bcb8f34f0"
+    },
+    {
+      "id": "295c3fcb06b6a8d6",
+      "nom": "Embers",
+      "parent": "331e607bcb8f34f0"
+    },
+    {
+      "id": "65b64754e52bee9d",
+      "nom": "Light",
+      "parent": "331e607bcb8f34f0",
+      "position": [
+        0.0,
+        1.6,
+        0.0
+      ],
+      "lumiere": {
+        "genre": "point",
+        "couleur": [
+          1.0,
+          0.26327342,
+          0.039681908
+        ],
+        "intensite": 3200.0,
+        "portee": 10.0,
+        "angle_deg": 45.0,
+        "ombres": true
+      },
+      "comportements": [
+        {
+          "nom": "fire_light_3d",
+          "parametres": {
+            "base_energy": 4.0,
+            "flicker": 1.6,
+            "light_energy": 4.0,
+            "omni_range": 10.0,
+            "shadow_enabled": true
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -343,3 +343,27 @@ fn identifiants_nouveaux_uniques() {
         assert!(vus.insert(IdEntite::nouveau()));
     }
 }
+
+/// Le projet du jeu versionné (`mcf/jeu`) : chaque scène se lit, se résout (prefabs) et se réécrit à l'identique.
+#[test]
+fn projet_du_jeu_valide() {
+    let racine = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../jeu");
+    if !racine.join("scenes").is_dir() {
+        return;
+    }
+    let p = Projet::ouvrir(&racine).expect("projet du jeu");
+    let ids = p.lister().expect("liste");
+    assert!(!ids.is_empty());
+    for id in ids {
+        let r = p.resoudre(&id).unwrap_or_else(|e| panic!("{id} : {e}"));
+        let octets = fs::read(p.chemin(&id).expect("chemin")).expect("lecture");
+        let texte = String::from_utf8(octets).expect("utf-8").replace("\r\n", "\n");
+        let canonique = r.scene.vers_json().expect("écriture");
+        // MCF_NORMALISER=1 : réécrit les scènes écrites à la main sous leur forme canonique.
+        if canonique != texte && std::env::var_os("MCF_NORMALISER").is_some() {
+            p.ecrire(&id, &r.scene).expect("normalisation");
+            continue;
+        }
+        assert_eq!(canonique, texte, "{id} : réécriture différente (MCF_NORMALISER=1 pour normaliser)");
+    }
+}

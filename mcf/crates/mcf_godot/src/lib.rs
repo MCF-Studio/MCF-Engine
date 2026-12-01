@@ -285,10 +285,12 @@ fn srgb_vers_lineaire(c: f32) -> f32 {
     }
 }
 
-/// `res://a/B.tscn` → identifiant de scène MCF `godot/a/b` (minuscules, caractères hors `a-z 0-9 _ -` remplacés
+/// `res://scenes/a/B.tscn` → identifiant de scène MCF `godot/a/b` (minuscules, caractères hors `a-z 0-9 _ -` remplacés
 /// par `_`, segments en trop fusionnés).
 pub fn id_scene_pour(res: &str) -> Option<String> {
     let rel = res.strip_prefix("res://")?.strip_suffix(".tscn")?;
+    // Le dossier `scenes/` du jeu Godot n'est pas répété (`res://scenes/a/B.tscn` → `godot/a/b`).
+    let rel = rel.strip_prefix("scenes/").unwrap_or(rel);
     if rel.split('/').any(|s| s.is_empty() || s == "." || s == "..") || rel.contains('\\') {
         return None;
     }
@@ -456,8 +458,21 @@ fn ident_propre(s: &str) -> String {
     if s.is_empty() { "script".into() } else { s }
 }
 
-/// Convertit le texte d'un `.tscn`.
-pub fn convertir(texte: &str, modeles: &IndexModeles) -> Result<Conversion, String> {
+/// Identifiant d'entité **déterministe** : dérivé du fichier source et du chemin du nœud (FNV-1a 64 bits puis
+/// mélange). Reconvertir une scène redonne les mêmes identifiants : diffs Git propres, références stables.
+fn id_stable(source: &str, chemin: &str) -> IdEntite {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in source.bytes().chain([0u8]).chain(chemin.bytes()) {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    IdEntite(h ^ (h >> 31))
+}
+
+/// Convertit le texte d'un `.tscn`. `source` (chemin `res://…`) sert à dériver des identifiants stables.
+pub fn convertir(texte: &str, modeles: &IndexModeles, source: &str) -> Result<Conversion, String> {
     if texte.len() > MAX_OCTETS {
         return Err(format!("fichier trop gros (max {MAX_OCTETS} octets)"));
     }
@@ -532,6 +547,7 @@ pub fn convertir(texte: &str, modeles: &IndexModeles) -> Result<Conversion, Stri
         }
         let genre = n.attribut("type").unwrap_or("").to_owned();
         let mut e = Entite::nouvelle(nom_propre(nom));
+        e.id = id_stable(source, &chemin);
         e.parent = parent.as_ref().map(|(id, _)| *id);
 
         if let Some(t) = n.propriete("transform") {
@@ -770,7 +786,12 @@ text = "Bonjour"
             )]),
             minuscules: HashMap::new(),
         };
-        let c = convertir(LIVRAISON, &index).expect("conversion");
+        let c = convertir(LIVRAISON, &index, "res://livraison.tscn").expect("conversion");
+        let c2 = convertir(LIVRAISON, &index, "res://livraison.tscn").expect("conversion");
+        assert_eq!(
+            c.scene, c2.scene,
+            "identifiants stables d'une conversion à l'autre"
+        );
         let s = &c.scene;
         assert_eq!(s.nom, "DeliverySite3D");
         assert_eq!(c.noeuds, 8);
@@ -798,7 +819,7 @@ text = "Bonjour"
         let caisse2 = par_nom("Crate2");
         assert_eq!(
             caisse2.instance.as_deref(),
-            Some("godot/scenes/world3d/props/crate3d")
+            Some("godot/world3d/props/crate3d")
         );
         // Rotation de 22,5° autour de Y.
         let attendu = (22.5_f64.to_radians() / 2.0).sin() as f32;
@@ -834,7 +855,7 @@ text = "Bonjour"
         assert!(id_scene_pour("res://../a.tscn").is_none());
         assert_eq!(
             id_scene_pour("res://scenes/World 3D/Île.tscn").as_deref(),
-            Some("godot/scenes/world_3d/_le")
+            Some("godot/world_3d/_le")
         );
         assert_eq!(
             id_scene_pour("res://a/b/c/d/e/f/g.tscn").as_deref(),
@@ -842,10 +863,10 @@ text = "Bonjour"
         );
         let piege = "[gd_scene format=3]\n[ext_resource type=\"PackedScene\" path=\"res://../../x.tscn\" id=\"1\"]\n\
                      [node name=\"R\" type=\"Node3D\"]\n[node name=\"X\" parent=\".\" instance=ExtResource(\"1\")]\n";
-        let c = convertir(piege, &IndexModeles::new(None)).expect("conversion");
+        let c = convertir(piege, &IndexModeles::new(None), "res://piege.tscn").expect("conversion");
         assert!(c.dependances.is_empty());
         assert!(c.scene.entites.iter().all(|e| e.instance.is_none()));
-        assert!(convertir("pas une scène", &IndexModeles::new(None)).is_err());
+        assert!(convertir("pas une scène", &IndexModeles::new(None), "res://x.tscn").is_err());
     }
 
     #[test]

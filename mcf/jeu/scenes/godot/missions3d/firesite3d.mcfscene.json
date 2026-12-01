@@ -1,0 +1,117 @@
+{
+  "format": "mcfscene",
+  "version": 1,
+  "nom": "FireSite3D",
+  "entites": [
+    {
+      "id": "cc57b0afedd13715",
+      "nom": "FireSite3D",
+      "comportements": [
+        {
+          "nom": "mission_site_3d"
+        }
+      ]
+    },
+    {
+      "id": "a80e7d77515c6173",
+      "nom": "Interaction",
+      "parent": "cc57b0afedd13715",
+      "comportements": [
+        {
+          "nom": "interaction_3d",
+          "parametres": {
+            "action_label": "Éteindre le feu"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cba14a2a67044710",
+      "nom": "Shape",
+      "parent": "a80e7d77515c6173",
+      "position": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "collision": {
+        "forme": {
+          "boite": {
+            "taille": [
+              7.0,
+              3.0,
+              7.0
+            ]
+          }
+        },
+        "genre": "declencheur"
+      }
+    },
+    {
+      "id": "8cfd857af5d72004",
+      "nom": "Crate",
+      "parent": "cc57b0afedd13715",
+      "instance": "godot/world3d/props/crate3d"
+    },
+    {
+      "id": "69caa1f7125f6f77",
+      "nom": "Crate2",
+      "parent": "cc57b0afedd13715",
+      "position": [
+        1.2,
+        0.0,
+        0.4
+      ],
+      "rotation": [
+        0.0,
+        0.25881916,
+        0.0,
+        0.9659258
+      ],
+      "instance": "godot/world3d/props/crate3d"
+    },
+    {
+      "id": "ce3cadec4a7a4912",
+      "nom": "Tires",
+      "parent": "cc57b0afedd13715",
+      "position": [
+        -1.1,
+        0.0,
+        0.6
+      ],
+      "instance": "godot/world3d/props/tirestack3d"
+    },
+    {
+      "id": "46049428916f4075",
+      "nom": "Fire",
+      "parent": "cc57b0afedd13715",
+      "position": [
+        0.2,
+        0.4,
+        0.3
+      ],
+      "echelle": [
+        1.6,
+        1.6,
+        1.6
+      ],
+      "instance": "godot/weapons3d/effects/vehiclefire3d"
+    },
+    {
+      "id": "cc9a2291d88a51ec",
+      "nom": "Fire2",
+      "parent": "cc57b0afedd13715",
+      "position": [
+        -1.0,
+        0.3,
+        0.6
+      ],
+      "echelle": [
+        1.2,
+        1.2,
+        1.2
+      ],
+      "instance": "godot/weapons3d/effects/vehiclefire3d"
+    }
+  ]
+}

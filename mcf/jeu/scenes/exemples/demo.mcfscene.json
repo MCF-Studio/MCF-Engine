@@ -1,0 +1,130 @@
+{
+  "format": "mcfscene",
+  "version": 1,
+  "nom": "Démo du gestionnaire de scènes",
+  "entites": [
+    {
+      "id": "4d2f0a7c91e35b68",
+      "nom": "Place"
+    },
+    {
+      "id": "0e6b3d91a7c45f28",
+      "nom": "Banc",
+      "parent": "4d2f0a7c91e35b68",
+      "position": [
+        -2.0,
+        0.0,
+        -3.0
+      ],
+      "modele": "bench_wood"
+    },
+    {
+      "id": "7a1c58e2d40b9f63",
+      "nom": "Lampadaire",
+      "parent": "4d2f0a7c91e35b68",
+      "position": [
+        1.5,
+        0.0,
+        -3.5
+      ],
+      "modele": "street_lamp_park4m"
+    },
+    {
+      "id": "c39e7f10b5a2d486",
+      "nom": "Lumière du lampadaire",
+      "parent": "7a1c58e2d40b9f63",
+      "position": [
+        0.0,
+        3.8,
+        0.0
+      ],
+      "lumiere": {
+        "genre": "point",
+        "couleur": [
+          1.0,
+          0.8,
+          0.55
+        ],
+        "intensite": 1500.0,
+        "portee": 12.0,
+        "angle_deg": 45.0
+      }
+    },
+    {
+      "id": "52b8e0d6f1a93c47",
+      "nom": "Caisse (prefab converti de Godot)",
+      "position": [
+        3.0,
+        0.0,
+        0.5
+      ],
+      "rotation": [
+        0.0,
+        0.38268343,
+        0.0,
+        0.9238795
+      ],
+      "instance": "godot/world3d/props/crate3d"
+    },
+    {
+      "id": "e7d4a2c3b9150f86",
+      "nom": "Zone de livraison",
+      "position": [
+        3.0,
+        1.0,
+        0.5
+      ],
+      "collision": {
+        "forme": {
+          "boite": {
+            "taille": [
+              3.0,
+              2.0,
+              3.0
+            ]
+          }
+        },
+        "genre": "declencheur"
+      },
+      "comportements": [
+        {
+          "nom": "mission_site_3d",
+          "parametres": {
+            "action_label": "Livrer le colis"
+          }
+        }
+      ]
+    },
+    {
+      "id": "91f6c2a8e3d75b04",
+      "nom": "Départ des joueurs",
+      "position": [
+        0.0,
+        0.0,
+        4.0
+      ],
+      "apparition": {
+        "groupe": "joueurs"
+      }
+    },
+    {
+      "id": "a8350d7e6c4f1b92",
+      "nom": "Caméra de présentation",
+      "position": [
+        6.0,
+        3.0,
+        7.0
+      ],
+      "rotation": [
+        -0.13052619,
+        0.38268343,
+        0.05406467,
+        0.912806
+      ],
+      "camera": {
+        "fov_deg": 60.0,
+        "principale": true
+      }
+    }
+  ]
+}

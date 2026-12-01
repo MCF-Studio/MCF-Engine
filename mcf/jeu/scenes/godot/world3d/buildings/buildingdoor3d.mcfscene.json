@@ -1,0 +1,41 @@
+{
+  "format": "mcfscene",
+  "version": 1,
+  "nom": "BuildingDoor3D",
+  "entites": [
+    {
+      "id": "9b3b97278c8eafe2",
+      "nom": "BuildingDoor3D",
+      "comportements": [
+        {
+          "nom": "door_3d",
+          "parametres": {
+            "action_label": "Ouvrir la porte"
+          }
+        }
+      ]
+    },
+    {
+      "id": "d42a51fd6b01deeb",
+      "nom": "Zone",
+      "parent": "9b3b97278c8eafe2",
+      "position": [
+        -0.5,
+        1.1,
+        0.0
+      ],
+      "collision": {
+        "forme": {
+          "boite": {
+            "taille": [
+              1.4,
+              2.2,
+              2.6
+            ]
+          }
+        },
+        "genre": "declencheur"
+      }
+    }
+  ]
+}

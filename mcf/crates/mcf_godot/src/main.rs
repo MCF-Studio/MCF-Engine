@@ -146,7 +146,7 @@ fn main() -> ExitCode {
             Ok(_) => Err("hors du projet Godot".into()),
             Err(e) => Err(e.to_string()),
         };
-        let conversion = texte.and_then(|t| convertir(&t, &index));
+        let conversion = texte.and_then(|t| convertir(&t, &index, &res));
         match conversion {
             Ok(c) => {
                 if let Err(e) = projet.ecrire(&id, &c.scene) {
