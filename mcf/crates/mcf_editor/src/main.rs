@@ -4,6 +4,8 @@
 //!   `cargo editor -- <dossier de projet>` ouvre un projet de carte (`carte.mcfcarte.json`).
 //! - `cargo editor -- calque.mcfmap` : éditeur d'objets d'un calque `.mcfmap` (ci-dessous). La carte et la scène
 //!   affichent le même monde : la gauche est une caméra orthographique de dessus, la droite une caméra 3D.
+//! - `cargo editor -- --scenes [projet]` : gestionnaire de scènes ; `cargo editor -- --interfaces [projet]` :
+//!   éditeur d'interfaces du jeu (panneaux, textes, boutons, images, barres).
 
 use std::path::{Path, PathBuf};
 
@@ -173,6 +175,7 @@ fn commit_drag(drag: &mut DragState, history: &mut TransformHistory, document: &
 
 mod conception;
 mod icone;
+mod interfaces;
 mod polices;
 mod scenes;
 
@@ -195,6 +198,10 @@ fn main() -> AppExit {
     if option("--scenes") {
         // Gestionnaire de scènes (docs/SPEC_GESTIONNAIRE_SCENES.md) ; dossier projet par défaut : mcf/jeu.
         return scenes::lancer(chemin);
+    }
+    if option("--interfaces") {
+        // Éditeur d'interfaces du jeu (docs/SPEC_EDITEUR_INTERFACES.md) ; dossier projet par défaut : mcf/jeu.
+        return interfaces::lancer(chemin);
     }
     match chemin {
         Some(p) if is_mcfmap_path(&p) => editeur_calque(),

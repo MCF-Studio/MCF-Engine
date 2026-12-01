@@ -1,0 +1,1507 @@
+//! Interface egui de l'éditeur d'interfaces : barre du haut (ajout d'éléments, vue), liste des interfaces,
+//! hiérarchie (glisser pour reparenter), canevas (sélection, déplacement, poignées, magnétisme, zoom), inspecteur.
+
+use std::collections::{HashMap, HashSet};
+
+use bevy::prelude::*;
+use bevy_egui::{EguiContexts, egui};
+use mcf_scene::format::MAX_NOM;
+use mcf_ui::format::{MAX_TEXTE, POLICE, action_sure, id_interface_sur};
+use mcf_ui::projet::nom_image_propose;
+use mcf_ui::{
+    Alignement, AlignementTexte, Barre, Bouton, Contenu, Couleur, Disposition, Element, IdEntite, ImageUi,
+    Interface, Panneau, Sens, Texte, Vertical,
+};
+
+use super::document::Document;
+use super::vue::Canevas;
+use super::{Editeur, Saisie};
+
+const ACCENT: egui::Color32 = egui::Color32::from_rgb(214, 132, 52);
+const SURVOL: egui::Color32 = egui::Color32::from_rgb(110, 170, 255);
+const GUIDE: egui::Color32 = egui::Color32::from_rgb(255, 70, 200);
+const ERREUR: egui::Color32 = egui::Color32::from_rgb(240, 110, 100);
+
+/// Bords tenus par une poignée de redimensionnement.
+const GAUCHE: u8 = 1;
+const DROITE: u8 = 2;
+const HAUT: u8 = 4;
+const BAS: u8 = 8;
+
+/// Résolutions de référence proposées.
+const RESOLUTIONS: [([u32; 2], &str); 6] = [
+    ([1920, 1080], "1920 × 1080 (Full HD)"),
+    ([2560, 1440], "2560 × 1440 (QHD)"),
+    ([1280, 720], "1280 × 720 (HD)"),
+    ([1366, 768], "1366 × 768 (portable)"),
+    ([1080, 1920], "1080 × 1920 (portrait)"),
+    ([1024, 768], "1024 × 768 (4:3)"),
+];
+
+/// Confirmation en attente.
+#[derive(Clone, PartialEq, Eq)]
+enum Confirmation {
+    /// Ouvrir une autre interface alors que la courante est modifiée.
+    Ouvrir(String),
+    /// Mettre l'interface ouverte à la corbeille.
+    Supprimer,
+}
+
+/// Geste de souris en cours sur le canevas.
+struct Geste {
+    /// Élément manipulé.
+    id: IdEntite,
+    /// 0 : déplacement ; sinon bords tenus (`GAUCHE | HAUT`…).
+    bords: u8,
+    /// Élément au début du geste.
+    depart: Element,
+    /// Rectangle au début du geste (px de la référence).
+    rect: egui::Rect,
+}
+
+/// État de l'interface egui.
+pub struct EtatUi {
+    style_pose: bool,
+    zoom: f32,
+    decalage: egui::Vec2,
+    ajuster: bool,
+    grille: bool,
+    pas_grille: f32,
+    magnetisme: bool,
+    contours: bool,
+    geste: Option<Geste>,
+    guides: Vec<(bool, f32)>,
+    nouvel_id: String,
+    autre_id: String,
+    confirmation: Option<Confirmation>,
+    replies: HashSet<IdEntite>,
+}
+
+impl Default for EtatUi {
+    fn default() -> Self {
+        Self {
+            style_pose: false,
+            zoom: 0.5,
+            decalage: egui::Vec2::ZERO,
+            ajuster: true,
+            grille: true,
+            pas_grille: 8.0,
+            magnetisme: true,
+            contours: true,
+            geste: None,
+            guides: Vec::new(),
+            nouvel_id: String::new(),
+            autre_id: String::new(),
+            confirmation: None,
+            replies: HashSet::new(),
+        }
+    }
+}
+
+fn styler(ctx: &egui::Context) {
+    use egui::{FontFamily, FontId, TextStyle};
+    ctx.all_styles_mut(|s| {
+        s.text_styles = [
+            (TextStyle::Heading, FontId::new(19.0, FontFamily::Proportional)),
+            (TextStyle::Body, FontId::new(14.5, FontFamily::Proportional)),
+            (TextStyle::Button, FontId::new(14.5, FontFamily::Proportional)),
+            (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),
+            (TextStyle::Monospace, FontId::new(13.5, FontFamily::Monospace)),
+        ]
+        .into();
+        s.spacing.item_spacing = egui::vec2(8.0, 5.0);
+        let v = &mut s.visuals;
+        v.selection.bg_fill = ACCENT;
+        v.selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+        v.panel_fill = egui::Color32::from_rgb(24, 27, 33);
+        v.window_fill = egui::Color32::from_rgb(30, 34, 41);
+    });
+}
+
+/// Garde les caractères admis dans un identifiant d'interface (`a-z 0-9 _ - /`), en minuscules.
+fn filtrer_ident(s: &mut String) {
+    let propre: String = s
+        .to_lowercase()
+        .chars()
+        .map(|c| if c == ' ' { '_' } else { c })
+        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '/'))
+        .take(200)
+        .collect();
+    if *s != propre {
+        *s = propre;
+    }
+}
+
+/// Garde les caractères admis dans une action (`a-z 0-9 _ - .`).
+fn filtrer_action(s: &mut String) {
+    let propre: String = s
+        .to_lowercase()
+        .chars()
+        .map(|c| if c == ' ' { '_' } else { c })
+        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.'))
+        .take(64)
+        .collect();
+    if *s != propre {
+        *s = propre;
+    }
+}
+
+/// Retire les caractères de contrôle (sauf retour à la ligne et tabulation si `multiligne`) et borne la longueur.
+fn nettoyer(s: &mut String, max: usize, multiligne: bool) {
+    let propre: String = s
+        .chars()
+        .filter(|&c| !c.is_control() || (multiligne && (c == '\n' || c == '\t')))
+        .take(max)
+        .collect();
+    if *s != propre {
+        *s = propre;
+    }
+}
+
+/// L'élément est placé par un panneau en colonne ou en ligne (pas d'ancre ni de position).
+fn place_par_parent(i: &Interface, e: &Element) -> bool {
+    e.remplir.is_none()
+        && e.parent.and_then(|p| i.element(p)).is_some_and(
+            |p| matches!(&p.contenu, Contenu::Panneau(pa) if pa.disposition != Disposition::Libre),
+        )
+}
+
+/// Décale l'élément sélectionné de `d` px (flèches du clavier).
+pub fn decaler_selection(doc: &mut Document, d: [f32; 2]) {
+    let Some(id) = doc.selection else { return };
+    let Some(e) = doc.interface.element(id) else {
+        return;
+    };
+    if place_par_parent(&doc.interface, e) {
+        return;
+    }
+    let Some(e) = doc.interface.element_mut(id) else {
+        return;
+    };
+    if let Some(m) = &mut e.remplir {
+        m[0] += d[0];
+        m[2] -= d[0];
+        m[1] += d[1];
+        m[3] -= d[1];
+    } else {
+        e.position[0] += d[0];
+        e.position[1] += d[1];
+    }
+    doc.toucher();
+}
+
+pub fn interface(
+    mut contexts: EguiContexts,
+    mut ed: ResMut<Editeur>,
+    mut saisie: ResMut<Saisie>,
+    canevas: Option<Res<Canevas>>,
+) -> Result {
+    let ctx = contexts.ctx_mut()?.clone();
+    let ed = &mut *ed;
+    if !ed.ui.style_pose {
+        ed.ui.style_pose = true;
+        styler(&ctx);
+    }
+    let mut racine = egui::Ui::new(
+        ctx.clone(),
+        "racine".into(),
+        egui::UiBuilder::new()
+            .layer_id(egui::LayerId::background())
+            .max_rect(ctx.viewport_rect()),
+    );
+    saisie.sur_canevas = false;
+
+    if ed.apercu.actif {
+        egui::Panel::top("apercu").show(&mut racine, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong("▶ Aperçu");
+                ui.label("Survolez et cliquez les boutons : ils envoient leur action au jeu.");
+                if ui.button("Revenir à l'édition (Échap)").clicked() {
+                    ed.apercu.basculer = true;
+                }
+            });
+            for ligne in ed.apercu.journal.iter().rev() {
+                ui.small(ligne);
+            }
+        });
+    } else {
+        barre_haut(&mut racine, ed);
+        egui::Panel::bottom("etat").show(&mut racine, |ui| {
+            let couleur = if ed.doc.erreur {
+                ERREUR
+            } else {
+                ui.visuals().text_color()
+            };
+            ui.colored_label(couleur, &ed.doc.message);
+        });
+        egui::Panel::left("interfaces")
+            .resizable(true)
+            .default_size(280.0)
+            .size_range(220.0..=480.0)
+            .show(&mut racine, |ui| {
+                liste_interfaces(ui, ed);
+                ui.separator();
+                hierarchie(ui, ed);
+            });
+        egui::Panel::right("inspecteur")
+            .resizable(true)
+            .default_size(330.0)
+            .size_range(260.0..=520.0)
+            .show(&mut racine, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| inspecteur(ui, ed, canevas.as_deref()));
+            });
+        if let Some(c) = canevas.as_deref() {
+            let mut zone =
+                racine.new_child(egui::UiBuilder::new().max_rect(racine.available_rect_before_wrap()));
+            saisie.sur_canevas = vue_canevas(&mut zone, ed, c);
+        }
+        fenetre_confirmation(&ctx, ed);
+    }
+
+    saisie.clavier_ui = ctx.egui_wants_keyboard_input();
+    // Fin de geste : souris relâchée et aucune saisie en cours → un instantané pour annuler.
+    if !ctx.input(|i| i.pointer.any_down()) && !saisie.clavier_ui {
+        ed.ui.geste = None;
+        ed.ui.guides.clear();
+        ed.doc.valider_geste();
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Barre du haut
+// ---------------------------------------------------------------------------------------------------------------
+
+fn barre_haut(racine: &mut egui::Ui, ed: &mut Editeur) {
+    egui::Panel::top("haut").show(racine, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("MCF Editor · Interfaces");
+            ui.separator();
+            let titre = match &ed.doc.ouverte {
+                Some(id) => format!("{id}{}", if ed.doc.modifie { " *" } else { "" }),
+                None => "(aucune interface ouverte)".into(),
+            };
+            ui.label(titre);
+            ui.separator();
+            if ui
+                .add_enabled(ed.doc.ouverte.is_some(), egui::Button::new("💾 Enregistrer"))
+                .on_hover_text("Ctrl+S")
+                .clicked()
+            {
+                ed.doc.enregistrer();
+            }
+            if ui
+                .add_enabled(ed.doc.peut_annuler(), egui::Button::new("⟲"))
+                .on_hover_text("Annuler (Ctrl+Z)")
+                .clicked()
+            {
+                ed.doc.annuler();
+            }
+            if ui
+                .add_enabled(ed.doc.peut_refaire(), egui::Button::new("⟳"))
+                .on_hover_text("Refaire (Ctrl+Y)")
+                .clicked()
+            {
+                ed.doc.refaire();
+            }
+            ui.separator();
+            let ouverte = ed.doc.ouverte.is_some();
+            ui.add_enabled_ui(ouverte, |ui| {
+                let parent = ed.doc.parent_pour_ajout();
+                let ajouts: [(&str, &str, fn() -> Contenu); 5] = [
+                    ("▣ Panneau", "Panneau", || Contenu::Panneau(Panneau::default())),
+                    ("🔤 Texte", "Texte", || Contenu::Texte(Texte::default())),
+                    ("🔘 Bouton", "Bouton", || Contenu::Bouton(Bouton::default())),
+                    ("🖼 Image", "Image", || Contenu::Image(ImageUi::default())),
+                    ("📊 Barre", "Barre", || Contenu::Barre(Barre::default())),
+                ];
+                for (libelle, nom, contenu) in ajouts {
+                    if ui
+                        .button(libelle)
+                        .on_hover_text(
+                            "Ajouter au centre du panneau sélectionné (ou à côté de l'élément sélectionné, ou de \
+                             l'écran)",
+                        )
+                        .clicked()
+                    {
+                        ed.doc.ajouter(Element::nouveau(nom, contenu()), parent);
+                    }
+                }
+            });
+            ui.separator();
+            ui.checkbox(&mut ed.ui.grille, "Grille");
+            ui.add(
+                egui::DragValue::new(&mut ed.ui.pas_grille)
+                    .range(2.0..=128.0)
+                    .speed(0.5)
+                    .suffix(" px"),
+            )
+            .on_hover_text("Pas de la grille");
+            ui.checkbox(&mut ed.ui.magnetisme, "Magnétisme")
+                .on_hover_text("Accroche aux bords et au centre du parent et des voisins, sinon à la grille (Alt : libre)");
+            ui.checkbox(&mut ed.ui.contours, "Contours");
+            ui.separator();
+            if ui.button("Ajuster").on_hover_text("Voir tout l'écran de référence").clicked() {
+                ed.ui.ajuster = true;
+            }
+            if ui.button("100 %").clicked() {
+                ed.ui.zoom = 1.0;
+                ed.ui.decalage = egui::Vec2::ZERO;
+            }
+            ui.label(format!("{:.0} %", ed.ui.zoom * 100.0));
+            ui.separator();
+            if ui
+                .add_enabled(ouverte, egui::Button::new("▶ Aperçu"))
+                .on_hover_text("Ctrl+P : l'interface en plein écran, boutons actifs, à l'échelle de la fenêtre")
+                .clicked()
+            {
+                ed.apercu.basculer = true;
+            }
+        });
+        ui.small(
+            "Glisser : déplacer · poignées : redimensionner · flèches : 1 px (Maj : 10 px) · molette : zoom · clic \
+             milieu ou droit : défiler · Ctrl+C / Ctrl+V · Ctrl+D · Suppr",
+        );
+    });
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Liste des interfaces et hiérarchie
+// ---------------------------------------------------------------------------------------------------------------
+
+fn liste_interfaces(ui: &mut egui::Ui, ed: &mut Editeur) {
+    ui.heading("Interfaces");
+    if ed.doc.projet.is_none() {
+        ui.colored_label(ERREUR, "Projet non ouvert (voir la barre d'état).");
+        return;
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("liste")
+        .max_height(180.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            if ed.doc.liste.is_empty() {
+                ui.weak("Aucune interface : créez-en une ci-dessous.");
+            }
+            for id in ed.doc.liste.clone() {
+                let ouverte = ed.doc.ouverte.as_deref() == Some(id.as_str());
+                if ui.add(egui::Button::selectable(ouverte, &id)).clicked() && !ouverte {
+                    if ed.doc.modifie {
+                        ed.ui.confirmation = Some(Confirmation::Ouvrir(id));
+                    } else {
+                        ed.doc.ouvrir(&id);
+                        ed.ui.ajuster = true;
+                    }
+                }
+            }
+        });
+    ui.horizontal(|ui| {
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut ed.ui.nouvel_id)
+                .hint_text("menus/principal")
+                .desired_width(150.0),
+        );
+        filtrer_ident(&mut ed.ui.nouvel_id);
+        let valide = id_interface_sur(&ed.ui.nouvel_id);
+        let entree = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if ui.add_enabled(valide, egui::Button::new("➕ Créer")).clicked() || (entree && valide) {
+            if ed.doc.modifie {
+                ed.doc.enregistrer();
+            }
+            let id = std::mem::take(&mut ed.ui.nouvel_id);
+            ed.doc.creer(&id);
+            ed.ui.ajuster = true;
+        }
+    });
+    if ed.doc.ouverte.is_some() {
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut ed.ui.autre_id)
+                    .hint_text("autre identifiant")
+                    .desired_width(150.0),
+            );
+            filtrer_ident(&mut ed.ui.autre_id);
+            let valide = id_interface_sur(&ed.ui.autre_id);
+            if ui
+                .add_enabled(valide, egui::Button::new("Renommer"))
+                .on_hover_text("Enregistre puis renomme l'interface ouverte")
+                .clicked()
+            {
+                let id = std::mem::take(&mut ed.ui.autre_id);
+                ed.doc.renommer_fichier(&id);
+            }
+            if ui
+                .add_enabled(valide, egui::Button::new("Dupliquer"))
+                .on_hover_text("Copie l'interface enregistrée sous ce nouvel identifiant")
+                .clicked()
+            {
+                let id = std::mem::take(&mut ed.ui.autre_id);
+                ed.doc.dupliquer_fichier(&id);
+            }
+        });
+        if ui.button("🗑 Mettre à la corbeille").clicked() {
+            ed.ui.confirmation = Some(Confirmation::Supprimer);
+        }
+    }
+}
+
+fn fenetre_confirmation(ctx: &egui::Context, ed: &mut Editeur) {
+    let Some(c) = ed.ui.confirmation.clone() else {
+        return;
+    };
+    let mut fermer = false;
+    egui::Window::new("Confirmer")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| match &c {
+            Confirmation::Ouvrir(id) => {
+                ui.label("L'interface ouverte a des modifications non enregistrées.");
+                ui.horizontal(|ui| {
+                    if ui.button("Enregistrer puis ouvrir").clicked() {
+                        ed.doc.enregistrer();
+                        if !ed.doc.erreur {
+                            ed.doc.ouvrir(id);
+                            ed.ui.ajuster = true;
+                        }
+                        fermer = true;
+                    }
+                    if ui.button("Abandonner les modifications").clicked() {
+                        ed.doc.ouvrir(id);
+                        ed.ui.ajuster = true;
+                        fermer = true;
+                    }
+                    if ui.button("Annuler").clicked() {
+                        fermer = true;
+                    }
+                });
+            }
+            Confirmation::Supprimer => {
+                ui.label("Mettre l'interface ouverte à la corbeille du projet (.corbeille/) ?");
+                ui.horizontal(|ui| {
+                    if ui.button("Oui, à la corbeille").clicked() {
+                        ed.doc.supprimer_fichier();
+                        fermer = true;
+                    }
+                    if ui.button("Annuler").clicked() {
+                        fermer = true;
+                    }
+                });
+            }
+        });
+    if fermer {
+        ed.ui.confirmation = None;
+    }
+}
+
+/// Actions décidées pendant le dessin de la hiérarchie, appliquées ensuite.
+enum Action {
+    Selectionner(IdEntite),
+    Reparenter(IdEntite, Option<IdEntite>),
+    Deplacer(IdEntite, i32),
+    Plan(IdEntite, bool),
+    Supprimer(IdEntite),
+    Dupliquer(IdEntite),
+    Replier(IdEntite),
+    Visible(IdEntite),
+}
+
+fn icone(e: &Element) -> &'static str {
+    match e.contenu {
+        Contenu::Panneau(_) => "▣",
+        Contenu::Texte(_) => "🔤",
+        Contenu::Bouton(_) => "🔘",
+        Contenu::Image(_) => "🖼",
+        Contenu::Barre(_) => "📊",
+    }
+}
+
+fn hierarchie(ui: &mut egui::Ui, ed: &mut Editeur) {
+    ui.heading("Hiérarchie");
+    ui.small("Glisser une ligne sur un panneau pour l'y ranger ; le dernier est dessiné devant.");
+    let doc = &ed.doc;
+    let mut enfants: HashMap<Option<IdEntite>, Vec<usize>> = HashMap::new();
+    for (i, e) in doc.interface.elements.iter().enumerate() {
+        enfants.entry(e.parent).or_default().push(i);
+    }
+    let mut actions = Vec::new();
+    egui::ScrollArea::vertical()
+        .id_salt("hierarchie")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            if doc.interface.elements.is_empty() {
+                ui.weak("Interface vide : ajoutez un panneau, un texte ou un bouton (barre du haut).");
+            }
+            for &i in enfants.get(&None).map(Vec::as_slice).unwrap_or(&[]) {
+                ligne(ui, doc, &enfants, i, 0, &ed.ui.replies, &mut actions);
+            }
+            let reste = ui.allocate_response(
+                egui::vec2(ui.available_width(), ui.available_height().max(40.0)),
+                egui::Sense::hover(),
+            );
+            if reste.dnd_hover_payload::<IdEntite>().is_some() {
+                ui.painter().rect_stroke(
+                    reste.rect,
+                    2.0,
+                    egui::Stroke::new(1.0, egui::Color32::GRAY),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            if let Some(id) = reste.dnd_release_payload::<IdEntite>() {
+                actions.push(Action::Reparenter(*id, None));
+            }
+        });
+    for a in actions {
+        match a {
+            Action::Selectionner(id) => ed.doc.selection = Some(id),
+            Action::Reparenter(id, parent) => {
+                if ed.doc.reparenter(id, parent) {
+                    // L'élément garde ses réglages ; recentré dans son nouveau parent pour rester visible.
+                    if let Some(e) = ed.doc.interface.element_mut(id)
+                        && e.remplir.is_none()
+                    {
+                        e.ancre = [0.5, 0.5];
+                        e.position = [0.0, 0.0];
+                    }
+                }
+            }
+            Action::Deplacer(id, sens) => ed.doc.deplacer_parmi_freres(id, sens),
+            Action::Plan(id, devant) => ed.doc.premier_plan(id, devant),
+            Action::Supprimer(id) => {
+                ed.doc.selection = Some(id);
+                ed.doc.supprimer_selection();
+            }
+            Action::Dupliquer(id) => {
+                ed.doc.selection = Some(id);
+                ed.doc.dupliquer_selection();
+            }
+            Action::Replier(id) => {
+                if !ed.ui.replies.remove(&id) {
+                    ed.ui.replies.insert(id);
+                }
+            }
+            Action::Visible(id) => {
+                if let Some(e) = ed.doc.interface.element_mut(id) {
+                    e.visible = !e.visible;
+                    ed.doc.toucher();
+                }
+            }
+        }
+    }
+}
+
+fn ligne(
+    ui: &mut egui::Ui,
+    doc: &Document,
+    enfants: &HashMap<Option<IdEntite>, Vec<usize>>,
+    i: usize,
+    profondeur: usize,
+    replies: &HashSet<IdEntite>,
+    actions: &mut Vec<Action>,
+) {
+    let e = &doc.interface.elements[i];
+    let sous = enfants.get(&Some(e.id)).map(Vec::as_slice).unwrap_or(&[]);
+    let replie = replies.contains(&e.id);
+    ui.horizontal(|ui| {
+        ui.add_space(profondeur as f32 * 14.0);
+        if sous.is_empty() {
+            ui.add_space(18.0);
+        } else if ui.small_button(if replie { "+" } else { "−" }).clicked() {
+            actions.push(Action::Replier(e.id));
+        }
+        if ui
+            .small_button(if e.visible { "👁" } else { "—" })
+            .on_hover_text("Afficher / masquer")
+            .clicked()
+        {
+            actions.push(Action::Visible(e.id));
+        }
+        let texte = format!("{} {}", icone(e), e.nom);
+        let r = ui.add(
+            egui::Button::selectable(doc.selection == Some(e.id), texte).sense(egui::Sense::click_and_drag()),
+        );
+        r.dnd_set_drag_payload(e.id);
+        if r.clicked() || r.drag_started() {
+            actions.push(Action::Selectionner(e.id));
+        }
+        let panneau = matches!(e.contenu, Contenu::Panneau(_));
+        if panneau
+            && let Some(p) = r.dnd_hover_payload::<IdEntite>()
+            && *p != e.id
+        {
+            ui.painter().rect_stroke(
+                r.rect,
+                2.0,
+                egui::Stroke::new(1.5, ACCENT),
+                egui::StrokeKind::Outside,
+            );
+        }
+        if let Some(p) = r.dnd_release_payload::<IdEntite>()
+            && *p != e.id
+        {
+            // Déposé sur un panneau : dedans ; sur autre chose : à côté (même parent).
+            let parent = if panneau { Some(e.id) } else { e.parent };
+            actions.push(Action::Reparenter(*p, parent));
+        }
+        r.context_menu(|ui| {
+            for (libelle, action) in [
+                ("Monter (derrière)", Action::Deplacer(e.id, -1)),
+                ("Descendre (devant)", Action::Deplacer(e.id, 1)),
+                ("Premier plan", Action::Plan(e.id, true)),
+                ("Arrière-plan", Action::Plan(e.id, false)),
+                ("Dupliquer (Ctrl+D)", Action::Dupliquer(e.id)),
+                ("Supprimer (Suppr)", Action::Supprimer(e.id)),
+            ] {
+                if ui.button(libelle).clicked() {
+                    actions.push(action);
+                    ui.close();
+                }
+            }
+            if e.parent.is_some() && ui.button("Sortir à la racine").clicked() {
+                actions.push(Action::Reparenter(e.id, None));
+                ui.close();
+            }
+        });
+    });
+    if !replie {
+        for &j in sous {
+            ligne(ui, doc, enfants, j, profondeur + 1, replies, actions);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Canevas
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Rectangle du parent d'un élément (px de la référence) : celui de l'écran pour une racine.
+fn rect_parent(i: &Interface, c: &Canevas, e: &Element) -> egui::Rect {
+    let ecran = egui::Rect::from_min_size(
+        egui::Pos2::ZERO,
+        egui::vec2(i.reference[0] as f32, i.reference[1] as f32),
+    );
+    e.parent.and_then(|p| c.rects.get(&p).copied()).unwrap_or(ecran)
+}
+
+/// Lignes d'accroche (verticales, horizontales) pour un élément : bords et centre du parent et des frères visibles.
+fn lignes_accroche(i: &Interface, c: &Canevas, e: &Element) -> (Vec<f32>, Vec<f32>) {
+    let p = rect_parent(i, c, e);
+    let mut xs = vec![p.min.x, p.center().x, p.max.x];
+    let mut ys = vec![p.min.y, p.center().y, p.max.y];
+    for f in i
+        .enfants(e.parent)
+        .filter(|f| f.id != e.id && c.visibles.contains(&f.id))
+    {
+        if let Some(r) = c.rects.get(&f.id) {
+            xs.extend([r.min.x, r.center().x, r.max.x]);
+            ys.extend([r.min.y, r.center().y, r.max.y]);
+        }
+    }
+    (xs, ys)
+}
+
+/// Accroche une valeur à la ligne la plus proche (à moins de `seuil`), sinon à la grille (`pas` > 0). Rend la
+/// correction et la ligne retenue.
+fn accrocher(valeurs: &[f32], lignes: &[f32], seuil: f32, pas: f32) -> (f32, Option<f32>) {
+    let mut meilleur: Option<(f32, f32)> = None;
+    for &v in valeurs {
+        for &l in lignes {
+            let d = l - v;
+            if d.abs() <= seuil && meilleur.is_none_or(|(m, _)| d.abs() < m.abs()) {
+                meilleur = Some((d, l));
+            }
+        }
+    }
+    match meilleur {
+        Some((d, l)) => (d, Some(l)),
+        None if pas > 0.0 => {
+            let v = valeurs[0];
+            ((v / pas).round() * pas - v, None)
+        }
+        None => (0.0, None),
+    }
+}
+
+/// Dessine le canevas et gère la souris. Rend vrai si la souris est au-dessus.
+fn vue_canevas(ui: &mut egui::Ui, ed: &mut Editeur, c: &Canevas) -> bool {
+    let zone = ui.available_rect_before_wrap();
+    let reponse = ui.allocate_rect(zone, egui::Sense::click_and_drag());
+    let taille = egui::vec2(c.taille[0] as f32, c.taille[1] as f32);
+    if ed.ui.ajuster && zone.width() > 50.0 {
+        ed.ui.zoom = ((zone.width() - 40.0) / taille.x)
+            .min((zone.height() - 40.0) / taille.y)
+            .clamp(0.05, 8.0);
+        ed.ui.decalage = egui::Vec2::ZERO;
+        ed.ui.ajuster = false;
+    }
+    // Zoom à la molette autour du pointeur, défilement au clic milieu ou droit.
+    if reponse.hovered() {
+        let (molette, pointeur) = ui.input(|i| (i.smooth_scroll_delta.y, i.pointer.hover_pos()));
+        if molette != 0.0
+            && let Some(p) = pointeur
+        {
+            let avant = ed.ui.zoom;
+            let apres = (avant * bevy::math::ops::exp(molette * 0.0015)).clamp(0.05, 8.0);
+            let origine = zone.center() + ed.ui.decalage - taille * avant / 2.0;
+            let point = (p - origine) / avant;
+            let nouvelle = p - point * apres;
+            ed.ui.decalage = nouvelle - zone.center() + taille * apres / 2.0;
+            ed.ui.zoom = apres;
+        }
+    }
+    if reponse.dragged_by(egui::PointerButton::Middle) || reponse.dragged_by(egui::PointerButton::Secondary) {
+        ed.ui.decalage += reponse.drag_delta();
+    }
+    let zoom = ed.ui.zoom;
+    let origine = zone.center() + ed.ui.decalage - taille * zoom / 2.0;
+    let vers_ecran = |p: egui::Pos2| origine + p.to_vec2() * zoom;
+    let rect_ecran = |r: egui::Rect| egui::Rect::from_min_max(vers_ecran(r.min), vers_ecran(r.max));
+    let vers_canevas = |p: egui::Pos2| ((p - origine) / zoom).to_pos2();
+
+    let peintre = ui.painter_at(zone);
+    let cadre = egui::Rect::from_min_size(origine, taille * zoom);
+    peintre.image(
+        c.texture,
+        cadre,
+        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        egui::Color32::WHITE,
+    );
+    peintre.rect_stroke(
+        cadre,
+        0.0,
+        egui::Stroke::new(1.0, egui::Color32::from_gray(90)),
+        egui::StrokeKind::Outside,
+    );
+    if ed.doc.ouverte.is_none() {
+        peintre.text(
+            cadre.center(),
+            egui::Align2::CENTER_CENTER,
+            "Créez ou ouvrez une interface (à gauche)",
+            egui::FontId::proportional(20.0),
+            egui::Color32::from_gray(200),
+        );
+        return reponse.hovered();
+    }
+    if ed.ui.grille && ed.ui.pas_grille * zoom >= 6.0 {
+        let trait_ = egui::Stroke::new(1.0, egui::Color32::from_white_alpha(14));
+        let mut x = 0.0;
+        while x <= taille.x {
+            let s = origine.x + x * zoom;
+            peintre.line_segment([egui::pos2(s, cadre.min.y), egui::pos2(s, cadre.max.y)], trait_);
+            x += ed.ui.pas_grille;
+        }
+        let mut y = 0.0;
+        while y <= taille.y {
+            let s = origine.y + y * zoom;
+            peintre.line_segment([egui::pos2(cadre.min.x, s), egui::pos2(cadre.max.x, s)], trait_);
+            y += ed.ui.pas_grille;
+        }
+    }
+
+    let ordre = ed.doc.interface.ordre_parents_dabord().unwrap_or_default();
+    // Élément visible le plus en avant sous un point (px de la référence).
+    let sous = |p: egui::Pos2| -> Option<IdEntite> {
+        ordre
+            .iter()
+            .rev()
+            .map(|&i| &ed.doc.interface.elements[i])
+            .find_map(|e| {
+                (c.visibles.contains(&e.id) && c.rects.get(&e.id).is_some_and(|r| r.contains(p)))
+                    .then_some(e.id)
+            })
+    };
+    let pointeur = ui.input(|i| i.pointer.hover_pos()).filter(|p| zone.contains(*p));
+    let survole = pointeur.and_then(|p| sous(vers_canevas(p)));
+
+    // Poignées de l'élément sélectionné (écran).
+    let poignees = |r: egui::Rect| -> [(u8, egui::Pos2); 8] {
+        let (c, m) = (r.center(), r);
+        [
+            (GAUCHE | HAUT, m.left_top()),
+            (HAUT, egui::pos2(c.x, m.min.y)),
+            (DROITE | HAUT, m.right_top()),
+            (DROITE, egui::pos2(m.max.x, c.y)),
+            (DROITE | BAS, m.right_bottom()),
+            (BAS, egui::pos2(c.x, m.max.y)),
+            (GAUCHE | BAS, m.left_bottom()),
+            (GAUCHE, egui::pos2(m.min.x, c.y)),
+        ]
+    };
+    let selection = ed
+        .doc
+        .selection
+        .and_then(|id| Some((id, *c.rects.get(&id)?)))
+        .filter(|(id, _)| ed.doc.interface.element(*id).is_some());
+    let poignee_sous = |p: egui::Pos2| -> Option<u8> {
+        let (_, r) = selection?;
+        poignees(rect_ecran(r))
+            .into_iter()
+            .find(|(_, q)| (*q - p).length() <= 7.0)
+            .map(|(b, _)| b)
+    };
+    if let Some(p) = pointeur
+        && ed.ui.geste.is_none()
+    {
+        match poignee_sous(p) {
+            Some(b) if b == GAUCHE | HAUT || b == DROITE | BAS => {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe)
+            }
+            Some(b) if b == DROITE | HAUT || b == GAUCHE | BAS => {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNeSw)
+            }
+            Some(GAUCHE | DROITE) => ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal),
+            Some(_) => ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical),
+            None => {}
+        }
+    }
+
+    // Début de geste : poignée de la sélection, sinon élément sous le pointeur, sinon désélection.
+    if reponse.drag_started_by(egui::PointerButton::Primary)
+        && let Some(depart) = ui.input(|i| i.pointer.press_origin())
+    {
+        let (id, bords) = match poignee_sous(depart) {
+            Some(b) => (selection.map(|(id, _)| id), b),
+            None => (sous(vers_canevas(depart)), 0),
+        };
+        ed.doc.selection = id;
+        ed.ui.geste = id.and_then(|id| {
+            let e = ed.doc.interface.element(id)?.clone();
+            if bords == 0 && place_par_parent(&ed.doc.interface, &e) {
+                ed.doc.info(format!("« {} » est placé par son panneau (colonne ou ligne) : changez son ordre dans la hiérarchie.", e.nom));
+                return None;
+            }
+            Some(Geste {
+                id,
+                bords,
+                rect: *c.rects.get(&id)?,
+                depart: e,
+            })
+        });
+    } else if reponse.clicked_by(egui::PointerButton::Primary) {
+        ed.doc.selection = pointeur.and_then(|p| sous(vers_canevas(p)));
+    }
+
+    if reponse.dragged_by(egui::PointerButton::Primary)
+        && let Some(g) = &ed.ui.geste
+        && let (Some(depart), Some(p)) = ui.input(|i| (i.pointer.press_origin(), i.pointer.interact_pos()))
+    {
+        let delta = (p - depart) / zoom;
+        let libre = ui.input(|i| i.modifiers.alt) || !ed.ui.magnetisme;
+        let pas = if ed.ui.grille && !libre {
+            ed.ui.pas_grille
+        } else {
+            0.0
+        };
+        let seuil = if libre { -1.0 } else { 6.0 / zoom };
+        let (xs, ys) = lignes_accroche(&ed.doc.interface, c, &g.depart);
+        let mut guides = Vec::new();
+        let mut e = g.depart.clone();
+        let r0 = g.rect;
+        let dans_flux = place_par_parent(&ed.doc.interface, &g.depart);
+        if g.bords == 0 {
+            let min = r0.min + delta;
+            let l = r0.width();
+            let h = r0.height();
+            let (cx, gx) = accrocher(&[min.x, min.x + l / 2.0, min.x + l], &xs, seuil, pas);
+            let (cy, gy) = accrocher(&[min.y, min.y + h / 2.0, min.y + h], &ys, seuil, pas);
+            guides.extend(gx.map(|x| (true, x)));
+            guides.extend(gy.map(|y| (false, y)));
+            let d = egui::vec2((delta.x + cx).round(), (delta.y + cy).round());
+            if let Some(m) = &mut e.remplir {
+                m[0] += d.x;
+                m[2] -= d.x;
+                m[1] += d.y;
+                m[3] -= d.y;
+            } else {
+                e.position[0] += d.x;
+                e.position[1] += d.y;
+            }
+        } else {
+            let mut r = r0;
+            let mut bord = |v: f32, axe_x: bool| -> f32 {
+                let (corr, ligne) = accrocher(&[v], if axe_x { &xs } else { &ys }, seuil, pas);
+                if let Some(l) = ligne {
+                    guides.push((axe_x, l));
+                }
+                (v + corr).round()
+            };
+            if g.bords & GAUCHE != 0 {
+                r.min.x = bord(r0.min.x + delta.x, true).min(r0.max.x - 1.0);
+            }
+            if g.bords & DROITE != 0 {
+                r.max.x = bord(r0.max.x + delta.x, true).max(r0.min.x + 1.0);
+            }
+            if g.bords & HAUT != 0 {
+                r.min.y = bord(r0.min.y + delta.y, false).min(r0.max.y - 1.0);
+            }
+            if g.bords & BAS != 0 {
+                r.max.y = bord(r0.max.y + delta.y, false).max(r0.min.y + 1.0);
+            }
+            let (dl, dt) = (r.min.x - r0.min.x, r.min.y - r0.min.y);
+            let (dw, dh) = (r.width() - r0.width(), r.height() - r0.height());
+            if let Some(m) = &mut e.remplir {
+                m[0] += dl;
+                m[2] -= dl + dw;
+                m[1] += dt;
+                m[3] -= dt + dh;
+            } else {
+                e.taille = [(e.taille[0] + dw).max(0.0), (e.taille[1] + dh).max(0.0)];
+                if !dans_flux {
+                    // Au centième : le fichier reste lisible, l'écart (< 0,01 px) est invisible.
+                    e.position[0] = ((e.position[0] + dl + e.ancre[0] * dw) * 100.0).round() / 100.0;
+                    e.position[1] = ((e.position[1] + dt + e.ancre[1] * dh) * 100.0).round() / 100.0;
+                }
+            }
+        }
+        let id = g.id;
+        ed.ui.guides = guides;
+        if let Some(cible) = ed.doc.interface.element_mut(id)
+            && *cible != e
+        {
+            *cible = e;
+            ed.doc.toucher();
+        }
+    }
+
+    // Dessins par-dessus l'image : contours, survol, sélection, ancre, guides.
+    if ed.ui.contours {
+        for (id, r) in &c.rects {
+            if c.visibles.contains(id) {
+                peintre.rect_stroke(
+                    rect_ecran(*r),
+                    0.0,
+                    egui::Stroke::new(1.0, egui::Color32::from_white_alpha(28)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+    }
+    if let Some(id) = survole
+        && Some(id) != ed.doc.selection
+        && let Some(r) = c.rects.get(&id)
+    {
+        peintre.rect_stroke(
+            rect_ecran(*r),
+            0.0,
+            egui::Stroke::new(1.0, SURVOL),
+            egui::StrokeKind::Outside,
+        );
+    }
+    if let Some((id, r)) = selection {
+        let re = rect_ecran(r);
+        peintre.rect_stroke(re, 0.0, egui::Stroke::new(2.0, ACCENT), egui::StrokeKind::Outside);
+        for (_, q) in poignees(re) {
+            let carre = egui::Rect::from_center_size(q, egui::vec2(8.0, 8.0));
+            peintre.rect_filled(carre, 1.0, egui::Color32::WHITE);
+            peintre.rect_stroke(
+                carre,
+                1.0,
+                egui::Stroke::new(1.0, ACCENT),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if let Some(e) = ed.doc.interface.element(id) {
+            if e.remplir.is_none() && !place_par_parent(&ed.doc.interface, e) {
+                // Ancre : point du parent où l'élément est accroché, relié au même point de l'élément.
+                let p = rect_parent(&ed.doc.interface, c, e);
+                let a = vers_ecran(egui::pos2(
+                    p.min.x + e.ancre[0] * p.width(),
+                    p.min.y + e.ancre[1] * p.height(),
+                ));
+                let b = egui::pos2(
+                    re.min.x + e.ancre[0] * re.width(),
+                    re.min.y + e.ancre[1] * re.height(),
+                );
+                peintre.line_segment([a, b], egui::Stroke::new(1.0, ACCENT.gamma_multiply(0.7)));
+                let losange = vec![
+                    a + egui::vec2(0.0, -6.0),
+                    a + egui::vec2(6.0, 0.0),
+                    a + egui::vec2(0.0, 6.0),
+                    a + egui::vec2(-6.0, 0.0),
+                ];
+                peintre.add(egui::Shape::convex_polygon(
+                    losange,
+                    ACCENT,
+                    egui::Stroke::new(1.0, egui::Color32::WHITE),
+                ));
+            }
+            let etiquette = format!("{} · {:.0} × {:.0}", e.nom, r.width(), r.height());
+            let pos = egui::pos2(re.min.x, re.min.y - 4.0);
+            let galerie =
+                peintre.layout_no_wrap(etiquette, egui::FontId::proportional(12.0), egui::Color32::WHITE);
+            let fond = egui::Rect::from_min_size(
+                pos - egui::vec2(0.0, galerie.size().y + 2.0),
+                galerie.size() + egui::vec2(8.0, 2.0),
+            );
+            peintre.rect_filled(fond, 3.0, ACCENT);
+            peintre.galley(fond.min + egui::vec2(4.0, 1.0), galerie, egui::Color32::WHITE);
+        }
+    }
+    for &(vertical, v) in &ed.ui.guides {
+        let trait_ = egui::Stroke::new(1.0, GUIDE);
+        if vertical {
+            let x = vers_ecran(egui::pos2(v, 0.0)).x;
+            peintre.line_segment([egui::pos2(x, cadre.min.y), egui::pos2(x, cadre.max.y)], trait_);
+        } else {
+            let y = vers_ecran(egui::pos2(0.0, v)).y;
+            peintre.line_segment([egui::pos2(cadre.min.x, y), egui::pos2(cadre.max.x, y)], trait_);
+        }
+    }
+    if let Some(p) = pointeur {
+        let q = vers_canevas(p);
+        peintre.text(
+            zone.right_bottom() - egui::vec2(8.0, 6.0),
+            egui::Align2::RIGHT_BOTTOM,
+            format!("{:.0}, {:.0}", q.x, q.y),
+            egui::FontId::monospace(12.0),
+            egui::Color32::from_gray(170),
+        );
+    }
+    reponse.hovered()
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Inspecteur
+// ---------------------------------------------------------------------------------------------------------------
+
+fn vers_u8(c: &Couleur) -> [u8; 4] {
+    c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+/// Bouton de couleur (sRGB + alpha). Rend vrai si la couleur a changé.
+fn couleur(ui: &mut egui::Ui, libelle: &str, c: &mut Couleur) -> bool {
+    ui.horizontal(|ui| {
+        // Teinte / saturation / valeur : l'alpha reste indépendant des composantes (pas de prémultiplication).
+        let mut hsva = egui::ecolor::Hsva::from_srgba_unmultiplied(vers_u8(c));
+        let r =
+            egui::color_picker::color_edit_button_hsva(ui, &mut hsva, egui::color_picker::Alpha::OnlyBlend);
+        ui.label(libelle);
+        if r.changed() {
+            *c = hsva.to_srgba_unmultiplied().map(|v| v as f32 / 255.0);
+            true
+        } else {
+            false
+        }
+    })
+    .inner
+}
+
+/// Valeur numérique bornée. Rend vrai si elle a changé.
+fn nombre(ui: &mut egui::Ui, libelle: &str, v: &mut f32, min: f32, max: f32, vitesse: f64) -> bool {
+    ui.horizontal(|ui| {
+        let r = ui.add(egui::DragValue::new(v).range(min..=max).speed(vitesse));
+        ui.label(libelle);
+        r.changed()
+    })
+    .inner
+}
+
+fn deux(ui: &mut egui::Ui, libelle: &str, v: &mut [f32; 2], min: f32, max: f32, noms: [&str; 2]) -> bool {
+    ui.horizontal(|ui| {
+        let mut change = false;
+        for (k, n) in noms.iter().enumerate() {
+            change |= ui
+                .add(
+                    egui::DragValue::new(&mut v[k])
+                        .range(min..=max)
+                        .speed(1.0)
+                        .prefix(format!("{n} ")),
+                )
+                .changed();
+        }
+        ui.label(libelle);
+        change
+    })
+    .inner
+}
+
+fn combo<T: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, v: &mut T, choix: &[(T, &str)]) -> bool {
+    let courant = choix.iter().find(|(c, _)| c == v).map_or("?", |(_, n)| *n);
+    let mut change = false;
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(courant)
+        .show_ui(ui, |ui| {
+            for (c, n) in choix {
+                change |= ui.selectable_value(v, *c, *n).changed();
+            }
+        });
+    change
+}
+
+fn inspecteur(ui: &mut egui::Ui, ed: &mut Editeur, canevas: Option<&Canevas>) {
+    let Some(id) = ed
+        .doc
+        .selection
+        .filter(|id| ed.doc.interface.element(*id).is_some())
+    else {
+        inspecteur_interface(ui, ed);
+        return;
+    };
+    let rect = canevas.and_then(|c| c.rects.get(&id).copied());
+    let parent_rect = canevas.and_then(|c| {
+        let e = ed.doc.interface.element(id)?;
+        Some(rect_parent(&ed.doc.interface, c, e))
+    });
+    let images = ed.doc.images.clone();
+    let projet = ed.doc.projet.clone();
+    let interface_ref = ed.doc.interface.clone();
+    let Some(e) = ed.doc.interface.element_mut(id) else {
+        return;
+    };
+    let avant = e.clone();
+    let dans_flux = place_par_parent(&interface_ref, &avant);
+    let mut message: Option<Result<String, String>> = None;
+    let mut relister = false;
+
+    ui.heading(format!("{} {}", icone(e), e.contenu.genre()));
+    ui.horizontal(|ui| {
+        ui.label("Nom");
+        ui.add(egui::TextEdit::singleline(&mut e.nom).desired_width(200.0))
+            .on_hover_text("Le jeu retrouve l'élément par ce nom (texte du score, barre de vie…)");
+    });
+    nettoyer(&mut e.nom, MAX_NOM, false);
+    if e.nom.trim().is_empty() {
+        ui.colored_label(ERREUR, "Nom obligatoire.");
+    } else if interface_ref
+        .elements
+        .iter()
+        .any(|x| x.id != e.id && x.nom == e.nom)
+    {
+        ui.colored_label(
+            ACCENT,
+            "Un autre élément porte ce nom : le jeu ne trouvera que le premier.",
+        );
+    }
+    ui.checkbox(&mut e.visible, "Visible");
+
+    ui.separator();
+    ui.strong("Placement");
+    if dans_flux {
+        ui.weak("Placé par son panneau (colonne ou ligne) : seule la taille compte.");
+        deux(ui, "taille", &mut e.taille, 0.0, 100_000.0, ["L", "H"]);
+    } else if let Some(m) = &mut e.remplir {
+        ui.label("Remplit son parent, moins ces marges :");
+        let mut g = [m[0], m[1]];
+        let mut d = [m[2], m[3]];
+        deux(ui, "gauche, haut", &mut g, -100_000.0, 100_000.0, ["G", "H"]);
+        deux(ui, "droite, bas", &mut d, -100_000.0, 100_000.0, ["D", "B"]);
+        *m = [g[0], g[1], d[0], d[1]];
+        if ui.button("Ne plus remplir (taille fixe)").clicked() {
+            if let (Some(r), Some(p)) = (rect, parent_rect) {
+                e.taille = [r.width(), r.height()];
+                e.ancre = [0.0, 0.0];
+                e.position = [r.min.x - p.min.x, r.min.y - p.min.y];
+            }
+            e.remplir = None;
+        }
+    } else {
+        ui.horizontal(|ui| {
+            ui.label("Ancre");
+            egui::Grid::new("ancres")
+                .spacing(egui::vec2(2.0, 2.0))
+                .show(ui, |ui| {
+                    for ay in [0.0f32, 0.5, 1.0] {
+                        for ax in [0.0f32, 0.5, 1.0] {
+                            let choisi = e.ancre == [ax, ay];
+                            if ui
+                                .add(
+                                    egui::Button::selectable(choisi, if choisi { "●" } else { "○" })
+                                        .min_size(egui::vec2(22.0, 18.0)),
+                                )
+                                .on_hover_text(
+                                    "Point du parent où l'élément est accroché (garde sa place à l'écran)",
+                                )
+                                .clicked()
+                            {
+                                changer_ancre(e, [ax, ay], rect, parent_rect);
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+        let mut ancre = e.ancre;
+        if deux(ui, "ancre (0 à 1)", &mut ancre, 0.0, 1.0, ["x", "y"]) {
+            changer_ancre(e, ancre, rect, parent_rect);
+        }
+        deux(ui, "décalage", &mut e.position, -100_000.0, 100_000.0, ["x", "y"]);
+        deux(ui, "taille", &mut e.taille, 0.0, 100_000.0, ["L", "H"]);
+        if ui
+            .button("Remplir le parent")
+            .on_hover_text("L'élément suit la taille de son parent (fond, cadre)")
+            .clicked()
+        {
+            e.remplir = Some([0.0; 4]);
+        }
+    }
+
+    ui.separator();
+    match &mut e.contenu {
+        Contenu::Panneau(p) => {
+            ui.strong("Panneau");
+            couleur(ui, "fond", &mut p.fond);
+            nombre(ui, "bordure (px)", &mut p.bordure, 0.0, 256.0, 0.2);
+            couleur(ui, "couleur de bordure", &mut p.couleur_bordure);
+            nombre(ui, "arrondi (px)", &mut p.arrondi, 0.0, 1000.0, 0.5);
+            ui.horizontal(|ui| {
+                combo(
+                    ui,
+                    "disposition",
+                    &mut p.disposition,
+                    &[
+                        (Disposition::Libre, "Libre (chacun son ancre)"),
+                        (Disposition::Colonne, "Colonne (empilés)"),
+                        (Disposition::Ligne, "Ligne (côte à côte)"),
+                    ],
+                );
+                ui.label("enfants");
+            });
+            if p.disposition != Disposition::Libre {
+                nombre(ui, "écart (px)", &mut p.ecart, 0.0, 10_000.0, 0.5);
+                nombre(
+                    ui,
+                    "marge intérieure (px)",
+                    &mut p.marge_interne,
+                    0.0,
+                    10_000.0,
+                    0.5,
+                );
+                ui.horizontal(|ui| {
+                    combo(
+                        ui,
+                        "alignement",
+                        &mut p.alignement,
+                        &[
+                            (Alignement::Debut, "Début"),
+                            (Alignement::Centre, "Centre"),
+                            (Alignement::Fin, "Fin"),
+                        ],
+                    );
+                    ui.label("alignement");
+                });
+            }
+        }
+        Contenu::Texte(t) => {
+            ui.strong("Texte");
+            ui.add(
+                egui::TextEdit::multiline(&mut t.texte)
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY),
+            );
+            nettoyer(&mut t.texte, MAX_TEXTE, true);
+            nombre(
+                ui,
+                "taille de police (px)",
+                &mut t.taille,
+                POLICE.0,
+                POLICE.1,
+                0.3,
+            );
+            couleur(ui, "couleur", &mut t.couleur);
+            ui.checkbox(&mut t.gras, "Gras");
+            ui.horizontal(|ui| {
+                combo(
+                    ui,
+                    "alignement",
+                    &mut t.alignement,
+                    &[
+                        (AlignementTexte::Gauche, "Gauche"),
+                        (AlignementTexte::Centre, "Centre"),
+                        (AlignementTexte::Droite, "Droite"),
+                    ],
+                );
+                combo(
+                    ui,
+                    "vertical",
+                    &mut t.vertical,
+                    &[
+                        (Vertical::Haut, "Haut"),
+                        (Vertical::Centre, "Milieu"),
+                        (Vertical::Bas, "Bas"),
+                    ],
+                );
+            });
+        }
+        Contenu::Bouton(b) => {
+            ui.strong("Bouton");
+            ui.horizontal(|ui| {
+                ui.label("Texte");
+                ui.text_edit_singleline(&mut b.texte);
+            });
+            nettoyer(&mut b.texte, MAX_TEXTE, false);
+            ui.horizontal(|ui| {
+                ui.label("Action");
+                ui.add(egui::TextEdit::singleline(&mut b.action).hint_text("menu.jouer"))
+                    .on_hover_text(
+                        "Nom envoyé au jeu au clic (message ActionUi). Le jeu l'associe à son code ; un nom inconnu \
+                         ne fait rien.",
+                    );
+            });
+            filtrer_action(&mut b.action);
+            if !action_sure(&b.action) {
+                ui.colored_label(ERREUR, "Action : a-z, 0-9, _, - et . (ex. menu.jouer).");
+            }
+            nombre(
+                ui,
+                "taille de police (px)",
+                &mut b.taille_texte,
+                POLICE.0,
+                POLICE.1,
+                0.3,
+            );
+            couleur(ui, "texte", &mut b.couleur_texte);
+            couleur(ui, "fond", &mut b.fond);
+            couleur(ui, "fond au survol", &mut b.fond_survol);
+            couleur(ui, "fond à l'appui", &mut b.fond_appui);
+            nombre(ui, "bordure (px)", &mut b.bordure, 0.0, 256.0, 0.2);
+            couleur(ui, "couleur de bordure", &mut b.couleur_bordure);
+            nombre(ui, "arrondi (px)", &mut b.arrondi, 0.0, 1000.0, 0.5);
+        }
+        Contenu::Image(im) => {
+            ui.strong("Image");
+            let courant = if im.image.is_empty() {
+                "(aucune)".to_string()
+            } else {
+                im.image.clone()
+            };
+            egui::ComboBox::from_id_salt("image")
+                .selected_text(courant)
+                .show_ui(ui, |ui| {
+                    for n in &images {
+                        ui.selectable_value(&mut im.image, n.clone(), n);
+                    }
+                });
+            if !im.image.is_empty() && !images.contains(&im.image) {
+                ui.colored_label(ERREUR, "Image absente du projet : affichée en magenta.");
+            }
+            if ui
+                .button("📂 Importer un PNG…")
+                .on_hover_text(
+                    "Copié dans interfaces/images/ du projet (PNG, 4096 px de côté et 8 Mio au plus)",
+                )
+                .clicked()
+                && let Some(p) = &projet
+                && let Some(source) = rfd::FileDialog::new()
+                    .add_filter("Image PNG", &["png"])
+                    .pick_file()
+            {
+                let nom = nom_image_propose(
+                    &source
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                );
+                match p.importer_image(&source, &nom) {
+                    Ok(()) => {
+                        im.image = nom.clone();
+                        relister = true;
+                        message = Some(Ok(format!("Image « {nom} » importée.")));
+                    }
+                    Err(err) => message = Some(Err(format!("Import refusé : {err}"))),
+                }
+            }
+            couleur(ui, "teinte", &mut im.teinte);
+        }
+        Contenu::Barre(b) => {
+            ui.strong("Barre");
+            ui.add(egui::Slider::new(&mut b.valeur, 0.0..=1.0).text("valeur"));
+            couleur(ui, "remplissage", &mut b.couleur);
+            couleur(ui, "fond", &mut b.fond);
+            nombre(ui, "arrondi (px)", &mut b.arrondi, 0.0, 1000.0, 0.5);
+            ui.horizontal(|ui| {
+                combo(
+                    ui,
+                    "sens",
+                    &mut b.sens,
+                    &[
+                        (Sens::Droite, "vers la droite"),
+                        (Sens::Gauche, "vers la gauche"),
+                        (Sens::Haut, "vers le haut"),
+                        (Sens::Bas, "vers le bas"),
+                    ],
+                );
+                ui.label("remplissage");
+            });
+            ui.weak("En jeu : modifier le composant ValeurBarre de cet élément.");
+        }
+    }
+
+    let change = *e != avant;
+    ui.separator();
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Dupliquer").clicked() {
+            ed.doc.dupliquer_selection();
+        }
+        if ui.button("Copier").clicked() {
+            ed.doc.copier();
+        }
+        if ui.button("Supprimer").clicked() {
+            ed.doc.supprimer_selection();
+        }
+    });
+    if change {
+        ed.doc.toucher();
+    }
+    if relister {
+        ed.doc.relister_images();
+    }
+    match message {
+        Some(Ok(m)) => ed.doc.info(m),
+        Some(Err(m)) => ed.doc.echec(m),
+        None => {}
+    }
+}
+
+/// Change l'ancre en gardant l'élément à la même place à l'écran (si sa place est connue).
+fn changer_ancre(e: &mut Element, ancre: [f32; 2], rect: Option<egui::Rect>, parent: Option<egui::Rect>) {
+    if let (Some(r), Some(p)) = (rect, parent) {
+        // bord gauche dans le parent = ax · Lp + x − ax · l  ⇒  x = gauche − ax · Lp + ax · l
+        let gauche = r.min.x - p.min.x;
+        let haut = r.min.y - p.min.y;
+        e.position = [
+            (gauche - ancre[0] * p.width() + ancre[0] * e.taille[0]).round(),
+            (haut - ancre[1] * p.height() + ancre[1] * e.taille[1]).round(),
+        ];
+    }
+    e.ancre = ancre;
+}
+
+fn inspecteur_interface(ui: &mut egui::Ui, ed: &mut Editeur) {
+    ui.heading("Interface");
+    if ed.doc.ouverte.is_none() {
+        ui.weak("Aucune interface ouverte.");
+        return;
+    }
+    let avant = (ed.doc.interface.nom.clone(), ed.doc.interface.reference);
+    ui.horizontal(|ui| {
+        ui.label("Nom");
+        ui.text_edit_singleline(&mut ed.doc.interface.nom);
+    });
+    nettoyer(&mut ed.doc.interface.nom, MAX_NOM, false);
+    ui.label("Résolution de référence (celle pour laquelle l'interface est dessinée) :");
+    let r = ed.doc.interface.reference;
+    let libelle = RESOLUTIONS
+        .iter()
+        .find(|(v, _)| *v == r)
+        .map_or_else(|| format!("{} × {}", r[0], r[1]), |(_, n)| n.to_string());
+    egui::ComboBox::from_id_salt("resolution")
+        .selected_text(libelle)
+        .show_ui(ui, |ui| {
+            for (v, n) in RESOLUTIONS {
+                ui.selectable_value(&mut ed.doc.interface.reference, v, n);
+            }
+        });
+    ui.weak("En jeu, l'interface est mise à l'échelle de la fenêtre d'après sa hauteur ; les ancres absorbent les écarts de largeur.");
+    if (ed.doc.interface.nom.clone(), ed.doc.interface.reference) != avant {
+        if ed.doc.interface.reference != avant.1 {
+            ed.ui.ajuster = true;
+        }
+        ed.doc.toucher();
+    }
+    ui.separator();
+    ui.label(format!("{} élément(s).", ed.doc.interface.elements.len()));
+    ui.label(format!("{} image(s) dans le projet.", ed.doc.images.len()));
+    ui.weak("Cliquez un élément dans le canevas ou la hiérarchie pour le régler.");
+}

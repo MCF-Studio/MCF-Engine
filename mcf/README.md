@@ -20,11 +20,13 @@ mcf/
 │   ├── mcf_big_map  générateur déterministe de la grosse carte du test A (calques .mcfmap par cellule)
 │   ├── mcf_editor   éditeur de base : hiérarchie, inspecteur, plan 2D, scène 3D et calques `.mcfmap`
 │   ├── mcf_scene    scènes du jeu `.mcfscene.json` : format validé, projet, prefabs, instanciation Bevy (`rendu`)
+│   ├── mcf_ui       interfaces du jeu `.mcfui.json` : format validé, projet, images PNG contrôlées, rendu bevy_ui (`rendu`)
 │   ├── mcf_godot    conversion partielle `.tscn` (Godot) → `.mcfscene.json`, en ligne de commande
 │   ├── mcf_network  🧪 MCF Network (P0) : hôte joueur / invité / dédié, lightyear ; pas pour MCF RP (dédié exclusif), voir docs/adr/ADR-0002
 │   ├── mcf_client   jeu (squelette)
 │   └── mcf_server   serveur dédié headless (squelette)
 ├── jeu/scenes/      scènes du jeu (projet ouvert par `cargo editor -- --scenes`)
+├── jeu/interfaces/  interfaces du jeu (menus, HUD) et leurs images (projet ouvert par `cargo editor -- --interfaces`)
 ├── bench/results/   résultats bruts des mesures (non versionnés)
 ├── bench/maps/      cartes générées par mcf_big_map (non versionnées, régénérables à l'identique)
 ├── lang/            🅿️ lecture du langage .mcf / .uimcf (garé)
@@ -60,6 +62,7 @@ Les routes ont 7 classes (`sentier`, `chemin_terre`, `route`, `ruelle`, `rue`, `
 
 Dans l’inspecteur d’une route, **+ Point final** et **− Point final** modifient le tracé (au minimum deux points), régénèrent les rubans 2D/3D, puis sont sauvegardés dans le `.mcfmap` lors de l’enregistrement explicite.
 | `cargo editor -- --scenes [dossier]` | Gestionnaire de scènes (projet `mcf/jeu` par défaut) : liste, hiérarchie (glisser pour reparenter), inspecteur, `➕ Ajouter` (modèles de la bibliothèque, lumières, caméra, apparition, zone, prefab), `Ctrl+S`, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+D`, `Suppr`, `Ctrl+P` aperçu. Spec : `docs/SPEC_GESTIONNAIRE_SCENES.md` |
+| `cargo editor -- --interfaces [dossier]` | Éditeur d'interfaces du jeu (projet `mcf/jeu` par défaut) : panneaux, textes, boutons, images, barres ; canevas à la résolution de référence rendu par le vrai `bevy_ui`, glisser pour déplacer, poignées pour redimensionner, magnétisme (grille, bords et centre du parent et des voisins), ancres, hiérarchie, inspecteur, `Ctrl+C` / `Ctrl+V`, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+S`, `Ctrl+P` aperçu interactif. Côté jeu : `mcf_ui::rendu` (`McfUiPlugin`, `instancier`, message `ActionUi`). Spec : `docs/SPEC_EDITEUR_INTERFACES.md` |
 | `cargo run -p mcf_godot -- --godot <jeu Godot> [--dependances] [--ecraser] res://scenes/….tscn` | Convertit des scènes Godot dans `mcf/jeu/scenes/godot/` (partiel : rapport de ce qui n'est pas repris ; reconvertir donne le même fichier) |
 | `cargo client` | Lance le jeu en mode dev |
 | `cargo server` | Lance le serveur dédié (`MCF_TICK_RATE=60 cargo server` pour changer la fréquence) |

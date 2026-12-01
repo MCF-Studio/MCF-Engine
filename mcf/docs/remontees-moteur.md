@@ -15,6 +15,7 @@ Priorité : **P1** bloque ou fait perdre du travail ; **P2** gêne à chaque jeu
 | 1.3 | P3 | Beaucoup de fichiers non suivis à la racine (`mcf/cartes*`, sauvegardes du 2026-11-26, `relief/`, `relief.png`, `mcf/test/`). Risque de perte, et ils polluent `git status`. | Décider pour chacun : versionner (cartes de référence), ignorer (sauvegardes), ou déplacer hors du dépôt. |
 
 | 1.4 | P3 | `cargo build --workspace` échoue sous Windows quand l'éditeur ou le serveur MCP (`mcf_mcp`, lancé par Claude Code) tournent : leur `.exe` est verrouillé (« Accès refusé », os error 5). | Lancer le serveur MCP depuis une copie de l'exécutable (ex. `target/outils/`), pas depuis `target/debug`. |
+| 1.5 | P2 | Le dossier de compilation `mcf/target` (partagé avec le jeu) atteint **180 Go** (dont 70 Go de cache incrémental, 94 Go de `deps` avec d'anciennes versions) : le 2026-12-01, disque G: plein (0,4 Go libre), compilation impossible. Cache incrémental supprimé → 65 Go libres. | Nettoyage régulier : `cargo sweep` (outil à vérifier : licence, `cargo deny` non concerné) ou supprimer `target/debug/incremental` chaque semaine ; profil dev avec `incremental = false` pour les crates de Bevy ; ou dossier de compilation sur I: (121 Go libres). |
 
 ## 2. Personnage et pipeline d'assets
 

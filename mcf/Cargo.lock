@@ -5717,6 +5717,7 @@ dependencies = [
  "mcf_geo",
  "mcf_meteo",
  "mcf_scene",
+ "mcf_ui",
  "png",
  "rfd",
  "serde",
@@ -5819,6 +5820,16 @@ dependencies = [
  "mcf_big_map",
  "mcf_core",
  "mcf_map",
+ "serde_json",
+]
+
+[[package]]
+name = "mcf_ui"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "mcf_scene",
+ "serde",
  "serde_json",
 ]
 
