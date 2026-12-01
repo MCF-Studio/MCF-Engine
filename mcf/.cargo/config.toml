@@ -14,6 +14,7 @@ editor-profil = "run -p mcf_editor --features dev,profil"
 editor-trace = "run -p mcf_editor --features dev,profil-fichier"
 client = "run -p mcf_client --features dev"
 server = "run -p mcf_server"
+scene-test = "run -p mcf_client --bin scene_test --features dev"
 bench-scene = "run -p mcf_bench --bin mcf_bench_scene --profile bench-release"
 # Grosse carte du test A (sans Bevy : quelques secondes).
 big-map = "run -p mcf_big_map --release"
