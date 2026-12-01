@@ -3,8 +3,9 @@
 //! le font marcher par rapport à la caméra, Maj pour courir ; la caméra le suit (clic droit : tourner autour,
 //! molette : distance). P ou Échap pour revenir à l'édition.
 //!
-//! Modèle : `assets/personnages/perso_homme.glb`, copié du jeu (non versionné : asset du jeu). Le jeu l'affiche à
-//! l'échelle 0,153 (1,65 m) : même échelle ici, pour voir la carte comme en jeu.
+//! Modèle : `assets/personnages/perso_civil_h.glb`, personnage civil v1 (fiche `mcf/docs/personnage.md`), copié du
+//! jeu (non versionné : asset du jeu, généré par `MCF-Remember-this-life/tools/blender/gen_perso_mpfb_v1.py`).
+//! En mètres réels (1,83 m), pieds à l'origine, squelette Mixamo, clips sur place.
 //!
 //! Collisions : les murs d'un bâtiment modélisé sont la **coupe horizontale de ses maillages de collision** `-col`
 //! (ceux que Godot importe comme collisions dans le jeu) à [`HAUTEUR_COUPE_M`] au-dessus de son sol, portes et volets
@@ -30,18 +31,17 @@ use mcf_geo::P2;
 use super::{COUCHE_3D, Disposition, Edition, Projet, ZoneVues, camera::Orbite, outils::GizmosPlan};
 
 /// Chemin du modèle, relatif au dossier `assets` de l'éditeur.
-const MODELE: &str = "personnages/perso_homme.glb";
-/// Échelle du modèle dans le jeu (`ShopKeeper3D.tscn`) : 10,8 unités → 1,65 m.
-const ECHELLE: f32 = 0.153;
-/// Plante des pieds sous l'origine du modèle (unités du modèle) : minimum en y du maillage `Perso_Homme_Pieds` en
-/// pose de repos, mesuré dans le glTF (−0,413 → 6,3 cm à l'échelle du jeu). Sans ce décalage, les pieds
-/// s'enfonçaient de ~6 cm dans le sol. (Le jeu Godot a sans doute le même défaut.)
-const SEMELLE: f32 = 0.413;
-/// Vitesses (m/s) : marche et course légère.
-const MARCHE: f32 = 1.4;
-const COURSE: f32 = 3.6;
+const MODELE: &str = "personnages/perso_civil_h.glb";
+/// Échelle du modèle : il est déjà en mètres.
+const ECHELLE: f32 = 1.0;
+/// Plante des pieds sous l'origine du modèle (unités du modèle) : le générateur pose les semelles à 0.
+const SEMELLE: f32 = 0.0;
+/// Vitesses (m/s) des clips, mesurées sur le pied d'appui par le générateur (`report.json`, `vitesses_m_s`) :
+/// à ces vitesses les pieds ne glissent pas. La course Mixamo est un sprint.
+const MARCHE: f32 = 1.79;
+const COURSE: f32 = 6.18;
 /// Clips du modèle : attente, marche, course.
-const CLIPS: [&str; 3] = ["q_Idle_Loop", "q_Walk_Loop", "q_Jog_Fwd_Loop"];
+const CLIPS: [&str; 3] = ["idle", "walk", "running"];
 /// Hauteur des yeux de la caméra au-dessus des pieds (m).
 const REGARD: f32 = 1.4;
 
@@ -409,7 +409,8 @@ fn basculer(
         if !chemin_modele().is_file() {
             edition.promenade = false;
             projet.echec(format!(
-                "Promenade : modèle introuvable ({}). Copiez perso_homme.glb du jeu à cet endroit.",
+                "Promenade : modèle introuvable ({}). Copiez perso_civil_h.glb du jeu \
+                 (assets/personnages/perso_civil_h/) à cet endroit.",
                 chemin_modele().display()
             ));
             return;
