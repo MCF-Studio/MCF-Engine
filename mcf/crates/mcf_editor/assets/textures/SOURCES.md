@@ -10,3 +10,4 @@ Poly Haven, licence CC0 (domaine public). Générées par `tools/textures_polyha
 | trottoir | Concrete Pavement | https://polyhaven.com/a/concrete_pavement |
 | facade | Plastered Wall | https://polyhaven.com/a/plastered_wall |
 | toit | Bitumen | https://polyhaven.com/a/bitumen |
+| roche | Rock Face | https://polyhaven.com/a/rock_face |

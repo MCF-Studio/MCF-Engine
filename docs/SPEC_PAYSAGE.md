@@ -59,3 +59,17 @@ Une carte = un dossier ; rien n'est partagé entre cartes. Les éléments ne ré
 - Rivière posée sur une pente avec une marche : lit creusé, eau qui descend sans remonter, cascade détectée (test).
 - Grotte à flanc de colline : terrain percé à l'entrée seulement, sol de la grotte sous le relief (test) ; vue à
   l'écran avant de cocher.
+
+## 6. Ajouts (Aroun, 2026-12-01)
+
+- **Marqueurs à icônes** : 67 genres rangés en 7 catégories (repères, services publics, commerces, transports,
+  loisirs, nature et souterrain, activité) : mairie, commissariat, pompiers, hôpital, concessionnaire, garage,
+  station-service, banque, grotte… Chaque genre a une icône (pictogramme de la police de l'éditeur, vérifié présent)
+  et une couleur ; le nom proposé à la pose est celui du genre.
+- **Souterrains** (étape Réseau, « 🚇 Souterrain ») : même modèle que la grotte, avec un `genre` (grotte, tunnel,
+  égout, métro, galerie technique, passage secret ; grotte si absent du fichier). Parois rocheuses pour grotte et
+  passage, béton lisse sinon. Deux modes : entrée à l'air libre au premier point (trémie percée), ou enterré à une
+  profondeur choisie sous le terrain (aucune ouverture).
+- Limites v1 : pas de collision avec les parois en promenade (on marche sur le sol, on traverse les murs) ; pas de
+  route posée dans un tunnel (le tunnel est un volume, la route reste à tracer dessus plus tard) ; eau des rivières
+  sans animation d'écoulement.

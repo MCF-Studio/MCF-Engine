@@ -347,6 +347,27 @@ pub fn supprimer(projet: &mut Projet, edition: &mut Edition) {
                 Err("ligne électrique introuvable".into())
             }
         }),
+        Selection::Marqueur(id) => projet.carte.modifier("Supprimer un marqueur", |tx| {
+            tx.paysage()
+                .marqueurs
+                .remove(id)
+                .map(|_| "Marqueur supprimé.".to_string())
+                .ok_or_else(|| "marqueur introuvable".to_string())
+        }),
+        Selection::Riviere(id) => projet.carte.modifier("Supprimer une rivière", |tx| {
+            tx.paysage()
+                .rivieres
+                .remove(id)
+                .map(|_| "Rivière supprimée (le terrain d'origine revient).".to_string())
+                .ok_or_else(|| "rivière introuvable".to_string())
+        }),
+        Selection::Grotte(id) => projet.carte.modifier("Supprimer une grotte", |tx| {
+            tx.paysage()
+                .grottes
+                .remove(id)
+                .map(|_| "Grotte supprimée (le terrain est refermé).".to_string())
+                .ok_or_else(|| "grotte introuvable".to_string())
+        }),
         Selection::Quartier(id) => projet.carte.modifier("Retirer un quartier", |tx| {
             let q = tx.quartiers();
             if q.affectations.remove(id).is_some() || q.zones.remove(id).is_some() {
@@ -390,9 +411,44 @@ pub fn terminer(projet: &mut Projet, edition: &mut Edition, sans_accroche: bool)
                 .ajouter_zone(points, edition.famille, edition.densite);
             projet.resultat(r, |_| "Zone libre ajoutée. Outil « Lotir » pour la bâtir.".into());
         }
-        Outil::Tracer | Outil::ZoneLibre | Outil::LigneElectrique if !points.is_empty() => {
+        Outil::Riviere if points.len() >= 2 => {
+            let r = projet
+                .carte
+                .tracer_riviere(&points, edition.largeur_riviere, edition.profondeur_riviere);
+            if let Ok(id) = r {
+                edition.selection = Selection::Riviere(id);
+            }
+            projet.resultat(r, |_| {
+                "Rivière tracée : lit creusé, cascades aux chutes raides. Outil « Cascade » pour en poser une.".into()
+            });
+        }
+        Outil::Grotte if points.len() >= 2 => {
+            let genre = edition.genre_souterrain;
+            let profondeur = edition
+                .souterrain_enterre
+                .then_some(edition.profondeur_souterrain);
+            let r = projet.carte.creuser_grotte(
+                &points,
+                genre,
+                (edition.largeur_grotte, edition.hauteur_grotte),
+                profondeur,
+            );
+            if let Ok(id) = r {
+                edition.selection = Selection::Grotte(id);
+            }
+            projet.resultat(r, |_| match profondeur {
+                None => format!(
+                    "{} creusé(e) : entrée percée au premier point, sols réglables dans l'inspecteur.",
+                    genre.nom()
+                ),
+                Some(p) => format!("{} enterré(e) à {p:.0} m sous le terrain.", genre.nom()),
+            });
+        }
+        Outil::Tracer | Outil::ZoneLibre | Outil::LigneElectrique | Outil::Riviere | Outil::Grotte
+            if !points.is_empty() =>
+        {
             edition.points = points;
-            projet.echec("Il manque des points (route ou ligne : 2, zone : 3).");
+            projet.echec("Il manque des points (route, ligne, rivière, grotte : 2, zone : 3).");
         }
         _ => {}
     }
@@ -545,7 +601,33 @@ fn souris(
                 selectionner(&mut projet, &mut edition, p, bat, viseur, ctrl);
             }
         }
-        Outil::Tracer | Outil::ZoneLibre | Outil::LigneElectrique => {
+        Outil::Marqueur => {
+            if appui {
+                let (nom, genre) = (edition.nom_marqueur.clone(), edition.genre_marqueur);
+                let r = projet.carte.poser_marqueur(&nom, genre, p);
+                if let Ok(id) = r {
+                    edition.selection = Selection::Marqueur(id);
+                }
+                projet.resultat(r, |_| format!("Marqueur « {nom} » posé."));
+            }
+        }
+        Outil::Cascade => {
+            if appui {
+                let marge = marge_ecran_m(&mut projet, p, viseur).max(2.0);
+                match projet.carte.paysage.riviere_en(p, marge) {
+                    Some(id) => {
+                        let h = edition.hauteur_cascade;
+                        let r = projet.carte.poser_cascade(id, p, h, marge);
+                        edition.selection = Selection::Riviere(id);
+                        projet.resultat(r, |d| {
+                            format!("Cascade de {h:.1} m posée à {d:.0} m de la source.")
+                        });
+                    }
+                    None => projet.echec("Cliquez sur une rivière pour y poser la cascade."),
+                }
+            }
+        }
+        Outil::Tracer | Outil::ZoneLibre | Outil::LigneElectrique | Outil::Riviere | Outil::Grotte => {
             if appui {
                 // Double-clic (même point) : termine.
                 if edition
@@ -822,6 +904,51 @@ fn selectionner(
             (None, false) => {}
         }
     }
+    // 1 bis. Points de la rivière ou de la grotte sélectionnée : poignées à glisser.
+    let points_sel = match edition.selection {
+        Selection::Riviere(id) => projet
+            .carte
+            .paysage
+            .rivieres
+            .get(&id)
+            .map(|r| (id, false, r.points.clone())),
+        Selection::Grotte(id) => projet
+            .carte
+            .paysage
+            .grottes
+            .get(&id)
+            .map(|g| (id, true, g.points.clone())),
+        _ => None,
+    };
+    if let (Some((id, grotte, pts)), Some((cam, gt, c))) = (points_sel, viseur) {
+        let terrain = &projet.carte.derive().terrain;
+        let proche = pts.iter().position(|q| {
+            let w = Vec3::new(q[0] as f32, terrain.hauteur(*q) as f32, q[1] as f32);
+            cam.world_to_viewport(gt, w).is_ok_and(|s| s.distance(c) <= 10.0)
+        });
+        if let Some(index) = proche {
+            edition.glisse = Some(Glisse {
+                depart: pts[index],
+                actuel: pts[index],
+                ecran: [Vec2::ZERO; 2],
+                cible: CibleGlisse::PointPaysage { id, grotte, index },
+            });
+            return;
+        }
+    }
+    // 1 ter. Marqueur (un piquet fin : il passe avant tout le reste). Se glisse aussitôt.
+    let marge_marqueur = marge_ecran_m(projet, p, viseur).max(0.8) * 1.6;
+    if let Some(id) = projet.carte.paysage.marqueur_en(p, marge_marqueur) {
+        edition.selection = Selection::Marqueur(id);
+        edition.glisse = Some(Glisse {
+            depart: p,
+            actuel: p,
+            ecran: [Vec2::ZERO; 2],
+            cible: CibleGlisse::Marqueur(id),
+        });
+        suivre_selection(edition);
+        return;
+    }
     // 2. Objet de décor (petit : il passe avant le bâtiment ou la route sur lesquels il est posé). Ctrl : ajoute /
     // retire de la sélection.
     let marge_objet = marge_ecran_m(projet, p, viseur).max(0.8) * 1.5;
@@ -914,10 +1041,16 @@ fn selectionner_au_sol(
     let marge = marge_ecran_m(projet, p, viseur);
     let ligne = projet.carte.reseau.ligne_electrique_proche(p, marge);
     let troncon = projet.carte.derive().geo.troncon_proche(p, &profils, marge);
+    let riviere = projet.carte.paysage.riviere_en(p, marge);
+    let grotte = projet.carte.paysage.grotte_en(p, marge);
     edition.selection = if let Some(id) = ligne {
         Selection::LigneElectrique(id)
     } else if let Some(id) = troncon {
         Selection::Troncon(id)
+    } else if let Some(id) = riviere {
+        Selection::Riviere(id)
+    } else if let Some(id) = grotte {
+        Selection::Grotte(id)
     } else if let Some(id) = quartier_en(&mut projet.carte, p) {
         Selection::Quartier(id)
     } else {
@@ -1090,7 +1223,9 @@ fn suivre_selection(edition: &mut Edition) {
         (Selection::Batiments(_), _) => Etape::Bati,
         (Selection::Quartier(_), Etape::Bati) => Etape::Bati,
         (Selection::Quartier(_), _) => Etape::Quartiers,
-        (Selection::Objets(_) | Selection::Rien, e) => e,
+        (Selection::Grotte(_), Etape::Reseau) => Etape::Reseau,
+        (Selection::Riviere(_) | Selection::Grotte(_), _) => Etape::Relief,
+        (Selection::Objets(_) | Selection::Marqueur(_) | Selection::Rien, e) => e,
     };
     if cible != edition.etape || edition.outil != Outil::Selection {
         edition.etape = cible;
@@ -1188,6 +1323,32 @@ fn appliquer_glisse(projet: &mut Projet, edition: &Edition, g: Glisse, alt: bool
                 };
                 format!("{n} bâtiment(s) {quoi} (désormais « manuels »).")
             });
+        }
+        CibleGlisse::Marqueur(id) => {
+            let r = projet.carte.modifier("Déplacer un marqueur", |tx| {
+                let m = tx
+                    .paysage()
+                    .marqueurs
+                    .get_mut(&id)
+                    .ok_or("marqueur introuvable")?;
+                m.position = [m.position[0] + delta[0], m.position[1] + delta[1]];
+                Ok(())
+            });
+            projet.resultat(r, |()| "Marqueur déplacé.".into());
+        }
+        CibleGlisse::PointPaysage { id, grotte, index } => {
+            let q = g.actuel;
+            let r = projet.carte.modifier("Déplacer un point", |tx| {
+                let pts = if grotte {
+                    tx.paysage().grottes.get_mut(&id).map(|x| &mut x.points)
+                } else {
+                    tx.paysage().rivieres.get_mut(&id).map(|x| &mut x.points)
+                };
+                let pt = pts.and_then(|v| v.get_mut(index)).ok_or("point introuvable")?;
+                *pt = q;
+                Ok(())
+            });
+            projet.resultat(r, |()| "Point déplacé.".into());
         }
         CibleGlisse::Objets => {
             let Selection::Objets(ids) = &edition.selection else {
@@ -1447,6 +1608,9 @@ pub(super) fn nettoyer_selection(projet: &Projet, edition: &mut Edition) {
             }
         }
         Selection::Troncon(i) if c.reseau.troncons.contains_key(&i) => Selection::Troncon(i),
+        Selection::Marqueur(i) if c.paysage.marqueurs.contains_key(&i) => Selection::Marqueur(i),
+        Selection::Riviere(i) if c.paysage.rivieres.contains_key(&i) => Selection::Riviere(i),
+        Selection::Grotte(i) if c.paysage.grottes.contains_key(&i) => Selection::Grotte(i),
         Selection::LigneElectrique(i) if c.reseau.lignes_electriques.contains_key(&i) => {
             Selection::LigneElectrique(i)
         }
@@ -1580,6 +1744,7 @@ fn dessiner(
         .iter()
         .map(|(id, l)| (*id, l.points.clone()))
         .collect();
+    let paysage = carte.paysage.clone();
     let controle_sel = match &edition.selection {
         Selection::Troncon(id) => carte
             .reseau
@@ -1642,6 +1807,103 @@ fn dessiner(
         let y = dessus.y_plan - 2.0;
         dessus.plan.linestrip(sol.iter().map(|p| p.with_y(y)), orange);
         trois_d.linestrip(sol, orange);
+    }
+    // Marqueurs : un piquet coloré surmonté d'un losange (3D), une pastille (Plan).
+    for (id, m) in &paysage.marqueurs {
+        let [r, v, b] = m.genre.couleur();
+        let choisi = edition.selection == Selection::Marqueur(*id);
+        let c = if choisi { jaune } else { Color::srgb_u8(r, v, b) };
+        let sol = terrain.hauteur(m.position) as f32;
+        let base = Vec3::new(m.position[0] as f32, sol, m.position[1] as f32);
+        let haut = base + Vec3::Y * 5.0;
+        trois_d.line(base, haut, c);
+        for k in 0..4 {
+            let a = k as f32 * std::f32::consts::FRAC_PI_2;
+            let (s1, c1) = bevy::math::ops::sin_cos(a);
+            let (s2, c2) = bevy::math::ops::sin_cos(a + std::f32::consts::FRAC_PI_2);
+            let (p1, p2) = (
+                haut + Vec3::new(c1, 0.0, s1) * 0.8,
+                haut + Vec3::new(c2, 0.0, s2) * 0.8,
+            );
+            trois_d.line(p1, p2, c);
+            trois_d.line(p1, haut + Vec3::Y * 1.2, c);
+            trois_d.line(p1, haut - Vec3::Y * 1.2, c);
+        }
+        let y = dessus.y_plan;
+        let centre = base.with_y(y);
+        dessus
+            .plan
+            .circle(horizontal(centre), if choisi { 4.0 } else { 3.0 }, c);
+        dessus.plan.circle(horizontal(centre), 1.0, c);
+    }
+    // Grottes : dans le Plan, l'axe et les deux parois en brun (souterrain) ; en 3D, l'axe au sol de la grotte.
+    for (id, gr) in &paysage.grottes {
+        let [r, v, b] = gr.genre.couleur();
+        let couleur = if edition.selection == Selection::Grotte(*id) {
+            jaune
+        } else {
+            Color::srgb_u8(r, v, b)
+        };
+        let geo = gr.geo();
+        let y = dessus.y_plan - 3.0;
+        let a_plat = |pts: &[P2]| {
+            pts.iter()
+                .map(move |q| Vec3::new(q[0] as f32, y, q[1] as f32))
+                .collect::<Vec<_>>()
+        };
+        dessus.plan.linestrip(a_plat(&geo.axe), couleur);
+        for cote in [geo.demi_largeur, -geo.demi_largeur] {
+            dessus
+                .plan
+                .linestrip(a_plat(&mcf_geo::decaler(&geo.axe, cote)), couleur.with_alpha(0.6));
+        }
+        trois_d.linestrip(
+            geo.axe
+                .iter()
+                .zip(&geo.sols)
+                .map(|(q, s)| Vec3::new(q[0] as f32, *s as f32 + 0.2, q[1] as f32)),
+            couleur,
+        );
+    }
+    // Rivière sélectionnée : son axe et ses points (poignées).
+    let points_paysage: Option<Vec<P2>> = match &edition.selection {
+        Selection::Riviere(id) => paysage.rivieres.get(id).map(|r| r.points.clone()),
+        Selection::Grotte(id) => paysage.grottes.get(id).map(|g| g.points.clone()),
+        _ => None,
+    };
+    if let Selection::Riviere(id) = &edition.selection
+        && let Some((_, profil)) = d.rivieres.get(id)
+    {
+        let axe: Vec<Vec3> = profil
+            .axe
+            .iter()
+            .zip(&profil.eau)
+            .map(|(q, e)| Vec3::new(q[0] as f32, *e as f32 + 0.3, q[1] as f32))
+            .collect();
+        dessus.linestrip(axe, jaune);
+        for &(haut, pied) in &profil.cascades {
+            for i in [haut, pied] {
+                let q = profil.axe[i];
+                let c = Vec3::new(q[0] as f32, profil.eau[i] as f32 + 0.4, q[1] as f32);
+                dessus.circle(horizontal(c), 2.5, Color::WHITE);
+            }
+        }
+    }
+    if let Some(mut pts) = points_paysage {
+        if let Some(Glisse {
+            cible: CibleGlisse::PointPaysage { index, .. },
+            actuel,
+            ..
+        }) = edition.glisse
+            && let Some(q) = pts.get_mut(index)
+        {
+            *q = actuel;
+            dessus.linestrip(drape(terrain, &pts, false, 0.8), Color::WHITE);
+        }
+        for (i, q) in pts.iter().enumerate() {
+            let c = Vec3::new(q[0] as f32, (terrain.hauteur(*q) + 0.8) as f32, q[1] as f32);
+            dessus.circle(horizontal(c), 2.0, if i == 0 { Color::WHITE } else { jaune });
+        }
     }
     // Contours nommés (entrées de souterrain).
     for c in &contours {
@@ -1727,8 +1989,12 @@ fn dessiner(
                 dessus.linestrip(drape(terrain, &poly, true, 0.6), jaune);
             }
         }
-        // Objets de décor : dessinés par `decor`.
-        Selection::Rien | Selection::Objets(_) => {}
+        // Objets de décor : dessinés par `decor` ; paysage : plus haut.
+        Selection::Rien
+        | Selection::Objets(_)
+        | Selection::Marqueur(_)
+        | Selection::Riviere(_)
+        | Selection::Grotte(_) => {}
     }
     // Tracé ou zone en cours, avec la position du curseur.
     let mut pts = edition.points.clone();
@@ -1761,6 +2027,39 @@ fn dessiner(
         }
         Outil::LigneElectrique if pts.len() >= 2 => {
             dessus.linestrip(drape(terrain, &pts, false, 1.0), orange);
+        }
+        Outil::Riviere if pts.len() >= 2 => {
+            let bleu = Color::srgb(0.3, 0.6, 1.0);
+            let w = edition.largeur_riviere * 0.5;
+            dessus.linestrip(drape(terrain, &pts, false, 0.6), bleu);
+            for cote in [w, -w] {
+                dessus.linestrip(
+                    drape(terrain, &mcf_geo::decaler(&pts, cote), false, 0.6),
+                    bleu.with_alpha(0.6),
+                );
+            }
+        }
+        Outil::Grotte if pts.len() >= 2 => {
+            let [r, v, b] = edition.genre_souterrain.couleur();
+            let brun = Color::srgb_u8(r, v, b);
+            let w = edition.largeur_grotte * 0.5;
+            dessus.linestrip(drape(terrain, &pts, false, 0.6), brun);
+            for cote in [w, -w] {
+                dessus.linestrip(
+                    drape(terrain, &mcf_geo::decaler(&pts, cote), false, 0.6),
+                    brun.with_alpha(0.6),
+                );
+            }
+        }
+        Outil::Marqueur => {
+            if let Some((p, h)) = edition.curseur {
+                let [r, v, b] = edition.genre_marqueur.couleur();
+                let base = Vec3::new(p[0] as f32, h as f32, p[1] as f32);
+                dessus
+                    .d3
+                    .line(base, base + Vec3::Y * 5.0, Color::srgb_u8(r, v, b));
+                dessus.circle(horizontal(base + Vec3::Y * 0.3), 3.0, Color::srgb_u8(r, v, b));
+            }
         }
         Outil::CalerReference if pts.len() >= 2 => {
             // Segment entre les deux repères (le second suit le curseur tant qu'il n'est pas posé).

@@ -545,8 +545,13 @@ mod tests {
             .expect("marqueur");
         c.tracer_riviere(&[[-200.0, 0.0], [200.0, 10.0]], 6.0, 1.0)
             .expect("rivière");
-        c.creuser_grotte(&[[0.0, 100.0], [40.0, 120.0]], 5.0, 4.0)
-            .expect("grotte");
+        c.creuser_grotte(
+            &[[0.0, 100.0], [40.0, 120.0]],
+            crate::paysage::GenreSouterrain::Egout,
+            (3.0, 2.5),
+            Some(4.0),
+        )
+        .expect("grotte");
         c.enregistrer(Some(&d)).expect("enregistrer");
         let r = Carte::ouvrir(&d).expect("ouvrir");
         assert_eq!(r.paysage, c.paysage);

@@ -116,7 +116,7 @@ fn suivre(
                     if let Some(e) = tuiles.faites.remove(&(i, j)) {
                         commands.entity(e).despawn();
                     }
-                    let e = fabriquer(&mut commands, &mut meshes, &surfaces, t, i, j, eau);
+                    let e = fabriquer(&mut commands, &mut meshes, &surfaces, d, i, j, eau);
                     tuiles.faites.insert((i, j), e);
                 }
             }
@@ -169,7 +169,7 @@ fn suivre(
     }
     a_faire.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, i, j) in a_faire.into_iter().take(TUILES_PAR_IMAGE) {
-        let e = fabriquer(&mut commands, &mut meshes, &surfaces, t, i, j, eau);
+        let e = fabriquer(&mut commands, &mut meshes, &surfaces, d, i, j, eau);
         tuiles.faites.insert((i, j), e);
         debug!("terrain fin : tuile ({i}, {j}), {} en tout", tuiles.faites.len());
     }
@@ -180,15 +180,17 @@ fn fabriquer(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     surfaces: &Surfaces,
-    t: &mcf_carte::relief::Relief,
+    d: &mcf_carte::Derive,
     i: usize,
     j: usize,
     eau: Option<f64>,
 ) -> Entity {
+    let t = &d.terrain;
+    let grottes: Vec<&mcf_carte::paysage::GeoGrotte> = d.grottes.values().collect();
     let (x0, z0) = (i * TUILE, j * TUILE);
     let xs: Vec<usize> = (x0..=(x0 + TUILE).min(t.nx - 1)).collect();
     let zs: Vec<usize> = (z0..=(z0 + TUILE).min(t.nz - 1)).collect();
-    let (_, trois_d) = super::scene::maillage_morceau(t, &xs, &zs, eau);
+    let (_, trois_d) = super::scene::maillage_morceau(t, &xs, &zs, eau, &grottes);
     let (mesh, transform) = super::scene::recentrer(trois_d);
     commands
         .spawn((

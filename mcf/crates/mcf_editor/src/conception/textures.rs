@@ -29,6 +29,8 @@ pub struct Surfaces {
     pub facade: Handle<StandardMaterial>,
     /// Toits plats.
     pub toit: Handle<StandardMaterial>,
+    /// Roche (parois des grottes).
+    pub roche: Handle<StandardMaterial>,
 }
 
 /// Images en attente de mipmaps, avec le matériau à rafraîchir ensuite.
@@ -46,13 +48,14 @@ impl Plugin for TexturesPlugin {
 }
 
 /// `(rôle = dossier, taille d'une répétition en m)`.
-const ROLES: [(&str, f32); 6] = [
+const ROLES: [(&str, f32); 7] = [
     ("herbe", 3.0),
     ("terre", 3.0),
     ("asphalte", 4.0),
     ("trottoir", 2.5),
     ("facade", 3.0),
     ("toit", 4.0),
+    ("roche", 4.0),
 ];
 
 fn charger(
@@ -97,7 +100,7 @@ fn charger(
         }
         mat
     };
-    let [herbe, terre, asphalte, trottoir, facade, toit] = ROLES.map(|(r, t)| faire(r, t));
+    let [herbe, terre, asphalte, trottoir, facade, toit, roche] = ROLES.map(|(r, t)| faire(r, t));
     commands.insert_resource(Surfaces {
         herbe,
         terre,
@@ -105,6 +108,7 @@ fn charger(
         trottoir,
         facade,
         toit,
+        roche,
     });
 }
 

@@ -390,11 +390,12 @@ fn reconstruire(
         // Courbes de niveau du Plan : un maillage de lignes par morceau, construit avec lui (elles étaient
         // redessinées une à une à chaque image, des centaines de milliers de segments sur une grande carte).
         let pas_courbes = d.terrain.nx.max(d.terrain.nz).div_ceil(400).max(1);
+        let grottes: Vec<&mcf_carte::paysage::GeoGrotte> = d.grottes.values().collect();
         for (m, xs, zs) in morceaux_terrain(&d.terrain) {
             if !sol.touche(&rect_morceau(&d.terrain, m)) {
                 continue;
             }
-            let (plan, trois_d) = maillage_morceau(&d.terrain, &xs, &zs, eau);
+            let (plan, trois_d) = maillage_morceau(&d.terrain, &xs, &zs, eau, &grottes);
             let e = ajouter(
                 &mut commands,
                 Partie::Terrain,
@@ -747,7 +748,15 @@ fn echantillons(n: usize, pas: usize) -> Vec<usize> {
 }
 
 /// Maillages (Plan, 3D) d'un morceau de terrain : échantillons `xs` × `zs` du relief.
-pub fn maillage_morceau(t: &Relief, xs: &[usize], zs: &[usize], eau: Option<f64>) -> (Mesh, Mesh) {
+/// Les triangles de la 3D dont le centre est dans le volume d'une grotte de `grottes` sont retirés (entrée percée) ;
+/// le Plan garde tout.
+pub fn maillage_morceau(
+    t: &Relief,
+    xs: &[usize],
+    zs: &[usize],
+    eau: Option<f64>,
+    grottes: &[&mcf_carte::paysage::GeoGrotte],
+) -> (Mesh, Mesh) {
     let (nx, nz) = (xs.len(), zs.len());
     let mut pos = Vec::with_capacity(nx * nz);
     let mut nor = Vec::with_capacity(nx * nz);
@@ -779,18 +788,50 @@ pub fn maillage_morceau(t: &Relief, xs: &[usize], zs: &[usize], eau: Option<f64>
             idx.extend_from_slice(&[a, c, b, b, c, d]);
         }
     }
-    let fabriquer = |col: Vec<[f32; 4]>| {
+    // Grottes qui touchent ce morceau : seuls leurs triangles sont testés.
+    let rect = [t.position(xs[0], zs[0]), t.position(xs[nx - 1], zs[nz - 1])];
+    let proches: Vec<&mcf_carte::paysage::GeoGrotte> = grottes
+        .iter()
+        .copied()
+        .filter(|g| {
+            g.englobant(g.demi_largeur + 1.0)
+                .is_some_and(|r| se_touchent(&r, &rect))
+        })
+        .collect();
+    let idx_3d: Vec<u32> = if proches.is_empty() {
+        idx.clone()
+    } else {
+        idx.as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|tri| {
+                let c = tri.iter().fold([0.0f64; 3], |s, &k| {
+                    let p = pos[k as usize];
+                    [
+                        s[0] + f64::from(p[0]),
+                        s[1] + f64::from(p[1]),
+                        s[2] + f64::from(p[2]),
+                    ]
+                });
+                let (p, h) = ([c[0] / 3.0, c[2] / 3.0], c[1] / 3.0);
+                !proches.iter().any(|g| g.perce(p, h, 0.3))
+            })
+            .flatten()
+            .copied()
+            .collect()
+    };
+    let fabriquer = |col: Vec<[f32; 4]>, idx: Vec<u32>| {
         Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos.clone())
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor.clone())
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
-            .with_inserted_indices(Indices::U32(idx.clone()))
+            .with_inserted_indices(Indices::U32(idx))
     };
     // Le Plan n'a pas de texture : UV et tangentes seulement pour la 3D.
-    let trois_d = fabriquer(col_3d)
+    let trois_d = fabriquer(col_3d, idx_3d)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
         .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tan);
-    (fabriquer(col_plan), trois_d)
+    (fabriquer(col_plan, idx), trois_d)
 }
 
 /// Teinte 3D du terrain (multiplie la texture d'herbe) : plus sèche en altitude, minérale dans les pentes fortes,

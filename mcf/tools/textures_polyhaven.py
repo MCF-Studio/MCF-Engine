@@ -23,6 +23,7 @@ CHOIX = {
     "trottoir": "concrete_pavement",
     "facade": "plastered_wall",
     "toit": "bitumen",
+    "roche": "rock_face",
 }
 TAILLES = {"diff": 1024, "nor_gl": 512, "arm": 512}
 

@@ -542,6 +542,530 @@ fn etape_relief(ui: &mut egui::Ui, edition: &mut Edition) {
             "Les routes sont terrassées automatiquement : retracer une route ne détruit pas le relief.",
         ],
     );
+    paysage_outils(ui, edition);
+}
+
+/// Outils du paysage : rivières, cascades, grottes, marqueurs.
+fn paysage_outils(ui: &mut egui::Ui, edition: &mut Edition) {
+    ui.separator();
+    ui.strong("Eau, grottes et marqueurs");
+    ui.horizontal_wrapped(|ui| {
+        for (o, nom, bulle) in [
+            (
+                Outil::Riviere,
+                "🌊 Rivière",
+                "Clics de la source vers l'embouchure, double-clic ou Entrée pour finir.",
+            ),
+            (
+                Outil::Cascade,
+                "💧 Cascade",
+                "Clic sur une rivière : l'eau y chute de la hauteur choisie.",
+            ),
+            (
+                Outil::Grotte,
+                "⛏ Grotte / souterrain",
+                "Premier clic : l'entrée (au pied d'une pente) ; puis le chemin sous terre.",
+            ),
+            (Outil::Marqueur, "📍 Marqueur", "Clic : pose un marqueur nommé."),
+            (
+                Outil::Selection,
+                "⬉ Sélectionner",
+                "Choisir une rivière, une grotte ou un marqueur pour le régler.",
+            ),
+        ] {
+            if ui
+                .selectable_label(edition.outil == o, nom)
+                .on_hover_text(bulle)
+                .clicked()
+            {
+                edition.outil = o;
+                edition.points.clear();
+            }
+        }
+    });
+    match edition.outil {
+        Outil::Riviere => {
+            ui.add(
+                egui::Slider::new(&mut edition.largeur_riviere, 1.0..=200.0)
+                    .logarithmic(true)
+                    .text("largeur (m)"),
+            );
+            ui.add(
+                egui::Slider::new(&mut edition.profondeur_riviere, 0.2..=20.0)
+                    .logarithmic(true)
+                    .text("profondeur (m)"),
+            );
+            if !edition.points.is_empty() {
+                ui.label(format!("{} point(s) posé(s).", edition.points.len()));
+            }
+        }
+        Outil::Cascade => {
+            ui.add(
+                egui::Slider::new(&mut edition.hauteur_cascade, 0.5..=300.0)
+                    .logarithmic(true)
+                    .text("hauteur (m)"),
+            );
+        }
+        Outil::Grotte => souterrain_reglages(ui, edition),
+        Outil::Marqueur => {
+            let avant = edition.genre_marqueur;
+            genre_marqueur(ui, &mut edition.genre_marqueur, "genre_pose");
+            // Nom proposé = le genre, tant qu'on ne l'a pas changé à la main.
+            if edition.genre_marqueur != avant && edition.nom_marqueur == avant.nom() {
+                edition.nom_marqueur = edition.genre_marqueur.nom().to_owned();
+            }
+            ui.horizontal(|ui| {
+                ui.label("Nom");
+                ui.add(egui::TextEdit::singleline(&mut edition.nom_marqueur).char_limit(64));
+            });
+        }
+        _ => {}
+    }
+    aide(
+        ui,
+        &[
+            "Rivière : l'eau ne remonte jamais ; le lit est creusé sous le terrain sans toucher au relief sculpté \
+             (supprimer la rivière le rend). Toute chute raide de plus de 1,5 m devient une cascade.",
+            "Grotte : le terrain est percé là où il traverse la grotte. Promenade (P) : on entre à pied.",
+            "Sélection : glissez les points (le blanc est la source / l'entrée) ou un marqueur. Suppr : supprimer.",
+        ],
+    );
+}
+
+/// Choix du genre d'un marqueur : liste rangée par catégorie, chaque genre avec son icône dans sa couleur.
+fn genre_marqueur(ui: &mut egui::Ui, genre: &mut mcf_carte::paysage::GenreMarqueur, cle: &str) {
+    use mcf_carte::paysage::{CategorieMarqueur, GenreMarqueur};
+    let couleur_texte = ui.visuals().text_color();
+    let texte = |g: GenreMarqueur| {
+        let [r, v, b] = g.couleur();
+        let mut j = egui::text::LayoutJob::default();
+        j.append(
+            g.icone(),
+            0.0,
+            egui::TextFormat::simple(egui::FontId::proportional(16.0), egui::Color32::from_rgb(r, v, b)),
+        );
+        j.append(
+            g.nom(),
+            6.0,
+            egui::TextFormat::simple(egui::FontId::proportional(14.0), couleur_texte),
+        );
+        j
+    };
+    egui::ComboBox::from_id_salt(cle)
+        .selected_text(texte(*genre))
+        .height(420.0)
+        .width(220.0)
+        .show_ui(ui, |ui| {
+            for c in CategorieMarqueur::TOUTES {
+                ui.label(egui::RichText::new(c.nom()).strong().small());
+                for g in GenreMarqueur::TOUS.into_iter().filter(|g| g.categorie() == c) {
+                    ui.selectable_value(genre, g, texte(g));
+                }
+                ui.separator();
+            }
+        });
+}
+
+/// Réglages de l'outil souterrain : genre, mode (entrée à l'air libre ou enterré), section.
+fn souterrain_reglages(ui: &mut egui::Ui, edition: &mut Edition) {
+    use mcf_carte::paysage::GenreSouterrain;
+    let avant = edition.genre_souterrain;
+    egui::ComboBox::from_id_salt("genre_souterrain")
+        .selected_text(avant.nom())
+        .show_ui(ui, |ui| {
+            for g in GenreSouterrain::TOUS {
+                let [r, v, b] = g.couleur();
+                ui.horizontal(|ui| {
+                    pastille(ui, [r, v, b]);
+                    ui.selectable_value(&mut edition.genre_souterrain, g, g.nom());
+                });
+            }
+        });
+    if edition.genre_souterrain != avant {
+        (edition.largeur_grotte, edition.hauteur_grotte) = edition.genre_souterrain.section_defaut();
+    }
+    ui.horizontal(|ui| {
+        ui.radio_value(&mut edition.souterrain_enterre, false, "Entrée au 1er point")
+            .on_hover_text("Le premier clic perce le terrain (pied de pente, trémie de tunnel).");
+        ui.radio_value(&mut edition.souterrain_enterre, true, "Enterré")
+            .on_hover_text("Aucune ouverture : la voûte suit le terrain à la profondeur choisie.");
+    });
+    if edition.souterrain_enterre {
+        ui.add(
+            egui::Slider::new(&mut edition.profondeur_souterrain, 1.0..=200.0)
+                .logarithmic(true)
+                .text("sous le terrain (m)"),
+        );
+    }
+    ui.add(egui::Slider::new(&mut edition.largeur_grotte, 2.0..=60.0).text("largeur (m)"));
+    ui.add(egui::Slider::new(&mut edition.hauteur_grotte, 2.0..=40.0).text("hauteur (m)"));
+    if !edition.points.is_empty() {
+        ui.label(format!("{} point(s) posé(s).", edition.points.len()));
+    }
+}
+
+/// Valeur réglée à la souris ou au clavier : rendue une seule fois, au relâchement ou à la saisie (une seule étape
+/// d'historique par geste). Pendant le geste, la valeur est gardée dans la mémoire d'egui.
+fn reglage(
+    ui: &mut egui::Ui,
+    cle: egui::Id,
+    actuel: f64,
+    plage: std::ops::RangeInclusive<f64>,
+    suffixe: &str,
+    vitesse: f64,
+) -> Option<f64> {
+    let mut v = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(cle, || actuel));
+    let r = ui.add(
+        egui::DragValue::new(&mut v)
+            .range(plage)
+            .suffix(suffixe)
+            .speed(vitesse)
+            .max_decimals(2),
+    );
+    if r.drag_stopped() || (r.changed() && !r.dragged()) {
+        ui.data_mut(|d| d.remove::<f64>(cle));
+        return (v != actuel).then_some(v);
+    }
+    if r.dragged() || r.has_focus() {
+        ui.data_mut(|d| d.insert_temp(cle, v));
+    } else {
+        ui.data_mut(|d| d.remove::<f64>(cle));
+    }
+    None
+}
+
+/// Nom d'une rivière, d'une grotte ou d'un marqueur (saisi puis validé).
+fn nom_paysage(ui: &mut egui::Ui, edition: &mut Edition, id: mcf_carte::Id, actuel: &str) -> Option<String> {
+    let mut texte = match &edition.nom_saisi {
+        Some((i, t)) if *i == id => t.clone(),
+        _ => actuel.to_owned(),
+    };
+    let mut valider = false;
+    ui.horizontal(|ui| {
+        ui.label("Nom");
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut texte)
+                .char_limit(64)
+                .desired_width(150.0),
+        );
+        valider = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        valider |= ui.button("Valider").clicked();
+    });
+    if valider {
+        edition.nom_saisi = None;
+        return (texte != actuel).then_some(texte);
+    }
+    edition.nom_saisi = (texte != actuel).then_some((id, texte));
+    None
+}
+
+fn inspecteur_paysage(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition) {
+    match edition.selection.clone() {
+        Selection::Marqueur(id) => {
+            let Some(m) = projet.carte.paysage.marqueurs.get(&id).cloned() else {
+                return;
+            };
+            ui.strong(format!("Marqueur · {}", m.genre.nom()));
+            if let Some(nom) = nom_paysage(ui, edition, id, &m.nom) {
+                let r = projet.carte.modifier("Renommer un marqueur", |tx| {
+                    let x = tx
+                        .paysage()
+                        .marqueurs
+                        .get_mut(&id)
+                        .ok_or("marqueur introuvable")?;
+                    x.nom = nom.trim().to_owned();
+                    Ok(())
+                });
+                projet.resultat(r, |()| "Marqueur renommé.".into());
+            }
+            let mut genre = m.genre;
+            genre_marqueur(ui, &mut genre, "genre_inspecteur");
+            if genre != m.genre {
+                let r = projet.carte.modifier("Changer le genre d'un marqueur", |tx| {
+                    let x = tx
+                        .paysage()
+                        .marqueurs
+                        .get_mut(&id)
+                        .ok_or("marqueur introuvable")?;
+                    x.genre = genre;
+                    Ok(())
+                });
+                projet.resultat(r, |()| "Genre changé.".into());
+            }
+            ui.horizontal(|ui| {
+                ui.label("x");
+                if let Some(x) = reglage(
+                    ui,
+                    egui::Id::new(("mx", id)),
+                    m.position[0],
+                    -1e6..=1e6,
+                    " m",
+                    0.5,
+                ) {
+                    let r = projet.carte.modifier("Déplacer un marqueur", |tx| {
+                        tx.paysage()
+                            .marqueurs
+                            .get_mut(&id)
+                            .ok_or("marqueur introuvable")?
+                            .position[0] = x;
+                        Ok(())
+                    });
+                    projet.resultat(r, |()| "Marqueur déplacé.".into());
+                }
+                ui.label("z");
+                if let Some(z) = reglage(
+                    ui,
+                    egui::Id::new(("mz", id)),
+                    m.position[1],
+                    -1e6..=1e6,
+                    " m",
+                    0.5,
+                ) {
+                    let r = projet.carte.modifier("Déplacer un marqueur", |tx| {
+                        tx.paysage()
+                            .marqueurs
+                            .get_mut(&id)
+                            .ok_or("marqueur introuvable")?
+                            .position[1] = z;
+                        Ok(())
+                    });
+                    projet.resultat(r, |()| "Marqueur déplacé.".into());
+                }
+            });
+            ui.label("Note");
+            let mut note = match &edition.note_saisie {
+                Some((i, t)) if *i == id => t.clone(),
+                _ => m.note.clone(),
+            };
+            ui.add(
+                egui::TextEdit::multiline(&mut note)
+                    .char_limit(mcf_carte::paysage::MAX_NOTE)
+                    .desired_rows(3),
+            );
+            if note != m.note {
+                if ui.button("Enregistrer la note").clicked() {
+                    let r = projet.carte.modifier("Note d'un marqueur", |tx| {
+                        tx.paysage()
+                            .marqueurs
+                            .get_mut(&id)
+                            .ok_or("marqueur introuvable")?
+                            .note = note.clone();
+                        Ok(())
+                    });
+                    projet.resultat(r, |()| "Note enregistrée.".into());
+                    edition.note_saisie = None;
+                } else {
+                    edition.note_saisie = Some((id, note));
+                }
+            }
+            ui.label(
+                egui::RichText::new(
+                    "Les notes sont enregistrées avec la carte : pas de données personnelles.",
+                )
+                .small()
+                .weak(),
+            );
+            if ui.button("Supprimer le marqueur").clicked() {
+                outils::supprimer(projet, edition);
+            }
+        }
+        Selection::Riviere(id) => {
+            let Some(r) = projet.carte.paysage.rivieres.get(&id).cloned() else {
+                return;
+            };
+            ui.strong("Rivière");
+            if let Some(nom) = nom_paysage(ui, edition, id, &r.nom) {
+                let res = projet.carte.modifier("Renommer une rivière", |tx| {
+                    tx.paysage()
+                        .rivieres
+                        .get_mut(&id)
+                        .ok_or("rivière introuvable")?
+                        .nom = nom.trim().to_owned();
+                    Ok(())
+                });
+                projet.resultat(res, |()| "Rivière renommée.".into());
+            }
+            let mut largeur = None;
+            let mut profondeur = None;
+            egui::Grid::new("riviere").num_columns(2).show(ui, |ui| {
+                ui.label("Largeur");
+                largeur = reglage(ui, egui::Id::new(("rl", id)), r.largeur_m, 1.0..=200.0, " m", 0.1);
+                ui.end_row();
+                ui.label("Profondeur");
+                profondeur = reglage(
+                    ui,
+                    egui::Id::new(("rp", id)),
+                    r.profondeur_m,
+                    0.2..=20.0,
+                    " m",
+                    0.05,
+                );
+                ui.end_row();
+            });
+            if largeur.is_some() || profondeur.is_some() {
+                let res = projet.carte.modifier("Régler une rivière", |tx| {
+                    let x = tx.paysage().rivieres.get_mut(&id).ok_or("rivière introuvable")?;
+                    x.largeur_m = largeur.unwrap_or(x.largeur_m);
+                    x.profondeur_m = profondeur.unwrap_or(x.profondeur_m);
+                    Ok(())
+                });
+                projet.resultat(res, |()| "Rivière réglée.".into());
+            }
+            let infos = projet.carte.derive().rivieres.get(&id).map(|(_, p)| {
+                (
+                    p.abscisses.last().copied().unwrap_or(0.0),
+                    p.eau.first().copied().unwrap_or(0.0) - p.eau.last().copied().unwrap_or(0.0),
+                    p.cascades.len(),
+                )
+            });
+            if let Some((longueur, denivele, cascades)) = infos {
+                ui.label(format!(
+                    "{longueur:.0} m de long, {denivele:.1} m de dénivelé, {cascades} cascade(s) en tout."
+                ));
+            }
+            if !r.cascades.is_empty() {
+                ui.label("Cascades posées :");
+                let mut retirer = None;
+                for (k, c) in r.cascades.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("à {:.0} m : {:.1} m", c.distance_m, c.hauteur_m));
+                        if ui
+                            .small_button("✖")
+                            .on_hover_text("Retirer cette cascade")
+                            .clicked()
+                        {
+                            retirer = Some(k);
+                        }
+                    });
+                }
+                if let Some(k) = retirer {
+                    let res = projet.carte.modifier("Retirer une cascade", |tx| {
+                        let x = tx.paysage().rivieres.get_mut(&id).ok_or("rivière introuvable")?;
+                        if k < x.cascades.len() {
+                            x.cascades.remove(k);
+                        }
+                        Ok(())
+                    });
+                    projet.resultat(res, |()| "Cascade retirée.".into());
+                }
+            }
+            ui.label(
+                egui::RichText::new("Outil « 💧 Cascade » : cliquer sur la rivière pour en poser une.")
+                    .small()
+                    .weak(),
+            );
+            if ui.button("Inverser le sens (source ↔ embouchure)").clicked() {
+                let res = projet.carte.modifier("Inverser une rivière", |tx| {
+                    let x = tx.paysage().rivieres.get_mut(&id).ok_or("rivière introuvable")?;
+                    x.points.reverse();
+                    x.cascades.clear();
+                    Ok(())
+                });
+                projet.resultat(res, |()| "Sens inversé (cascades posées retirées).".into());
+            }
+            if ui.button("Supprimer la rivière").clicked() {
+                outils::supprimer(projet, edition);
+            }
+        }
+        Selection::Grotte(id) => {
+            let Some(g) = projet.carte.paysage.grottes.get(&id).cloned() else {
+                return;
+            };
+            ui.strong(g.genre.nom());
+            let mut genre = g.genre;
+            egui::ComboBox::from_id_salt("genre_souterrain_insp")
+                .selected_text(genre.nom())
+                .show_ui(ui, |ui| {
+                    for x in mcf_carte::paysage::GenreSouterrain::TOUS {
+                        ui.selectable_value(&mut genre, x, x.nom());
+                    }
+                });
+            if genre != g.genre {
+                let res = projet.carte.modifier("Changer le genre d'un souterrain", |tx| {
+                    tx.paysage()
+                        .grottes
+                        .get_mut(&id)
+                        .ok_or("ouvrage introuvable")?
+                        .genre = genre;
+                    Ok(())
+                });
+                projet.resultat(res, |()| "Genre changé.".into());
+            }
+            if let Some(nom) = nom_paysage(ui, edition, id, &g.nom) {
+                let res = projet.carte.modifier("Renommer une grotte", |tx| {
+                    tx.paysage().grottes.get_mut(&id).ok_or("grotte introuvable")?.nom =
+                        nom.trim().to_owned();
+                    Ok(())
+                });
+                projet.resultat(res, |()| "Grotte renommée.".into());
+            }
+            let (mut largeur, mut hauteur, mut sols) = (None, None, Vec::new());
+            let terrain: Vec<f64> = {
+                let t = &projet.carte.derive().terrain;
+                g.points.iter().map(|p| t.hauteur(*p)).collect()
+            };
+            egui::Grid::new("grotte").num_columns(2).show(ui, |ui| {
+                ui.label("Largeur");
+                largeur = reglage(ui, egui::Id::new(("gl", id)), g.largeur_m, 2.0..=60.0, " m", 0.1);
+                ui.end_row();
+                ui.label("Hauteur");
+                hauteur = reglage(ui, egui::Id::new(("gh", id)), g.hauteur_m, 2.0..=40.0, " m", 0.1);
+                ui.end_row();
+                for (k, s) in g.sols.iter().enumerate() {
+                    let nom = if k == 0 {
+                        "Sol à l'entrée".to_string()
+                    } else {
+                        format!("Sol, point {}", k + 1)
+                    };
+                    ui.label(nom).on_hover_text(format!(
+                        "Terrain au-dessus : {:.1} m (roche au-dessus de la voûte : {:.1} m).",
+                        terrain[k],
+                        terrain[k] - s - g.hauteur_m
+                    ));
+                    if let Some(v) =
+                        reglage(ui, egui::Id::new(("gs", id, k)), *s, -1000.0..=10000.0, " m", 0.1)
+                    {
+                        sols.push((k, v));
+                    }
+                    ui.end_row();
+                }
+            });
+            if largeur.is_some() || hauteur.is_some() || !sols.is_empty() {
+                let res = projet.carte.modifier("Régler une grotte", |tx| {
+                    let x = tx.paysage().grottes.get_mut(&id).ok_or("grotte introuvable")?;
+                    x.largeur_m = largeur.unwrap_or(x.largeur_m);
+                    x.hauteur_m = hauteur.unwrap_or(x.hauteur_m);
+                    for (k, v) in &sols {
+                        if let Some(s) = x.sols.get_mut(*k) {
+                            *s = *v;
+                        }
+                    }
+                    Ok(())
+                });
+                projet.resultat(res, |()| "Grotte réglée.".into());
+            }
+            if ui
+                .button("Sortie au dernier point")
+                .on_hover_text(
+                    "Le sol du dernier point est remonté au terrain : la grotte ressort à l'air libre.",
+                )
+                .clicked()
+            {
+                let res = projet.carte.modifier("Sortie de grotte", |tx| {
+                    let x = tx.paysage().grottes.get_mut(&id).ok_or("grotte introuvable")?;
+                    if let (Some(s), Some(t)) = (x.sols.last_mut(), terrain.last()) {
+                        *s = *t;
+                    }
+                    Ok(())
+                });
+                projet.resultat(res, |()| "La grotte ressort au dernier point.".into());
+            }
+            if ui.button("Supprimer l'ouvrage").clicked() {
+                outils::supprimer(projet, edition);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn etape_reseau(ui: &mut egui::Ui, projet: &Projet, edition: &mut Edition) {
@@ -567,6 +1091,24 @@ fn etape_reseau(ui: &mut egui::Ui, projet: &Projet, edition: &mut Edition) {
     {
         edition.outil = Outil::LigneElectrique;
         edition.points.clear();
+    }
+    if ui
+        .selectable_label(
+            edition.outil == Outil::Grotte,
+            "🚇 Souterrain (tunnel, égout, métro…)",
+        )
+        .on_hover_text("Un ouvrage sous le terrain : tracé par clics, double-clic ou Entrée pour finir.")
+        .clicked()
+    {
+        edition.outil = Outil::Grotte;
+        edition.points.clear();
+        if edition.genre_souterrain == mcf_carte::paysage::GenreSouterrain::Grotte {
+            edition.genre_souterrain = mcf_carte::paysage::GenreSouterrain::Tunnel;
+            (edition.largeur_grotte, edition.hauteur_grotte) = edition.genre_souterrain.section_defaut();
+        }
+    }
+    if edition.outil == Outil::Grotte {
+        souterrain_reglages(ui, edition);
     }
     if edition.outil == Outil::LigneElectrique && !edition.points.is_empty() {
         ui.label(format!(
@@ -850,6 +1392,9 @@ fn inspecteur(
     biblio: &super::bibliotheque::Catalogue,
 ) {
     match edition.selection.clone() {
+        Selection::Marqueur(_) | Selection::Riviere(_) | Selection::Grotte(_) => {
+            inspecteur_paysage(ui, projet, edition);
+        }
         Selection::Objets(ids) => objets(ui, projet, edition, biblio, &ids),
         Selection::Rien => {
             ui.label(egui::RichText::new("Rien de sélectionné.").weak());

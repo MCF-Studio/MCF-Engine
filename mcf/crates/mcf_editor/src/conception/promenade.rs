@@ -600,7 +600,7 @@ fn marcher(
         promenade.cap += ecart * (dt * 12.0).min(1.0);
     }
     let p = promenade.position;
-    let h = hauteur_pieds(&mut projet.carte, p) as f32;
+    let h = hauteur_pieds(&mut projet.carte, p, f64::from(orbite.cible.y)) as f32;
     let pied = Vec3::new(p[0] as f32, h, p[1] as f32);
     // Caméra : la cible suit le personnage (la caméra 3D remet sa hauteur au sol, `elevation` = hauteur du regard).
     orbite.cible = pied;
@@ -643,14 +643,27 @@ const DESSUS_VOIRIE_M: f64 = 0.11;
 
 /// Altitude où poser les pieds : le sol **affiché** (triangles du maillage, pas l'interpolation bilinéaire qui
 /// passait jusqu'à plusieurs centimètres sous la surface vue), au plus haut sous les deux pieds, plus la chaussée
-/// sur une route ou un carrefour (sinon les pieds s'enfonçaient de 10 cm dans l'asphalte).
-fn hauteur_pieds(carte: &mut mcf_carte::Carte, p: P2) -> f64 {
+/// sur une route ou un carrefour (sinon les pieds s'enfonçaient de 10 cm dans l'asphalte). Dans une grotte ou un
+/// tunnel, le sol de l'ouvrage s'il est plus proche de l'altitude précédente `y` que le terrain au-dessus.
+fn hauteur_pieds(carte: &mut mcf_carte::Carte, p: P2, y: f64) -> f64 {
     let profils = carte.manifeste.profils;
     let d = carte.derive();
     let t = &d.terrain;
     let mut h = t.hauteur_maillage(p);
     for (dx, dz) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
         h = h.max(t.hauteur_maillage([p[0] + dx * DEMI_PIED_M, p[1] + dz * DEMI_PIED_M]));
+    }
+    let mut sous_terre: Option<f64> = None;
+    for g in d.grottes.values() {
+        if let Some(s) = g.sol(p)
+            && s < h - 0.5
+            && (y - s).abs() < (y - sous_terre.unwrap_or(h)).abs()
+        {
+            sous_terre = Some(s);
+        }
+    }
+    if let Some(s) = sous_terre {
+        return s;
     }
     if d.geo.sur_emprise(p, &profils) {
         h += DESSUS_VOIRIE_M;

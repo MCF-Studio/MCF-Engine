@@ -1089,12 +1089,25 @@ impl Carte {
         })
     }
 
-    /// Creuse une grotte depuis l'entrée (premier point). Les sols sont proposés d'après le terrain final.
-    pub fn creuser_grotte(&mut self, points: &[P2], largeur_m: f64, hauteur_m: f64) -> Result<Id, String> {
+    /// Creuse une grotte ou un autre ouvrage souterrain. Sans `profondeur`, l'entrée est au premier point (sols
+    /// proposés d'après le terrain final, 3 m de roche ensuite) ; avec, l'ouvrage est enterré sur toute sa longueur,
+    /// voûte à `profondeur` mètres sous le terrain.
+    pub fn creuser_grotte(
+        &mut self,
+        points: &[P2],
+        genre: paysage::GenreSouterrain,
+        (largeur_m, hauteur_m): (f64, f64),
+        profondeur: Option<f64>,
+    ) -> Result<Id, String> {
         let points = paysage::nettoyer_trace(points);
         let m = self.manifeste.clone();
-        let sols = paysage::proposer_sols(&points, &self.derive().terrain, hauteur_m, &m);
-        self.modifier("Creuser une grotte", |tx| {
+        let terrain = &self.derive().terrain;
+        let sols = match profondeur {
+            None => paysage::proposer_sols(&points, terrain, hauteur_m, &m),
+            Some(p) => paysage::sols_enterres(&points, terrain, hauteur_m, p, &m),
+        };
+        let libelle = format!("Creuser : {}", genre.nom());
+        self.modifier(&libelle, |tx| {
             let p = tx.paysage();
             if p.grottes.len() >= paysage::MAX_GROTTES {
                 return Err("trop de grottes".into());
@@ -1104,6 +1117,7 @@ impl Carte {
                 id,
                 paysage::Grotte {
                     nom: String::new(),
+                    genre,
                     points,
                     sols,
                     largeur_m,
@@ -1112,23 +1126,6 @@ impl Carte {
             );
             Ok(id)
         })
-    }
-
-    /// Altitude du sol sous `p` en tenant compte des grottes : si `p` est dans une grotte et que `y` (altitude
-    /// actuelle de celui qui marche) est plus près de son sol que du terrain, le sol de la grotte.
-    pub fn sol_sous(&mut self, p: P2, y: f64) -> f64 {
-        let d = self.derive();
-        let terrain = d.terrain.hauteur_maillage(p);
-        let mut sol = terrain;
-        for g in d.grottes.values() {
-            if let Some(s) = g.sol(p)
-                && s < terrain - 0.5
-                && (y - s).abs() < (y - sol).abs()
-            {
-                sol = s;
-            }
-        }
-        sol
     }
 
     /// Trace une route.
@@ -2100,8 +2097,13 @@ mod tests {
         c.pinceau(Pinceau::Lever, q, 25.0, 5.0, 0.0);
         c.fin_trait();
         verifier(&mut c, "relief retouché sous la rivière", true);
-        c.creuser_grotte(&[[200.0, 300.0], [260.0, 330.0]], 6.0, 4.0)
-            .expect("grotte");
+        c.creuser_grotte(
+            &[[200.0, 300.0], [260.0, 330.0]],
+            paysage::GenreSouterrain::Grotte,
+            (6.0, 4.0),
+            None,
+        )
+        .expect("grotte");
         verifier(&mut c, "grotte", true);
         c.annuler();
         c.annuler();

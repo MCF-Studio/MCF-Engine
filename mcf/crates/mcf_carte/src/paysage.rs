@@ -66,36 +66,277 @@ pub const CHUTE_CASCADE_M: f64 = 1.5;
 /// Roche gardée au-dessus de la voûte quand l'éditeur propose les sols d'une grotte (m).
 pub const COUVERTURE_M: f64 = 3.0;
 
-/// Genre d'un marqueur.
+/// Catégorie de marqueurs (rangement de la liste, couleur par défaut).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CategorieMarqueur {
+    /// Repères.
+    Reperes,
+    /// Services publics.
+    Services,
+    /// Commerces.
+    Commerces,
+    /// Transports.
+    Transports,
+    /// Loisirs.
+    Loisirs,
+    /// Nature et souterrain.
+    Nature,
+    /// Industrie et activité.
+    Activite,
+}
+
+impl CategorieMarqueur {
+    /// Toutes, dans l'ordre de la liste.
+    pub const TOUTES: [Self; 7] = [
+        Self::Reperes,
+        Self::Services,
+        Self::Commerces,
+        Self::Transports,
+        Self::Loisirs,
+        Self::Nature,
+        Self::Activite,
+    ];
+
+    /// Nom affiché.
+    pub const fn nom(self) -> &'static str {
+        match self {
+            Self::Reperes => "Repères",
+            Self::Services => "Services publics",
+            Self::Commerces => "Commerces",
+            Self::Transports => "Transports",
+            Self::Loisirs => "Loisirs",
+            Self::Nature => "Nature et souterrain",
+            Self::Activite => "Industrie et activité",
+        }
+    }
+
+    /// Couleur (sRGB).
+    pub const fn couleur(self) -> [u8; 3] {
+        match self {
+            Self::Reperes => [240, 200, 40],
+            Self::Services => [70, 130, 230],
+            Self::Commerces => [235, 120, 40],
+            Self::Transports => [120, 120, 135],
+            Self::Loisirs => [190, 80, 200],
+            Self::Nature => [70, 165, 80],
+            Self::Activite => [150, 105, 60],
+        }
+    }
+}
+
+/// Genre d'un marqueur : ce qu'il désigne (lieu du jeu RP, repère d'édition…), avec son icône.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GenreMarqueur {
-    /// Repère libre.
+    /// Repère.
     Repere,
-    /// Point d'apparition (joueurs, PNJ, véhicules).
+    /// Apparition.
     Apparition,
-    /// Information.
+    /// Info.
     Info,
     /// Danger.
     Danger,
-    /// Objectif, mission.
+    /// Objectif.
     Objectif,
-    /// Lieu nommé (affiché comme un toponyme).
+    /// Lieu-dit.
     Lieu,
+    /// Point de vue.
+    PointDeVue,
+    /// Mairie.
+    Mairie,
+    /// Commissariat.
+    Commissariat,
+    /// Pompiers.
+    Pompiers,
+    /// Hôpital.
+    Hopital,
+    /// Ambulances.
+    Ambulance,
+    /// Tribunal.
+    Tribunal,
+    /// Prison.
+    Prison,
+    /// École.
+    Ecole,
+    /// Université.
+    Universite,
+    /// Poste.
+    Poste,
+    /// Lieu de culte.
+    Eglise,
+    /// Cimetière.
+    Cimetiere,
+    /// Concessionnaire.
+    Concessionnaire,
+    /// Garage.
+    Garage,
+    /// Station-service.
+    StationService,
+    /// Banque.
+    Banque,
+    /// Supérette.
+    Superette,
+    /// Restaurant.
+    Restaurant,
+    /// Restauration rapide.
+    FastFood,
+    /// Café.
+    Cafe,
+    /// Bar.
+    Bar,
+    /// Boîte de nuit.
+    BoiteDeNuit,
+    /// Hôtel.
+    Hotel,
+    /// Armurerie.
+    Armurerie,
+    /// Pharmacie.
+    Pharmacie,
+    /// Vêtements.
+    Vetements,
+    /// Coiffeur.
+    Coiffeur,
+    /// Bijouterie.
+    Bijouterie,
+    /// Agence immobilière.
+    Immobilier,
+    /// Bureaux, entreprise.
+    Bureaux,
+    /// Casino.
+    Casino,
+    /// Gare.
+    Gare,
+    /// Métro.
+    Metro,
+    /// Arrêt de bus.
+    ArretBus,
+    /// Taxis.
+    Taxi,
+    /// Parking.
+    Parking,
+    /// Port.
+    Port,
+    /// Aéroport.
+    Aeroport,
+    /// Héliport.
+    Heliport,
+    /// Location de vélos.
+    Velos,
+    /// Motos.
+    Motos,
+    /// Parc.
+    Parc,
+    /// Salle de sport.
+    Sport,
+    /// Stade.
+    Stade,
+    /// Cinéma.
+    Cinema,
+    /// Salle de jeux.
+    JeuxVideo,
+    /// Pêche.
+    Peche,
+    /// Camping.
+    Camping,
+    /// Radio.
+    Radio,
+    /// Grotte.
+    Grotte,
+    /// Sommet.
+    Sommet,
+    /// Forêt.
+    Foret,
+    /// Volcan.
+    Volcan,
+    /// Source chaude.
+    Source,
+    /// Usine.
+    Usine,
+    /// Ferme.
+    Ferme,
+    /// Chantier.
+    Chantier,
+    /// Atelier.
+    Atelier,
+    /// Planque.
+    Planque,
+    /// Feu, incendie.
+    Incendie,
 }
 
 impl GenreMarqueur {
-    /// Tous les genres, dans l'ordre de l'interface.
-    pub const TOUS: [Self; 6] = [
+    /// Tous les genres, rangés par catégorie.
+    pub const TOUS: [Self; 67] = [
         Self::Repere,
         Self::Apparition,
         Self::Info,
         Self::Danger,
         Self::Objectif,
         Self::Lieu,
+        Self::PointDeVue,
+        Self::Mairie,
+        Self::Commissariat,
+        Self::Pompiers,
+        Self::Hopital,
+        Self::Ambulance,
+        Self::Tribunal,
+        Self::Prison,
+        Self::Ecole,
+        Self::Universite,
+        Self::Poste,
+        Self::Eglise,
+        Self::Cimetiere,
+        Self::Concessionnaire,
+        Self::Garage,
+        Self::StationService,
+        Self::Banque,
+        Self::Superette,
+        Self::Restaurant,
+        Self::FastFood,
+        Self::Cafe,
+        Self::Bar,
+        Self::BoiteDeNuit,
+        Self::Hotel,
+        Self::Armurerie,
+        Self::Pharmacie,
+        Self::Vetements,
+        Self::Coiffeur,
+        Self::Bijouterie,
+        Self::Immobilier,
+        Self::Bureaux,
+        Self::Casino,
+        Self::Gare,
+        Self::Metro,
+        Self::ArretBus,
+        Self::Taxi,
+        Self::Parking,
+        Self::Port,
+        Self::Aeroport,
+        Self::Heliport,
+        Self::Velos,
+        Self::Motos,
+        Self::Parc,
+        Self::Sport,
+        Self::Stade,
+        Self::Cinema,
+        Self::JeuxVideo,
+        Self::Peche,
+        Self::Camping,
+        Self::Radio,
+        Self::Grotte,
+        Self::Sommet,
+        Self::Foret,
+        Self::Volcan,
+        Self::Source,
+        Self::Usine,
+        Self::Ferme,
+        Self::Chantier,
+        Self::Atelier,
+        Self::Planque,
+        Self::Incendie,
     ];
 
-    /// Nom affiché.
+    /// Nom affiché (aussi le nom proposé à la pose).
     pub const fn nom(self) -> &'static str {
         match self {
             Self::Repere => "Repère",
@@ -103,19 +344,246 @@ impl GenreMarqueur {
             Self::Info => "Info",
             Self::Danger => "Danger",
             Self::Objectif => "Objectif",
-            Self::Lieu => "Lieu",
+            Self::Lieu => "Lieu-dit",
+            Self::PointDeVue => "Point de vue",
+            Self::Mairie => "Mairie",
+            Self::Commissariat => "Commissariat",
+            Self::Pompiers => "Pompiers",
+            Self::Hopital => "Hôpital",
+            Self::Ambulance => "Ambulances",
+            Self::Tribunal => "Tribunal",
+            Self::Prison => "Prison",
+            Self::Ecole => "École",
+            Self::Universite => "Université",
+            Self::Poste => "Poste",
+            Self::Eglise => "Lieu de culte",
+            Self::Cimetiere => "Cimetière",
+            Self::Concessionnaire => "Concessionnaire",
+            Self::Garage => "Garage",
+            Self::StationService => "Station-service",
+            Self::Banque => "Banque",
+            Self::Superette => "Supérette",
+            Self::Restaurant => "Restaurant",
+            Self::FastFood => "Restauration rapide",
+            Self::Cafe => "Café",
+            Self::Bar => "Bar",
+            Self::BoiteDeNuit => "Boîte de nuit",
+            Self::Hotel => "Hôtel",
+            Self::Armurerie => "Armurerie",
+            Self::Pharmacie => "Pharmacie",
+            Self::Vetements => "Vêtements",
+            Self::Coiffeur => "Coiffeur",
+            Self::Bijouterie => "Bijouterie",
+            Self::Immobilier => "Agence immobilière",
+            Self::Bureaux => "Bureaux, entreprise",
+            Self::Casino => "Casino",
+            Self::Gare => "Gare",
+            Self::Metro => "Métro",
+            Self::ArretBus => "Arrêt de bus",
+            Self::Taxi => "Taxis",
+            Self::Parking => "Parking",
+            Self::Port => "Port",
+            Self::Aeroport => "Aéroport",
+            Self::Heliport => "Héliport",
+            Self::Velos => "Location de vélos",
+            Self::Motos => "Motos",
+            Self::Parc => "Parc",
+            Self::Sport => "Salle de sport",
+            Self::Stade => "Stade",
+            Self::Cinema => "Cinéma",
+            Self::JeuxVideo => "Salle de jeux",
+            Self::Peche => "Pêche",
+            Self::Camping => "Camping",
+            Self::Radio => "Radio",
+            Self::Grotte => "Grotte",
+            Self::Sommet => "Sommet",
+            Self::Foret => "Forêt",
+            Self::Volcan => "Volcan",
+            Self::Source => "Source chaude",
+            Self::Usine => "Usine",
+            Self::Ferme => "Ferme",
+            Self::Chantier => "Chantier",
+            Self::Atelier => "Atelier",
+            Self::Planque => "Planque",
+            Self::Incendie => "Feu, incendie",
         }
     }
 
-    /// Couleur (sRGB).
+    /// Icône (un caractère que la police de l'éditeur sait afficher, vérifié par un test).
+    pub const fn icone(self) -> &'static str {
+        match self {
+            Self::Repere => "📌",
+            Self::Apparition => "⚑",
+            Self::Info => "ℹ",
+            Self::Danger => "⚠",
+            Self::Objectif => "🎯",
+            Self::Lieu => "★",
+            Self::PointDeVue => "👁",
+            Self::Mairie => "🏢",
+            Self::Commissariat => "🚓",
+            Self::Pompiers => "🚒",
+            Self::Hopital => "🏥",
+            Self::Ambulance => "🚑",
+            Self::Tribunal => "⚖",
+            Self::Prison => "🔒",
+            Self::Ecole => "🏫",
+            Self::Universite => "🎓",
+            Self::Poste => "📮",
+            Self::Eglise => "⛪",
+            Self::Cimetiere => "✝",
+            Self::Concessionnaire => "🚗",
+            Self::Garage => "🔧",
+            Self::StationService => "⛽",
+            Self::Banque => "🏦",
+            Self::Superette => "🏪",
+            Self::Restaurant => "🍴",
+            Self::FastFood => "🍔",
+            Self::Cafe => "☕",
+            Self::Bar => "🍺",
+            Self::BoiteDeNuit => "🎵",
+            Self::Hotel => "🏨",
+            Self::Armurerie => "🔫",
+            Self::Pharmacie => "💊",
+            Self::Vetements => "👕",
+            Self::Coiffeur => "✂",
+            Self::Bijouterie => "💎",
+            Self::Immobilier => "🏠",
+            Self::Bureaux => "💼",
+            Self::Casino => "🎰",
+            Self::Gare => "🚉",
+            Self::Metro => "🚇",
+            Self::ArretBus => "🚌",
+            Self::Taxi => "🚕",
+            Self::Parking => "🅿",
+            Self::Port => "⚓",
+            Self::Aeroport => "✈",
+            Self::Heliport => "🚁",
+            Self::Velos => "🚲",
+            Self::Motos => "🏍",
+            Self::Parc => "🌳",
+            Self::Sport => "💪",
+            Self::Stade => "⚽",
+            Self::Cinema => "🎬",
+            Self::JeuxVideo => "🎮",
+            Self::Peche => "🎣",
+            Self::Camping => "⛺",
+            Self::Radio => "📻",
+            Self::Grotte => "⛏",
+            Self::Sommet => "⛰",
+            Self::Foret => "🌲",
+            Self::Volcan => "🌋",
+            Self::Source => "♨",
+            Self::Usine => "🏭",
+            Self::Ferme => "🌾",
+            Self::Chantier => "🚧",
+            Self::Atelier => "🛠",
+            Self::Planque => "🔑",
+            Self::Incendie => "🔥",
+        }
+    }
+
+    /// Catégorie.
+    pub const fn categorie(self) -> CategorieMarqueur {
+        match self {
+            Self::Repere => CategorieMarqueur::Reperes,
+            Self::Apparition => CategorieMarqueur::Reperes,
+            Self::Info => CategorieMarqueur::Reperes,
+            Self::Danger => CategorieMarqueur::Reperes,
+            Self::Objectif => CategorieMarqueur::Reperes,
+            Self::Lieu => CategorieMarqueur::Reperes,
+            Self::PointDeVue => CategorieMarqueur::Reperes,
+            Self::Mairie => CategorieMarqueur::Services,
+            Self::Commissariat => CategorieMarqueur::Services,
+            Self::Pompiers => CategorieMarqueur::Services,
+            Self::Hopital => CategorieMarqueur::Services,
+            Self::Ambulance => CategorieMarqueur::Services,
+            Self::Tribunal => CategorieMarqueur::Services,
+            Self::Prison => CategorieMarqueur::Services,
+            Self::Ecole => CategorieMarqueur::Services,
+            Self::Universite => CategorieMarqueur::Services,
+            Self::Poste => CategorieMarqueur::Services,
+            Self::Eglise => CategorieMarqueur::Services,
+            Self::Cimetiere => CategorieMarqueur::Services,
+            Self::Concessionnaire => CategorieMarqueur::Commerces,
+            Self::Garage => CategorieMarqueur::Commerces,
+            Self::StationService => CategorieMarqueur::Commerces,
+            Self::Banque => CategorieMarqueur::Commerces,
+            Self::Superette => CategorieMarqueur::Commerces,
+            Self::Restaurant => CategorieMarqueur::Commerces,
+            Self::FastFood => CategorieMarqueur::Commerces,
+            Self::Cafe => CategorieMarqueur::Commerces,
+            Self::Bar => CategorieMarqueur::Commerces,
+            Self::BoiteDeNuit => CategorieMarqueur::Commerces,
+            Self::Hotel => CategorieMarqueur::Commerces,
+            Self::Armurerie => CategorieMarqueur::Commerces,
+            Self::Pharmacie => CategorieMarqueur::Commerces,
+            Self::Vetements => CategorieMarqueur::Commerces,
+            Self::Coiffeur => CategorieMarqueur::Commerces,
+            Self::Bijouterie => CategorieMarqueur::Commerces,
+            Self::Immobilier => CategorieMarqueur::Commerces,
+            Self::Bureaux => CategorieMarqueur::Commerces,
+            Self::Casino => CategorieMarqueur::Loisirs,
+            Self::Gare => CategorieMarqueur::Transports,
+            Self::Metro => CategorieMarqueur::Transports,
+            Self::ArretBus => CategorieMarqueur::Transports,
+            Self::Taxi => CategorieMarqueur::Transports,
+            Self::Parking => CategorieMarqueur::Transports,
+            Self::Port => CategorieMarqueur::Transports,
+            Self::Aeroport => CategorieMarqueur::Transports,
+            Self::Heliport => CategorieMarqueur::Transports,
+            Self::Velos => CategorieMarqueur::Transports,
+            Self::Motos => CategorieMarqueur::Transports,
+            Self::Parc => CategorieMarqueur::Loisirs,
+            Self::Sport => CategorieMarqueur::Loisirs,
+            Self::Stade => CategorieMarqueur::Loisirs,
+            Self::Cinema => CategorieMarqueur::Loisirs,
+            Self::JeuxVideo => CategorieMarqueur::Loisirs,
+            Self::Peche => CategorieMarqueur::Loisirs,
+            Self::Camping => CategorieMarqueur::Loisirs,
+            Self::Radio => CategorieMarqueur::Loisirs,
+            Self::Grotte => CategorieMarqueur::Nature,
+            Self::Sommet => CategorieMarqueur::Nature,
+            Self::Foret => CategorieMarqueur::Nature,
+            Self::Volcan => CategorieMarqueur::Nature,
+            Self::Source => CategorieMarqueur::Nature,
+            Self::Usine => CategorieMarqueur::Activite,
+            Self::Ferme => CategorieMarqueur::Activite,
+            Self::Chantier => CategorieMarqueur::Activite,
+            Self::Atelier => CategorieMarqueur::Activite,
+            Self::Planque => CategorieMarqueur::Activite,
+            Self::Incendie => CategorieMarqueur::Activite,
+        }
+    }
+
+    /// Couleur de la pastille (sRGB) : propre au genre, sinon celle de sa catégorie.
     pub const fn couleur(self) -> [u8; 3] {
         match self {
-            Self::Repere => [240, 200, 40],
             Self::Apparition => [60, 200, 90],
             Self::Info => [70, 150, 240],
             Self::Danger => [230, 60, 50],
             Self::Objectif => [230, 120, 220],
             Self::Lieu => [245, 245, 245],
+            Self::Commissariat => [40, 80, 200],
+            Self::Pompiers => [215, 40, 35],
+            Self::Hopital => [230, 70, 90],
+            Self::Ambulance => [230, 70, 90],
+            Self::Prison => [90, 90, 100],
+            Self::Poste => [240, 190, 30],
+            Self::Cimetiere => [110, 110, 110],
+            Self::Banque => [40, 150, 90],
+            Self::BoiteDeNuit => [170, 60, 200],
+            Self::Armurerie => [90, 90, 100],
+            Self::Pharmacie => [40, 170, 80],
+            Self::Taxi => [230, 190, 30],
+            Self::Parking => [50, 110, 210],
+            Self::Parc => [70, 165, 80],
+            Self::Grotte => [150, 105, 60],
+            Self::Volcan => [210, 80, 30],
+            Self::Ferme => [190, 160, 60],
+            Self::Chantier => [240, 160, 30],
+            Self::Planque => [90, 90, 100],
+            Self::Incendie => [230, 90, 30],
+            autre => autre.categorie().couleur(),
         }
     }
 }
@@ -163,13 +631,92 @@ pub struct Riviere {
     pub cascades: Vec<Cascade>,
 }
 
-/// Une grotte.
+/// Genre d'un ouvrage souterrain (même modèle de données : tracé, sols, section).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GenreSouterrain {
+    /// Grotte naturelle (parois rocheuses).
+    #[default]
+    Grotte,
+    /// Tunnel routier ou piéton.
+    Tunnel,
+    /// Égout.
+    Egout,
+    /// Tunnel de métro.
+    Metro,
+    /// Galerie technique (câbles, canalisations).
+    Galerie,
+    /// Passage secret (parois rocheuses, étroit).
+    Passage,
+}
+
+impl GenreSouterrain {
+    /// Tous, dans l'ordre de l'interface.
+    pub const TOUS: [Self; 6] = [
+        Self::Grotte,
+        Self::Tunnel,
+        Self::Egout,
+        Self::Metro,
+        Self::Galerie,
+        Self::Passage,
+    ];
+
+    /// Nom affiché.
+    pub const fn nom(self) -> &'static str {
+        match self {
+            Self::Grotte => "Grotte",
+            Self::Tunnel => "Tunnel",
+            Self::Egout => "Égout",
+            Self::Metro => "Métro",
+            Self::Galerie => "Galerie technique",
+            Self::Passage => "Passage secret",
+        }
+    }
+
+    /// Couleur dans le Plan (sRGB).
+    pub const fn couleur(self) -> [u8; 3] {
+        match self {
+            Self::Grotte => [160, 108, 62],
+            Self::Tunnel => [70, 70, 80],
+            Self::Egout => [110, 125, 60],
+            Self::Metro => [130, 70, 190],
+            Self::Galerie => [215, 130, 40],
+            Self::Passage => [150, 40, 40],
+        }
+    }
+
+    /// Parois rocheuses (sinon béton lisse).
+    pub const fn rocheux(self) -> bool {
+        matches!(self, Self::Grotte | Self::Passage)
+    }
+
+    /// Largeur et hauteur proposées (m).
+    pub const fn section_defaut(self) -> (f64, f64) {
+        match self {
+            Self::Grotte => (6.0, 4.5),
+            Self::Tunnel => (10.0, 6.0),
+            Self::Egout => (3.0, 2.5),
+            Self::Metro => (9.0, 5.5),
+            Self::Galerie => (2.5, 2.5),
+            Self::Passage => (2.0, 2.2),
+        }
+    }
+}
+
+fn est_grotte(g: &GenreSouterrain) -> bool {
+    *g == GenreSouterrain::Grotte
+}
+
+/// Une grotte ou un autre ouvrage souterrain (tunnel, égout, métro…).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Grotte {
     /// Nom.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub nom: String,
+    /// Genre (grotte si absent).
+    #[serde(default, skip_serializing_if = "est_grotte")]
+    pub genre: GenreSouterrain,
     /// Points cliqués, depuis l'entrée.
     pub points: Vec<P2>,
     /// Altitude du sol à chaque point (m).
@@ -596,6 +1143,7 @@ impl Grotte {
             sols,
             demi_largeur: self.largeur_m * 0.5,
             hauteur: self.hauteur_m,
+            genre: self.genre,
         }
     }
 }
@@ -632,6 +1180,22 @@ pub fn proposer_sols(points: &[P2], terrain: &Relief, hauteur: f64, m: &Manifest
     sols
 }
 
+/// Sols d'un ouvrage enterré sur toute sa longueur : voûte à `profondeur` mètres sous le terrain à chaque point
+/// (aucune ouverture : les accès se font par des marqueurs ou d'autres ouvrages).
+pub fn sols_enterres(
+    points: &[P2],
+    terrain: &Relief,
+    hauteur: f64,
+    profondeur: f64,
+    m: &Manifeste,
+) -> Vec<f64> {
+    let plancher = m.altitude_min_m - SOUS_MINIMUM_M;
+    points
+        .iter()
+        .map(|p| (terrain.hauteur(*p) - profondeur - hauteur).max(plancher))
+        .collect()
+}
+
 /// Géométrie d'une grotte (dérivée).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct GeoGrotte {
@@ -643,6 +1207,8 @@ pub struct GeoGrotte {
     pub demi_largeur: f64,
     /// Hauteur sous voûte (m).
     pub hauteur: f64,
+    /// Genre (aspect des parois).
+    pub genre: GenreSouterrain,
 }
 
 impl GeoGrotte {
@@ -864,6 +1430,7 @@ mod tests {
         let sols = proposer_sols(&points, &src, 5.0, &m);
         let g = Grotte {
             nom: "G".into(),
+            genre: GenreSouterrain::Grotte,
             points,
             sols,
             largeur_m: 6.0,
@@ -917,6 +1484,7 @@ mod tests {
             Id::nouveau(),
             Grotte {
                 nom: String::new(),
+                genre: GenreSouterrain::Egout,
                 points: vec![[0.0, 0.0], [10.0, 0.0]],
                 sols: vec![0.0],
                 largeur_m: 6.0,

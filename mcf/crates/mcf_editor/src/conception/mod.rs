@@ -16,6 +16,7 @@ mod meteo;
 mod modeles;
 mod notifications;
 mod outils;
+mod paysage;
 mod promenade;
 mod references;
 mod releve;
@@ -218,6 +219,14 @@ pub enum Outil {
     Poser(usize),
     /// Poser l'objet de la bibliothèque à cette place (décor : clic pour poser, R : tourner de 90°).
     PoserObjet(mcf_carte::bibliotheque::Place),
+    /// Poser un marqueur (clic).
+    Marqueur,
+    /// Tracer une rivière de la source vers l'embouchure (clics, Entrée pour finir).
+    Riviere,
+    /// Poser une cascade sur une rivière (clic sur la rivière).
+    Cascade,
+    /// Tracer une grotte depuis son entrée (clics, Entrée pour finir).
+    Grotte,
 }
 
 /// Ce qui est sélectionné.
@@ -236,6 +245,12 @@ pub enum Selection {
     LigneElectrique(Id),
     /// Un ou plusieurs objets de décor.
     Objets(Vec<Id>),
+    /// Un marqueur.
+    Marqueur(Id),
+    /// Une rivière.
+    Riviere(Id),
+    /// Une grotte.
+    Grotte(Id),
 }
 
 /// Ce qu'on fait glisser.
@@ -247,6 +262,17 @@ pub enum CibleGlisse {
     Objets,
     /// Un calque de référence.
     Reference(Id),
+    /// Un marqueur.
+    Marqueur(Id),
+    /// Un point cliqué d'une rivière ou d'une grotte (`grotte` : sinon rivière).
+    PointPaysage {
+        /// Rivière ou grotte.
+        id: Id,
+        /// Grotte (sinon rivière).
+        grotte: bool,
+        /// Indice du point.
+        index: usize,
+    },
     /// Un sommet d'une zone libre.
     SommetZone {
         /// Zone.
@@ -379,6 +405,28 @@ pub struct Edition {
     pub cap_pose: f64,
     /// Gizmo de transformation affiché (touche G).
     pub gizmo_visible: bool,
+    /// Genre du prochain marqueur.
+    pub genre_marqueur: mcf_carte::paysage::GenreMarqueur,
+    /// Nom du prochain marqueur.
+    pub nom_marqueur: String,
+    /// Largeur de la prochaine rivière (m).
+    pub largeur_riviere: f64,
+    /// Profondeur de la prochaine rivière (m).
+    pub profondeur_riviere: f64,
+    /// Hauteur de la prochaine cascade posée (m).
+    pub hauteur_cascade: f64,
+    /// Largeur de la prochaine grotte (m).
+    pub largeur_grotte: f64,
+    /// Hauteur de la prochaine grotte (m).
+    pub hauteur_grotte: f64,
+    /// Note de marqueur en cours de saisie.
+    pub note_saisie: Option<(Id, String)>,
+    /// Genre du prochain ouvrage souterrain.
+    pub genre_souterrain: mcf_carte::paysage::GenreSouterrain,
+    /// Ouvrage enterré sur toute sa longueur (sinon entrée à l'air libre au premier point).
+    pub souterrain_enterre: bool,
+    /// Profondeur de la voûte sous le terrain d'un ouvrage enterré (m).
+    pub profondeur_souterrain: f64,
 }
 
 impl Default for Edition {
@@ -422,17 +470,25 @@ impl Default for Edition {
             nouvelle_plage_m: (-64.0, 448.0),
             cap_pose: 0.0,
             gizmo_visible: true,
+            genre_marqueur: mcf_carte::paysage::GenreMarqueur::Repere,
+            nom_marqueur: "Repère".into(),
+            largeur_riviere: 8.0,
+            profondeur_riviere: 1.5,
+            hauteur_cascade: 6.0,
+            largeur_grotte: 6.0,
+            hauteur_grotte: 4.5,
+            note_saisie: None,
+            genre_souterrain: mcf_carte::paysage::GenreSouterrain::Grotte,
+            souterrain_enterre: false,
+            profondeur_souterrain: 6.0,
         }
     }
 }
 
 impl Edition {
-    /// ² (touche au-dessus de Tab) : passe à l'outil de sélection de l'étape, si elle en a un (le Relief n'a que
-    /// des pinceaux). Abandonne le tracé en cours.
+    /// ² (touche au-dessus de Tab) : passe à l'outil de sélection de l'étape (dans le Relief, il choisit les
+    /// rivières, grottes et marqueurs). Abandonne le tracé en cours.
     pub fn outil_selection(&mut self) -> bool {
-        if self.etape == Etape::Relief {
-            return false;
-        }
         self.outil = Outil::Selection;
         self.points.clear();
         true
@@ -534,11 +590,13 @@ pub fn lancer(dossier: Option<PathBuf>, distant: Option<OptionsDistant>) -> AppE
         bibliotheque::BibliothequePlugin,
         terrain_fin::TerrainFinPlugin,
         meteo::MeteoPlugin,
+        paysage::PaysagePlugin,
     ))
     .add_systems(Startup, (notifications::bienvenue, preparer))
     .add_systems(
         EguiPrimaryContextPass,
         (
+            paysage::noms,
             ui::interface,
             meteo::fenetre,
             outils::dessiner_rectangle,
