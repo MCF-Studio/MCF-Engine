@@ -16,6 +16,7 @@ use crate::ids::Id;
 use crate::ilots::{self, Ilot};
 use crate::lotissement;
 use crate::manifeste::Manifeste;
+use crate::paysage::{self, GeoGrotte, Paysage, ProfilRiviere, Riviere};
 use crate::quartiers::{Affectation, Quartiers, ZoneLibre};
 use crate::references::{self, ImageRgba, Reference, References};
 use crate::releve;
@@ -36,6 +37,7 @@ struct Etape {
     quartiers: Option<Quartiers>,
     contours: Option<Contours>,
     references: Option<References>,
+    paysage: Option<Paysage>,
     batiments: BTreeMap<Id, Option<Batiment>>,
     decor: BTreeMap<Id, Option<ObjetDecor>>,
     relief: BTreeMap<(usize, usize), Vec<f32>>,
@@ -51,6 +53,7 @@ impl Etape {
             && self.quartiers.is_none()
             && self.contours.is_none()
             && self.references.is_none()
+            && self.paysage.is_none()
             && self.batiments.is_empty()
             && self.decor.is_empty()
             && self.relief.is_empty()
@@ -72,6 +75,8 @@ pub struct Sale {
     pub contours: bool,
     /// Calques de référence (fichier et images).
     pub references: bool,
+    /// Paysage (marqueurs, rivières, grottes).
+    pub paysage: bool,
     /// Cellules de bâti.
     pub batiments: bool,
     /// Cellules de décor.
@@ -104,6 +109,8 @@ pub struct Revisions {
     pub contours: u64,
     /// Calques de référence.
     pub references: u64,
+    /// Paysage (marqueurs, rivières, grottes).
+    pub paysage: u64,
     /// Bâti.
     pub batiments: u64,
     /// Décor.
@@ -123,8 +130,12 @@ pub struct Derive {
     pub altitudes: AltitudesReseau,
     /// Îlots.
     pub ilots: Vec<Ilot>,
-    /// Terrain final (terrassé).
+    /// Terrain final (terrassé, lits des rivières creusés).
     pub terrain: Relief,
+    /// Rivières (copie de la source) et profil de leur eau.
+    pub rivieres: BTreeMap<Id, (Riviere, ProfilRiviere)>,
+    /// Géométrie des grottes.
+    pub grottes: BTreeMap<Id, GeoGrotte>,
     /// Révisions des sources ayant servi.
     pub revisions: Revisions,
     /// Dernière mise à jour du terrain final (ce que l'affichage doit refaire).
@@ -159,6 +170,8 @@ pub struct Carte {
     pub contours: Contours,
     /// Calques de référence (placement ; les pixels sont dans `images_references`).
     pub references: References,
+    /// Marqueurs, rivières et grottes.
+    pub paysage: Paysage,
     /// Pixels des calques de référence, par identifiant. Annuler un import retire seulement le calque (l'image reste
     /// en mémoire pour « refaire ») ; les coups de pinceau sur un calque (`peindre_reference`) sont dans l'historique.
     pub images_references: BTreeMap<Id, ImageRgba>,
@@ -241,6 +254,14 @@ impl Transaction<'_> {
             self.etape.contours = Some(self.carte.contours.clone());
         }
         &mut self.carte.contours
+    }
+
+    /// Paysage modifiable (marqueurs, rivières, grottes).
+    pub fn paysage(&mut self) -> &mut Paysage {
+        if self.etape.paysage.is_none() {
+            self.etape.paysage = Some(self.carte.paysage.clone());
+        }
+        &mut self.carte.paysage
     }
 
     /// Calques de référence modifiables.
@@ -338,6 +359,7 @@ impl Carte {
             quartiers: Quartiers::default(),
             contours: Contours::default(),
             references: References::default(),
+            paysage: Paysage::default(),
             images_references: BTreeMap::new(),
             versions_images: BTreeMap::new(),
             batiments: BTreeMap::new(),
@@ -349,6 +371,7 @@ impl Carte {
                 quartiers: true,
                 contours: true,
                 references: true,
+                paysage: true,
                 batiments: true,
                 decor: true,
                 relief: (0..tz).flat_map(|z| (0..tx).map(move |x| (x, z))).collect(),
@@ -385,6 +408,7 @@ impl Carte {
             quartiers,
             contours,
             references,
+            paysage: Paysage::default(),
             images_references,
             versions_images: BTreeMap::new(),
             batiments,
@@ -416,6 +440,9 @@ impl Carte {
             .valider(&self.manifeste)
             .map_err(|e| format!("contours : {e}"))?;
         self.valider_references()?;
+        self.paysage
+            .valider(&self.manifeste)
+            .map_err(|e| format!("paysage : {e}"))?;
         if self.batiments.len() > crate::batiments::MAX_BATIMENTS {
             return Err("trop de bâtiments".into());
         }
@@ -470,6 +497,11 @@ impl Carte {
             }
             if e.references.is_some() || e.manifeste.is_some() {
                 c.valider_references()?;
+            }
+            if e.paysage.is_some() || e.manifeste.is_some() {
+                c.paysage
+                    .valider(&c.manifeste)
+                    .map_err(|m| format!("paysage : {m}"))?;
             }
             for id in e.batiments.keys() {
                 if let Some(b) = c.batiments.get(id) {
@@ -527,6 +559,10 @@ impl Carte {
         if e.references.is_some() {
             self.sale.references = true;
             self.revisions.references += 1;
+        }
+        if e.paysage.is_some() {
+            self.sale.paysage = true;
+            self.revisions.paysage += 1;
         }
         if !e.batiments.is_empty() {
             self.sale.batiments = true;
@@ -589,6 +625,9 @@ impl Carte {
         }
         if let Some(r) = e.references {
             inverse.references = Some(std::mem::replace(&mut self.references, r));
+        }
+        if let Some(p) = e.paysage {
+            inverse.paysage = Some(std::mem::replace(&mut self.paysage, p));
         }
         for (id, avant) in e.batiments {
             let courant = match avant {
@@ -761,6 +800,7 @@ impl Carte {
             d.revisions.reseau == r.reseau
                 && d.revisions.relief == r.relief
                 && d.revisions.manifeste == r.manifeste
+                && d.revisions.paysage == r.paysage
         });
         if !a_jour {
             let relief_touche = self.relief_touche.take();
@@ -797,7 +837,10 @@ impl Carte {
         let profils = &self.manifeste.profils;
         let geo = geometrie::calculer(&self.reseau, profils);
         let altitudes = relief::altitudes_reseau(&self.reseau, &geo, &self.relief, profils);
-        let terrain = relief::terrain_final(&self.relief, &geo, &altitudes, profils);
+        let mut terrain = relief::terrain_final(&self.relief, &geo, &altitudes, profils);
+        let rivieres = self.profils_rivieres();
+        paysage::creuser_rivieres(&mut terrain, rivieres.values().map(|(r, p)| (r, p)), None);
+        let grottes = self.geo_grottes();
         let ilots = ilots::calculer(&self.reseau, &geo, profils);
         let version = self.version_terrain + 1;
         Derive {
@@ -805,6 +848,8 @@ impl Carte {
             altitudes,
             ilots,
             terrain,
+            rivieres,
+            grottes,
             revisions: self.revisions,
             maj_terrain: MajTerrain {
                 de: version - 1,
@@ -884,8 +929,46 @@ impl Carte {
         if let Some([a, b]) = rect_relief {
             blocs.extend(terrain_src.blocs_rectangle(a, b));
         }
+        // Rivières et grottes : blocs autour de celles qui ont changé (ancien et nouvel état). Le profil de l'eau se
+        // lit sur le relief source : il est refait si le relief ou le paysage a bougé.
+        let paysage_change = d.revisions.paysage != self.revisions.paysage;
+        let rivieres = if paysage_change || rect_relief.is_some() {
+            self.profils_rivieres()
+        } else {
+            d.rivieres.clone()
+        };
+        let ids: BTreeSet<Id> = d.rivieres.keys().chain(rivieres.keys()).copied().collect();
+        for id in ids {
+            let (avant, apres) = (d.rivieres.get(&id), rivieres.get(&id));
+            if avant == apres {
+                continue;
+            }
+            for (r, p) in [avant, apres].into_iter().flatten() {
+                if let Some([a, b]) = p.englobant(r.portee_m() + 1.0) {
+                    blocs.extend(terrain_src.blocs_rectangle(a, b));
+                }
+            }
+        }
+        let grottes = if paysage_change {
+            self.geo_grottes()
+        } else {
+            d.grottes.clone()
+        };
+        let ids: BTreeSet<Id> = d.grottes.keys().chain(grottes.keys()).copied().collect();
+        for id in ids {
+            let (avant, apres) = (d.grottes.get(&id), grottes.get(&id));
+            if avant == apres {
+                continue;
+            }
+            for g in [avant, apres].into_iter().flatten() {
+                if let Some([a, b]) = g.englobant(g.demi_largeur + 2.0) {
+                    blocs.extend(terrain_src.blocs_rectangle(a, b));
+                }
+            }
+        }
         let mut terrain = d.terrain;
         relief::terrain_final_partiel(&self.relief, &geo, &altitudes, profils, &mut terrain, &blocs);
+        paysage::creuser_rivieres(&mut terrain, rivieres.values().map(|(r, p)| (r, p)), Some(&blocs));
         let ilots = if reseau_change {
             ilots::calculer(&self.reseau, &geo, profils)
         } else {
@@ -910,12 +993,143 @@ impl Carte {
             altitudes,
             ilots,
             terrain,
+            rivieres,
+            grottes,
             revisions: self.revisions,
             maj_terrain,
         }
     }
 
+    /// Profils de l'eau des rivières, lus sur le relief source (un point tous les 2 m : rapide).
+    fn profils_rivieres(&self) -> BTreeMap<Id, (Riviere, ProfilRiviere)> {
+        self.paysage
+            .rivieres
+            .iter()
+            .map(|(id, r)| (*id, (r.clone(), r.profil(&self.relief))))
+            .collect()
+    }
+
+    fn geo_grottes(&self) -> BTreeMap<Id, GeoGrotte> {
+        self.paysage
+            .grottes
+            .iter()
+            .map(|(id, g)| (*id, g.geo()))
+            .collect()
+    }
+
     // ---------------------------------------------------------------- commandes
+
+    /// Pose un marqueur.
+    pub fn poser_marqueur(
+        &mut self,
+        nom: &str,
+        genre: paysage::GenreMarqueur,
+        position: P2,
+    ) -> Result<Id, String> {
+        self.modifier("Poser un marqueur", |tx| {
+            let p = tx.paysage();
+            if p.marqueurs.len() >= paysage::MAX_MARQUEURS {
+                return Err("trop de marqueurs".into());
+            }
+            let id = Id::nouveau();
+            p.marqueurs.insert(
+                id,
+                paysage::Marqueur {
+                    nom: nom.trim().to_owned(),
+                    genre,
+                    position,
+                    note: String::new(),
+                },
+            );
+            Ok(id)
+        })
+    }
+
+    /// Trace une rivière de la source (premier point) vers l'embouchure.
+    pub fn tracer_riviere(&mut self, points: &[P2], largeur_m: f64, profondeur_m: f64) -> Result<Id, String> {
+        let points = paysage::nettoyer_trace(points);
+        self.modifier("Tracer une rivière", |tx| {
+            let p = tx.paysage();
+            if p.rivieres.len() >= paysage::MAX_RIVIERES {
+                return Err("trop de rivières".into());
+            }
+            let id = Id::nouveau();
+            p.rivieres.insert(
+                id,
+                Riviere {
+                    nom: String::new(),
+                    points,
+                    largeur_m,
+                    profondeur_m,
+                    cascades: Vec::new(),
+                },
+            );
+            Ok(id)
+        })
+    }
+
+    /// Pose une cascade de `hauteur_m` sur la rivière `id`, au point de son axe le plus proche de `p` (à moins de
+    /// `marge` mètres du lit).
+    pub fn poser_cascade(&mut self, id: Id, p: P2, hauteur_m: f64, marge: f64) -> Result<f64, String> {
+        let r = self.paysage.rivieres.get(&id).ok_or("rivière introuvable")?;
+        let (d, ecart) = r.abscisse_de(p).ok_or("rivière sans axe")?;
+        if ecart > r.largeur_m * 0.5 + marge {
+            return Err("cliquez sur la rivière".into());
+        }
+        self.modifier("Poser une cascade", |tx| {
+            let r = tx.paysage().rivieres.get_mut(&id).ok_or("rivière introuvable")?;
+            if r.cascades.len() >= paysage::MAX_CASCADES {
+                return Err("trop de cascades sur cette rivière".into());
+            }
+            r.cascades.push(paysage::Cascade {
+                distance_m: d,
+                hauteur_m,
+            });
+            Ok(d)
+        })
+    }
+
+    /// Creuse une grotte depuis l'entrée (premier point). Les sols sont proposés d'après le terrain final.
+    pub fn creuser_grotte(&mut self, points: &[P2], largeur_m: f64, hauteur_m: f64) -> Result<Id, String> {
+        let points = paysage::nettoyer_trace(points);
+        let m = self.manifeste.clone();
+        let sols = paysage::proposer_sols(&points, &self.derive().terrain, hauteur_m, &m);
+        self.modifier("Creuser une grotte", |tx| {
+            let p = tx.paysage();
+            if p.grottes.len() >= paysage::MAX_GROTTES {
+                return Err("trop de grottes".into());
+            }
+            let id = Id::nouveau();
+            p.grottes.insert(
+                id,
+                paysage::Grotte {
+                    nom: String::new(),
+                    points,
+                    sols,
+                    largeur_m,
+                    hauteur_m,
+                },
+            );
+            Ok(id)
+        })
+    }
+
+    /// Altitude du sol sous `p` en tenant compte des grottes : si `p` est dans une grotte et que `y` (altitude
+    /// actuelle de celui qui marche) est plus près de son sol que du terrain, le sol de la grotte.
+    pub fn sol_sous(&mut self, p: P2, y: f64) -> f64 {
+        let d = self.derive();
+        let terrain = d.terrain.hauteur_maillage(p);
+        let mut sol = terrain;
+        for g in d.grottes.values() {
+            if let Some(s) = g.sol(p)
+                && s < terrain - 0.5
+                && (y - s).abs() < (y - sol).abs()
+            {
+                sol = s;
+            }
+        }
+        sol
+    }
 
     /// Trace une route.
     pub fn tracer_route(
@@ -1867,6 +2081,34 @@ mod tests {
         verifier(&mut c, "route tracée", true);
         c.annuler();
         verifier(&mut c, "route annulée", true);
+        // Paysage : la rivière creuse le terrain final (pas le relief source), croise une rue (pont), une cascade
+        // et une grotte refont seulement leurs blocs.
+        let source_avant = c.relief.h.clone();
+        let riv = c
+            .tracer_riviere(&[[-400.0, -150.0], [0.0, -50.0], [400.0, 60.0]], 10.0, 2.0)
+            .expect("rivière");
+        verifier(&mut c, "rivière tracée", true);
+        assert_eq!(c.relief.h, source_avant, "relief source intact");
+        let (_, p) = &c.derive().rivieres[&riv];
+        let (i, eau) = (p.axe.len() / 3, p.eau[p.axe.len() / 3]);
+        let q = p.axe[i];
+        let fond = c.derive().terrain.hauteur(q);
+        assert!(fond <= eau - 1.9, "lit creusé : fond {fond}, eau {eau}");
+        c.poser_cascade(riv, q, 5.0, 3.0).expect("cascade");
+        verifier(&mut c, "cascade posée", true);
+        assert!(!c.derive().rivieres[&riv].1.cascades.is_empty());
+        c.pinceau(Pinceau::Lever, q, 25.0, 5.0, 0.0);
+        c.fin_trait();
+        verifier(&mut c, "relief retouché sous la rivière", true);
+        c.creuser_grotte(&[[200.0, 300.0], [260.0, 330.0]], 6.0, 4.0)
+            .expect("grotte");
+        verifier(&mut c, "grotte", true);
+        c.annuler();
+        c.annuler();
+        c.annuler();
+        c.annuler();
+        verifier(&mut c, "paysage annulé", true);
+        assert!(c.paysage.rivieres.is_empty() && c.paysage.grottes.is_empty());
         // Un affichage qui a sauté des versions refait l'union des zones, et rien s'il est à jour.
         let vu = c.version_terrain();
         c.pinceau(Pinceau::Abaisser, [-300.0, -300.0], 15.0, 2.0, 0.0);

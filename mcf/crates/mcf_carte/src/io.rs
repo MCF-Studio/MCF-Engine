@@ -5,6 +5,7 @@
 //!          /reseau.json            réseau routier
 //!          /quartiers.json         quartiers
 //!          /contours.json          contours nommés (entrées de souterrain…)
+//!          /paysage.json           marqueurs, rivières, grottes (facultatif)
 //!          /references.json        calques de référence (facultatif)
 //!          /references/r_<id>.png  leurs images, réencodées à l'import
 //!          /batiments/c_X_Z.json   bâti par cellule
@@ -48,6 +49,8 @@ pub const MAX_RESEAU: u64 = 64 * 1024 * 1024;
 pub const MAX_QUARTIERS: u64 = 16 * 1024 * 1024;
 /// Contours.
 pub const MAX_CONTOURS: u64 = 16 * 1024 * 1024;
+/// Taille maximale de `paysage.json`.
+pub const MAX_PAYSAGE: u64 = 16 * 1024 * 1024;
 /// Poids maximal de `references.json` (octets).
 pub const MAX_REFERENCES_JSON: u64 = 1024 * 1024;
 /// Une cellule de bâti.
@@ -287,6 +290,12 @@ impl Carte {
         let reseau: Reseau = lire_json(&dossier.join("reseau.json"), MAX_RESEAU)?;
         let quartiers: Quartiers = lire_json(&dossier.join("quartiers.json"), MAX_QUARTIERS)?;
         let contours: Contours = lire_json(&dossier.join("contours.json"), MAX_CONTOURS)?;
+        let chemin_paysage = dossier.join("paysage.json");
+        let paysage: crate::paysage::Paysage = if chemin_paysage.exists() {
+            lire_json(&chemin_paysage, MAX_PAYSAGE)?
+        } else {
+            crate::paysage::Paysage::default()
+        };
         let references = lire_references(dossier, &manifeste)?;
         let mut tous = BTreeMap::new();
         let dossier_bat = dossier.join("batiments");
@@ -383,6 +392,7 @@ impl Carte {
             calques,
         );
         carte.decor = tout_decor;
+        carte.paysage = paysage;
         carte.valider()?;
         Ok(carte)
     }
@@ -409,6 +419,7 @@ impl Carte {
                     quartiers: true,
                     contours: true,
                     references: true,
+                    paysage: true,
                     batiments: true,
                     decor: true,
                     relief: (0..tz).flat_map(|z| (0..tx).map(move |x| (x, z))).collect(),
@@ -436,6 +447,9 @@ impl Carte {
         }
         if self.sale.references {
             self.ecrire_references(&cible)?;
+        }
+        if self.sale.paysage {
+            ecrire_json(&cible.join("paysage.json"), &self.paysage)?;
         }
         if self.sale.batiments {
             let d = cible.join("batiments");
@@ -521,6 +535,33 @@ mod tests {
     use crate::ids::Id;
     use crate::relief::Pinceau;
     use mcf_geo::ClasseRoute;
+
+    #[test]
+    fn paysage_aller_retour_et_piege() {
+        use crate::paysage::GenreMarqueur;
+        let d = dossier_test("paysage");
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 512.0)).expect("carte");
+        c.poser_marqueur("Départ", GenreMarqueur::Apparition, [10.0, -20.0])
+            .expect("marqueur");
+        c.tracer_riviere(&[[-200.0, 0.0], [200.0, 10.0]], 6.0, 1.0)
+            .expect("rivière");
+        c.creuser_grotte(&[[0.0, 100.0], [40.0, 120.0]], 5.0, 4.0)
+            .expect("grotte");
+        c.enregistrer(Some(&d)).expect("enregistrer");
+        let r = Carte::ouvrir(&d).expect("ouvrir");
+        assert_eq!(r.paysage, c.paysage);
+        // Carte d'avant le paysage : pas de fichier, paysage vide.
+        fs::remove_file(d.join("paysage.json")).expect("retirer");
+        assert!(Carte::ouvrir(&d).expect("ouvrir").paysage.marqueurs.is_empty());
+        // Fichier piégé : refusé.
+        fs::write(
+            d.join("paysage.json"),
+            r#"{"format":"mcfpaysage","version":1,"marqueurs":{"00000000000000000000000000000001":{"nom":"x","genre":"repere","position":[1e12,0]}}}"#,
+        )
+        .expect("écrire");
+        assert!(Carte::ouvrir(&d).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
 
     fn dossier_test(nom: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("mcf_carte_test_{nom}_{}", Id::nouveau()));
