@@ -1,0 +1,16 @@
+[package]
+name = "mcf_godot"
+description = "Conversion partielle de scènes Godot (.tscn) vers le format de scène MCF (.mcfscene.json)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Sans Bevy : outil en ligne de commande (cargo run -p mcf_godot -- …).
+[dependencies]
+mcf_carte.workspace = true
+mcf_scene.workspace = true
+
+[lints]
+workspace = true

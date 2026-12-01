@@ -106,7 +106,11 @@ impl TryFrom<String> for IdEntite {
     type Error = String;
 
     fn try_from(s: String) -> Result<Self, String> {
-        if s.len() != 16 || !s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        if s.len() != 16
+            || !s
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
             return Err("identifiant d'entité : 16 caractères hexadécimaux minuscules attendus".into());
         }
         u64::from_str_radix(&s, 16)
@@ -311,7 +315,11 @@ impl Lumiere {
         Self {
             genre,
             couleur: blanc(),
-            intensite: if genre == GenreLumiere::Soleil { 10_000.0 } else { 800.0 },
+            intensite: if genre == GenreLumiere::Soleil {
+                10_000.0
+            } else {
+                800.0
+            },
             portee: portee_defaut(),
             angle_deg: angle_defaut(),
             ombres: genre == GenreLumiere::Soleil,
@@ -469,13 +477,19 @@ impl Scene {
             return Err(format!("format « {FORMAT} » attendu"));
         }
         if self.version != VERSION {
-            return Err(format!("version {} non prise en charge (attendu : {VERSION})", self.version));
+            return Err(format!(
+                "version {} non prise en charge (attendu : {VERSION})",
+                self.version
+            ));
         }
         if !nom_sur(&self.nom) {
             return Err("nom de scène vide, trop long ou avec caractère de contrôle".into());
         }
         if self.entites.len() > MAX_ENTITES {
-            return Err(format!("trop d'entités ({}, max {MAX_ENTITES})", self.entites.len()));
+            return Err(format!(
+                "trop d'entités ({}, max {MAX_ENTITES})",
+                self.entites.len()
+            ));
         }
         let mut ids = HashSet::with_capacity(self.entites.len());
         for e in &self.entites {
@@ -500,7 +514,8 @@ impl Scene {
     /// Indices des entités, chaque parent avant ses enfants (ordre de la liste conservé entre frères).
     /// `None` s'il y a une boucle ou un parent introuvable.
     pub fn ordre_parents_dabord(&self) -> Option<Vec<usize>> {
-        let index: HashMap<IdEntite, usize> = self.entites.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
+        let index: HashMap<IdEntite, usize> =
+            self.entites.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
         let mut enfants: Vec<Vec<usize>> = vec![Vec::new(); self.entites.len()];
         let mut racines = Vec::new();
         for (i, e) in self.entites.iter().enumerate() {
@@ -571,7 +586,8 @@ impl Scene {
     /// Texte JSON indenté, terminé par un saut de ligne. Refuse une scène que la relecture refuserait.
     pub fn vers_json(&self) -> Result<String, String> {
         self.valider()?;
-        let mut t = serde_json::to_string_pretty(self).map_err(|e| format!("sérialisation impossible : {e}"))?;
+        let mut t =
+            serde_json::to_string_pretty(self).map_err(|e| format!("sérialisation impossible : {e}"))?;
         t.push('\n');
         if t.len() as u64 > MAX_OCTETS {
             return Err("scène trop grosse pour être enregistrée".into());
@@ -606,7 +622,11 @@ fn valider_entite(e: &Entite) -> Result<(), String> {
         if !l.couleur.iter().all(|c| dans(*c, (0.0, 1.0))) {
             return Err("couleur de lumière hors de 0…1".into());
         }
-        let max = if l.genre == GenreLumiere::Soleil { MAX_LUX } else { MAX_LUMENS };
+        let max = if l.genre == GenreLumiere::Soleil {
+            MAX_LUX
+        } else {
+            MAX_LUMENS
+        };
         if !dans(l.intensite, (0.0, max)) {
             return Err(format!("intensité de lumière hors de 0…{max}"));
         }
@@ -614,7 +634,10 @@ fn valider_entite(e: &Entite) -> Result<(), String> {
             return Err(format!("portée de lumière hors de {}…{} m", PORTEE.0, PORTEE.1));
         }
         if !dans(l.angle_deg, ANGLE_SPOT) {
-            return Err(format!("angle de spot hors de {}…{}°", ANGLE_SPOT.0, ANGLE_SPOT.1));
+            return Err(format!(
+                "angle de spot hors de {}…{}°",
+                ANGLE_SPOT.0, ANGLE_SPOT.1
+            ));
         }
     }
     if let Some(c) = &e.camera
@@ -626,10 +649,15 @@ fn valider_entite(e: &Entite) -> Result<(), String> {
         let ok = match &c.forme {
             Forme::Boite { taille } => taille.iter().all(|x| dans(*x, DIMENSION)),
             Forme::Sphere { rayon } => dans(*rayon, DIMENSION),
-            Forme::Capsule { rayon, hauteur } => dans(*rayon, DIMENSION) && dans(*hauteur, (0.0, DIMENSION.1)),
+            Forme::Capsule { rayon, hauteur } => {
+                dans(*rayon, DIMENSION) && dans(*hauteur, (0.0, DIMENSION.1))
+            }
         };
         if !ok {
-            return Err(format!("dimension de collision hors de {}…{} m", DIMENSION.0, DIMENSION.1));
+            return Err(format!(
+                "dimension de collision hors de {}…{} m",
+                DIMENSION.0, DIMENSION.1
+            ));
         }
     }
     if let Some(a) = &e.apparition

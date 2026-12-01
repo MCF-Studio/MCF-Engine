@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use mcf_scene::format::{MAX_OCTETS, id_scene_sur};
 use mcf_scene::{
-    Apparition, CameraScene, Collision, Comportement, Entite, Forme, GenreCollision, GenreLumiere, IdEntite, Lumiere,
-    Projet, Scene, Valeur,
+    Apparition, CameraScene, Collision, Comportement, Entite, Forme, GenreCollision, GenreLumiere, IdEntite,
+    Lumiere, Projet, Scene, Valeur,
 };
 
 /// Dossier temporaire propre à un test (effacé au début, pas à la fin : utile pour regarder après un échec).
@@ -40,7 +40,9 @@ fn scene_complete() -> Scene {
     cam.visible = false;
     let mut zone = Entite::nouvelle("Zone de livraison");
     zone.collision = Some(Collision {
-        forme: Forme::Boite { taille: [3.0, 2.0, 3.0] },
+        forme: Forme::Boite {
+            taille: [3.0, 2.0, 3.0],
+        },
         genre: GenreCollision::Declencheur,
     });
     zone.comportements = vec![Comportement {
@@ -91,7 +93,15 @@ fn valeurs_par_defaut_omises() {
     let mut s = Scene::nouvelle("Vide");
     s.entites.push(Entite::nouvelle("Racine"));
     let t = s.vers_json().expect("écriture");
-    for absent in ["position", "rotation", "echelle", "visible", "parent", "modele", "comportements"] {
+    for absent in [
+        "position",
+        "rotation",
+        "echelle",
+        "visible",
+        "parent",
+        "modele",
+        "comportements",
+    ] {
         assert!(!t.contains(absent), "« {absent} » ne doit pas être écrit : {t}");
     }
 }
@@ -115,22 +125,49 @@ fn fichiers_pieges_refuses() {
     // Champs inconnus, partout.
     refus(r#"{"format":"mcfscene","version":1,"nom":"S","entites":[],"script":"rm -rf /"}"#);
     refus(&une_entite(r#","composant_bevy":{"bevy_ecs::Foo":{}}"#));
-    refus(&une_entite(r#","lumiere":{"genre":"point","intensite":10,"code":"x"}"#));
-    refus(&une_entite(r#","collision":{"forme":{"boite":{"taille":[1,1,1],"en_plus":1}}}"#));
+    refus(&une_entite(
+        r#","lumiere":{"genre":"point","intensite":10,"code":"x"}"#,
+    ));
+    refus(&une_entite(
+        r#","collision":{"forme":{"boite":{"taille":[1,1,1],"en_plus":1}}}"#,
+    ));
     refus(&une_entite(r#","collision":{"forme":{"cone":{"rayon":1}}}"#));
-    refus(&une_entite(r#","comportements":[{"nom":"porte","code":"print(1)"}]"#));
+    refus(&une_entite(
+        r#","comportements":[{"nom":"porte","code":"print(1)"}]"#,
+    ));
     // En-tête.
     refus(r#"{"format":"autre","version":1,"nom":"S"}"#);
     refus(r#"{"format":"mcfscene","version":2,"nom":"S"}"#);
     refus(r#"{"format":"mcfscene","version":1,"nom":""}"#);
     refus("{\"format\":\"mcfscene\",\"version\":1,\"nom\":\"a\\u0007b\"}");
     // Chemins déguisés en identifiants.
-    for m in ["../x.glb", "C:/x.glb", "/etc/passwd", "props/banc", "Banc", "a b", ""] {
+    for m in [
+        "../x.glb",
+        "C:/x.glb",
+        "/etc/passwd",
+        "props/banc",
+        "Banc",
+        "a b",
+        "",
+    ] {
         refus(&une_entite(&format!(r#","modele":"{m}""#)));
     }
-    for s in ["../secret", "a/../b", "/abs", "C:/x", "a\\b", "a//b", "a/./b", "A", "a/b/c/d/e/f/g"] {
+    for s in [
+        "../secret",
+        "a/../b",
+        "/abs",
+        "C:/x",
+        "a\\b",
+        "a//b",
+        "a/./b",
+        "A",
+        "a/b/c/d/e/f/g",
+    ] {
         assert!(!id_scene_sur(s), "{s}");
-        refus(&une_entite(&format!(r#","instance":"{}""#, s.replace('\\', "\\\\"))));
+        refus(&une_entite(&format!(
+            r#","instance":"{}""#,
+            s.replace('\\', "\\\\")
+        )));
     }
     // Nombres.
     refus(&une_entite(r#","position":[1e39,0,0]"#));
@@ -138,7 +175,9 @@ fn fichiers_pieges_refuses() {
     refus(&une_entite(r#","echelle":[0,1,1]"#));
     refus(&une_entite(r#","rotation":[0,0,0,2]"#));
     refus(&une_entite(r#","lumiere":{"genre":"point","intensite":-1}"#));
-    refus(&une_entite(r#","lumiere":{"genre":"spot","intensite":10,"angle_deg":120}"#));
+    refus(&une_entite(
+        r#","lumiere":{"genre":"spot","intensite":10,"angle_deg":120}"#,
+    ));
     refus(&une_entite(r#","camera":{"fov_deg":0}"#));
     refus(&une_entite(r#","collision":{"forme":{"sphere":{"rayon":0}}}"#));
     // Textes.
@@ -157,9 +196,7 @@ fn fichiers_pieges_refuses() {
     refus(&format!(
         r#"{{"format":"mcfscene","version":1,"nom":"S","entites":[{{"id":"{ID}","nom":"A"}},{{"id":"{ID}","nom":"B"}}]}}"#
     ));
-    refus(&format!(
-        r#"{{"format":"mcfscene","version":1,"nom":"S","entites":[{{"id":"0123456789ABCDEF","nom":"A"}}]}}"#
-    ));
+    refus(r#"{"format":"mcfscene","version":1,"nom":"S","entites":[{"id":"0123456789ABCDEF","nom":"A"}]}"#);
     // Taille et imbrication.
     let profond = format!("{}{}", "[".repeat(5000), "]".repeat(5000));
     assert!(refus(&profond).contains("imbriqué"));
@@ -174,7 +211,13 @@ fn fichiers_pieges_refuses() {
 fn projet_refuse_les_chemins_hors_du_projet() {
     let d = dossier("chemins");
     let p = Projet::ouvrir(&d).expect("projet");
-    for id in ["../dehors", "..", "a/../../b", "C:/Windows/x", "\\\\serveur\\partage"] {
+    for id in [
+        "../dehors",
+        "..",
+        "a/../../b",
+        "C:/Windows/x",
+        "\\\\serveur\\partage",
+    ] {
         assert!(p.chemin(id).is_err(), "{id}");
         assert!(p.lire(id).is_err(), "{id}");
         assert!(p.ecrire(id, &Scene::nouvelle("x")).is_err(), "{id}");
@@ -216,17 +259,26 @@ fn prefabs_resolus_et_cycles_refuses() {
     let d = dossier("prefabs");
     let p = Projet::ouvrir(&d).expect("projet");
     p.ecrire("c", &scene_avec_instance("C", None)).expect("c");
-    p.ecrire("props/b", &scene_avec_instance("B", Some("c"))).expect("b");
-    p.ecrire("a", &scene_avec_instance("A", Some("props/b"))).expect("a");
+    p.ecrire("props/b", &scene_avec_instance("B", Some("c")))
+        .expect("b");
+    p.ecrire("a", &scene_avec_instance("A", Some("props/b")))
+        .expect("a");
     let r = p.resoudre("a").expect("résolution");
-    assert_eq!(r.dependances.keys().cloned().collect::<Vec<_>>(), vec!["c", "props/b"]);
+    assert_eq!(
+        r.dependances.keys().cloned().collect::<Vec<_>>(),
+        vec!["c", "props/b"]
+    );
 
     // Cycle : c instancie a.
     p.ecrire("c", &scene_avec_instance("C", Some("a"))).expect("c");
     assert!(p.resoudre("a").expect_err("cycle").contains("cycle"));
     // Instance de soi-même (scène en cours d'édition).
     let soi = scene_avec_instance("A", Some("a"));
-    assert!(p.dependances(&soi, Some("a")).expect_err("cycle").contains("cycle"));
+    assert!(
+        p.dependances(&soi, Some("a"))
+            .expect_err("cycle")
+            .contains("cycle")
+    );
     // Prefab absent.
     let absent = scene_avec_instance("X", Some("nulle_part"));
     assert!(p.dependances(&absent, None).is_err());
@@ -238,8 +290,11 @@ fn prefabs_trop_profonds_refuses() {
     let p = Projet::ouvrir(&d).expect("projet");
     p.ecrire("n0", &scene_avec_instance("N0", None)).expect("n0");
     for i in 1..=12 {
-        p.ecrire(&format!("n{i}"), &scene_avec_instance("N", Some(&format!("n{}", i - 1))))
-            .expect("n");
+        p.ecrire(
+            &format!("n{i}"),
+            &scene_avec_instance("N", Some(&format!("n{}", i - 1))),
+        )
+        .expect("n");
     }
     assert!(p.resoudre("n5").is_ok());
     assert!(p.resoudre("n12").expect_err("profondeur").contains("profond"));

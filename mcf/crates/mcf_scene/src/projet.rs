@@ -87,7 +87,9 @@ impl Projet {
     /// fichier.
     pub fn chemin(&self, id: &str) -> Result<PathBuf, String> {
         if !id_scene_sur(id) {
-            return Err(format!("identifiant de scène invalide : « {id} » (a-z, 0-9, _, - et /)"));
+            return Err(format!(
+                "identifiant de scène invalide : « {id} » (a-z, 0-9, _, - et /)"
+            ));
         }
         let mut p = self.dossier_scenes();
         let segments: Vec<&str> = id.split('/').collect();
@@ -153,7 +155,9 @@ impl Projet {
             return Err(format!("scène « {id} » : fichier ordinaire attendu"));
         }
         if meta.len() > MAX_OCTETS {
-            return Err(format!("scène « {id} » : fichier trop gros (max {MAX_OCTETS} octets)"));
+            return Err(format!(
+                "scène « {id} » : fichier trop gros (max {MAX_OCTETS} octets)"
+            ));
         }
         let mut octets = Vec::with_capacity(meta.len() as usize);
         fs::File::open(&chemin)

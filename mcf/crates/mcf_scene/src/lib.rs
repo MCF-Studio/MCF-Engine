@@ -12,7 +12,7 @@ pub mod projet;
 pub mod rendu;
 
 pub use format::{
-    Apparition, CameraScene, Collision, Comportement, Entite, Forme, GenreCollision, GenreLumiere, IdEntite, Lumiere,
-    Scene, Valeur,
+    Apparition, CameraScene, Collision, Comportement, Entite, Forme, GenreCollision, GenreLumiere, IdEntite,
+    Lumiere, Scene, Valeur,
 };
 pub use projet::{Projet, SceneResolue};

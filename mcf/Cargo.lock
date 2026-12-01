@@ -3945,6 +3945,7 @@ dependencies = [
  "mcf_core",
  "mcf_geo",
  "mcf_meteo",
+ "mcf_scene",
  "png",
  "rfd",
  "serde",
@@ -3958,6 +3959,14 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "mcf_godot"
+version = "0.1.0"
+dependencies = [
+ "mcf_carte",
+ "mcf_scene",
 ]
 
 [[package]]

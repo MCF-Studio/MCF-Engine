@@ -36,6 +36,8 @@ mcf_geo = { path = "crates/mcf_geo" }
 mcf_map = { path = "crates/mcf_map" }
 mcf_meteo = { path = "crates/mcf_meteo", default-features = false }
 mcf_navire = { path = "crates/mcf_navire", default-features = false }
+mcf_godot = { path = "crates/mcf_godot" }
+mcf_scene = { path = "crates/mcf_scene" }
 
 # `bevy_egui` dépend des sous-crates publiées de Bevy. Le moteur est un fork
 # local : sans ces redirections Cargo mélangerait deux copies incompatibles de
