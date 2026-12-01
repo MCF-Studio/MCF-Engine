@@ -13,7 +13,7 @@ pub mod projet;
 pub mod rendu;
 
 pub use format::{
-    Alignement, AlignementTexte, Barre, Bouton, Contenu, Couleur, Disposition, Element, IdEntite, ImageUi, Interface,
-    Panneau, Sens, Texte, Vertical,
+    Alignement, AlignementTexte, Barre, Bouton, Contenu, Couleur, Disposition, Element, IdEntite, ImageUi,
+    Interface, Panneau, Sens, Texte, Vertical,
 };
 pub use projet::Projet;

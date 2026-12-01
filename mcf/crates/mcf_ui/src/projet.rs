@@ -64,14 +64,20 @@ fn lire_borne(chemin: &Path, max: u64) -> Result<Vec<u8>, String> {
         return Err(format!("{} : fichier ordinaire attendu", chemin.display()));
     }
     if meta.len() > max {
-        return Err(format!("{} : fichier trop gros (max {max} octets)", chemin.display()));
+        return Err(format!(
+            "{} : fichier trop gros (max {max} octets)",
+            chemin.display()
+        ));
     }
     let mut octets = Vec::with_capacity(meta.len() as usize);
     fs::File::open(chemin)
         .and_then(|f| f.take(max + 1).read_to_end(&mut octets))
         .map_err(|e| format!("{} : {e}", chemin.display()))?;
     if octets.len() as u64 > max {
-        return Err(format!("{} : fichier trop gros (max {max} octets)", chemin.display()));
+        return Err(format!(
+            "{} : fichier trop gros (max {max} octets)",
+            chemin.display()
+        ));
     }
     Ok(octets)
 }
@@ -86,7 +92,9 @@ pub fn verifier_png(octets: &[u8]) -> Result<(u32, u32), String> {
     let lire = |i: usize| u32::from_be_bytes([octets[i], octets[i + 1], octets[i + 2], octets[i + 3]]);
     let (l, h) = (lire(16), lire(20));
     if l == 0 || h == 0 || l > MAX_COTE_IMAGE || h > MAX_COTE_IMAGE {
-        return Err(format!("image de {l} × {h} px refusée (1 à {MAX_COTE_IMAGE} px de côté)"));
+        return Err(format!(
+            "image de {l} × {h} px refusée (1 à {MAX_COTE_IMAGE} px de côté)"
+        ));
     }
     Ok((l, h))
 }
@@ -290,7 +298,9 @@ impl Projet {
     /// mêmes contrôles qu'à la lecture s'appliquent avant toute écriture.
     pub fn importer_image(&self, source: &Path, nom: &str) -> Result<(), String> {
         if !nom_image_sur(nom) {
-            return Err(format!("nom d'image invalide : « {nom} » (a-z, 0-9, _, - puis .png)"));
+            return Err(format!(
+                "nom d'image invalide : « {nom} » (a-z, 0-9, _, - puis .png)"
+            ));
         }
         let cible = self.dossier_images().join(nom);
         if fs::symlink_metadata(&cible).is_ok() {
@@ -341,10 +351,11 @@ mod tests {
     /// PNG minimal valide (1 × 1, blanc).
     fn png_1x1() -> Vec<u8> {
         vec![
-            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00,
-            0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
-            0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xFF, 0xFF, 0xFF, 0x7F, 0x00, 0x09, 0xFB, 0x03, 0xFD,
-            0x05, 0x43, 0x45, 0xCA, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+            0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xFF, 0xFF, 0xFF,
+            0x7F, 0x00, 0x09, 0xFB, 0x03, 0xFD, 0x05, 0x43, 0x45, 0xCA, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+            0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
         ]
     }
 
@@ -354,10 +365,12 @@ mod tests {
         let p = Projet::ouvrir(&d).expect("projet");
         let mut i = p.creer("menus/principal", "Menu principal").expect("création");
         assert!(p.creer("menus/principal", "x").is_err(), "pas d'écrasement");
-        i.elements.push(Element::nouveau("Titre", Contenu::Texte(Texte::default())));
+        i.elements
+            .push(Element::nouveau("Titre", Contenu::Texte(Texte::default())));
         p.ecrire("menus/principal", &i).expect("écriture");
         assert_eq!(p.lire("menus/principal").expect("lecture"), i);
-        p.dupliquer("menus/principal", "menus/copie").expect("duplication");
+        p.dupliquer("menus/principal", "menus/copie")
+            .expect("duplication");
         assert_eq!(p.lister().expect("liste"), vec!["menus/copie", "menus/principal"]);
         p.renommer("menus/copie", "hud").expect("renommage");
         assert_eq!(p.lister().expect("liste"), vec!["hud", "menus/principal"]);
@@ -368,10 +381,32 @@ mod tests {
     }
 
     #[test]
+    fn exemples_du_jeu_valides() {
+        let jeu = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../jeu");
+        let p = Projet::ouvrir(&jeu).expect("projet du jeu");
+        let ids = p.lister().expect("liste");
+        assert!(ids.contains(&"hud".to_string()) && ids.contains(&"menus/principal".to_string()));
+        for id in ids {
+            let i = p.lire(&id).unwrap_or_else(|e| panic!("{e}"));
+            assert!(i.ordre_parents_dabord().is_some());
+        }
+    }
+
+    #[test]
     fn identifiants_pieges_refuses() {
         let d = dossier_test("pieges");
         let p = Projet::ouvrir(&d).expect("projet");
-        for id in ["../x", "a/../../b", "C:/x", "a\\b", "", "A", "images/x", "a//b", "/a"] {
+        for id in [
+            "../x",
+            "a/../../b",
+            "C:/x",
+            "a\\b",
+            "",
+            "A",
+            "images/x",
+            "a//b",
+            "/a",
+        ] {
             assert!(p.chemin(id).is_err(), "{id}");
         }
         assert!(p.lire_image("../x.png").is_err());
@@ -389,7 +424,10 @@ mod tests {
         p.importer_image(&source, &nom).expect("import");
         assert!(p.importer_image(&source, &nom).is_err(), "pas d'écrasement");
         assert_eq!(p.lister_images().expect("liste"), vec!["logo_mcf.png"]);
-        assert_eq!(p.lire_image("logo_mcf.png").expect("lecture").len(), png_1x1().len());
+        assert_eq!(
+            p.lire_image("logo_mcf.png").expect("lecture").len(),
+            png_1x1().len()
+        );
 
         // Faux PNG.
         let faux = d.join("faux.png");
@@ -398,7 +436,7 @@ mod tests {
         // Bombe : en-tête annonçant 100 000 × 100 000.
         let mut bombe = png_1x1();
         bombe[16..20].copy_from_slice(&100_000u32.to_be_bytes());
-        assert!(verifier_png(&bombe).unwrap_err().contains("refusée"));
+        assert!(matches!(verifier_png(&bombe), Err(e) if e.contains("refusée")));
         let _ = fs::remove_dir_all(&d);
     }
 }

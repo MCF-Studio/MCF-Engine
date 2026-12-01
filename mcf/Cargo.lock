@@ -5724,6 +5724,7 @@ dependencies = [
  "mcf_geo",
  "mcf_meteo",
  "mcf_scene",
+ "mcf_ui",
  "png",
  "rfd",
  "serde",

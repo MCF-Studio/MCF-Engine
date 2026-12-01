@@ -335,6 +335,9 @@ pub struct Texte {
     /// Alignement vertical dans la boîte.
     #[serde(default, skip_serializing_if = "est_defaut")]
     pub vertical: Vertical,
+    /// En gras.
+    #[serde(default, skip_serializing_if = "est_defaut")]
+    pub gras: bool,
 }
 
 fn police_defaut() -> f32 {
@@ -352,6 +355,7 @@ impl Default for Texte {
             couleur: BLANC,
             alignement: AlignementTexte::Gauche,
             vertical: Vertical::Centre,
+            gras: false,
         }
     }
 }
@@ -560,7 +564,8 @@ impl Interface {
     /// Indices des éléments, chaque parent avant ses enfants (ordre des frères conservé). `None` si l'arbre est
     /// incohérent (parent absent, cycle).
     pub fn ordre_parents_dabord(&self) -> Option<Vec<usize>> {
-        let index: HashMap<IdEntite, usize> = self.elements.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
+        let index: HashMap<IdEntite, usize> =
+            self.elements.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
         let mut enfants: HashMap<Option<IdEntite>, Vec<usize>> = HashMap::new();
         for (i, e) in self.elements.iter().enumerate() {
             if let Some(p) = e.parent
@@ -571,7 +576,10 @@ impl Interface {
             enfants.entry(e.parent).or_default().push(i);
         }
         let mut ordre = Vec::with_capacity(self.elements.len());
-        let mut pile: Vec<usize> = enfants.get(&None).map(|v| v.iter().rev().copied().collect()).unwrap_or_default();
+        let mut pile: Vec<usize> = enfants
+            .get(&None)
+            .map(|v| v.iter().rev().copied().collect())
+            .unwrap_or_default();
         while let Some(i) = pile.pop() {
             ordre.push(i);
             if let Some(v) = enfants.get(&Some(self.elements[i].id)) {
@@ -584,16 +592,24 @@ impl Interface {
     /// Validation complète (schéma déjà fermé par serde).
     pub fn valider(&self) -> Result<(), String> {
         if self.format != FORMAT {
-            return Err(format!("format « {} » inattendu (attendu « {FORMAT} »)", self.format));
+            return Err(format!(
+                "format « {} » inattendu (attendu « {FORMAT} »)",
+                self.format
+            ));
         }
         if self.version != VERSION {
-            return Err(format!("version {} non prise en charge (attendu {VERSION})", self.version));
+            return Err(format!(
+                "version {} non prise en charge (attendu {VERSION})",
+                self.version
+            ));
         }
         if !nom_sur(&self.nom) {
             return Err("nom d'interface vide, trop long ou avec caractère de contrôle".into());
         }
         let [l, h] = self.reference;
-        if !(REFERENCE_MIN[0]..=REFERENCE_MAX[0]).contains(&l) || !(REFERENCE_MIN[1]..=REFERENCE_MAX[1]).contains(&h) {
+        if !(REFERENCE_MIN[0]..=REFERENCE_MAX[0]).contains(&l)
+            || !(REFERENCE_MIN[1]..=REFERENCE_MAX[1]).contains(&h)
+        {
             return Err(format!(
                 "résolution de référence {l} × {h} hors bornes ({} × {} à {} × {})",
                 REFERENCE_MIN[0], REFERENCE_MIN[1], REFERENCE_MAX[0], REFERENCE_MAX[1]
@@ -632,7 +648,8 @@ impl Interface {
     /// Texte JSON indenté, terminé par un saut de ligne. Refuse une interface que la relecture refuserait.
     pub fn vers_json(&self) -> Result<String, String> {
         self.valider()?;
-        let mut t = serde_json::to_string_pretty(self).map_err(|e| format!("sérialisation impossible : {e}"))?;
+        let mut t =
+            serde_json::to_string_pretty(self).map_err(|e| format!("sérialisation impossible : {e}"))?;
         t.push('\n');
         if t.len() as u64 > MAX_OCTETS {
             return Err("interface trop grosse pour être enregistrée".into());
@@ -697,14 +714,18 @@ fn valider_element(e: &Element) -> Result<(), String> {
         }
         Contenu::Texte(t) => {
             if !texte_sur(&t.texte) {
-                return Err(format!("texte trop long (max {MAX_TEXTE}) ou avec caractère de contrôle"));
+                return Err(format!(
+                    "texte trop long (max {MAX_TEXTE}) ou avec caractère de contrôle"
+                ));
             }
             verifier_borne(t.taille, POLICE.0, POLICE.1, "taille de police")?;
             verifier_couleur(&t.couleur, "couleur")?;
         }
         Contenu::Bouton(b) => {
             if !texte_sur(&b.texte) {
-                return Err(format!("étiquette trop longue (max {MAX_TEXTE}) ou avec caractère de contrôle"));
+                return Err(format!(
+                    "étiquette trop longue (max {MAX_TEXTE}) ou avec caractère de contrôle"
+                ));
             }
             verifier_borne(b.taille_texte, POLICE.0, POLICE.1, "taille de police")?;
             for (c, quoi) in [
@@ -727,7 +748,10 @@ fn valider_element(e: &Element) -> Result<(), String> {
         }
         Contenu::Image(i) => {
             if !i.image.is_empty() && !nom_image_sur(&i.image) {
-                return Err(format!("image « {} » invalide (nom de fichier .png du projet attendu)", i.image));
+                return Err(format!(
+                    "image « {} » invalide (nom de fichier .png du projet attendu)",
+                    i.image
+                ));
             }
             verifier_couleur(&i.teinte, "teinte")?;
         }
@@ -835,7 +859,11 @@ mod tests {
 
     #[test]
     fn champ_inconnu_refuse() {
-        let t = exemple().vers_json().expect("écriture").replacen("\"nom\": \"Fond\"", "\"nom\": \"Fond\", \"script\": \"x\"", 1);
+        let t = exemple().vers_json().expect("écriture").replacen(
+            "\"nom\": \"Fond\"",
+            "\"nom\": \"Fond\", \"script\": \"x\"",
+            1,
+        );
         assert!(Interface::depuis_json(&t).is_err());
         let t = r#"{"format":"mcfui","version":1,"nom":"x","elements":[{"id":"0000000000000001","nom":"a","contenu":{"script":{}}}]}"#;
         assert!(Interface::depuis_json(t).is_err());
@@ -882,12 +910,29 @@ mod tests {
 
     #[test]
     fn noms_actions_images_pieges_refuses() {
-        for a in ["", "Menu", "menu..jouer", ".menu", "menu.", "menu/jouer", "a b", &"a".repeat(65)] {
+        for a in [
+            "",
+            "Menu",
+            "menu..jouer",
+            ".menu",
+            "menu.",
+            "menu/jouer",
+            "a b",
+            &"a".repeat(65),
+        ] {
             assert!(!action_sure(a), "{a}");
         }
         assert!(action_sure("menu.jouer"));
         assert!(action_sure("inventaire.slot-3_x"));
-        for n in ["../x.png", "x.PNG", "x.jpg", "C:x.png", "dossier/x.png", ".png", "x.png.exe"] {
+        for n in [
+            "../x.png",
+            "x.PNG",
+            "x.jpg",
+            "C:x.png",
+            "dossier/x.png",
+            ".png",
+            "x.png.exe",
+        ] {
             assert!(!nom_image_sur(n), "{n}");
         }
         assert!(nom_image_sur("logo_mcf.png"));
@@ -929,9 +974,9 @@ mod tests {
     #[test]
     fn fichiers_enormes_ou_imbriques_refuses() {
         let t = format!("{}{}", "[".repeat(40), "]".repeat(40));
-        assert!(Interface::depuis_json(&t).unwrap_err().contains("imbriqué"));
+        assert!(matches!(Interface::depuis_json(&t), Err(e) if e.contains("imbriqué")));
         let gros = " ".repeat(MAX_OCTETS as usize + 1);
-        assert!(Interface::depuis_json(&gros).unwrap_err().contains("trop gros"));
+        assert!(matches!(Interface::depuis_json(&gros), Err(e) if e.contains("trop gros")));
     }
 
     #[test]
