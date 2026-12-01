@@ -562,7 +562,11 @@ pub fn lancer(dossier: Option<PathBuf>, distant: Option<OptionsDistant>) -> AppE
         }),
         ..default()
     }))
-    .add_plugins((EguiPlugin::default(), crate::icone::IconePlugin))
+    .add_plugins((
+        EguiPlugin::default(),
+        crate::polices::PolicesPlugin,
+        crate::icone::IconePlugin,
+    ))
     .insert_resource(Projet {
         nouvelles: vec![Nouvelle {
             niveau: if erreur { Niveau::Erreur } else { Niveau::Succes },

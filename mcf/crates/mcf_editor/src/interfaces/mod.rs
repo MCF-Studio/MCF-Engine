@@ -72,7 +72,12 @@ pub fn lancer(dossier: Option<PathBuf>) -> AppExit {
             }),
             ..default()
         }))
-        .add_plugins((EguiPlugin::default(), crate::icone::IconePlugin, McfUiPlugin))
+        .add_plugins((
+            EguiPlugin::default(),
+            crate::polices::PolicesPlugin,
+            crate::icone::IconePlugin,
+            McfUiPlugin,
+        ))
         .insert_resource(Editeur {
             doc,
             apercu: default(),

@@ -99,7 +99,12 @@ pub fn lancer(dossier: Option<PathBuf>) -> AppExit {
             }),
             ..default()
         }))
-        .add_plugins((EguiPlugin::default(), crate::icone::IconePlugin, McfScenePlugin))
+        .add_plugins((
+            EguiPlugin::default(),
+            crate::polices::PolicesPlugin,
+            crate::icone::IconePlugin,
+            McfScenePlugin,
+        ))
         .insert_resource(catalogue)
         .insert_resource(Editeur {
             doc,

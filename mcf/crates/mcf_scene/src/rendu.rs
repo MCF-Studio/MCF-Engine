@@ -66,6 +66,25 @@ pub struct Contexte<'a> {
     pub cameras_actives: bool,
 }
 
+/// Les modèles de la bibliothèque portent leurs maillages de collision (nœuds `…-col`, convention Godot) : ils ne
+/// s'affichent pas (sans matériau, ils couvraient les modèles de boîtes blanches).
+pub fn est_collision(nom: &str) -> bool {
+    nom.contains("-col")
+}
+
+fn masquer_collisions(
+    pret: On<bevy::world_serialization::WorldInstanceReady>,
+    mut commands: Commands,
+    enfants: Query<&Children>,
+    noms: Query<&Name>,
+) {
+    for e in enfants.iter_descendants(pret.event_target()) {
+        if noms.get(e).is_ok_and(|n| est_collision(n.as_str())) {
+            commands.entity(e).insert(Visibility::Hidden);
+        }
+    }
+}
+
 /// Transformation locale d'une entité (rotation renormalisée).
 pub fn transform(e: &Entite) -> Transform {
     let [x, y, z, w] = e.rotation;
@@ -136,7 +155,8 @@ fn creer_contenu_rec(
                 ec.insert(WorldAssetRoot(
                     ctx.assets
                         .load(GltfAssetLabel::Scene(0).from_asset(chemin.clone())),
-                ));
+                ))
+                .observe(masquer_collisions);
             }
             None => {
                 ec.insert(ModeleManquant(m.clone()));
