@@ -173,6 +173,7 @@ fn commit_drag(drag: &mut DragState, history: &mut TransformHistory, document: &
 
 mod conception;
 mod icone;
+mod scenes;
 
 fn main() -> AppExit {
     // Options `--…` (pilotage par l'IA) n'importe où ; le premier autre argument est le chemin à ouvrir.
@@ -189,6 +190,10 @@ fn main() -> AppExit {
     if option("--vignettes") {
         // Vignettes de la bibliothèque d'assets (`--forcer` : toutes, sinon les manquantes).
         return conception::bibliotheque::vignettes::lancer(option("--forcer"));
+    }
+    if option("--scenes") {
+        // Gestionnaire de scènes (docs/SPEC_GESTIONNAIRE_SCENES.md) ; dossier projet par défaut : mcf/jeu.
+        return scenes::lancer(chemin);
     }
     match chemin {
         Some(p) if is_mcfmap_path(&p) => editeur_calque(),
