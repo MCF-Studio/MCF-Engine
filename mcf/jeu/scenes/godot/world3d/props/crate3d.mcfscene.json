@@ -1,0 +1,63 @@
+{
+  "format": "mcfscene",
+  "version": 1,
+  "nom": "Crate3D",
+  "entites": [
+    {
+      "id": "dfe3cc360580c158",
+      "nom": "Crate3D"
+    },
+    {
+      "id": "812a63c67b5582bd",
+      "nom": "Model",
+      "parent": "dfe3cc360580c158",
+      "echelle": [
+        0.81,
+        0.81,
+        0.81
+      ],
+      "modele": "crate_wood_large"
+    },
+    {
+      "id": "e845efafbe804789",
+      "nom": "Box",
+      "parent": "dfe3cc360580c158",
+      "position": [
+        0.0,
+        0.5,
+        0.0
+      ]
+    },
+    {
+      "id": "4c9a24b0019336ab",
+      "nom": "Collision",
+      "parent": "e845efafbe804789"
+    },
+    {
+      "id": "a0772860401041f0",
+      "nom": "Shape",
+      "parent": "4c9a24b0019336ab",
+      "collision": {
+        "forme": {
+          "boite": {
+            "taille": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "cfd8e7100410ac5f",
+      "nom": "Band",
+      "parent": "dfe3cc360580c158",
+      "position": [
+        0.0,
+        0.5,
+        0.0
+      ]
+    }
+  ]
+}

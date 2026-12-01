@@ -1,0 +1,57 @@
+{
+  "format": "mcfscene",
+  "version": 1,
+  "nom": "InjuredSite3D",
+  "entites": [
+    {
+      "id": "243fb22bd5320c9a",
+      "nom": "InjuredSite3D",
+      "comportements": [
+        {
+          "nom": "mission_site_3d"
+        }
+      ]
+    },
+    {
+      "id": "3c59c26ed954020b",
+      "nom": "Interaction",
+      "parent": "243fb22bd5320c9a",
+      "comportements": [
+        {
+          "nom": "interaction_3d",
+          "parametres": {
+            "action_label": "Soigner le blessé"
+          }
+        }
+      ]
+    },
+    {
+      "id": "98266879d6deb8a7",
+      "nom": "Shape",
+      "parent": "3c59c26ed954020b",
+      "position": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "collision": {
+        "forme": {
+          "boite": {
+            "taille": [
+              3.0,
+              2.0,
+              3.0
+            ]
+          }
+        },
+        "genre": "declencheur"
+      }
+    },
+    {
+      "id": "93d824843452bf2c",
+      "nom": "Avatar",
+      "parent": "243fb22bd5320c9a",
+      "instance": "godot/prototype3d/avatar3d"
+    }
+  ]
+}

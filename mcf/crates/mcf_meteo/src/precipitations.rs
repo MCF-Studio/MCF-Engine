@@ -291,14 +291,14 @@ pub(crate) fn mettre_a_jour_precipitations(
     reglages: Res<ReglagesPrecipitations>,
     mut etat: ResMut<EtatPrecipitations>,
     temps: Res<Time>,
-    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    cameras: Query<(&GlobalTransform, Has<crate::CameraMeteo>), With<Camera3d>>,
     porteurs: Query<&MeshMaterial3d<MateriauPrecipitations>>,
     mut materiaux: ResMut<Assets<MateriauPrecipitations>>,
     carte: Option<Res<CarteAbris>>,
     lumieres: Query<&DirectionalLight>,
 ) {
-    // Vent mesuré à la première caméra 3D (la pluie l'entoure) ; à l'origine s'il n'y en a pas.
-    let centre = cameras.iter().next().map_or(Vec3::ZERO, |c| c.translation());
+    // Vent mesuré à la caméra météo (la pluie l'entoure), voir `CameraMeteo`.
+    let centre = crate::centre_meteo(&cameras);
     let vent_local = champ.echantillonner(&meteo, centre).vitesse;
     let eclairement = lumieres.iter().map(|l| l.illuminance).reduce(f32::max);
     let u0 = calculer_uniformes(&meteo, vent_local, &reglages, eclairement, Vec3::ZERO, 0.0);

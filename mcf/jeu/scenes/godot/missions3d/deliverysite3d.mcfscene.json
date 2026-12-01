@@ -1,0 +1,79 @@
+{
+  "format": "mcfscene",
+  "version": 1,
+  "nom": "DeliverySite3D",
+  "entites": [
+    {
+      "id": "aaf747eef0ea819f",
+      "nom": "DeliverySite3D",
+      "comportements": [
+        {
+          "nom": "mission_site_3d"
+        }
+      ]
+    },
+    {
+      "id": "4f9f8c0da03dc729",
+      "nom": "Interaction",
+      "parent": "aaf747eef0ea819f",
+      "comportements": [
+        {
+          "nom": "interaction_3d",
+          "parametres": {
+            "action_label": "Livrer le colis"
+          }
+        }
+      ]
+    },
+    {
+      "id": "0890cc4e34d274a9",
+      "nom": "Shape",
+      "parent": "4f9f8c0da03dc729",
+      "position": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "collision": {
+        "forme": {
+          "boite": {
+            "taille": [
+              3.0,
+              2.0,
+              3.0
+            ]
+          }
+        },
+        "genre": "declencheur"
+      }
+    },
+    {
+      "id": "987d58dff676af4e",
+      "nom": "Crate",
+      "parent": "aaf747eef0ea819f",
+      "position": [
+        0.0,
+        0.0,
+        -1.2
+      ],
+      "instance": "godot/world3d/props/crate3d"
+    },
+    {
+      "id": "089a0080a01ff92a",
+      "nom": "Crate2",
+      "parent": "aaf747eef0ea819f",
+      "position": [
+        0.9,
+        0.0,
+        -1.4
+      ],
+      "rotation": [
+        0.0,
+        0.19509007,
+        0.0,
+        0.98078537
+      ],
+      "instance": "godot/world3d/props/crate3d"
+    }
+  ]
+}

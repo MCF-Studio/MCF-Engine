@@ -1,0 +1,835 @@
+//! Dossier de projet de carte : lecture validée et bornée, écriture atomique de ce qui a changé.
+//!
+//! ```text
+//! <dossier>/carte.mcfcarte.json   manifeste
+//!          /reseau.json            réseau routier
+//!          /quartiers.json         quartiers
+//!          /contours.json          contours nommés (entrées de souterrain…)
+//!          /paysage.json           marqueurs, rivières, grottes (facultatif)
+//!          /references.json        calques de référence (facultatif)
+//!          /references/r_<id>.png  leurs images, réencodées à l'import
+//!          /batiments/c_X_Z.json   bâti par cellule
+//!          /decor/c_X_Z.json       décor posé depuis la bibliothèque, par cellule (facultatif)
+//!          /relief/t_X_Z.png       heightmap source 16 bits par tuile (bords partagés)
+//!          /calques/<nom>.mcfmap   objets posés
+//!          /exports/               rendus (dérivés, régénérables)
+//! ```
+//!
+//! Menaces couvertes : fichiers piégés (taille plafonnée, champs inconnus refusés, validation complète avant
+//! usage), bombes PNG (dimensions vérifiées dans l'en-tête avant décodage), sortie du dossier (noms construits
+//! par le code, liens symboliques refusés), perte de données (écriture atomique, rien n'est écrit si la carte est
+//! invalide).
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::batiments::{self, FichierBatiments};
+use crate::carte::{Carte, Sale};
+use crate::contours::Contours;
+use crate::decor::{self, FichierDecor};
+use crate::ids::Id;
+use crate::manifeste::{Manifeste, nom_sur};
+use crate::quartiers::Quartiers;
+use crate::references::{self, ImageRgba, References};
+use crate::relief::Relief;
+use crate::reseau::Reseau;
+
+/// Nom du manifeste.
+pub const FICHIER_MANIFESTE: &str = "carte.mcfcarte.json";
+/// Tailles maximales des fichiers lus.
+pub const MAX_MANIFESTE: u64 = 1024 * 1024;
+/// Réseau.
+pub const MAX_RESEAU: u64 = 64 * 1024 * 1024;
+/// Quartiers.
+pub const MAX_QUARTIERS: u64 = 16 * 1024 * 1024;
+/// Contours.
+pub const MAX_CONTOURS: u64 = 16 * 1024 * 1024;
+/// Taille maximale de `paysage.json`.
+pub const MAX_PAYSAGE: u64 = 16 * 1024 * 1024;
+/// Poids maximal de `references.json` (octets).
+pub const MAX_REFERENCES_JSON: u64 = 1024 * 1024;
+/// Une cellule de bâti.
+pub const MAX_CELLULE: u64 = 32 * 1024 * 1024;
+/// Une tuile PNG.
+pub const MAX_TUILE: u64 = 16 * 1024 * 1024;
+/// Calques d'objets maximum.
+pub const MAX_CALQUES: usize = 256;
+
+fn erreur(chemin: &Path, e: impl std::fmt::Display) -> String {
+    format!("{} : {e}", chemin.display())
+}
+
+fn verifier_pas_lien(chemin: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(chemin) {
+        Ok(m) if m.file_type().is_symlink() => Err(erreur(chemin, "lien symbolique refusé")),
+        Ok(_) => Ok(()),
+        Err(e) => Err(erreur(chemin, e)),
+    }
+}
+
+fn lire_borne(chemin: &Path, max: u64) -> Result<Vec<u8>, String> {
+    verifier_pas_lien(chemin)?;
+    let meta = fs::metadata(chemin).map_err(|e| erreur(chemin, e))?;
+    if !meta.is_file() || meta.len() > max {
+        return Err(erreur(
+            chemin,
+            format!("fichier absent ou trop gros (max {max} octets)"),
+        ));
+    }
+    fs::read(chemin).map_err(|e| erreur(chemin, e))
+}
+
+fn lire_json<T: DeserializeOwned>(chemin: &Path, max: u64) -> Result<T, String> {
+    let octets = lire_borne(chemin, max)?;
+    serde_json::from_slice(&octets).map_err(|e| erreur(chemin, format!("JSON refusé : {e}")))
+}
+
+fn ecrire_json<T: Serialize>(chemin: &Path, v: &T) -> Result<(), String> {
+    let mut texte = serde_json::to_vec_pretty(v).map_err(|e| erreur(chemin, e))?;
+    texte.push(b'\n');
+    mcf_map::write_atomic(chemin, &texte).map_err(|e| erreur(chemin, e))
+}
+
+fn nom_tuile(x: usize, z: usize) -> String {
+    format!("t_{x:03}_{z:03}.png")
+}
+
+fn nom_cellule(x: usize, z: usize) -> String {
+    format!("c_{x:03}_{z:03}.json")
+}
+
+/// Échantillons par côté de tuile (bords partagés compris).
+fn cote_tuile(m: &Manifeste) -> usize {
+    (f64::from(m.tuile_m) / m.resolution_relief_m).round() as usize + 1
+}
+
+fn encoder_tuile(r: &Relief, m: &Manifeste, tx: usize, tz: usize) -> Result<Vec<u8>, String> {
+    let n = cote_tuile(m);
+    let (x0, z0) = (tx * (n - 1), tz * (n - 1));
+    let (a, b) = (m.altitude_min_m, m.altitude_max_m);
+    let mut donnees = Vec::with_capacity(n * n * 2);
+    for iz in z0..z0 + n {
+        for ix in x0..x0 + n {
+            let h = f64::from(r.h[r.index(ix.min(r.nx - 1), iz.min(r.nz - 1))]);
+            let code = (((h - a) / (b - a)) * 65535.0).round().clamp(0.0, 65535.0) as u16;
+            donnees.extend_from_slice(&code.to_be_bytes());
+        }
+    }
+    let mut sortie = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut sortie, n as u32, n as u32);
+        enc.set_color(png::ColorType::Grayscale);
+        enc.set_depth(png::BitDepth::Sixteen);
+        let mut w = enc.write_header().map_err(|e| e.to_string())?;
+        w.write_image_data(&donnees).map_err(|e| e.to_string())?;
+        w.finish().map_err(|e| e.to_string())?;
+    }
+    Ok(sortie)
+}
+
+fn decoder_tuile(octets: Vec<u8>, m: &Manifeste, r: &mut Relief, tx: usize, tz: usize) -> Result<(), String> {
+    let n = cote_tuile(m);
+    let mut dec = png::Decoder::new(Cursor::new(octets));
+    dec.set_limits(png::Limits {
+        bytes: n * n * 2 + 1024,
+    });
+    let mut lecteur = dec.read_info().map_err(|e| e.to_string())?;
+    let info = lecteur.info();
+    // Dimensions et format vérifiés AVANT de décoder les pixels.
+    if info.width as usize != n
+        || info.height as usize != n
+        || info.color_type != png::ColorType::Grayscale
+        || info.bit_depth != png::BitDepth::Sixteen
+    {
+        return Err(format!("tuile attendue : {n}×{n}, niveaux de gris 16 bits"));
+    }
+    let mut tampon = vec![0u8; n * n * 2];
+    lecteur.next_frame(&mut tampon).map_err(|e| e.to_string())?;
+    let (x0, z0) = (tx * (n - 1), tz * (n - 1));
+    let (a, b) = (m.altitude_min_m, m.altitude_max_m);
+    for dz in 0..n {
+        for dx in 0..n {
+            let (ix, iz) = (x0 + dx, z0 + dz);
+            if ix < r.nx && iz < r.nz {
+                let k = (dz * n + dx) * 2;
+                let code = u16::from_be_bytes([tampon[k], tampon[k + 1]]);
+                let i = r.index(ix, iz);
+                r.h[i] = (a + f64::from(code) / 65535.0 * (b - a)) as f32;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `references.json` (facultatif : absent dans les projets antérieurs) et ses images, validés.
+fn lire_references(dossier: &Path, m: &Manifeste) -> Result<(References, BTreeMap<Id, ImageRgba>), String> {
+    let chemin = dossier.join("references.json");
+    if !chemin.exists() {
+        return Ok((References::default(), BTreeMap::new()));
+    }
+    let refs: References = lire_json(&chemin, MAX_REFERENCES_JSON)?;
+    refs.valider(m).map_err(|e| erreur(&chemin, e))?;
+    let d = dossier.join("references");
+    verifier_pas_lien(&d)?;
+    let mut images = BTreeMap::new();
+    for (id, r) in &refs.references {
+        let f = d.join(references::nom_fichier(*id));
+        let image =
+            references::decoder_png(&lire_borne(&f, references::MAX_OCTETS)?).map_err(|e| erreur(&f, e))?;
+        if image.largeur != r.largeur_px || image.hauteur != r.hauteur_px {
+            return Err(erreur(&f, "dimensions différentes de references.json"));
+        }
+        images.insert(*id, image);
+    }
+    Ok((refs, images))
+}
+
+impl Carte {
+    /// Écrit `references.json`, les images manquantes, et supprime nos images devenues orphelines.
+    fn ecrire_references(&self, cible: &Path) -> Result<(), String> {
+        let d = cible.join("references");
+        fs::create_dir_all(&d).map_err(|e| erreur(&d, e))?;
+        verifier_pas_lien(&d)?;
+        let mut a_garder = std::collections::BTreeSet::new();
+        for id in self.references.references.keys() {
+            let nom = references::nom_fichier(*id);
+            let f = d.join(&nom);
+            // Absente, ou peinte depuis le dernier enregistrement : (ré)écrite.
+            if !f.exists() || self.sale.images.contains(id) {
+                let image = self
+                    .images_references
+                    .get(id)
+                    .ok_or_else(|| format!("image du calque {id} absente"))?;
+                let octets = references::encoder_png(image)?;
+                mcf_map::write_atomic(&f, &octets).map_err(|e| erreur(&f, e))?;
+            }
+            a_garder.insert(nom);
+        }
+        ecrire_json(&cible.join("references.json"), &self.references)?;
+        // Seuls nos propres fichiers `r_<16 hex>.png` sont supprimés.
+        for entree in fs::read_dir(&d).map_err(|e| erreur(&d, e))?.flatten() {
+            let nom = entree.file_name().to_string_lossy().into_owned();
+            let a_nous = nom.len() == 22
+                && nom.starts_with("r_")
+                && nom.ends_with(".png")
+                && nom[2..18].bytes().all(|b| b.is_ascii_hexdigit());
+            if a_nous && !a_garder.contains(&nom) {
+                fs::remove_file(entree.path()).map_err(|e| erreur(&entree.path(), e))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Convertit une image quelconque (vue satellite, plan) vers la convention des cartes sources et importe les deux
+    /// résultats comme calques : la carte couleurs (visible) et la carte de relief **proposée** (masquée, même calage
+    /// puisque même cadrage). Rien n'est appliqué au relief : l'auteur cale, vérifie, puis « Appliquer comme relief ».
+    /// Renvoie les identifiants (couleurs, relief) et la conversion (altitudes du noir et du blanc, parts).
+    pub fn convertir_et_importer_fichier(
+        &mut self,
+        chemin: &Path,
+    ) -> Result<(Id, Id, crate::conversion::Conversion), String> {
+        let octets = lire_borne(chemin, references::MAX_OCTETS)?;
+        let image = references::decoder_png(&octets).map_err(|e| erreur(chemin, e))?;
+        let c = crate::conversion::convertir(&image, &crate::conversion::Reglages::default())
+            .map_err(|e| erreur(chemin, e))?;
+        let base: String = chemin
+            .file_stem()
+            .map(|n| {
+                n.to_string_lossy()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(40)
+                    .collect()
+            })
+            .filter(|n: &String| !n.trim().is_empty())
+            .unwrap_or_else(|| "carte".into());
+        let couleurs = self.importer_reference(
+            &format!("{base} (couleurs)"),
+            &references::encoder_png(&c.couleurs)?,
+        )?;
+        let relief = self.importer_reference(
+            &format!("{base} (relief proposé)"),
+            &references::encoder_png(&c.relief)?,
+        )?;
+        self.modifier_reference(relief, "Masquer le relief proposé", |r| {
+            r.visible = false;
+            Ok(())
+        })?;
+        Ok((couleurs, relief, c))
+    }
+
+    /// Importe une image PNG choisie par l'utilisateur comme calque de référence (lecture bornée, liens refusés). Le
+    /// nom affiché est celui du fichier.
+    pub fn importer_reference_fichier(&mut self, chemin: &Path) -> Result<Id, String> {
+        let octets = lire_borne(chemin, references::MAX_OCTETS)?;
+        let nom: String = chemin
+            .file_stem()
+            .map(|n| {
+                n.to_string_lossy()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(references::MAX_NOM)
+                    .collect()
+            })
+            .filter(|n: &String| !n.trim().is_empty())
+            .unwrap_or_else(|| "calque".into());
+        self.importer_reference(&nom, &octets)
+            .map_err(|e| erreur(chemin, e))
+    }
+
+    /// Ouvre un projet de carte. Tout est validé avant d'être rendu ; un fichier refusé fait échouer l'ouverture.
+    pub fn ouvrir(dossier: &Path) -> Result<Carte, String> {
+        verifier_pas_lien(dossier)?;
+        let manifeste: Manifeste = lire_json(&dossier.join(FICHIER_MANIFESTE), MAX_MANIFESTE)?;
+        manifeste.valider().map_err(|e| format!("manifeste : {e}"))?;
+        let reseau: Reseau = lire_json(&dossier.join("reseau.json"), MAX_RESEAU)?;
+        let quartiers: Quartiers = lire_json(&dossier.join("quartiers.json"), MAX_QUARTIERS)?;
+        let contours: Contours = lire_json(&dossier.join("contours.json"), MAX_CONTOURS)?;
+        let chemin_paysage = dossier.join("paysage.json");
+        let paysage: crate::paysage::Paysage = if chemin_paysage.exists() {
+            lire_json(&chemin_paysage, MAX_PAYSAGE)?
+        } else {
+            crate::paysage::Paysage::default()
+        };
+        let references = lire_references(dossier, &manifeste)?;
+        let mut tous = BTreeMap::new();
+        let dossier_bat = dossier.join("batiments");
+        if dossier_bat.exists() {
+            verifier_pas_lien(&dossier_bat)?;
+            for entree in fs::read_dir(&dossier_bat).map_err(|e| erreur(&dossier_bat, e))? {
+                let chemin = entree.map_err(|e| erreur(&dossier_bat, e))?.path();
+                let nom = chemin.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if !(nom.starts_with("c_") && nom.ends_with(".json")) {
+                    continue;
+                }
+                let f: FichierBatiments = lire_json(&chemin, MAX_CELLULE)?;
+                if f.format != batiments::FORMAT || !batiments::VERSIONS_LUES.contains(&f.version) {
+                    return Err(erreur(&chemin, "format de bâti non géré"));
+                }
+                // Migration 1 → 2 : rien à convertir, mais un fichier v1 ne peut pas contenir de modèle.
+                if f.version == 1 && f.batiments.values().any(|b| b.modele.is_some()) {
+                    return Err(erreur(&chemin, "bâti v1 avec un modèle (réservé à la v2)"));
+                }
+                for (id, b) in f.batiments {
+                    if tous.insert(id, b).is_some() {
+                        return Err(erreur(&chemin, format!("bâtiment {id} en double")));
+                    }
+                }
+            }
+        }
+        let mut tout_decor = BTreeMap::new();
+        let dossier_decor = dossier.join("decor");
+        if dossier_decor.exists() {
+            verifier_pas_lien(&dossier_decor)?;
+            for entree in fs::read_dir(&dossier_decor).map_err(|e| erreur(&dossier_decor, e))? {
+                let chemin = entree.map_err(|e| erreur(&dossier_decor, e))?.path();
+                let nom = chemin.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if !(nom.starts_with("c_") && nom.ends_with(".json")) {
+                    continue;
+                }
+                verifier_pas_lien(&chemin)?;
+                let f: FichierDecor = lire_json(&chemin, MAX_CELLULE)?;
+                if f.format != decor::FORMAT || f.version != decor::VERSION {
+                    return Err(erreur(&chemin, "format de décor non géré"));
+                }
+                for (id, o) in f.objets {
+                    if tout_decor.insert(id, o).is_some() {
+                        return Err(erreur(&chemin, format!("objet de décor {id} en double")));
+                    }
+                    if tout_decor.len() > decor::MAX_OBJETS {
+                        return Err(erreur(&chemin, "trop d'objets de décor"));
+                    }
+                }
+            }
+        }
+        let mut relief = Relief::plat(&manifeste, 0.0);
+        let (tx, tz) = manifeste.tuiles();
+        for z in 0..tz {
+            for x in 0..tx {
+                let chemin = dossier.join("relief").join(nom_tuile(x, z));
+                let octets = lire_borne(&chemin, MAX_TUILE)?;
+                decoder_tuile(octets, &manifeste, &mut relief, x, z).map_err(|e| erreur(&chemin, e))?;
+            }
+        }
+        let mut calques = BTreeMap::new();
+        let dossier_calques = dossier.join("calques");
+        if dossier_calques.exists() {
+            verifier_pas_lien(&dossier_calques)?;
+            for entree in fs::read_dir(&dossier_calques).map_err(|e| erreur(&dossier_calques, e))? {
+                let chemin = entree.map_err(|e| erreur(&dossier_calques, e))?.path();
+                let Some(nom) = chemin
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.strip_suffix(".mcfmap"))
+                else {
+                    continue;
+                };
+                if !nom_sur(nom) {
+                    return Err(erreur(&chemin, "nom de calque non sûr"));
+                }
+                verifier_pas_lien(&chemin)?;
+                let charge = mcf_map::load_file(&chemin, None).map_err(|e| erreur(&chemin, e))?;
+                calques.insert(nom.to_owned(), charge.map);
+                if calques.len() > MAX_CALQUES {
+                    return Err("trop de calques".into());
+                }
+            }
+        }
+        let mut carte = Carte::assembler(
+            dossier.to_path_buf(),
+            manifeste,
+            reseau,
+            quartiers,
+            contours,
+            references,
+            tous,
+            relief,
+            calques,
+        );
+        carte.decor = tout_decor;
+        carte.paysage = paysage;
+        carte.valider()?;
+        Ok(carte)
+    }
+
+    /// Enregistre dans `dossier` (ou le dossier courant). Un nouveau dossier doit être vide ou inexistant.
+    /// N'écrit que ce qui a changé ; n'écrit rien si la carte est invalide.
+    pub fn enregistrer(&mut self, dossier: Option<&Path>) -> Result<(), String> {
+        self.fin_trait();
+        self.valider()?;
+        let cible: PathBuf = match (dossier, &self.dossier) {
+            (Some(d), Some(actuel)) if d == actuel.as_path() => actuel.clone(),
+            (Some(d), _) => {
+                if d.exists() {
+                    verifier_pas_lien(d)?;
+                    if fs::read_dir(d).map_err(|e| erreur(d, e))?.next().is_some() {
+                        return Err(erreur(d, "dossier non vide : choisissez un dossier neuf"));
+                    }
+                }
+                // Nouveau dossier : tout est à écrire.
+                let (tx, tz) = self.manifeste.tuiles();
+                self.sale = Sale {
+                    manifeste: true,
+                    reseau: true,
+                    quartiers: true,
+                    contours: true,
+                    references: true,
+                    paysage: true,
+                    batiments: true,
+                    decor: true,
+                    relief: (0..tz).flat_map(|z| (0..tx).map(move |x| (x, z))).collect(),
+                    calques: self.calques.keys().cloned().collect(),
+                    images: std::collections::BTreeSet::new(),
+                };
+                d.to_path_buf()
+            }
+            (None, Some(actuel)) => actuel.clone(),
+            (None, None) => return Err("aucun dossier choisi".into()),
+        };
+        fs::create_dir_all(&cible).map_err(|e| erreur(&cible, e))?;
+        verifier_pas_lien(&cible)?;
+        if self.sale.manifeste {
+            ecrire_json(&cible.join(FICHIER_MANIFESTE), &self.manifeste)?;
+        }
+        if self.sale.reseau {
+            ecrire_json(&cible.join("reseau.json"), &self.reseau)?;
+        }
+        if self.sale.quartiers {
+            ecrire_json(&cible.join("quartiers.json"), &self.quartiers)?;
+        }
+        if self.sale.contours {
+            ecrire_json(&cible.join("contours.json"), &self.contours)?;
+        }
+        if self.sale.references {
+            self.ecrire_references(&cible)?;
+        }
+        if self.sale.paysage {
+            ecrire_json(&cible.join("paysage.json"), &self.paysage)?;
+        }
+        if self.sale.batiments {
+            let d = cible.join("batiments");
+            fs::create_dir_all(&d).map_err(|e| erreur(&d, e))?;
+            let cellules = batiments::par_cellule(&self.manifeste, &self.batiments);
+            let mut a_garder = std::collections::BTreeSet::new();
+            for ((x, z), contenu) in cellules {
+                let nom = nom_cellule(x, z);
+                ecrire_json(
+                    &d.join(&nom),
+                    &FichierBatiments {
+                        format: batiments::FORMAT.into(),
+                        version: batiments::VERSION,
+                        batiments: contenu,
+                    },
+                )?;
+                a_garder.insert(nom);
+            }
+            // Cellules devenues vides : seuls nos propres fichiers `c_*.json` sont supprimés.
+            for entree in fs::read_dir(&d).map_err(|e| erreur(&d, e))?.flatten() {
+                let nom = entree.file_name().to_string_lossy().into_owned();
+                if nom.starts_with("c_") && nom.ends_with(".json") && !a_garder.contains(&nom) {
+                    fs::remove_file(entree.path()).map_err(|e| erreur(&entree.path(), e))?;
+                }
+            }
+        }
+        if self.sale.decor {
+            let d = cible.join("decor");
+            fs::create_dir_all(&d).map_err(|e| erreur(&d, e))?;
+            let mut a_garder = std::collections::BTreeSet::new();
+            for ((x, z), contenu) in decor::par_cellule(&self.manifeste, &self.decor) {
+                let nom = nom_cellule(x, z);
+                ecrire_json(
+                    &d.join(&nom),
+                    &FichierDecor {
+                        format: decor::FORMAT.into(),
+                        version: decor::VERSION,
+                        objets: contenu,
+                    },
+                )?;
+                a_garder.insert(nom);
+            }
+            // Cellules devenues vides : seuls nos propres fichiers `c_*.json` sont supprimés.
+            for entree in fs::read_dir(&d).map_err(|e| erreur(&d, e))?.flatten() {
+                let nom = entree.file_name().to_string_lossy().into_owned();
+                if nom.starts_with("c_") && nom.ends_with(".json") && !a_garder.contains(&nom) {
+                    fs::remove_file(entree.path()).map_err(|e| erreur(&entree.path(), e))?;
+                }
+            }
+        }
+        if !self.sale.relief.is_empty() {
+            let d = cible.join("relief");
+            fs::create_dir_all(&d).map_err(|e| erreur(&d, e))?;
+            for (x, z) in self.sale.relief.clone() {
+                let octets = encoder_tuile(&self.relief, &self.manifeste, x, z)?;
+                mcf_map::write_atomic(&d.join(nom_tuile(x, z)), &octets).map_err(|e| erreur(&d, e))?;
+            }
+        }
+        for nom in self.sale.calques.clone() {
+            if !nom_sur(&nom) {
+                return Err(format!("nom de calque non sûr : {nom}"));
+            }
+            let chemin = cible.join("calques").join(format!("{nom}.mcfmap"));
+            match self.calques.get(&nom) {
+                Some(c) => mcf_map::save_file(&chemin, c).map_err(|e| erreur(&chemin, e))?,
+                None => {
+                    if chemin.exists() {
+                        fs::remove_file(&chemin).map_err(|e| erreur(&chemin, e))?;
+                    }
+                }
+            }
+        }
+        self.dossier = Some(cible);
+        self.sale = Sale::default();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gabarits::{Densite, Famille};
+    use crate::ids::Id;
+    use crate::relief::Pinceau;
+    use mcf_geo::ClasseRoute;
+
+    #[test]
+    fn paysage_aller_retour_et_piege() {
+        let d = dossier_test("paysage");
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 512.0)).expect("carte");
+        c.poser_marqueur("Départ", ("carte_spawn", [60, 200, 90]), [10.0, -20.0])
+            .expect("marqueur");
+        c.tracer_riviere(&[[-200.0, 0.0], [200.0, 10.0]], 6.0, 1.0)
+            .expect("rivière");
+        c.creuser_grotte(
+            &[[0.0, 100.0], [40.0, 120.0]],
+            crate::paysage::GenreSouterrain::Egout,
+            (3.0, 2.5),
+            Some(4.0),
+        )
+        .expect("grotte");
+        c.enregistrer(Some(&d)).expect("enregistrer");
+        let r = Carte::ouvrir(&d).expect("ouvrir");
+        assert_eq!(r.paysage, c.paysage);
+        // Carte d'avant le paysage : pas de fichier, paysage vide.
+        fs::remove_file(d.join("paysage.json")).expect("retirer");
+        assert!(Carte::ouvrir(&d).expect("ouvrir").paysage.marqueurs.is_empty());
+        // Fichier piégé : refusé.
+        fs::write(
+            d.join("paysage.json"),
+            r#"{"format":"mcfpaysage","version":1,"marqueurs":{"00000000000000000000000000000001":{"nom":"x","icone":"carte_repere","couleur":[1,2,3],"position":[1e12,0]}}}"#,
+        )
+        .expect("écrire");
+        assert!(Carte::ouvrir(&d).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    fn dossier_test(nom: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mcf_carte_test_{nom}_{}", Id::nouveau()));
+        let _ = fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn aller_retour_complet() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("essai", 512.0)).expect("carte");
+        for k in [-100.0, 0.0, 100.0] {
+            c.tracer_route(ClasseRoute::Rue, &[[-100.0, k], [100.0, k]], 2.0)
+                .expect("h");
+            c.tracer_route(ClasseRoute::Rue, &[[k, -100.0], [k, 100.0]], 2.0)
+                .expect("v");
+        }
+        c.pinceau(Pinceau::Lever, [150.0, 150.0], 40.0, 12.0, 0.0);
+        let a = c
+            .affecter([50.0, 50.0], Famille::Commerce, Densite::Moyenne)
+            .expect("affecter");
+        c.lotir(a).expect("lotir");
+        let d = dossier_test("aller_retour");
+        c.enregistrer(Some(&d)).expect("enregistrer");
+        let relue = Carte::ouvrir(&d).expect("ouvrir");
+        assert_eq!(relue.reseau, c.reseau);
+        assert_eq!(relue.quartiers, c.quartiers);
+        assert_eq!(relue.batiments, c.batiments);
+        // Précision 16 bits sur 512 m de plage : < 8 mm.
+        let ecart = relue
+            .relief
+            .h
+            .iter()
+            .zip(&c.relief.h)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(ecart < 0.008, "écart de relief {ecart}");
+        // Dossier non vide refusé.
+        let mut autre = Carte::nouvelle(Manifeste::nouveau("autre", 256.0)).expect("carte");
+        assert!(autre.enregistrer(Some(&d)).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn decor_aller_retour_annulation_et_pieges() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("decor", 512.0)).expect("carte");
+        let a = c.poser_objet("bench_wood", [10.0, 20.0], 45.0).expect("poser");
+        let b = c.poser_objet("tree_oak", [-200.0, 150.0], 0.0).expect("poser");
+        c.mettre_a_l_echelle(&[b], 1.5).expect("échelle");
+        c.transformer_objets(&[a], &crate::Transformation::deplacement([2.0, 0.0]))
+            .expect("déplacer");
+        assert_eq!(c.decor[&a].position, [12.0, 20.0]);
+        c.annuler();
+        assert_eq!(c.decor[&a].position, [10.0, 20.0]);
+        c.refaire();
+        assert!(
+            c.poser_objet("../piege", [0.0, 0.0], 0.0).is_err(),
+            "identifiant non sûr refusé"
+        );
+        assert!(
+            c.poser_objet("banc", [9_000.0, 0.0], 0.0).is_err(),
+            "hors de la carte refusé"
+        );
+        let d = dossier_test("decor");
+        c.enregistrer(Some(&d)).expect("enregistrer");
+        assert_eq!(Carte::ouvrir(&d).expect("ouvrir").decor, c.decor);
+        // Supprimer tout : les cellules vides disparaissent.
+        c.supprimer_objets(&[a, b]).expect("supprimer");
+        c.enregistrer(None).expect("enregistrer");
+        assert!(fs::read_dir(d.join("decor")).expect("dossier").next().is_none());
+        // Fichier piégé (champ inconnu) : la carte est refusée.
+        fs::write(
+            d.join("decor").join("c_000_000.json"),
+            r#"{"format":"mcfdecor","version":1,"objets":{},"code":"x"}"#,
+        )
+        .expect("écrire");
+        assert!(Carte::ouvrir(&d).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn batiments_modelises_aller_retour_et_migration_v1() {
+        let fiche = crate::catalogue::Fiche {
+            id: "superette".into(),
+            nom: "Supérette".into(),
+            famille: Famille::Commerce,
+            fichier: "superette/Superette.glb".into(),
+            largeur_m: 17.0,
+            profondeur_m: 12.7,
+            hauteur_m: 5.22,
+            centre_m: [0.0, 0.35],
+        };
+        let mut c = Carte::nouvelle(Manifeste::nouveau("modeles", 512.0)).expect("carte");
+        let id = c.poser_modele(&fiche, [40.0, -30.0], 30.0).expect("poser");
+        c.transformer_batiments(
+            &[id],
+            &batiments::Transformation {
+                delta: [2.0, 1.0],
+                dy_m: -1.5,
+                cap_deg: 45.0,
+                pivot: [40.0, -30.0],
+                tangage_deg: 4.0,
+                roulis_deg: 0.0,
+            },
+        )
+        .expect("tourner");
+        let b = &c.batiments[&id];
+        assert_eq!(b.decalage_y_m, -1.5);
+        assert_eq!(b.modele.as_ref().map(|m| m.tangage_deg), Some(4.0));
+        assert_eq!(c.batiments[&id].modele.as_ref().map(|m| m.cap_deg), Some(75.0));
+        let d = dossier_test("modeles");
+        c.enregistrer(Some(&d)).expect("enregistrer");
+        assert_eq!(Carte::ouvrir(&d).expect("ouvrir").batiments, c.batiments);
+        // Un fichier v1 (sans modèle) se lit toujours ; un v1 qui contient un modèle est refusé.
+        let cellule = fs::read_dir(d.join("batiments"))
+            .expect("dossier")
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|e| e == "json"))
+            .expect("cellule");
+        let v2 = fs::read_to_string(&cellule).expect("lire");
+        assert!(v2.contains("\"version\": 2"), "{v2}");
+        fs::write(&cellule, v2.replace("\"version\": 2", "\"version\": 1")).expect("écrire");
+        assert!(Carte::ouvrir(&d).is_err());
+        c.modifier("Retirer le modèle", |tx| {
+            if let Some(b) = tx.batiment(id) {
+                b.modele = None;
+            }
+            Ok(())
+        })
+        .expect("retirer");
+        let sans = serde_json::to_string_pretty(&batiments::FichierBatiments {
+            format: batiments::FORMAT.into(),
+            version: 1,
+            batiments: c.batiments.clone(),
+        })
+        .expect("json");
+        fs::write(&cellule, sans).expect("écrire");
+        assert_eq!(Carte::ouvrir(&d).expect("v1 lue").batiments, c.batiments);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn fichiers_pieges_refuses() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("piege", 256.0)).expect("carte");
+        let d = dossier_test("piege");
+        c.enregistrer(Some(&d)).expect("enregistrer");
+        // Champ inconnu.
+        let m = fs::read_to_string(d.join(FICHIER_MANIFESTE)).expect("lire");
+        fs::write(d.join(FICHIER_MANIFESTE), m.replacen("{", "{\"pirate\": 1,", 1)).expect("écrire");
+        assert!(Carte::ouvrir(&d).is_err());
+        fs::write(d.join(FICHIER_MANIFESTE), m).expect("écrire");
+        assert!(Carte::ouvrir(&d).is_ok());
+        // Tuile aux mauvaises dimensions.
+        let mut petit = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut petit, 4, 4);
+            enc.set_color(png::ColorType::Grayscale);
+            enc.set_depth(png::BitDepth::Sixteen);
+            let mut w = enc.write_header().expect("en-tête");
+            w.write_image_data(&[0u8; 32]).expect("données");
+        }
+        fs::write(d.join("relief").join(nom_tuile(0, 0)), petit).expect("écrire");
+        assert!(Carte::ouvrir(&d).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    fn png_rgba(l: u32, h: u32) -> Vec<u8> {
+        let image = ImageRgba {
+            largeur: l,
+            hauteur: h,
+            rgba: std::sync::Arc::new((0..l * h * 4).map(|i| (i % 251) as u8).collect()),
+        };
+        references::encoder_png(&image).expect("png")
+    }
+
+    #[test]
+    fn calques_de_reference_aller_retour_annulation_et_pieges() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("refs", 512.0)).expect("carte");
+        let id = c
+            .importer_reference("Plan directeur", &png_rgba(40, 20))
+            .expect("import");
+        assert!((c.references.references[&id].m_par_px - 512.0 / 40.0).abs() < 1e-9);
+        c.modifier_reference(id, "Opacité", |r| {
+            r.opacite = 0.8;
+            Ok(())
+        })
+        .expect("modifier");
+        assert!(
+            c.modifier_reference(id, "Opacité", |r| {
+                r.opacite = 2.0;
+                Ok(())
+            })
+            .is_err(),
+            "une valeur invalide est refusée et rien n'est changé"
+        );
+        assert_eq!(c.references.references[&id].opacite, 0.8);
+        let d = dossier_test("refs");
+        c.enregistrer(Some(&d)).expect("enregistrer");
+        let relue = Carte::ouvrir(&d).expect("ouvrir");
+        assert_eq!(relue.references, c.references);
+        assert_eq!(relue.images_references, c.images_references);
+
+        // Calque gris peint après un premier enregistrement : l'image (déjà sur le disque) est réécrite.
+        let gris = ImageRgba {
+            largeur: 16,
+            hauteur: 16,
+            rgba: std::sync::Arc::new(vec![90; 16 * 16 * 4]),
+        };
+        let relief = c
+            .importer_reference("relief", &references::encoder_png(&gris).expect("png"))
+            .expect("import");
+        c.enregistrer(None).expect("enregistrer");
+        c.peindre_reference(
+            relief,
+            crate::relief_image::PinceauCalque::Assombrir,
+            [0.0, 0.0],
+            80.0,
+            1.0,
+            0.0,
+        )
+        .expect("peindre");
+        c.fin_trait();
+        c.enregistrer(None).expect("enregistrer");
+        assert!(c.sale.propre());
+        let relue = Carte::ouvrir(&d).expect("ouvrir");
+        assert_eq!(relue.images_references[&relief], c.images_references[&relief]);
+        c.retirer_reference(relief).expect("retirer");
+        c.enregistrer(None).expect("enregistrer");
+
+        // Retrait puis annulation : l'image revient sans être réimportée ; enregistrée, l'orpheline disparaît.
+        c.retirer_reference(id).expect("retirer");
+        c.enregistrer(None).expect("enregistrer");
+        assert!(!d.join("references").join(references::nom_fichier(id)).exists());
+        c.annuler();
+        c.enregistrer(None).expect("enregistrer");
+        assert!(
+            Carte::ouvrir(&d)
+                .expect("ouvrir")
+                .references
+                .references
+                .contains_key(&id)
+        );
+
+        // Image remplacée par une autre taille : refusée à l'ouverture.
+        let f = d.join("references").join(references::nom_fichier(id));
+        let bonne = fs::read(&f).expect("lire");
+        fs::write(&f, png_rgba(41, 20)).expect("écrire");
+        assert!(Carte::ouvrir(&d).is_err());
+        fs::write(&f, bonne).expect("écrire");
+        // Chemin glissé dans le JSON : champ inconnu, refusé.
+        let j = d.join("references.json");
+        let texte = fs::read_to_string(&j).expect("lire");
+        fs::write(
+            &j,
+            texte.replacen("\"nom\"", "\"fichier\": \"../../x.png\", \"nom\"", 1),
+        )
+        .expect("écrire");
+        assert!(Carte::ouvrir(&d).is_err());
+        fs::write(&j, texte).expect("écrire");
+        assert!(Carte::ouvrir(&d).is_ok());
+        // Image illisible à l'import : rien n'est ajouté.
+        let avant = c.references.clone();
+        assert!(c.importer_reference("x", b"pas une image").is_err());
+        assert_eq!(c.references, avant);
+        let _ = fs::remove_dir_all(&d);
+    }
+}

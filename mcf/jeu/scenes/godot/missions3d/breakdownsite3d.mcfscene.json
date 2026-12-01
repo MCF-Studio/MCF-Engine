@@ -1,0 +1,67 @@
+{
+  "format": "mcfscene",
+  "version": 1,
+  "nom": "BreakdownSite3D",
+  "entites": [
+    {
+      "id": "dd93b43a2d7de200",
+      "nom": "BreakdownSite3D",
+      "comportements": [
+        {
+          "nom": "mission_site_3d"
+        }
+      ]
+    },
+    {
+      "id": "345769a54e701f03",
+      "nom": "Interaction",
+      "parent": "dd93b43a2d7de200",
+      "comportements": [
+        {
+          "nom": "interaction_3d",
+          "parametres": {
+            "action_label": "Réparer le véhicule"
+          }
+        }
+      ]
+    },
+    {
+      "id": "64cc0e19a7a33991",
+      "nom": "Shape",
+      "parent": "345769a54e701f03",
+      "position": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "collision": {
+        "forme": {
+          "boite": {
+            "taille": [
+              4.0,
+              2.0,
+              6.0
+            ]
+          }
+        },
+        "genre": "declencheur"
+      }
+    },
+    {
+      "id": "99ac32bc4016107d",
+      "nom": "Car",
+      "parent": "dd93b43a2d7de200"
+    },
+    {
+      "id": "0344c2eb05973814",
+      "nom": "Smoke",
+      "parent": "dd93b43a2d7de200",
+      "position": [
+        0.0,
+        1.0,
+        1.4
+      ],
+      "instance": "godot/weapons3d/effects/vehiclesmoke3d"
+    }
+  ]
+}

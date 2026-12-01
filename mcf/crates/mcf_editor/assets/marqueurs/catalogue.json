@@ -1,0 +1,2262 @@
+{
+ "format": "mcfmarqueurs",
+ "version": 1,
+ "atlas": [
+  1088,
+  1088
+ ],
+ "categories": [
+  {
+   "id": "services",
+   "nom": "Services publics"
+  },
+  {
+   "id": "commerces",
+   "nom": "Commerces"
+  },
+  {
+   "id": "vehicules",
+   "nom": "Véhicules et transports"
+  },
+  {
+   "id": "logements",
+   "nom": "Logements et bâtiments"
+  },
+  {
+   "id": "ressources",
+   "nom": "Récolte et ressources"
+  },
+  {
+   "id": "process",
+   "nom": "Transformation et industrie"
+  },
+  {
+   "id": "loisirs",
+   "nom": "Loisirs et lieux naturels"
+  },
+  {
+   "id": "activites",
+   "nom": "Activités RP"
+  },
+  {
+   "id": "carte",
+   "nom": "Navigation et zones"
+  }
+ ],
+ "icones": [
+  {
+   "id": "services_police",
+   "nom": "Commissariat",
+   "categorie": "services",
+   "x": 2,
+   "y": 2,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_gendarmerie",
+   "nom": "Gendarmerie",
+   "categorie": "services",
+   "x": 70,
+   "y": 2,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_pompiers",
+   "nom": "Caserne de pompiers",
+   "categorie": "services",
+   "x": 138,
+   "y": 2,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_hopital",
+   "nom": "Hôpital",
+   "categorie": "services",
+   "x": 206,
+   "y": 2,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_ambulance",
+   "nom": "Urgences / ambulance",
+   "categorie": "services",
+   "x": 274,
+   "y": 2,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_medecin",
+   "nom": "Cabinet médical",
+   "categorie": "services",
+   "x": 342,
+   "y": 2,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_pharmacie",
+   "nom": "Pharmacie",
+   "categorie": "services",
+   "x": 410,
+   "y": 2,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_mairie",
+   "nom": "Mairie",
+   "categorie": "services",
+   "x": 478,
+   "y": 2,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_tribunal",
+   "nom": "Tribunal",
+   "categorie": "services",
+   "x": 546,
+   "y": 2,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_prison",
+   "nom": "Prison",
+   "categorie": "services",
+   "x": 614,
+   "y": 2,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_banque",
+   "nom": "Banque",
+   "categorie": "services",
+   "x": 682,
+   "y": 2,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_distributeur",
+   "nom": "Distributeur de billets",
+   "categorie": "services",
+   "x": 750,
+   "y": 2,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_poste",
+   "nom": "Bureau de poste",
+   "categorie": "services",
+   "x": 818,
+   "y": 2,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_ecole",
+   "nom": "École",
+   "categorie": "services",
+   "x": 886,
+   "y": 2,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_universite",
+   "nom": "Université",
+   "categorie": "services",
+   "x": 954,
+   "y": 2,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_bibliotheque",
+   "nom": "Bibliothèque",
+   "categorie": "services",
+   "x": 1022,
+   "y": 2,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_recrutement",
+   "nom": "Agence pour l’emploi",
+   "categorie": "services",
+   "x": 2,
+   "y": 70,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_permis",
+   "nom": "Centre des permis",
+   "categorie": "services",
+   "x": 70,
+   "y": 70,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_assurance",
+   "nom": "Assurance",
+   "categorie": "services",
+   "x": 138,
+   "y": 70,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_douane",
+   "nom": "Douane / contrôle",
+   "categorie": "services",
+   "x": 206,
+   "y": 70,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_militaire",
+   "nom": "Base militaire",
+   "categorie": "services",
+   "x": 274,
+   "y": 70,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_radio",
+   "nom": "Station radio",
+   "categorie": "services",
+   "x": 342,
+   "y": 70,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_electricite",
+   "nom": "Poste électrique",
+   "categorie": "services",
+   "x": 410,
+   "y": 70,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_eau",
+   "nom": "Service des eaux",
+   "categorie": "services",
+   "x": 478,
+   "y": 70,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "services_dechetterie",
+   "nom": "Déchetterie",
+   "categorie": "services",
+   "x": 546,
+   "y": 70,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_supermarche",
+   "nom": "Supermarché",
+   "categorie": "commerces",
+   "x": 614,
+   "y": 70,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_epicerie",
+   "nom": "Épicerie",
+   "categorie": "commerces",
+   "x": 682,
+   "y": 70,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_alimentation",
+   "nom": "Magasin alimentaire",
+   "categorie": "commerces",
+   "x": 750,
+   "y": 70,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_restaurant",
+   "nom": "Restaurant",
+   "categorie": "commerces",
+   "x": 818,
+   "y": 70,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_fast_food",
+   "nom": "Restauration rapide",
+   "categorie": "commerces",
+   "x": 886,
+   "y": 70,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_pizzeria",
+   "nom": "Pizzeria",
+   "categorie": "commerces",
+   "x": 954,
+   "y": 70,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_boulangerie",
+   "nom": "Boulangerie",
+   "categorie": "commerces",
+   "x": 1022,
+   "y": 70,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_boucherie",
+   "nom": "Boucherie",
+   "categorie": "commerces",
+   "x": 2,
+   "y": 138,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_poissonnerie",
+   "nom": "Poissonnerie",
+   "categorie": "commerces",
+   "x": 70,
+   "y": 138,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_cafe",
+   "nom": "Café",
+   "categorie": "commerces",
+   "x": 138,
+   "y": 138,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_bar",
+   "nom": "Bar",
+   "categorie": "commerces",
+   "x": 206,
+   "y": 138,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_vetements",
+   "nom": "Magasin de vêtements",
+   "categorie": "commerces",
+   "x": 274,
+   "y": 138,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_chaussures",
+   "nom": "Magasin de chaussures",
+   "categorie": "commerces",
+   "x": 342,
+   "y": 138,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_bijouterie",
+   "nom": "Bijouterie",
+   "categorie": "commerces",
+   "x": 410,
+   "y": 138,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_coiffeur",
+   "nom": "Coiffeur",
+   "categorie": "commerces",
+   "x": 478,
+   "y": 138,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_tatoueur",
+   "nom": "Salon de tatouage",
+   "categorie": "commerces",
+   "x": 546,
+   "y": 138,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_accessoires",
+   "nom": "Accessoires",
+   "categorie": "commerces",
+   "x": 614,
+   "y": 138,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_objets",
+   "nom": "Magasin d’objets",
+   "categorie": "commerces",
+   "x": 682,
+   "y": 138,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_quincaillerie",
+   "nom": "Quincaillerie",
+   "categorie": "commerces",
+   "x": 750,
+   "y": 138,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_outillage",
+   "nom": "Magasin d’outils",
+   "categorie": "commerces",
+   "x": 818,
+   "y": 138,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_electronique",
+   "nom": "Électronique",
+   "categorie": "commerces",
+   "x": 886,
+   "y": 138,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_telephonie",
+   "nom": "Téléphonie",
+   "categorie": "commerces",
+   "x": 954,
+   "y": 138,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_ameublement",
+   "nom": "Magasin de meubles",
+   "categorie": "commerces",
+   "x": 1022,
+   "y": 138,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_fleuriste",
+   "nom": "Fleuriste",
+   "categorie": "commerces",
+   "x": 2,
+   "y": 206,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_animalerie",
+   "nom": "Animalerie",
+   "categorie": "commerces",
+   "x": 70,
+   "y": 206,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_armurerie",
+   "nom": "Armurerie",
+   "categorie": "commerces",
+   "x": 138,
+   "y": 206,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_chasse",
+   "nom": "Boutique de chasse",
+   "categorie": "commerces",
+   "x": 206,
+   "y": 206,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_peche",
+   "nom": "Boutique de pêche",
+   "categorie": "commerces",
+   "x": 274,
+   "y": 206,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_surplus",
+   "nom": "Surplus / équipement",
+   "categorie": "commerces",
+   "x": 342,
+   "y": 206,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_station_service",
+   "nom": "Station-service",
+   "categorie": "commerces",
+   "x": 410,
+   "y": 206,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_marche",
+   "nom": "Marché",
+   "categorie": "commerces",
+   "x": 478,
+   "y": 206,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_occasion",
+   "nom": "Brocante / occasion",
+   "categorie": "commerces",
+   "x": 546,
+   "y": 206,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_grossiste",
+   "nom": "Grossiste",
+   "categorie": "commerces",
+   "x": 614,
+   "y": 206,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "commerces_serrurier",
+   "nom": "Serrurier",
+   "categorie": "commerces",
+   "x": 682,
+   "y": 206,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_garage",
+   "nom": "Garage",
+   "categorie": "vehicules",
+   "x": 750,
+   "y": 206,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_mecanicien",
+   "nom": "Mécanicien",
+   "categorie": "vehicules",
+   "x": 818,
+   "y": 206,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_concession_auto",
+   "nom": "Concession automobile",
+   "categorie": "vehicules",
+   "x": 886,
+   "y": 206,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_concession_moto",
+   "nom": "Concession motos",
+   "categorie": "vehicules",
+   "x": 954,
+   "y": 206,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_concession_camion",
+   "nom": "Concession poids lourds",
+   "categorie": "vehicules",
+   "x": 1022,
+   "y": 206,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_concession_bateau",
+   "nom": "Concession bateaux",
+   "categorie": "vehicules",
+   "x": 2,
+   "y": 274,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_concession_aerien",
+   "nom": "Concession aérienne",
+   "categorie": "vehicules",
+   "x": 70,
+   "y": 274,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_parking",
+   "nom": "Parking",
+   "categorie": "vehicules",
+   "x": 138,
+   "y": 274,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_fourriere",
+   "nom": "Fourrière",
+   "categorie": "vehicules",
+   "x": 206,
+   "y": 274,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_depannage",
+   "nom": "Dépannage",
+   "categorie": "vehicules",
+   "x": 274,
+   "y": 274,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_lavage",
+   "nom": "Lavage auto",
+   "categorie": "vehicules",
+   "x": 342,
+   "y": 274,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_customisation",
+   "nom": "Atelier de customisation",
+   "categorie": "vehicules",
+   "x": 410,
+   "y": 274,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_recharge",
+   "nom": "Recharge électrique",
+   "categorie": "vehicules",
+   "x": 478,
+   "y": 274,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_location_auto",
+   "nom": "Location de véhicules",
+   "categorie": "vehicules",
+   "x": 546,
+   "y": 274,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_location_velo",
+   "nom": "Location de vélos",
+   "categorie": "vehicules",
+   "x": 614,
+   "y": 274,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_taxi",
+   "nom": "Station de taxis",
+   "categorie": "vehicules",
+   "x": 682,
+   "y": 274,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_bus",
+   "nom": "Gare routière",
+   "categorie": "vehicules",
+   "x": 750,
+   "y": 274,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_train",
+   "nom": "Gare ferroviaire",
+   "categorie": "vehicules",
+   "x": 818,
+   "y": 274,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_metro",
+   "nom": "Métro",
+   "categorie": "vehicules",
+   "x": 886,
+   "y": 274,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_aeroport",
+   "nom": "Aéroport",
+   "categorie": "vehicules",
+   "x": 954,
+   "y": 274,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_heliport",
+   "nom": "Héliport",
+   "categorie": "vehicules",
+   "x": 1022,
+   "y": 274,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_port",
+   "nom": "Port",
+   "categorie": "vehicules",
+   "x": 2,
+   "y": 342,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_marina",
+   "nom": "Marina",
+   "categorie": "vehicules",
+   "x": 70,
+   "y": 342,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_ferry",
+   "nom": "Terminal ferry",
+   "categorie": "vehicules",
+   "x": 138,
+   "y": 342,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_peage",
+   "nom": "Péage",
+   "categorie": "vehicules",
+   "x": 206,
+   "y": 342,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "vehicules_controle_technique",
+   "nom": "Contrôle technique",
+   "categorie": "vehicules",
+   "x": 274,
+   "y": 342,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_maison",
+   "nom": "Maison",
+   "categorie": "logements",
+   "x": 342,
+   "y": 342,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_appartement",
+   "nom": "Appartements",
+   "categorie": "logements",
+   "x": 410,
+   "y": 342,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_immeuble",
+   "nom": "Immeuble",
+   "categorie": "logements",
+   "x": 478,
+   "y": 342,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_villa",
+   "nom": "Villa",
+   "categorie": "logements",
+   "x": 546,
+   "y": 342,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_hotel",
+   "nom": "Hôtel",
+   "categorie": "logements",
+   "x": 614,
+   "y": 342,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_motel",
+   "nom": "Motel / auberge",
+   "categorie": "logements",
+   "x": 682,
+   "y": 342,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_camping",
+   "nom": "Camping",
+   "categorie": "logements",
+   "x": 750,
+   "y": 342,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_immobilier",
+   "nom": "Agence immobilière",
+   "categorie": "logements",
+   "x": 818,
+   "y": 342,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_maison_vente",
+   "nom": "Maison à vendre",
+   "categorie": "logements",
+   "x": 886,
+   "y": 342,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_maison_location",
+   "nom": "Maison à louer",
+   "categorie": "logements",
+   "x": 954,
+   "y": 342,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_entrepot",
+   "nom": "Entrepôt de stockage",
+   "categorie": "logements",
+   "x": 1022,
+   "y": 342,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_coffre",
+   "nom": "Coffre personnel",
+   "categorie": "logements",
+   "x": 2,
+   "y": 410,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_bureau",
+   "nom": "Bureaux",
+   "categorie": "logements",
+   "x": 70,
+   "y": 410,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_entreprise",
+   "nom": "Siège d’entreprise",
+   "categorie": "logements",
+   "x": 138,
+   "y": 410,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_ferme",
+   "nom": "Ferme",
+   "categorie": "logements",
+   "x": 206,
+   "y": 410,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_grange",
+   "nom": "Grange",
+   "categorie": "logements",
+   "x": 274,
+   "y": 410,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_hangar",
+   "nom": "Hangar",
+   "categorie": "logements",
+   "x": 342,
+   "y": 410,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_eglise",
+   "nom": "Église",
+   "categorie": "logements",
+   "x": 410,
+   "y": 410,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_cimetiere",
+   "nom": "Cimetière",
+   "categorie": "logements",
+   "x": 478,
+   "y": 410,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "logements_refuge",
+   "nom": "Refuge",
+   "categorie": "logements",
+   "x": 546,
+   "y": 410,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_champs",
+   "nom": "Champs agricoles",
+   "categorie": "ressources",
+   "x": 614,
+   "y": 410,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_ble",
+   "nom": "Champ de blé",
+   "categorie": "ressources",
+   "x": 682,
+   "y": 410,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_mais",
+   "nom": "Champ de maïs",
+   "categorie": "ressources",
+   "x": 750,
+   "y": 410,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_pommes",
+   "nom": "Verger de pommes",
+   "categorie": "ressources",
+   "x": 818,
+   "y": 410,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_raisins",
+   "nom": "Vignoble",
+   "categorie": "ressources",
+   "x": 886,
+   "y": 410,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_peches",
+   "nom": "Verger de pêches",
+   "categorie": "ressources",
+   "x": 954,
+   "y": 410,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_legumes",
+   "nom": "Potager",
+   "categorie": "ressources",
+   "x": 1022,
+   "y": 410,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_coton",
+   "nom": "Champ de coton",
+   "categorie": "ressources",
+   "x": 2,
+   "y": 478,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_olives",
+   "nom": "Oliveraie",
+   "categorie": "ressources",
+   "x": 70,
+   "y": 478,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_houblon",
+   "nom": "Houblonnière",
+   "categorie": "ressources",
+   "x": 138,
+   "y": 478,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_cafe",
+   "nom": "Plantation de café",
+   "categorie": "ressources",
+   "x": 206,
+   "y": 478,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_canne_sucre",
+   "nom": "Canne à sucre",
+   "categorie": "ressources",
+   "x": 274,
+   "y": 478,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_bois",
+   "nom": "Zone de bûcheronnage",
+   "categorie": "ressources",
+   "x": 342,
+   "y": 478,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_foret",
+   "nom": "Forêt exploitable",
+   "categorie": "ressources",
+   "x": 410,
+   "y": 478,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_pierre",
+   "nom": "Carrière de pierre",
+   "categorie": "ressources",
+   "x": 478,
+   "y": 478,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_sable",
+   "nom": "Extraction de sable",
+   "categorie": "ressources",
+   "x": 546,
+   "y": 478,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_sel",
+   "nom": "Marais salants",
+   "categorie": "ressources",
+   "x": 614,
+   "y": 478,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_argile",
+   "nom": "Gisement d’argile",
+   "categorie": "ressources",
+   "x": 682,
+   "y": 478,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_fer",
+   "nom": "Mine de fer",
+   "categorie": "ressources",
+   "x": 750,
+   "y": 478,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_cuivre",
+   "nom": "Mine de cuivre",
+   "categorie": "ressources",
+   "x": 818,
+   "y": 478,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_or",
+   "nom": "Mine d’or",
+   "categorie": "ressources",
+   "x": 886,
+   "y": 478,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_diamant",
+   "nom": "Mine de diamants",
+   "categorie": "ressources",
+   "x": 954,
+   "y": 478,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_charbon",
+   "nom": "Mine de charbon",
+   "categorie": "ressources",
+   "x": 1022,
+   "y": 478,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_petrole",
+   "nom": "Extraction pétrolière",
+   "categorie": "ressources",
+   "x": 2,
+   "y": 546,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_gaz",
+   "nom": "Extraction de gaz",
+   "categorie": "ressources",
+   "x": 70,
+   "y": 546,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_eau",
+   "nom": "Point de puisage",
+   "categorie": "ressources",
+   "x": 138,
+   "y": 546,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_peche",
+   "nom": "Zone de pêche",
+   "categorie": "ressources",
+   "x": 206,
+   "y": 546,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_chasse",
+   "nom": "Zone de chasse",
+   "categorie": "ressources",
+   "x": 274,
+   "y": 546,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_elevage",
+   "nom": "Élevage",
+   "categorie": "ressources",
+   "x": 342,
+   "y": 546,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_lait",
+   "nom": "Collecte de lait",
+   "categorie": "ressources",
+   "x": 410,
+   "y": 546,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_champignons",
+   "nom": "Cueillette de champignons",
+   "categorie": "ressources",
+   "x": 478,
+   "y": 546,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_plantes",
+   "nom": "Cueillette de plantes",
+   "categorie": "ressources",
+   "x": 546,
+   "y": 546,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_chanvre",
+   "nom": "Culture de chanvre RP",
+   "categorie": "ressources",
+   "x": 614,
+   "y": 546,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "ressources_epave",
+   "nom": "Récupération sur épave",
+   "categorie": "ressources",
+   "x": 682,
+   "y": 546,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_usine",
+   "nom": "Usine / traitement général",
+   "categorie": "process",
+   "x": 750,
+   "y": 546,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_scierie",
+   "nom": "Scierie",
+   "categorie": "process",
+   "x": 818,
+   "y": 546,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_menuiserie",
+   "nom": "Menuiserie",
+   "categorie": "process",
+   "x": 886,
+   "y": 546,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_fonderie",
+   "nom": "Fonderie",
+   "categorie": "process",
+   "x": 954,
+   "y": 546,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_acierie",
+   "nom": "Aciérie",
+   "categorie": "process",
+   "x": 1022,
+   "y": 546,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_cuivre",
+   "nom": "Traitement du cuivre",
+   "categorie": "process",
+   "x": 2,
+   "y": 614,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_raffinerie",
+   "nom": "Raffinerie",
+   "categorie": "process",
+   "x": 70,
+   "y": 614,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_gaz",
+   "nom": "Traitement du gaz",
+   "categorie": "process",
+   "x": 138,
+   "y": 614,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_taille_pierre",
+   "nom": "Taille de pierre",
+   "categorie": "process",
+   "x": 206,
+   "y": 614,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_cimenterie",
+   "nom": "Cimenterie",
+   "categorie": "process",
+   "x": 274,
+   "y": 614,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_verrerie",
+   "nom": "Verrerie",
+   "categorie": "process",
+   "x": 342,
+   "y": 614,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_bijouterie",
+   "nom": "Taille et joaillerie",
+   "categorie": "process",
+   "x": 410,
+   "y": 614,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_filature",
+   "nom": "Filature textile",
+   "categorie": "process",
+   "x": 478,
+   "y": 614,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_couture",
+   "nom": "Atelier de couture",
+   "categorie": "process",
+   "x": 546,
+   "y": 614,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_tannerie",
+   "nom": "Tannerie",
+   "categorie": "process",
+   "x": 614,
+   "y": 614,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_moulin",
+   "nom": "Moulin / farine",
+   "categorie": "process",
+   "x": 682,
+   "y": 614,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_pressoir",
+   "nom": "Pressoir à fruits",
+   "categorie": "process",
+   "x": 750,
+   "y": 614,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_vinification",
+   "nom": "Cave viticole",
+   "categorie": "process",
+   "x": 818,
+   "y": 614,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_brasserie",
+   "nom": "Brasserie",
+   "categorie": "process",
+   "x": 886,
+   "y": 614,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_distillerie",
+   "nom": "Distillerie",
+   "categorie": "process",
+   "x": 954,
+   "y": 614,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_laiterie",
+   "nom": "Laiterie",
+   "categorie": "process",
+   "x": 1022,
+   "y": 614,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_abattoir",
+   "nom": "Transformation de viande",
+   "categorie": "process",
+   "x": 2,
+   "y": 682,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_conserverie",
+   "nom": "Conserverie",
+   "categorie": "process",
+   "x": 70,
+   "y": 682,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_sucrerie",
+   "nom": "Sucrerie",
+   "categorie": "process",
+   "x": 138,
+   "y": 682,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_torrefaction",
+   "nom": "Torréfaction",
+   "categorie": "process",
+   "x": 206,
+   "y": 682,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_conditionnement",
+   "nom": "Conditionnement",
+   "categorie": "process",
+   "x": 274,
+   "y": 682,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_recyclage",
+   "nom": "Centre de recyclage",
+   "categorie": "process",
+   "x": 342,
+   "y": 682,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_reparation",
+   "nom": "Atelier de réparation",
+   "categorie": "process",
+   "x": 410,
+   "y": 682,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_laboratoire",
+   "nom": "Laboratoire RP",
+   "categorie": "process",
+   "x": 478,
+   "y": 682,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "process_purification",
+   "nom": "Purification de l’eau",
+   "categorie": "process",
+   "x": 546,
+   "y": 682,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_grotte",
+   "nom": "Grotte",
+   "categorie": "loisirs",
+   "x": 614,
+   "y": 682,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_montagne",
+   "nom": "Montagne",
+   "categorie": "loisirs",
+   "x": 682,
+   "y": 682,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_sommet",
+   "nom": "Sommet enneigé",
+   "categorie": "loisirs",
+   "x": 750,
+   "y": 682,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_plage",
+   "nom": "Plage",
+   "categorie": "loisirs",
+   "x": 818,
+   "y": 682,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_lac",
+   "nom": "Lac",
+   "categorie": "loisirs",
+   "x": 886,
+   "y": 682,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_riviere",
+   "nom": "Rivière",
+   "categorie": "loisirs",
+   "x": 954,
+   "y": 682,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_cascade",
+   "nom": "Cascade",
+   "categorie": "loisirs",
+   "x": 1022,
+   "y": 682,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_parc",
+   "nom": "Parc",
+   "categorie": "loisirs",
+   "x": 2,
+   "y": 750,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_panorama",
+   "nom": "Point de vue",
+   "categorie": "loisirs",
+   "x": 70,
+   "y": 750,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_monument",
+   "nom": "Monument",
+   "categorie": "loisirs",
+   "x": 138,
+   "y": 750,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_ruines",
+   "nom": "Ruines",
+   "categorie": "loisirs",
+   "x": 206,
+   "y": 750,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_phare",
+   "nom": "Phare",
+   "categorie": "loisirs",
+   "x": 274,
+   "y": 750,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_ile",
+   "nom": "Île",
+   "categorie": "loisirs",
+   "x": 342,
+   "y": 750,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_golf",
+   "nom": "Golf",
+   "categorie": "loisirs",
+   "x": 410,
+   "y": 750,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_tennis",
+   "nom": "Tennis",
+   "categorie": "loisirs",
+   "x": 478,
+   "y": 750,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_stade",
+   "nom": "Stade",
+   "categorie": "loisirs",
+   "x": 546,
+   "y": 750,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_sport",
+   "nom": "Salle de sport",
+   "categorie": "loisirs",
+   "x": 614,
+   "y": 750,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_piscine",
+   "nom": "Piscine",
+   "categorie": "loisirs",
+   "x": 682,
+   "y": 750,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_cinema",
+   "nom": "Cinéma",
+   "categorie": "loisirs",
+   "x": 750,
+   "y": 750,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_theatre",
+   "nom": "Théâtre",
+   "categorie": "loisirs",
+   "x": 818,
+   "y": 750,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_musee",
+   "nom": "Musée",
+   "categorie": "loisirs",
+   "x": 886,
+   "y": 750,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_discotheque",
+   "nom": "Discothèque",
+   "categorie": "loisirs",
+   "x": 954,
+   "y": 750,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_casino",
+   "nom": "Casino",
+   "categorie": "loisirs",
+   "x": 1022,
+   "y": 750,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_arcade",
+   "nom": "Salle d’arcade",
+   "categorie": "loisirs",
+   "x": 2,
+   "y": 818,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_concert",
+   "nom": "Salle de concert",
+   "categorie": "loisirs",
+   "x": 70,
+   "y": 818,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_karting",
+   "nom": "Karting",
+   "categorie": "loisirs",
+   "x": 138,
+   "y": 818,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_circuit",
+   "nom": "Circuit automobile",
+   "categorie": "loisirs",
+   "x": 206,
+   "y": 818,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_randonnee",
+   "nom": "Départ de randonnée",
+   "categorie": "loisirs",
+   "x": 274,
+   "y": 818,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "loisirs_plongee",
+   "nom": "Zone de plongée",
+   "categorie": "loisirs",
+   "x": 342,
+   "y": 818,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_livraison",
+   "nom": "Point de livraison",
+   "categorie": "activites",
+   "x": 410,
+   "y": 818,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_fret",
+   "nom": "Dépôt de fret",
+   "categorie": "activites",
+   "x": 478,
+   "y": 818,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_chantier",
+   "nom": "Chantier",
+   "categorie": "activites",
+   "x": 546,
+   "y": 818,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_nettoyage",
+   "nom": "Service de nettoyage",
+   "categorie": "activites",
+   "x": 614,
+   "y": 818,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_eboueur",
+   "nom": "Collecte des déchets",
+   "categorie": "activites",
+   "x": 682,
+   "y": 818,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_journaliste",
+   "nom": "Agence de presse",
+   "categorie": "activites",
+   "x": 750,
+   "y": 818,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_photographe",
+   "nom": "Studio photo",
+   "categorie": "activites",
+   "x": 818,
+   "y": 818,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_avocat",
+   "nom": "Cabinet d’avocat",
+   "categorie": "activites",
+   "x": 886,
+   "y": 818,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_securite",
+   "nom": "Entreprise de sécurité",
+   "categorie": "activites",
+   "x": 954,
+   "y": 818,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_bourse",
+   "nom": "Bourse de commerce",
+   "categorie": "activites",
+   "x": 1022,
+   "y": 818,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_enchere",
+   "nom": "Salle des enchères",
+   "categorie": "activites",
+   "x": 2,
+   "y": 886,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_association",
+   "nom": "Association / club",
+   "categorie": "activites",
+   "x": 70,
+   "y": 886,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_rendez_vous",
+   "nom": "Lieu de rendez-vous",
+   "categorie": "activites",
+   "x": 138,
+   "y": 886,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_mission",
+   "nom": "Mission RP",
+   "categorie": "activites",
+   "x": 206,
+   "y": 886,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_evenement",
+   "nom": "Événement",
+   "categorie": "activites",
+   "x": 274,
+   "y": 886,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_course",
+   "nom": "Départ de course",
+   "categorie": "activites",
+   "x": 342,
+   "y": 886,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_planque",
+   "nom": "Planque RP",
+   "categorie": "activites",
+   "x": 410,
+   "y": 886,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_marche_noir",
+   "nom": "Marché clandestin RP",
+   "categorie": "activites",
+   "x": 478,
+   "y": 886,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_receleur",
+   "nom": "Receleur RP",
+   "categorie": "activites",
+   "x": 546,
+   "y": 886,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_contrebande",
+   "nom": "Dépôt clandestin RP",
+   "categorie": "activites",
+   "x": 614,
+   "y": 886,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_crochetage",
+   "nom": "Point d’interaction verrouillé",
+   "categorie": "activites",
+   "x": 682,
+   "y": 886,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_braquage",
+   "nom": "Lieu de braquage RP",
+   "categorie": "activites",
+   "x": 750,
+   "y": 886,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_territoire",
+   "nom": "Territoire de groupe",
+   "categorie": "activites",
+   "x": 818,
+   "y": 886,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "activites_labo_clandestin",
+   "nom": "Laboratoire clandestin RP",
+   "categorie": "activites",
+   "x": 886,
+   "y": 886,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_repere",
+   "nom": "Repère de carte",
+   "categorie": "carte",
+   "x": 954,
+   "y": 886,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_destination",
+   "nom": "Destination",
+   "categorie": "carte",
+   "x": 1022,
+   "y": 886,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_joueur",
+   "nom": "Joueur",
+   "categorie": "carte",
+   "x": 2,
+   "y": 954,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_groupe",
+   "nom": "Groupe",
+   "categorie": "carte",
+   "x": 70,
+   "y": 954,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_information",
+   "nom": "Information",
+   "categorie": "carte",
+   "x": 138,
+   "y": 954,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_aide",
+   "nom": "Aide",
+   "categorie": "carte",
+   "x": 206,
+   "y": 954,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_attention",
+   "nom": "Attention",
+   "categorie": "carte",
+   "x": 274,
+   "y": 954,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_danger",
+   "nom": "Zone dangereuse",
+   "categorie": "carte",
+   "x": 342,
+   "y": 954,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_zone_protegee",
+   "nom": "Zone protégée",
+   "categorie": "carte",
+   "x": 410,
+   "y": 954,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_zone_interdite",
+   "nom": "Zone interdite",
+   "categorie": "carte",
+   "x": 478,
+   "y": 954,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_point_interet",
+   "nom": "Point d’intérêt",
+   "categorie": "carte",
+   "x": 546,
+   "y": 954,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_objectif",
+   "nom": "Objectif",
+   "categorie": "carte",
+   "x": 614,
+   "y": 954,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_entree",
+   "nom": "Entrée",
+   "categorie": "carte",
+   "x": 682,
+   "y": 954,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_sortie",
+   "nom": "Sortie",
+   "categorie": "carte",
+   "x": 750,
+   "y": 954,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_escalier",
+   "nom": "Escalier",
+   "categorie": "carte",
+   "x": 818,
+   "y": 954,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_ascenseur",
+   "nom": "Ascenseur",
+   "categorie": "carte",
+   "x": 886,
+   "y": 954,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_toilettes",
+   "nom": "Toilettes",
+   "categorie": "carte",
+   "x": 954,
+   "y": 954,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_douche",
+   "nom": "Douches",
+   "categorie": "carte",
+   "x": 1022,
+   "y": 954,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_vestiaire",
+   "nom": "Vestiaire",
+   "categorie": "carte",
+   "x": 2,
+   "y": 1022,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_wifi",
+   "nom": "Accès réseau",
+   "categorie": "carte",
+   "x": 70,
+   "y": 1022,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_spawn",
+   "nom": "Point d’apparition",
+   "categorie": "carte",
+   "x": 138,
+   "y": 1022,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_teleportation",
+   "nom": "Transition / téléportation",
+   "categorie": "carte",
+   "x": 206,
+   "y": 1022,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_ravitaillement",
+   "nom": "Point de ravitaillement",
+   "categorie": "carte",
+   "x": 274,
+   "y": 1022,
+   "l": 64,
+   "h": 64
+  },
+  {
+   "id": "carte_sauvegarde",
+   "nom": "Point de sauvegarde",
+   "categorie": "carte",
+   "x": 342,
+   "y": 1022,
+   "l": 64,
+   "h": 64
+  }
+ ]
+}

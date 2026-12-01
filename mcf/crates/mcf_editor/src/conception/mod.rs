@@ -1,0 +1,724 @@
+//! Conception de carte 2D ↔ 3D (spec `docs/SPEC_CONCEPTION_CARTE_2D_3D.md`).
+//!
+//! Un seul document (`mcf_carte::Carte`), une seule scène Bevy, deux caméras : la vue **Plan** (orthographique
+//! verticale) et la vue **3D**. Toute la géométrie vient de `mcf_carte` / `mcf_geo` ; les deux vues affichent les
+//! mêmes maillages, seul le style change (couche de rendu « plan » à aplats, couche « 3D » éclairée). egui ne dessine
+//! aucune géométrie de carte : seulement les panneaux.
+
+pub mod bibliotheque;
+mod camera;
+mod decor;
+#[cfg(feature = "remote")]
+mod distant;
+mod fichiers;
+mod gizmo;
+mod marqueurs;
+mod meteo;
+mod modeles;
+mod notifications;
+mod outils;
+mod paysage;
+mod promenade;
+mod references;
+mod releve;
+mod scene;
+mod terrain_fin;
+mod textures;
+mod ui;
+
+use std::path::PathBuf;
+
+use bevy::{
+    camera::{CameraOutputMode, visibility::RenderLayers},
+    light::{
+        Atmosphere, CascadeShadowConfigBuilder, SunDisk, atmosphere::ScatteringMedium, light_consts::lux,
+    },
+    math::ops,
+    prelude::*,
+    render::render_resource::BlendState,
+};
+use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
+use mcf_carte::{Carte, Densite, Famille, Id, relief::Pinceau};
+use mcf_geo::{ClasseRoute, P2};
+use notifications::{Niveau, Nouvelle};
+
+/// Couche de rendu vue seulement par la caméra Plan.
+pub const COUCHE_PLAN: usize = 1;
+/// Couche de rendu vue seulement par la caméra 3D.
+pub const COUCHE_3D: usize = 2;
+
+/// Le projet de carte ouvert : l'unique source de vérité.
+#[derive(Resource)]
+pub struct Projet {
+    /// Document (données sources, historique, dérivés).
+    pub carte: Carte,
+    /// Dernier message pour la barre d'état.
+    pub message: String,
+    /// Le message est une erreur ou une mise en garde.
+    pub erreur: bool,
+    /// Notifications à afficher (relevées à chaque image par `notifications::afficher`).
+    pub nouvelles: Vec<Nouvelle>,
+}
+
+impl Projet {
+    /// Message de la barre d'état, doublé d'une notification.
+    fn noter(&mut self, niveau: Niveau, titre: Option<String>, m: impl Into<String>) {
+        self.message = m.into();
+        // Une mise en garde compte comme une erreur pour la barre d'état (et pour « cliquez encore pour
+        // abandonner » de l'ouverture).
+        self.erreur = matches!(niveau, Niveau::Attention | Niveau::Erreur);
+        self.nouvelles.push(Nouvelle {
+            niveau,
+            titre,
+            texte: self.message.clone(),
+        });
+    }
+
+    fn info(&mut self, m: impl Into<String>) {
+        self.noter(Niveau::Info, None, m);
+    }
+
+    /// Action réussie qui mérite d'être vue (enregistrement, export, ouverture).
+    fn succes(&mut self, titre: impl Into<String>, m: impl Into<String>) {
+        self.noter(Niveau::Succes, Some(titre.into()), m);
+    }
+
+    /// À surveiller, sans échec.
+    fn attention(&mut self, m: impl Into<String>) {
+        self.noter(Niveau::Attention, None, m);
+    }
+
+    fn echec(&mut self, m: impl Into<String>) {
+        self.noter(Niveau::Erreur, None, m);
+    }
+
+    /// Note le résultat d'une commande dont la réussite mérite une notification verte.
+    fn resultat_succes<T>(&mut self, titre: &str, r: Result<T, String>, ok: impl FnOnce(T) -> String) {
+        match r {
+            Ok(v) => {
+                let m = ok(v);
+                self.succes(titre, m);
+            }
+            Err(e) => self.echec(e),
+        }
+    }
+
+    /// Note le résultat d'une commande.
+    fn resultat<T>(&mut self, r: Result<T, String>, ok: impl FnOnce(T) -> String) {
+        match r {
+            Ok(v) => {
+                let m = ok(v);
+                self.info(m);
+            }
+            Err(e) => self.echec(e),
+        }
+    }
+}
+
+/// Étapes du déroulé de conception (spec §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Etape {
+    /// Créer / ouvrir la carte.
+    Cadre,
+    /// Sculpter le relief.
+    Relief,
+    /// Tracer le réseau routier.
+    Reseau,
+    /// Affecter les îlots.
+    Quartiers,
+    /// Faire pousser et ajuster le bâti.
+    Bati,
+    /// Exporter.
+    Export,
+}
+
+impl Etape {
+    /// Toutes les étapes, dans l'ordre.
+    pub const TOUTES: [Self; 6] = [
+        Self::Cadre,
+        Self::Relief,
+        Self::Reseau,
+        Self::Quartiers,
+        Self::Bati,
+        Self::Export,
+    ];
+
+    /// Sous-titre (ce qu'on y fait).
+    pub const fn resume(self) -> &'static str {
+        match self {
+            Self::Cadre => "Créer, ouvrir, enregistrer la carte",
+            Self::Relief => "Collines, vallées, plateaux",
+            Self::Reseau => "Tracer et modifier les routes",
+            Self::Quartiers => "Donner un usage aux îlots",
+            Self::Bati => "Faire pousser et ajuster le bâti",
+            Self::Export => "Plan, minimap, graphe GPS",
+        }
+    }
+
+    /// Couleur de l'étape (sRGB).
+    pub const fn couleur(self) -> [u8; 3] {
+        match self {
+            Self::Cadre => [96, 125, 160],
+            Self::Relief => [126, 150, 74],
+            Self::Reseau => [214, 132, 52],
+            Self::Quartiers => [150, 100, 190],
+            Self::Bati => [62, 140, 200],
+            Self::Export => [40, 160, 150],
+        }
+    }
+
+    /// Nom affiché.
+    pub const fn nom(self) -> &'static str {
+        match self {
+            Self::Cadre => "1. Cadre",
+            Self::Relief => "2. Relief",
+            Self::Reseau => "3. Réseau",
+            Self::Quartiers => "4. Quartiers",
+            Self::Bati => "5. Bâti",
+            Self::Export => "6. Exporter",
+        }
+    }
+
+    /// Outil proposé en entrant dans l'étape.
+    const fn outil_par_defaut(self) -> Outil {
+        match self {
+            Self::Cadre | Self::Export => Outil::Selection,
+            Self::Relief => Outil::Pinceau(Pinceau::Lever),
+            Self::Reseau => Outil::Tracer,
+            Self::Quartiers => Outil::Affecter,
+            Self::Bati => Outil::Selection,
+        }
+    }
+}
+
+/// Outil actif.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outil {
+    /// Sélectionner, déplacer (bâtiments, points de tracé).
+    Selection,
+    /// Tracer une route (clics, Entrée pour finir).
+    Tracer,
+    /// Tracer une ligne électrique (clics, Entrée pour finir) : un trait sur la carte, rien de généré.
+    LigneElectrique,
+    /// Sculpter le relief.
+    Pinceau(Pinceau),
+    /// Affecter l'îlot cliqué à une famille et une densité.
+    Affecter,
+    /// Dessiner une zone libre (clics, Entrée pour finir).
+    ZoneLibre,
+    /// Faire pousser le bâti du quartier cliqué.
+    Lotir,
+    /// Faire glisser le calque de référence actif.
+    DeplacerReference,
+    /// Cliquer deux repères du calque actif (distance connue), puis caler son échelle.
+    CalerReference,
+    /// Relevé assisté : cliquer une couleur du calque en couleurs (eau, tache, route) pour obtenir des propositions.
+    Releve,
+    /// Peindre sur le calque de relief actif (niveaux de gris) avant de l'appliquer.
+    PeindreCalque(mcf_carte::relief_image::PinceauCalque),
+    /// Poser le bâtiment modélisé d'indice donné du catalogue (clic : poser, R : tourner de 90°).
+    Poser(usize),
+    /// Poser l'objet de la bibliothèque à cette place (décor : clic pour poser, R : tourner de 90°).
+    PoserObjet(mcf_carte::bibliotheque::Place),
+    /// Poser un marqueur (clic).
+    Marqueur,
+    /// Tracer une rivière de la source vers l'embouchure (clics, Entrée pour finir).
+    Riviere,
+    /// Poser une cascade sur une rivière (clic sur la rivière).
+    Cascade,
+    /// Tracer une grotte depuis son entrée (clics, Entrée pour finir).
+    Grotte,
+}
+
+/// Ce qui est sélectionné.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Selection {
+    /// Rien.
+    #[default]
+    Rien,
+    /// Un ou plusieurs bâtiments.
+    Batiments(Vec<Id>),
+    /// Un tronçon de route.
+    Troncon(Id),
+    /// Une affectation d'îlot ou une zone libre.
+    Quartier(Id),
+    /// Une ligne électrique.
+    LigneElectrique(Id),
+    /// Un ou plusieurs objets de décor.
+    Objets(Vec<Id>),
+    /// Un marqueur.
+    Marqueur(Id),
+    /// Une rivière.
+    Riviere(Id),
+    /// Une grotte.
+    Grotte(Id),
+}
+
+/// Ce qu'on fait glisser.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CibleGlisse {
+    /// Les bâtiments sélectionnés.
+    Batiments,
+    /// Les objets de décor sélectionnés.
+    Objets,
+    /// Un calque de référence.
+    Reference(Id),
+    /// Un marqueur.
+    Marqueur(Id),
+    /// Un point cliqué d'une rivière ou d'une grotte (`grotte` : sinon rivière).
+    PointPaysage {
+        /// Rivière ou grotte.
+        id: Id,
+        /// Grotte (sinon rivière).
+        grotte: bool,
+        /// Indice du point.
+        index: usize,
+    },
+    /// Un sommet d'une zone libre.
+    SommetZone {
+        /// Zone.
+        zone: Id,
+        /// Indice du sommet.
+        index: usize,
+    },
+    /// Une poignée du gizmo des bâtiments sélectionnés (poignée, pivot, repères d'écran pris à la saisie).
+    Gizmo(gizmo::Saisie),
+    /// Rectangle de sélection tiré à la souris depuis un endroit vide (`Glisse::ecran` : ses deux coins). Un
+    /// relâchement sans avoir bougé vaut un clic simple. `ajouter` : Ctrl tenu, la sélection courante est gardée.
+    Rectangle {
+        /// Ajouter à la sélection au lieu de la remplacer.
+        ajouter: bool,
+    },
+    /// Un point de contrôle d'un tronçon (`index` dans la polyligne de contrôle, extrémités comprises).
+    Poignee {
+        /// Tronçon.
+        troncon: Id,
+        /// Indice du point.
+        index: usize,
+        /// Nombre de points de contrôle.
+        nombre: usize,
+    },
+}
+
+/// Un geste de glisser en cours : rien n'est écrit dans la carte avant le relâchement (une seule annulation).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glisse {
+    /// Point de départ (m).
+    pub depart: P2,
+    /// Point courant (m).
+    pub actuel: P2,
+    /// Curseur à l'écran (pixels) au départ et maintenant : gestes qui ne suivent pas le sol (hauteur,
+    /// inclinaison). Mis à jour même quand le curseur ne vise plus le terrain (ciel).
+    pub ecran: [Vec2; 2],
+    /// Cible.
+    pub cible: CibleGlisse,
+}
+
+/// Disposition des vues.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Disposition {
+    /// Plan seul.
+    Plan,
+    /// 3D avec la mini-carte (Plan en incrustation).
+    Perspective,
+    /// Plan à gauche, 3D à droite.
+    Partagee,
+}
+
+/// État d'édition (outils, sélection, saisies de l'interface).
+#[derive(Resource)]
+pub struct Edition {
+    /// Étape courante.
+    pub etape: Etape,
+    /// Outil courant.
+    pub outil: Outil,
+    /// Classe des routes tracées.
+    pub classe: ClasseRoute,
+    /// Famille affectée.
+    pub famille: Famille,
+    /// Densité affectée.
+    pub densite: Densite,
+    /// Rayon du pinceau (m).
+    pub rayon: f64,
+    /// Force du pinceau (m/s pour lever / abaisser / naturel, fraction par seconde sinon).
+    pub force: f64,
+    /// Altitude cible de « Aplanir » (m).
+    pub cible: f64,
+    /// Points cliqués du tracé ou de la zone en cours.
+    pub points: Vec<P2>,
+    /// Sélection.
+    pub selection: Selection,
+    /// Glisser en cours.
+    pub glisse: Option<Glisse>,
+    /// Disposition des vues.
+    pub disposition: Disposition,
+    /// Promenade en cours (personnage au sol, voir `promenade`).
+    pub promenade: bool,
+    /// Point de la carte sous la souris (m) et son altitude.
+    pub curseur: Option<(P2, f64)>,
+    /// Accroche des tracés aux routes existantes (désactivable avec Alt).
+    pub accroche: bool,
+    /// Chemin saisi (ouvrir / enregistrer).
+    pub chemin: String,
+    /// Nom saisi d'une nouvelle carte.
+    pub nouveau_nom: String,
+    /// Côté saisi d'une nouvelle carte (m).
+    pub nouvelle_taille: f64,
+    /// Autoriser le remplacement d'un export existant.
+    pub ecraser_export: bool,
+    /// Bâtiments en conflit avec une emprise (recalculé avec la scène).
+    pub conflits: Vec<Id>,
+    /// Durée du dernier recalcul de la scène (ms), pour les budgets du §12.
+    pub duree_scene_ms: f64,
+    /// Altitude figée du plan visé pendant un coup de pinceau en 3D (sinon le pinceau « grimpe » sur la colline
+    /// qu'il est en train de lever).
+    pub plan_pinceau: Option<f64>,
+    /// Nom de voie en cours de saisie (tronçon, texte).
+    pub nom_saisi: Option<(Id, String)>,
+    /// Calque de référence actif (réglages, outils Déplacer / Caler).
+    pub reference_active: Option<Id>,
+    /// Réglages du calque actif en cours de saisie : affichés en direct, écrits dans la carte (une étape
+    /// d'historique) par « Appliquer ».
+    pub reference_saisie: Option<(Id, mcf_carte::Reference)>,
+    /// Chemin saisi de l'image à importer.
+    pub chemin_image: String,
+    /// Distance réelle entre les deux repères du calage (m).
+    pub distance_calage: f64,
+    /// Relevé assisté sur le calque actif (propositions en attente).
+    pub releve: releve::EtatReleve,
+    /// Relief depuis un calque : altitude du noir (m).
+    pub relief_noir_m: f64,
+    /// Relief depuis un calque : altitude du blanc (m).
+    pub relief_blanc_m: f64,
+    /// Relief depuis un calque : lissage (m).
+    pub relief_lissage_m: f64,
+    /// Relief depuis un calque : niveaux (équilibre clair / foncé).
+    pub relief_niveaux: mcf_carte::relief_image::Niveaux,
+    /// Pinceau de calque : rayon (m), force (part du chemin par seconde au centre) et gris visé par « Niveau ».
+    pub calque_rayon_m: f64,
+    /// Force du pinceau de calque (0 à 1 par seconde).
+    pub calque_force: f64,
+    /// Gris visé par « Niveau » (0 à 1).
+    pub calque_gris: f64,
+    /// Plage d'altitude d'une nouvelle carte (m) : minimum et maximum.
+    pub nouvelle_plage_m: (f64, f64),
+    /// Cap du prochain bâtiment modélisé posé (degrés).
+    pub cap_pose: f64,
+    /// Gizmo de transformation affiché (touche G).
+    pub gizmo_visible: bool,
+    /// Icône du prochain marqueur (pack de marqueurs).
+    pub icone_marqueur: String,
+    /// Couleur du prochain marqueur (sRGB).
+    pub couleur_marqueur: [u8; 3],
+    /// Sélecteur d'icônes (recherche, famille).
+    pub selecteur_marqueur: marqueurs::Selecteur,
+    /// Nom du prochain marqueur.
+    pub nom_marqueur: String,
+    /// Largeur de la prochaine rivière (m).
+    pub largeur_riviere: f64,
+    /// Profondeur de la prochaine rivière (m).
+    pub profondeur_riviere: f64,
+    /// Hauteur de la prochaine cascade posée (m).
+    pub hauteur_cascade: f64,
+    /// Largeur de la prochaine grotte (m).
+    pub largeur_grotte: f64,
+    /// Hauteur de la prochaine grotte (m).
+    pub hauteur_grotte: f64,
+    /// Note de marqueur en cours de saisie.
+    pub note_saisie: Option<(Id, String)>,
+    /// Genre du prochain ouvrage souterrain.
+    pub genre_souterrain: mcf_carte::paysage::GenreSouterrain,
+    /// Ouvrage enterré sur toute sa longueur (sinon entrée à l'air libre au premier point).
+    pub souterrain_enterre: bool,
+    /// Profondeur de la voûte sous le terrain d'un ouvrage enterré (m).
+    pub profondeur_souterrain: f64,
+}
+
+impl Default for Edition {
+    fn default() -> Self {
+        Self {
+            etape: Etape::Reseau,
+            outil: Outil::Tracer,
+            classe: ClasseRoute::Rue,
+            famille: Famille::Residentiel,
+            densite: Densite::Moyenne,
+            rayon: 20.0,
+            force: 3.0,
+            cible: 0.0,
+            points: Vec::new(),
+            selection: Selection::Rien,
+            glisse: None,
+            disposition: Disposition::Perspective,
+            promenade: false,
+            curseur: None,
+            accroche: true,
+            chemin: String::new(),
+            nouveau_nom: "ma_carte".into(),
+            nouvelle_taille: 1536.0,
+            ecraser_export: false,
+            conflits: Vec::new(),
+            duree_scene_ms: 0.0,
+            plan_pinceau: None,
+            nom_saisi: None,
+            reference_active: None,
+            reference_saisie: None,
+            chemin_image: String::new(),
+            distance_calage: 1000.0,
+            releve: releve::EtatReleve::default(),
+            relief_noir_m: 0.0,
+            relief_blanc_m: 400.0,
+            relief_lissage_m: 20.0,
+            relief_niveaux: mcf_carte::relief_image::Niveaux::default(),
+            calque_rayon_m: 500.0,
+            calque_force: 0.6,
+            calque_gris: 0.5,
+            nouvelle_plage_m: (-64.0, 448.0),
+            cap_pose: 0.0,
+            gizmo_visible: true,
+            icone_marqueur: mcf_carte::paysage::ICONE_DEFAUT.into(),
+            couleur_marqueur: mcf_carte::paysage::COULEUR_DEFAUT,
+            selecteur_marqueur: marqueurs::Selecteur::default(),
+            nom_marqueur: "Repère".into(),
+            largeur_riviere: 8.0,
+            profondeur_riviere: 1.5,
+            hauteur_cascade: 6.0,
+            largeur_grotte: 6.0,
+            hauteur_grotte: 4.5,
+            note_saisie: None,
+            genre_souterrain: mcf_carte::paysage::GenreSouterrain::Grotte,
+            souterrain_enterre: false,
+            profondeur_souterrain: 6.0,
+        }
+    }
+}
+
+impl Edition {
+    /// ² (touche au-dessus de Tab) : passe à l'outil de sélection de l'étape (dans le Relief, il choisit les
+    /// rivières, grottes et marqueurs). Abandonne le tracé en cours.
+    pub fn outil_selection(&mut self) -> bool {
+        self.outil = Outil::Selection;
+        self.points.clear();
+        true
+    }
+
+    /// Change d'étape (abandonne le tracé en cours).
+    pub fn aller_a(&mut self, etape: Etape) {
+        self.etape = etape;
+        self.outil = etape.outil_par_defaut();
+        self.points.clear();
+        self.glisse = None;
+    }
+}
+
+/// Zone de l'écran laissée aux vues par les panneaux, et état de la souris / du clavier côté egui (image
+/// précédente).
+#[derive(Resource, Debug, Default, Clone, Copy)]
+pub struct ZoneVues {
+    /// Rectangle logique (pixels de fenêtre) des vues.
+    pub rect: Rect,
+    /// La souris est au-dessus d'un panneau egui.
+    pub souris_sur_ui: bool,
+    /// Un champ egui a le clavier.
+    pub clavier_ui: bool,
+}
+
+/// Options du pilotage par l'IA (`--remote`, `--remote-lecture-seule`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OptionsDistant {
+    /// `--remote-lecture-seule` : refuser les méthodes qui écrivent dans la carte (lots suivants ; ce lot n'en a
+    /// aucune).
+    pub lecture_seule: bool,
+}
+
+/// Lance l'éditeur en mode Conception. `dossier` : projet de carte à ouvrir (sinon la carte de test). `distant` :
+/// pilotage par l'IA demandé (n'a d'effet qu'avec la feature `remote`).
+pub fn lancer(dossier: Option<PathBuf>, distant: Option<OptionsDistant>) -> AppExit {
+    let (carte, message, erreur) = match dossier.as_deref().map(Carte::ouvrir) {
+        Some(Ok(c)) => {
+            let m = format!("Carte « {} » ouverte.", c.manifeste.nom);
+            (c, m, false)
+        }
+        Some(Err(e)) => (
+            carte_de_test(),
+            format!("Ouverture refusée : {e}. Carte de test affichée."),
+            true,
+        ),
+        None => (
+            carte_de_test(),
+            "Carte de test chargée. Choisissez une étape à gauche ; Tab bascule Plan / 3D.".into(),
+            false,
+        ),
+    };
+    let mut edition = Edition::default();
+    if let Some(d) = &dossier {
+        edition.chemin = d.display().to_string();
+    }
+    let mut app = App::new();
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "MCF Editor — Conception de carte 2D ↔ 3D".into(),
+            resolution: (1600, 900).into(),
+            ..default()
+        }),
+        ..default()
+    }))
+    .add_plugins((
+        EguiPlugin::default(),
+        crate::polices::PolicesPlugin,
+        crate::icone::IconePlugin,
+    ))
+    .insert_resource(Projet {
+        nouvelles: vec![Nouvelle {
+            niveau: if erreur { Niveau::Erreur } else { Niveau::Succes },
+            titre: Some(
+                if erreur {
+                    "Ouverture refusée"
+                } else {
+                    "Carte prête"
+                }
+                .into(),
+            ),
+            texte: message.clone(),
+        }],
+        carte,
+        message,
+        erreur,
+    })
+    .insert_resource(edition)
+    .init_resource::<ZoneVues>()
+    .init_resource::<fichiers::Dialogue>()
+    .init_resource::<notifications::Notifications>()
+    .add_plugins((
+        camera::CamerasPlugin,
+        scene::ScenePlugin,
+        outils::OutilsPlugin,
+        textures::TexturesPlugin,
+        references::ReferencesPlugin,
+        promenade::PromenadePlugin,
+        gizmo::GizmoPlugin,
+        modeles::ModelesPlugin,
+        decor::DecorPlugin,
+        bibliotheque::BibliothequePlugin,
+        terrain_fin::TerrainFinPlugin,
+        meteo::MeteoPlugin,
+        paysage::PaysagePlugin,
+        marqueurs::MarqueursPlugin,
+    ))
+    .add_systems(Startup, (notifications::bienvenue, preparer))
+    .add_systems(
+        EguiPrimaryContextPass,
+        (
+            paysage::noms,
+            ui::interface,
+            meteo::fenetre,
+            outils::dessiner_rectangle,
+            notifications::afficher,
+        )
+            .chain(),
+    );
+    match distant {
+        #[cfg(feature = "remote")]
+        Some(o) => distant::installer(&mut app, o),
+        #[cfg(not(feature = "remote"))]
+        Some(o) => eprintln!(
+            "{} ignoré : éditeur compilé sans la feature « remote ».",
+            if o.lecture_seule {
+                "--remote-lecture-seule"
+            } else {
+                "--remote"
+            }
+        ),
+        None => {}
+    }
+    app.run()
+}
+
+/// Carte de test de référence (`mcf_carte::carte_de_test`). Elle est construite par du code testé : un échec ici
+/// serait un bogue, on repart alors d'une carte vide plutôt que de planter.
+fn carte_de_test() -> Carte {
+    mcf_carte::carte_de_test::construire()
+        .or_else(|_| Carte::nouvelle(mcf_carte::Manifeste::nouveau("carte_vide", 512.0)))
+        .expect("une carte vide de 512 m est toujours valide")
+}
+
+fn preparer(
+    mut commands: Commands,
+    mut egui: ResMut<EguiGlobalSettings>,
+    mut milieux: ResMut<Assets<ScatteringMedium>>,
+    projet: Res<Projet>,
+) {
+    // Caméra dédiée à l'interface : les caméras de carte gardent leur viewport sans déplacer egui.
+    egui.auto_create_primary_context = false;
+    commands.spawn((
+        PrimaryEguiContext,
+        Camera2d,
+        RenderLayers::none(),
+        Camera {
+            order: 10,
+            output_mode: CameraOutputMode::Write {
+                blend_state: Some(BlendState::ALPHA_BLENDING),
+                clear_color: ClearColorConfig::None,
+            },
+            // Image propre à l'interface (non HDR, distincte de celle des vues) : effacée en transparent à chaque image.
+            // Sans effacement, d'anciens panneaux (taille de fenêtre précédente) restaient incrustés sur les vues.
+            clear_color: ClearColorConfig::Custom(Color::NONE),
+            ..default()
+        },
+    ));
+    // Lumière ambiante : donnée par le ciel (`AtmosphereEnvironmentMapLight` sur la caméra 3D), pas par une
+    // constante qui aplatit tout.
+    commands.insert_resource(GlobalAmbientLight::NONE);
+    commands.spawn(Atmosphere::earth(milieux.add(ScatteringMedium::earth(256, 256))));
+    let (a, b) = projet.carte.manifeste.bornes();
+    let cote = (b[0] - a[0]).max(b[1] - a[1]) as f32;
+    commands.spawn((
+        DirectionalLight {
+            illuminance: lux::RAW_SUNLIGHT,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        SunDisk::EARTH,
+        // Les ombres couvrent la carte vue de loin (la caméra 3D démarre à ~0,9 × le côté de la carte).
+        CascadeShadowConfigBuilder {
+            num_cascades: 4,
+            first_cascade_far_bound: 40.0,
+            maximum_distance: (cote * 2.0).clamp(600.0, 4_000.0),
+            ..default()
+        }
+        .build(),
+        Transform::from_rotation(soleil(HAUTEUR_SOLEIL_DEG, AZIMUT_SOLEIL_DEG)),
+    ));
+}
+
+/// Hauteur du soleil au-dessus de l'horizon (°) : milieu d'après-midi, ombres lisibles sans tomber au crépuscule.
+const HAUTEUR_SOLEIL_DEG: f32 = 38.0;
+/// Azimut du soleil (°, depuis le nord, sens horaire vu du dessus) : sud-ouest.
+const AZIMUT_SOLEIL_DEG: f32 = 220.0;
+
+/// Orientation d'une lumière directionnelle (elle éclaire vers son −Z local) pour un soleil à `hauteur` au-dessus de
+/// l'horizon et à l'`azimut` donné. Repère : Y en haut, nord = −Z, est = +X.
+fn soleil(hauteur_deg: f32, azimut_deg: f32) -> Quat {
+    let (h, az) = (hauteur_deg.to_radians(), azimut_deg.to_radians());
+    // Direction vers le soleil.
+    let vers_soleil = Vec3::new(
+        ops::sin(az) * ops::cos(h),
+        ops::sin(h),
+        -ops::cos(az) * ops::cos(h),
+    );
+    Transform::IDENTITY.looking_to(-vers_soleil, Vec3::Y).rotation
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn soleil_au_sud_ouest_eclaire_vers_le_nord_est_et_le_bas() {
+        let eclaire = soleil(38.0, 220.0) * Vec3::NEG_Z;
+        assert!(eclaire.y < 0.0, "le soleil éclaire vers le bas : {eclaire}");
+        // Sud-ouest → la lumière part vers le nord-est (−Z, +X).
+        assert!(eclaire.z < 0.0 && eclaire.x > 0.0, "{eclaire}");
+        let hauteur = ops::asin(-eclaire.y).to_degrees();
+        assert!((hauteur - 38.0).abs() < 1e-3, "{hauteur}");
+    }
+}

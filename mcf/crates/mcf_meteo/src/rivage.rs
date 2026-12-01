@@ -649,6 +649,15 @@ pub fn phase_bord(p: Vec2, trajet: f32, b: &ParamsBord, t: f32) -> f32 {
     -b.omega * trajet + ondulation_crete(p) - b.omega * t
 }
 
+/// Berge raide (0 : plage, 1 : berge, quai, falaise) d'après la pente du fond entre ce point et le fond en amont
+/// ([`PART_AMONT`] × la longueur d'onde plus au large). Une plage fait 2 à 10 % ; au-delà de ~12 %, la houle ne
+/// déferle plus en rouleau, elle se réfléchit contre la berge : sans cette atténuation, le rouleau qui garde sa
+/// hauteur jusqu'au bord se dressait en paroi verticale (« muret ») contre les berges raides d'une carte.
+pub fn raideur_berge(e: &EchantillonRivage, longueur: f32) -> f32 {
+    let pente = (e.fond - e.fond_amont).max(0.0) / (PART_AMONT * longueur.max(1.0));
+    lisse(0.12, 0.35, pente)
+}
+
 fn lisse(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -677,6 +686,10 @@ pub fn vagues_bord(p: Vec2, e: &EchantillonRivage, profondeur: f32, b: &ParamsBo
     // Hauteur inégale le long de la crête : la vague casse par sections, pas d'un bloc.
     let section = 0.85 + 0.15 * perlin3(Vec3::new(p.x * 0.07, 7.1, p.y * 0.07), 0);
     a = a.min(0.39 * h_amont + 0.03) * section * lisse(0.0, 0.3, profondeur) * enveloppe;
+    // Berge raide : clapot réfléchi, pas de rouleau (voir `raideur_berge`).
+    let berge = raideur_berge(e, b.longueur);
+    a *= 1.0 - 0.85 * berge;
+    let deferlement = deferlement * (1.0 - berge);
     // Rouleau : crête pointue et creux plat en eau peu profonde, face dressée vers la plage quand la vague
     // déferle (mêmes formules que `vagues_bord` dans `ocean.wesl`, sans le bouillonnement de l'écume).
     let raide = (1.0 - h / 3.0).clamp(0.0, 1.0);
@@ -695,7 +708,7 @@ pub fn vagues_bord(p: Vec2, e: &EchantillonRivage, profondeur: f32, b: &ParamsBo
     // Jet de rive : tout le bord monte et descend au rythme des vagues qui arrivent.
     let th_rive = phase_bord(p, 0.0, b, t);
     let ressac = ops::powf((0.5 + 0.5 * ops::cos(th_rive)).clamp(0.0, 1.0), 1.5);
-    deplacement.y += b.jet * ressac * lisse(-70.0, -20.0, d);
+    deplacement.y += b.jet * (1.0 - 0.7 * berge) * ressac * lisse(-70.0, -20.0, d);
     // Écume : la crête qui déferle, la face avant du rouleau, puis une traînée qui s'efface derrière.
     let crete = ops::powf(c.clamp(0.0, 1.0), 6.0);
     let face = if s >= 0.0 {

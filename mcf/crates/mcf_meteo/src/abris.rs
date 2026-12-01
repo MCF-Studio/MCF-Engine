@@ -154,7 +154,7 @@ pub(crate) fn creer_carte_abris(monde: &mut World) {
 pub(crate) fn mettre_a_jour_carte_abris(
     carte: Option<ResMut<CarteAbris>>,
     mut images: ResMut<Assets<Image>>,
-    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    cameras: Query<(&GlobalTransform, Has<crate::CameraMeteo>), With<Camera3d>>,
     abris: Query<(&Aabb, &GlobalTransform), With<AbriPrecipitations>>,
     changes: Query<
         (),
@@ -168,7 +168,7 @@ pub(crate) fn mettre_a_jour_carte_abris(
     let Some(mut carte) = carte else {
         return;
     };
-    let centre = cameras.iter().next().map_or(Vec3::ZERO, |c| c.translation());
+    let centre = crate::centre_meteo(&cameras);
     let origine = carte.grille.origine_pour(Vec2::new(centre.x, centre.z));
     let retrait = retires.read().count() > 0;
     if origine == carte.grille.origine && changes.is_empty() && !retrait {

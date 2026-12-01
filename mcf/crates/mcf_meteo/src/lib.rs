@@ -58,6 +58,8 @@ pub mod precipitations;
 pub mod rivage;
 pub mod son;
 pub mod surfaces;
+#[cfg(feature = "rendu")]
+pub mod traces;
 pub mod transition;
 pub mod vent;
 
@@ -72,7 +74,7 @@ pub use embruns::{Embruns, EmbrunsVagues, ReglagesEmbruns};
 pub use etat::{EtatMeteo, PresetMeteo};
 pub use houle::Ocean;
 #[cfg(feature = "rendu")]
-pub use materiau_meteo::{MateriauMeteo, McfMateriauMeteoPlugin, materiau_meteo};
+pub use materiau_meteo::{MateriauMeteo, McfMateriauMeteoPlugin, ObjetMeteo, materiau_meteo, materiau_objet};
 pub use mer_du_vent::{MerDuVent, ReglagesFft};
 #[cfg(feature = "rendu")]
 pub use nuages::{McfNuagesPlugin, NuagesVolumetriques, ReglagesNuages};
@@ -86,8 +88,27 @@ pub use precipitations::{McfPrecipitationsPlugin, ReglagesPrecipitations};
 pub use rivage::{CarteRivage, ParametresRivage, SourceFond};
 pub use son::ReglagesSon;
 pub use surfaces::{ParametresSurfaces, SurfacesMeteo};
+#[cfg(feature = "rendu")]
+pub use traces::{LaisseTraces, McfTracesPlugin, ReglagesTraces};
 pub use transition::{ChangerMeteo, TransitionMeteo};
 pub use vent::{ChampVent, EchantillonVent, ParametresVent};
+
+/// Marque la caméra autour de laquelle vivent la pluie, la neige, la carte des abris et où le vent est mesuré.
+/// Sans elle, la première caméra 3D trouvée sert de repère : à poser dès qu'une application a plusieurs caméras 3D
+/// (l'éditeur a une vue Plan orthographique en plus de la vue 3D).
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct CameraMeteo;
+
+/// Position du repère des précipitations : la caméra [`CameraMeteo`] s'il y en a une, sinon la première caméra 3D,
+/// sinon l'origine.
+#[cfg(feature = "rendu")]
+pub(crate) fn centre_meteo(cameras: &Query<(&GlobalTransform, Has<CameraMeteo>), With<Camera3d>>) -> Vec3 {
+    cameras
+        .iter()
+        .find(|(_, marquee)| *marquee)
+        .or_else(|| cameras.iter().next())
+        .map_or(Vec3::ZERO, |(t, _)| t.translation())
+}
 
 /// Charge une seule fois la bibliothèque WGSL de bruit (`nuages_commun.wesl`), partagée par les nuages et l'océan.
 #[cfg(feature = "rendu")]

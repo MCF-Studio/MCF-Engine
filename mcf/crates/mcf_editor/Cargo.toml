@@ -10,10 +10,34 @@ publish.workspace = true
 [features]
 # Développement : Bevy en bibliothèque dynamique (recompilation bien plus rapide) + rechargement des assets.
 dev = ["bevy/dynamic_linking", "bevy/file_watcher"]
+# Pilotage par l'IA (pont MCP `mcf_mcp`, spec docs/SPEC_MCP_LSP_MOTEUR.md) : outil de développement, jamais dans un
+# build distribué. Actif seulement avec l'option `--remote` au lancement.
+remote = ["dep:getrandom", "dep:png", "dep:serde", "dep:serde_json"]
+# Profilage (docs/profiling.md de Bevy) : chaque système, chaque étape du rendu, mesurés image par image.
+# - `profil` : en direct dans Tracy (application Tracy de la version qui correspond à tracy-client, voir mcf/README.md).
+# - `profil-fichier` : trace écrite dans `trace-<horodatage>.json`, à ouvrir dans https://ui.perfetto.dev (rien à installer).
+profil = ["bevy/trace_tracy"]
+profil-fichier = ["bevy/trace_chrome"]
 
 [dependencies]
-bevy = { workspace = true, features = ["3d", "ui"] }
+# jpeg : textures Poly Haven des bâtiments modélisés (.jpg), refusées sans elle (murs et toits invisibles).
+bevy = { workspace = true, features = ["3d", "ui", "jpeg"] }
+bevy_egui.workspace = true
+egui_dock.workspace = true
+# Jeton de session du pilotage (aléa du système). MIT / Apache-2.0, déjà dans Cargo.lock.
+getrandom = { version = "0.3", optional = true }
+mcf_carte.workspace = true
 mcf_core.workspace = true
+mcf_geo.workspace = true
+mcf_meteo = { workspace = true, features = ["rendu"] }
+# Scènes du jeu (format, projet, instanciation) : gestionnaire de scènes `--scenes`.
+mcf_scene = { workspace = true, features = ["rendu"] }
+# Captures du pilotage, même version que mcf_carte.
+png = { version = "0.18", optional = true }
+rfd.workspace = true
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+winit.workspace = true
 
 [lints]
 workspace = true

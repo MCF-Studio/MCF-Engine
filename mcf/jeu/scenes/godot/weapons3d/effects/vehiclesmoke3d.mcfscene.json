@@ -1,0 +1,21 @@
+{
+  "format": "mcfscene",
+  "version": 1,
+  "nom": "VehicleSmoke3D",
+  "entites": [
+    {
+      "id": "9ca85f4ec6a8d136",
+      "nom": "VehicleSmoke3D"
+    },
+    {
+      "id": "f669f53c05c2eea2",
+      "nom": "Plume",
+      "parent": "9ca85f4ec6a8d136"
+    },
+    {
+      "id": "37d23925deca6294",
+      "nom": "Puffs",
+      "parent": "9ca85f4ec6a8d136"
+    }
+  ]
+}

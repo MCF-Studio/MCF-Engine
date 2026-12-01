@@ -316,3 +316,35 @@ fn la_vague_arrive_haute_sur_une_plage_raide() {
         0.0
     );
 }
+
+#[test]
+fn berge_raide_sans_rouleau() {
+    // Même point, même profondeur (1 m) : plage douce (fond en amont 0,3 m plus bas, pente 6 %) et berge raide
+    // (fond en amont 3 m plus bas sur 4,8 m, pente 62 %).
+    let b = params_bord(&PresetMeteo::Tempete.etat(), &ParametresRivage::default());
+    let plage = EchantillonRivage {
+        fond_amont: -1.3,
+        ..echantillon(-8.0, -1.0)
+    };
+    let berge = EchantillonRivage {
+        fond_amont: -4.0,
+        ..echantillon(-8.0, -1.0)
+    };
+    assert_eq!(mcf_meteo::rivage::raideur_berge(&plage, b.longueur), 0.0);
+    assert_eq!(mcf_meteo::rivage::raideur_berge(&berge, b.longueur), 1.0);
+    let (mut haut_plage, mut haut_berge, mut ecume_berge) = (0.0f32, 0.0f32, 0.0f32);
+    for i in 0..200 {
+        let t = i as f32 * 0.05;
+        let p = Vec2::new(3.0, -8.0);
+        haut_plage = haut_plage.max(vagues_bord(p, &plage, 1.0, &b, t).deplacement.y);
+        let v = vagues_bord(p, &berge, 1.0, &b, t);
+        haut_berge = haut_berge.max(v.deplacement.y);
+        ecume_berge = ecume_berge.max(v.ecume);
+    }
+    // Contre la berge : bien plus bas, et pas de déferlement.
+    assert!(
+        haut_berge < 0.5 * haut_plage,
+        "berge {haut_berge}, plage {haut_plage}"
+    );
+    assert_eq!(ecume_berge, 0.0);
+}

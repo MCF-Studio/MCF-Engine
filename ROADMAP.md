@@ -17,8 +17,8 @@
 | Phase | Objectif | État |
 |---|---|---|
 | 0 | Fondations : fork, dépôt, règles, synchro amont | ✅ fork 0.20.1, dépôt privé, CI amont retirée |
-| 1 | Squelette MCF, CI légère, builds rapides, outils de mesure | 🟡 critères atteints ; reste CI sur l'état final + fusion PR #1 |
-| 2 | **🎯 Bancs d'essai décisifs : grosse carte + réseau** (comparés à Godot) | ⬜ |
+| 1 | Squelette MCF, CI légère, builds rapides, outils de mesure | ✅ fenêtre, CI verte (Windows compris), recompilation ≈ 1,8 s |
+| 2 | **🎯 Bancs d'essai décisifs : grosse carte + réseau** (comparés à Godot) | 🟡 générateur de la grosse carte |
 | — | **Décision : on continue vers la migration, on réoriente, ou on arrête** | ⬜ |
 | 3 | **Éditeur MCF** : scènes, scripts, animations, carte | ⬜ |
 | 4 | Terrain, sol, routes, végétation | ⬜ |
@@ -71,7 +71,7 @@ cargo check --workspace && cargo test -p mcf_*   # puis PR vers main
 
 ---
 
-## Phase 1 — Squelette MCF
+## Phase 1 — Squelette MCF ✅
 
 | Livrable | Détail |
 |---|---|
@@ -110,7 +110,8 @@ modification d'un fichier de `mcf_editor` prend **< 10 s** sur le PC d'Aroun (ch
   Le « rendu CPU » relevé (0,07 ms) ne couvre que l'encodage des passes de rendu, pas tout le monde de rendu :
   il ne faut pas le lire comme le coût CPU du rendu. CPU système jusqu'à 97 % pendant la mesure : d'autres
   programmes tournaient, à refaire machine au repos pour le test A. Appels de dessin non exposés par Bevy 0.20.1.
-- ⬜ Pousser les 4 derniers commits, CI verte sur l'état final, fusionner la PR #1 → phase 1 ✅.
+- ✅ PR #1 fusionnée dans `main` (`25ea93547`) ; CI de `main` verte, **Build Windows compris** (exécution
+  44341704135). Critère de fin vérifié : phase 1 terminée le 2026-11-18.
 - Constaté : erreur Windows 1455 (« fichier de pagination insuffisant ») avec 16 compilations en parallèle →
   infos de débogage de Bevy réduites dans le profil `dev`, et `-j 6` conseillé sur 16 Go.
 
@@ -127,6 +128,10 @@ Protocole complet, scènes, paliers et seuils : [`mcf/docs/bancs-essai.md`](mcf/
 - **Test B — réseau** : serveur dédié headless + 32 → 256 bots, réseau dégradé simulé ; `lightyear` contre
   `bevy_replicon` + `renet` ; comparaison avec le réseau actuel du jeu Godot.
 
+**État (2026-11-18)** : générateur déterministe de la grosse carte (`cargo big-map`) fait et testé, détail dans
+`bancs-essai.md`. Suivant : terrain, chargeur Bevy des calques + modèles mid poly, parcours caméra du test A.
+À fixer par Aroun : la machine de référence (et une config « joueur moyen » si disponible).
+
 Critère de fin : les deux rapports sont écrits dans `bancs-essai.md` (bruts + conclusion), et Aroun prend la
 **décision** : continuer, réorienter ou arrêter.
 
@@ -136,6 +141,24 @@ Critère de fin : les deux rapports sont écrits dans `bancs-essai.md` (bruts + 
 
 Bevy n'a **pas d'éditeur** (l'équipe Bevy en prépare un, pas prêt). On construit le nôtre, utilisable par des
 personnes **sans connaissance technique** pour la carte, et assez complet pour les devs.
+
+**Outillage IA** (demande d'Aroun, 2026-11-24) : un **MCP `mcf-engine`** qui donne accès au moteur en cours
+d'exécution (état exact, capture d'une vue, caméra, commandes annulables de l'éditeur, mesures), en local avec un
+jeton, feature `remote` absente des builds distribués ; et un **LSP** (rust-analyzer limité à `mcf/` tout de suite,
+puis un `mcf_lsp` pour les fichiers de carte). Spec, permissions et menaces :
+[`docs/SPEC_MCP_LSP_MOTEUR.md`](docs/SPEC_MCP_LSP_MOTEUR.md). **État (2026-11-25)** : étapes 2 et 3 faites
+(`etat`, `capture`, `camera`, `lister`, `commande` annulable, testé et démontré sur l'éditeur réel) ; étape 1
+configurée (plugin `mcf-rust-lsp`), à vérifier après redémarrage de Claude Code ; étape 4 à faire.
+
+**État gestionnaire de scènes (2026-12-01)** : v1 livrée (spec, permissions, menaces :
+[`docs/SPEC_GESTIONNAIRE_SCENES.md`](docs/SPEC_GESTIONNAIRE_SCENES.md)). Format `*.mcfscene.json` à schéma fermé
+(JSON plutôt que RON réflexion : voir § 2 de la spec), crate `mcf_scene` partagée jeu / éditeur (`rendu` pour Bevy),
+`cargo editor -- --scenes [projet]` (projet par défaut `mcf/jeu`) : liste des scènes, hiérarchie avec glisser-déposer,
+inspecteur, modèles de la bibliothèque, prefabs, annuler / refaire, Ctrl+S, aperçu Ctrl+P. Convertisseur partiel
+`cargo run -p mcf_godot -- --godot <jeu Godot> --dependances res://…tscn` : 419 scènes 3D du jeu → 478 converties
+(avec prefabs), 0 échec, 692 `MeshInstance3D` et 196 modèles (véhicules, exclus de la bibliothèque) non repris.
+Vu à l'écran : ouverture, rendu des modèles et du prefab converti, gizmos, sélection et inspecteur. Pas vu à l'écran :
+glisser-déposer, aperçu, renommer / supprimer (testés hors écran seulement). Surcharges par instance : à faire.
 
 ### Technique retenue
 
@@ -153,7 +176,47 @@ personnes **sans connaissance technique** pour la carte, et assez complet pour l
 | **Scripts** | Le gameplay est en Rust : chaque comportement est un composant enregistré, **ajouté et réglé depuis l'inspecteur**. Bouton « ouvrir dans VS Code ». Rechargement du code à chaud (feature `hotpatching` de Bevy, expérimentale : à valider). Plus tard, petits scripts `.mcf` pour les non-devs (phase 8) |
 | **Animations** | Visionneuse de clips avec timeline (lecture, défilement image par image), éditeur de **graphe d'animation** (`AnimationGraph` de Bevy : mélanges, transitions), événements d'animation (pas, son), animations simples créées dans l'éditeur (portes, barrières, ascenseurs) |
 | **Carte** | Façon Eden Editor, cahier des charges repris de `MCF-Map-Editor/EDITEUR_DE_CARTE.md`, format `.mcfmap` v1 conservé : caméra libre + carte 2D, catalogue avec vignettes et recherche, poser collé au sol, gizmo déplacer / tourner / échelle avec magnétisme, annuler / refaire illimité, calques, fiche de l'élément, sauvegarde auto, budget de performance affiché par calque |
+| **Conception de carte 2D ↔ 3D** | Vue Plan dans l'éditeur (pas d'outil séparé, ADR-0001) : relief, réseau routier dessiné (7 classes), îlots et quartiers, bâti en blocs qui « pousse », exports plan stylisé / satellite / minimap. Noyau `mcf_geo` partagé, exactitude 2D = 3D testée. Spec et jalons J0–J8 : `docs/SPEC_CONCEPTION_CARTE_2D_3D.md`. Recoupe la phase 4 (terrain, routes) : les deux suivent cette spec |
 | **Essayer** (Ctrl+P) | Jouer immédiatement la scène / la carte, puis revenir exactement à l'état d'édition (instantané du monde) |
+
+**État conception 2D ↔ 3D (2026-11-23)** : `cargo editor` ouvre la vue Conception branchée sur `mcf_carte` (carte de
+test par défaut, `cargo editor -- <dossier>` pour un projet ; un `.mcfmap` ouvre l'ancien éditeur de calque). Plan
+orthographique + 3D sur les mêmes maillages, étapes Cadre / Relief (5 pinceaux) / Réseau (tracé, poignées, 7 classes) /
+Quartiers (îlots, zones libres) / Bâti (lotir, déplacer, verrou, niveaux) / Export (aperçu, tuiles, minimap, graphe).
+Lancé une fois sur le PC (scène reconstruite en 116 ms, mode dev) ; outils pas encore essayés un par un à la main, budgets
+du §12 pas encore mesurés en `bench-release`.
+2026-11-24 : vue 3D avec ciel physique (`Atmosphere`), soleil en lux réels et textures Poly Haven ; calques de référence
+(J7, partie « calques image » : import PNG validé, calage par distance, déplacement, enregistrés). Compilés et testés,
+**pas encore vus à l'écran**.
+2026-11-24 : relevé assisté sur un calque calé (eau → relief creusé et niveau d'eau, taches → zones libres, routes →
+tracés), chaque proposition validée ou rejetée à la main ; noyau `mcf_carte::releve` testé, essayé sur `map_1.png`
+(détail dans `todo.md`). Corrigé : l'éditeur paniquait au démarrage (sonde du ciel de Bevy 0.20.1 sans vue 3D
+active) ; il tourne maintenant, **interface toujours pas vue à l'écran**.
+2026-11-26 : carte `ma_carte` (32 km) peuplée depuis la carte couleurs (`peupler_carte`) : massif à 1 289 m, lacs en
+eau, 4 093 routes, 1 209 zones, 169 009 blocs ; scène reconstruite en **209 s** et image à **283 ms** en vue rapprochée
+(mode dev) : le bâti en blocs à cette échelle demande chunks / LOD. Bibliothèque d'assets : 1 029 modèles du jeu (sauf
+véhicules) copiés, catalogue `bibliotheque.json` en français (15 sections, 206 familles), fenêtre « Bibliothèque » (B) par
+section et famille avec recherche sans accents et vignettes faites par le moteur (`cargo editor -- --vignettes`), vue à
+l'écran. Pas encore posable sur la carte.
+2026-11-26 (suite) : blocs retirés, **23 466 bâtiments de la bibliothèque** posés le long des rues (`peupler_carte …
+bati`, catalogue des bâtiments modélisés porté à 23 fiches mesurées). Bâti en morceaux de 512 m + portée de 4,5 km,
+modèles chargés par zone autour de la caméra (1,4 km, bloc au-delà en fondu), conflits indexés (`mcf_carte::grille`).
+Cause des 170 ms par image trouvée : l'Inspecteur recomptait les carrefours (nœuds × tronçons) à chaque image. Mesuré
+(mode dev) : **≈ 16 ms par image** en vue d'ensemble et en ville (283 ms avant), scène en ≈ 10 s (200 s avant).
+Profileur ajouté : `cargo editor-profil` (Tracy) et `cargo editor-trace` (Perfetto).
+Terrain fin : tuiles de 512 m à pleine résolution (4 m) autour de la caméra (1,5 km), terrain grossier (32 m) et
+calque de référence drapé (250 m) seulement au-delà : routes posées dans le vrai terrain, pieds au sol en promenade.
+Morceaux recentrés (le fondu GPU de `VisibilityRange` mesure depuis l'origine de l'objet). Routes lissées (Chaikin)
+à l'extraction, 4 097 / 4 097 tracées. Promenade : collisions avec les empreintes des bâtiments (C pour couper),
+essayé à l'écran (arrêt contre un mur, traversée physique coupée).
+2026-11-26 (soir) : **retouche de route locale** : seuls les profils en long et les blocs de terrain de 128 m autour
+de ce qui a bougé sont recalculés, résultat identique bit à bit au calcul complet (test). Mesuré (release, ma_carte,
+nœud déplacé) : **8 263 ms → 57 ms** ; l'affichage ne refait plus que les morceaux de 512 m touchés (terrain, routes,
+bâti, tuiles fines). Le temps d'affichage après retouche reste à mesurer à l'écran (le pont MCP transmet mal les
+listes de points). Promenade : murs = coupe des maillages `-col` des modèles à 0,9 m (portes exclues), glissade le
+long des murs et des coins. **Décor** : la bibliothèque se pose sur la carte (« ✋ Poser » ou double-clic ; un
+bâtiment du catalogue se pose avec son empreinte, le reste en décor `decor/c_<x>_<z>.json`), sélection, glisser,
+R, Suppr, inspecteur (position, cap, échelle, hauteur, verrou), annulable.
 
 Critères de fin :
 - une personne qui n'a jamais vu l'outil pose, déplace et enregistre 20 objets en moins de 10 minutes avec la
@@ -204,12 +267,76 @@ La bibliothèque est choisie par le test B.
 - Authentification avec les comptes existants (rp.mcfstudio.fr) par jeton court signé, révocable côté serveur.
 - Persistance (personnages, inventaires, biens) en **PostgreSQL**, migrations versionnées, backups testés.
 
+**MCF Network** (module générique, spec `docs/MCF_Network_Specification_v0.2.md`, 2026-12-01) : sessions hôte
+joueur / invité / serveur dédié, lobbies, LAN, pour d'autres jeux (premier consommateur : Dead or Alive
+Paintball). **MCF RP reste exclusivement sur serveur dédié** (§1.1) : le module n'est branché ni à `mcf_client`
+ni à `mcf_server`, et la feature `listen_host` ne sera jamais compilée pour le jeu RP. État : **P0 fait** sur
+la branche `reseau/p0` (crate `mcf/crates/mcf_network`, lightyear 0.31.0, 10 tests verts : hôte + invité, même
+validation, pas de double simulation, dédié, protocole refusé, profil dédié exclusif, module désactivé par
+défaut). ADR : `docs/adr/ADR-0002-reseau-backend-mcf-network.md` (proposée). Suivant : P1 (façade, sessions,
+lobby, jetons de connexion).
+
 ---
 
 ## Phase 7 — Briques RP
 
 - Personnages : skinning GPU, **LOD d'animation** (mise à jour moins fréquente au loin), vêtements en couches,
   morph targets du visage.
+- **Tissu des vêtements** : solveur commun avec MCF Character Studio, crate `mcf-tissu` (dépôt **local**
+  `G:\MCF-Tissu`, pas de distant pour l'instant, décision d'Aroun du 2026-11-24 ; prendre au moins le tag `v0.1.1`, durci contre les données `tissu.v1` piégées). Intégration :
+  `mcf-tissu = { git = "file:///G:/MCF-Tissu", tag = "…", features = ["glam"] }` (glam 0.33, comme Bevy 0.20.1),
+  plugin Bevy mince `mcf_tissu_bevy` qui appelle `AnimatedCloth::step` (le même pas que le précalcul du Studio),
+  contrat `tissu.v1` validé par `ClothAssetV1::validate()` de la crate. Coût mesuré par le Studio : ~3 µs par
+  particule et par pas sur un cœur (jupe de 1 566 particules ≈ 4,5 ms) → LOD obligatoire (simulation près de la
+  caméra, skinning seul au loin, repli en morph targets), plafond de tissus simulés à l'écran, rien côté serveur.
+  À trancher à l'intégration : une dépendance `file://` ne passe pas dans la CI GitHub du moteur (vendoring ou
+  dépôt distant le moment venu).
+  **Profil jeu v1, fixé par le moteur** (Aroun, 2026-11-24 : « que ça suive les mouvements, bon rendu, pas de
+  réalisme ») et imposé au Studio, qui prévisualise et exporte dans ce profil pour un rendu identique : 30 pas/s
+  fixes (jamais plus, rendu interpolé), 4 sous-pas, auto-collision désactivée, ≤ 600 particules par vêtement et
+  ≤ 1 000 par personnage, rayons de liberté ≤ 0,10 m (≤ 0,20 m pour les pans libres), corps collisionneur
+  simplifié ≤ 1 500 triangles, sol activé. En jeu : 6 personnages simulés au plus, à moins de 12 m de la caméra,
+  skinning seul au-delà ; budget total 2 ms par image sur un thread de travail. Un vêtement hors profil est refusé
+  au chargement. Si le coût mesuré dépasse le budget, on baisse le plafond de particules, pas la fréquence.
+  **Profil jeu v2** (2026-11-24, après mesure du Studio : ~1,85 µs par particule et par pas, et non 0,7) : la plupart
+  des vêtements ne sont **pas simulés** (skinning pur : casquette, haut, pantalon, chaussures) ; seuls les pans libres
+  (jupe, robe, cape, manteau long) le sont, **un seul par personnage**, via un **maillage de simulation allégé
+  ≤ 350 particules** qui pilote le maillage de rendu (lien calculé dans `mcf-tissu`, identique Studio / moteur).
+  6 × 350 × 30 × 1,85 µs ≈ 1,95 ms par image. Attendu : `mcf-tissu` v0.3.0 (`GAME_PROFILE_V2`).
+  **Disponible** (2026-11-24) : `mcf-tissu` v0.4.0 (minimum relevé ensuite à v0.6.0) (collisions après la flexion : la robe ne
+  rentre plus dans le corps, résultats différents des 0.3.x ; ~1,3 µs par particule et par pas). Le proxy s'applique
+  au rendu skinné par `render_offsets` (v0.3.1) : skinning au GPU, seuls les décalages sont transmis.
+  **Capsules de repoussement** (feu vert d'Aroun, 2026-11-24) : contre les traversées restantes du rendu (ourlet /
+  tibia ~31 mm, avant-bras / flancs ~35 mm), les sommets de rendu sont repoussés hors de capsules des membres
+  (≤ 16, 8 visées), **dans le vertex shader** après skinning + décalages ; le CPU ne pose que les extrémités depuis
+  les os. Fonction CPU de référence dans `mcf-tissu` (Studio, tests ; 45 ns par sommet avec 8 capsules sur un cœur,
+  trop cher pour le jeu), test de concordance WGSL ↔ référence avec tolérance. Capsules dans un bloc versionné du
+  contrat, validées strictement ; vêtement sans capsules valide ; correctif visuel seulement, appliqué aussi aux
+  personnages seulement skinnés. Consigne d'Aroun : tout ce qui peut tourner sur la carte graphique y tourne, rendu
+  semi-réaliste, 60 à 80 joueurs sur une carte.
+  **Livré** : `mcf-tissu` v0.5.0 (contrat `tissu.capsules.v1`, bloc `skins[0].extras.mcfTissuCapsules` du `.glb`,
+  0 à 16 capsules, spécification à porter en WGSL dans `docs/CAPSULES.md` du dépôt, jeu de référence à 1e-5 m ;
+  2 × vec4 par capsule, 256 octets par personnage pour 8). Mesuré par le Studio sur la robe : traversées tibia
+  31 → 5,3 mm, avant-bras 35 → 5,6 mm. Côté moteur : à porter en phase 7. Les capsules s'appliquent à tous les
+  maillages du skin 0 (vêtements simulés ou skinnés), **sauf** les nœuds marqués `extras.mcfTissuRole == "body"`
+  (le corps, que le Studio marque à l'export). Le Studio en écrit 11 (membres, mains, une capsule de torse
+  horizontale) : nombre et ordre lus dans le bloc, jamais supposés. Robe sur la marche : pire traversée 25,6 → 5,2 mm.
+  **Coutures** qui s'ouvraient (jusqu'à 2 cm) : corrigé dans `mcf-tissu` **v0.6.0, minimum à prendre** (refermées
+  après les collisions : 0 ouverte). **Tache claire sur le devant des robes** : la cuisse avant traverse la robe
+  (vérifié à l'écran par le Studio, poids d'os), pas la main ni les coutures ; le proxy (espacement 6,3 cm) laisse passer la
+  cuisse entre ses particules. Corrigé par une **marge de collision du proxy** = espacement² / (8 × rayon de cuisse
+  minimal), ≤ 15 mm, **seulement pour les vêtements dont le proxy est traversé** (robe : 8,2 mm ; proxy traversé
+  5 393 → 0, tache disparue à l'écran ; coût en jeu inchangé). Champ facultatif `proxy.collisionMarginM` du bloc
+  tissu.v2, validé strictement (borne haute : rayon de membre minimal 4 cm). **Minimum à prendre : `mcf-tissu`
+  v0.8.0** (2026-11-25). **Jupe traversée en course** : le corps fait 8 à 11 cm par pas en course. La parade est
+  le « côté mémorisé » des particules libres, en profil v2, activé seulement au-dessus de 1,5 m/s (5 cm par pas)
+  et maintenu 0,5 s. Résultat sur la jupe : rendu 50 → 18 mm, idle et marche identiques au bit près, +34 % de coût
+  pendant la course seulement. Écartées après mesure : cibles projetées hors du corps (aucun effet) et corps
+  interpolé aux sous-pas (pire). Sous 5 mm seulement avec une règle de contenu, « genou à 80 % en course pour les
+  tenues amples » : **décision d'Aroun en attente**. La décision d'Aroun « bras écartés » (2026-11-24) reste en réserve, sans besoin
+  mesuré ; mesure prête (`min_arm_abduction_deg`).
+  À trancher en phase 7 : les décalages du proxy déplacent les positions, pas les normales (normales du skinning →
+  éclairage faux là où le tissu s'écarte) ; décalage de normale par sommet ou normales recalculées.
 - Véhicules : physique (`avian3d` ou `rapier`, tous deux compatibles 0.20), véhicule à raycast, réplication.
 - **Intérieurs visitables** : portes animées, portails d'occlusion, lumières intérieures sans ombres par défaut.
 - Cycle jour / nuit : atmosphère de Bevy, budget de lampes à ombre la nuit.
@@ -309,6 +436,22 @@ Classé par impact estimé pour un RP 3D multijoueur mid poly. Chaque ligne = un
 | 16 | UI du jeu | `bevy_ui` fonctionnel mais verbeux | Téléphone, inventaire, HUD | Composants maison, puis `.uimcf` |
 | 17 | Serveur headless | Possible (`MinimalPlugins`) | Coût d'hébergement, nb de joueurs | Collision seule côté serveur |
 | 18 | Meshlets (façon Nanite) | Expérimental, coût de base élevé | — | **Écarté** : pensé pour le très haute densité, pas le mid poly |
+
+---
+
+## Capacités moteur exigées par le jeu
+
+Le game design vit dans [`docs/jeu/`](docs/jeu/README.md), **séparé** du moteur. Ici, seulement ce que le moteur
+doit savoir faire pour lui, sans gameplay. Ces points sont à prévoir dans les phases indiquées, pas avant.
+
+| Capacité | Phase | Exigée par |
+| --- | --- | --- |
+| Plusieurs zones par serveur (repère local chacune), transfert de joueurs / véhicules décidé par le serveur | 6 | [Centre spatial](docs/jeu/CENTRE_SPATIAL.md) |
+| Ciel à l'échelle (*scaled space*) : caméra de fond pour objets célestes lointains | 7 | Centre spatial |
+| Planète vue de l'espace (sphère + atmosphère vue de l'extérieur + nuages), depuis l'export satellite de la carte | banc à prévoir | Centre spatial |
+| Gravité par zone, contrôleur de personnage en apesanteur | 7 | Centre spatial |
+| Plafond d'altitude par type de véhicule, vérifié par le serveur | 7 | Centre spatial |
+| Trajectoires mises en scène (véhicule sur chemin serveur, passagers à bord) | 7 | Centre spatial |
 
 ---
 

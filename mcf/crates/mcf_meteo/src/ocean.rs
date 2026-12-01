@@ -272,7 +272,7 @@ fn image_rivage(n: u32, donnees: Vec<[f32; 4]>) -> Image {
 #[derive(Resource, Default)]
 struct ConstructionRivage(Option<(DemandeGrille, Task<GrilleRivage>)>);
 
-/// Suit la caméra (la première `Camera3d`) et renvoie la grille au GPU quand elle est reconstruite.
+/// Suit la caméra météo (`CameraMeteo`, sinon la première `Camera3d`) et renvoie la grille au GPU quand elle est reconstruite.
 ///
 /// Une reconstruction coûte ~15 ms (256 × 256 appels au fond + transformée de distance) : faite dans l'image,
 /// elle faisait un à-coup tous les 128 m de caméra (mesuré au banc, RTX 3070). Elle tourne maintenant en tâche
@@ -282,17 +282,14 @@ fn mettre_a_jour_rivage(
     source: Option<Res<SourceFond>>,
     parametres: Res<ParametresRivage>,
     ocean: Res<Ocean>,
-    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    cameras: Query<(&GlobalTransform, Has<crate::CameraMeteo>), With<Camera3d>>,
     texture: Option<Res<TextureRivage>>,
     mut carte: ResMut<CarteRivage>,
     mut construction: ResMut<ConstructionRivage>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let centre = cameras
-        .iter()
-        .next()
-        .map(|t| t.translation().xz())
-        .unwrap_or(Vec2::ZERO);
+    // Caméra météo désignée (l'éditeur a aussi une vue Plan), voir `CameraMeteo`.
+    let centre = crate::centre_meteo(&cameras).xz();
     let forcer = source.as_ref().is_some_and(|s| s.is_changed()) || parametres.is_changed();
     let mut change = false;
     match source.as_deref() {

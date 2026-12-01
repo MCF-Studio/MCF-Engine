@@ -1,0 +1,5 @@
+- [ ] À vérifier à l'écran (codé, testé, pas vu) : rouge des pentes, gizmo décor + touche G, givre, traces de pas, pieds sur le sol, pluie fine.
+- [ ] Navires : embruns d'étrave, collisions navire/côte, ombres des voiles, goélette, textures bois cuites (voir mcf/docs/navire.md).
+- [ ] À vérifier dans l'éditeur : vagues de bord / écume du rivage sur ma_carte (SourceFond branché, pas encore vu).
+- [ ] À vérifier à l'écran : rivières (eau, cascades, écume), souterrains (trou d'entrée, parois), icônes des marqueurs. Carte d'essai : `cargo run -p mcf_carte --example paysage_exemple --release -- <carte> <nouveau_dossier>`.
+- [ ] Souterrains v2 : collisions avec les parois en promenade, route posée dans un tunnel, eau qui s'écoule (animation).

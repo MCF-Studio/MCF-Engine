@@ -1,0 +1,462 @@
+//! Météo dans l'éditeur (`mcf_meteo`, contribution de Panics78390) : pluie, neige, vent, sol mouillé / flaques /
+//! neige au sol et océan, visibles dans la vue 3D et en promenade.
+//!
+//! - Panneau « ☁ Météo » (barre du haut) : préréglages, durée de transition, état courant.
+//! - Raccourcis : F5 Clair, F6 Nuageux, F7 Pluie, F8 Tempête, F9 Neige.
+//! - Variable d'environnement `MCF_METEO` (clair, nuageux, pluie, tempete, neige) : météo dès le lancement, sans
+//!   transition (démonstrations, captures par le pilotage `--remote`).
+//! - La pluie et l'océan ne sont dessinés que par la caméra 3D (couche `COUCHE_3D`), jamais dans le Plan.
+//! - Les matériaux texturés de la 3D (`textures::Surfaces`) sont remplacés par leur version météo
+//!   (`MateriauMeteo` : mouillé, flaques, neige) au moment où une entité les reçoit.
+//! - L'océan suit le niveau d'eau de la carte (`Manifeste::niveau_eau_m`) ; pas de niveau, pas d'océan.
+//! - Vagues de bord, écume et sable mouillé du rivage : le fond est le terrain de la carte, copié par fenêtres de
+//!   2 km autour de la caméra 3D (`SourceFond`), recopiées quand la caméra s'éloigne ou que le terrain change.
+//!
+//! Rien ici n'écrit dans la carte : la météo est un réglage de visualisation, pas une donnée du document.
+
+use std::collections::HashMap;
+
+use bevy::{camera::visibility::RenderLayers, light::light_consts::lux, prelude::*};
+use bevy_egui::{EguiContexts, egui};
+use mcf_meteo::{
+    ChangerMeteo, EtatMeteo, McfMateriauMeteoPlugin, McfMeteoPlugin, McfOceanPlugin, McfPrecipitationsPlugin,
+    Ocean, PresetMeteo, SurfacesMeteo, TransitionMeteo,
+    abris::CarteAbris,
+    materiau_meteo::{MateriauMeteo, materiau_meteo},
+    ocean::SurfaceOcean,
+    precipitations::MateriauPrecipitations,
+};
+
+use super::{
+    COUCHE_3D, Projet, ZoneVues,
+    notifications::{Niveau, Notifications},
+    textures::Surfaces,
+};
+
+/// Raccourcis des préréglages.
+const TOUCHES: [(KeyCode, PresetMeteo); 5] = [
+    (KeyCode::F5, PresetMeteo::Clair),
+    (KeyCode::F6, PresetMeteo::Nuageux),
+    (KeyCode::F7, PresetMeteo::Pluie),
+    (KeyCode::F8, PresetMeteo::Tempete),
+    (KeyCode::F9, PresetMeteo::Neige),
+];
+
+/// État du panneau météo.
+#[derive(Resource, Debug, Clone)]
+pub struct PanneauMeteo {
+    /// Fenêtre ouverte.
+    pub ouvert: bool,
+    /// Durée des transitions demandées (s).
+    pub duree_s: f32,
+    /// Dernier préréglage demandé.
+    pub actuel: PresetMeteo,
+}
+
+impl Default for PanneauMeteo {
+    fn default() -> Self {
+        Self {
+            ouvert: false,
+            duree_s: 5.0,
+            actuel: PresetMeteo::Clair,
+        }
+    }
+}
+
+/// Version météo de chaque matériau texturé de la 3D (clé : le `StandardMaterial` d'origine).
+#[derive(Resource, Default)]
+struct MateriauxMeteo(HashMap<AssetId<StandardMaterial>, Handle<MateriauMeteo>>);
+
+pub struct MeteoPlugin;
+
+impl Plugin for MeteoPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins((
+            McfMeteoPlugin,
+            McfPrecipitationsPlugin,
+            McfMateriauMeteoPlugin,
+            mcf_meteo::McfTracesPlugin,
+            McfOceanPlugin,
+        ))
+        .init_resource::<PanneauMeteo>()
+        .init_resource::<MateriauxMeteo>()
+        .add_systems(Startup, (preparer_materiaux, meteo_de_depart))
+        .add_systems(
+            Update,
+            (
+                touches,
+                couche_3d,
+                synchroniser_ocean,
+                soleil,
+                brancher_materiaux,
+                rafraichir_materiaux,
+                fond_rivage,
+            ),
+        );
+    }
+}
+
+/// `MCF_METEO` : préréglage appliqué au lancement.
+fn meteo_de_depart(
+    mut panneau: ResMut<PanneauMeteo>,
+    mut demandes: MessageWriter<ChangerMeteo>,
+    mut notifications: ResMut<Notifications>,
+) {
+    let Ok(v) = std::env::var("MCF_METEO") else {
+        return;
+    };
+    let v = v.trim().to_lowercase();
+    let Some(p) = PresetMeteo::TOUS
+        .into_iter()
+        .find(|p| p.nom().to_lowercase().replace('ê', "e") == v.replace('ê', "e"))
+    else {
+        notifications.pousser(
+            Niveau::Attention,
+            "MCF_METEO inconnue",
+            format!("« {v} » : clair, nuageux, pluie, tempete ou neige."),
+        );
+        return;
+    };
+    let duree = panneau.duree_s;
+    panneau.duree_s = 0.0;
+    changer(p, &mut panneau, &mut demandes, &mut notifications);
+    panneau.duree_s = duree;
+}
+
+/// Demande une transition vers `preset` et la signale.
+pub fn changer(
+    preset: PresetMeteo,
+    panneau: &mut PanneauMeteo,
+    demandes: &mut MessageWriter<ChangerMeteo>,
+    notifications: &mut Notifications,
+) {
+    panneau.actuel = preset;
+    demandes.write(ChangerMeteo {
+        cible: preset.etat(),
+        duree_s: panneau.duree_s,
+    });
+    notifications.pousser(
+        Niveau::Info,
+        format!("{} {}", icone(preset), preset.nom()),
+        if panneau.duree_s < 0.5 {
+            "Météo appliquée immédiatement.".to_string()
+        } else {
+            format!("Transition météo sur {:.0} s.", panneau.duree_s)
+        },
+    );
+}
+
+/// Icône d'un préréglage.
+pub const fn icone(p: PresetMeteo) -> &'static str {
+    match p {
+        PresetMeteo::Clair => "☀",
+        PresetMeteo::Nuageux => "⛅",
+        PresetMeteo::Pluie => "☔",
+        PresetMeteo::Tempete => "🌊",
+        PresetMeteo::Neige => "❄",
+    }
+}
+
+fn touches(
+    clavier: Res<ButtonInput<KeyCode>>,
+    zone: Res<ZoneVues>,
+    mut panneau: ResMut<PanneauMeteo>,
+    mut demandes: MessageWriter<ChangerMeteo>,
+    mut notifications: ResMut<Notifications>,
+) {
+    if zone.clavier_ui {
+        return;
+    }
+    for (touche, preset) in TOUCHES {
+        if clavier.just_pressed(touche) {
+            changer(preset, &mut panneau, &mut demandes, &mut notifications);
+        }
+    }
+}
+
+/// Pluie, neige et océan : seulement dans la vue 3D (sinon la vue Plan, orthographique, les dessinerait aussi).
+fn couche_3d(
+    mut commands: Commands,
+    nouveaux: Query<Entity, Or<(Added<SurfaceOcean>, Added<MeshMaterial3d<MateriauPrecipitations>>)>>,
+) {
+    for e in &nouveaux {
+        commands.entity(e).insert(RenderLayers::layer(COUCHE_3D));
+    }
+}
+
+/// Niveau et visibilité de l'océan selon le niveau d'eau de la carte.
+fn synchroniser_ocean(
+    projet: Res<Projet>,
+    mut ocean: ResMut<Ocean>,
+    mut surfaces: Query<&mut Visibility, With<SurfaceOcean>>,
+) {
+    let niveau = projet.carte.manifeste.niveau_eau_m;
+    if let Some(n) = niveau
+        && ocean.niveau != n as f32
+    {
+        ocean.niveau = n as f32;
+    }
+    let voulue = if niveau.is_some() {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for mut v in &mut surfaces {
+        v.set_if_neq(voulue);
+    }
+}
+
+/// Le soleil faiblit sous les nuages (l'exposition de la caméra reste celle du plein jour : la scène s'assombrit).
+fn soleil(etat: Res<EtatMeteo>, mut soleils: Query<&mut DirectionalLight>) {
+    if !etat.is_changed() {
+        return;
+    }
+    let voulue = lux::RAW_SUNLIGHT * (0.12 + 0.88 * etat.intensite_soleil.clamp(0.0, 1.0));
+    for mut s in &mut soleils {
+        if (s.illuminance - voulue).abs() > 1.0 {
+            s.illuminance = voulue;
+        }
+    }
+}
+
+/// `(porosité, réception des flaques)` de chaque surface : 1 = terre, 0 = verre ; les murs ne gardent pas de flaques.
+fn proprietes(s: &Surfaces) -> [(&Handle<StandardMaterial>, f32, f32); 6] {
+    [
+        (&s.herbe, 0.9, 0.7),
+        (&s.terre, 1.0, 1.0),
+        (&s.asphalte, 0.6, 1.0),
+        (&s.trottoir, 0.5, 0.9),
+        (&s.facade, 0.4, 0.0),
+        (&s.toit, 0.3, 0.6),
+    ]
+}
+
+fn preparer_materiaux(
+    surfaces: Res<Surfaces>,
+    standards: Res<Assets<StandardMaterial>>,
+    mut meteo: ResMut<Assets<MateriauMeteo>>,
+    carte: Res<CarteAbris>,
+    mut table: ResMut<MateriauxMeteo>,
+) {
+    for (h, porosite, flaques) in proprietes(&surfaces) {
+        let Some(base) = standards.get(h) else {
+            warn!("matériau de surface absent : pas de version météo");
+            continue;
+        };
+        let m = meteo.add(materiau_meteo(base.clone(), porosite, flaques, &carte));
+        table.0.insert(h.id(), m);
+    }
+}
+
+/// Remplace les matériaux texturés de la 3D par leur version météo dès qu'une entité les reçoit.
+fn brancher_materiaux(
+    mut commands: Commands,
+    table: Res<MateriauxMeteo>,
+    entites: Query<(Entity, &MeshMaterial3d<StandardMaterial>), Changed<MeshMaterial3d<StandardMaterial>>>,
+) {
+    for (e, m) in &entites {
+        if let Some(meteo) = table.0.get(&m.0.id()) {
+            commands
+                .entity(e)
+                .try_remove::<MeshMaterial3d<StandardMaterial>>()
+                .try_insert(MeshMaterial3d(meteo.clone()));
+        }
+    }
+}
+
+/// Un matériau d'origine modifié (mipmaps calculées après chargement, voir `textures`) : sa version météo reprend
+/// ses réglages et refait son groupe de liaison.
+fn rafraichir_materiaux(
+    mut evenements: MessageReader<AssetEvent<StandardMaterial>>,
+    table: Res<MateriauxMeteo>,
+    standards: Res<Assets<StandardMaterial>>,
+    mut meteo: ResMut<Assets<MateriauMeteo>>,
+) {
+    for ev in evenements.read() {
+        if let AssetEvent::Modified { id } = ev
+            && let Some(h) = table.0.get(id)
+            && let Some(base) = standards.get(*id)
+            && let Some(mut m) = meteo.get_mut(h)
+        {
+            m.base = base.clone();
+        }
+    }
+}
+
+/// Fenêtre « Météo » (ouverte depuis la barre du haut).
+pub fn fenetre(
+    mut contexts: EguiContexts,
+    mut panneau: ResMut<PanneauMeteo>,
+    etat: Res<EtatMeteo>,
+    transition: Res<TransitionMeteo>,
+    surfaces: Res<SurfacesMeteo>,
+    ocean: Res<Ocean>,
+    projet: Res<Projet>,
+    mut demandes: MessageWriter<ChangerMeteo>,
+    mut notifications: ResMut<Notifications>,
+) -> Result {
+    if !panneau.ouvert {
+        return Ok(());
+    }
+    let ctx = contexts.ctx_mut()?;
+    let mut ouvert = true;
+    egui::Window::new("☁ Météo")
+        .open(&mut ouvert)
+        .resizable(false)
+        .collapsible(true)
+        .default_width(300.0)
+        .default_pos([420.0, 80.0])
+        .show(ctx, |ui| {
+            ui.label(egui::RichText::new("Préréglages").strong());
+            ui.horizontal_wrapped(|ui| {
+                for (touche, p) in TOUCHES {
+                    let actif = panneau.actuel == p;
+                    let texte = egui::RichText::new(format!("{} {}", icone(p), p.nom())).size(15.0);
+                    if ui
+                        .add(egui::Button::selectable(actif, texte))
+                        .on_hover_text(format!("{touche:?}"))
+                        .clicked()
+                    {
+                        changer(p, &mut panneau, &mut demandes, &mut notifications);
+                    }
+                }
+            });
+            ui.add(
+                egui::Slider::new(&mut panneau.duree_s, 0.0..=60.0)
+                    .text("transition (s)")
+                    .fixed_decimals(0),
+            );
+            if transition.en_cours() {
+                ui.add(
+                    egui::ProgressBar::new(transition.avancement())
+                        .desired_height(6.0)
+                        .text(egui::RichText::new("transition…").small()),
+                );
+            }
+            ui.separator();
+            egui::Grid::new("meteo_etat")
+                .num_columns(2)
+                .spacing([16.0, 4.0])
+                .show(ui, |ui| {
+                    let ligne = |ui: &mut egui::Ui, nom: &str, valeur: String| {
+                        ui.label(egui::RichText::new(nom).weak());
+                        ui.monospace(valeur);
+                        ui.end_row();
+                    };
+                    ligne(ui, "Température", format!("{:.1} °C", etat.temperature_c));
+                    ligne(
+                        ui,
+                        "Vent",
+                        format!("{:.1} m/s vers {:.0}°", etat.vent_vitesse, etat.vent_angle_deg),
+                    );
+                    ligne(ui, "Pluie", pourcent(etat.pluie()));
+                    ligne(ui, "Neige", pourcent(etat.neige()));
+                    ligne(ui, "Soleil", pourcent(etat.intensite_soleil));
+                    ligne(ui, "Sol mouillé", pourcent(surfaces.mouillage));
+                    ligne(ui, "Flaques", pourcent(surfaces.flaques));
+                    ligne(ui, "Neige au sol", pourcent(surfaces.neige));
+                    match projet.carte.manifeste.niveau_eau_m {
+                        Some(n) => ligne(
+                            ui,
+                            "Océan",
+                            format!(
+                                "{n:.1} m · houle {:+.2} m",
+                                ocean.hauteur(0.0, 0.0) - ocean.niveau
+                            ),
+                        ),
+                        None => ligne(ui, "Océan", "aucun (pas de niveau d'eau)".into()),
+                    }
+                });
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(
+                    "Visible dans la vue 3D et en promenade (P). L'océan suit le niveau d'eau de la carte \
+                     (étape 1). Le sol se mouille puis forme des flaques : comptez une minute sous la pluie.",
+                )
+                .small()
+                .weak(),
+            );
+        });
+    if !ouvert {
+        panneau.ouvert = false;
+    }
+    Ok(())
+}
+
+fn pourcent(v: f32) -> String {
+    format!("{:>3.0} %", v.clamp(0.0, 1.0) * 100.0)
+}
+
+/// Demi-côté de la fenêtre de terrain donnée au rivage (m) : sa grille couvre 512 m autour de la caméra.
+const DEMI_FENETRE_FOND_M: f32 = 1000.0;
+/// La fenêtre est recopiée quand la caméra s'éloigne de plus de cette distance de son centre (m).
+const RECENTRAGE_FOND_M: f32 = 600.0;
+
+/// Copie d'une fenêtre du terrain final, pour `SourceFond` (fonction pure, partagée avec la tâche de fond du
+/// rivage) : bilinéaire, bornée à la fenêtre.
+struct FenetreFond {
+    origine: Vec2,
+    pas: f32,
+    n: usize,
+    h: Vec<f32>,
+}
+
+impl FenetreFond {
+    fn hauteur(&self, x: f32, z: f32) -> f32 {
+        let f =
+            ((Vec2::new(x, z) - self.origine) / self.pas).clamp(Vec2::ZERO, Vec2::splat((self.n - 1) as f32));
+        let (i, k) = ((f.x as usize).min(self.n - 2), (f.y as usize).min(self.n - 2));
+        let (tx, tz) = (f.x - i as f32, f.y - k as f32);
+        let g = |a: usize, b: usize| self.h[b * self.n + a];
+        let a = g(i, k) + (g(i + 1, k) - g(i, k)) * tx;
+        let b = g(i, k + 1) + (g(i + 1, k + 1) - g(i, k + 1)) * tx;
+        a + (b - a) * tz
+    }
+}
+
+/// Donne au rivage la forme du fond autour de la caméra 3D (sans niveau d'eau : rien). Au plus toutes les 2 s :
+/// pendant un coup de pinceau, le rivage ne se reconstruit pas à chaque image.
+fn fond_rivage(
+    mut commandes: Commands,
+    temps: Res<Time>,
+    mut projet: ResMut<Projet>,
+    cameras: Query<&GlobalTransform, With<mcf_meteo::CameraMeteo>>,
+    mut etat: Local<Option<(Vec2, mcf_carte::Revisions, f32)>>,
+) {
+    if projet.carte.manifeste.niveau_eau_m.is_none() {
+        if etat.take().is_some() {
+            commandes.remove_resource::<mcf_meteo::SourceFond>();
+        }
+        return;
+    }
+    let Some(camera) = cameras.iter().next() else {
+        return;
+    };
+    let oeil = camera.translation().xz();
+    let maintenant = temps.elapsed_secs();
+    let revisions = projet.carte.revisions;
+    let a_faire = match *etat {
+        None => true,
+        Some((centre, r, quand)) => {
+            maintenant - quand > 2.0 && (centre.distance(oeil) > RECENTRAGE_FOND_M || r != revisions)
+        }
+    };
+    if !a_faire {
+        return;
+    }
+    // Lire les dérivés ne modifie pas le projet.
+    let terrain = &projet.bypass_change_detection().carte.derive().terrain;
+    let pas = (terrain.resolution as f32).max(1.0);
+    let n = ((2.0 * DEMI_FENETRE_FOND_M / pas) as usize + 1).clamp(2, 2048);
+    let origine = oeil - Vec2::splat(DEMI_FENETRE_FOND_M);
+    let mut h = Vec::with_capacity(n * n);
+    for k in 0..n {
+        for i in 0..n {
+            let p = origine + Vec2::new(i as f32, k as f32) * pas;
+            h.push(terrain.hauteur([f64::from(p.x), f64::from(p.y)]) as f32);
+        }
+    }
+    let fenetre = std::sync::Arc::new(FenetreFond { origine, pas, n, h });
+    commandes.insert_resource(mcf_meteo::SourceFond::new(move |x, z| fenetre.hauteur(x, z)));
+    *etat = Some((oeil, revisions, maintenant));
+}

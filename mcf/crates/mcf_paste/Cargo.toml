@@ -1,0 +1,16 @@
+# Remplaçant maison de la crate `paste` (dtolnay, plus maintenue : RUSTSEC-2024-0436), tirée par egui_dock
+# (éditeur). Branché par `[patch.crates-io]` dans `mcf/Cargo.toml` : le paquet garde le nom `paste` et une
+# version 1.x pour que Cargo le substitue à l'original. Seule la concaténation `[< ... >]` est fournie, avec les
+# modificateurs `:lower` et `:upper` ; c'est tout ce qu'egui_dock utilise.
+[package]
+name = "paste"
+version = "1.0.99"
+description = "MCF : concaténation d'identifiants dans les macros (remplace la crate paste)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+proc-macro = true
+path = "src/lib.rs"

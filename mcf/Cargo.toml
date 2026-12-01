@@ -17,12 +17,78 @@ publish = false
 [workspace.dependencies]
 bevy = { path = "..", version = "0.20.1", default-features = false }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# float_roundtrip : relecture exacte des nombres à 17 chiffres significatifs (sinon -1806.6100000000001
+# est relu -1806.61, et un calque ouvert puis réenregistré change sans raison).
+serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
+# Interface de l'éditeur : versions vérifiées pour Bevy 0.20 / egui 0.36.
+# Sans `default_fonts` : la police Ubuntu d'egui est remplacée par les nôtres (mcf_editor/src/polices.rs).
+bevy_egui = { version = "0.43.1", default-features = false, features = ["manage_clipboard", "open_url", "render", "bevy_ui", "picking"] }
+egui_dock = "0.21.0"
+# Fenêtres natives « ouvrir un fichier / un dossier » de l'éditeur (MIT).
+rfd = "0.18"
+# Icône de fenêtre de l'éditeur : même version que bevy_winit (Apache-2.0), sans fonctionnalité en plus.
+winit = { version = "0.30", default-features = false }
 
 mcf_bench = { path = "crates/mcf_bench" }
+mcf_carte = { path = "crates/mcf_carte" }
 mcf_core = { path = "crates/mcf_core" }
+mcf_geo = { path = "crates/mcf_geo" }
 mcf_map = { path = "crates/mcf_map" }
+mcf_meteo = { path = "crates/mcf_meteo", default-features = false }
+mcf_navire = { path = "crates/mcf_navire", default-features = false }
+mcf_godot = { path = "crates/mcf_godot" }
+mcf_scene = { path = "crates/mcf_scene" }
+
+# `bevy_egui` dépend des sous-crates publiées de Bevy. Le moteur est un fork
+# local : sans ces redirections Cargo mélangerait deux copies incompatibles de
+# l'ECS et du renderer malgré le même numéro de version.
+[patch.crates-io]
+# `paste` (plus maintenue, RUSTSEC-2024-0436), tirée par egui_dock : remplacée par notre crate.
+paste = { path = "crates/mcf_paste" }
+bevy = { path = ".." }
+bevy_a11y = { path = "../crates/bevy_a11y" }
+bevy_app = { path = "../crates/bevy_app" }
+bevy_asset = { path = "../crates/bevy_asset" }
+bevy_camera = { path = "../crates/bevy_camera" }
+bevy_clipboard = { path = "../crates/bevy_clipboard" }
+bevy_color = { path = "../crates/bevy_color" }
+bevy_core_pipeline = { path = "../crates/bevy_core_pipeline" }
+bevy_derive = { path = "../crates/bevy_derive" }
+bevy_ecs = { path = "../crates/bevy_ecs" }
+bevy_extract = { path = "../crates/bevy_extract" }
+bevy_image = { path = "../crates/bevy_image" }
+bevy_input = { path = "../crates/bevy_input" }
+bevy_light = { path = "../crates/bevy_light" }
+bevy_log = { path = "../crates/bevy_log" }
+bevy_math = { path = "../crates/bevy_math" }
+bevy_mesh = { path = "../crates/bevy_mesh" }
+bevy_picking = { path = "../crates/bevy_picking" }
+bevy_platform = { path = "../crates/bevy_platform" }
+bevy_reflect = { path = "../crates/bevy_reflect" }
+bevy_render = { path = "../crates/bevy_render" }
+bevy_shader = { path = "../crates/bevy_shader" }
+bevy_shape = { path = "../crates/bevy_shape" }
+bevy_time = { path = "../crates/bevy_time" }
+bevy_transform = { path = "../crates/bevy_transform" }
+bevy_ui_render = { path = "../crates/bevy_ui_render" }
+bevy_utils = { path = "../crates/bevy_utils" }
+bevy_window = { path = "../crates/bevy_window" }
+bevy_winit = { path = "../crates/bevy_winit" }
+# Sous-crates tirées par lightyear / bevy_replicon (MCF Network, ADR-0002) : sans redirection, une
+# seconde copie de bevy_state / bevy_tasks / bevy_ptr… ne compile pas avec notre ECS.
+bevy_curve = { path = "../crates/bevy_curve" }
+bevy_diagnostic = { path = "../crates/bevy_diagnostic" }
+bevy_input_focus = { path = "../crates/bevy_input_focus" }
+bevy_macro_utils = { path = "../crates/bevy_macro_utils" }
+bevy_ptr = { path = "../crates/bevy_ptr" }
+bevy_sprite = { path = "../crates/bevy_sprite" }
+bevy_state = { path = "../crates/bevy_state" }
+bevy_state_macros = { path = "../crates/bevy_state/macros" }
+bevy_tasks = { path = "../crates/bevy_tasks" }
+bevy_text = { path = "../crates/bevy_text" }
+bevy_ui = { path = "../crates/bevy_ui" }
+bevy_ui_widgets = { path = "../crates/bevy_ui_widgets" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

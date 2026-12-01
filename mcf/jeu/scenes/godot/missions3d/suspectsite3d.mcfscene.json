@@ -1,0 +1,57 @@
+{
+  "format": "mcfscene",
+  "version": 1,
+  "nom": "SuspectSite3D",
+  "entites": [
+    {
+      "id": "69d17eadf053e3f9",
+      "nom": "SuspectSite3D",
+      "comportements": [
+        {
+          "nom": "mission_site_3d"
+        }
+      ]
+    },
+    {
+      "id": "07007aaf5635d733",
+      "nom": "Interaction",
+      "parent": "69d17eadf053e3f9",
+      "comportements": [
+        {
+          "nom": "interaction_3d",
+          "parametres": {
+            "action_label": "Interpeller le suspect"
+          }
+        }
+      ]
+    },
+    {
+      "id": "e936811139566cd4",
+      "nom": "Shape",
+      "parent": "07007aaf5635d733",
+      "position": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "collision": {
+        "forme": {
+          "boite": {
+            "taille": [
+              3.0,
+              2.0,
+              3.0
+            ]
+          }
+        },
+        "genre": "declencheur"
+      }
+    },
+    {
+      "id": "9d9877cd3253cf4f",
+      "nom": "Avatar",
+      "parent": "69d17eadf053e3f9",
+      "instance": "godot/prototype3d/avatar3d"
+    }
+  ]
+}

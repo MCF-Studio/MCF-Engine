@@ -1,0 +1,105 @@
+{
+  "format": "mcfscene",
+  "version": 1,
+  "nom": "Avatar3D",
+  "entites": [
+    {
+      "id": "536fc43609d01d16",
+      "nom": "Avatar3D",
+      "comportements": [
+        {
+          "nom": "avatar_3d"
+        }
+      ]
+    },
+    {
+      "id": "89644c86a456aeb6",
+      "nom": "Body",
+      "parent": "536fc43609d01d16"
+    },
+    {
+      "id": "6376a1580f37e56d",
+      "nom": "Model",
+      "parent": "89644c86a456aeb6",
+      "position": [
+        0.0,
+        0.06,
+        0.0
+      ],
+      "echelle": [
+        0.153,
+        0.153,
+        0.153
+      ],
+      "modele": "perso_homme"
+    },
+    {
+      "id": "551d4343ad9bd501",
+      "nom": "AnimationTree",
+      "parent": "6376a1580f37e56d"
+    },
+    {
+      "id": "a12ed3495ec34af5",
+      "nom": "RightElbowPole",
+      "parent": "89644c86a456aeb6",
+      "position": [
+        -0.7,
+        0.7,
+        -0.3
+      ]
+    },
+    {
+      "id": "7ee7100d7aefcbab",
+      "nom": "LeftElbowPole",
+      "parent": "89644c86a456aeb6",
+      "position": [
+        0.7,
+        0.7,
+        -0.3
+      ]
+    },
+    {
+      "id": "7cf7645c5be13315",
+      "nom": "Outfit",
+      "parent": "536fc43609d01d16",
+      "comportements": [
+        {
+          "nom": "outfit_3d",
+          "parametres": {
+            "model": "../Body/Model"
+          }
+        }
+      ]
+    },
+    {
+      "id": "9bdebbfea9fdc6a0",
+      "nom": "WeaponHolder",
+      "parent": "536fc43609d01d16"
+    },
+    {
+      "id": "28f50b70e2b73943",
+      "nom": "RightHandTarget",
+      "parent": "536fc43609d01d16"
+    },
+    {
+      "id": "64b436ca11d16d0e",
+      "nom": "LeftHandTarget",
+      "parent": "536fc43609d01d16"
+    },
+    {
+      "id": "9068e2f5f975aae8",
+      "nom": "Footsteps",
+      "parent": "536fc43609d01d16",
+      "comportements": [
+        {
+          "nom": "footsteps_3d",
+          "parametres": {
+            "max_distance": 25.0,
+            "unit_size": 3.0,
+            "volume_db": -14.0
+          }
+        }
+      ]
+    }
+  ]
+}

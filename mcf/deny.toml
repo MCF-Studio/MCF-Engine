@@ -10,6 +10,10 @@ ignore = [
   # Exception reprise de Bevy (dépendance indirecte, sans correctif disponible en 0.20.1).
   # Les autres exceptions de Bevy ne concernent pas notre arbre de dépendances : non reprises.
   "RUSTSEC-2026-0192", # ttf-parser non maintenu
+  # chrono non maintenu (avis de maintenance, pas de faille connue), tiré par lightyear_core 0.31.0 pour
+  # MCF Network (prototype P0, ADR-0002 : risque consigné, à réévaluer avant toute intégration de production).
+  # https://rustsec.org/advisories/RUSTSEC-2026-0543
+  "RUSTSEC-2026-0543",
 ]
 
 [licenses]

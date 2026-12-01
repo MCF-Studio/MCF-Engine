@@ -87,3 +87,24 @@ fn valeurs_toujours_bornees() {
     s.avancer(&PresetMeteo::Pluie.etat(), f32::NAN);
     assert!(s.mouillage.is_finite());
 }
+
+#[test]
+fn le_givre_vient_lentement_apres_la_neige_et_fond_au_redoux() {
+    let mut s = SurfacesMeteo::default();
+    let neige = PresetMeteo::Neige.etat();
+    // Les premières minutes de neige : pas encore de givre.
+    simuler(&mut s, &neige, 90.0);
+    assert!(s.givre < 0.02, "givre trop tôt : {}", s.givre);
+    // Neige installée depuis un moment : le givre prend, sans être complet.
+    simuler(&mut s, &neige, 240.0);
+    assert!(s.givre > 0.1 && s.givre < 0.9, "givre {}", s.givre);
+    simuler(&mut s, &neige, 900.0);
+    assert!(s.givre > 0.95, "givre {}", s.givre);
+    let redoux = EtatMeteo {
+        temperature_c: 8.0,
+        precipitations: 0.0,
+        ..PresetMeteo::Clair.etat()
+    };
+    simuler(&mut s, &redoux, 120.0);
+    assert_eq!(s.givre, 0.0, "le givre fond au redoux");
+}

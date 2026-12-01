@@ -57,7 +57,7 @@ fn sample() -> McfMap {
             },
             JunctionArm {
                 angle: 120.0,
-                template: "chemin".into(),
+                template: "chemin_terre".into(),
             },
             JunctionArm {
                 angle: 240.0,
@@ -77,6 +77,22 @@ fn assert_refused(v: &Value, contains: &str) {
     assert!(
         errs.iter().any(|e| e.contains(contains)),
         "attendu « {contains} » dans {errs:?}"
+    );
+}
+
+/// Relecture exacte des nombres : sans l'option `float_roundtrip` de serde_json, un nombre à 17 chiffres
+/// significatifs (`-1806.6100000000001`) était relu `-1806.61`, et réenregistrer un calque le modifiait.
+#[test]
+fn nombres_relus_au_bit_pres() {
+    let mut m = sample();
+    m.items[0].transform.origin = [-1806.6100000000001, 0.07707599999999999, -1821.0900000000001];
+    let text = m.to_json_pretty().unwrap();
+    let back = load_str(&text, Some(&catalog())).unwrap();
+    assert_eq!(back.map, m);
+    assert_eq!(
+        back.map.to_json_pretty().unwrap(),
+        text,
+        "réenregistrer ne doit rien changer"
     );
 }
 
@@ -237,7 +253,7 @@ fn routes_et_carrefours_controles() {
     v["roads"][0]["points"][2] = json!([100.0, 1.0, 600.0]);
     assert_refused(&v, "segment trop long (> 400 m)");
     let mut v = sample().to_value();
-    v["roads"][0]["template"] = json!("autoroute");
+    v["roads"][0]["template"] = json!("piste_cyclable");
     assert_refused(&v, "route 0 : modèle inconnu");
     let mut v = sample().to_value();
     v["junctions"][0]["kind"] = json!("echangeur");

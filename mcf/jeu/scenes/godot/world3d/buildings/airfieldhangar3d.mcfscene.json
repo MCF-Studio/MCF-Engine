@@ -1,0 +1,147 @@
+{
+  "format": "mcfscene",
+  "version": 1,
+  "nom": "AirfieldHangar3D",
+  "entites": [
+    {
+      "id": "d3134bc49a38cf83",
+      "nom": "AirfieldHangar3D"
+    },
+    {
+      "id": "febe76928ef70740",
+      "nom": "Model",
+      "parent": "d3134bc49a38cf83",
+      "modele": "airfield_hangar"
+    },
+    {
+      "id": "1220273967c35633",
+      "nom": "Portes",
+      "parent": "d3134bc49a38cf83"
+    },
+    {
+      "id": "cd3b52aefc0d4405",
+      "nom": "Porte_03",
+      "parent": "1220273967c35633",
+      "position": [
+        6.5,
+        0.15,
+        -7.88
+      ],
+      "instance": "godot/world3d/buildings/buildingdoor3d"
+    },
+    {
+      "id": "67342b8a864068a9",
+      "nom": "Porte_04",
+      "parent": "1220273967c35633",
+      "position": [
+        -9.88,
+        0.15,
+        -0.5
+      ],
+      "rotation": [
+        0.0,
+        -0.7071068,
+        0.0,
+        0.7071068
+      ],
+      "instance": "godot/world3d/buildings/buildingdoor3d"
+    },
+    {
+      "id": "cd6abc054baf7e66",
+      "nom": "Portails",
+      "parent": "d3134bc49a38cf83"
+    },
+    {
+      "id": "bcaeded74c2a717b",
+      "nom": "Portail_01",
+      "parent": "cd6abc054baf7e66",
+      "position": [
+        -3.5,
+        0.15,
+        9.56
+      ],
+      "comportements": [
+        {
+          "nom": "slide_door_3d",
+          "parametres": {
+            "action_label": "Ouvrir le portail",
+            "door": "../../Model/Airfield_Hangar/Airfield_Hangar_SlideDoor_01",
+            "travel": [
+              -7.0,
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "d6431020b16041f6",
+      "nom": "Zone",
+      "parent": "bcaeded74c2a717b",
+      "position": [
+        0.0,
+        1.5,
+        0.0
+      ],
+      "collision": {
+        "forme": {
+          "boite": {
+            "taille": [
+              5.6,
+              3.0,
+              3.0
+            ]
+          }
+        },
+        "genre": "declencheur"
+      }
+    },
+    {
+      "id": "fd52c7a73171f4bd",
+      "nom": "Portail_02",
+      "parent": "cd6abc054baf7e66",
+      "position": [
+        3.5,
+        0.15,
+        9.56
+      ],
+      "comportements": [
+        {
+          "nom": "slide_door_3d",
+          "parametres": {
+            "action_label": "Ouvrir le portail",
+            "door": "../../Model/Airfield_Hangar/Airfield_Hangar_SlideDoor_02",
+            "travel": [
+              7.0,
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "3d4a15d327777380",
+      "nom": "Zone",
+      "parent": "fd52c7a73171f4bd",
+      "position": [
+        0.0,
+        1.5,
+        0.0
+      ],
+      "collision": {
+        "forme": {
+          "boite": {
+            "taille": [
+              5.6,
+              3.0,
+              3.0
+            ]
+          }
+        },
+        "genre": "declencheur"
+      }
+    }
+  ]
+}

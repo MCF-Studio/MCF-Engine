@@ -1,0 +1,1246 @@
+//! Interface egui de l'éditeur de scènes : barre du haut, liste des scènes, hiérarchie (glisser pour reparenter),
+//! inspecteur, fenêtres de choix (modèle de la bibliothèque, prefab), confirmations.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use bevy::prelude::*;
+use bevy_egui::{EguiContexts, egui};
+use mcf_carte::bibliotheque::Bibliotheque;
+use mcf_scene::format::{
+    ANGLE_SPOT, DIMENSION, FOV, MAX_LUMENS, MAX_LUX, MAX_NOM, MAX_PARAMETRES, PORTEE, id_scene_sur, ident_sur,
+};
+use mcf_scene::{
+    Apparition, CameraScene, Collision, Comportement, Entite, Forme, GenreCollision, GenreLumiere, IdEntite,
+    Lumiere, Valeur,
+};
+
+use super::document::Document;
+use super::vue::libelle_lumiere;
+use super::{CameraEditeur, Editeur, ZoneVue};
+
+/// Pour quoi la fenêtre de choix de modèle est ouverte.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CibleModele {
+    /// Nouvelle entité.
+    Ajouter,
+    /// Modèle de l'entité sélectionnée.
+    Remplacer,
+}
+
+/// Confirmation en attente.
+#[derive(Clone, PartialEq, Eq)]
+enum Confirmation {
+    /// Ouvrir une autre scène alors que la courante est modifiée.
+    Ouvrir(String),
+    /// Mettre la scène ouverte à la corbeille.
+    Supprimer,
+}
+
+/// Type d'un nouveau paramètre de comportement.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum TypeValeur {
+    #[default]
+    Nombre,
+    Booleen,
+    Texte,
+    Vecteur,
+}
+
+/// État de l'interface.
+#[derive(Default)]
+pub struct EtatUi {
+    style_pose: bool,
+    nouvel_id: String,
+    autre_id: String,
+    confirmation: Option<Confirmation>,
+    choix_modele: Option<CibleModele>,
+    choix_instance: bool,
+    recherche: String,
+    section: usize,
+    famille: usize,
+    replies: HashSet<IdEntite>,
+    nouveau_param: HashMap<usize, (String, TypeValeur)>,
+}
+
+/// Actions décidées pendant le dessin de la hiérarchie, appliquées ensuite.
+enum Action {
+    Selectionner(IdEntite),
+    Reparenter(IdEntite, Option<IdEntite>),
+    Deplacer(IdEntite, i32),
+    Supprimer(IdEntite),
+    Dupliquer(IdEntite),
+    Replier(IdEntite),
+    OuvrirSource(String),
+}
+
+fn styler(ctx: &egui::Context) {
+    use egui::{FontFamily, FontId, TextStyle};
+    ctx.all_styles_mut(|s| {
+        s.text_styles = [
+            (TextStyle::Heading, FontId::new(19.0, FontFamily::Proportional)),
+            (TextStyle::Body, FontId::new(14.5, FontFamily::Proportional)),
+            (TextStyle::Button, FontId::new(14.5, FontFamily::Proportional)),
+            (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),
+            (TextStyle::Monospace, FontId::new(13.5, FontFamily::Monospace)),
+        ]
+        .into();
+        s.spacing.item_spacing = egui::vec2(8.0, 5.0);
+        let v = &mut s.visuals;
+        let accent = egui::Color32::from_rgb(214, 132, 52);
+        v.selection.bg_fill = accent;
+        v.selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+        v.panel_fill = egui::Color32::from_rgb(24, 27, 33);
+        v.window_fill = egui::Color32::from_rgb(30, 34, 41);
+    });
+}
+
+/// Garde les caractères admis dans un identifiant (`a-z 0-9 _ -`, plus `/` pour une scène), en minuscules.
+fn filtrer_ident(s: &mut String, avec_barre: bool) {
+    let propre: String = s
+        .to_lowercase()
+        .chars()
+        .map(|c| if c == ' ' { '_' } else { c })
+        .filter(|c| {
+            c.is_ascii_lowercase()
+                || c.is_ascii_digit()
+                || *c == '_'
+                || *c == '-'
+                || (avec_barre && *c == '/')
+        })
+        .take(64)
+        .collect();
+    if *s != propre {
+        *s = propre;
+    }
+}
+
+/// Point d'insertion d'une nouvelle entité : sol visé par la caméra (à moins de 40 m), sinon 5 m devant.
+fn point_vise(cam: Option<&Transform>) -> [f32; 3] {
+    let Some(t) = cam else { return [0.0; 3] };
+    let avant = *t.forward();
+    if avant.y < -0.05 {
+        let d = -t.translation.y / avant.y;
+        if (0.0..40.0).contains(&d) {
+            let p = t.translation + avant * d;
+            return [(p.x * 10.0).round() / 10.0, 0.0, (p.z * 10.0).round() / 10.0];
+        }
+    }
+    let p = t.translation + avant * 5.0;
+    [p.x, p.y.max(0.0), p.z]
+}
+
+pub fn interface(
+    mut contexts: EguiContexts,
+    mut ed: ResMut<Editeur>,
+    mut zone: ResMut<ZoneVue>,
+    camera: Query<&Transform, With<CameraEditeur>>,
+) -> Result {
+    let ctx = contexts.ctx_mut()?;
+    let ed = &mut *ed;
+    if !ed.ui.style_pose {
+        ed.ui.style_pose = true;
+        styler(ctx);
+    }
+    let mut racine = egui::Ui::new(
+        ctx.clone(),
+        "racine".into(),
+        egui::UiBuilder::new()
+            .layer_id(egui::LayerId::background())
+            .max_rect(ctx.viewport_rect()),
+    );
+    let cam = camera.single().ok();
+
+    if ed.apercu.actif {
+        egui::Panel::top("apercu").show(&mut racine, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong("▶ Aperçu");
+                ui.label(&ed.doc.message);
+                if ui.button("Revenir à l'édition (Échap)").clicked() {
+                    ed.apercu.basculer = true;
+                }
+            });
+        });
+    } else {
+        barre_haut(&mut racine, ed, cam);
+        egui::Panel::bottom("etat").show(&mut racine, |ui| {
+            let couleur = if ed.doc.erreur {
+                egui::Color32::from_rgb(240, 110, 100)
+            } else {
+                ui.visuals().text_color()
+            };
+            ui.colored_label(couleur, &ed.doc.message);
+        });
+        egui::Panel::left("scenes")
+            .resizable(true)
+            .default_size(290.0)
+            .size_range(220.0..=480.0)
+            .show(&mut racine, |ui| {
+                liste_scenes(ui, ed);
+                ui.separator();
+                hierarchie(ui, ed);
+            });
+        egui::Panel::right("inspecteur")
+            .resizable(true)
+            .default_size(320.0)
+            .size_range(260.0..=520.0)
+            .show(&mut racine, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| inspecteur(ui, ed));
+            });
+        fenetre_modele(ctx, ed, cam);
+        fenetre_instance(ctx, ed, cam);
+        fenetre_confirmation(ctx, ed);
+    }
+
+    let reste = racine.available_rect_before_wrap();
+    zone.rect = Rect::new(reste.min.x, reste.min.y, reste.max.x, reste.max.y);
+    zone.souris_sur_ui = ctx.is_pointer_over_egui() || ctx.egui_wants_pointer_input();
+    zone.clavier_ui = ctx.egui_wants_keyboard_input();
+    // Fin de geste : souris relâchée et aucune saisie en cours → un instantané pour annuler.
+    if !ctx.input(|i| i.pointer.any_down()) && !zone.clavier_ui {
+        ed.doc.valider_geste();
+    }
+    Ok(())
+}
+
+fn barre_haut(racine: &mut egui::Ui, ed: &mut Editeur, cam: Option<&Transform>) {
+    egui::Panel::top("haut").show(racine, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("MCF Editor · Scènes");
+            ui.separator();
+            let titre = match &ed.doc.ouverte {
+                Some(id) => format!("{id}{}", if ed.doc.modifie { " *" } else { "" }),
+                None => "(aucune scène ouverte)".into(),
+            };
+            ui.label(titre);
+            ui.separator();
+            if ui
+                .add_enabled(ed.doc.ouverte.is_some(), egui::Button::new("💾 Enregistrer"))
+                .on_hover_text("Ctrl+S")
+                .clicked()
+            {
+                ed.doc.enregistrer();
+            }
+            if ui
+                .add_enabled(ed.doc.peut_annuler(), egui::Button::new("⟲ Annuler"))
+                .on_hover_text("Ctrl+Z")
+                .clicked()
+            {
+                ed.doc.annuler();
+            }
+            if ui
+                .add_enabled(ed.doc.peut_refaire(), egui::Button::new("⟳ Refaire"))
+                .on_hover_text("Ctrl+Y")
+                .clicked()
+            {
+                ed.doc.refaire();
+            }
+            ui.separator();
+            let ouverte = ed.doc.ouverte.is_some();
+            ui.add_enabled_ui(ouverte, |ui| {
+                ui.menu_button("➕ Ajouter", |ui| menu_ajouter(ui, ed, cam));
+            });
+            if ui
+                .button("▶ Aperçu")
+                .on_hover_text(
+                    "Ctrl+P : voir la scène depuis sa caméra principale ou son point d'apparition, puis revenir \
+                     exactement à l'édition (rien n'est simulé pour l'instant).",
+                )
+                .clicked()
+            {
+                ed.apercu.basculer = true;
+            }
+            ui.separator();
+            ui.small("Clic droit + ZQSD : caméra · F : cadrer · Suppr · Ctrl+D : dupliquer");
+        });
+    });
+}
+
+fn menu_ajouter(ui: &mut egui::Ui, ed: &mut Editeur, cam: Option<&Transform>) {
+    let position = point_vise(cam);
+    let nouvelle = |nom: &str| {
+        let mut e = Entite::nouvelle(nom);
+        e.position = position;
+        e
+    };
+    let mut ajout = None;
+    if ui.button("Entité vide").clicked() {
+        ajout = Some(nouvelle("Entité"));
+    }
+    if ui.button("Modèle de la bibliothèque…").clicked() {
+        ed.ui.choix_modele = Some(CibleModele::Ajouter);
+    }
+    if ui.button("Instance d'une scène (prefab)…").clicked() {
+        ed.ui.choix_instance = true;
+    }
+    ui.separator();
+    for (genre, nom) in [
+        (GenreLumiere::Point, "Lumière ponctuelle"),
+        (GenreLumiere::Spot, "Spot"),
+        (GenreLumiere::Soleil, "Soleil"),
+    ] {
+        if ui.button(nom).clicked() {
+            let mut e = nouvelle(nom);
+            e.position[1] += if genre == GenreLumiere::Soleil { 10.0 } else { 2.5 };
+            if genre != GenreLumiere::Point {
+                // Vers le bas, en biais.
+                e.rotation = Quat::from_euler(EulerRot::YXZ, 0.6, -1.0, 0.0).to_array();
+            }
+            e.lumiere = Some(Lumiere::defaut(genre));
+            ajout = Some(e);
+        }
+    }
+    if ui.button("Caméra").clicked() {
+        let mut e = nouvelle("Caméra");
+        e.position[1] += 1.7;
+        e.camera = Some(CameraScene {
+            principale: true,
+            ..default()
+        });
+        ajout = Some(e);
+    }
+    ui.separator();
+    if ui.button("Point d'apparition").clicked() {
+        let mut e = nouvelle("Apparition");
+        e.apparition = Some(Apparition::default());
+        ajout = Some(e);
+    }
+    if ui.button("Zone de déclenchement").clicked() {
+        let mut e = nouvelle("Zone");
+        e.position[1] += 1.0;
+        e.collision = Some(Collision {
+            forme: Forme::Boite { taille: [2.0; 3] },
+            genre: GenreCollision::Declencheur,
+        });
+        ajout = Some(e);
+    }
+    if ui.button("Collision (boîte)").clicked() {
+        let mut e = nouvelle("Collision");
+        e.position[1] += 0.5;
+        e.collision = Some(Collision {
+            forme: Forme::Boite { taille: [1.0; 3] },
+            genre: GenreCollision::Statique,
+        });
+        ajout = Some(e);
+    }
+    if let Some(e) = ajout {
+        ed.doc.ajouter(e);
+        ui.close();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Liste des scènes
+// ---------------------------------------------------------------------------------------------------------------
+
+fn liste_scenes(ui: &mut egui::Ui, ed: &mut Editeur) {
+    ui.heading("Scènes du projet");
+    let Some(projet) = &ed.doc.projet else {
+        ui.colored_label(egui::Color32::from_rgb(240, 110, 100), "Aucun projet ouvert.");
+        return;
+    };
+    ui.small(projet.racine().display().to_string());
+    let mut a_ouvrir = None;
+    egui::ScrollArea::vertical()
+        .id_salt("liste_scenes")
+        .max_height(220.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            if ed.doc.liste.is_empty() {
+                ui.weak("Aucune scène : créez-en une ci-dessous.");
+            }
+            for id in &ed.doc.liste {
+                let actif = ed.doc.ouverte.as_deref() == Some(id.as_str());
+                if ui.selectable_label(actif, id).clicked() && !actif {
+                    a_ouvrir = Some(id.clone());
+                }
+            }
+        });
+    if let Some(id) = a_ouvrir {
+        if ed.doc.modifie {
+            ed.ui.confirmation = Some(Confirmation::Ouvrir(id));
+        } else {
+            ed.doc.ouvrir(&id);
+        }
+    }
+    ui.horizontal(|ui| {
+        filtrer_ident(&mut ed.ui.nouvel_id, true);
+        ui.add(
+            egui::TextEdit::singleline(&mut ed.ui.nouvel_id)
+                .hint_text("dossier/nom_de_scene")
+                .desired_width(150.0),
+        );
+        let ok = id_scene_sur(&ed.ui.nouvel_id);
+        if ui
+            .add_enabled(ok, egui::Button::new("Créer"))
+            .on_hover_text("Nouvelle scène vide (a-z, 0-9, _ et -, / pour un sous-dossier)")
+            .clicked()
+        {
+            let id = std::mem::take(&mut ed.ui.nouvel_id);
+            if ed.doc.modifie {
+                ed.doc
+                    .echec("Enregistrez ou annulez d'abord les modifications de la scène ouverte.");
+                ed.ui.nouvel_id = id;
+            } else {
+                ed.doc.creer(&id);
+            }
+        }
+    });
+    if ed.doc.ouverte.is_some() {
+        egui::CollapsingHeader::new("Renommer, dupliquer, supprimer")
+            .default_open(false)
+            .show(ui, |ui| {
+                filtrer_ident(&mut ed.ui.autre_id, true);
+                ui.add(
+                    egui::TextEdit::singleline(&mut ed.ui.autre_id)
+                        .hint_text("nouvel identifiant")
+                        .desired_width(200.0),
+                );
+                let ok = id_scene_sur(&ed.ui.autre_id);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(ok, egui::Button::new("Renommer"))
+                        .on_hover_text("Les instances de cette scène dans le projet sont mises à jour.")
+                        .clicked()
+                    {
+                        let id = std::mem::take(&mut ed.ui.autre_id);
+                        ed.doc.renommer(&id);
+                    }
+                    if ui.add_enabled(ok, egui::Button::new("Dupliquer")).clicked() {
+                        let id = std::mem::take(&mut ed.ui.autre_id);
+                        ed.doc.dupliquer(&id);
+                    }
+                    if ui
+                        .button("🗑 Supprimer")
+                        .on_hover_text(
+                            "Déplacée dans .corbeille/ du projet ; refusé si la scène sert de prefab.",
+                        )
+                        .clicked()
+                    {
+                        ed.ui.confirmation = Some(Confirmation::Supprimer);
+                    }
+                });
+                if !ed.doc.scene.nom.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.label("Nom affiché");
+                        let r = ui.add(egui::TextEdit::singleline(&mut ed.doc.scene.nom).char_limit(MAX_NOM));
+                        if r.changed() {
+                            ed.doc.toucher();
+                        }
+                    });
+                }
+            });
+    }
+}
+
+fn fenetre_confirmation(ctx: &egui::Context, ed: &mut Editeur) {
+    let Some(c) = ed.ui.confirmation.clone() else {
+        return;
+    };
+    let mut fermer = false;
+    egui::Window::new("Confirmer")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .show(ctx, |ui| match &c {
+            Confirmation::Ouvrir(id) => {
+                ui.label("La scène ouverte a des modifications non enregistrées.");
+                ui.horizontal(|ui| {
+                    if ui.button("Enregistrer puis ouvrir").clicked() {
+                        if ed.doc.enregistrer() {
+                            ed.doc.ouvrir(id);
+                        }
+                        fermer = true;
+                    }
+                    if ui.button("Abandonner les modifications").clicked() {
+                        ed.doc.ouvrir(id);
+                        fermer = true;
+                    }
+                    if ui.button("Rester").clicked() {
+                        fermer = true;
+                    }
+                });
+            }
+            Confirmation::Supprimer => {
+                let id = ed.doc.ouverte.clone().unwrap_or_default();
+                ui.label(format!("Mettre « {id} » à la corbeille du projet ?"));
+                ui.horizontal(|ui| {
+                    if ui.button("Supprimer").clicked() {
+                        ed.doc.supprimer();
+                        fermer = true;
+                    }
+                    if ui.button("Annuler").clicked() {
+                        fermer = true;
+                    }
+                });
+            }
+        });
+    if fermer {
+        ed.ui.confirmation = None;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Hiérarchie
+// ---------------------------------------------------------------------------------------------------------------
+
+fn icone(e: &Entite) -> &'static str {
+    if e.instance.is_some() {
+        "📦"
+    } else if e.modele.is_some() {
+        "🔷"
+    } else if e.lumiere.is_some() {
+        "💡"
+    } else if e.camera.is_some() {
+        "🎥"
+    } else if e.apparition.is_some() {
+        "🚩"
+    } else if e.collision.is_some() {
+        "▣"
+    } else {
+        "○"
+    }
+}
+
+fn hierarchie(ui: &mut egui::Ui, ed: &mut Editeur) {
+    ui.heading("Hiérarchie");
+    if let Some(e) = &ed.doc.erreur_dependances {
+        ui.colored_label(egui::Color32::from_rgb(240, 110, 100), format!("Prefabs : {e}"));
+    }
+    let doc = &ed.doc;
+    let mut enfants: HashMap<Option<IdEntite>, Vec<usize>> = HashMap::new();
+    for (i, e) in doc.scene.entites.iter().enumerate() {
+        enfants.entry(e.parent).or_default().push(i);
+    }
+    let mut actions = Vec::new();
+    egui::ScrollArea::vertical()
+        .id_salt("hierarchie")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            if doc.scene.entites.is_empty() {
+                ui.weak("Scène vide : « ➕ Ajouter » en haut.");
+            }
+            for &i in enfants.get(&None).map(Vec::as_slice).unwrap_or(&[]) {
+                ligne(ui, doc, &enfants, i, 0, &ed.ui.replies, &mut actions);
+            }
+            // Dépôt hors de toute ligne : retour à la racine.
+            let reste = ui.allocate_response(
+                egui::vec2(ui.available_width(), ui.available_height().max(40.0)),
+                egui::Sense::hover(),
+            );
+            if reste.dnd_hover_payload::<IdEntite>().is_some() {
+                ui.painter().rect_stroke(
+                    reste.rect,
+                    2.0,
+                    egui::Stroke::new(1.0, egui::Color32::GRAY),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            if let Some(id) = reste.dnd_release_payload::<IdEntite>() {
+                actions.push(Action::Reparenter(*id, None));
+            }
+        });
+    for a in actions {
+        match a {
+            Action::Selectionner(id) => ed.doc.selection = Some(id),
+            Action::Reparenter(id, parent) => {
+                ed.doc.reparenter(id, parent);
+            }
+            Action::Deplacer(id, sens) => ed.doc.deplacer_parmi_freres(id, sens),
+            Action::Supprimer(id) => {
+                ed.doc.selection = Some(id);
+                ed.doc.supprimer_selection();
+            }
+            Action::Dupliquer(id) => {
+                ed.doc.selection = Some(id);
+                ed.doc.dupliquer_selection();
+            }
+            Action::Replier(id) => {
+                if !ed.ui.replies.remove(&id) {
+                    ed.ui.replies.insert(id);
+                }
+            }
+            Action::OuvrirSource(id) => {
+                if ed.doc.modifie {
+                    ed.ui.confirmation = Some(Confirmation::Ouvrir(id));
+                } else {
+                    ed.doc.ouvrir(&id);
+                }
+            }
+        }
+    }
+}
+
+fn ligne(
+    ui: &mut egui::Ui,
+    doc: &Document,
+    enfants: &HashMap<Option<IdEntite>, Vec<usize>>,
+    i: usize,
+    profondeur: usize,
+    replies: &HashSet<IdEntite>,
+    actions: &mut Vec<Action>,
+) {
+    let e = &doc.scene.entites[i];
+    let sous = enfants.get(&Some(e.id)).map(Vec::as_slice).unwrap_or(&[]);
+    let replie = replies.contains(&e.id);
+    ui.horizontal(|ui| {
+        ui.add_space(profondeur as f32 * 14.0);
+        if sous.is_empty() {
+            ui.add_space(18.0);
+        } else if ui.small_button(if replie { "+" } else { "−" }).clicked() {
+            actions.push(Action::Replier(e.id));
+        }
+        let texte = if e.visible {
+            format!("{} {}", icone(e), e.nom)
+        } else {
+            format!("{} {} (masquée)", icone(e), e.nom)
+        };
+        let r = ui.add(
+            egui::Button::selectable(doc.selection == Some(e.id), texte).sense(egui::Sense::click_and_drag()),
+        );
+        r.dnd_set_drag_payload(e.id);
+        if r.clicked() || r.drag_started() {
+            actions.push(Action::Selectionner(e.id));
+        }
+        if let Some(p) = r.dnd_hover_payload::<IdEntite>()
+            && *p != e.id
+        {
+            ui.painter().rect_stroke(
+                r.rect,
+                2.0,
+                egui::Stroke::new(1.5, egui::Color32::from_rgb(214, 132, 52)),
+                egui::StrokeKind::Outside,
+            );
+        }
+        if let Some(p) = r.dnd_release_payload::<IdEntite>()
+            && *p != e.id
+        {
+            actions.push(Action::Reparenter(*p, Some(e.id)));
+        }
+        r.context_menu(|ui| {
+            if ui.button("Monter").clicked() {
+                actions.push(Action::Deplacer(e.id, -1));
+                ui.close();
+            }
+            if ui.button("Descendre").clicked() {
+                actions.push(Action::Deplacer(e.id, 1));
+                ui.close();
+            }
+            if e.parent.is_some() && ui.button("Mettre à la racine").clicked() {
+                actions.push(Action::Reparenter(e.id, None));
+                ui.close();
+            }
+            if ui.button("Dupliquer (Ctrl+D)").clicked() {
+                actions.push(Action::Dupliquer(e.id));
+                ui.close();
+            }
+            if let Some(s) = &e.instance
+                && ui.button("Ouvrir la scène source").clicked()
+            {
+                actions.push(Action::OuvrirSource(s.clone()));
+                ui.close();
+            }
+            if ui.button("Supprimer (Suppr)").clicked() {
+                actions.push(Action::Supprimer(e.id));
+                ui.close();
+            }
+        });
+    });
+    if !replie {
+        for &j in sous {
+            ligne(ui, doc, enfants, j, profondeur + 1, replies, actions);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Inspecteur
+// ---------------------------------------------------------------------------------------------------------------
+
+fn vec3(ui: &mut egui::Ui, v: &mut [f32; 3], vitesse: f64, min: f32, max: f32) -> bool {
+    let mut change = false;
+    ui.horizontal(|ui| {
+        for (c, nom) in v.iter_mut().zip(["x", "y", "z"]) {
+            ui.label(nom);
+            change |= ui
+                .add(
+                    egui::DragValue::new(c)
+                        .speed(vitesse)
+                        .range(min..=max)
+                        .max_decimals(4),
+                )
+                .changed();
+        }
+    });
+    change
+}
+
+fn inspecteur(ui: &mut egui::Ui, ed: &mut Editeur) {
+    ui.heading("Inspecteur");
+    let noms_scenes = ed.doc.liste.clone();
+    let biblio = ed.biblio.as_ref();
+    let mut ouvrir_choix_modele = false;
+    let mut ouvrir_source = None;
+    let Some(e) = ed.doc.selection_mut() else {
+        ui.weak("Sélectionnez une entité (hiérarchie ou clic dans la vue).");
+        return;
+    };
+    let avant = e.clone();
+    ui.horizontal(|ui| {
+        ui.label("Nom");
+        ui.add(egui::TextEdit::singleline(&mut e.nom).char_limit(MAX_NOM));
+    });
+    ui.small(format!("Identifiant {}", e.id));
+    ui.checkbox(&mut e.visible, "Visible");
+
+    egui::CollapsingHeader::new("Transformation")
+        .default_open(true)
+        .show(ui, |ui| {
+            ui.label("Position (m)");
+            vec3(ui, &mut e.position, 0.05, -1.0e6, 1.0e6);
+            ui.label("Rotation (degrés : lacet, tangage, roulis)");
+            let q = Quat::from_array(e.rotation).normalize();
+            let (y, x, z) = q.to_euler(EulerRot::YXZ);
+            let mut angles = [y.to_degrees(), x.to_degrees(), z.to_degrees()];
+            if vec3(ui, &mut angles, 0.5, -360.0, 360.0) {
+                let [y, x, z] = angles.map(f32::to_radians);
+                e.rotation = Quat::from_euler(EulerRot::YXZ, y, x, z).normalize().to_array();
+            }
+            ui.label("Échelle");
+            vec3(ui, &mut e.echelle, 0.01, 0.001, 1000.0);
+            ui.horizontal(|ui| {
+                if ui.small_button("Au sol").clicked() {
+                    e.position[1] = 0.0;
+                }
+                if ui.small_button("Rotation nulle").clicked() {
+                    e.rotation = [0.0, 0.0, 0.0, 1.0];
+                }
+                if ui.small_button("Échelle 1").clicked() {
+                    e.echelle = [1.0; 3];
+                }
+            });
+        });
+
+    // Modèle.
+    if let Some(m) = e.modele.clone() {
+        egui::CollapsingHeader::new("🔷 Modèle")
+            .default_open(true)
+            .show(ui, |ui| {
+                match biblio.and_then(|b| b.chercher_id(&m)) {
+                    Some(o) => {
+                        ui.label(&o.nom);
+                        ui.small(&o.fichier);
+                    }
+                    None => {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(240, 110, 100),
+                            format!("« {m} » absent de la bibliothèque"),
+                        );
+                    }
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Changer…").clicked() {
+                        ouvrir_choix_modele = true;
+                    }
+                    if ui.button("Retirer").clicked() {
+                        e.modele = None;
+                    }
+                });
+            });
+    }
+
+    // Lumière.
+    if let Some(l) = &mut e.lumiere {
+        let mut retirer = false;
+        egui::CollapsingHeader::new("💡 Lumière")
+            .default_open(true)
+            .show(ui, |ui| {
+                egui::ComboBox::from_label("Genre")
+                    .selected_text(libelle_lumiere(l.genre))
+                    .show_ui(ui, |ui| {
+                        for g in [GenreLumiere::Point, GenreLumiere::Spot, GenreLumiere::Soleil] {
+                            ui.selectable_value(&mut l.genre, g, libelle_lumiere(g));
+                        }
+                    });
+                ui.horizontal(|ui| {
+                    ui.label("Couleur");
+                    ui.color_edit_button_rgb(&mut l.couleur);
+                });
+                let (unite, max) = if l.genre == GenreLumiere::Soleil {
+                    ("lux", MAX_LUX)
+                } else {
+                    ("lumens", MAX_LUMENS)
+                };
+                ui.add(
+                    egui::Slider::new(&mut l.intensite, 0.0..=max)
+                        .logarithmic(true)
+                        .text(format!("Intensité ({unite})")),
+                );
+                if l.genre != GenreLumiere::Soleil {
+                    ui.add(
+                        egui::Slider::new(&mut l.portee, PORTEE.0..=PORTEE.1)
+                            .logarithmic(true)
+                            .text("Portée (m)"),
+                    );
+                }
+                if l.genre == GenreLumiere::Spot {
+                    ui.add(
+                        egui::Slider::new(&mut l.angle_deg, ANGLE_SPOT.0..=ANGLE_SPOT.1)
+                            .text("Demi-angle (°)"),
+                    );
+                }
+                ui.checkbox(&mut l.ombres, "Ombres");
+                retirer = ui.button("Retirer la lumière").clicked();
+            });
+        if retirer {
+            e.lumiere = None;
+        }
+    }
+
+    // Caméra.
+    if let Some(c) = &mut e.camera {
+        let mut retirer = false;
+        egui::CollapsingHeader::new("🎥 Caméra")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.add(egui::Slider::new(&mut c.fov_deg, FOV.0..=FOV.1).text("Champ vertical (°)"));
+                ui.checkbox(&mut c.principale, "Caméra principale (utilisée au lancement)");
+                retirer = ui.button("Retirer la caméra").clicked();
+            });
+        if retirer {
+            e.camera = None;
+        }
+    }
+
+    // Collision.
+    if let Some(c) = &mut e.collision {
+        let mut retirer = false;
+        egui::CollapsingHeader::new("▣ Collision")
+            .default_open(true)
+            .show(ui, |ui| {
+                let nom_forme = match c.forme {
+                    Forme::Boite { .. } => "Boîte",
+                    Forme::Sphere { .. } => "Sphère",
+                    Forme::Capsule { .. } => "Capsule",
+                };
+                egui::ComboBox::from_label("Forme")
+                    .selected_text(nom_forme)
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(nom_forme == "Boîte", "Boîte").clicked() {
+                            c.forme = Forme::Boite { taille: [1.0; 3] };
+                        }
+                        if ui.selectable_label(nom_forme == "Sphère", "Sphère").clicked() {
+                            c.forme = Forme::Sphere { rayon: 0.5 };
+                        }
+                        if ui.selectable_label(nom_forme == "Capsule", "Capsule").clicked() {
+                            c.forme = Forme::Capsule {
+                                rayon: 0.4,
+                                hauteur: 1.0,
+                            };
+                        }
+                    });
+                match &mut c.forme {
+                    Forme::Boite { taille } => {
+                        ui.label("Dimensions (m)");
+                        vec3(ui, taille, 0.02, DIMENSION.0, DIMENSION.1);
+                    }
+                    Forme::Sphere { rayon } => {
+                        ui.add(
+                            egui::DragValue::new(rayon)
+                                .speed(0.02)
+                                .range(DIMENSION.0..=DIMENSION.1)
+                                .prefix("rayon "),
+                        );
+                    }
+                    Forme::Capsule { rayon, hauteur } => {
+                        ui.add(
+                            egui::DragValue::new(rayon)
+                                .speed(0.02)
+                                .range(DIMENSION.0..=DIMENSION.1)
+                                .prefix("rayon "),
+                        );
+                        ui.add(
+                            egui::DragValue::new(hauteur)
+                                .speed(0.02)
+                                .range(0.0..=DIMENSION.1)
+                                .prefix("hauteur "),
+                        );
+                    }
+                }
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut c.genre, GenreCollision::Statique, "Obstacle");
+                    ui.radio_value(&mut c.genre, GenreCollision::Declencheur, "Déclencheur");
+                });
+                retirer = ui.button("Retirer la collision").clicked();
+            });
+        if retirer {
+            e.collision = None;
+        }
+    }
+
+    // Apparition.
+    if let Some(a) = &mut e.apparition {
+        let mut retirer = false;
+        egui::CollapsingHeader::new("🚩 Point d'apparition")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Groupe");
+                    ui.text_edit_singleline(&mut a.groupe);
+                    filtrer_ident(&mut a.groupe, false);
+                });
+                retirer = ui.button("Retirer").clicked();
+            });
+        if retirer {
+            e.apparition = None;
+        }
+    }
+
+    // Instance.
+    if let Some(s) = e.instance.clone() {
+        egui::CollapsingHeader::new("📦 Instance de scène")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.label(&s);
+                if !noms_scenes.contains(&s) {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(240, 110, 100),
+                        "Scène introuvable dans le projet",
+                    );
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Ouvrir la source").clicked() {
+                        ouvrir_source = Some(s.clone());
+                    }
+                    if ui.button("Retirer").clicked() {
+                        e.instance = None;
+                    }
+                });
+            });
+    }
+
+    // Comportements.
+    comportements(ui, e, &mut ed.ui);
+
+    // Ajouter un composant.
+    ui.separator();
+    ui.menu_button("➕ Ajouter un composant", |ui| {
+        if e.modele.is_none() && ui.button("Modèle…").clicked() {
+            ouvrir_choix_modele = true;
+            ui.close();
+        }
+        if e.lumiere.is_none() && ui.button("Lumière").clicked() {
+            e.lumiere = Some(Lumiere::defaut(GenreLumiere::Point));
+            ui.close();
+        }
+        if e.camera.is_none() && ui.button("Caméra").clicked() {
+            e.camera = Some(CameraScene::default());
+            ui.close();
+        }
+        if e.collision.is_none() && ui.button("Collision").clicked() {
+            e.collision = Some(Collision {
+                forme: Forme::Boite { taille: [1.0; 3] },
+                genre: GenreCollision::Statique,
+            });
+            ui.close();
+        }
+        if e.apparition.is_none() && ui.button("Point d'apparition").clicked() {
+            e.apparition = Some(Apparition::default());
+            ui.close();
+        }
+        if e.comportements.len() < mcf_scene::format::MAX_COMPORTEMENTS && ui.button("Comportement").clicked()
+        {
+            e.comportements.push(Comportement {
+                nom: "comportement".into(),
+                parametres: BTreeMap::new(),
+            });
+            ui.close();
+        }
+    });
+
+    let change = *e != avant;
+    if change {
+        ed.doc.toucher();
+    }
+    if ouvrir_choix_modele {
+        ed.ui.choix_modele = Some(CibleModele::Remplacer);
+    }
+    if let Some(s) = ouvrir_source {
+        if ed.doc.modifie || change {
+            ed.ui.confirmation = Some(Confirmation::Ouvrir(s));
+        } else {
+            ed.doc.ouvrir(&s);
+        }
+    }
+}
+
+fn comportements(ui: &mut egui::Ui, e: &mut Entite, etat: &mut EtatUi) {
+    if e.comportements.is_empty() {
+        return;
+    }
+    let mut retirer = None;
+    egui::CollapsingHeader::new("⚙ Comportements")
+        .default_open(true)
+        .show(ui, |ui| {
+            ui.small("Un nom du registre Rust du jeu (aucun code dans la scène).");
+            for (k, c) in e.comportements.iter_mut().enumerate() {
+                ui.push_id(k, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.text_edit_singleline(&mut c.nom);
+                        filtrer_ident(&mut c.nom, false);
+                        if c.nom.is_empty() {
+                            c.nom = "comportement".into();
+                        }
+                        if ui
+                            .small_button("✖")
+                            .on_hover_text("Retirer le comportement")
+                            .clicked()
+                        {
+                            retirer = Some(k);
+                        }
+                    });
+                    let mut a_retirer = None;
+                    for (cle, v) in c.parametres.iter_mut() {
+                        ui.horizontal(|ui| {
+                            ui.add_space(12.0);
+                            ui.label(cle);
+                            match v {
+                                Valeur::Booleen(b) => {
+                                    ui.checkbox(b, "");
+                                }
+                                Valeur::Nombre(x) => {
+                                    ui.add(egui::DragValue::new(x).speed(0.1));
+                                }
+                                Valeur::Texte(t) => {
+                                    ui.add(
+                                        egui::TextEdit::singleline(t)
+                                            .char_limit(mcf_scene::format::MAX_TEXTE)
+                                            .desired_width(140.0),
+                                    );
+                                }
+                                Valeur::Vecteur(v) => {
+                                    vec3(ui, v, 0.05, -1.0e6, 1.0e6);
+                                }
+                            }
+                            if ui.small_button("✖").clicked() {
+                                a_retirer = Some(cle.clone());
+                            }
+                        });
+                    }
+                    if let Some(cle) = a_retirer {
+                        c.parametres.remove(&cle);
+                    }
+                    if c.parametres.len() < MAX_PARAMETRES {
+                        let (nom, genre) = etat.nouveau_param.entry(k).or_default();
+                        ui.horizontal(|ui| {
+                            ui.add_space(12.0);
+                            ui.add(
+                                egui::TextEdit::singleline(nom)
+                                    .hint_text("paramètre")
+                                    .desired_width(90.0),
+                            );
+                            filtrer_ident(nom, false);
+                            egui::ComboBox::from_id_salt("type")
+                                .width(80.0)
+                                .selected_text(match genre {
+                                    TypeValeur::Nombre => "nombre",
+                                    TypeValeur::Booleen => "oui/non",
+                                    TypeValeur::Texte => "texte",
+                                    TypeValeur::Vecteur => "vecteur",
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(genre, TypeValeur::Nombre, "nombre");
+                                    ui.selectable_value(genre, TypeValeur::Booleen, "oui/non");
+                                    ui.selectable_value(genre, TypeValeur::Texte, "texte");
+                                    ui.selectable_value(genre, TypeValeur::Vecteur, "vecteur");
+                                });
+                            if ui
+                                .add_enabled(
+                                    ident_sur(nom) && !c.parametres.contains_key(nom.as_str()),
+                                    egui::Button::new("+"),
+                                )
+                                .clicked()
+                            {
+                                let v = match genre {
+                                    TypeValeur::Nombre => Valeur::Nombre(0.0),
+                                    TypeValeur::Booleen => Valeur::Booleen(false),
+                                    TypeValeur::Texte => Valeur::Texte(String::new()),
+                                    TypeValeur::Vecteur => Valeur::Vecteur([0.0; 3]),
+                                };
+                                c.parametres.insert(std::mem::take(nom), v);
+                            }
+                        });
+                    }
+                    ui.separator();
+                });
+            }
+        });
+    if let Some(k) = retirer {
+        e.comportements.remove(k);
+        etat.nouveau_param.clear();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Fenêtres de choix
+// ---------------------------------------------------------------------------------------------------------------
+
+fn fenetre_modele(ctx: &egui::Context, ed: &mut Editeur, cam: Option<&Transform>) {
+    let Some(cible) = ed.ui.choix_modele else {
+        return;
+    };
+    let mut ouverte = true;
+    let mut choisi: Option<(String, String)> = None;
+    egui::Window::new("Bibliothèque : choisir un modèle")
+        .open(&mut ouverte)
+        .default_size(egui::vec2(440.0, 520.0))
+        .show(ctx, |ui| {
+            let Some(b) = &ed.biblio else {
+                ui.label("Bibliothèque indisponible (voir la barre d'état).");
+                return;
+            };
+            ui.horizontal(|ui| {
+                ui.label("🔍");
+                ui.add(
+                    egui::TextEdit::singleline(&mut ed.ui.recherche)
+                        .hint_text("banc, lampadaire, caisse…")
+                        .desired_width(260.0),
+                );
+            });
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if ed.ui.recherche.trim().is_empty() {
+                        parcourir(ui, b, &mut ed.ui.section, &mut ed.ui.famille, &mut choisi);
+                    } else {
+                        let places = b.chercher(&ed.ui.recherche, 300);
+                        if places.is_empty() {
+                            ui.weak("Aucun résultat.");
+                        }
+                        for p in places {
+                            if let Some(o) = b.objet(p) {
+                                let famille = &b.sections[p.0].familles[p.1].nom;
+                                if ui
+                                    .selectable_label(false, format!("{}  ·  {famille}", o.nom))
+                                    .on_hover_text(&o.fichier)
+                                    .clicked()
+                                {
+                                    choisi = Some((o.id.clone(), o.nom.clone()));
+                                }
+                            }
+                        }
+                    }
+                });
+        });
+    if let Some((id, nom)) = choisi {
+        match cible {
+            CibleModele::Ajouter => {
+                let mut e = Entite::nouvelle(nom.chars().take(MAX_NOM).collect::<String>());
+                e.position = point_vise(cam);
+                e.modele = Some(id);
+                ed.doc.ajouter(e);
+            }
+            CibleModele::Remplacer => {
+                if let Some(e) = ed.doc.selection_mut() {
+                    e.modele = Some(id);
+                    ed.doc.toucher();
+                }
+            }
+        }
+        ouverte = false;
+    }
+    if !ouverte {
+        ed.ui.choix_modele = None;
+    }
+}
+
+/// Navigation section → famille → objets (sans recherche).
+fn parcourir(
+    ui: &mut egui::Ui,
+    b: &Bibliotheque,
+    section: &mut usize,
+    famille: &mut usize,
+    choisi: &mut Option<(String, String)>,
+) {
+    if b.sections.is_empty() {
+        return;
+    }
+    *section = (*section).min(b.sections.len() - 1);
+    let s = &b.sections[*section];
+    egui::ComboBox::from_label("Section")
+        .selected_text(format!("{} {}", s.icone, s.nom))
+        .show_ui(ui, |ui| {
+            for (i, s) in b.sections.iter().enumerate() {
+                if ui
+                    .selectable_value(section, i, format!("{} {}", s.icone, s.nom))
+                    .clicked()
+                {
+                    *famille = 0;
+                }
+            }
+        });
+    let s = &b.sections[*section];
+    if s.familles.is_empty() {
+        return;
+    }
+    *famille = (*famille).min(s.familles.len() - 1);
+    egui::ComboBox::from_label("Famille")
+        .selected_text(&s.familles[*famille].nom)
+        .show_ui(ui, |ui| {
+            for (i, f) in s.familles.iter().enumerate() {
+                ui.selectable_value(famille, i, &f.nom);
+            }
+        });
+    ui.separator();
+    for o in &s.familles[*famille].objets {
+        if ui
+            .selectable_label(false, &o.nom)
+            .on_hover_text(&o.fichier)
+            .clicked()
+        {
+            *choisi = Some((o.id.clone(), o.nom.clone()));
+        }
+    }
+}
+
+fn fenetre_instance(ctx: &egui::Context, ed: &mut Editeur, cam: Option<&Transform>) {
+    if !ed.ui.choix_instance {
+        return;
+    }
+    let mut ouverte = true;
+    let mut choisi = None;
+    egui::Window::new("Instancier une scène (prefab)")
+        .open(&mut ouverte)
+        .default_size(egui::vec2(320.0, 400.0))
+        .show(ctx, |ui| {
+            ui.small("La scène choisie devient le contenu de la nouvelle entité ; modifiez-la en ouvrant sa source.");
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                for id in &ed.doc.liste {
+                    if Some(id) == ed.doc.ouverte.as_ref() {
+                        continue;
+                    }
+                    if ui.selectable_label(false, id).clicked() {
+                        choisi = Some(id.clone());
+                    }
+                }
+            });
+        });
+    if let Some(id) = choisi {
+        let nom: String = id
+            .rsplit('/')
+            .next()
+            .unwrap_or(&id)
+            .chars()
+            .take(MAX_NOM)
+            .collect();
+        let mut e = Entite::nouvelle(nom);
+        e.position = point_vise(cam);
+        e.instance = Some(id);
+        ed.doc.ajouter(e);
+        ouverte = false;
+    }
+    if !ouverte {
+        ed.ui.choix_instance = false;
+    }
+}
