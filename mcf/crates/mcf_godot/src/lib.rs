@@ -817,10 +817,7 @@ text = "Bonjour"
             })
         );
         let caisse2 = par_nom("Crate2");
-        assert_eq!(
-            caisse2.instance.as_deref(),
-            Some("godot/world3d/props/crate3d")
-        );
+        assert_eq!(caisse2.instance.as_deref(), Some("godot/world3d/props/crate3d"));
         // Rotation de 22,5° autour de Y.
         let attendu = (22.5_f64.to_radians() / 2.0).sin() as f32;
         assert!(

@@ -364,6 +364,9 @@ fn projet_du_jeu_valide() {
             p.ecrire(&id, &r.scene).expect("normalisation");
             continue;
         }
-        assert_eq!(canonique, texte, "{id} : réécriture différente (MCF_NORMALISER=1 pour normaliser)");
+        assert_eq!(
+            canonique, texte,
+            "{id} : réécriture différente (MCF_NORMALISER=1 pour normaliser)"
+        );
     }
 }
