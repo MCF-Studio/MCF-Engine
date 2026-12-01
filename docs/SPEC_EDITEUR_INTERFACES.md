@@ -11,7 +11,7 @@ reprend la discipline : schéma fermé, fichiers non fiables, crate partagée je
 
 | Fait en v1 | Pour plus tard |
 |---|---|
-| Format texte versionné `*.mcfui.json`, crate `mcf_ui` sans éditeur (le jeu la charge aussi) | Polices personnalisées (v1 : police par défaut du moteur) |
+| Format texte versionné `*.mcfui.json`, crate `mcf_ui` sans éditeur (le jeu la charge aussi) | Polices au choix (v1 : Mona Sans, OFL 1.1, embarquée dans `mcf_ui` : la police par défaut de Bevy n'a pas les accents) |
 | Éléments : **panneau**, **texte**, **bouton**, **image** (PNG du projet), **barre** (vie, chargement) | Champ de saisie, case à cocher, curseur, liste défilante |
 | Placement par **ancre** (9 points ou libre) + décalage + taille, ou **remplir** le parent avec marges | Animations d'interface (apparition, survol animé) |
 | Panneaux « libre », « colonne » ou « ligne » (enfants empilés automatiquement) | Styles partagés (thèmes) entre interfaces |
@@ -57,7 +57,7 @@ reprend la discipline : schéma fermé, fichiers non fiables, crate partagée je
   - `panneau` : `fond`, `bordure` (px), `couleur_bordure`, `arrondi` (px), `disposition` `libre` | `colonne` |
     `ligne`, `ecart`, `marge_interne`, `alignement` `debut` | `centre` | `fin` ;
   - `texte` : `texte` (≤ 2 000 caractères, retours à la ligne permis), `taille`, `couleur`, `alignement`
-    `gauche` | `centre` | `droite`, `vertical` `haut` | `centre` | `bas` ;
+    `gauche` | `centre` | `droite`, `vertical` `haut` | `centre` | `bas`, `gras` ;
   - `bouton` : `texte`, `taille_texte`, `couleur_texte`, `fond`, `fond_survol`, `fond_appui`, `bordure`,
     `couleur_bordure`, `arrondi`, `action` ;
   - `image` : `image` (nom d'un PNG de `<projet>/interfaces/images/`), `teinte` ;

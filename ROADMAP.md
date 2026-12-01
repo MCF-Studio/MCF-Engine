@@ -160,6 +160,16 @@ inspecteur, modèles de la bibliothèque, prefabs, annuler / refaire, Ctrl+S, ap
 Vu à l'écran : ouverture, rendu des modèles et du prefab converti, gizmos, sélection et inspecteur. Pas vu à l'écran :
 glisser-déposer, aperçu, renommer / supprimer (testés hors écran seulement). Surcharges par instance : à faire.
 
+**État éditeur d'interfaces (2026-12-01)** : v1 (spec, permissions, menaces :
+[`docs/SPEC_EDITEUR_INTERFACES.md`](docs/SPEC_EDITEUR_INTERFACES.md)). Format `*.mcfui.json` à schéma fermé (panneau,
+texte, bouton, image PNG du projet, barre), crate `mcf_ui` partagée jeu / éditeur (`rendu` : `bevy_ui`, police Mona Sans
+embarquée, boutons → message `ActionUi`, `ValeurBarre`, `EchelleAuto`), `cargo editor -- --interfaces [projet]` (projet
+par défaut `mcf/jeu`, exemples `hud` et `menus/principal`). Vu à l'écran : rendu fidèle dans le canevas (bevy_ui dans une
+texture à la résolution de référence), ouverture, sélection, glisser, poignée de redimensionnement, annuler, ajout d'un
+bouton rangé dans un panneau en colonne, aperçu plein écran (survol, clic → action reçue). Pas vu à l'écran (testé hors
+écran ou pas encore) : Ctrl+S, création / renommage d'interface, import d'image, copier / coller, glisser-déposer de la
+hiérarchie, magnétisme aux voisins. Polices personnalisées, champs de saisie, listes défilantes : plus tard (§ 1).
+
 ### Technique retenue
 
 - Interface : **`bevy_egui` + `egui_dock`** (panneaux ancrables, onglets, mise en page sauvegardée), versions
