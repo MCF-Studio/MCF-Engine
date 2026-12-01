@@ -71,7 +71,7 @@ fn materiaux(materials: &mut Assets<StandardMaterial>, surfaces: &Surfaces) -> M
     beton.base_color = Color::srgb(0.72, 0.72, 0.70);
     Materiaux {
         eau: materials.add(StandardMaterial {
-            base_color: Color::srgba(0.10, 0.27, 0.32, 0.78),
+            base_color: Color::srgba(0.20, 0.42, 0.50, 0.72),
             alpha_mode: AlphaMode::Blend,
             perceptual_roughness: 0.06,
             reflectance: 0.6,
@@ -93,9 +93,12 @@ fn materiaux(materials: &mut Assets<StandardMaterial>, surfaces: &Surfaces) -> M
             perceptual_roughness: 0.9,
             ..default()
         }),
+        // Le Plan regarde le ruban par-dessous ou par-dessus selon son sens de tracé : pas de face cachée.
         plan: materials.add(StandardMaterial {
             base_color: Color::WHITE,
             unlit: true,
+            double_sided: true,
+            cull_mode: None,
             ..default()
         }),
         roche: materials.add(roche),
