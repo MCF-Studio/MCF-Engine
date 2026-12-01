@@ -102,6 +102,7 @@ pub fn interface(
     biblio: Res<super::bibliotheque::Catalogue>,
     mut etat_biblio: ResMut<super::bibliotheque::Etat>,
     mut meteo: ResMut<super::meteo::PanneauMeteo>,
+    pack: Res<super::marqueurs::CatalogueMarqueurs>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     if !*style_pose {
@@ -259,7 +260,7 @@ pub fn interface(
                                         Etape::Cadre => {
                                             cadre(ui, projet, edition, &mut plan, &mut orbite, &dialogue)
                                         }
-                                        Etape::Relief => etape_relief(ui, edition),
+                                        Etape::Relief => etape_relief(ui, edition, &pack),
                                         Etape::Reseau => etape_reseau(ui, projet, edition),
                                         Etape::Quartiers => etape_quartiers(ui, edition),
                                         Etape::Bati => etape_bati(
@@ -289,7 +290,7 @@ pub fn interface(
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.heading("Inspecteur");
-                    inspecteur(ui, projet, edition, &catalogue, &biblio);
+                    inspecteur(ui, projet, edition, &catalogue, &biblio, &pack);
                     ui.separator();
                     statistiques(ui, projet);
                     ui.separator();
@@ -507,7 +508,7 @@ fn cadre(
     }
 }
 
-fn etape_relief(ui: &mut egui::Ui, edition: &mut Edition) {
+fn etape_relief(ui: &mut egui::Ui, edition: &mut Edition, pack: &super::marqueurs::CatalogueMarqueurs) {
     ui.strong("Pinceaux");
     ui.horizontal_wrapped(|ui| {
         for p in Pinceau::TOUS {
@@ -542,11 +543,11 @@ fn etape_relief(ui: &mut egui::Ui, edition: &mut Edition) {
             "Les routes sont terrassées automatiquement : retracer une route ne détruit pas le relief.",
         ],
     );
-    paysage_outils(ui, edition);
+    paysage_outils(ui, edition, pack);
 }
 
 /// Outils du paysage : rivières, cascades, grottes, marqueurs.
-fn paysage_outils(ui: &mut egui::Ui, edition: &mut Edition) {
+fn paysage_outils(ui: &mut egui::Ui, edition: &mut Edition, pack: &super::marqueurs::CatalogueMarqueurs) {
     ui.separator();
     ui.strong("Eau, grottes et marqueurs");
     ui.horizontal_wrapped(|ui| {
@@ -608,16 +609,29 @@ fn paysage_outils(ui: &mut egui::Ui, edition: &mut Edition) {
         }
         Outil::Grotte => souterrain_reglages(ui, edition),
         Outil::Marqueur => {
-            let avant = edition.genre_marqueur;
-            genre_marqueur(ui, &mut edition.genre_marqueur, "genre_pose");
-            // Nom proposé = le genre, tant qu'on ne l'a pas changé à la main.
-            if edition.genre_marqueur != avant && edition.nom_marqueur == avant.nom() {
-                edition.nom_marqueur = edition.genre_marqueur.nom().to_owned();
-            }
             ui.horizontal(|ui| {
                 ui.label("Nom");
                 ui.add(egui::TextEdit::singleline(&mut edition.nom_marqueur).char_limit(64));
             });
+            let avant = pack.icone(&edition.icone_marqueur).map(|i| i.nom.clone());
+            let Edition {
+                selecteur_marqueur,
+                icone_marqueur,
+                couleur_marqueur,
+                ..
+            } = edition;
+            let (icone, _) =
+                super::marqueurs::choisir(ui, pack, selecteur_marqueur, icone_marqueur, couleur_marqueur);
+            if icone && let Some(i) = pack.icone(&edition.icone_marqueur) {
+                // Nom proposé = le nom de l'icône, tant qu'on ne l'a pas changé à la main.
+                if avant.as_deref().is_none_or(|a| a == edition.nom_marqueur) {
+                    edition.nom_marqueur = i.nom.clone();
+                }
+                // Couleur de la famille, tant qu'on garde la couleur par défaut.
+                if edition.couleur_marqueur == mcf_carte::paysage::COULEUR_DEFAUT {
+                    edition.couleur_marqueur = super::marqueurs::couleur_categorie(&i.categorie);
+                }
+            }
         }
         _ => {}
     }
@@ -630,40 +644,6 @@ fn paysage_outils(ui: &mut egui::Ui, edition: &mut Edition) {
             "Sélection : glissez les points (le blanc est la source / l'entrée) ou un marqueur. Suppr : supprimer.",
         ],
     );
-}
-
-/// Choix du genre d'un marqueur : liste rangée par catégorie, chaque genre avec son icône dans sa couleur.
-fn genre_marqueur(ui: &mut egui::Ui, genre: &mut mcf_carte::paysage::GenreMarqueur, cle: &str) {
-    use mcf_carte::paysage::{CategorieMarqueur, GenreMarqueur};
-    let couleur_texte = ui.visuals().text_color();
-    let texte = |g: GenreMarqueur| {
-        let [r, v, b] = g.couleur();
-        let mut j = egui::text::LayoutJob::default();
-        j.append(
-            g.icone(),
-            0.0,
-            egui::TextFormat::simple(egui::FontId::proportional(16.0), egui::Color32::from_rgb(r, v, b)),
-        );
-        j.append(
-            g.nom(),
-            6.0,
-            egui::TextFormat::simple(egui::FontId::proportional(14.0), couleur_texte),
-        );
-        j
-    };
-    egui::ComboBox::from_id_salt(cle)
-        .selected_text(texte(*genre))
-        .height(420.0)
-        .width(220.0)
-        .show_ui(ui, |ui| {
-            for c in CategorieMarqueur::TOUTES {
-                ui.label(egui::RichText::new(c.nom()).strong().small());
-                for g in GenreMarqueur::TOUS.into_iter().filter(|g| g.categorie() == c) {
-                    ui.selectable_value(genre, g, texte(g));
-                }
-                ui.separator();
-            }
-        });
 }
 
 /// Réglages de l'outil souterrain : genre, mode (entrée à l'air libre ou enterré), section.
@@ -759,13 +739,19 @@ fn nom_paysage(ui: &mut egui::Ui, edition: &mut Edition, id: mcf_carte::Id, actu
     None
 }
 
-fn inspecteur_paysage(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition) {
+fn inspecteur_paysage(
+    ui: &mut egui::Ui,
+    projet: &mut Projet,
+    edition: &mut Edition,
+    pack: &super::marqueurs::CatalogueMarqueurs,
+) {
     match edition.selection.clone() {
         Selection::Marqueur(id) => {
             let Some(m) = projet.carte.paysage.marqueurs.get(&id).cloned() else {
                 return;
             };
-            ui.strong(format!("Marqueur · {}", m.genre.nom()));
+            let nom_icone = pack.icone(&m.icone).map_or("?", |i| i.nom.as_str()).to_owned();
+            ui.strong(format!("Marqueur · {nom_icone}"));
             if let Some(nom) = nom_paysage(ui, edition, id, &m.nom) {
                 let r = projet.carte.modifier("Renommer un marqueur", |tx| {
                     let x = tx
@@ -778,19 +764,26 @@ fn inspecteur_paysage(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edit
                 });
                 projet.resultat(r, |()| "Marqueur renommé.".into());
             }
-            let mut genre = m.genre;
-            genre_marqueur(ui, &mut genre, "genre_inspecteur");
-            if genre != m.genre {
-                let r = projet.carte.modifier("Changer le genre d'un marqueur", |tx| {
+            let (mut icone, mut couleur) = (m.icone.clone(), m.couleur);
+            let (ic, co) = super::marqueurs::choisir(
+                ui,
+                pack,
+                &mut edition.selecteur_marqueur,
+                &mut icone,
+                &mut couleur,
+            );
+            if ic || (co && !ui.input(|i| i.pointer.any_down())) {
+                let r = projet.carte.modifier("Changer l'icône d'un marqueur", |tx| {
                     let x = tx
                         .paysage()
                         .marqueurs
                         .get_mut(&id)
                         .ok_or("marqueur introuvable")?;
-                    x.genre = genre;
+                    x.icone = icone.clone();
+                    x.couleur = couleur;
                     Ok(())
                 });
-                projet.resultat(r, |()| "Genre changé.".into());
+                projet.resultat(r, |()| "Icône changée.".into());
             }
             ui.horizontal(|ui| {
                 ui.label("x");
@@ -1390,10 +1383,11 @@ fn inspecteur(
     edition: &mut Edition,
     catalogue: &Catalogue,
     biblio: &super::bibliotheque::Catalogue,
+    pack: &super::marqueurs::CatalogueMarqueurs,
 ) {
     match edition.selection.clone() {
         Selection::Marqueur(_) | Selection::Riviere(_) | Selection::Grotte(_) => {
-            inspecteur_paysage(ui, projet, edition);
+            inspecteur_paysage(ui, projet, edition, pack);
         }
         Selection::Objets(ids) => objets(ui, projet, edition, biblio, &ids),
         Selection::Rien => {

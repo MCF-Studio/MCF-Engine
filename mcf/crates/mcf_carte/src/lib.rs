@@ -20,6 +20,7 @@ pub mod ilots;
 pub mod io;
 pub mod lotissement;
 pub mod manifeste;
+pub mod pack_marqueurs;
 pub mod paysage;
 pub mod quartiers;
 pub mod references;

@@ -8,7 +8,7 @@
 
 ```text
 { "format": "mcfpaysage", "version": 1,
-  "marqueurs": { "<id>": { "nom", "genre", "position": [x, z], "note"? } },
+  "marqueurs": { "<id>": { "nom", "icone", "couleur": [r, v, b], "position": [x, z], "note"? } },
   "rivieres":  { "<id>": { "nom"?, "points": [[x, z]…], "largeur_m", "profondeur_m", "cascades"?: [{ "distance_m", "hauteur_m" }] } },
   "grottes":   { "<id>": { "nom", "points": [[x, z]…], "sols": [y…], "largeur_m", "hauteur_m" } } }
 ```
@@ -62,10 +62,12 @@ Une carte = un dossier ; rien n'est partagé entre cartes. Les éléments ne ré
 
 ## 6. Ajouts (Aroun, 2026-12-01)
 
-- **Marqueurs à icônes** : 67 genres rangés en 7 catégories (repères, services publics, commerces, transports,
-  loisirs, nature et souterrain, activité) : mairie, commissariat, pompiers, hôpital, concessionnaire, garage,
-  station-service, banque, grotte… Chaque genre a une icône (pictogramme de la police de l'éditeur, vérifié présent)
-  et une couleur ; le nom proposé à la pose est celui du genre.
+- **Marqueurs à icônes** (remplace la première liste à emoji, 2026-12-01) : pack de MCF Studio, 246 icônes
+  blanches en 9 familles (services, commerces, véhicules, logements, ressources, transformation, loisirs, activités
+  RP, navigation), copiées par `mcf/tools/marqueurs_pack.py` (atlas 64 px + catalogue + licence Lucide ISC à garder).
+  Un marqueur enregistre `icone` (identifiant du pack, jamais un chemin) et `couleur` (sRGB) : l'icône blanche est
+  teintée à l'affichage. Catalogue lu et validé par `mcf_carte::pack_marqueurs` (bornes, identifiants sûrs,
+  rectangles dans l'atlas). Icône inconnue : icône par défaut, la carte s'ouvre quand même.
 - **Souterrains** (étape Réseau, « 🚇 Souterrain ») : même modèle que la grotte, avec un `genre` (grotte, tunnel,
   égout, métro, galerie technique, passage secret ; grotte si absent du fichier). Parois rocheuses pour grotte et
   passage, béton lisse sinon. Deux modes : entrée à l'air libre au premier point (trémie percée), ou enterré à une

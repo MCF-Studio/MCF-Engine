@@ -7,10 +7,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use mcf_carte::{
-    Carte,
-    paysage::{GenreMarqueur, GenreSouterrain},
-};
+use mcf_carte::{Carte, paysage::GenreSouterrain};
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
@@ -116,23 +113,25 @@ fn main() -> Result<(), String> {
     ];
     c.creuser_grotte(&egout, GenreSouterrain::Egout, (3.0, 2.5), Some(4.0))?;
     // Marqueurs.
-    for (nom, genre, q) in [
-        ("Source du torrent", GenreMarqueur::Source, sommet),
-        ("Grotte du Torrent", GenreMarqueur::Grotte, entree),
-        ("Cascade", GenreMarqueur::PointDeVue, p_cascade),
+    for (nom, icone, couleur, q) in [
+        ("Source du torrent", "loisirs_riviere", [80, 170, 240], sommet),
+        ("Grotte du Torrent", "loisirs_grotte", [190, 140, 90], entree),
+        ("Cascade", "loisirs_cascade", [120, 200, 255], p_cascade),
         (
             "Commissariat",
-            GenreMarqueur::Commissariat,
+            "services_police",
+            [40, 90, 220],
             chemin[chemin.len() - 1],
         ),
         (
             "Pompiers",
-            GenreMarqueur::Pompiers,
+            "services_pompiers",
+            [220, 50, 40],
             [chemin[chemin.len() - 1][0] + 60.0, chemin[chemin.len() - 1][1]],
         ),
     ] {
         if c.manifeste.contient(q) {
-            c.poser_marqueur(nom, genre, q)?;
+            c.poser_marqueur(nom, (icone, couleur), q)?;
         }
     }
     println!("paysage posé en {:.2} s", t0.elapsed().as_secs_f64());

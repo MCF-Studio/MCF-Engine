@@ -538,10 +538,9 @@ mod tests {
 
     #[test]
     fn paysage_aller_retour_et_piege() {
-        use crate::paysage::GenreMarqueur;
         let d = dossier_test("paysage");
         let mut c = Carte::nouvelle(Manifeste::nouveau("t", 512.0)).expect("carte");
-        c.poser_marqueur("Départ", GenreMarqueur::Apparition, [10.0, -20.0])
+        c.poser_marqueur("Départ", ("carte_spawn", [60, 200, 90]), [10.0, -20.0])
             .expect("marqueur");
         c.tracer_riviere(&[[-200.0, 0.0], [200.0, 10.0]], 6.0, 1.0)
             .expect("rivière");
@@ -561,7 +560,7 @@ mod tests {
         // Fichier piégé : refusé.
         fs::write(
             d.join("paysage.json"),
-            r#"{"format":"mcfpaysage","version":1,"marqueurs":{"00000000000000000000000000000001":{"nom":"x","genre":"repere","position":[1e12,0]}}}"#,
+            r#"{"format":"mcfpaysage","version":1,"marqueurs":{"00000000000000000000000000000001":{"nom":"x","icone":"carte_repere","couleur":[1,2,3],"position":[1e12,0]}}}"#,
         )
         .expect("écrire");
         assert!(Carte::ouvrir(&d).is_err());

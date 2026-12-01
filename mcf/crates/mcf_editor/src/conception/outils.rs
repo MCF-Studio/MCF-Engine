@@ -603,8 +603,9 @@ fn souris(
         }
         Outil::Marqueur => {
             if appui {
-                let (nom, genre) = (edition.nom_marqueur.clone(), edition.genre_marqueur);
-                let r = projet.carte.poser_marqueur(&nom, genre, p);
+                let nom = edition.nom_marqueur.clone();
+                let icone = (edition.icone_marqueur.as_str(), edition.couleur_marqueur);
+                let r = projet.carte.poser_marqueur(&nom, icone, p);
                 if let Ok(id) = r {
                     edition.selection = Selection::Marqueur(id);
                 }
@@ -1810,7 +1811,7 @@ fn dessiner(
     }
     // Marqueurs : un piquet coloré surmonté d'un losange (3D), une pastille (Plan).
     for (id, m) in &paysage.marqueurs {
-        let [r, v, b] = m.genre.couleur();
+        let [r, v, b] = m.couleur;
         let choisi = edition.selection == Selection::Marqueur(*id);
         let c = if choisi { jaune } else { Color::srgb_u8(r, v, b) };
         let sol = terrain.hauteur(m.position) as f32;
@@ -2053,7 +2054,7 @@ fn dessiner(
         }
         Outil::Marqueur => {
             if let Some((p, h)) = edition.curseur {
-                let [r, v, b] = edition.genre_marqueur.couleur();
+                let [r, v, b] = edition.couleur_marqueur;
                 let base = Vec3::new(p[0] as f32, h as f32, p[1] as f32);
                 dessus
                     .d3

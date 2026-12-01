@@ -1023,7 +1023,7 @@ impl Carte {
     pub fn poser_marqueur(
         &mut self,
         nom: &str,
-        genre: paysage::GenreMarqueur,
+        (icone, couleur): (&str, [u8; 3]),
         position: P2,
     ) -> Result<Id, String> {
         self.modifier("Poser un marqueur", |tx| {
@@ -1036,7 +1036,8 @@ impl Carte {
                 id,
                 paysage::Marqueur {
                     nom: nom.trim().to_owned(),
-                    genre,
+                    icone: icone.to_owned(),
+                    couleur,
                     position,
                     note: String::new(),
                 },

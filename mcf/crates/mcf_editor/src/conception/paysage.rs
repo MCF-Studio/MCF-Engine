@@ -371,6 +371,7 @@ pub fn noms(
     edition: Res<Edition>,
     zone: Res<ZoneVues>,
     cameras: Query<(&Vue, &Camera, &GlobalTransform)>,
+    pack: Res<super::marqueurs::CatalogueMarqueurs>,
 ) -> Result {
     use bevy_egui::egui;
     let ctx = contexts.ctx_mut()?;
@@ -434,12 +435,12 @@ pub fn noms(
                         },
                     ),
                 );
-                peintre.text(
-                    centre,
-                    egui::Align2::CENTER_CENTER,
+                super::marqueurs::peindre(
+                    &peintre,
+                    &pack,
                     icone,
-                    egui::FontId::proportional(rayon * 1.25),
-                    c,
+                    egui::Rect::from_center_size(centre, egui::vec2(rayon * 1.45, rayon * 1.45)),
+                    couleur,
                 );
                 peintre.line_segment(
                     [egui::pos2(e.x, e.y - 4.0), egui::pos2(e.x, e.y)],
@@ -462,13 +463,7 @@ pub fn noms(
         };
         for (id, m) in &marqueurs {
             let choisi = selection == Selection::Marqueur(*id);
-            ecrire(
-                m.position,
-                Some(m.genre.icone()),
-                &m.nom,
-                m.genre.couleur(),
-                choisi,
-            );
+            ecrire(m.position, Some(m.icone.as_str()), &m.nom, m.couleur, choisi);
         }
         for (id, nom, p) in &grottes {
             ecrire(

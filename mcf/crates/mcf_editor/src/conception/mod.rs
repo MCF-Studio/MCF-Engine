@@ -12,6 +12,7 @@ mod decor;
 mod distant;
 mod fichiers;
 mod gizmo;
+mod marqueurs;
 mod meteo;
 mod modeles;
 mod notifications;
@@ -405,8 +406,12 @@ pub struct Edition {
     pub cap_pose: f64,
     /// Gizmo de transformation affiché (touche G).
     pub gizmo_visible: bool,
-    /// Genre du prochain marqueur.
-    pub genre_marqueur: mcf_carte::paysage::GenreMarqueur,
+    /// Icône du prochain marqueur (pack de marqueurs).
+    pub icone_marqueur: String,
+    /// Couleur du prochain marqueur (sRGB).
+    pub couleur_marqueur: [u8; 3],
+    /// Sélecteur d'icônes (recherche, famille).
+    pub selecteur_marqueur: marqueurs::Selecteur,
     /// Nom du prochain marqueur.
     pub nom_marqueur: String,
     /// Largeur de la prochaine rivière (m).
@@ -470,7 +475,9 @@ impl Default for Edition {
             nouvelle_plage_m: (-64.0, 448.0),
             cap_pose: 0.0,
             gizmo_visible: true,
-            genre_marqueur: mcf_carte::paysage::GenreMarqueur::Repere,
+            icone_marqueur: mcf_carte::paysage::ICONE_DEFAUT.into(),
+            couleur_marqueur: mcf_carte::paysage::COULEUR_DEFAUT,
+            selecteur_marqueur: marqueurs::Selecteur::default(),
             nom_marqueur: "Repère".into(),
             largeur_riviere: 8.0,
             profondeur_riviere: 1.5,
@@ -591,6 +598,7 @@ pub fn lancer(dossier: Option<PathBuf>, distant: Option<OptionsDistant>) -> AppE
         terrain_fin::TerrainFinPlugin,
         meteo::MeteoPlugin,
         paysage::PaysagePlugin,
+        marqueurs::MarqueursPlugin,
     ))
     .add_systems(Startup, (notifications::bienvenue, preparer))
     .add_systems(
