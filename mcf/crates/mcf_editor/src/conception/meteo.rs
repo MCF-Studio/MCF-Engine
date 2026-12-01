@@ -258,8 +258,8 @@ fn brancher_materiaux(
         if let Some(meteo) = table.0.get(&m.0.id()) {
             commands
                 .entity(e)
-                .remove::<MeshMaterial3d<StandardMaterial>>()
-                .insert(MeshMaterial3d(meteo.clone()));
+                .try_remove::<MeshMaterial3d<StandardMaterial>>()
+                .try_insert(MeshMaterial3d(meteo.clone()));
         }
     }
 }

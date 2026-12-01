@@ -235,7 +235,7 @@ fn vieillir(
         if palier != v.palier
             && let Some(m) = materiaux.get(palier)
         {
-            commandes.entity(v.entite).insert(MeshMaterial3d(m.clone()));
+            commandes.entity(v.entite).try_insert(MeshMaterial3d(m.clone()));
             v.palier = palier;
         }
         true

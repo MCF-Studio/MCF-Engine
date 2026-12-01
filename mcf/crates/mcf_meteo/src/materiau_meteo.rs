@@ -202,8 +202,8 @@ fn convertir_objets(
         };
         commandes
             .entity(e)
-            .remove::<MeshMaterial3d<StandardMaterial>>()
-            .insert(MeshMaterial3d(h));
+            .try_remove::<MeshMaterial3d<StandardMaterial>>()
+            .try_insert(MeshMaterial3d(h));
     }
 }
 
