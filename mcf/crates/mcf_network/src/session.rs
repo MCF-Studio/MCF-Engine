@@ -152,7 +152,11 @@ pub fn creer_client_hote(world: &mut World, serveur: Entity) -> Entity {
 }
 
 /// Crée un client invité netcode (sans transport). `id_client` doit être unique dans la session.
-#[cfg(feature = "client")]
+///
+/// ⚠️ **Non sûr** : le client reçoit la clé privée du serveur, il peut donc se forger des jetons pour
+/// n'importe quel `client_id`. Réservé aux tests et au dev local (feature `insecure_dev`, jamais dans
+/// un build distribué) ; remplacé en P1 par des jetons de connexion émis par le serveur.
+#[cfg(feature = "insecure_dev")]
 pub fn creer_client_invite(
     world: &mut World,
     params: ParametresNetcode,

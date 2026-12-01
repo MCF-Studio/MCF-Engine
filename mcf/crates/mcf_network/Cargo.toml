@@ -37,10 +37,13 @@ server = ["lightyear/server"]
 # Hébergement par un joueur (listen server). Feature distincte pour **exclure** ce code des builds clients
 # qui ne l'autorisent pas (MCF RP : serveur dédié exclusif, jamais cette feature).
 listen_host = ["client", "server"]
+# ⚠️ Connexion d'invité avec la clé privée du serveur côté client (Authentication::Manual). Tests et dev
+# local uniquement : n'activer dans aucun build distribué. Disparaîtra avec les jetons de connexion (P1).
+insecure_dev = ["client"]
 
 [dev-dependencies]
 # Les tests couvrent tous les rôles.
-mcf_network = { path = ".", features = ["listen_host"] }
+mcf_network = { path = ".", features = ["listen_host", "insecure_dev"] }
 
 [lints]
 workspace = true

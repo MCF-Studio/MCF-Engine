@@ -118,7 +118,8 @@ débit, mémoire. Rien de cela n'est annoncé.
 ### Points ouverts (P1 et au-delà)
 
 1. **Jetons de connexion netcode.** En P0 la clé privée est donnée aux deux côtés (`Authentication::Manual`),
-   acceptable seulement en test. Pour un hôte joueur sans backend, il faut un mécanisme établi pour remettre un
+   acceptable seulement en test : `creer_client_invite` n'existe qu'avec la feature `insecure_dev` (non
+   activée par défaut, réservée aux tests). Pour un hôte joueur sans backend, il faut un mécanisme établi pour remettre un
    jeton au client (p. ex. canal TLS / QUIC éprouvé, ou WebTransport avec empreinte de certificat), à trancher
    dans une ADR dédiée avant tout mot de passe de lobby.
 2. **Bornes mémoire** des files de messages de lightyear face à un client hostile : à mesurer (test « messages
