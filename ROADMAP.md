@@ -150,6 +150,16 @@ puis un `mcf_lsp` pour les fichiers de carte). Spec, permissions et menaces :
 (`etat`, `capture`, `camera`, `lister`, `commande` annulable, testé et démontré sur l'éditeur réel) ; étape 1
 configurée (plugin `mcf-rust-lsp`), à vérifier après redémarrage de Claude Code ; étape 4 à faire.
 
+**État gestionnaire de scènes (2026-12-01)** : v1 livrée (spec, permissions, menaces :
+[`docs/SPEC_GESTIONNAIRE_SCENES.md`](docs/SPEC_GESTIONNAIRE_SCENES.md)). Format `*.mcfscene.json` à schéma fermé
+(JSON plutôt que RON réflexion : voir § 2 de la spec), crate `mcf_scene` partagée jeu / éditeur (`rendu` pour Bevy),
+`cargo editor -- --scenes [projet]` (projet par défaut `mcf/jeu`) : liste des scènes, hiérarchie avec glisser-déposer,
+inspecteur, modèles de la bibliothèque, prefabs, annuler / refaire, Ctrl+S, aperçu Ctrl+P. Convertisseur partiel
+`cargo run -p mcf_godot -- --godot <jeu Godot> --dependances res://…tscn` : 419 scènes 3D du jeu → 478 converties
+(avec prefabs), 0 échec, 692 `MeshInstance3D` et 196 modèles (véhicules, exclus de la bibliothèque) non repris.
+Vu à l'écran : ouverture, rendu des modèles et du prefab converti, gizmos, sélection et inspecteur. Pas vu à l'écran :
+glisser-déposer, aperçu, renommer / supprimer (testés hors écran seulement). Surcharges par instance : à faire.
+
 ### Technique retenue
 
 - Interface : **`bevy_egui` + `egui_dock`** (panneaux ancrables, onglets, mise en page sauvegardée), versions

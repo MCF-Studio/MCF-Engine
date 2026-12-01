@@ -19,8 +19,11 @@ mcf/
 │   ├── mcf_bench    mesures : temps par image, 1 % low, parcours caméra rejouable, CSV
 │   ├── mcf_big_map  générateur déterministe de la grosse carte du test A (calques .mcfmap par cellule)
 │   ├── mcf_editor   éditeur de base : hiérarchie, inspecteur, plan 2D, scène 3D et calques `.mcfmap`
+│   ├── mcf_scene    scènes du jeu `.mcfscene.json` : format validé, projet, prefabs, instanciation Bevy (`rendu`)
+│   ├── mcf_godot    conversion partielle `.tscn` (Godot) → `.mcfscene.json`, en ligne de commande
 │   ├── mcf_client   jeu (squelette)
 │   └── mcf_server   serveur dédié headless (squelette)
+├── jeu/scenes/      scènes du jeu (projet ouvert par `cargo editor -- --scenes`)
 ├── bench/results/   résultats bruts des mesures (non versionnés)
 ├── bench/maps/      cartes générées par mcf_big_map (non versionnées, régénérables à l'identique)
 ├── lang/            🅿️ lecture du langage .mcf / .uimcf (garé)
@@ -55,6 +58,8 @@ Caméra 3D : `WASD` pour se déplacer, `Shift` pour accélérer et clic droit ma
 Les routes ont 7 classes (`sentier`, `chemin_terre`, `route`, `ruelle`, `rue`, `avenue`, `voie_rapide`) dont le profil (chaussée, trottoirs ou accotements) vient de `mcf_geo` : le plan 2D et la 3D affichent exactement les mêmes bandes, continues dans les virages. Elles peuvent être sélectionnées directement sur leur ruban, en 2D comme en 3D.
 
 Dans l’inspecteur d’une route, **+ Point final** et **− Point final** modifient le tracé (au minimum deux points), régénèrent les rubans 2D/3D, puis sont sauvegardés dans le `.mcfmap` lors de l’enregistrement explicite.
+| `cargo editor -- --scenes [dossier]` | Gestionnaire de scènes (projet `mcf/jeu` par défaut) : liste, hiérarchie (glisser pour reparenter), inspecteur, `➕ Ajouter` (modèles de la bibliothèque, lumières, caméra, apparition, zone, prefab), `Ctrl+S`, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+D`, `Suppr`, `Ctrl+P` aperçu. Spec : `docs/SPEC_GESTIONNAIRE_SCENES.md` |
+| `cargo run -p mcf_godot -- --godot <jeu Godot> [--dependances] [--ecraser] res://scenes/….tscn` | Convertit des scènes Godot dans `mcf/jeu/scenes/godot/` (partiel : rapport de ce qui n'est pas repris ; reconvertir donne le même fichier) |
 | `cargo client` | Lance le jeu en mode dev |
 | `cargo server` | Lance le serveur dédié (`MCF_TICK_RATE=60 cargo server` pour changer la fréquence) |
 | `cargo bench-scene -- --objets 100000` | Scène de calibrage, mesure puis écrit `bench/results/` |

@@ -130,7 +130,7 @@ Les fichiers de scène sont **non fiables** (venus d'un dépôt Git, d'un mod, d
 |---|---|---|
 | `[node type="Node3D"]`, `Marker3D`, corps (`StaticBody3D`, `Area3D`, `RigidBody3D`, `CharacterBody3D`) | entité | nom, transform |
 | `instance=ExtResource(…glb)` | `modele` | via `fichier` de la bibliothèque (`res://resources/models/<fichier>`) ; absent → avertissement |
-| `instance=ExtResource(…tscn)` | `instance` | `res://a/B.tscn` → scène `godot/a/b` (convertie aussi avec `--dependances`) |
+| `instance=ExtResource(…tscn)` | `instance` | `res://scenes/a/B.tscn` → scène `godot/a/b` (convertie aussi avec `--dependances`) ; identifiants d'entités dérivés du chemin du nœud : reconvertir redonne le même fichier |
 | `CollisionShape3D` + `BoxShape3D` / `SphereShape3D` / `CapsuleShape3D` | `collision` | `declencheur` sous un `Area3D`, sinon `statique` |
 | `OmniLight3D` / `SpotLight3D` / `DirectionalLight3D` | `lumiere` | `light_energy` converti grossièrement (à recalibrer à l'œil) |
 | `Camera3D` | `camera` | `fov`, `current` |
