@@ -1,0 +1,48 @@
+{
+  "format": "mcfui",
+  "version": 1,
+  "nom": "HUD",
+  "reference": [1920, 1080],
+  "elements": [
+    {
+      "id": "b2d4f60800000001",
+      "nom": "Cadre vie",
+      "ancre": [0, 1],
+      "position": [32, -32],
+      "taille": [420, 92],
+      "contenu": { "panneau": { "fond": [0.0, 0.0, 0.0, 0.45], "arrondi": 12 } }
+    },
+    {
+      "id": "b2d4f60800000002",
+      "nom": "Libellé vie",
+      "parent": "b2d4f60800000001",
+      "position": [20, 12],
+      "taille": [200, 30],
+      "contenu": { "texte": { "texte": "Santé", "taille": 22, "couleur": [0.85, 0.88, 0.92, 1.0] } }
+    },
+    {
+      "id": "b2d4f60800000003",
+      "nom": "Vie",
+      "parent": "b2d4f60800000001",
+      "ancre": [0, 1],
+      "position": [20, -18],
+      "taille": [380, 26],
+      "contenu": { "barre": { "valeur": 0.8, "arrondi": 6 } }
+    },
+    {
+      "id": "b2d4f60800000004",
+      "nom": "Argent",
+      "ancre": [1, 0],
+      "position": [-32, 28],
+      "taille": [360, 56],
+      "contenu": { "texte": { "texte": "12 450 $", "taille": 40, "couleur": [0.55, 0.95, 0.55, 1.0], "alignement": "droite", "vertical": "centre" } }
+    },
+    {
+      "id": "b2d4f60800000005",
+      "nom": "Viseur",
+      "ancre": [0.5, 0.5],
+      "taille": [6, 6],
+      "contenu": { "panneau": { "fond": [1, 1, 1, 0.9], "arrondi": 3 } }
+    }
+  ]
+}
