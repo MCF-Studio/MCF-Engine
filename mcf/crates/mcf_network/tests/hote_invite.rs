@@ -15,7 +15,7 @@ use lightyear::prelude::client::*;
 use lightyear::prelude::server::*;
 use lightyear::prelude::*;
 use mcf_network::config::{ConfigReseau, ErreurConfig};
-use mcf_network::cubes::{StatsDemandes, TicksServeur, TicksSimules, creer_cubes};
+use mcf_network::cubes::{AutoriteCubesPlugin, StatsDemandes, TicksServeur, TicksSimules, creer_cubes};
 use mcf_network::protocole::{CanalEvenements, CouleurCube, DemandeCouleur, IdCube, ProtocolePlugin};
 use mcf_network::session::{
     ParametresNetcode, ajouter_plugins_dedie, ajouter_plugins_hote, ajouter_plugins_invite,
@@ -51,16 +51,28 @@ impl Banc {
         let mut autorite = App::new();
         autorite.add_plugins(MinimalPlugins);
         if hote {
-            ajouter_plugins_hote(&mut autorite, &config, pas).expect("hôte autorisé");
+            ajouter_plugins_hote(
+                &mut autorite,
+                &config,
+                pas,
+                (ProtocolePlugin, AutoriteCubesPlugin),
+            )
+            .expect("hôte autorisé");
         } else {
-            ajouter_plugins_dedie(&mut autorite, &config, pas).expect("dédié autorisé");
+            ajouter_plugins_dedie(
+                &mut autorite,
+                &config,
+                pas,
+                (ProtocolePlugin, AutoriteCubesPlugin),
+            )
+            .expect("dédié autorisé");
         }
         let serveur = creer_serveur(autorite.world_mut(), params, false);
         let client_hote = hote.then(|| creer_client_hote(autorite.world_mut(), serveur));
 
         let mut invite = App::new();
         invite.add_plugins(MinimalPlugins);
-        ajouter_plugins_invite(&mut invite, &config, pas).expect("client autorisé");
+        ajouter_plugins_invite(&mut invite, &config, pas, ProtocolePlugin).expect("client autorisé");
         let params_invite = ParametresNetcode {
             protocol_id: protocole_invite,
             cle,
@@ -331,7 +343,12 @@ fn profil_dedie_exclusif_refuse_l_hebergement() {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins);
     assert_eq!(
-        ajouter_plugins_hote(&mut app, &config, duree_tick(30.0)),
+        ajouter_plugins_hote(
+            &mut app,
+            &config,
+            duree_tick(30.0),
+            (ProtocolePlugin, AutoriteCubesPlugin)
+        ),
         Err(ErreurConfig::HebergementInterdit)
     );
     // Rien n'a été installé : aucun plugin serveur, aucune simulation.
@@ -341,7 +358,7 @@ fn profil_dedie_exclusif_refuse_l_hebergement() {
     let mut client = App::new();
     client.add_plugins(MinimalPlugins);
     assert_eq!(
-        ajouter_plugins_invite(&mut client, &config, duree_tick(30.0)),
+        ajouter_plugins_invite(&mut client, &config, duree_tick(30.0), ProtocolePlugin),
         Ok(())
     );
 }
@@ -353,15 +370,15 @@ fn module_desactive_par_defaut_n_installe_rien() {
     app.add_plugins(MinimalPlugins);
     let tick = duree_tick(30.0);
     assert_eq!(
-        ajouter_plugins_hote(&mut app, &config, tick),
+        ajouter_plugins_hote(&mut app, &config, tick, (ProtocolePlugin, AutoriteCubesPlugin)),
         Err(ErreurConfig::ReseauDesactive)
     );
     assert_eq!(
-        ajouter_plugins_dedie(&mut app, &config, tick),
+        ajouter_plugins_dedie(&mut app, &config, tick, (ProtocolePlugin, AutoriteCubesPlugin)),
         Err(ErreurConfig::ReseauDesactive)
     );
     assert_eq!(
-        ajouter_plugins_invite(&mut app, &config, tick),
+        ajouter_plugins_invite(&mut app, &config, tick, ProtocolePlugin),
         Err(ErreurConfig::ReseauDesactive)
     );
     assert!(!app.is_plugin_added::<ProtocolePlugin>());

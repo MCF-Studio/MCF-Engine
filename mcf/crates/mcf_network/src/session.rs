@@ -1,13 +1,16 @@
-//! Assemblage des rôles dans une `App` Bevy (P0 : fonctions simples, la façade viendra en P1).
+//! Assemblage des rôles dans une `App` Bevy.
 //!
 //! Chaque fonction vérifie d'abord que la [`ConfigReseau`] du projet autorise le rôle, et n'existe
 //! que si la feature correspondante est compilée :
 //!
 //! - **Invité** (`client`) : plugins client seulement, aucune simulation qui fait autorité.
 //! - **Serveur dédié** (`server`) : plugins serveur seulement, aucun rendu.
-//! - **Hôte joueur** (`listen_host`) : plugins serveur **et** client dans la même `App`, avec le mode
-//!   hôte natif de lightyear (`Client` + `LinkOf` vers le serveur local). Le monde est unique : pas de
-//!   copie répliquée chez l'hôte, donc pas de double simulation. Jamais compilé pour MCF RP.
+//! - **Hôte joueur** (`listen_host`) : plugins serveur **et** client dans la même `App`. Le monde est
+//!   unique : pas de copie répliquée chez l'hôte, donc pas de double simulation. Jamais compilé pour MCF RP.
+//!
+//! Le moteur ne connaît **aucun type de jeu** : chaque projet passe son protocole (et, côté autorité, sa
+//! simulation) dans l'argument `jeu`, installé **après** les plugins de lightyear comme celui-ci l'exige.
+//! La scène de validation des cubes ([`crate::protocole`], [`crate::cubes`]) est un jeu parmi d'autres.
 
 use core::time::Duration;
 
@@ -37,9 +40,9 @@ fn assurer_etats(app: &mut App) {
 
 /// Paramètres netcode partagés par le serveur et ses clients.
 ///
-/// ⚠️ P0 : la clé privée est fournie directement aux deux côtés (`Authentication::Manual`), ce qui
-/// n'est acceptable qu'en test. L'émission de jetons de connexion est un chantier P1 (ADR-0002,
-/// « Points ouverts »).
+/// ⚠️ La clé privée est fournie directement aux deux côtés (`Authentication::Manual`), ce qui
+/// n'est acceptable qu'en test ou en partie entre amis non distribuée. L'émission de jetons de
+/// connexion est un chantier P1 (ADR-0002, « Points ouverts »).
 #[derive(Clone, Copy)]
 pub struct ParametresNetcode {
     /// Identifiant du protocole : deux jeux ou deux versions différentes ne se connectent pas.
@@ -48,13 +51,14 @@ pub struct ParametresNetcode {
     pub cle: Key,
 }
 
-/// Plugins d'un hôte joueur : autorité + client local. Refusé si le projet n'autorise pas
-/// l'hébergement par un joueur.
+/// Plugins d'un hôte joueur : autorité + client local, puis `jeu` (protocole et simulation du projet).
+/// Refusé si le projet n'autorise pas l'hébergement par un joueur ; rien n'est installé dans ce cas.
 #[cfg(feature = "listen_host")]
-pub fn ajouter_plugins_hote(
+pub fn ajouter_plugins_hote<M>(
     app: &mut App,
     config: &ConfigReseau,
     tick: Duration,
+    jeu: impl bevy::app::Plugins<M>,
 ) -> Result<(), ErreurConfig> {
     config.autoriser(Role::HoteJoueur)?;
     assurer_etats(app);
@@ -63,53 +67,55 @@ pub fn ajouter_plugins_hote(
         lightyear::prelude::client::ClientPlugins { tick_duration: tick },
     ));
     autorite::ajouter(app);
+    app.add_plugins(jeu);
     Ok(())
 }
 
-/// Plugins d'un serveur dédié : autorité seule.
+/// Plugins d'un serveur dédié : autorité seule, puis `jeu`.
 #[cfg(feature = "server")]
-pub fn ajouter_plugins_dedie(
+pub fn ajouter_plugins_dedie<M>(
     app: &mut App,
     config: &ConfigReseau,
     tick: Duration,
+    jeu: impl bevy::app::Plugins<M>,
 ) -> Result<(), ErreurConfig> {
     config.autoriser(Role::ServeurDedie)?;
     assurer_etats(app);
     app.add_plugins(lightyear::prelude::server::ServerPlugins { tick_duration: tick });
     autorite::ajouter(app);
+    app.add_plugins(jeu);
     Ok(())
 }
 
-/// Plugins d'un invité : client seul.
+/// Plugins d'un invité : client seul, puis `jeu` (le protocole du projet, identique à celui de l'autorité).
 #[cfg(feature = "client")]
-pub fn ajouter_plugins_invite(
+pub fn ajouter_plugins_invite<M>(
     app: &mut App,
     config: &ConfigReseau,
     tick: Duration,
+    jeu: impl bevy::app::Plugins<M>,
 ) -> Result<(), ErreurConfig> {
     config.autoriser(Role::Client)?;
     assurer_etats(app);
     app.add_plugins(lightyear::prelude::client::ClientPlugins { tick_duration: tick });
-    app.add_plugins(crate::protocole::ProtocolePlugin);
+    app.add_plugins(jeu);
     Ok(())
 }
 
 #[cfg(feature = "server")]
-pub use autorite::creer_serveur;
+pub use autorite::{creer_serveur, demarrer_serveur_udp};
 
 #[cfg(feature = "server")]
 mod autorite {
+    use core::net::SocketAddr;
+
     use bevy::prelude::*;
     use lightyear::prelude::server::*;
     use lightyear::prelude::*;
 
     use super::ParametresNetcode;
-    use crate::cubes::AutoriteCubesPlugin;
-    use crate::protocole::ProtocolePlugin;
 
     pub(super) fn ajouter(app: &mut App) {
-        // Le protocole doit être enregistré après les plugins de lightyear.
-        app.add_plugins((ProtocolePlugin, AutoriteCubesPlugin));
         app.add_observer(configurer_lien_entrant);
     }
 
@@ -138,6 +144,19 @@ mod autorite {
                 ..default()
             }))
             .id()
+    }
+
+    /// Crée et démarre un serveur netcode sur UDP, à l'écoute de `adresse` (p. ex. `0.0.0.0:7777`).
+    /// La socket est ouverte au démarrage (`Start`) ; une erreur d'ouverture (port occupé) est signalée
+    /// par lightyear dans le journal et le serveur reste non lié.
+    pub fn demarrer_serveur_udp(world: &mut World, params: ParametresNetcode, adresse: SocketAddr) -> Entity {
+        let serveur = creer_serveur(world, params, false);
+        world
+            .entity_mut(serveur)
+            .insert((LocalAddr(adresse), ServerUdpIo));
+        world.trigger(Start { entity: serveur });
+        world.flush();
+        serveur
     }
 }
 
@@ -173,4 +192,26 @@ pub fn creer_client_invite(
     };
     let netcode = NetcodeClient::new(auth, lightyear::netcode::client_plugin::NetcodeConfig::default())?;
     Ok(world.spawn((Client, ReplicationReceiver, netcode)).id())
+}
+
+/// Crée un client invité sur UDP et lance la connexion vers `adresse_serveur`. Même avertissement que
+/// [`creer_client_invite`] (clé partagée, `insecure_dev`).
+#[cfg(feature = "insecure_dev")]
+pub fn connecter_invite_udp(
+    world: &mut World,
+    params: ParametresNetcode,
+    adresse_serveur: core::net::SocketAddr,
+    id_client: u64,
+) -> Result<Entity, lightyear::netcode::Error> {
+    use core::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use lightyear::prelude::*;
+    let client = creer_client_invite(world, params, adresse_serveur, id_client)?;
+    world.entity_mut(client).insert((
+        LocalAddr(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)),
+        PeerAddr(adresse_serveur),
+        UdpIo::default(),
+    ));
+    world.trigger(Connect { entity: client });
+    world.flush();
+    Ok(client)
 }

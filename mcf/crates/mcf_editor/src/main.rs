@@ -173,6 +173,7 @@ fn commit_drag(drag: &mut DragState, history: &mut TransformHistory, document: &
 
 mod conception;
 mod icone;
+mod polices;
 mod scenes;
 
 fn main() -> AppExit {
@@ -212,7 +213,12 @@ fn editeur_calque() -> AppExit {
             }),
             ..default()
         }))
-        .add_plugins((McfCorePlugin, EguiPlugin::default(), icone::IconePlugin))
+        .add_plugins((
+            McfCorePlugin,
+            EguiPlugin::default(),
+            polices::PolicesPlugin,
+            icone::IconePlugin,
+        ))
         .insert_resource(EditorState {
             grid_visible: true,
             snap_enabled: true,

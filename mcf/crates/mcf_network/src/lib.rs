@@ -10,7 +10,8 @@
 //!   explicitement : seuls ces types circulent ;
 //! - `cubes` (feature `server`) : la simulation qui fait autorité (hôte ou serveur dédié), avec validation des
 //!   demandes des clients ;
-//! - [`session`] : assemblage des rôles (hôte joueur, invité, serveur dédié) dans une `App` Bevy.
+//! - [`session`] : assemblage des rôles (hôte joueur, invité, serveur dédié) dans une `App` Bevy ; chaque
+//!   projet y passe **son** protocole (le moteur ne connaît aucun type de jeu) ; transport UDP (hôte / invité).
 //!
 //! Features : `client` (invité), `server` (serveur dédié), `listen_host` (hébergement par un joueur,
 //! implique les deux autres). Aucune par défaut.
@@ -23,3 +24,7 @@ pub mod config;
 pub mod cubes;
 pub mod protocole;
 pub mod session;
+
+/// lightyear, réexporté : un jeu utilise la même version que le moteur sans la déclarer (protocole, canaux,
+/// `MessageSender` / `MessageReceiver`).
+pub use lightyear;

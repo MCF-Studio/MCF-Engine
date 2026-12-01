@@ -46,6 +46,10 @@ members = [
 exclude = [
   # Integration tests are not part of the workspace
   "tests-integration",
+  # [bevy-patch] MCF : `mcf/` est un workspace séparé (le nôtre). Sans cette exclusion, un projet extérieur qui
+  # dépend à la fois de Bevy et des crates mcf_* (le jeu paintball) voit Cargo attribuer ces crates au workspace
+  # de Bevy (racine mise en cache) et l'héritage `edition.workspace` échoue.
+  "mcf",
 ]
 
 [workspace.lints.clippy]
