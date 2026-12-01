@@ -22,7 +22,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 # Interface de l'éditeur : versions vérifiées pour Bevy 0.20 / egui 0.36.
-bevy_egui = "0.43.1"
+# Sans `default_fonts` : la police Ubuntu d'egui est remplacée par les nôtres (mcf_editor/src/polices.rs).
+bevy_egui = { version = "0.43.1", default-features = false, features = ["manage_clipboard", "open_url", "render", "bevy_ui", "picking"] }
 egui_dock = "0.21.0"
 # Fenêtres natives « ouvrir un fichier / un dossier » de l'éditeur (MIT).
 rfd = "0.18"
@@ -43,6 +44,8 @@ mcf_scene = { path = "crates/mcf_scene" }
 # local : sans ces redirections Cargo mélangerait deux copies incompatibles de
 # l'ECS et du renderer malgré le même numéro de version.
 [patch.crates-io]
+# `paste` (plus maintenue, RUSTSEC-2024-0436), tirée par egui_dock : remplacée par notre crate.
+paste = { path = "crates/mcf_paste" }
 bevy = { path = ".." }
 bevy_a11y = { path = "../crates/bevy_a11y" }
 bevy_app = { path = "../crates/bevy_app" }
