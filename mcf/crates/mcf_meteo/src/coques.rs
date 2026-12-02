@@ -187,9 +187,18 @@ mod tests {
         assert!(p.contient(Vec3::new(9.0, 1.0, -2.5), 0.0));
         assert!(!p.contient(Vec3::new(0.0, 2.0, 3.1), 0.0), "hors du bordé");
         assert!(!p.contient(Vec3::new(10.5, 2.0, 0.0), 0.0), "devant l'étrave");
-        assert!(p.contient(Vec3::new(0.0, 4.5, 0.0), 0.0), "au-dessus du pavois : la vague ne noie pas le pont");
-        assert!(p.contient(Vec3::new(0.0, 30.0, 2.9), 0.0), "toute la hauteur au-dessus de l'emprise");
-        assert!(!p.contient(Vec3::new(0.0, 4.5, 3.1), 0.0), "hors de l'emprise, l'eau reste");
+        assert!(
+            p.contient(Vec3::new(0.0, 4.5, 0.0), 0.0),
+            "au-dessus du pavois : la vague ne noie pas le pont"
+        );
+        assert!(
+            p.contient(Vec3::new(0.0, 30.0, 2.9), 0.0),
+            "toute la hauteur au-dessus de l'emprise"
+        );
+        assert!(
+            !p.contient(Vec3::new(0.0, 4.5, 3.1), 0.0),
+            "hors de l'emprise, l'eau reste"
+        );
     }
 
     #[test]
