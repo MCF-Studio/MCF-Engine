@@ -478,7 +478,9 @@ mod tests {
         let bords = g.bord.iter().filter(|b| b.is_some()).count();
         assert_eq!(bords, 2 * 40, "une rangée de chaque bord");
         assert!(
-            g.largeur.iter().all(|(a, b)| (*a + 1.5).abs() < 1e-4 && (*b - 1.5).abs() < 1e-4),
+            g.largeur
+                .iter()
+                .all(|(a, b)| (*a + 1.5).abs() < 1e-4 && (*b - 1.5).abs() < 1e-4),
             "bords exacts du pont : {:?}",
             g.largeur.first()
         );

@@ -494,7 +494,12 @@ pub struct PontMouille {
 fn preparer_pont_mouille(
     mut commandes: Commands,
     navires: Query<
-        (Entity, &crate::eau_pont::EauPont, &crate::eau_pont::PiecesPont, &GlobalTransform),
+        (
+            Entity,
+            &crate::eau_pont::EauPont,
+            &crate::eau_pont::PiecesPont,
+            &GlobalTransform,
+        ),
         Without<PontMouille>,
     >,
     pieces: Query<(
@@ -519,7 +524,9 @@ fn preparer_pont_mouille(
             };
             let base = match (m_meteo, m_std) {
                 (Some(m), _) => meteo.get(&m.0).cloned(),
-                (None, Some(m)) => standards.get(&m.0).map(|s| mcf_meteo::materiau_objet(s.clone(), None)),
+                (None, Some(m)) => standards
+                    .get(&m.0)
+                    .map(|s| mcf_meteo::materiau_objet(s.clone(), None)),
                 _ => None,
             };
             let (Some(base), true) = (base, maillages.get(&mesh.0).is_some()) else {
@@ -579,11 +586,12 @@ fn preparer_pont_mouille(
             materiau.extension.uniformes.eau_locale = 1.0;
             materiau.extension.uniformes.grille_eau = grille;
             materiau.extension.carte_eau = carte.clone();
-            commandes.entity(e).try_insert((
-                Mesh3d(maillages.add(copie)),
-                MeshMaterial3d(meteo.add(materiau)),
-            ));
-            commandes.entity(e).try_remove::<MeshMaterial3d<StandardMaterial>>();
+            commandes
+                .entity(e)
+                .try_insert((Mesh3d(maillages.add(copie)), MeshMaterial3d(meteo.add(materiau))));
+            commandes
+                .entity(e)
+                .try_remove::<MeshMaterial3d<StandardMaterial>>();
         }
         let n = g.nx * g.nz;
         commandes.entity(navire).insert(PontMouille {
@@ -613,7 +621,11 @@ fn mettre_a_jour_pont_mouille(
             }
             let h = eau.h[c];
             let humide = &mut pont.humide[c];
-            *humide = if h > SEC_M { 1.0 } else { (*humide - dt / SECHAGE_S).max(0.0) };
+            *humide = if h > SEC_M {
+                1.0
+            } else {
+                (*humide - dt / SECHAGE_S).max(0.0)
+            };
             let v = if h > SEC_M { eau.courant(c) } else { Vec2::ZERO };
             let v = (v / (2.0 * CARTE_V_MAX) + 0.5).clamp(Vec2::ZERO, Vec2::ONE);
             let r = (h.min(CARTE_H_MAX) / CARTE_H_MAX).sqrt();
@@ -631,14 +643,27 @@ fn mettre_a_jour_pont_mouille(
                 if g.pont[c].is_some() {
                     continue;
                 }
-                let vers_axe = if g.centre(i, k).y > 0.0 { k.checked_sub(1) } else { Some(k + 1) };
-                let voisine = [vers_axe.map(|kk| i + kk * nx), (i > 0).then(|| c - 1), Some(c + 1)]
-                    .into_iter()
-                    .flatten()
-                    .find(|&v| v < nx * nz && (v / nx == k || v % nx == i) && g.pont[v].is_some());
+                let vers_axe = if g.centre(i, k).y > 0.0 {
+                    k.checked_sub(1)
+                } else {
+                    Some(k + 1)
+                };
+                let voisine = [
+                    vers_axe.map(|kk| i + kk * nx),
+                    (i > 0).then(|| c - 1),
+                    Some(c + 1),
+                ]
+                .into_iter()
+                .flatten()
+                .find(|&v| v < nx * nz && (v / nx == k || v % nx == i) && g.pont[v].is_some());
                 match voisine {
                     Some(v) => {
-                        let s: [u8; 4] = [octets[v * 4], octets[v * 4 + 1], octets[v * 4 + 2], octets[v * 4 + 3]];
+                        let s: [u8; 4] = [
+                            octets[v * 4],
+                            octets[v * 4 + 1],
+                            octets[v * 4 + 2],
+                            octets[v * 4 + 3],
+                        ];
                         octets[c * 4..c * 4 + 4].copy_from_slice(&s);
                     }
                     None => octets[c * 4..c * 4 + 4].copy_from_slice(&[0, 0, 128, 128]),
@@ -769,15 +794,15 @@ fn dessiner_eau_pont(
                 let h = maillages.add(mesh);
                 let entite = commandes
                     .spawn((
-                    Name::new("Eau sur le pont"),
-                    Mesh3d(h.clone()),
-                    MeshMaterial3d(materiau.clone()),
-                    Transform::IDENTITY,
-                    NotShadowCaster,
-                    bevy::camera::visibility::NoFrustumCulling,
-                    ChildOf(e),
-                ))
-                .id();
+                        Name::new("Eau sur le pont"),
+                        Mesh3d(h.clone()),
+                        MeshMaterial3d(materiau.clone()),
+                        Transform::IDENTITY,
+                        NotShadowCaster,
+                        bevy::camera::visibility::NoFrustumCulling,
+                        ChildOf(e),
+                    ))
+                    .id();
                 commandes.entity(e).insert(NappePont { maillage: h, entite });
             }
         }
