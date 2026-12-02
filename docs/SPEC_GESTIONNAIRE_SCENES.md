@@ -123,6 +123,12 @@ Les fichiers de scène sont **non fiables** (venus d'un dépôt Git, d'un mod, d
   contenu d'un prefab). L'éditeur met ainsi à jour un transform sans recharger le modèle.
 - Les modèles sont résolus par une ressource `CatalogueModeles` (identifiant → chemin d'asset), remplie par l'hôte
   (l'éditeur la remplit depuis `bibliotheque.json`).
+- **Bibliothèque du jeu** (ajout 2026-12-02, remontée 2.6) : si le dossier `assets` voisin du projet
+  (`<projet>/../assets/bibliotheque.json`) contient une bibliothèque au même format, l'éditeur met ses sections en
+  tête de celle du moteur. Chemins relatifs à ce dossier `assets`, chargés par la source d'assets `jeu://` (lecture
+  seule). Même validation que la bibliothèque du moteur (fichier non fiable : chemins confinés, bornes) ; un
+  identifiant déjà pris par le moteur pour un autre modèle fait refuser toute la bibliothèque du jeu (message dans
+  la barre d'état), jamais de remplacement silencieux.
 
 ## 8. Conversion depuis Godot (`.tscn` → `.mcfscene.json`)
 

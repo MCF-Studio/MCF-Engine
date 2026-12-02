@@ -3,6 +3,11 @@
 //! Projet par défaut : `mcf/jeu/`. Les scènes (`scenes/**/*.mcfscene.json`) sont lues, validées, instanciées et
 //! écrites par `mcf_scene` (la même crate que le jeu) ; ce module n'ajoute que l'interface : liste des scènes,
 //! hiérarchie, inspecteur, ajout d'entités et de modèles de la bibliothèque, annuler / refaire, aperçu.
+//!
+//! **Bibliothèque du jeu** : si le dossier `assets` voisin du projet (`<projet>/../assets/`) contient un
+//! `bibliotheque.json` (même format que celle du moteur, chemins relatifs à ce dossier `assets`), ses objets sont
+//! ajoutés en tête de la bibliothèque du moteur et chargés par la source d'assets `jeu://` (lecture seule). Un
+//! identifiant repris du moteur pour un autre modèle fait refuser la bibliothèque du jeu (message dans la barre).
 
 mod document;
 mod ui;
@@ -11,6 +16,7 @@ mod vue;
 use std::path::{Path, PathBuf};
 
 use bevy::{
+    asset::io::{AssetSourceBuilder, file::FileAssetReader},
     camera::{CameraOutputMode, visibility::RenderLayers},
     prelude::*,
     render::render_resource::BlendState,
@@ -69,14 +75,15 @@ pub fn lancer(dossier: Option<PathBuf>) -> AppExit {
     let projet = Projet::ouvrir(&dossier);
     let lu = biblio::charger(&biblio::racine_assets());
     let mut catalogue = CatalogueModeles::default();
-    if let Some(b) = &lu.biblio {
+    let mut erreurs: Vec<String> = lu
+        .erreur
+        .map(|e| format!("Bibliothèque d'assets indisponible : {e}"))
+        .into_iter()
+        .collect();
+    let mut bibliotheque = lu.biblio;
+    if let Some(b) = &bibliotheque {
         let racine = biblio::racine_assets().join(biblio::DOSSIER);
-        for o in b
-            .sections
-            .iter()
-            .flat_map(|s| &s.familles)
-            .flat_map(|f| &f.objets)
-        {
+        for o in objets(b) {
             // Seulement les modèles présents sur disque : les autres apparaissent « manquants » (cube magenta).
             if racine.join(&o.fichier).is_file() {
                 catalogue
@@ -85,50 +92,141 @@ pub fn lancer(dossier: Option<PathBuf>) -> AppExit {
             }
         }
     }
+    // Chemin absolu : la source `jeu://` résout les chemins relatifs depuis le dossier de l'exécutable.
+    let assets_jeu = std::path::absolute(dossier.join("..").join("assets"))
+        .unwrap_or_else(|_| dossier.join("..").join("assets"));
+    let mut source_jeu = None;
+    match bibliotheque_jeu(&assets_jeu) {
+        Ok(None) => {}
+        Err(e) => erreurs.push(format!("Bibliothèque du jeu refusée : {e}")),
+        Ok(Some(jeu)) => match fusionner(bibliotheque.take(), jeu.clone()) {
+            Ok(b) => {
+                for o in objets(&jeu) {
+                    if assets_jeu.join(&o.fichier).is_file() {
+                        catalogue
+                            .chemins
+                            .insert(o.id.clone(), format!("{SOURCE_JEU}://{}", o.fichier));
+                    }
+                }
+                info!(
+                    "bibliothèque du jeu : {} objets ({})",
+                    jeu.nombre(),
+                    assets_jeu.display()
+                );
+                bibliotheque = Some(b);
+                source_jeu = Some(assets_jeu);
+            }
+            Err((b, e)) => {
+                bibliotheque = b;
+                erreurs.push(format!("Bibliothèque du jeu refusée : {e}"));
+            }
+        },
+    }
     let mut doc = Document::nouveau(projet);
-    if let Some(e) = &lu.erreur {
-        doc.echec(format!("Bibliothèque d'assets indisponible : {e}"));
+    if !erreurs.is_empty() {
+        doc.echec(erreurs.join(" · "));
     }
     let titre = format!("MCF Editor — Scènes — {}", dossier.display());
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: titre,
-                resolution: (1600, 900).into(),
-                ..default()
-            }),
+    let mut app = App::new();
+    // Source `jeu://` : déclarée avant `AssetPlugin` ; lecture seule (ni écriture ni surveillance).
+    if let Some(d) = source_jeu {
+        app.register_asset_source(
+            SOURCE_JEU,
+            AssetSourceBuilder::new(move || Box::new(FileAssetReader::new(d.clone()))),
+        );
+    }
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: titre,
+            resolution: (1600, 900).into(),
             ..default()
-        }))
-        .add_plugins((
-            EguiPlugin::default(),
-            crate::polices::PolicesPlugin,
-            crate::icone::IconePlugin,
-            McfScenePlugin,
-        ))
-        .insert_resource(catalogue)
-        .insert_resource(Editeur {
-            doc,
-            apercu: default(),
-            ui: default(),
-            biblio: lu.biblio,
-        })
-        .init_resource::<ZoneVue>()
-        .add_systems(Startup, (preparer, vue::preparer_monde))
-        .add_systems(
-            Update,
-            (
-                raccourcis,
-                vue::apercu,
-                vue::synchroniser,
-                vue::ajuster_viewport,
-                vue::piloter_camera,
-                vue::selectionner_au_clic,
-                vue::dessiner,
-            )
-                .chain(),
+        }),
+        ..default()
+    }))
+    .add_plugins((
+        EguiPlugin::default(),
+        crate::polices::PolicesPlugin,
+        crate::icone::IconePlugin,
+        McfScenePlugin,
+    ))
+    .insert_resource(catalogue)
+    .insert_resource(Editeur {
+        doc,
+        apercu: default(),
+        ui: default(),
+        biblio: bibliotheque,
+    })
+    .init_resource::<ZoneVue>()
+    .add_systems(Startup, (preparer, vue::preparer_monde))
+    .add_systems(
+        Update,
+        (
+            raccourcis,
+            vue::apercu,
+            vue::synchroniser,
+            vue::ajuster_viewport,
+            vue::piloter_camera,
+            vue::selectionner_au_clic,
+            vue::dessiner,
         )
-        .add_systems(EguiPrimaryContextPass, ui::interface)
-        .run()
+            .chain(),
+    )
+    .add_systems(EguiPrimaryContextPass, ui::interface)
+    .run()
+}
+
+/// Source d'assets des modèles du jeu.
+const SOURCE_JEU: &str = "jeu";
+/// Catalogue de la bibliothèque du jeu, dans son dossier `assets`.
+const FICHIER_JEU: &str = "bibliotheque.json";
+
+fn objets(b: &Bibliotheque) -> impl Iterator<Item = &mcf_carte::bibliotheque::Objet> {
+    b.sections
+        .iter()
+        .flat_map(|s| &s.familles)
+        .flat_map(|f| &f.objets)
+}
+
+/// Lit `<assets>/bibliotheque.json` s'il existe (fichier ordinaire, borné, validé) ; `Ok(None)` s'il manque.
+fn bibliotheque_jeu(assets: &Path) -> Result<Option<Bibliotheque>, String> {
+    let chemin = assets.join(FICHIER_JEU);
+    let meta = match std::fs::symlink_metadata(&chemin) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{} : {e}", chemin.display())),
+    };
+    if !meta.is_file() || meta.len() > mcf_carte::bibliotheque::MAX_OCTETS {
+        return Err(format!(
+            "{} : fichier ordinaire de 8 Mo au plus attendu",
+            chemin.display()
+        ));
+    }
+    let texte = std::fs::read_to_string(&chemin).map_err(|e| format!("{} : {e}", chemin.display()))?;
+    Bibliotheque::depuis_json(&texte).map(Some)
+}
+
+/// Met les sections du jeu en tête de celles du moteur. Un identifiant présent des deux côtés est refusé (le jeu ne
+/// remplace jamais un modèle du moteur en silence, et un même `fichier` n'a pas le même sens dans les deux) : la
+/// bibliothèque du moteur est alors rendue telle quelle avec l'erreur.
+fn fusionner(
+    moteur: Option<Bibliotheque>,
+    jeu: Bibliotheque,
+) -> Result<Bibliotheque, (Option<Bibliotheque>, String)> {
+    let Some(m) = moteur else {
+        return Ok(jeu);
+    };
+    if let Some(o) = objets(&jeu).find(|o| m.chercher_id(&o.id).is_some()) {
+        return Err((
+            Some(m),
+            format!("identifiant « {} » déjà pris par le moteur", o.id),
+        ));
+    }
+    let mut b = jeu;
+    b.sections.extend(m.sections.iter().cloned());
+    match b.valider() {
+        Ok(()) => Ok(b),
+        Err(e) => Err((Some(m), e)),
+    }
 }
 
 fn preparer(mut commands: Commands, mut egui: ResMut<EguiGlobalSettings>) {
@@ -193,5 +291,56 @@ fn raccourcis(clavier: Res<ButtonInput<KeyCode>>, zone: Res<ZoneVue>, mut ed: Re
         doc.supprimer_selection();
     } else if clavier.just_pressed(KeyCode::Escape) {
         doc.selection = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn biblio(id: &str, fichier: &str) -> Bibliotheque {
+        Bibliotheque::depuis_json(&format!(
+            r#"{{"format":"mcfbibliotheque","version":1,"sections":[{{"id":"s_{id}","nom":"S","familles":[{{"id":"f","nom":"F","objets":[{{"id":"{id}","nom":"N","fichier":"{fichier}"}}]}}]}}]}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn le_jeu_passe_en_tete_du_moteur() {
+        let b = fusionner(
+            Some(biblio("banc", "props/banc.glb")),
+            biblio("pb_fort", "bibliotheque/pb/fort.glb"),
+        )
+        .unwrap();
+        assert_eq!(b.sections[0].familles[0].objets[0].id, "pb_fort");
+        assert!(b.chercher_id("banc").is_some());
+    }
+
+    #[test]
+    fn un_identifiant_du_moteur_ne_peut_pas_etre_remplace() {
+        let (rendue, e) = fusionner(
+            Some(biblio("banc", "props/banc.glb")),
+            biblio("banc", "autre/banc.glb"),
+        )
+        .unwrap_err();
+        assert!(e.contains("banc"));
+        assert_eq!(
+            rendue.unwrap().chercher_id("banc").unwrap().fichier,
+            "props/banc.glb"
+        );
+    }
+
+    #[test]
+    fn bibliotheque_du_jeu_absente_ou_refusee() {
+        let d = std::env::temp_dir().join(format!("mcf_biblio_jeu_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(bibliotheque_jeu(&d), Ok(None));
+        std::fs::write(
+            d.join(FICHIER_JEU),
+            r#"{"format":"mcfbibliotheque","version":1,"sections":[{"id":"s","nom":"S","familles":[{"id":"f","nom":"F","objets":[{"id":"x","nom":"X","fichier":"../hors.glb"}]}]}]}"#,
+        )
+        .unwrap();
+        assert!(bibliotheque_jeu(&d).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }
