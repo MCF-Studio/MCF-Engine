@@ -143,6 +143,7 @@ impl Plugin for McfNavireRenduPlugin {
                     sillage,
                     crate::pavillon::animer,
                     crate::pavillon::orienter_girouettes,
+                    dessiner_eau_pont,
                 )
                     .chain(),
             );
@@ -448,6 +449,110 @@ fn sillage(
                     ))
                     .id();
                 s.maillage = Some((e, h));
+            }
+        }
+    }
+}
+
+/// Nappe d'eau embarquée d'un navire (enfant du navire, repère du navire).
+#[derive(Component)]
+pub struct NappePont {
+    maillage: Handle<Mesh>,
+}
+
+/// Matériau commun des nappes d'eau du pont.
+#[derive(Resource)]
+struct MateriauNappe(Handle<StandardMaterial>);
+
+/// Hauteur d'eau (m) sous laquelle la case est sèche.
+const SEC_M: f32 = 0.003;
+
+/// Dessine l'eau embarquée : une nappe translucide au-dessus du pont, plus claire et blanche (écume) là où l'eau
+/// entre par-dessus le pavois ou court vite ; transparente au bord des flaques.
+#[allow(clippy::type_complexity)]
+fn dessiner_eau_pont(
+    mut commandes: Commands,
+    navires: Query<(Entity, &crate::eau_pont::EauPont, Option<&NappePont>)>,
+    mut maillages: ResMut<Assets<Mesh>>,
+    mut materiaux: ResMut<Assets<StandardMaterial>>,
+    materiau: Option<Res<MateriauNappe>>,
+) {
+    let materiau = match materiau {
+        Some(m) => m.0.clone(),
+        None => {
+            let m = materiaux.add(StandardMaterial {
+                base_color: Color::WHITE,
+                perceptual_roughness: 0.06,
+                reflectance: 0.4,
+                alpha_mode: AlphaMode::Blend,
+                ..default()
+            });
+            commandes.insert_resource(MateriauNappe(m.clone()));
+            m
+        }
+    };
+    for (e, eau, nappe) in &navires {
+        let g = &eau.grille;
+        let (nx, nz) = (g.nx, g.nz);
+        let mut positions = Vec::with_capacity(nx * nz);
+        let mut couleurs = Vec::with_capacity(nx * nz);
+        for k in 0..nz {
+            for i in 0..nx {
+                let c = i + k * nx;
+                let p = g.centre(i, k);
+                let h = eau.h[c];
+                let y = match g.pont[c] {
+                    Some(y) if h > SEC_M => y + h + 0.01,
+                    Some(y) => y - 0.05,
+                    None => -1000.0,
+                };
+                positions.push([p.x, y, p.y]);
+                let ecume = (eau.entree[c] * 6.0 + eau.vitesse(c) * 0.12).clamp(0.0, 1.0);
+                let eau_c = Vec3::new(0.10, 0.19, 0.21);
+                let rgb = eau_c.lerp(Vec3::splat(0.92), ecume);
+                let alpha = (h / 0.04).clamp(0.0, 1.0) * (0.78 + 0.2 * ecume);
+                couleurs.push([rgb.x, rgb.y, rgb.z, alpha]);
+            }
+        }
+        let mut indices: Vec<u32> = Vec::new();
+        for k in 0..nz.saturating_sub(1) {
+            for i in 0..nx.saturating_sub(1) {
+                let q = [i + k * nx, i + 1 + k * nx, i + (k + 1) * nx, i + 1 + (k + 1) * nx];
+                if q.iter().any(|c| g.pont[*c].is_none()) || q.iter().all(|c| eau.h[*c] <= SEC_M) {
+                    continue;
+                }
+                let [a, b, c, d] = q.map(|v| v as u32);
+                indices.extend_from_slice(&[a, c, b, b, c, d]);
+            }
+        }
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        let n = positions.len();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n]);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, couleurs);
+        let vide = indices.is_empty();
+        mesh.insert_indices(Indices::U32(if vide { vec![0, 0, 0] } else { indices }));
+        if !vide {
+            mesh.compute_smooth_normals();
+        }
+        match nappe {
+            Some(n) => {
+                if let Some(mut m) = maillages.get_mut(&n.maillage) {
+                    *m = mesh;
+                }
+            }
+            None => {
+                let h = maillages.add(mesh);
+                commandes.spawn((
+                    Name::new("Eau sur le pont"),
+                    Mesh3d(h.clone()),
+                    MeshMaterial3d(materiau.clone()),
+                    Transform::IDENTITY,
+                    NotShadowCaster,
+                    bevy::camera::visibility::NoFrustumCulling,
+                    ChildOf(e),
+                ));
+                commandes.entity(e).insert(NappePont { maillage: h });
             }
         }
     }

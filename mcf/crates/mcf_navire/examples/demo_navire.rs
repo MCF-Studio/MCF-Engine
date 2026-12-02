@@ -45,11 +45,20 @@ fn main() {
             McfOceanPlugin,
             McfNavirePlugin,
             McfNavireRenduPlugin,
+            bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
         ))
         .add_systems(Startup, scene)
         .add_systems(
             Update,
-            (changer_navire, commandes_navire, meteo, camera, tableau, capture),
+            (
+                changer_navire,
+                commandes_navire,
+                meteo,
+                camera,
+                tableau,
+                capture,
+                couper_pour_mesure,
+            ),
         )
         .run();
 }
@@ -268,11 +277,45 @@ fn camera(
     t.look_at(cible, Vec3::Y);
 }
 
+/// Mesure : `MCF_SANS=eau,coques,pavillons` coupe ces fonctions (pour comparer les images par seconde).
+fn couper_pour_mesure(
+    mut commandes: Commands,
+    eaux: Query<Entity, Added<mcf_navire::eau_pont::EauPont>>,
+    coques: Query<Entity, Added<mcf_meteo::CoqueEtanche>>,
+    pavillons: Query<Entity, Added<mcf_navire::pavillon::Pavillon>>,
+) {
+    let sans = std::env::var("MCF_SANS").unwrap_or_default();
+    if sans.contains("eau") {
+        for e in &eaux {
+            commandes.entity(e).remove::<mcf_navire::eau_pont::EauPont>();
+        }
+    }
+    if sans.contains("coques") {
+        for e in &coques {
+            commandes.entity(e).remove::<mcf_meteo::CoqueEtanche>();
+        }
+    }
+    if sans.contains("pavillons") {
+        for e in &pavillons {
+            commandes.entity(e).remove::<mcf_navire::pavillon::Pavillon>();
+        }
+    }
+}
+
 fn tableau(
     navires: Query<(&EtatNavigation, &Barre, &Navire, &Bateau), With<Pilote>>,
     meteo: Res<mcf_meteo::EtatMeteo>,
+    diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
     mut textes: Query<&mut Text, With<Tableau>>,
 ) {
+    let ips = diagnostics
+        .get(&bevy::diagnostic::FrameTimeDiagnosticsPlugin::FPS)
+        .and_then(|d| d.smoothed())
+        .unwrap_or(0.0);
+    let ms = diagnostics
+        .get(&bevy::diagnostic::FrameTimeDiagnosticsPlugin::FRAME_TIME)
+        .and_then(|d| d.smoothed())
+        .unwrap_or(0.0);
     let Ok(mut texte) = textes.single_mut() else {
         return;
     };
@@ -284,7 +327,7 @@ fn tableau(
     let gonflees = n.voiles.iter().map(|v| v.gonflement).sum::<f32>() / n.voiles.len().max(1) as f32;
     texte.0 = format!(
         // La police par défaut n'a pas les accents : texte sans caractères spéciaux.
-        "{} - {:.1} noeuds - {}\nVent {:.0} nd ({:.0} m/s) a {:.0} deg du cap - gite {:+.0} deg\nToile {:.0} % - voiles pleines a {:.0} % - barre {:+.0} deg\nHoule : vent {:.0} m/s, fetch {:.0} km\n\nQ/D barre - Z/S toile - 1-5 meteo - Tab : navire - clic droit : camera",
+        "{} - {:.1} noeuds - {}\nVent {:.0} nd ({:.0} m/s) a {:.0} deg du cap - gite {:+.0} deg\nToile {:.0} % - voiles pleines a {:.0} % - barre {:+.0} deg\nHoule : vent {:.0} m/s, fetch {:.0} km\n{:.0} images/s ({:.1} ms)\n\nQ/D barre - Z/S toile - 1-5 meteo - Tab : navire - clic droit : camera",
         bateau.0,
         e.vitesse_noeuds,
         e.allure.nom(),
@@ -297,6 +340,8 @@ fn tableau(
         b.barre * mcf_navire::physique::BARRE_MAX_DEG,
         meteo.vent_vitesse,
         meteo.fetch_km,
+        ips,
+        ms,
     );
 }
 

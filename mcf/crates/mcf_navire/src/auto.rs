@@ -36,6 +36,9 @@ pub struct NavireAuto {
     pub mots_pavillons: Vec<String>,
     /// Indicateur de vent ajouté au navire (voir [`crate::pavillon`]).
     pub indicateur_vent: crate::pavillon::IndicateurVent,
+    /// Mots qui désignent le pont (début du premier mot du nom) : l'eau embarquée y court (voir
+    /// [`crate::eau_pont`]). Vide : pas d'eau sur le pont.
+    pub mots_pont: Vec<String>,
 }
 
 impl Default for NavireAuto {
@@ -69,6 +72,7 @@ impl Default for NavireAuto {
                 .map(String::from)
                 .to_vec(),
             indicateur_vent: crate::pavillon::IndicateurVent::default(),
+            mots_pont: ["pont", "deck"].map(String::from).to_vec(),
         }
     }
 }
@@ -520,6 +524,16 @@ pub(crate) fn construire(
         commandes.entity(racine).insert_if_new(crate::Barre::default());
         if let Some(c) = etanche {
             commandes.entity(racine).insert(c);
+        }
+        let triangles_pont: Vec<[Vec3; 3]> = pieces
+            .iter()
+            .filter(|(n, _)| debute(n, &auto.mots_pont))
+            .flat_map(|(_, p)| p.triangles.iter().copied())
+            .collect();
+        if let Some(g) = crate::eau_pont::GrillePont::depuis_triangles(&triangles_pont, &triangles_coque) {
+            commandes
+                .entity(racine)
+                .insert(crate::eau_pont::EauPont::nouvelle(std::sync::Arc::new(g)));
         }
     }
 }

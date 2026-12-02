@@ -71,6 +71,43 @@ pub struct Navire {
     pub gouvernail: Gouvernail,
     /// Résistance de l'eau.
     pub resistance: Resistance,
+    /// Charges mobiles (point dans le repère du navire, masse en kg) : l'eau embarquée sur le pont
+    /// ([`crate::eau_pont`]), plus tard la cargaison. Leur poids s'ajoute à celui du navire à leur point : un pont
+    /// noyé d'un bord fait gîter et enfoncer le navire.
+    pub charges: Vec<(Vec3, f32)>,
+    /// Hauteurs d'eau lues sous la coque au dernier pas (sortie) : l'eau embarquée ([`crate::eau_pont`]) les
+    /// réutilise au lieu de relire la mer, qui coûte cher.
+    pub eau_lue: Option<EauSousCoque>,
+}
+
+/// Hauteurs d'eau (monde) lues sur une grille `gx × gz` sous la coque, aux points `(x, 0, z)` du repère du navire.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EauSousCoque {
+    /// Points en longueur.
+    pub gx: usize,
+    /// Points en largeur.
+    pub gz: usize,
+    /// Coin (x, z) de la grille, repère du navire.
+    pub min: Vec2,
+    /// Étendue (x, z) de la grille.
+    pub etendue: Vec2,
+    /// Hauteurs, `i * gz + k`.
+    pub hauteurs: Vec<f32>,
+}
+
+impl EauSousCoque {
+    /// Hauteur de l'eau (monde) sous le point `(x, z)` du repère du navire, interpolée (bilinéaire, bornée à la grille).
+    pub fn hauteur(&self, lx: f32, lz: f32) -> f32 {
+        let (gx, gz) = (self.gx.max(2), self.gz.max(2));
+        let fx = ((lx - self.min.x) / self.etendue.x * (gx - 1) as f32).clamp(0.0, (gx - 1) as f32);
+        let fz = ((lz - self.min.y) / self.etendue.y * (gz - 1) as f32).clamp(0.0, (gz - 1) as f32);
+        let (i0, k0) = ((fx as usize).min(gx - 2), (fz as usize).min(gz - 2));
+        let (tx, tz) = (fx - i0 as f32, fz - k0 as f32);
+        let g = |i: usize, k: usize| self.hauteurs.get(i * gz + k).copied().unwrap_or(0.0);
+        let a = g(i0, k0) + (g(i0 + 1, k0) - g(i0, k0)) * tx;
+        let b = g(i0, k0 + 1) + (g(i0 + 1, k0 + 1) - g(i0, k0 + 1)) * tx;
+        a + (b - a) * tz
+    }
 }
 
 impl Navire {
@@ -106,6 +143,8 @@ impl Navire {
             voiles,
             gouvernail,
             resistance: Resistance::default(),
+            charges: Vec::new(),
+            eau_lue: None,
         }
     }
 }
@@ -212,6 +251,10 @@ pub struct ReglagesNavigation {
     /// Points où la hauteur d'eau est lue sous la coque (longueur × largeur), interpolés pour chaque tranche :
     /// l'eau exacte (houle + mer du vent + vagues de bord) coûte ~33 µs par point.
     pub grille_eau: [u32; 2],
+    /// Le poids de l'eau embarquée sur le pont pèse sur le navire ([`Navire::charges`]). Coupé par défaut : sans
+    /// réglage des sabords de décharge et de l'inertie de l'eau, un pont noyé fait chavirer le navire et la
+    /// simulation diverge (mesuré sur la démo par tempête).
+    pub eau_embarquee_pese: bool,
 }
 
 impl Default for ReglagesNavigation {
@@ -220,6 +263,7 @@ impl Default for ReglagesNavigation {
             spectacle: 1.6,
             sous_pas: 2,
             grille_eau: [5, 3],
+            eau_embarquee_pese: false,
         }
     }
 }
@@ -243,6 +287,14 @@ pub fn pas_simulation(
     let com = t.translation + rot * navire.centre_masse;
     let mut force = Vec3::NEG_Y * navire.masse_kg * G;
     let mut couple = Vec3::ZERO;
+    for (p, kg) in &navire.charges {
+        if !(p.is_finite() && kg.is_finite() && *kg > 0.0) {
+            continue;
+        }
+        let poids = Vec3::NEG_Y * *kg * G;
+        force += poids;
+        couple += (t.translation + rot * *p - com).cross(poids);
+    }
     let vitesse_point = |p: Vec3| m.vitesse + m.vitesse_angulaire.cross(p - com);
     let s = reglages.spectacle.max(0.1);
     let mut res = navire.resistance;
@@ -266,16 +318,14 @@ pub fn pas_simulation(
             grille[i * gz + k] = eau(w.x, w.z);
         }
     }
-    let eau_locale = |lx: f32, lz: f32| {
-        let fx = ((lx - cmin.x) / etendue.x * (gx - 1) as f32).clamp(0.0, (gx - 1) as f32);
-        let fz = ((lz - cmin.z) / etendue.z * (gz - 1) as f32).clamp(0.0, (gz - 1) as f32);
-        let (i0, k0) = ((fx as usize).min(gx - 2), (fz as usize).min(gz - 2));
-        let (tx, tz) = (fx - i0 as f32, fz - k0 as f32);
-        let g = |i: usize, k: usize| grille[i * gz + k];
-        let a = g(i0, k0) + (g(i0 + 1, k0) - g(i0, k0)) * tx;
-        let b = g(i0, k0 + 1) + (g(i0 + 1, k0 + 1) - g(i0, k0 + 1)) * tx;
-        a + (b - a) * tz
+    let lue = EauSousCoque {
+        gx,
+        gz,
+        min: Vec2::new(cmin.x, cmin.z),
+        etendue: Vec2::new(etendue.x, etendue.z),
+        hauteurs: grille,
     };
+    let eau_locale = |lx: f32, lz: f32| lue.hauteur(lx, lz);
     let (mut immerge, total) = (0.0, navire.carene.volume().max(1e-6));
     for col in &navire.carene.colonnes {
         let Some(milieu) = col.tranches.get(col.tranches.len() / 2) else {
@@ -375,6 +425,7 @@ pub fn pas_simulation(
     let vient_de = -Vec3::new(vent_reel.x, 0.0, vent_reel.z).normalize_or(Vec3::X);
     let angle_vent = bevy::math::ops::acos(avant_h.dot(vient_de).clamp(-1.0, 1.0)).to_degrees();
     let tribord = rot_suivante * Vec3::Z;
+    navire.eau_lue = Some(lue);
     EtatNavigation {
         vitesse_noeuds: m.vitesse.dot(avant_h) * NOEUDS_PAR_MS,
         vitesse_sol: Vec3::new(m.vitesse.x, 0.0, m.vitesse.z).length(),

@@ -31,6 +31,7 @@
 //! ```
 
 pub mod carene;
+pub mod eau_pont;
 pub mod physique;
 pub mod voile;
 
@@ -70,7 +71,68 @@ impl Plugin for McfNavirePlugin {
             .register_type::<Mouvement>()
             .register_type::<Barre>()
             .register_type::<EtatNavigation>()
-            .add_systems(FixedUpdate, simuler.in_set(SimulationNavires));
+            .add_systems(
+                FixedUpdate,
+                (simuler, simuler_eau_pont).chain().in_set(SimulationNavires),
+            );
+    }
+}
+
+/// Marge (m) sous laquelle la houle seule dit que la mer est loin d'un point du bord : pas de lecture exacte.
+const ECART_SUR_M: f32 = 1.5;
+
+/// Eau embarquée sur le pont (voir [`eau_pont`]) : même mer que la physique.
+#[allow(clippy::type_complexity)]
+fn simuler_eau_pont(
+    temps: Res<Time>,
+    reglages: Res<ReglagesNavigation>,
+    ocean: Option<Res<Ocean>>,
+    meteo: Option<Res<EtatMeteo>>,
+    mer: Option<Res<MerDuVent>>,
+    rivage: Option<Res<CarteRivage>>,
+    parametres_rivage: Option<Res<ParametresRivage>>,
+    mut navires: Query<(&mut eau_pont::EauPont, &Transform, Option<&mut Navire>)>,
+) {
+    let dt = temps.delta_secs();
+    if dt <= 0.0 {
+        return;
+    }
+    let bord = match (&meteo, &parametres_rivage) {
+        (Some(m), Some(p)) => Some(params_bord(m, p)),
+        _ => None,
+    };
+    let eau = |x: f32, z: f32| match (&ocean, &rivage, &bord) {
+        (Some(o), Some(c), Some(b)) => Some(hauteur_eau(o, mer.as_deref(), c, b, x, z)),
+        (Some(o), ..) => Some(o.hauteur(x, z)),
+        _ => None,
+    };
+    for (mut e, t, mut navire) in &mut navires {
+        let haut = t.rotation.inverse() * Vec3::Y;
+        let t = *t;
+        let lue = navire.as_ref().and_then(|n| n.eau_lue.clone());
+        e.avancer(haut, dt, |x, z, y| {
+            let p = t.transform_point(Vec3::new(x, y, z));
+            // L'eau que la physique vient de lire sous la coque : aucune lecture de plus, la même eau qui porte le
+            // navire.
+            if let Some(l) = &lue {
+                return l.hauteur(x, z) - p.y;
+            }
+            // La hauteur exacte de la mer (houle + mer du vent FFT + vagues de bord) coûte ≈ 70 µs : la houle seule
+            // (quelques µs) suffit à écarter un pavois que la mer n'approche pas, la FFT n'ajoutant que quelques
+            // dizaines de cm.
+            match &ocean {
+                Some(o) if o.hauteur(p.x, p.z) - p.y < -ECART_SUR_M => o.hauteur(p.x, p.z) - p.y,
+                _ => eau(p.x, p.z).map_or(f32::NAN, |h| h - p.y),
+            }
+        });
+        // Le poids de l'eau embarquée pèse sur le navire au pas suivant (si activé, voir `ReglagesNavigation`).
+        if let Some(n) = navire.as_mut() {
+            if reglages.eau_embarquee_pese {
+                n.charges = e.charges();
+            } else if !n.charges.is_empty() {
+                n.charges.clear();
+            }
+        }
     }
 }
 
