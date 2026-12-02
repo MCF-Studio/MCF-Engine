@@ -25,7 +25,7 @@ pub use sol::{Contact, Sol, SolHauteur, SolPlan};
 pub use transmission::{ModeBoite, Transmission};
 
 #[cfg(feature = "rendu")]
-pub use rendu::{McfVehiculeRenduPlugin, RoueVisuelle};
+pub use rendu::{McfVehiculeRenduPlugin, RoueVisuelle, VehiculeAuto, VehiculeConstruit};
 
 /// Véhicule simulé par le plugin.
 #[derive(Component, Debug, Clone)]

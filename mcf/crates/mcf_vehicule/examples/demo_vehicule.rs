@@ -10,12 +10,16 @@
 //! - H : aides (ABS, antipatinage) oui / non ; R : remettre la voiture sur ses roues ;
 //! - molette : distance de la caméra.
 //!
+//! Modèle : `MCF_MODELE=chemin/vers/modele.glb` (convention `mcf/docs/convention-vehicules.md`), par défaut la
+//! berline A de Remember This Life si elle est présente, sinon une voiture en blocs.
+//!
 //! `MCF_CAPTURE=fichier.png` (+ `MCF_IMAGES=n`) : capture puis quitte ; `MCF_AUTO=1` : conduite automatique
 //! (accélère et tourne doucement), pour les essais sans clavier.
 
 use std::sync::Arc;
 
 use bevy::asset::RenderAssetUsages;
+use bevy::asset::io::{AssetSourceBuilder, file::FileAssetReader};
 use bevy::camera::Exposure;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
@@ -32,7 +36,7 @@ use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use mcf_vehicule::fiche::BERLINE;
 use mcf_vehicule::{
     Commandes, Fiche, McfVehiculePlugin, McfVehiculeRenduPlugin, ModeBoite, Preferences, RoueVisuelle,
-    SolHauteur, SolVehicules, VehiculeSimule,
+    SolHauteur, SolVehicules, VehiculeAuto, VehiculeSimule,
 };
 
 /// Demi-côté du terrain (m).
@@ -60,8 +64,32 @@ fn relief(x: f32, z: f32) -> f32 {
     h
 }
 
+/// Modèle par défaut (hors du dépôt moteur : chargé par son chemin, jamais copié).
+const MODELE_DEFAUT: &str = "G:/MCF-Remember-this-life/assets/vehicules/berline_a/export.glb";
+
+/// Fichier du modèle chargé (source d'assets `modele://`), s'il existe.
+#[derive(Resource)]
+struct Modele(Option<String>);
+
 fn main() {
-    App::new()
+    let chemin = std::env::var("MCF_MODELE").unwrap_or_else(|_| MODELE_DEFAUT.to_owned());
+    let chemin = std::path::PathBuf::from(chemin);
+    let mut app = App::new();
+    let modele = match (chemin.is_file(), chemin.parent(), chemin.file_name()) {
+        (true, Some(dossier), Some(fichier)) => {
+            let dossier = dossier.to_path_buf();
+            app.register_asset_source(
+                "modele",
+                AssetSourceBuilder::new(move || Box::new(FileAssetReader::new(dossier.clone()))),
+            );
+            Some(fichier.to_string_lossy().into_owned())
+        }
+        _ => {
+            warn!("Modèle {} introuvable : voiture en blocs.", chemin.display());
+            None
+        }
+    };
+    app.insert_resource(Modele(modele))
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
@@ -130,6 +158,8 @@ fn scene(
     mut materiaux: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut milieux: ResMut<Assets<ScatteringMedium>>,
+    modele: Res<Modele>,
+    assets: Res<AssetServer>,
 ) {
     commandes.insert_resource(Entrainement::Traction);
     commandes.spawn(Atmosphere::earth(milieux.add(ScatteringMedium::earth(256, 256))));
@@ -192,9 +222,46 @@ fn scene(
         ));
     }
 
-    // Berline : caisse et habitacle en blocs, quatre roues qui suivent la simulation.
+    // Berline : modèle glTF (roues reconnues à leur nom) ou voiture en blocs.
     let fiche = Arc::new(Fiche::lire(BERLINE.as_bytes()).expect("fiche de la berline"));
     let vehicule = VehiculeSimule::nouveau(Arc::clone(&fiche), Vec3::new(0.0, 0.0, 10.0), Quat::IDENTITY);
+    if let Some(fichier) = &modele.0 {
+        let scene = assets.load(GltfAssetLabel::Scene(0).from_asset(format!("modele://{fichier}")));
+        commandes.spawn((
+            vehicule,
+            Pilote,
+            VehiculeAuto,
+            WorldAssetRoot(scene),
+            Visibility::default(),
+        ));
+    } else {
+        voiture_en_blocs(&mut commandes, &mut maillages, &mut materiaux, &fiche, vehicule);
+    }
+    commandes.spawn((
+        Tableau,
+        Text::new(""),
+        TextFont {
+            font_size: bevy::text::FontSize::Px(18.0),
+            ..default()
+        },
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(16.0),
+            top: px(14.0),
+            ..default()
+        },
+        TextShadow::default(),
+    ));
+}
+
+/// Voiture en blocs (sans modèle) : caisse, habitacle, quatre roues qui suivent la simulation.
+fn voiture_en_blocs(
+    commandes: &mut Commands,
+    maillages: &mut Assets<Mesh>,
+    materiaux: &mut Assets<StandardMaterial>,
+    fiche: &Arc<Fiche>,
+    vehicule: VehiculeSimule,
+) {
     let [largeur, hauteur, longueur] = fiche.dimensions_m;
     let peinture = materiaux.add(StandardMaterial {
         base_color: Color::srgb(0.55, 0.05, 0.06),
@@ -233,7 +300,7 @@ fn scene(
             MeshMaterial3d(vitres.clone()),
             Transform::from_xyz(0.0, 0.5 * (caisse_haut + hauteur), 0.25),
         ));
-        let roues = mcf_vehicule::Vehicule::nouveau(Arc::clone(&fiche), Vec3::ZERO, Quat::IDENTITY).roues;
+        let roues = mcf_vehicule::Vehicule::nouveau(Arc::clone(fiche), Vec3::ZERO, Quat::IDENTITY).roues;
         for (i, r) in roues.iter().enumerate() {
             let e = &fiche.essieux[r.essieu];
             let pneu_m = maillages.add(Cylinder::new(e.rayon_roue_m, 0.22));
@@ -258,22 +325,6 @@ fn scene(
             });
         }
     });
-
-    commandes.spawn((
-        Tableau,
-        Text::new(""),
-        TextFont {
-            font_size: bevy::text::FontSize::Px(18.0),
-            ..default()
-        },
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(16.0),
-            top: px(14.0),
-            ..default()
-        },
-        TextShadow::default(),
-    ));
 }
 
 /// Damier gris de 2 × 2 cases (texture répétée).
