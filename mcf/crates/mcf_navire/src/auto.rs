@@ -531,9 +531,15 @@ pub(crate) fn construire(
             .flat_map(|(_, p)| p.triangles.iter().copied())
             .collect();
         if let Some(g) = crate::eau_pont::GrillePont::depuis_triangles(&triangles_pont, &triangles_coque) {
-            commandes
-                .entity(racine)
-                .insert(crate::eau_pont::EauPont::nouvelle(std::sync::Arc::new(g)));
+            let entites = pieces
+                .iter()
+                .filter(|(n, _)| debute(n, &auto.mots_pont))
+                .map(|(_, p)| p.entite)
+                .collect();
+            commandes.entity(racine).insert((
+                crate::eau_pont::EauPont::nouvelle(std::sync::Arc::new(g)),
+                crate::eau_pont::PiecesPont(entites),
+            ));
         }
     }
 }

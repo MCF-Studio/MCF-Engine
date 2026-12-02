@@ -143,6 +143,8 @@ impl Plugin for McfNavireRenduPlugin {
                     sillage,
                     crate::pavillon::animer,
                     crate::pavillon::orienter_girouettes,
+                    preparer_pont_mouille,
+                    mettre_a_jour_pont_mouille,
                     dessiner_eau_pont,
                     dessiner_chutes,
                 )
@@ -460,6 +462,7 @@ fn sillage(
 #[derive(Component)]
 pub struct NappePont {
     maillage: Handle<Mesh>,
+    entite: Entity,
 }
 
 /// Matériau commun des nappes d'eau du pont.
@@ -468,13 +471,205 @@ struct MateriauNappe(Handle<StandardMaterial>);
 
 /// Hauteur d'eau (m) sous laquelle la case est sèche.
 const SEC_M: f32 = 0.003;
+/// Temps (s) que met le bois mouillé à sécher une fois l'eau partie.
+const SECHAGE_S: f32 = 40.0;
+/// Hauteur d'eau (m) codée au plus dans la carte d'eau du pont (`R = √(h / H)`).
+const CARTE_H_MAX: f32 = 0.6;
+/// Courant (m/s) codé au plus dans la carte (`0,5 + v / (2 V)`).
+const CARTE_V_MAX: f32 = 2.0;
 
-/// Dessine l'eau embarquée : une nappe translucide au-dessus du pont, plus claire et blanche (écume) là où l'eau
-/// entre par-dessus le pavois ou court vite ; transparente au bord des flaques.
+/// Pont mouillé d'un navire : carte d'eau lue par le matériau du pont (voir `materiau_meteo.wesl`, « eau locale »)
+/// et humidité du bois, qui sèche lentement.
+#[derive(Component)]
+pub struct PontMouille {
+    carte: Handle<Image>,
+    humide: Vec<f32>,
+    octets: Vec<u8>,
+}
+
+/// Prépare le pont mouillé une fois par navire : chaque maillage du pont reçoit sa position dans le repère du navire
+/// en 2e coordonnée de texture (`UV_1`, m), et un matériau météo propre au navire qui lit sa carte d'eau. Rien ne
+/// change ensuite dans le matériau (piège 5.8) : seule l'image de la carte est réécrite.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn preparer_pont_mouille(
+    mut commandes: Commands,
+    navires: Query<
+        (Entity, &crate::eau_pont::EauPont, &crate::eau_pont::PiecesPont, &GlobalTransform),
+        Without<PontMouille>,
+    >,
+    pieces: Query<(
+        &GlobalTransform,
+        &Mesh3d,
+        Option<&MeshMaterial3d<MateriauMeteo>>,
+        Option<&MeshMaterial3d<StandardMaterial>>,
+    )>,
+    mut maillages: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    standards: Res<Assets<StandardMaterial>>,
+    meteo: Option<ResMut<Assets<MateriauMeteo>>>,
+) {
+    let Some(mut meteo) = meteo else { return };
+    for (navire, eau, morceaux, gt_navire) in &navires {
+        let g = &eau.grille;
+        // Tous les maillages du pont et leur matériau doivent être chargés.
+        let mut prets = Vec::new();
+        for &e in &morceaux.0 {
+            let Ok((gt, mesh, m_meteo, m_std)) = pieces.get(e) else {
+                continue;
+            };
+            let base = match (m_meteo, m_std) {
+                (Some(m), _) => meteo.get(&m.0).cloned(),
+                (None, Some(m)) => standards.get(&m.0).map(|s| mcf_meteo::materiau_objet(s.clone(), None)),
+                _ => None,
+            };
+            let (Some(base), true) = (base, maillages.get(&mesh.0).is_some()) else {
+                return;
+            };
+            prets.push((e, gt.affine(), mesh.0.clone(), base));
+        }
+        let mut carte = Image::new_fill(
+            Extent3d {
+                width: g.nx as u32,
+                height: g.nz as u32,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            &[0, 0, 128, 128],
+            TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        carte.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            address_mode_u: ImageAddressMode::ClampToEdge,
+            address_mode_v: ImageAddressMode::ClampToEdge,
+            ..ImageSamplerDescriptor::linear()
+        });
+        let carte = images.add(carte);
+        let inverse = gt_navire.affine().inverse();
+        let grille = Vec4::new(
+            g.origine.x,
+            g.origine.y,
+            1.0 / (g.nx as f32 * crate::eau_pont::PAS_M),
+            1.0 / (g.nz as f32 * crate::eau_pont::PAS_M),
+        );
+        for (e, affine, mesh, mut materiau) in prets {
+            let rel = inverse * affine;
+            let Some(mut copie) = maillages.get(&mesh).cloned() else {
+                continue;
+            };
+            let Some(positions) = copie
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .and_then(|a| a.as_float3())
+                .map(|p| {
+                    p.iter()
+                        .map(|v| {
+                            let q = rel.transform_point3(Vec3::from(*v));
+                            [q.x, q.z]
+                        })
+                        .collect::<Vec<[f32; 2]>>()
+                })
+            else {
+                continue;
+            };
+            // Le `StandardMaterial` de Bevy suppose `UV_0` dès que `UV_1` existe (le shader ne compile pas sinon) :
+            // un pont sans texture n'en a pas, on lui donne les mêmes coordonnées (inutilisées).
+            if copie.attribute(Mesh::ATTRIBUTE_UV_0).is_none() {
+                copie.insert_attribute(Mesh::ATTRIBUTE_UV_0, positions.clone());
+            }
+            copie.insert_attribute(Mesh::ATTRIBUTE_UV_1, positions);
+            materiau.extension.uniformes.eau_locale = 1.0;
+            materiau.extension.uniformes.grille_eau = grille;
+            materiau.extension.carte_eau = carte.clone();
+            commandes.entity(e).try_insert((
+                Mesh3d(maillages.add(copie)),
+                MeshMaterial3d(meteo.add(materiau)),
+            ));
+            commandes.entity(e).try_remove::<MeshMaterial3d<StandardMaterial>>();
+        }
+        let n = g.nx * g.nz;
+        commandes.entity(navire).insert(PontMouille {
+            carte,
+            humide: vec![0.0; n],
+            octets: vec![0; n * 4],
+        });
+    }
+}
+
+/// Réécrit la carte d'eau du pont : hauteur, humidité du bois (sèche en [`SECHAGE_S`]), courant. Les cases hors du
+/// pont prennent la valeur d'une voisine du pont, pour que le filtrage n'assèche pas le bord le long du pavois.
+fn mettre_a_jour_pont_mouille(
+    temps: Res<Time>,
+    mut navires: Query<(&crate::eau_pont::EauPont, &mut PontMouille)>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let dt = temps.delta_secs();
+    for (eau, mut pont) in &mut navires {
+        let g = &eau.grille;
+        let (nx, nz) = (g.nx, g.nz);
+        let pont = &mut *pont;
+        let mut octets = vec![0u8; nx * nz * 4];
+        for c in 0..nx * nz {
+            if g.pont[c].is_none() {
+                continue;
+            }
+            let h = eau.h[c];
+            let humide = &mut pont.humide[c];
+            *humide = if h > SEC_M { 1.0 } else { (*humide - dt / SECHAGE_S).max(0.0) };
+            let v = if h > SEC_M { eau.courant(c) } else { Vec2::ZERO };
+            let v = (v / (2.0 * CARTE_V_MAX) + 0.5).clamp(Vec2::ZERO, Vec2::ONE);
+            let r = (h.min(CARTE_H_MAX) / CARTE_H_MAX).sqrt();
+            octets[c * 4..c * 4 + 4].copy_from_slice(&[
+                (r * 255.0).round() as u8,
+                (*humide * 255.0).round() as u8,
+                (v.x * 255.0).round() as u8,
+                (v.y * 255.0).round() as u8,
+            ]);
+        }
+        // Bord : une case hors du pont reprend sa voisine du pont (vers l'axe du navire, sinon en x).
+        for k in 0..nz {
+            for i in 0..nx {
+                let c = i + k * nx;
+                if g.pont[c].is_some() {
+                    continue;
+                }
+                let vers_axe = if g.centre(i, k).y > 0.0 { k.checked_sub(1) } else { Some(k + 1) };
+                let voisine = [vers_axe.map(|kk| i + kk * nx), (i > 0).then(|| c - 1), Some(c + 1)]
+                    .into_iter()
+                    .flatten()
+                    .find(|&v| v < nx * nz && (v / nx == k || v % nx == i) && g.pont[v].is_some());
+                match voisine {
+                    Some(v) => {
+                        let s: [u8; 4] = [octets[v * 4], octets[v * 4 + 1], octets[v * 4 + 2], octets[v * 4 + 3]];
+                        octets[c * 4..c * 4 + 4].copy_from_slice(&s);
+                    }
+                    None => octets[c * 4..c * 4 + 4].copy_from_slice(&[0, 0, 128, 128]),
+                }
+            }
+        }
+        // Pont sec et déjà écrit : rien à envoyer.
+        if octets == pont.octets {
+            continue;
+        }
+        if let Some(mut image) = images.get_mut(&pont.carte) {
+            image.data = Some(octets.clone());
+        }
+        pont.octets = octets;
+    }
+}
+
+/// Repli sans matériau météo : l'eau embarquée en nappe translucide au-dessus du pont, plus claire et blanche
+/// (écume) là où l'eau entre par-dessus le pavois ou court vite, transparente à ses bords, arrêtée au ras du pavois
+/// (bords exacts du pont). Avec un pont mouillé ([`PontMouille`]), toute l'eau, quelle que soit sa hauteur, est dans
+/// le matériau du pont : une couche par-dessus se lisait comme un calque plat (essai à l'écran du 2026-12-02), la
+/// nappe est retirée.
 #[allow(clippy::type_complexity)]
 fn dessiner_eau_pont(
     mut commandes: Commands,
-    navires: Query<(Entity, &crate::eau_pont::EauPont, Option<&NappePont>)>,
+    navires: Query<(
+        Entity,
+        &crate::eau_pont::EauPont,
+        Option<&NappePont>,
+        Has<PontMouille>,
+    )>,
     mut maillages: ResMut<Assets<Mesh>>,
     mut materiaux: ResMut<Assets<StandardMaterial>>,
     materiau: Option<Res<MateriauNappe>>,
@@ -493,26 +688,53 @@ fn dessiner_eau_pont(
             m
         }
     };
-    for (e, eau, nappe) in &navires {
+    for (e, eau, nappe, pont_mouille) in &navires {
+        if pont_mouille {
+            if let Some(n) = nappe {
+                commandes.entity(n.entite).try_despawn();
+                commandes.entity(e).remove::<NappePont>();
+            }
+            continue;
+        }
         let g = &eau.grille;
         let (nx, nz) = (g.nx, g.nz);
+        let (seuil, plein) = (SEC_M, 0.04);
         let mut positions = Vec::with_capacity(nx * nz);
         let mut couleurs = Vec::with_capacity(nx * nz);
+        // Sommet présent : case du pont, ou case hors du pont juste au-delà du bord (posée sur le bord exact, avec
+        // l'eau de sa voisine) ; les autres ferment les quads qui les touchent.
+        let mut present = vec![false; nx * nz];
         for k in 0..nz {
             for i in 0..nx {
                 let c = i + k * nx;
-                let p = g.centre(i, k);
-                let h = eau.h[c];
-                let y = match g.pont[c] {
-                    Some(y) if h > SEC_M => y + h + 0.01,
-                    Some(y) => y - 0.05,
-                    None => -1000.0,
+                let mut p = g.centre(i, k);
+                let source = if g.pont[c].is_some() {
+                    Some(c)
+                } else {
+                    let vers_axe = if p.y > 0.0 { k.checked_sub(1) } else { Some(k + 1) };
+                    let v = vers_axe.filter(|kk| *kk < nz).map(|kk| i + kk * nx);
+                    let (bab, tri) = g.largeur[i];
+                    match v {
+                        Some(v) if g.pont[v].is_some() && bab.is_finite() => {
+                            p.y = if p.y > 0.0 { tri } else { bab };
+                            Some(v)
+                        }
+                        _ => None,
+                    }
                 };
+                let Some(s) = source else {
+                    positions.push([p.x, -1000.0, p.y]);
+                    couleurs.push([0.0; 4]);
+                    continue;
+                };
+                present[c] = true;
+                let h = eau.h[s];
+                let y = g.pont[s].unwrap_or(0.0) + h.max(0.0) + 0.01;
                 positions.push([p.x, y, p.y]);
-                let ecume = (eau.entree[c] * 6.0 + eau.vitesse(c) * 0.12).clamp(0.0, 1.0);
+                let ecume = (eau.entree[s] * 6.0 + eau.vitesse(s) * 0.12).clamp(0.0, 1.0);
                 let eau_c = Vec3::new(0.10, 0.19, 0.21);
                 let rgb = eau_c.lerp(Vec3::splat(0.92), ecume);
-                let alpha = (h / 0.04).clamp(0.0, 1.0) * (0.78 + 0.2 * ecume);
+                let alpha = ((h - seuil) / (plein - seuil)).clamp(0.0, 1.0) * (0.78 + 0.2 * ecume);
                 couleurs.push([rgb.x, rgb.y, rgb.z, alpha]);
             }
         }
@@ -520,7 +742,7 @@ fn dessiner_eau_pont(
         for k in 0..nz.saturating_sub(1) {
             for i in 0..nx.saturating_sub(1) {
                 let q = [i + k * nx, i + 1 + k * nx, i + (k + 1) * nx, i + 1 + (k + 1) * nx];
-                if q.iter().any(|c| g.pont[*c].is_none()) || q.iter().all(|c| eau.h[*c] <= SEC_M) {
+                if q.iter().any(|c| !present[*c]) || q.iter().all(|c| couleurs[*c][3] <= 0.0) {
                     continue;
                 }
                 let [a, b, c, d] = q.map(|v| v as u32);
@@ -545,7 +767,8 @@ fn dessiner_eau_pont(
             }
             None => {
                 let h = maillages.add(mesh);
-                commandes.spawn((
+                let entite = commandes
+                    .spawn((
                     Name::new("Eau sur le pont"),
                     Mesh3d(h.clone()),
                     MeshMaterial3d(materiau.clone()),
@@ -553,8 +776,9 @@ fn dessiner_eau_pont(
                     NotShadowCaster,
                     bevy::camera::visibility::NoFrustumCulling,
                     ChildOf(e),
-                ));
-                commandes.entity(e).insert(NappePont { maillage: h });
+                ))
+                .id();
+                commandes.entity(e).insert(NappePont { maillage: h, entite });
             }
         }
     }

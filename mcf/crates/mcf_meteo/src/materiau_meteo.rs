@@ -48,12 +48,16 @@ pub struct UniformesSurface {
     pub givre: f32,
     /// Le matériau reçoit le givre (objets : bâtiments, véhicules, décor) ; 0 pour le sol et les routes.
     pub reception_givre: f32,
-    _r0: f32,
+    /// 1 si [`ExtensionMeteo::carte_eau`] porte une eau locale (eau embarquée sur un pont), 0 sinon.
+    pub eau_locale: f32,
     _r1: f32,
     /// Carte des abris : origine x, origine z, côté d'une case, cases par côté (0 = pas de carte).
     pub abris: Vec4,
     /// Grille du rivage : origine x, origine z, côté (m), 1 si active (0 = pas de sable mouillé par les vagues).
     pub rivage: Vec4,
+    /// Carte d'eau locale, lue avec la 2e coordonnée de texture du maillage (`UV_1`, en mètres) : origine u, origine
+    /// v, 1 / largeur, 1 / profondeur (m⁻¹).
+    pub grille_eau: Vec4,
 }
 
 impl Default for UniformesSurface {
@@ -69,10 +73,11 @@ impl Default for UniformesSurface {
             hauteur_mouillee: 0.0,
             givre: 0.0,
             reception_givre: 0.0,
-            _r0: 0.0,
+            eau_locale: 0.0,
             _r1: 0.0,
             abris: Vec4::new(0.0, 0.0, 1.0, 0.0),
             rivage: Vec4::ZERO,
+            grille_eau: Vec4::ZERO,
         }
     }
 }
@@ -89,6 +94,11 @@ pub struct ExtensionMeteo {
     /// Grille du rivage (fond, distance signée, normale), recopiée de l'océan s'il y en a un.
     #[texture(102, filterable = false)]
     pub carte_rivage: Handle<Image>,
+    /// Eau locale (eau embarquée sur un pont), filtrée : R = √(h / 0,6 m), G = humidité, B / A = courant
+    /// (x, z) en `0,5 + v / 4 m/s`. Voir [`UniformesSurface::grille_eau`].
+    #[texture(103)]
+    #[sampler(104)]
+    pub carte_eau: Handle<Image>,
 }
 
 impl MaterialExtension for ExtensionMeteo {
@@ -123,6 +133,7 @@ pub fn materiau_meteo(
             },
             carte_abris: carte.image.clone(),
             carte_rivage: Handle::default(),
+            carte_eau: Handle::default(),
         },
     }
 }
@@ -154,6 +165,7 @@ pub fn materiau_objet(base: StandardMaterial, carte: Option<&CarteAbris>) -> Mat
             carte_abris: carte.map(|c| c.image.clone()).unwrap_or_default(),
             // Posée par `mettre_a_jour_materiaux` quand une grille du rivage existe, comme pour `materiau_meteo`.
             carte_rivage: Handle::default(),
+            carte_eau: Handle::default(),
         },
     }
 }

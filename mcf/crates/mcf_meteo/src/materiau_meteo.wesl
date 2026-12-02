@@ -37,15 +37,18 @@ struct ExtensionMeteo {
     hauteur_mouillee: f32, // hauteur au-dessus de la mer jusqu'où les vagues mouillent le sable (m)
     givre: f32,          // givre sur les objets, [0, 1]
     reception_givre: f32, // 1 = objet (reçoit le givre), 0 = sol, routes
-    _r0: f32,
+    eau_locale: f32,     // 1 = la carte d'eau locale (eau embarquée sur un pont) est active
     _r1: f32,
     abris: vec4<f32>,    // carte des abris : origine x, origine z, côté d'une case, cases par côté
     rivage: vec4<f32>,   // grille du rivage : origine x, origine z, côté (m), 1 si active
+    grille_eau: vec4<f32>, // carte d'eau locale (UV_1, m) : origine u, origine v, 1 / largeur, 1 / profondeur
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> meteo: ExtensionMeteo;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var carte_abris: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var carte_rivage: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var carte_eau: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var echantillonneur_eau: sampler;
 
 fn hachage(x_in: u32) -> u32 {
     var x = x_in;
@@ -139,6 +142,20 @@ fn ondulations(xz: vec2<f32>, temps: f32, intensite: f32) -> vec3<f32> {
     return normalize(vec3<f32>(-grad.x, 1.0, -grad.y));
 }
 
+// Rides de l'eau du pont : relief d'un bruit à deux échelles, allongé dans le sens du courant (`axe` unitaire).
+fn ride(q: vec2<f32>, axe: vec2<f32>) -> f32 {
+    let r = vec2<f32>(dot(q, axe) * 0.6, dot(q, vec2<f32>(-axe.y, axe.x)));
+    return bruit_valeur(r * 3.0) * 0.6 + bruit_valeur(r * 8.0 + 13.0) * 0.4;
+}
+
+fn pente_ride(q: vec2<f32>, axe: vec2<f32>) -> vec2<f32> {
+    let e = 0.02;
+    return vec2<f32>(
+        ride(q + vec2<f32>(e, 0.0), axe) - ride(q - vec2<f32>(e, 0.0), axe),
+        ride(q + vec2<f32>(0.0, e), axe) - ride(q - vec2<f32>(0.0, e), axe),
+    ) / (2.0 * e);
+}
+
 // Ruissellement sur les faces raides (murs, carrosseries, poteaux) : des filets d'eau verticaux, légèrement
 // sinueux, parcourus par des gouttes qui descendent. Renvoie (intensité, écart au centre du filet).
 fn ruissellement(p: vec3<f32>, tangente: vec3<f32>, temps: f32) -> vec2<f32> {
@@ -174,9 +191,44 @@ fn fragment(
     let expose = select(1.0, 0.0, sous_abri(p));
     let vers_ciel = saturate(n.y);
 
+    // 0. Eau locale (eau embarquée sur un pont, voir `mcf_navire::eau_pont`) : pas de couche d'eau par-dessus, le
+    // bois lui-même se mouille, se couvre d'un film qui court vers les dalots, puis sèche par plaques.
+    // `uv_navire` : position dans le repère du navire (m) ; `axe_u`, `axe_v` : ses axes dans le monde (dérivées écran).
+    var mouille_local = 0.0;
+    var film_eau = 0.0;
+    var h_eau = 0.0;
+    var courant = vec2<f32>(0.0);
+    var uv_navire = vec2<f32>(0.0);
+    var axe_u = vec3<f32>(1.0, 0.0, 0.0);
+    var axe_v = vec3<f32>(0.0, 0.0, 1.0);
+@if(VERTEX_UVS_B) {
+    if (meteo.eau_locale > 0.5) {
+        uv_navire = in.uv_b;
+        let dp1 = dpdx(p);
+        let dp2 = dpdy(p);
+        let du1 = dpdx(uv_navire);
+        let du2 = dpdy(uv_navire);
+        let det = du1.x * du2.y - du1.y * du2.x;
+        if (abs(det) > 1e-12) {
+            axe_u = normalize((dp1 * du2.y - dp2 * du1.y) / det);
+            axe_v = normalize((dp2 * du1.x - dp1 * du2.x) / det);
+        }
+        let d = textureSampleLevel(carte_eau, echantillonneur_eau, (uv_navire - meteo.grille_eau.xy) * meteo.grille_eau.zw, 0.0);
+        h_eau = d.r * d.r * 0.6;
+        courant = (d.ba - 0.5) * 4.0;
+        // Séchage par plaques : le bois sèche d'abord sur les bosses du bruit, les creux restent sombres.
+        let grain = bruit_valeur(uv_navire * 1.7) * 0.6 + bruit_valeur(uv_navire * 6.0) * 0.4;
+        let humide = smoothstep(0.0, 0.15, d.g) * smoothstep(grain - 0.12, grain + 0.06, d.g * 1.15);
+        // Seulement le dessus du pont (la verticale du navire est v × u), pas les chants des planches.
+        let dessus = smoothstep(0.3, 0.7, dot(normalize(pbr_input.world_normal), normalize(cross(axe_v, axe_u))));
+        film_eau = smoothstep(0.0015, 0.008, h_eau) * dessus;
+        mouille_local = max(humide * dessus, film_eau);
+    }
+}
+
     // 1-2. Surface mouillée (les faces verticales reçoivent moins de pluie).
     // Les vagues mouillent aussi sous un abri (un ponton), et toutes les faces.
-    let mouillage = max(meteo.mouillage * expose * mix(0.6, 1.0, vers_ciel), rive_mouillee(p));
+    let mouillage = max(max(meteo.mouillage * expose * mix(0.6, 1.0, vers_ciel), rive_mouillee(p)), mouille_local);
     let porosite = meteo.porosite;
     pbr_input.material.base_color = vec4<f32>(
         pbr_input.material.base_color.rgb * mix(1.0, mix(0.85, 0.45, porosite), mouillage),
@@ -211,6 +263,43 @@ fn fragment(
     if (ronds > 0.01) {
         let n_ronds = ondulations(p.xz, globals.time, meteo.pluie);
         pbr_input.N = normalize(mix(pbr_input.N, n_ronds, ronds));
+    }
+
+    // 3b. Eau du pont, toutes hauteurs (aucune couche par-dessus) : le bois vu à travers l'eau perd d'abord son rouge
+    // (absorption, par mètre), puis l'eau de mer brassée, trouble, prend le dessus ; surface lisse ridée par le
+    // courant (rides advectées, deux phases fondues pour ne jamais étirer le motif), plus agitée en eau profonde ;
+    // écume en traînées là où l'eau court vite.
+    if (film_eau > 0.01) {
+        let absorbe = exp(-h_eau * vec3<f32>(9.0, 3.5, 2.8));
+        let trouble = 1.0 - exp(-h_eau / 0.12);
+        let vu = mix(pbr_input.material.base_color.rgb * absorbe, vec3<f32>(0.03, 0.07, 0.075), trouble * 0.85);
+        pbr_input.material.base_color = vec4<f32>(
+            mix(pbr_input.material.base_color.rgb, vu, film_eau),
+            pbr_input.material.base_color.a,
+        );
+        pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.03, film_eau);
+        let vitesse = length(courant);
+        let axe = select(vec2<f32>(1.0, 0.0), courant / max(vitesse, 1e-4), vitesse > 0.05);
+        let t = globals.time * 0.8;
+        let ph0 = fract(t);
+        let ph1 = fract(t + 0.5);
+        let w0 = 1.0 - abs(2.0 * ph0 - 1.0);
+        let depl = courant / 0.8;
+        let q0 = uv_navire - depl * ph0;
+        let q1 = uv_navire - depl * ph1 + vec2<f32>(0.37, 0.71);
+        let pente = pente_ride(q0, axe) * w0 + pente_ride(q1, axe) * (1.0 - w0);
+        let amplitude = (0.03 + 0.12 * saturate(vitesse / 1.5) + 0.06 * trouble) * film_eau;
+        let n_geo = normalize(pbr_input.world_normal);
+        let n_eau = normalize(n_geo - (axe_u * pente.x + axe_v * pente.y) * amplitude);
+        pbr_input.N = normalize(mix(pbr_input.N, n_eau, film_eau));
+        // Écume : traînées le long du courant, seulement dans l'eau qui court (> 0,8 m/s) et assez profonde.
+        let motif = ride(q0 * 1.6, axe) * w0 + ride(q1 * 1.6, axe) * (1.0 - w0);
+        let ecume = smoothstep(0.58, 0.8, motif) * smoothstep(0.8, 2.2, vitesse) * smoothstep(0.004, 0.025, h_eau);
+        pbr_input.material.base_color = vec4<f32>(
+            mix(pbr_input.material.base_color.rgb, vec3<f32>(0.82, 0.86, 0.87), ecume * 0.75),
+            pbr_input.material.base_color.a,
+        );
+        pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.45, ecume);
     }
 
     // Ruissellement sur les faces raides exposées, tant qu'il pleut ou que la surface est encore mouillée.
