@@ -551,6 +551,7 @@ fn tableau(
     voitures: Query<(&VehiculeSimule, &Preferences, &Feux), With<Pilote>>,
     entrainement: Res<Entrainement>,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
+    manettes: Query<&bevy::input::gamepad::Gamepad>,
     mut textes: Query<&mut Text, With<Tableau>>,
 ) {
     let Ok(mut texte) = textes.single_mut() else {
@@ -570,9 +571,28 @@ fn tableau(
         r => format!("{r}"),
     };
     let glisse = v.0.roues.iter().map(|r| r.glissement).fold(0.0, f32::max);
+    // Boutons de manette reçus par le moteur (diagnostic des correspondances).
+    let manette = match manettes.iter().next() {
+        None => "aucune".to_owned(),
+        Some(m) => {
+            use bevy::input::gamepad::GamepadButton as B;
+            let boutons: Vec<String> = m.get_pressed().map(|b| format!("{b:?}")).collect();
+            format!(
+                "gaz {:.2} frein {:.2} stick {:+.2} - boutons : {}",
+                m.get(B::RightTrigger2).unwrap_or(0.0),
+                m.get(B::LeftTrigger2).unwrap_or(0.0),
+                m.left_stick().x,
+                if boutons.is_empty() {
+                    "-".to_owned()
+                } else {
+                    boutons.join(" ")
+                }
+            )
+        }
+    };
     texte.0 = format!(
         // La police par défaut n'a pas les accents : texte sans caractères spéciaux.
-        "{} - {:.0} km/h - rapport {} ({}) - {:.0} tr/min\nTransmission : {} - aides {} - glissement {:.2}\n{:.0} images/s\n\nW/S (Z/S) gaz / frein - A/D (Q/D) direction - Espace frein a main\nB boite auto / manuelle (E / A rapports) - F1 F2 F3 transmission - H aides - R remettre sur les roues\n1 / 3 clignotant gauche / droit - 2 detresse - L phares ({}) - N nuit",
+        "{} - {:.0} km/h - rapport {} ({}) - {:.0} tr/min\nTransmission : {} - aides {} - glissement {:.2}\n{:.0} images/s\n\nW/S (Z/S) gaz / frein - A/D (Q/D) direction - Espace frein a main\nB boite auto / manuelle (E / A rapports) - F1 F2 F3 transmission - H aides - R remettre sur les roues\n1 / 3 clignotant gauche / droit - 2 detresse - L phares ({}) - N nuit\nManette (RT gaz, LT frein, RB frein a main, B / X rapports, Vue boite, croix feux) : {}",
         v.0.fiche.nom.replace('é', "e"),
         v.0.vitesse_avant() * 3.6,
         rapport,
@@ -591,6 +611,7 @@ fn tableau(
             Phares::Codes => "codes",
             Phares::Route => "route",
         },
+        manette,
     );
 }
 

@@ -5,10 +5,10 @@
 //!
 //! Touches (positions physiques, AZERTY entre parenthèses) :
 //! - clavier : W / S (Z / S) ou flèches gaz / frein, A / D (Q / D) direction, Espace frein à main, B boîte auto /
-//!   manuelle, E / Q (E / A) rapport + / −, 1 / 3 clignotants, 2 détresse, L phares ;
+//!   manuelle, E / Q (E / A) rapport + / − (en auto, passe en manuelle), 1 / 3 clignotants, 2 détresse, L phares ;
 //! - manette (disposition Xbox) : gâchette droite gaz, gauche frein, stick gauche direction, RB frein à main,
-//!   B / X rapport + / −, Select (Vue) boîte auto / manuelle, croix gauche / droite clignotants, bas détresse,
-//!   haut phares.
+//!   B / X rapport + / − (en auto, passe en manuelle), Select (Vue) boîte auto / manuelle, croix gauche / droite
+//!   clignotants, bas détresse, haut phares.
 
 use std::time::Duration;
 
@@ -39,6 +39,8 @@ pub struct ReglagesEntree {
     pub braquage_selon_vitesse: bool,
     /// Vibrations de la manette.
     pub vibrations: bool,
+    /// Intensité des vibrations, [0, 1] (0,4 par défaut : remarque d'Aroun, « elle vibre énormément » à 1).
+    pub intensite_vibrations: f32,
 }
 
 impl Default for ReglagesEntree {
@@ -51,6 +53,7 @@ impl Default for ReglagesEntree {
             clavier_retour_s: 0.2,
             braquage_selon_vitesse: true,
             vibrations: true,
+            intensite_vibrations: 0.4,
         }
     }
 }
@@ -68,6 +71,7 @@ impl ReglagesEntree {
             zone_morte_gachettes: b(self.zone_morte_gachettes, d.zone_morte_gachettes, 0.0, 0.3),
             clavier_braquage_s: b(self.clavier_braquage_s, d.clavier_braquage_s, 0.05, 2.0),
             clavier_retour_s: b(self.clavier_retour_s, d.clavier_retour_s, 0.05, 2.0),
+            intensite_vibrations: b(self.intensite_vibrations, d.intensite_vibrations, 0.0, 1.0),
             ..self
         }
     }
@@ -206,12 +210,18 @@ fn lire_entrees(
         }
         c.direction = direction;
 
-        // Boîte et rapports (manuelle : rapport voulu = rapport visé ± 1, absolu dans les commandes).
+        // Boîte et rapports (manuelle : rapport voulu = rapport visé ± 1, absolu dans les commandes). Comme une
+        // boîte auto à commande séquentielle : demander un rapport en auto passe en manuelle.
         if appui(KeyCode::KeyB) || bouton(GamepadButton::Select) {
             prefs.boite = match prefs.boite {
                 ModeBoite::Auto => ModeBoite::Manuelle,
                 ModeBoite::Manuelle => ModeBoite::Auto,
             };
+        }
+        let monter = appui(KeyCode::KeyE) || bouton(GamepadButton::East);
+        let descendre = appui(KeyCode::KeyQ) || bouton(GamepadButton::West);
+        if (monter || descendre) && prefs.boite == ModeBoite::Auto {
+            prefs.boite = ModeBoite::Manuelle;
         }
         // La demande reste posée jusqu'à ce que la boîte l'ait prise : une image sans pas fixe ne la perd pas.
         let vise = c.rapport.unwrap_or(v.0.transmission.rapport_vise);
@@ -220,9 +230,9 @@ fn lire_entrees(
         }
         if prefs.boite == ModeBoite::Manuelle {
             let haut = v.0.fiche.boite.rapports.len() as i32;
-            if appui(KeyCode::KeyE) || bouton(GamepadButton::East) {
+            if monter {
                 c.rapport = Some((vise + 1).min(haut));
-            } else if appui(KeyCode::KeyQ) || bouton(GamepadButton::West) {
+            } else if descendre {
                 c.rapport = Some((vise - 1).max(-1));
             }
         }
@@ -265,7 +275,7 @@ fn vibrer(
         for (i, r) in v.0.roues.iter().enumerate() {
             let vitesse = (r.compression - etat.compressions[i]) / dt.max(1e-4);
             etat.compressions[i] = r.compression;
-            choc = choc.max(((vitesse.abs() - 0.6) / 2.0).clamp(0.0, 1.0));
+            choc = choc.max(((vitesse.abs() - 1.0) / 2.5).clamp(0.0, 1.0));
         }
         etat.choc = f32::max(choc, etat.choc - dt * 6.0);
         if !reglages.vibrations {
@@ -282,21 +292,25 @@ fn vibrer(
                 .filter(|r| r.contact)
                 .map(|r| r.glissement)
                 .fold(0.0, f32::max);
-        let glisse = ((glisse - 0.15) / 0.6).clamp(0.0, 1.0);
+        // Glissement normalisé (1 = pic d'adhérence) : un pneu qui travaille normalement en virage ou en
+        // accélération est près de 1 et ne vibre pas ; seule la vraie glissade (au-delà du pic) vibre.
+        let glisse = ((glisse - 1.2) / 1.3).clamp(0.0, 1.0);
         let t = &v.0.transmission;
         let rupteur = if t.tr_min() > v.0.fiche.moteur.rupteur_tr_min * 0.97 {
-            0.35
+            0.5
         } else {
             0.0
         };
-        let fort = etat.choc;
-        let faible = f32::max(glisse * 0.6, rupteur);
+        let k = reglages.bornes().intensite_vibrations;
+        let fort = etat.choc * k;
+        let faible = f32::max(glisse * 0.7, rupteur) * k;
         if fort < 0.02 && faible < 0.02 {
             continue;
         }
+        // Durée égale à la période d'envoi : les demandes ne se chevauchent pas (elles s'additionnaient).
         requetes.write(GamepadRumbleRequest::Add {
             gamepad: manette,
-            duration: Duration::from_millis(60),
+            duration: Duration::from_millis(50),
             intensity: GamepadRumbleIntensity {
                 strong_motor: fort,
                 weak_motor: faible,
