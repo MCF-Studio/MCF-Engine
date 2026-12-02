@@ -7,6 +7,8 @@
 //! - ECS ([`McfVehiculePlugin`], sans rendu, aussi pour le serveur) : composants [`VehiculeSimule`],
 //!   [`Commandes`], [`Preferences`], [`Feux`], intégrés en `FixedUpdate`, `Transform` recopié.
 
+#[cfg(feature = "rendu")]
+pub mod entree;
 pub mod feux;
 pub mod fiche;
 pub mod physique;
@@ -26,6 +28,8 @@ pub use physique::{Aides, Commandes, Preferences, Roue, Vehicule};
 pub use sol::{Contact, Sol, SolHauteur, SolPlan};
 pub use transmission::{ModeBoite, Transmission};
 
+#[cfg(feature = "rendu")]
+pub use entree::{EntreesConduite, McfVehiculeEntreesPlugin, PiloteLocal, ReglagesEntree};
 #[cfg(feature = "rendu")]
 pub use rendu::{McfVehiculeRenduPlugin, RoueVisuelle, VehiculeAuto, VehiculeConstruit};
 
