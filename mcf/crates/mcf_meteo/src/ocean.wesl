@@ -9,7 +9,7 @@
 
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
-    mesh_view_bindings::view,
+    mesh_view_bindings::{view, lights},
 };
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 import package::nuages_commun::{hachage33, perlin3, worley3};
@@ -585,6 +585,23 @@ fn fragment(
     pbr_input.material.perceptual_roughness = mix(0.04, 0.16, saturate(distance / 3000.0)) + ocean.vent * 0.003
         + ocean.pluie * 0.07;
 
+    // Diffusion sous la surface : la lumière du soleil entre dans la vague, se diffuse et ressort turquoise par les
+    // crêtes minces, surtout à contre-jour (le regard vers le soleil) et sur la face tournée vers l'œil. C'est elle
+    // qui donne au large son bleu vivant ; ajoutée après l'éclairage (le Lambert du PBR l'éteindrait à contre-jour).
+    var diffusion = 0.0;
+    var lumiere_soleil = vec3<f32>(0.0);
+    if (lights.n_directional_lights > 0u) {
+        let soleil = lights.directional_lights[0];
+        let L = soleil.direction_to_light;
+        let V = normalize(view.world_position - monde);
+        let haut_vague = saturate((monde.y - ocean.niveau) / max(ocean.amplitude_houle, 0.3) * 0.5 + 0.5);
+        let vers_soleil = saturate(dot(normalize(-V.xz + vec2<f32>(1e-5)), normalize(L.xz + vec2<f32>(1e-5))));
+        let face = saturate(dot(n, V));
+        diffusion = haut_vague * haut_vague * (0.25 + 0.75 * pow(vers_soleil, 3.0)) * mix(0.4, 1.0, face)
+            * smoothstep(-0.02, 0.12, L.y) * (1.0 - smoothstep(400.0, 2500.0, distance));
+        lumiere_soleil = soleil.color.rgb;
+    }
+
     // Eau peu profonde : on voit le fond à travers une couche absorbante (le rouge est absorbé d'abord).
     if (eau < 1e3) {
         let fond = ocean.couleur_fond.rgb * exp(-eau * vec3<f32>(0.6, 0.14, 0.1));
@@ -612,6 +629,9 @@ fn fragment(
     out = deferred_output(in, pbr_input);
 } @else {
     out.color = apply_pbr_lighting(pbr_input);
+    // Diffusion turquoise des crêtes (voir plus haut), ni sous l'écume ni sur un fond visible.
+    let turquoise = vec3<f32>(0.004, 0.045, 0.040) * diffusion * (1.0 - ecume) * (1.0 - exp(-eau * 0.5));
+    out.color = vec4<f32>(out.color.rgb + turquoise * lumiere_soleil * view.exposure, out.color.a);
     // L'écume est un amas de bulles qui diffuse la lumière de tout le ciel : elle ne descend pas sous cette
     // luminance, même à l'ombre ou sous un ciel d'orage (sinon elle se confond avec l'eau grise).
     let plancher = vec3<f32>(0.93, 0.95, 0.96) * (ocean.lueur_ecume * view.exposure) * (1.0 - 0.28 * creux);

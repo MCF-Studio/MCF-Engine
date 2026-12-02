@@ -48,7 +48,11 @@ et `Mouvement` (vitesses, pour le réseau).
   Tout modèle peut porter `CoqueEtanche` (radeau, ponton, quai flottant).
 - **Eau embarquée** (`eau_pont`, nœud `Pont` / `deck`, `NavireAuto::mots_pont`) : une vague qui passe le pavois
   verse de l'eau sur le pont (déversoir) ; elle court selon la gîte et le tangage (grille de 25 cm, tuyaux
-  virtuels) et sort par les dalots à clapet ; nappe translucide avec écume. La mer est celle que la physique a lue
+  virtuels) et sort par les dalots à clapet. Rendu dans le matériau du pont lui-même (`PontMouille`, carte d'eau
+  lue en `UV_1`, voir « eau locale » de `materiau_meteo.wesl`) : bois mouillé qui sèche par plaques, film qui court,
+  rides et écume selon le courant, absorption puis eau trouble en profondeur (jusqu'à 0,6 m codés). Aucune couche
+  par-dessus : la nappe translucide se lisait comme un calque plat (essai du 2026-12-02) ; elle ne reste qu'en
+  repli sans matériau météo. Limite : les objets posés sur le pont (affûts) n'ont pas de ligne d'eau. La mer est celle que la physique a lue
   sous la coque (`Navire::eau_lue`) : aucune lecture de plus. Mesure (démo, tempête, release) : 139 / 137 / 175
   images/s sans, 153 / 159 / 153 avec. Une lecture exacte de la mer coûte ≈ 67 µs : ne jamais en faire par case.
 - **Chutes d'eau** (`chutes`, rendu `dessiner_chutes`) : `EauPont` expose les débits du dernier pas (`deverse` par
@@ -102,3 +106,11 @@ Construit : 105 m³, 37,9 t, 3 voiles / 117 m². Nuageux (vent 7 m/s), largue : 
 Ombres des voiles (déformées seulement dans la passe principale), embruns d'étrave, collisions entre navires et
 avec la côte, sillage plus blanc contre le soleil, cuisson du bois procédural du `.blend` en textures, la
 goélette.
+
+**Navire submersible (demande d'Aroun, 2026-12-02, pour le jeu pirate d'un collègue)** : un navire qui plonge sous
+l'eau et refait surface (type « vaisseau fantôme »). Seulement sur demande, jamais par défaut : un composant
+`Submersible` (réglages : profondeur max, vitesses de plongée / remontée) posé sur un modèle précis. Les autres
+navires et véhicules ne changent pas. À prévoir avec : la coque étanche coupée pendant la plongée (l'eau doit entrer
+et ressortir), l'eau embarquée vidée à la remontée (chutes depuis le pont, ruissellement des voiles), et **la vue
+sous l'eau** (pas faite : brouillard d'absorption, rayons de lumière, caustiques, fond marin, particules, surface
+vue d'en dessous). La vue sous l'eau est un travail de `mcf_meteo` qui servira aussi au joueur qui nage.

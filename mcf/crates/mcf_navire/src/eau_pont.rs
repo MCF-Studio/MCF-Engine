@@ -50,6 +50,9 @@ pub struct GrillePont {
     pub pavois: Vec<f32>,
     /// La case touche le bord du pont (dalots, déversoir) : côté (−1 bâbord, +1 tribord) et z du bordé.
     pub bord: Vec<Option<(f32, f32)>>,
+    /// Bords exacts du pont (z bâbord, z tribord) au centre de chaque station `i` (`NaN` sans pont) : le rendu y
+    /// arrête l'eau au ras du pavois, sans marches de la grille.
+    pub largeur: Vec<(f32, f32)>,
 }
 
 impl GrillePont {
@@ -88,7 +91,21 @@ impl GrillePont {
             pont: vec![None; nx * nz],
             pavois: vec![f32::MIN; nx],
             bord: vec![None; nx * nz],
+            largeur: vec![(f32::NAN, f32::NAN); nx],
         };
+        // Bords exacts : arêtes des triangles du pont qui coupent le plan x de chaque station.
+        for (i, l) in g.largeur.iter_mut().enumerate() {
+            let x = a.x + (i as f32 + 0.5) * PAS_M;
+            for t in &horizontaux {
+                for (p, q) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    if (p.x - x) * (q.x - x) > 0.0 || (q.x - p.x).abs() < 1e-6 {
+                        continue;
+                    }
+                    let z = p.z + (q.z - p.z) * (x - p.x) / (q.x - p.x);
+                    *l = (l.0.min(z), l.1.max(z));
+                }
+            }
+        }
         for k in 0..nz {
             for i in 0..nx {
                 let c = g.centre(i, k);
@@ -201,6 +218,11 @@ fn hauteur_dans(t: &[Vec3; 3], p: Vec2) -> Option<f32> {
     (l1 >= -1e-4 && l2 >= -1e-4 && l3 >= -1e-4).then(|| l1 * t[0].y + l2 * t[1].y + l3 * t[2].y)
 }
 
+/// Maillages du pont d'un navire (posé par la construction automatique) : le rendu y dessine l'eau embarquée dans
+/// le matériau du pont lui-même (bois mouillé, film d'eau qui court), sans couche par-dessus.
+#[derive(Component, Debug, Clone)]
+pub struct PiecesPont(pub Vec<Entity>);
+
 /// Eau embarquée d'un navire.
 #[derive(Component, Debug, Clone)]
 pub struct EauPont {
@@ -265,6 +287,12 @@ impl EauPont {
     /// Volume d'eau sur le pont (m³).
     pub fn volume(&self) -> f32 {
         self.h.iter().sum::<f32>() * PAS_M * PAS_M
+    }
+
+    /// Courant dans la case (m/s, repère du navire : x, z), pour les rides et l'écume du rendu.
+    pub fn courant(&self, c: usize) -> Vec2 {
+        let f = self.flux[c];
+        Vec2::new(f[0] - f[1], f[2] - f[3]) / (PAS_M * self.h[c].max(0.02))
     }
 
     /// Vitesse de l'eau dans la case (m/s), pour l'écume.
@@ -449,6 +477,13 @@ mod tests {
         assert!(g.pavois.iter().all(|p| (*p - 3.0).abs() < 1e-4));
         let bords = g.bord.iter().filter(|b| b.is_some()).count();
         assert_eq!(bords, 2 * 40, "une rangée de chaque bord");
+        assert!(
+            g.largeur
+                .iter()
+                .all(|(a, b)| (*a + 1.5).abs() < 1e-4 && (*b - 1.5).abs() < 1e-4),
+            "bords exacts du pont : {:?}",
+            g.largeur.first()
+        );
     }
 
     #[test]

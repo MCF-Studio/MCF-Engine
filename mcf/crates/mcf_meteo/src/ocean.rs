@@ -251,8 +251,9 @@ fn creer_ocean(
     let rivage = images.add(image_rivage(1, vec![[0.0, -LOIN, 0.0, 0.0], [0.0; 4]]));
     commandes.insert_resource(TextureRivage(rivage.clone()));
     let eau = StandardMaterial {
-        // Eau profonde : presque noire, c'est le reflet du ciel qui la colore.
-        base_color: Color::linear_rgb(0.004, 0.018, 0.035),
+        // Eau profonde : bleu océan sombre (lumière diffusée sous la surface, le rouge absorbé) ; le reflet du ciel et
+        // la diffusion turquoise des crêtes (`ocean.wesl`) font le reste.
+        base_color: Color::linear_rgb(0.004, 0.030, 0.080),
         perceptual_roughness: 0.05,
         // F0 de l'eau ≈ 0,02 (réflectance 0,5 = F0 0,04).
         reflectance: 0.35,
