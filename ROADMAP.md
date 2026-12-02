@@ -360,7 +360,16 @@ lobby, jetons de connexion).
   mesuré ; mesure prête (`min_arm_abduction_deg`).
   À trancher en phase 7 : les décalages du proxy déplacent les positions, pas les normales (normales du skinning →
   éclairage faux là où le tissu s'écarte) ; décalage de normale par sommet ou normales recalculées.
-- Véhicules : physique (`avian3d` ou `rapier`, tous deux compatibles 0.20), véhicule à raycast, réplication.
+- **Véhicules terrestres** (demande d'Aroun 2026-12-02 : « la conduite il ne faut pas la louper », public d'Euro Truck
+  Simulator pour les camions) : crate `mcf_vehicule`, une base commune voitures / camions + remorques / motos réglée
+  par données (`<modele>.vehicule.json`, validé strictement). Dynamique propre comme `mcf_navire` (pas d'avian /
+  rapier pour le véhicule : ressenti et déterminisme pour la réconciliation), physique sans rendu en FixedUpdate,
+  rendu en feature. Ordre : 1 voiture complète (roues par lancer de sphère, suspensions, antiroulis, pneu à courbes
+  de glissement, moteur à courbe de couple, embrayage, boîte AUTO ou MANUELLE au choix du joueur, différentiel,
+  frein moteur) + démo jouable + banc et tests ; 2 sol (`hauteur`, maillages `-col`, collision reprise du jeu dans
+  une crate `mcf_collision`) ; 3 poids lourd (essieux multiples, cabine suspendue, ralentisseur, semi-remorque
+  articulée, attelage / dételage) ; 4 moto (inclinaison, chute) ; 5 chocs, monter / descendre, caméra, réseau.
+  Convention d'asset : `Carrosserie`, `Cabine`, `ROUE_<essieu>_<G|D>`, sockets `SOCK_*`.
 - **Intérieurs visitables** : portes animées, portails d'occlusion, lumières intérieures sans ombres par défaut.
 - Cycle jour / nuit : atmosphère de Bevy, budget de lampes à ombre la nuit.
 - Audio : `bevy_audio` est trop simple → `bevy_kira_audio` (compatible 0.20) ou équivalent (bus, réverbération,
