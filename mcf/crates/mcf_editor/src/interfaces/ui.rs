@@ -61,7 +61,6 @@ struct Geste {
 
 /// État de l'interface egui.
 pub struct EtatUi {
-    style_pose: bool,
     zoom: f32,
     decalage: egui::Vec2,
     ajuster: bool,
@@ -80,7 +79,6 @@ pub struct EtatUi {
 impl Default for EtatUi {
     fn default() -> Self {
         Self {
-            style_pose: false,
             zoom: 0.5,
             decalage: egui::Vec2::ZERO,
             ajuster: true,
@@ -96,26 +94,6 @@ impl Default for EtatUi {
             replies: HashSet::new(),
         }
     }
-}
-
-fn styler(ctx: &egui::Context) {
-    use egui::{FontFamily, FontId, TextStyle};
-    ctx.all_styles_mut(|s| {
-        s.text_styles = [
-            (TextStyle::Heading, FontId::new(19.0, FontFamily::Proportional)),
-            (TextStyle::Body, FontId::new(14.5, FontFamily::Proportional)),
-            (TextStyle::Button, FontId::new(14.5, FontFamily::Proportional)),
-            (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),
-            (TextStyle::Monospace, FontId::new(13.5, FontFamily::Monospace)),
-        ]
-        .into();
-        s.spacing.item_spacing = egui::vec2(8.0, 5.0);
-        let v = &mut s.visuals;
-        v.selection.bg_fill = ACCENT;
-        v.selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
-        v.panel_fill = egui::Color32::from_rgb(24, 27, 33);
-        v.window_fill = egui::Color32::from_rgb(30, 34, 41);
-    });
 }
 
 /// Garde les caractères admis dans un identifiant d'interface (`a-z 0-9 _ - /`), en minuscules.
@@ -198,16 +176,12 @@ pub fn interface(
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
     let ed = &mut *ed;
-    if !ed.ui.style_pose {
-        ed.ui.style_pose = true;
-        styler(&ctx);
-    }
     let mut racine = egui::Ui::new(
         ctx.clone(),
         "racine".into(),
         egui::UiBuilder::new()
             .layer_id(egui::LayerId::background())
-            .max_rect(ctx.viewport_rect()),
+            .max_rect(crate::moteur::zone(&ctx)),
     );
     saisie.sur_canevas = false;
 

@@ -61,7 +61,7 @@ impl Plugin for BibliothequePlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(charger(&racine_assets()))
             .init_resource::<Etat>()
-            .add_systems(Update, (basculer, charger_vignettes));
+            .add_systems(Update, (basculer, charger_vignettes).in_set(crate::moteur::CARTE));
     }
 }
 

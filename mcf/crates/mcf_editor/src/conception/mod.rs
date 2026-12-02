@@ -29,15 +29,13 @@ mod ui;
 use std::path::PathBuf;
 
 use bevy::{
-    camera::{CameraOutputMode, visibility::RenderLayers},
     light::{
         Atmosphere, CascadeShadowConfigBuilder, SunDisk, atmosphere::ScatteringMedium, light_consts::lux,
     },
     math::ops,
     prelude::*,
-    render::render_resource::BlendState,
 };
-use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
+use bevy_egui::EguiPrimaryContextPass;
 use mcf_carte::{Carte, Densite, Famille, Id, relief::Pinceau};
 use mcf_geo::{ClasseRoute, P2};
 use notifications::{Niveau, Nouvelle};
@@ -530,9 +528,9 @@ pub struct OptionsDistant {
     pub lecture_seule: bool,
 }
 
-/// Lance l'éditeur en mode Conception. `dossier` : projet de carte à ouvrir (sinon la carte de test). `distant` :
-/// pilotage par l'IA demandé (n'a d'effet qu'avec la feature `remote`).
-pub fn lancer(dossier: Option<PathBuf>, distant: Option<OptionsDistant>) -> AppExit {
+/// Installe le module Conception (onglet « Carte » du moteur). `dossier` : projet de carte à ouvrir (sinon la carte
+/// de test). `distant` : pilotage par l'IA demandé (n'a d'effet qu'avec la feature `remote`).
+pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<OptionsDistant>) {
     let (carte, message, erreur) = match dossier.as_deref().map(Carte::ouvrir) {
         Some(Ok(c)) => {
             let m = format!("Carte « {} » ouverte.", c.manifeste.nom);
@@ -553,21 +551,7 @@ pub fn lancer(dossier: Option<PathBuf>, distant: Option<OptionsDistant>) -> AppE
     if let Some(d) = &dossier {
         edition.chemin = d.display().to_string();
     }
-    let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(Window {
-            title: "MCF Editor — Conception de carte 2D ↔ 3D".into(),
-            resolution: (1600, 900).into(),
-            ..default()
-        }),
-        ..default()
-    }))
-    .add_plugins((
-        EguiPlugin::default(),
-        crate::polices::PolicesPlugin,
-        crate::icone::IconePlugin,
-    ))
-    .insert_resource(Projet {
+    app.insert_resource(Projet {
         nouvelles: vec![Nouvelle {
             niveau: if erreur { Niveau::Erreur } else { Niveau::Succes },
             titre: Some(
@@ -604,7 +588,10 @@ pub fn lancer(dossier: Option<PathBuf>, distant: Option<OptionsDistant>) -> AppE
         paysage::PaysagePlugin,
         marqueurs::MarqueursPlugin,
     ))
-    .add_systems(Startup, (notifications::bienvenue, preparer))
+    .add_systems(
+        OnEnter(crate::moteur::Module::Carte),
+        (notifications::bienvenue, preparer).in_set(crate::moteur::Preparation::Principale),
+    )
     .add_systems(
         EguiPrimaryContextPass,
         (
@@ -614,11 +601,12 @@ pub fn lancer(dossier: Option<PathBuf>, distant: Option<OptionsDistant>) -> AppE
             outils::dessiner_rectangle,
             notifications::afficher,
         )
-            .chain(),
+            .chain()
+            .in_set(crate::moteur::CARTE),
     );
     match distant {
         #[cfg(feature = "remote")]
-        Some(o) => distant::installer(&mut app, o),
+        Some(o) => distant::installer(app, o),
         #[cfg(not(feature = "remote"))]
         Some(o) => eprintln!(
             "{} ignoré : éditeur compilé sans la feature « remote ».",
@@ -630,7 +618,6 @@ pub fn lancer(dossier: Option<PathBuf>, distant: Option<OptionsDistant>) -> AppE
         ),
         None => {}
     }
-    app.run()
 }
 
 /// Carte de test de référence (`mcf_carte::carte_de_test`). Elle est construite par du code testé : un échec ici
@@ -641,30 +628,7 @@ fn carte_de_test() -> Carte {
         .expect("une carte vide de 512 m est toujours valide")
 }
 
-fn preparer(
-    mut commands: Commands,
-    mut egui: ResMut<EguiGlobalSettings>,
-    mut milieux: ResMut<Assets<ScatteringMedium>>,
-    projet: Res<Projet>,
-) {
-    // Caméra dédiée à l'interface : les caméras de carte gardent leur viewport sans déplacer egui.
-    egui.auto_create_primary_context = false;
-    commands.spawn((
-        PrimaryEguiContext,
-        Camera2d,
-        RenderLayers::none(),
-        Camera {
-            order: 10,
-            output_mode: CameraOutputMode::Write {
-                blend_state: Some(BlendState::ALPHA_BLENDING),
-                clear_color: ClearColorConfig::None,
-            },
-            // Image propre à l'interface (non HDR, distincte de celle des vues) : effacée en transparent à chaque image.
-            // Sans effacement, d'anciens panneaux (taille de fenêtre précédente) restaient incrustés sur les vues.
-            clear_color: ClearColorConfig::Custom(Color::NONE),
-            ..default()
-        },
-    ));
+fn preparer(mut commands: Commands, mut milieux: ResMut<Assets<ScatteringMedium>>, projet: Res<Projet>) {
     // Lumière ambiante : donnée par le ciel (`AtmosphereEnvironmentMapLight` sur la caméra 3D), pas par une
     // constante qui aplatit tout.
     commands.insert_resource(GlobalAmbientLight::NONE);

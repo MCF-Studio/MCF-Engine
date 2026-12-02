@@ -34,7 +34,8 @@ pub struct ReferencesPlugin;
 
 impl Plugin for ReferencesPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Affichees>().add_systems(Update, afficher);
+        app.init_resource::<Affichees>()
+            .add_systems(Update, afficher.in_set(crate::moteur::CARTE));
     }
 }
 

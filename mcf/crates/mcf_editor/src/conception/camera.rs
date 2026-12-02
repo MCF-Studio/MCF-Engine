@@ -55,9 +55,20 @@ pub struct CamerasPlugin;
 
 impl Plugin for CamerasPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, creer)
-            .add_systems(Update, (disposer, naviguer_plan, naviguer_3d, raccourcis_vues))
-            .add_systems(PostUpdate, appliquer.before(TransformSystems::Propagate));
+        app.add_systems(
+            OnEnter(crate::moteur::Module::Carte),
+            creer.in_set(crate::moteur::Preparation::Principale),
+        )
+        .add_systems(
+            Update,
+            (disposer, naviguer_plan, naviguer_3d, raccourcis_vues).in_set(crate::moteur::CARTE),
+        )
+        .add_systems(
+            PostUpdate,
+            appliquer
+                .before(TransformSystems::Propagate)
+                .in_set(crate::moteur::CARTE),
+        );
     }
 }
 

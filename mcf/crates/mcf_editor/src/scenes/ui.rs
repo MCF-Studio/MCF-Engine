@@ -49,7 +49,6 @@ enum TypeValeur {
 /// État de l'interface.
 #[derive(Default)]
 pub struct EtatUi {
-    style_pose: bool,
     nouvel_id: String,
     autre_id: String,
     confirmation: Option<Confirmation>,
@@ -71,27 +70,6 @@ enum Action {
     Dupliquer(IdEntite),
     Replier(IdEntite),
     OuvrirSource(String),
-}
-
-fn styler(ctx: &egui::Context) {
-    use egui::{FontFamily, FontId, TextStyle};
-    ctx.all_styles_mut(|s| {
-        s.text_styles = [
-            (TextStyle::Heading, FontId::new(19.0, FontFamily::Proportional)),
-            (TextStyle::Body, FontId::new(14.5, FontFamily::Proportional)),
-            (TextStyle::Button, FontId::new(14.5, FontFamily::Proportional)),
-            (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),
-            (TextStyle::Monospace, FontId::new(13.5, FontFamily::Monospace)),
-        ]
-        .into();
-        s.spacing.item_spacing = egui::vec2(8.0, 5.0);
-        let v = &mut s.visuals;
-        let accent = egui::Color32::from_rgb(214, 132, 52);
-        v.selection.bg_fill = accent;
-        v.selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
-        v.panel_fill = egui::Color32::from_rgb(24, 27, 33);
-        v.window_fill = egui::Color32::from_rgb(30, 34, 41);
-    });
 }
 
 /// Garde les caractères admis dans un identifiant (`a-z 0-9 _ -`, plus `/` pour une scène), en minuscules.
@@ -137,16 +115,12 @@ pub fn interface(
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     let ed = &mut *ed;
-    if !ed.ui.style_pose {
-        ed.ui.style_pose = true;
-        styler(ctx);
-    }
     let mut racine = egui::Ui::new(
         ctx.clone(),
         "racine".into(),
         egui::UiBuilder::new()
             .layer_id(egui::LayerId::background())
-            .max_rect(ctx.viewport_rect()),
+            .max_rect(crate::moteur::zone(ctx)),
     );
     let cam = camera.single().ok();
 

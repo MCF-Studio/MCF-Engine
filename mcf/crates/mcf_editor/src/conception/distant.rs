@@ -121,7 +121,7 @@ pub fn installer(app: &mut App, options: OptionsDistant) {
             app.insert_resource(boite)
                 .insert_resource(fichier)
                 .insert_resource(LectureSeule(options.lecture_seule))
-                .add_systems(Update, repondre);
+                .add_systems(Update, repondre.in_set(crate::moteur::CARTE));
         }
         Err(e) => error!("Pilotage par l'IA impossible : {e}"),
     }

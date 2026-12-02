@@ -59,7 +59,12 @@ impl Plugin for ModelesPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(charger(&dossier()))
             .init_resource::<Instances>()
-            .add_systems(Update, synchroniser.after(super::outils::SystemesOutils));
+            .add_systems(
+                Update,
+                synchroniser
+                    .after(super::outils::SystemesOutils)
+                    .in_set(crate::moteur::CARTE),
+            );
     }
 }
 

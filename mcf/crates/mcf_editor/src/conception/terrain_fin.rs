@@ -57,7 +57,8 @@ pub struct TerrainFinPlugin;
 
 impl Plugin for TerrainFinPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Tuiles>().add_systems(Update, suivre);
+        app.init_resource::<Tuiles>()
+            .add_systems(Update, suivre.in_set(crate::moteur::CARTE));
     }
 }
 

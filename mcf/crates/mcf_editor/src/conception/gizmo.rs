@@ -82,8 +82,16 @@ impl Plugin for GizmoPlugin {
     fn build(&self, app: &mut App) {
         app.init_gizmo_group::<GizmosManipPlan>()
             .init_gizmo_group::<GizmosManip3d>()
-            .add_systems(Startup, regler)
-            .add_systems(Update, dessiner.after(super::outils::SystemesOutils));
+            .add_systems(
+                OnEnter(crate::moteur::Module::Carte),
+                regler.in_set(crate::moteur::Preparation::Principale),
+            )
+            .add_systems(
+                Update,
+                dessiner
+                    .after(super::outils::SystemesOutils)
+                    .in_set(crate::moteur::CARTE),
+            );
     }
 }
 

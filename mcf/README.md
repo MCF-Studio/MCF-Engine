@@ -42,7 +42,7 @@ Toutes les commandes se lancent **depuis `mcf/`** (c'est là qu'est `.cargo/conf
 
 | Commande | Effet |
 |---|---|
-| `cargo editor` | Lance l'éditeur en mode dev (Bevy en bibliothèque dynamique : recompilation rapide) |
+| `cargo editor` | Lance **MCF Engine** en mode dev (Bevy en bibliothèque dynamique : recompilation rapide) : une fenêtre, un onglet par module (**Carte**, **Scènes**, **Interfaces**) ; chaque module garde son état quand on change d'onglet et n'est chargé qu'à sa première ouverture |
 | `cargo editor -- chemin\\vers\\calque.mcfmap` | Lance l'éditeur avec un calque validé, visible simultanément en carte orthographique 2D et scène 3D |
 | `Ctrl+S` dans l'éditeur | Réécrit atomiquement le calque ouvert après validation stricte ; aucun fichier n'est écrit tant qu'une destination n'est pas définie |
 
@@ -61,8 +61,8 @@ Caméra 3D : `WASD` pour se déplacer, `Shift` pour accélérer et clic droit ma
 Les routes ont 7 classes (`sentier`, `chemin_terre`, `route`, `ruelle`, `rue`, `avenue`, `voie_rapide`) dont le profil (chaussée, trottoirs ou accotements) vient de `mcf_geo` : le plan 2D et la 3D affichent exactement les mêmes bandes, continues dans les virages. Elles peuvent être sélectionnées directement sur leur ruban, en 2D comme en 3D.
 
 Dans l’inspecteur d’une route, **+ Point final** et **− Point final** modifient le tracé (au minimum deux points), régénèrent les rubans 2D/3D, puis sont sauvegardés dans le `.mcfmap` lors de l’enregistrement explicite.
-| `cargo editor -- --scenes [dossier]` | Gestionnaire de scènes (projet `mcf/jeu` par défaut) : liste, hiérarchie (glisser pour reparenter), inspecteur, `➕ Ajouter` (modèles de la bibliothèque, lumières, caméra, apparition, zone, prefab), `Ctrl+S`, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+D`, `Suppr`, `Ctrl+P` aperçu. Spec : `docs/SPEC_GESTIONNAIRE_SCENES.md` |
-| `cargo editor -- --interfaces [dossier]` | Éditeur d'interfaces du jeu (projet `mcf/jeu` par défaut) : panneaux, textes, boutons, images, barres, saisies, cases, curseurs, listes de choix, onglets, listes défilantes ; canevas à la résolution de référence rendu par le vrai `bevy_ui`, glisser pour déplacer, poignées pour redimensionner, magnétisme (grille, bords et centre du parent et des voisins), ancres, hiérarchie, inspecteur, `Ctrl+C` / `Ctrl+V`, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+S`, `Ctrl+P` aperçu interactif. Côté jeu : `mcf_ui::rendu` (`McfUiPlugin`, `instancier`, messages `ActionUi` et `ValeurUi`). Spec : `docs/SPEC_EDITEUR_INTERFACES.md` |
+| `cargo editor -- --scenes [dossier]` | Ouvre le moteur sur l'onglet Scènes. Gestionnaire de scènes (projet `mcf/jeu` par défaut) : liste, hiérarchie (glisser pour reparenter), inspecteur, `➕ Ajouter` (modèles de la bibliothèque, lumières, caméra, apparition, zone, prefab), `Ctrl+S`, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+D`, `Suppr`, `Ctrl+P` aperçu. Spec : `docs/SPEC_GESTIONNAIRE_SCENES.md` |
+| `cargo editor -- --interfaces [dossier]` | Ouvre le moteur sur l'onglet Interfaces. Éditeur d'interfaces du jeu (projet `mcf/jeu` par défaut) : panneaux, textes, boutons, images, barres, saisies, cases, curseurs, listes de choix, onglets, listes défilantes ; canevas à la résolution de référence rendu par le vrai `bevy_ui`, glisser pour déplacer, poignées pour redimensionner, magnétisme (grille, bords et centre du parent et des voisins), ancres, hiérarchie, inspecteur, `Ctrl+C` / `Ctrl+V`, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+S`, `Ctrl+P` aperçu interactif. Côté jeu : `mcf_ui::rendu` (`McfUiPlugin`, `instancier`, messages `ActionUi` et `ValeurUi`). Spec : `docs/SPEC_EDITEUR_INTERFACES.md` |
 | `cargo run -p mcf_godot -- --godot <jeu Godot> [--dependances] [--ecraser] res://scenes/….tscn` | Convertit des scènes Godot dans `mcf/jeu/scenes/godot/` (partiel : rapport de ce qui n'est pas repris ; reconvertir donne le même fichier) |
 | `cargo client` | Lance le jeu en mode dev |
 | `cargo server` | Lance le serveur dédié (`MCF_TICK_RATE=60 cargo server` pour changer la fréquence) |

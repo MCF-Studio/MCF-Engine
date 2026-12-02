@@ -61,33 +61,6 @@ fn remplacer(
     edition.releve.vider();
 }
 
-/// Thème de l'éditeur : police plus grande, accents de couleur.
-fn styler(ctx: &egui::Context) {
-    use egui::{FontFamily, FontId, TextStyle};
-    ctx.all_styles_mut(|s| {
-        s.text_styles = [
-            (TextStyle::Heading, FontId::new(21.0, FontFamily::Proportional)),
-            (TextStyle::Body, FontId::new(15.0, FontFamily::Proportional)),
-            (TextStyle::Button, FontId::new(15.0, FontFamily::Proportional)),
-            (TextStyle::Small, FontId::new(12.5, FontFamily::Proportional)),
-            (TextStyle::Monospace, FontId::new(14.0, FontFamily::Monospace)),
-        ]
-        .into();
-        s.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        s.spacing.button_padding = egui::vec2(8.0, 4.0);
-        let v = &mut s.visuals;
-        let accent = egui::Color32::from_rgb(214, 132, 52);
-        v.selection.bg_fill = accent;
-        v.selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
-        v.hyperlink_color = accent;
-        v.panel_fill = egui::Color32::from_rgb(24, 27, 33);
-        v.window_fill = egui::Color32::from_rgb(30, 34, 41);
-        v.widgets.inactive.weak_bg_fill = egui::Color32::from_rgb(44, 50, 60);
-        v.widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(64, 74, 90);
-        v.widgets.active.weak_bg_fill = accent;
-    });
-}
-
 pub fn interface(
     mut contexts: EguiContexts,
     mut projet: ResMut<Projet>,
@@ -95,7 +68,6 @@ pub fn interface(
     mut zone: ResMut<ZoneVues>,
     mut plan: ResMut<VuePlan>,
     mut orbite: ResMut<Orbite>,
-    mut style_pose: Local<bool>,
     dialogue: Res<Dialogue>,
     catalogue: Res<Catalogue>,
     mut deposes: MessageReader<FileDragAndDrop>,
@@ -105,16 +77,12 @@ pub fn interface(
     pack: Res<super::marqueurs::CatalogueMarqueurs>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
-    if !*style_pose {
-        *style_pose = true;
-        styler(ctx);
-    }
     let mut racine = egui::Ui::new(
         ctx.clone(),
         "racine".into(),
         egui::UiBuilder::new()
             .layer_id(egui::LayerId::background())
-            .max_rect(ctx.viewport_rect()),
+            .max_rect(crate::moteur::zone(ctx)),
     );
     let (projet, edition) = (&mut *projet, &mut *edition);
     recevoir_fichiers(projet, edition, &dialogue, &mut deposes);
