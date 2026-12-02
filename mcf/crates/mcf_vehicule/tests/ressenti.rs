@@ -297,3 +297,78 @@ fn traction_propulsion_et_quatre_roues_motrices() {
         "mauvais nombre d'essieux : refusé"
     );
 }
+
+/// Virage serré au gaz (la conduite automatique de la démo) : aucune roue motrice ne patine et la boîte auto ne
+/// « pompe » pas (elle rétrogradait en cascade jusqu'en 1re à 67 km/h, la roue intérieure partait en arrière).
+#[test]
+fn virage_au_gaz_sans_patinage() {
+    let sol = SolPlan::default();
+    let mut v = berline();
+    poser(&mut v, &sol);
+    let mut t = 0.0;
+    let mut pire: f32 = 0.0;
+    let mut passages = 0;
+    let mut rapport = v.transmission.rapport_vise;
+    while t < 16.0 {
+        let c = Commandes {
+            accelerateur: if t < 6.0 { 1.0 } else { 0.4 },
+            direction: if t > 6.0 { 0.35 } else { 0.0 },
+            ..Default::default()
+        };
+        v.avancer(DT, c, &Preferences::default(), &sol);
+        t += DT;
+        if t > 6.0 {
+            if v.transmission.rapport_vise != rapport {
+                passages += 1;
+                rapport = v.transmission.rapport_vise;
+            }
+            assert!(
+                !(kmh(&v) > 40.0 && rapport <= 1),
+                "1re demandée à {:.0} km/h (t = {t:.1} s)",
+                kmh(&v)
+            );
+        }
+        if t > 9.0 {
+            let sol_v = v.vitesse_avant().abs().max(1.0);
+            for r in v.roues.iter().filter(|r| v.fiche.essieux[r.essieu].moteur) {
+                let rr = v.fiche.essieux[r.essieu].rayon_roue_m;
+                pire = pire.max(r.omega * rr / sol_v);
+            }
+        }
+        if (t * 2.0).fract() < DT * 2.0 && t > 6.0 {
+            let roues: Vec<String> = v
+                .roues
+                .iter()
+                .map(|r| {
+                    format!(
+                        "[e{} {:+} {} ωr {:.1} fz {:.0} g {:.2}]",
+                        r.essieu,
+                        r.cote,
+                        if r.contact { "sol" } else { "air" },
+                        r.omega * v.fiche.essieux[r.essieu].rayon_roue_m,
+                        r.charge,
+                        r.glissement
+                    )
+                })
+                .collect();
+            println!(
+                "t {t:5.1} {:5.1} km/h rapport {} {:4.0} tr/min {}",
+                kmh(&v),
+                v.transmission.rapport,
+                v.transmission.tr_min(),
+                roues.join(" ")
+            );
+        }
+    }
+    println!(
+        "pire rapport vitesse de roue motrice / vitesse : {pire:.2}, {passages} passages dans le virage"
+    );
+    assert!(
+        passages <= 3,
+        "la boîte pompe : {passages} passages en 10 s de virage"
+    );
+    assert!(
+        pire < 1.35,
+        "roue motrice qui patine : {pire:.2} × la vitesse du véhicule"
+    );
+}

@@ -2,14 +2,9 @@
 //!
 //! `cargo run -p mcf_vehicule --example demo_vehicule --release`
 //!
-//! Touches (physiques, AZERTY entre parenthèses) :
-//! - W / S (Z / S) ou flèches : accélérer / freiner (en boîte auto, rester sur le frein à l'arrêt recule) ;
-//! - A / D (Q / D) ou flèches : tourner ; Espace : frein à main ;
-//! - B : boîte auto / manuelle ; en manuelle, E : monter un rapport, Q (A) : descendre ;
-//! - F1 traction, F2 propulsion, F3 quatre roues motrices (en roulant) ;
-//! - H : aides (ABS, antipatinage) oui / non ; R : remettre la voiture sur ses roues ;
-//! - 1 / 3 : clignotant gauche / droit (annulé après le virage), 2 : détresse, L : phares (codes, route), N : nuit ;
-//! - molette : distance de la caméra.
+//! Conduite au clavier ou à la manette : touches de `mcf_vehicule::entree` (en boîte auto, rester sur le frein à
+//! l'arrêt recule). Propres à la démo : F1 traction, F2 propulsion, F3 quatre roues motrices (en roulant) ; H aides
+//! (ABS, antipatinage) oui / non ; R remettre la voiture sur ses roues ; N nuit ; molette : distance de la caméra.
 //!
 //! Modèle : `MCF_MODELE=chemin/vers/modele.glb` (convention `mcf/docs/convention-vehicules.md`), par défaut la
 //! berline A de Remember This Life si elle est présente, sinon une voiture en blocs.
@@ -36,8 +31,9 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use mcf_vehicule::fiche::BERLINE;
 use mcf_vehicule::{
-    Clignotant, Commandes, Feux, Fiche, McfVehiculePlugin, McfVehiculeRenduPlugin, ModeBoite, Phares,
-    Preferences, RoueVisuelle, SolHauteur, SolVehicules, VehiculeAuto, VehiculeSimule,
+    Clignotant, Commandes, EntreesConduite, Feux, Fiche, McfVehiculeEntreesPlugin, McfVehiculePlugin,
+    McfVehiculeRenduPlugin, ModeBoite, Phares, PiloteLocal, Preferences, RoueVisuelle, SolHauteur,
+    SolVehicules, VehiculeAuto, VehiculeSimule,
 };
 
 /// Demi-côté du terrain (m).
@@ -102,6 +98,7 @@ fn main() {
             }),
             McfVehiculePlugin,
             McfVehiculeRenduPlugin,
+            McfVehiculeEntreesPlugin,
             bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
         ))
         .insert_resource(Time::<Fixed>::from_hz(120.0))
@@ -113,7 +110,7 @@ fn main() {
         .add_systems(
             Update,
             (
-                (conduire, reglages).chain(),
+                (conduire.after(EntreesConduite), reglages).chain(),
                 feux_et_nuit,
                 camera,
                 tableau,
@@ -242,6 +239,7 @@ fn scene(
         commandes.spawn((
             vehicule,
             Pilote,
+            PiloteLocal,
             VehiculeAuto,
             WorldAssetRoot(scene),
             Visibility::default(),
@@ -299,7 +297,7 @@ fn voiture_en_blocs(
     });
     let caisse_bas = 0.3;
     let caisse_haut = hauteur * 0.62;
-    let mut voiture = commandes.spawn((vehicule, Pilote, Visibility::default()));
+    let mut voiture = commandes.spawn((vehicule, Pilote, PiloteLocal, Visibility::default()));
     voiture.with_children(|v| {
         v.spawn((
             // Caisse plus étroite que la voie : les roues dépassent et se voient tourner.
@@ -412,59 +410,27 @@ fn terrain() -> Mesh {
     mesh
 }
 
-/// Clavier → commandes de la voiture pilotée.
-fn conduire(
-    clavier: Res<ButtonInput<KeyCode>>,
-    temps: Res<Time>,
-    mut voitures: Query<(&mut Commandes, &Preferences), With<Pilote>>,
-) {
-    let Ok((mut c, prefs)) = voitures.single_mut() else {
-        return;
-    };
-    let appuye = |touches: &[KeyCode]| touches.iter().any(|t| clavier.pressed(*t));
-    if std::env::var("MCF_AUTO").is_ok() {
-        let t = temps.elapsed_secs();
-        *c = Commandes {
-            accelerateur: if t < 6.0 { 1.0 } else { 0.4 },
-            direction: if t > 6.0 { 0.35 } else { 0.0 },
-            ..default()
-        };
+/// `MCF_AUTO=1` : conduite automatique (après les entrées du joueur, qu'elle remplace).
+fn conduire(temps: Res<Time>, mut voitures: Query<&mut Commandes, With<Pilote>>) {
+    if std::env::var("MCF_AUTO").is_err() {
         return;
     }
-    c.accelerateur = if appuye(&[KeyCode::KeyW, KeyCode::ArrowUp]) {
-        1.0
-    } else {
-        0.0
+    let Ok(mut c) = voitures.single_mut() else {
+        return;
     };
-    c.frein = if appuye(&[KeyCode::KeyS, KeyCode::ArrowDown]) {
-        1.0
-    } else {
-        0.0
+    let t = temps.elapsed_secs();
+    *c = Commandes {
+        accelerateur: if t < 6.0 { 1.0 } else { 0.4 },
+        direction: if t > 6.0 { 0.35 } else { 0.0 },
+        ..default()
     };
-    let gauche = appuye(&[KeyCode::KeyA, KeyCode::ArrowLeft]);
-    let droite = appuye(&[KeyCode::KeyD, KeyCode::ArrowRight]);
-    c.direction = match (gauche, droite) {
-        (true, false) => -1.0,
-        (false, true) => 1.0,
-        _ => 0.0,
-    };
-    c.frein_a_main = if clavier.pressed(KeyCode::Space) { 1.0 } else { 0.0 };
-    c.rapport = None;
-    if prefs.boite == ModeBoite::Manuelle {
-        // Le rapport voulu part du rapport visé courant (lu dans `reglages`, appliqué au pas suivant).
-        if clavier.just_pressed(KeyCode::KeyE) {
-            c.rapport = Some(i32::MAX);
-        } else if clavier.just_pressed(KeyCode::KeyQ) {
-            c.rapport = Some(i32::MIN);
-        }
-    }
 }
 
 /// Soleil (la nuit : lune).
 #[derive(Component)]
 struct Soleil;
 
-/// Feux (1 clignotant gauche, 2 détresse, 3 clignotant droit, L phares) et nuit (N). Pour les essais sans clavier :
+/// Nuit (N) ; pour les essais sans clavier :
 /// `MCF_NUIT=1`, `MCF_PHARES=codes|route`, `MCF_CLIGNOTANT=g|d|detresse`.
 #[allow(clippy::type_complexity)]
 fn feux_et_nuit(
@@ -496,18 +462,6 @@ fn feux_et_nuit(
             _ => {}
         }
     }
-    for (touche, voulu) in [
-        (KeyCode::Digit1, Clignotant::Gauche),
-        (KeyCode::Digit2, Clignotant::Detresse),
-        (KeyCode::Digit3, Clignotant::Droite),
-    ] {
-        if clavier.just_pressed(touche) {
-            feux.basculer_clignotant(voulu);
-        }
-    }
-    if clavier.just_pressed(KeyCode::KeyL) {
-        feux.phares = feux.phares.suivant();
-    }
     if basculer_nuit {
         let n = !nuit.unwrap_or(false);
         *nuit = Some(n);
@@ -532,28 +486,15 @@ fn feux_et_nuit(
     }
 }
 
-/// Touches de réglage : boîte, transmission, aides, remise sur les roues ; rapport manuel relatif.
+/// Touches de réglage de la démo : transmission, aides, remise sur les roues.
 fn reglages(
     clavier: Res<ButtonInput<KeyCode>>,
     mut entrainement: ResMut<Entrainement>,
-    mut voitures: Query<(&mut VehiculeSimule, &mut Commandes, &mut Preferences), With<Pilote>>,
+    mut voitures: Query<(&mut VehiculeSimule, &mut Preferences), With<Pilote>>,
 ) {
-    let Ok((mut v, mut c, mut prefs)) = voitures.single_mut() else {
+    let Ok((mut v, mut prefs)) = voitures.single_mut() else {
         return;
     };
-    // Rapport manuel : +1 / −1 autour du rapport visé (les commandes sont des rapports absolus).
-    let vise = v.0.transmission.rapport_vise;
-    c.rapport = match c.rapport {
-        Some(i32::MAX) => Some((vise + 1).min(v.0.fiche.boite.rapports.len() as i32)),
-        Some(i32::MIN) => Some((vise - 1).max(-1)),
-        autre => autre,
-    };
-    if clavier.just_pressed(KeyCode::KeyB) {
-        prefs.boite = match prefs.boite {
-            ModeBoite::Auto => ModeBoite::Manuelle,
-            ModeBoite::Manuelle => ModeBoite::Auto,
-        };
-    }
     if clavier.just_pressed(KeyCode::KeyH) {
         let actives = !prefs.aides.abs;
         prefs.aides.abs = actives;
@@ -610,6 +551,7 @@ fn tableau(
     voitures: Query<(&VehiculeSimule, &Preferences, &Feux), With<Pilote>>,
     entrainement: Res<Entrainement>,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
+    manettes: Query<&bevy::input::gamepad::Gamepad>,
     mut textes: Query<&mut Text, With<Tableau>>,
 ) {
     let Ok(mut texte) = textes.single_mut() else {
@@ -629,9 +571,28 @@ fn tableau(
         r => format!("{r}"),
     };
     let glisse = v.0.roues.iter().map(|r| r.glissement).fold(0.0, f32::max);
+    // Boutons de manette reçus par le moteur (diagnostic des correspondances).
+    let manette = match manettes.iter().next() {
+        None => "aucune".to_owned(),
+        Some(m) => {
+            use bevy::input::gamepad::GamepadButton as B;
+            let boutons: Vec<String> = m.get_pressed().map(|b| format!("{b:?}")).collect();
+            format!(
+                "gaz {:.2} frein {:.2} stick {:+.2} - boutons : {}",
+                m.get(B::RightTrigger2).unwrap_or(0.0),
+                m.get(B::LeftTrigger2).unwrap_or(0.0),
+                m.left_stick().x,
+                if boutons.is_empty() {
+                    "-".to_owned()
+                } else {
+                    boutons.join(" ")
+                }
+            )
+        }
+    };
     texte.0 = format!(
         // La police par défaut n'a pas les accents : texte sans caractères spéciaux.
-        "{} - {:.0} km/h - rapport {} ({}) - {:.0} tr/min\nTransmission : {} - aides {} - glissement {:.2}\n{:.0} images/s\n\nW/S (Z/S) gaz / frein - A/D (Q/D) direction - Espace frein a main\nB boite auto / manuelle (E / A rapports) - F1 F2 F3 transmission - H aides - R remettre sur les roues\n1 / 3 clignotant gauche / droit - 2 detresse - L phares ({}) - N nuit",
+        "{} - {:.0} km/h - rapport {} ({}) - {:.0} tr/min\nTransmission : {} - aides {} - glissement {:.2}\n{:.0} images/s\n\nW/S (Z/S) gaz / frein - A/D (Q/D) direction - Espace frein a main\nB boite auto / manuelle (E / A rapports) - F1 F2 F3 transmission - H aides - R remettre sur les roues\n1 / 3 clignotant gauche / droit - 2 detresse - L phares ({}) - N nuit\nManette (RT gaz, LT frein, RB frein a main, B / X rapports, Vue boite, croix feux) : {}",
         v.0.fiche.nom.replace('é', "e"),
         v.0.vitesse_avant() * 3.6,
         rapport,
@@ -650,6 +611,7 @@ fn tableau(
             Phares::Codes => "codes",
             Phares::Route => "route",
         },
+        manette,
     );
 }
 
