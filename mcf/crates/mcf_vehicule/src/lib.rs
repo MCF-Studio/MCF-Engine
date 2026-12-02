@@ -5,8 +5,9 @@
 //! - Réglages d'un modèle : [`Fiche`] (`<modele>.vehicule.json`, validation stricte).
 //! - Simulation sans ECS : [`Vehicule::avancer`] (sous-pas, implicite pour les roues et l'embrayage).
 //! - ECS ([`McfVehiculePlugin`], sans rendu, aussi pour le serveur) : composants [`VehiculeSimule`],
-//!   [`Commandes`], [`Preferences`], intégrés en `FixedUpdate`, `Transform` recopié.
+//!   [`Commandes`], [`Preferences`], [`Feux`], intégrés en `FixedUpdate`, `Transform` recopié.
 
+pub mod feux;
 pub mod fiche;
 pub mod physique;
 pub mod pneu;
@@ -19,6 +20,7 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 
+pub use feux::{Clignotant, Feux, Phares, RoleFeu};
 pub use fiche::{ErreurFiche, Fiche};
 pub use physique::{Aides, Commandes, Preferences, Roue, Vehicule};
 pub use sol::{Contact, Sol, SolHauteur, SolPlan};
@@ -29,7 +31,7 @@ pub use rendu::{McfVehiculeRenduPlugin, RoueVisuelle, VehiculeAuto, VehiculeCons
 
 /// Véhicule simulé par le plugin.
 #[derive(Component, Debug, Clone)]
-#[require(Commandes, Preferences, Transform)]
+#[require(Commandes, Preferences, Feux, Transform)]
 pub struct VehiculeSimule(pub Vehicule);
 
 impl VehiculeSimule {
@@ -68,8 +70,12 @@ pub struct McfVehiculePlugin;
 
 impl Plugin for McfVehiculePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SolVehicules>()
-            .add_systems(FixedUpdate, simuler.in_set(SimulationVehicules));
+        app.init_resource::<SolVehicules>().add_systems(
+            FixedUpdate,
+            (simuler, feux::mettre_a_jour_feux)
+                .chain()
+                .in_set(SimulationVehicules),
+        );
     }
 }
 
