@@ -115,21 +115,73 @@ JSON sur stdout, **une ligne par événement** :
 
 - **HTTP JSON** sur `MCF_ADMIN_ADDR`, préfixe `/v1/`. Toute route autre que `/healthz` exige
   `Authorization: Bearer <jeton>`.
-- **Un jeton par personne**, et pas un jeton commun : 256 bits aléatoires. Le serveur ne garde que
-  l'**empreinte SHA-256** du jeton (table `operateurs`), la compare à temps constant, et en déduit **le nom de
-  l'opérateur et son rôle**. Le champ `operator` envoyé par l'appli n'est pas cru : s'il est présent et diffère
-  du nom attaché au jeton, la requête est refusée (403). Ainsi un modérateur ne peut pas signer une action au nom
-  d'un autre.
-- Révocation : suppression ou désactivation de la ligne `operateurs` (effet immédiat, pas de cache).
+- **Jeton de console court et personnel**, délivré par rp.mcfstudio.fr après connexion **avec 2FA** (détail
+  ci-dessous). Le serveur ne garde aucun jeton : il vérifie la signature et en déduit le **compte** de l'opérateur,
+  puis lit **son rôle dans sa propre table** `operateurs` (compte du site → nom affiché, rôle, actif). Le champ
+  `operator` envoyé par l'appli n'est pas cru : s'il est présent et diffère du nom attaché au compte, la requête est
+  refusée (403). Ainsi un modérateur ne peut pas signer une action au nom d'un autre.
+- Révocation : désactivation de la ligne `operateurs` (effet immédiat, pas de cache) ; révocation d'une session
+  précise par son `jti` (§ 6.1).
 - Limitation : derrière le tunnel SSH toutes les requêtes ont la même origine (127.0.0.1 ou la passerelle Docker) :
   la limite est donc **globale** (20 échecs par minute, puis 429 pendant 5 minutes pour tout jeton inconnu) et
   **par opérateur** pour les commandes (ex. 30 par minute). Corps limités
   (64 Kio), délais de lecture courts.
-- La 2FA des personnes reste côté accès au VPS : une clé SSH avec phrase de passe n'est **pas** une 2FA (règle du
-  studio : 2FA pour tout accès admin). Proposition : clés SSH matérielles FIDO2 (`sk-ssh-ed25519`, présence
-  physique exigée) pour les rôles admin. Le serveur ne voit que le jeton.
-- Création du premier jeton administrateur : commande `mcf_server operateur ajouter <nom> --role admin` lancée
-  sur le VPS (affiche le jeton **une seule fois**, à ranger par l'appli dans le coffre du système de la personne).
+- Une clé SSH avec phrase de passe n'est **pas** une 2FA (règle du studio : 2FA pour tout accès admin). La 2FA
+  est celle du compte rp.mcfstudio.fr (§ 6.1). Il faut donc **deux preuves indépendantes** pour agir sur un
+  serveur : la clé SSH (pour atteindre le VPS) et un jeton de console obtenu avec la 2FA du site.
+- Inscription d'un opérateur : commande `mcf_server operateur ajouter <compte du site> <nom> --role
+  admin|moderation` lancée sur le VPS par un admin (aucun secret affiché ni stocké). `operateur retirer` /
+  `desactiver` pour l'inverse ; chaque changement est écrit dans l'audit.
+
+### 6.1 Connexion des opérateurs avec 2FA (MCF Server Manager ↔ rp.mcfstudio.fr)
+
+Flux **OAuth 2.0 « authorization code » + PKCE** pour application native (RFC 8252), sans secret client
+dans l'appli :
+
+1. Dans MCF Server Manager, « Se connecter » ouvre **le navigateur du système** (jamais une WebView de l'appli :
+   l'appli ne voit ni le mot de passe ni le code 2FA) sur `https://rp.mcfstudio.fr/oauth/authorize` avec
+   `client_id=mcf-server-manager`, `code_challenge` (S256), `state` aléatoire, `redirect_uri` =
+   `http://127.0.0.1:<port libre>/retour` (écoute ouverte par l'appli pour cette seule réponse, fermée ensuite),
+   et `scope` = les instances demandées (`console:stable console:test`).
+2. Le site exige le mot de passe **et la 2FA**, quelle que soit la session déjà ouverte dans le navigateur (`max_age`
+   court : une 2FA de moins de 5 minutes). Un compte sans 2FA active est refusé.
+3. Retour sur `127.0.0.1` avec `code` et `state` (vérifié par l'appli). L'appli échange le code contre les jetons sur
+   `POST /oauth/token` avec le `code_verifier`. Code à usage unique, valable 60 s.
+4. Le site délivre **un jeton par instance** :
+   - format : jeton signé **Ed25519** (PASETO `v4.public` ou JWT `EdDSA`, à fixer avec le site) ;
+   - revendications : `iss=rp.mcfstudio.fr`, `aud=mcf-console:<instance>`, `sub` = identifiant opaque du compte,
+     `amr` contenant la 2FA, `iat`, `exp` (**8 h au plus**, une session de travail), `jti` aléatoire ;
+   - clé de signature **dédiée** aux jetons de console (distincte de celle des jetons de jeu des joueurs), clé
+     publique donnée au serveur par `MCF_CONSOLE_ISSUER_KEY_FILE`, avec rotation (deux clés acceptées pendant la
+     bascule, identifiées par `kid`).
+5. Pas de jeton de rafraîchissement : à l'expiration, nouvelle connexion avec 2FA.
+
+Vérification par le serveur, à chaque requête : signature, `iss`, `aud` = sa propre instance (un jeton de `test`
+est refusé par `stable`), `exp` et `iat` (tolérance d'horloge 60 s, VPS synchronisé par NTP), présence de la 2FA
+dans `amr`, `jti` absent de la liste des sessions révoquées (`sessions_revoquees`, purgée après expiration), compte
+présent et actif dans `operateurs`. Le **rôle vient de la table `operateurs`**, jamais du jeton : le site prouve
+l'identité, le serveur décide des droits (et donc du découpage fin de Joaquine, § 12.5).
+
+Côté appli :
+
+- jetons **en mémoire seulement** (jamais sur disque, ni dans le coffre du système, ni dans le journal), effacés à la
+  déconnexion, à la fermeture et à l'expiration ; l'appli affiche le compte connecté et l'heure d'expiration ;
+- l'appli envoie le jeton dans le tunnel SSH vers `127.0.0.1:<port admin>` : sans clé SSH valide, le jeton ne sert à
+  rien ; sans jeton valide, la clé SSH ne permet aucune commande de console ;
+- « Se déconnecter » demande au site de révoquer la session (`POST /oauth/revoke`) et au serveur d'inscrire le
+  `jti` dans `sessions_revoquees` (`POST /v1/logout`).
+
+Ce que doit fournir rp.mcfstudio.fr (hors de ce dépôt, à faire côté site) : client OAuth public
+`mcf-server-manager` avec PKCE obligatoire et redirections limitées à `http://127.0.0.1:*/retour` ; 2FA
+**obligatoire** pour tout compte inscrit comme opérateur ; clé de signature dédiée et sa rotation ; révocation ;
+limitation des tentatives ; journal des connexions d'opérateurs. Recommandation : pour les opérateurs, une 2FA par
+application (TOTP) ou clé de sécurité (WebAuthn) plutôt que par e-mail (une boîte mail compromise contournerait la
+2FA).
+
+**Accès de secours** (site indisponible) : sur le VPS, en SSH avec le compte d'administration système,
+`mcf_server operateur urgence <nom> --duree 1h` crée un jeton local signé par une clé propre à l'instance, valable
+1 h au plus, rôle admin, marqué `urgence` dans l'audit. Usage exceptionnel, signalé dans le journal et à relire
+après coup.
 
 ### Format
 
@@ -163,6 +215,7 @@ remplis.
 | `admins` | — | ✔ | ✘ | rôles en jeu (admins du jeu, distincts des opérateurs de la console) |
 | `admins_set` | `compte`, `role` | ✔ | ✘ | modifie un rôle en jeu |
 | `operateurs` | — | ✔ | ✘ | liste des opérateurs de la console (nom, rôle, actif, dernière utilisation), jamais les jetons |
+| `logout` | — | ✔ | ✔ | révoque la session en cours (`jti` inscrit dans `sessions_revoquees`) |
 
 Les modérateurs ne voient ni adresses IP, ni e-mails, ni journaux du serveur, ni sauvegardes.
 
@@ -233,8 +286,9 @@ une commande `audit` (admin) à ajouter si besoin.
      `RESULT rollback`.
 - Le client n'est publié aux launchers qu'après `RESULT ok` (mécanisme actuel conservé).
 - **Accès modération** : la clé SSH du modérateur reste bridée (`restrict,command=`) sur un relais qui n'accepte
-  que les commandes du rôle `moderation`, ajoute le jeton **personnel** du modérateur (rangé sur le VPS, jamais
-  sur son PC) et transmet la requête. Le serveur revérifie le rôle : deux barrières indépendantes.
+  que les commandes du rôle `moderation` et transmet la requête avec le jeton court du modérateur (obtenu par sa
+  propre connexion 2FA, § 6.1). Le relais ne détient aucun jeton. Le serveur revérifie le rôle dans `operateurs` :
+  deux barrières indépendantes.
 
 ## 10. Modèle de permissions (qui voit quoi)
 
@@ -251,9 +305,14 @@ une commande `audit` (admin) à ajouter si besoin.
 | Menace | Mesure |
 |---|---|
 | Console d'administration atteinte depuis Internet | publiée sur 127.0.0.1 de l'hôte seulement, accès par tunnel SSH ; vérifié par un test de déploiement (connexion depuis l'extérieur refusée) |
-| Autre programme du VPS parlant à la console | jeton personnel de 256 bits, empreinte seule en base, comparaison à temps constant, limitation des échecs |
-| Modérateur qui dépasse son rôle ou usurpe un nom | rôle et nom déduits du jeton côté serveur ; relais SSH limité ; refus journalisés dans l'audit |
-| Jeton volé | jeton jamais écrit sur disque côté PC (coffre du système), révocable immédiatement en base, propre à une instance |
+| Autre programme du VPS parlant à la console | jeton signé obligatoire (signature, audience, expiration, 2FA vérifiées), limitation des échecs |
+| Modérateur qui dépasse son rôle ou usurpe un nom | identité tirée de la signature, rôle lu dans `operateurs` côté serveur ; relais SSH limité ; refus journalisés dans l'audit |
+| Jeton volé | 8 h au plus, en mémoire seulement côté PC, propre à une instance, inutile sans une clé SSH du VPS ; révocable par `jti` ou en désactivant l'opérateur |
+| Mot de passe d'un opérateur volé | 2FA du site exigée à chaque connexion (moins de 5 min) ; inutile sans clé SSH |
+| PC d'un opérateur volé (clé SSH) | phrase de passe sur la clé ; sans connexion 2FA au site, aucune commande de console ; retrait de la clé du VPS |
+| Site rp.mcfstudio.fr compromis (clé de signature volée) | clé dédiée aux jetons de console, rotation ; le serveur n'accepte que les comptes de sa table `operateurs` ; la clé SSH reste exigée ; révocation de la clé par remplacement de `MCF_CONSOLE_ISSUER_KEY_FILE` |
+| Interception du code OAuth sur le PC | PKCE (S256), `state` vérifié, redirection limitée à 127.0.0.1, code à usage unique valable 60 s |
+| Site indisponible | accès de secours local d'une heure, réservé au compte d'administration du VPS et marqué dans l'audit |
 | Image modifiée (registre ou transit) | déploiement par digest et vérification de la signature de la CI sur le VPS |
 | Contenu de carte modifié | manifeste sha256 vérifié au démarrage, volume en lecture seule |
 | Évasion du conteneur ou serveur compromis | non root, rootfs en lecture seule, capacités retirées, réseau isolé, base limitée à son rôle (pas de DDL) |
@@ -279,8 +338,9 @@ Décisions d'Aroun (2026-12-02) :
    Joaquine.
 6. 2FA : rp.mcfstudio.fr a déjà la 2FA (téléphone ou e-mail). Pour la couvrir aussi sur la console, l'opérateur
    s'identifie dans MCF Server Manager avec son compte du site (2FA comprise), qui délivre un jeton de console
-   **court** (heures, pas mois) au lieu d'un jeton permanent ; l'accès SSH au VPS reste à clé. À détailler avec la
-   session MCF Server Manager.
+   **court** (heures, pas mois) au lieu d'un jeton permanent ; l'accès SSH au VPS reste à clé. Détaillé au § 6.1
+   (OAuth + PKCE, jeton Ed25519 de 8 h au plus par instance, rôle lu dans `operateurs`). Reste à faire côté
+   rp.mcfstudio.fr : client OAuth, clé de signature dédiée, 2FA obligatoire pour les opérateurs.
 
 Points ouverts :
 
