@@ -1,0 +1,250 @@
+//! Critères de ressenti de l'étape 1 (`docs/vehicule.md`), sur la berline de référence. Cibles provisoires : les
+//! fiches du jeu ne sont pas encore validées par Aroun.
+
+use std::sync::Arc;
+
+use bevy::math::{Quat, Vec3, ops};
+use mcf_vehicule::fiche::BERLINE;
+use mcf_vehicule::{Commandes, Fiche, ModeBoite, Preferences, SolHauteur, SolPlan, Vehicule};
+
+const DT: f32 = 1.0 / 64.0;
+
+fn berline() -> Vehicule {
+    let fiche = Arc::new(Fiche::lire(BERLINE.as_bytes()).expect("fiche"));
+    Vehicule::nouveau(fiche, Vec3::ZERO, Quat::IDENTITY)
+}
+
+/// Laisse le véhicule se poser sur ses suspensions.
+fn poser(v: &mut Vehicule, sol: &dyn mcf_vehicule::Sol) {
+    for _ in 0..(3.0 / DT) as usize {
+        v.avancer(DT, Commandes::default(), &Preferences::default(), sol);
+    }
+}
+
+fn kmh(v: &Vehicule) -> f32 {
+    v.vitesse_avant() * 3.6
+}
+
+#[test]
+fn posee_au_repos_sur_ses_suspensions() {
+    let sol = SolPlan::default();
+    let mut v = berline();
+    poser(&mut v, &sol);
+    let o = v.origine();
+    assert!(o.y.abs() < 0.05, "origine à {o} (attendu ≈ au sol)");
+    assert!(v.roues.iter().all(|r| r.contact), "quatre roues au sol");
+    let total: f32 = v.roues.iter().map(|r| r.charge).sum();
+    let poids = v.fiche.masse_kg * 9.81;
+    assert!(
+        (total - poids).abs() / poids < 0.02,
+        "charges {total} N pour un poids de {poids} N"
+    );
+    let avant: f32 = v.roues.iter().filter(|r| r.essieu == 0).map(|r| r.charge).sum();
+    assert!(
+        (avant / total - 0.6).abs() < 0.03,
+        "répartition avant {:.2}",
+        avant / total
+    );
+}
+
+#[test]
+fn zero_a_cent_en_boite_auto() {
+    let sol = SolPlan::default();
+    let mut v = berline();
+    poser(&mut v, &sol);
+    let c = Commandes {
+        accelerateur: 1.0,
+        ..Default::default()
+    };
+    let mut t = 0.0;
+    while kmh(&v) < 100.0 && t < 30.0 {
+        v.avancer(DT, c, &Preferences::default(), &sol);
+        t += DT;
+    }
+    println!("0 → 100 km/h : {t:.2} s, rapport {}", v.transmission.rapport);
+    assert!(
+        (8.0..=10.0).contains(&t),
+        "0 → 100 km/h en {t:.2} s (attendu 9 ± 1)"
+    );
+    assert!(v.transmission.rapport >= 3, "la boîte auto est montée");
+}
+
+#[test]
+fn freinage_cent_a_zero() {
+    let sol = SolPlan::default();
+    let mut v = berline();
+    poser(&mut v, &sol);
+    let lance = Commandes {
+        accelerateur: 1.0,
+        ..Default::default()
+    };
+    while kmh(&v) < 100.0 {
+        v.avancer(DT, lance, &Preferences::default(), &sol);
+    }
+    let depart = v.centre;
+    let frein = Commandes {
+        frein: 1.0,
+        ..Default::default()
+    };
+    let mut t = 0.0;
+    while v.vitesse_avant() > 0.05 && t < 20.0 {
+        v.avancer(DT, frein, &Preferences::default(), &sol);
+        t += DT;
+    }
+    let d = (v.centre - depart).length();
+    println!("100 → 0 km/h : {d:.1} m en {t:.2} s");
+    assert!(
+        (36.0..=40.0).contains(&d),
+        "freinage 100 → 0 en {d:.1} m (attendu 36 à 40)"
+    );
+    assert!(v.avant().dot(Vec3::NEG_Z) > 0.99, "freinage en ligne droite");
+}
+
+#[test]
+fn diametre_de_braquage() {
+    let sol = SolPlan::default();
+    let mut v = berline();
+    poser(&mut v, &sol);
+    let c = Commandes {
+        accelerateur: 0.15,
+        direction: 1.0,
+        ..Default::default()
+    };
+    // Lancé lentement, braqué à fond, puis on relève les positions sur un tour.
+    for _ in 0..(8.0 / DT) as usize {
+        v.avancer(DT, c, &Preferences::default(), &sol);
+    }
+    // Diamètre entre trottoirs : celui que décrit la roue avant extérieure (à gauche, en tournant à droite).
+    let exterieure = v
+        .roues
+        .iter()
+        .position(|r| r.essieu == 0 && r.cote < 0.0)
+        .expect("roue avant gauche");
+    let mut points = Vec::new();
+    for _ in 0..(20.0 / DT) as usize {
+        v.avancer(DT, c, &Preferences::default(), &sol);
+        points.push(v.origine() + v.rotation * v.centre_roue(exterieure));
+    }
+    let (min, max) = points
+        .iter()
+        .fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+    let diametre = 0.5 * ((max.x - min.x) + (max.z - min.z));
+    println!("diamètre de braquage {diametre:.2} m à {:.1} km/h", kmh(&v));
+    assert!(
+        (10.5..=12.5).contains(&diametre),
+        "diamètre {diametre:.2} m (attendu 11 à 12)"
+    );
+}
+
+#[test]
+fn immobile_a_l_arret_sur_le_plat_et_en_pente() {
+    let plat = SolPlan::default();
+    let mut v = berline();
+    poser(&mut v, &plat);
+    for _ in 0..(10.0 / DT) as usize {
+        v.avancer(DT, Commandes::default(), &Preferences::default(), &plat);
+        assert!(
+            v.vitesse.length() < 0.01,
+            "vitesse {} m/s sur le plat",
+            v.vitesse.length()
+        );
+    }
+    // Pente de 10 % (le sol monte vers −Z), frein à main serré, sans aide de maintien.
+    let pente = SolHauteur {
+        hauteur: |_x: f32, z: f32| -0.1 * z,
+        adherence: 1.0,
+    };
+    let mut prefs = Preferences::default();
+    prefs.aides.maintien_arret = false;
+    let mut v = berline();
+    let c = Commandes {
+        frein_a_main: 1.0,
+        ..Default::default()
+    };
+    for _ in 0..(3.0 / DT) as usize {
+        v.avancer(DT, c, &prefs, &pente);
+    }
+    let depart = v.centre;
+    for _ in 0..(10.0 / DT) as usize {
+        v.avancer(DT, c, &prefs, &pente);
+        assert!(
+            v.vitesse.length() < 0.01,
+            "vitesse {} m/s en pente",
+            v.vitesse.length()
+        );
+    }
+    assert!(
+        (v.centre - depart).length() < 0.05,
+        "glissé de {} m",
+        (v.centre - depart).length()
+    );
+}
+
+#[test]
+fn frein_moteur_plus_fort_en_rapport_court() {
+    let sol = SolPlan::default();
+    let ralentir = |rapport: i32| {
+        let mut v = berline();
+        poser(&mut v, &sol);
+        let prefs = Preferences {
+            boite: ModeBoite::Manuelle,
+            ..Default::default()
+        };
+        // Lancé à 60 km/h dans le rapport voulu.
+        let mut c = Commandes {
+            accelerateur: 1.0,
+            rapport: Some(1),
+            ..Default::default()
+        };
+        while kmh(&v) < 60.0 {
+            let r = if kmh(&v) > 35.0 { rapport.max(2) } else { 1 };
+            c.rapport = Some(r.min(rapport.max(1)));
+            v.avancer(DT, c, &prefs, &sol);
+        }
+        c.rapport = Some(rapport);
+        c.accelerateur = 0.0;
+        for _ in 0..(1.0 / DT) as usize {
+            v.avancer(DT, c, &prefs, &sol);
+        }
+        let avant = v.vitesse_avant();
+        for _ in 0..(3.0 / DT) as usize {
+            v.avancer(DT, c, &prefs, &sol);
+        }
+        avant - v.vitesse_avant()
+    };
+    let court = ralentir(2);
+    let long = ralentir(5);
+    println!("perte de vitesse en 3 s pied levé : 2e {court:.2} m/s, 5e {long:.2} m/s");
+    assert!(court > long * 1.5, "frein moteur 2e {court:.2} vs 5e {long:.2}");
+}
+
+#[test]
+fn pas_de_divergence_en_conduite_aleatoire() {
+    let sol = SolHauteur {
+        hauteur: |x: f32, z: f32| 0.4 * ops::sin(x * 0.07) * ops::cos(z * 0.05) + 0.15 * ops::sin(z * 0.6),
+        adherence: 1.0,
+    };
+    let mut v = berline();
+    let mut etat = 12345_u32;
+    let mut hasard = || {
+        etat ^= etat << 13;
+        etat ^= etat >> 17;
+        etat ^= etat << 5;
+        (etat >> 8) as f32 / 16_777_216.0
+    };
+    let mut c = Commandes::default();
+    for i in 0..(600.0 / DT) as usize {
+        if i % 64 == 0 {
+            c = Commandes {
+                accelerateur: hasard(),
+                frein: if hasard() > 0.8 { hasard() } else { 0.0 },
+                direction: hasard() * 2.0 - 1.0,
+                frein_a_main: if hasard() > 0.95 { 1.0 } else { 0.0 },
+                ..Default::default()
+            };
+        }
+        v.avancer(DT, c, &Preferences::default(), &sol);
+    }
+    assert_eq!(v.incidents, 0, "divergences");
+    assert!(v.centre.is_finite());
+}

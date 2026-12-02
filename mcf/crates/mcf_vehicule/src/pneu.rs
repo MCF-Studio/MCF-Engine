@@ -1,0 +1,158 @@
+//! Efforts du pneu au contact : courbes de glissement (Pacejka simplifié) combinées par une ellipse d'adhérence.
+//!
+//! Glissements normalisés par leur pic : `sx = κ / κ_pic` (longitudinal), `sy = tan α / tan α_pic` (latéral). Leur
+//! norme `s` donne l'effort total `μ Fz g(s)`, porté par la direction du glissement : un pneu qui patine ou qui
+//! freine fort tient moins en virage (et réciproquement), comme un vrai.
+//!
+//! `g(s) = sin(C atan(B s))` avec `B = tan(π / 2C)` : pic exactement en `s = 1` ; `C` est choisi pour que
+//! la glissade franche (`s → ∞`) garde la part `adherence_glissade` du pic.
+
+use bevy::math::ops;
+
+use crate::fiche::Pneu;
+
+/// Vitesse (m/s) sous laquelle les glissements sont calculés comme à cette vitesse : sans ce plancher, un véhicule
+/// presque arrêté aurait des glissements infinis (et tremblerait).
+pub const VITESSE_PLANCHER: f32 = 0.5;
+
+/// Courbe de glissement d'un pneu, précalculée depuis la fiche.
+#[derive(Debug, Clone, Copy)]
+pub struct CourbePneu {
+    /// Adhérence au pic.
+    pub mu: f32,
+    /// Glissement longitudinal au pic.
+    pub kappa_pic: f32,
+    /// tan de l'angle de dérive au pic.
+    pub tan_alpha_pic: f32,
+    b: f32,
+    c: f32,
+    /// Résistance au roulement.
+    pub roulement: f32,
+}
+
+/// Efforts au contact (N), dans le repère du contact : `x` vers l'avant de la roue, `y` vers sa droite.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Efforts {
+    /// Effort longitudinal (N).
+    pub x: f32,
+    /// Effort latéral (N).
+    pub y: f32,
+    /// Raideur longitudinale locale ∂Fx/∂(ω r) (N·s/m), toujours positive : sert à l'intégration implicite de la
+    /// rotation de la roue.
+    pub raideur_x: f32,
+    /// Glissement total normalisé (1 = pic) : fumée, crissement.
+    pub glissement: f32,
+}
+
+impl CourbePneu {
+    /// Courbe d'un pneu de la fiche.
+    pub fn nouvelle(p: &Pneu) -> Self {
+        // sin(C π/2) = part qui reste en glissade, avec C dans ]1, 2[.
+        let c = 2.0 - ops::asin(p.adherence_glissade.clamp(0.3, 0.99)) / std::f32::consts::FRAC_PI_2;
+        let b = ops::tan(std::f32::consts::FRAC_PI_2 / c);
+        Self {
+            mu: p.adherence,
+            kappa_pic: p.glissement_pic,
+            tan_alpha_pic: ops::tan(p.derive_pic_deg.to_radians()),
+            b,
+            c,
+            roulement: p.resistance_roulement,
+        }
+    }
+
+    /// Forme normalisée `g(s)` et sa pente.
+    fn forme(&self, s: f32) -> (f32, f32) {
+        let a = ops::atan(self.b * s);
+        let g = ops::sin(self.c * a);
+        let pente = ops::cos(self.c * a) * self.c * self.b / (1.0 + self.b * self.b * s * s);
+        (g, pente)
+    }
+
+    /// Efforts pour une charge `fz` (N), une vitesse du contact `vx`, `vy` (m/s, repère de la roue), une vitesse
+    /// de la bande de roulement `omega_r` (m/s) et une adhérence relative du sol `sol` (1 = sec de référence).
+    pub fn efforts(&self, fz: f32, vx: f32, vy: f32, omega_r: f32, sol: f32) -> Efforts {
+        if fz <= 0.0 {
+            return Efforts::default();
+        }
+        let v = vx.abs().max(VITESSE_PLANCHER);
+        let kappa = (omega_r - vx) / v;
+        let tan_alpha = vy / v;
+        let sx = kappa / self.kappa_pic;
+        let sy = tan_alpha / self.tan_alpha_pic;
+        let s = (sx * sx + sy * sy).sqrt();
+        let max = self.mu * sol * fz;
+        // Près de s = 0, g(s) / s → B C : limite exacte, sans division par zéro.
+        let (g, pente) = self.forme(s);
+        let rapport = if s > 1e-6 { g / s } else { self.b * self.c };
+        let x = max * rapport * sx;
+        let y = -max * rapport * sy;
+        // ∂Fx/∂(ω r) : à glissement purement longitudinal, max · g'(s) / (κ_pic v) ; la pente devient négative
+        // après le pic, on garde un minimum (la roue reste couplée au sol, sans instabilité).
+        let raideur_x = max * pente.max(0.05 * self.b * self.c) / (self.kappa_pic * v);
+        Efforts {
+            x,
+            y,
+            raideur_x,
+            glissement: s,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fiche::{BERLINE, Fiche};
+
+    fn courbe() -> CourbePneu {
+        CourbePneu::nouvelle(&Fiche::lire(BERLINE.as_bytes()).expect("fiche").pneu)
+    }
+
+    #[test]
+    fn le_pic_est_au_glissement_de_la_fiche() {
+        let c = courbe();
+        let fz = 4000.0;
+        let au_pic = c.efforts(fz, 20.0, 0.0, 20.0 * (1.0 + c.kappa_pic), 1.0).x;
+        assert!((au_pic - c.mu * fz).abs() < 1.0, "pic {au_pic}");
+        let avant = c.efforts(fz, 20.0, 0.0, 20.0 * (1.0 + 0.5 * c.kappa_pic), 1.0).x;
+        let apres = c.efforts(fz, 20.0, 0.0, 20.0 * (1.0 + 3.0 * c.kappa_pic), 1.0).x;
+        assert!(avant < au_pic && apres < au_pic);
+    }
+
+    #[test]
+    fn la_glissade_franche_garde_la_part_de_la_fiche() {
+        let c = courbe();
+        // Roue bloquée à 30 m/s.
+        let f = c.efforts(4000.0, 30.0, 0.0, 0.0, 1.0);
+        let part = -f.x / (c.mu * 4000.0);
+        assert!((0.7..0.85).contains(&part), "part en glissade {part}");
+    }
+
+    #[test]
+    fn l_ellipse_d_adherence_limite_l_effort_combine() {
+        let c = courbe();
+        let fz = 4000.0;
+        let f = c.efforts(fz, 20.0, 20.0 * c.tan_alpha_pic, 20.0 * (1.0 + c.kappa_pic), 1.0);
+        let total = (f.x * f.x + f.y * f.y).sqrt();
+        assert!(total <= c.mu * fz + 1.0, "effort combiné {total} > μ Fz");
+        // Freiner fort fait perdre du latéral.
+        let seul = c.efforts(fz, 20.0, 20.0 * c.tan_alpha_pic, 20.0, 1.0).y.abs();
+        assert!(f.y.abs() < seul);
+    }
+
+    #[test]
+    fn la_derive_donne_un_effort_qui_s_y_oppose() {
+        let c = courbe();
+        let f = c.efforts(4000.0, 20.0, 1.0, 20.0, 1.0);
+        assert!(f.y < 0.0, "glisse vers la droite → effort vers la gauche");
+        assert!(f.x.abs() < 1e-3);
+    }
+
+    #[test]
+    fn rien_sans_charge_et_rien_d_infini_a_l_arret() {
+        let c = courbe();
+        assert_eq!(c.efforts(0.0, 10.0, 3.0, 0.0, 1.0), Efforts::default());
+        let f = c.efforts(4000.0, 0.0, 0.0, 0.0, 1.0);
+        assert!(f.x.is_finite() && f.y.is_finite() && f.raideur_x.is_finite());
+        assert_eq!((f.x, f.y), (0.0, 0.0));
+    }
+}

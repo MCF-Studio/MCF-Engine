@@ -1,0 +1,83 @@
+//! Véhicules terrestres MCF : voitures, camions et remorques, motos, sur une base commune réglée par données.
+//!
+//! Spec : `mcf/docs/vehicule.md`. Repère du véhicule : Y en haut, **avant = −Z**, droite = +X, mètres.
+//!
+//! - Réglages d'un modèle : [`Fiche`] (`<modele>.vehicule.json`, validation stricte).
+//! - Simulation sans ECS : [`Vehicule::avancer`] (sous-pas, implicite pour les roues et l'embrayage).
+//! - ECS ([`McfVehiculePlugin`], sans rendu, aussi pour le serveur) : composants [`VehiculeSimule`],
+//!   [`Commandes`], [`Preferences`], intégrés en `FixedUpdate`, `Transform` recopié.
+
+pub mod fiche;
+pub mod physique;
+pub mod pneu;
+pub mod sol;
+pub mod transmission;
+
+use std::sync::Arc;
+
+use bevy::prelude::*;
+
+pub use fiche::{ErreurFiche, Fiche};
+pub use physique::{Aides, Commandes, Preferences, Roue, Vehicule};
+pub use sol::{Contact, Sol, SolHauteur, SolPlan};
+pub use transmission::{ModeBoite, Transmission};
+
+/// Véhicule simulé par le plugin.
+#[derive(Component, Debug, Clone)]
+#[require(Commandes, Preferences, Transform)]
+pub struct VehiculeSimule(pub Vehicule);
+
+impl VehiculeSimule {
+    /// Véhicule d'une fiche, posé à `origine` (au sol) avec l'orientation `rotation`.
+    pub fn nouveau(fiche: Arc<Fiche>, origine: Vec3, rotation: Quat) -> Self {
+        Self(Vehicule::nouveau(fiche, origine, rotation))
+    }
+}
+
+impl Component for Commandes {
+    const STORAGE_TYPE: bevy::ecs::component::StorageType = bevy::ecs::component::StorageType::Table;
+    type Mutability = bevy::ecs::component::Mutable;
+}
+
+impl Component for Preferences {
+    const STORAGE_TYPE: bevy::ecs::component::StorageType = bevy::ecs::component::StorageType::Table;
+    type Mutability = bevy::ecs::component::Mutable;
+}
+
+/// Sol vu par les véhicules du plugin. Par défaut un plan à 0 m ; le jeu le remplace (terrain, collisions).
+#[derive(Resource)]
+pub struct SolVehicules(pub Box<dyn Sol + Send + Sync>);
+
+impl Default for SolVehicules {
+    fn default() -> Self {
+        Self(Box::new(SolPlan::default()))
+    }
+}
+
+/// Systèmes de la simulation des véhicules (`FixedUpdate`).
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SimulationVehicules;
+
+/// Physique des véhicules (sans rendu : utilisable par le serveur dédié).
+pub struct McfVehiculePlugin;
+
+impl Plugin for McfVehiculePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<SolVehicules>()
+            .add_systems(FixedUpdate, simuler.in_set(SimulationVehicules));
+    }
+}
+
+/// Avance chaque véhicule d'un pas fixe et recopie son `Transform`.
+fn simuler(
+    temps: Res<Time>,
+    sol: Res<SolVehicules>,
+    mut vehicules: Query<(&mut VehiculeSimule, &Commandes, &Preferences, &mut Transform)>,
+) {
+    let dt = temps.delta_secs();
+    for (mut v, commandes, preferences, mut transform) in &mut vehicules {
+        v.0.avancer(dt, *commandes, preferences, sol.0.as_ref());
+        transform.translation = v.0.origine();
+        transform.rotation = v.0.rotation;
+    }
+}
