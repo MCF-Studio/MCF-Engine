@@ -21,6 +21,8 @@ pub const TR_MIN: f32 = std::f32::consts::TAU / 60.0;
 const ATTENTE_SENS_S: f32 = 0.35;
 /// Vitesse (m/s) sous laquelle le véhicule est considéré à l'arrêt pour changer de sens.
 const ARRET_M_S: f32 = 0.4;
+/// Temps minimal (s) entre la fin d'un passage et la décision du suivant (boîte auto).
+const DELAI_ENTRE_PASSAGES_S: f32 = 0.8;
 
 /// Boîte choisie par le joueur.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +85,9 @@ pub struct Transmission {
     pub omega_moteur: f32,
     /// Temps passé à l'arrêt avec l'intention de changer de sens (s).
     attente_sens: f32,
+    /// Temps depuis la fin du dernier passage (s) : la boîte auto ne repasse pas aussitôt (pas de pompage).
+    #[serde(default)]
+    depuis_passage: f32,
 }
 
 impl Transmission {
@@ -94,6 +99,7 @@ impl Transmission {
             passage_s: 0.0,
             omega_moteur: moteur.ralenti_tr_min * TR_MIN,
             attente_sens: 0.0,
+            depuis_passage: 0.0,
         }
     }
 
@@ -126,13 +132,22 @@ impl Transmission {
             self.passage_s = (self.passage_s - dt).max(0.0);
             if self.passage_s <= 0.0 {
                 self.rapport = self.rapport_vise;
+                self.depuis_passage = 0.0;
             }
+        } else {
+            self.depuis_passage += dt;
         }
     }
 
-    /// Boîte auto : choisit le rapport selon le régime et la charge, et le sens selon l'intention du conducteur.
-    /// `avant` et `arriere` sont les pédales d'intention (accélérateur, frein), `vitesse` la vitesse du véhicule
-    /// vers l'avant (m/s, négative en marche arrière).
+    /// Boîte auto : choisit le rapport selon la charge et le régime **imposé par les roues** (vitesse de l'arbre
+    /// de sortie, comme une vraie boîte), et le sens selon l'intention du conducteur. `avant` et `arriere` sont
+    /// les pédales d'intention (accélérateur, frein), `vitesse` la vitesse du véhicule vers l'avant (m/s, négative
+    /// en marche arrière), `omega_roues` la vitesse moyenne des roues motrices pondérée par leur part de couple
+    /// (rad/s).
+    ///
+    /// Le régime du moteur ne sert pas à décider : pendant un passage l'embrayage est ouvert et le moteur retombe
+    /// vers le ralenti ; juger sur lui faisait rétrograder en cascade juste après une montée (5 → 3 → 1 à 67 km/h).
+    #[allow(clippy::too_many_arguments)]
     pub fn piloter_auto(
         &mut self,
         moteur: &Moteur,
@@ -140,6 +155,7 @@ impl Transmission {
         avant: f32,
         arriere: f32,
         vitesse: f32,
+        omega_roues: f32,
         dt: f32,
     ) {
         if self.passage_s > 0.0 {
@@ -160,8 +176,13 @@ impl Transmission {
         if self.rapport < 1 {
             return;
         }
+        // Après un passage, la boîte attend avant d'en décider un autre (le temps que le véhicule réponde).
+        if self.depuis_passage < DELAI_ENTRE_PASSAGES_S {
+            return;
+        }
         let charge = avant.clamp(0.0, 1.0);
-        let tr = self.tr_min();
+        // Régime que les roues imposent au moteur sur le rapport engagé (embrayage collé).
+        let tr = omega_roues * rapport_total(boite, self.rapport) / TR_MIN;
         let rupteur = moteur.rupteur_tr_min;
         let monte = (rupteur * (0.45 + 0.47 * charge)).max(moteur.ralenti_tr_min * 2.2);
         let n = boite.rapports.len() as i32;
@@ -246,23 +267,50 @@ mod tests {
         assert_eq!(m.gaz(6600.0, 1.0), 0.0, "coupure au rupteur");
     }
 
+    /// Vitesse des roues (rad/s) qui impose `tr_min` au moteur sur le rapport `r`.
+    fn roues(f: &Fiche, r: i32, tr_min: f32) -> f32 {
+        tr_min * TR_MIN / rapport_total(&f.boite, r)
+    }
+
     #[test]
     fn boite_auto_monte_et_ne_redescend_pas_aussitot() {
         let f = fiche();
         let mut t = Transmission::nouvelle(&f.moteur);
-        t.omega_moteur = 6200.0 * TR_MIN;
-        t.piloter_auto(&f.moteur, &f.boite, 1.0, 0.0, 10.0, 0.01);
+        t.depuis_passage = 10.0;
+        t.piloter_auto(&f.moteur, &f.boite, 1.0, 0.0, 10.0, roues(&f, 1, 6200.0), 0.01);
         assert_eq!(t.rapport_vise, 2, "montée en 2e à pleine charge");
         t.avancer(1.0);
         assert_eq!(t.rapport, 2);
-        // Régime juste après la montée : celui d'avant × 2,10 / 3,60.
-        t.omega_moteur = 6200.0 * 2.10 / 3.60 * TR_MIN;
-        t.piloter_auto(&f.moteur, &f.boite, 1.0, 0.0, 10.0, 0.01);
+        t.avancer(1.0);
+        // Même vitesse de roues après la montée : régime × 2,10 / 3,60, pas de redescente (hystérésis).
+        let w = roues(&f, 1, 6200.0);
+        t.piloter_auto(&f.moteur, &f.boite, 1.0, 0.0, 10.0, w, 0.01);
         assert_eq!(t.rapport_vise, 2, "pas de redescente aussitôt (hystérésis)");
-        // Pied levé, régime bas : descente.
-        t.omega_moteur = 1300.0 * TR_MIN;
-        t.piloter_auto(&f.moteur, &f.boite, 0.0, 0.0, 4.0, 0.01);
+        // Pied levé, roues lentes : descente.
+        t.piloter_auto(&f.moteur, &f.boite, 0.0, 0.0, 4.0, roues(&f, 2, 1300.0), 0.01);
         assert_eq!(t.rapport_vise, 1);
+    }
+
+    #[test]
+    fn boite_auto_ignore_le_moteur_qui_retombe_pendant_un_passage() {
+        let f = fiche();
+        let mut t = Transmission::nouvelle(&f.moteur);
+        t.rapport = 4;
+        t.rapport_vise = 4;
+        t.depuis_passage = 10.0;
+        // 80 km/h en 4e, pied à moitié : le moteur est retombé au ralenti (embrayage ouvert juste avant).
+        t.omega_moteur = f.moteur.ralenti_tr_min * TR_MIN;
+        let w = 80.0 / 3.6 / 0.34;
+        t.piloter_auto(&f.moteur, &f.boite, 0.4, 0.0, 80.0 / 3.6, w, 0.01);
+        assert_eq!(
+            t.rapport_vise, 4,
+            "pas de rétrogradage sur un régime moteur trompeur"
+        );
+        // Juste après un passage : aucune décision pendant le délai.
+        t.passer(&f.boite, 5);
+        t.avancer(1.0);
+        t.piloter_auto(&f.moteur, &f.boite, 0.0, 0.0, 20.0, roues(&f, 5, 1000.0), 0.01);
+        assert_eq!(t.rapport_vise, 5, "délai entre deux passages");
     }
 
     #[test]
@@ -270,13 +318,13 @@ mod tests {
         let f = fiche();
         let mut t = Transmission::nouvelle(&f.moteur);
         for _ in 0..50 {
-            t.piloter_auto(&f.moteur, &f.boite, 0.0, 1.0, 0.0, 0.01);
+            t.piloter_auto(&f.moteur, &f.boite, 0.0, 1.0, 0.0, 0.0, 0.01);
         }
         assert_eq!(t.rapport_vise, -1);
         t.avancer(1.0);
         assert!(t.demultiplication(&f.boite) < 0.0);
         for _ in 0..50 {
-            t.piloter_auto(&f.moteur, &f.boite, 1.0, 0.0, 0.0, 0.01);
+            t.piloter_auto(&f.moteur, &f.boite, 1.0, 0.0, 0.0, 0.0, 0.01);
         }
         assert_eq!(t.rapport_vise, 1);
     }

@@ -328,9 +328,25 @@ impl Vehicule {
             (c.accelerateur, c.frein)
         };
         if auto {
+            // Vitesse de l'arbre de sortie, vue des roues motrices (part de couple × ω).
+            let omega_roues: f32 = self
+                .roues
+                .iter()
+                .map(|r| {
+                    let sur_essieu = self.roues.iter().filter(|q| q.essieu == r.essieu).count() as f32;
+                    fiche.part_couple(r.essieu) / sur_essieu * r.omega
+                })
+                .sum();
             let boite = fiche.boite.clone();
-            self.transmission
-                .piloter_auto(&fiche.moteur, &boite, c.accelerateur, c.frein, vitesse_avant, h);
+            self.transmission.piloter_auto(
+                &fiche.moteur,
+                &boite,
+                c.accelerateur,
+                c.frein,
+                vitesse_avant,
+                omega_roues,
+                h,
+            );
         }
         self.transmission.avancer(h);
         // Maintien à l'arrêt : sans pédale d'accélérateur, un véhicule presque arrêté est tenu.
