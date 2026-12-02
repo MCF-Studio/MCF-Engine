@@ -124,9 +124,34 @@ pub fn reglage_optimal(voile: &Voile, vent: Vec3) -> f32 {
     meilleur.1
 }
 
+/// Qualité du réglage courant de `voile` pour le vent apparent `vent` (repère du navire) : poussée vers l'avant
+/// obtenue rapportée à celle du réglage optimal, de 0 (rien, ou à contre) à 1 (bien réglée). Pour le mode expert :
+/// le joueur règle lui-même, le jeu lui montre ce qu'il en tire.
+pub fn qualite_reglage(voile: &Voile, vent: Vec3) -> f32 {
+    let score = |r: f32| {
+        let (f, _, _) = force_voile(vent, voile.normale(r), 1.0);
+        f.x - 0.15 * f.z.abs()
+    };
+    let meilleur = score(reglage_optimal(voile, vent));
+    if meilleur <= 1e-6 {
+        return 0.0;
+    }
+    (score(voile.reglage_deg) / meilleur).clamp(0.0, 1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn le_reglage_optimal_vaut_un_et_le_contre_reglage_moins() {
+        let mut v = foc();
+        let vent = Vec3::new(-4.0, 0.0, 8.0);
+        v.reglage_deg = reglage_optimal(&v, vent);
+        assert!((qualite_reglage(&v, vent) - 1.0).abs() < 1e-4);
+        v.reglage_deg = -v.reglage_deg;
+        assert!(qualite_reglage(&v, vent) < 0.9, "{}", qualite_reglage(&v, vent));
+    }
 
     fn foc() -> Voile {
         Voile {

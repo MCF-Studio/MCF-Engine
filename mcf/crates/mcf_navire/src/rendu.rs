@@ -133,7 +133,19 @@ impl Plugin for McfNavireRenduPlugin {
         embedded_asset!(app, "voile.wesl");
         app.add_plugins(MaterialPlugin::<MateriauVoile>::default())
             .add_systems(Startup, creer_ecume)
-            .add_systems(Update, (crate::auto::construire, voiles, sillage).chain());
+            .init_resource::<crate::pavillon::ReglagesPavillon>()
+            .register_type::<crate::pavillon::ReglagesPavillon>()
+            .add_systems(
+                Update,
+                (
+                    crate::auto::construire,
+                    voiles,
+                    sillage,
+                    crate::pavillon::animer,
+                    crate::pavillon::orienter_girouettes,
+                )
+                    .chain(),
+            );
     }
 }
 

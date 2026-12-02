@@ -139,6 +139,15 @@ pub fn interface(
             {
                 edition.promenade = !edition.promenade;
             }
+            if ui
+                .selectable_label(edition.navigation, "⛵ Naviguer (N)")
+                .on_hover_text(
+                    "Met le voilier pirate et la goélette à l'eau près de la vue 3D (la carte doit avoir une mer) :                      Q / D barre, Z / S toile, Tab change de navire.",
+                )
+                .clicked()
+            {
+                edition.navigation = !edition.navigation;
+            }
             ui.separator();
             super::bibliotheque::bouton(ui, &mut etat_biblio);
             ui.separator();

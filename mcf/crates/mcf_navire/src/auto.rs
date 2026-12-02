@@ -31,6 +31,11 @@ pub struct NavireAuto {
     pub mots_espars: Vec<String>,
     /// Pas de la carène (m) : 0,5 m pour un voilier de 15 m.
     pub pas_carene_m: f32,
+    /// Mots qui désignent un pavillon ou une flamme (début du premier mot du nom) : il flotte au vent apparent
+    /// (voir [`crate::pavillon`]). Vide : pas d'animation (le jeu fournit son propre indicateur de vent).
+    pub mots_pavillons: Vec<String>,
+    /// Indicateur de vent ajouté au navire (voir [`crate::pavillon`]).
+    pub indicateur_vent: crate::pavillon::IndicateurVent,
 }
 
 impl Default for NavireAuto {
@@ -60,6 +65,10 @@ impl Default for NavireAuto {
                 .map(String::from)
                 .to_vec(),
             pas_carene_m: 0.5,
+            mots_pavillons: ["pavillon", "drapeau", "flamme", "flag", "pennant"]
+                .map(String::from)
+                .to_vec(),
+            indicateur_vent: crate::pavillon::IndicateurVent::default(),
         }
     }
 }
@@ -164,7 +173,8 @@ pub(crate) fn construire(
     maillages_q: Query<&Mesh3d>,
     standards: Query<(), With<MeshMaterial3d<StandardMaterial>>>,
     meteo_mats: Option<Res<Assets<MateriauMeteo>>>,
-    maillages: Res<Assets<Mesh>>,
+    mut maillages: ResMut<Assets<Mesh>>,
+    mut materiaux_girouette: ResMut<Assets<StandardMaterial>>,
     mut attente: Local<std::collections::HashMap<Entity, u8>>,
 ) {
     for (racine, auto, gt_racine) in &racines {
@@ -216,11 +226,20 @@ pub(crate) fn construire(
             }
         }
         let coque = auto.nom_coque.to_lowercase();
+        let est_coque = |n: &str| n.split_whitespace().any(|m| m.starts_with(&coque));
         let sommets_coque: Vec<Vec3> = pieces
             .iter()
-            .filter(|(n, _)| n.split_whitespace().any(|m| m.starts_with(&coque)))
+            .filter(|(n, _)| est_coque(n))
             .flat_map(|(_, p)| p.sommets.iter().copied())
             .collect();
+        // Volume d'où l'eau de l'océan est chassée : la vague ne traverse jamais la coque.
+        let triangles_coque: Vec<[Vec3; 3]> = pieces
+            .iter()
+            .filter(|(n, _)| est_coque(n))
+            .flat_map(|(_, p)| p.triangles.iter().copied())
+            .collect();
+        let etanche = mcf_meteo::ProfilCoque::depuis_triangles(&triangles_coque)
+            .map(|p| mcf_meteo::CoqueEtanche(std::sync::Arc::new(p)));
         let Some(carene) = Carene::depuis_sommets(&sommets_coque, auto.pas_carene_m) else {
             warn!(
                 "Navire : coque « {} » introuvable ou trop petite dans le modèle.",
@@ -310,6 +329,94 @@ pub(crate) fn construire(
             voiles.len(),
             voiles.iter().map(|v| v.surface_m2).sum::<f32>()
         );
+        // Pavillons : regroupés par nœud, guindant du côté du mât le plus proche à leur hauteur.
+        let mut pavillons: Vec<(String, Vec<&Piece>)> = Vec::new();
+        for (n, p) in pieces.iter().filter(|(n, _)| debute(n, &auto.mots_pavillons)) {
+            let cle = n.split_whitespace().next().unwrap_or(n).to_owned();
+            match pavillons.iter_mut().find(|(c, _)| *c == cle) {
+                Some((_, v)) => v.push(p),
+                None => pavillons.push((cle, vec![p])),
+            }
+        }
+        let sommets_mats: Vec<Vec3> = pieces
+            .iter()
+            .filter(|(n, _)| est_mat(n))
+            .flat_map(|(_, p)| p.sommets.iter().copied())
+            .collect();
+        let mut a_animer = Vec::new();
+        for (k, (_, morceaux)) in pavillons.iter().enumerate() {
+            let (a, b) = englobant(morceaux.iter().flat_map(|p| p.sommets.iter().copied()));
+            let milieu_y = (a.y + b.y) * 0.5;
+            let pres: Vec<f32> = sommets_mats
+                .iter()
+                .filter(|s| (s.y - milieu_y).abs() < 3.0)
+                .map(|s| s.x)
+                .collect();
+            let mat_x = if pres.is_empty() {
+                (a.x + b.x) * 0.5
+            } else {
+                pres.iter().sum::<f32>() / pres.len() as f32
+            };
+            // Le guindant est le bout le plus proche du mât ; le bout libre part de l'autre côté.
+            let (guindant_x, sens) = if (a.x - mat_x).abs() <= (b.x - mat_x).abs() {
+                (a.x, 1.0)
+            } else {
+                (b.x, -1.0)
+            };
+            for p in morceaux {
+                let (Ok(m), Ok((_, gt, _, _))) = (maillages_q.get(p.entite), noeuds.get(p.entite)) else {
+                    continue;
+                };
+                let Some(copie) = maillages.get(&m.0).cloned() else {
+                    continue;
+                };
+                let rel = inverse * gt.affine();
+                a_animer.push((
+                    p.entite,
+                    crate::pavillon::Pavillon {
+                        navire: racine,
+                        maillage: Handle::default(),
+                        repos: p.sommets.clone(),
+                        vers_maillage: rel.inverse(),
+                        guindant_x,
+                        sens,
+                        bas_y: a.y,
+                        plan_z: (a.z + b.z) * 0.5,
+                        longueur: (b.x - a.x).max(0.1),
+                        phase: k as f32 * 2.1 + racine.index_u32() as f32 * 0.37,
+                    },
+                    copie,
+                ));
+            }
+        }
+        let a_un_pavillon = !a_animer.is_empty();
+        for (e, mut pavillon, copie) in a_animer {
+            let h = maillages.add(copie);
+            pavillon.maillage = h.clone();
+            commandes.entity(e).insert((Mesh3d(h), pavillon));
+        }
+        // Girouette en tête du plus haut mât : toujours, ou seulement sans pavillon (réglage du navire).
+        let girouette = match auto.indicateur_vent {
+            crate::pavillon::IndicateurVent::Aucun => false,
+            crate::pavillon::IndicateurVent::Girouette => true,
+            crate::pavillon::IndicateurVent::Auto => !a_un_pavillon,
+        };
+        if girouette {
+            let tete = sommets_mats
+                .iter()
+                .copied()
+                .max_by(|a, b| a.y.total_cmp(&b.y))
+                .unwrap_or(Vec3::new(0.0, carene.max.y + 6.0, 0.0));
+            let longueur = (carene.max.x - carene.min.x).max(1.0);
+            crate::pavillon::poser_girouette(
+                &mut commandes,
+                &mut maillages,
+                &mut materiaux_girouette,
+                racine,
+                Vec3::new(tete.x, tete.y + 0.15, 0.0),
+                (longueur * 0.07).clamp(0.5, 2.5),
+            );
+        }
         let navire = Navire::nouveau(carene, masse, None, voiles.clone());
         // Vergues : chacune suit la voile carrée dont le haut est le plus proche sous elle.
         let vergues: Vec<(Entity, Vec3)> = descendants
@@ -411,6 +518,9 @@ pub(crate) fn construire(
             Sillage::default(),
         ));
         commandes.entity(racine).insert_if_new(crate::Barre::default());
+        if let Some(c) = etanche {
+            commandes.entity(racine).insert(c);
+        }
     }
 }
 

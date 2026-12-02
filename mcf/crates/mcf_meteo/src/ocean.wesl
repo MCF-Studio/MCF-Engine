@@ -50,6 +50,47 @@ struct ExtensionOcean {
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var echantillonneur: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var derivees_fft: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var carte_rivage: texture_2d<f32>;
+// Coques étanches (`coques.rs`) : [nombre], puis par coque 3 lignes monde → coque et [x min, y min, x max, y max].
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var<storage, read> coques: array<vec4<f32>>;
+// Demi-largeurs des profils : NX × NY par coque, par paquets de 4.
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var<storage, read> largeurs_coques: array<vec4<f32>>;
+
+const COQUE_NX: u32 = 48u;
+const COQUE_NY: u32 = 24u;
+// Retrait vers l'intérieur (m) : l'eau va jusqu'au bordé, sans jamais le dépasser vers l'extérieur.
+const COQUE_MARGE: f32 = 0.02;
+
+fn largeur_coque(k: u32, i: u32, j: u32) -> f32 {
+    let n = k * COQUE_NX * COQUE_NY + j * COQUE_NX + i;
+    return largeurs_coques[n / 4u][n % 4u];
+}
+
+// Le point (monde) est-il dans une coque étanche ? Même calcul que `ProfilCoque::contient`.
+fn dans_une_coque(p: vec3<f32>) -> bool {
+    let nombre = u32(coques[0].x);
+    for (var k = 0u; k < nombre; k++) {
+        let b = 1u + k * 4u;
+        let q = vec4<f32>(p, 1.0);
+        let l = vec3<f32>(dot(coques[b], q), dot(coques[b + 1u], q), dot(coques[b + 2u], q));
+        let bo = coques[b + 3u];
+        if (l.x <= bo.x || l.x >= bo.z || l.y <= bo.y) {
+            continue;
+        }
+        // Au-dessus de la coque : son emprise (ligne du haut), sur toute la hauteur.
+        let fx = (l.x - bo.x) / (bo.z - bo.x) * f32(COQUE_NX - 1u);
+        let fy = (min(l.y, bo.w) - bo.y) / (bo.w - bo.y) * f32(COQUE_NY - 1u);
+        let i = min(u32(fx), COQUE_NX - 2u);
+        let j = min(u32(fy), COQUE_NY - 2u);
+        let sx = fx - f32(i);
+        let sy = fy - f32(j);
+        let bas = mix(largeur_coque(k, i, j), largeur_coque(k, i + 1u, j), sx);
+        let haut = mix(largeur_coque(k, i, j + 1u), largeur_coque(k, i + 1u, j + 1u), sx);
+        if (abs(l.z) < mix(bas, haut, sy) - COQUE_MARGE) {
+            return true;
+        }
+    }
+    return false;
+}
 
 const TAU: f32 = 6.28318530718;
 
@@ -439,6 +480,10 @@ fn fragment(
     in: VertexOutput,
     @builtin(front_facing) is_front: bool,
 ) -> FragmentOutput {
+    // Jamais d'eau dans une coque (pont, pavois, cale) : la vague s'arrête au bordé.
+    if (dans_une_coque(in.world_position.xyz)) {
+        discard;
+    }
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
     // Point au repos approché (on retire le déplacement horizontal de la houle), puis normale par pixel.

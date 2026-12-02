@@ -9,6 +9,8 @@
 //! envoyée au shader (fond, distance signée au rivage, normale) ; la houle s'atténue en eau peu profonde, les
 //! vagues de bord déferlent, l'eau laisse voir le fond près du bord et l'écume borde le rivage.
 
+use std::sync::Arc;
+
 use bevy::asset::{AssetPath, RenderAssetUsages, embedded_asset, embedded_path};
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::light::NotShadowCaster;
@@ -17,11 +19,13 @@ use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 use bevy::tasks::futures::check_ready;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
 
 use crate::MiseAJourMeteo;
+use crate::coques::{CoqueEtanche, MAX_COQUES, NX, NY};
 use crate::etat::EtatMeteo;
 use crate::houle::Ocean;
 use crate::ocean_fft::{McfOceanFftPlugin, ReglagesFft, TexturesOcean};
@@ -125,6 +129,13 @@ pub struct ExtensionOcean {
     /// Grille du rivage : (fond, distance signée, normale x, normale z), lue sans filtrage.
     #[texture(104, sample_type = "float", filterable = false)]
     pub rivage: Handle<Image>,
+    /// Coques étanches (voir [`crate::coques`]) : `[nombre, -, -, -]`, puis par coque 3 lignes de la transformation
+    /// monde → coque et `[x min, y min, x max, y max]`.
+    #[storage(105, read_only)]
+    pub coques: Handle<ShaderBuffer>,
+    /// Demi-largeurs des profils des coques, `NX × NY` par coque, par paquets de 4.
+    #[storage(106, read_only)]
+    pub largeurs: Handle<ShaderBuffer>,
 }
 
 impl MaterialExtension for ExtensionOcean {
@@ -198,6 +209,11 @@ impl Plugin for McfOceanPlugin {
                 (mettre_a_jour_rivage, mettre_a_jour_ocean)
                     .chain()
                     .after(MiseAJourMeteo),
+            )
+            // Après la propagation des transformations : la coque est à sa place de cette image.
+            .add_systems(
+                PostUpdate,
+                envoyer_coques.after(bevy::transform::TransformSystems::Propagate),
             );
     }
 }
@@ -206,6 +222,18 @@ impl Plugin for McfOceanPlugin {
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct SurfaceOcean;
 
+/// Tampons des coques étanches, partagés par toutes les surfaces d'océan.
+#[derive(Resource, Debug, Clone)]
+pub struct TamponsCoques {
+    coques: Handle<ShaderBuffer>,
+    largeurs: Handle<ShaderBuffer>,
+}
+
+/// Taille du tampon des coques (vec4).
+const TAILLE_COQUES: usize = 1 + MAX_COQUES * 4;
+/// Taille du tampon des demi-largeurs (vec4).
+const TAILLE_LARGEURS: usize = MAX_COQUES * NX * NY / 4;
+
 fn creer_ocean(
     mut commandes: Commands,
     reglages: Res<ReglagesOcean>,
@@ -213,7 +241,13 @@ fn creer_ocean(
     mut materiaux: ResMut<Assets<MateriauOcean>>,
     textures: Res<TexturesOcean>,
     mut images: ResMut<Assets<Image>>,
+    mut tampons: ResMut<Assets<ShaderBuffer>>,
 ) {
+    let coques = TamponsCoques {
+        coques: tampons.add(ShaderBuffer::from(vec![[0.0_f32; 4]; TAILLE_COQUES])),
+        largeurs: tampons.add(ShaderBuffer::from(vec![[0.0_f32; 4]; TAILLE_LARGEURS])),
+    };
+    commandes.insert_resource(coques.clone());
     let rivage = images.add(image_rivage(1, vec![[0.0, -LOIN, 0.0, 0.0], [0.0; 4]]));
     commandes.insert_resource(TextureRivage(rivage.clone()));
     let eau = StandardMaterial {
@@ -235,6 +269,8 @@ fn creer_ocean(
                 deplacement: textures.deplacement.clone(),
                 derivees: textures.derivees.clone(),
                 rivage,
+                coques: coques.coques,
+                largeurs: coques.largeurs,
             },
         })),
         Transform::IDENTITY,
@@ -385,6 +421,64 @@ fn mettre_a_jour_ocean(
         if let Some(mut mat) = materiaux.get_mut(&m.0) {
             mat.extension.uniformes = u;
         }
+    }
+}
+
+/// Envoie au GPU les coques étanches visibles les plus proches de la caméra météo : transformations à chaque
+/// image, profils seulement quand la liste des coques change.
+#[allow(clippy::type_complexity)]
+fn envoyer_coques(
+    coques: Query<(&CoqueEtanche, &GlobalTransform, Option<&InheritedVisibility>)>,
+    cameras: Query<(&GlobalTransform, Has<crate::CameraMeteo>), With<Camera3d>>,
+    tampons: Option<Res<TamponsCoques>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+    mut envoyees: Local<Vec<usize>>,
+    mut vide: Local<bool>,
+) {
+    let Some(tampons) = tampons else { return };
+    let centre = crate::centre_meteo(&cameras);
+    let mut proches: Vec<(f32, &CoqueEtanche, &GlobalTransform)> = coques
+        .iter()
+        .filter(|(_, _, v)| v.is_none_or(|v| v.get()))
+        .map(|(c, t, _)| (t.translation().distance_squared(centre), c, t))
+        .collect();
+    if proches.is_empty() && *vide {
+        return;
+    }
+    *vide = proches.is_empty();
+    proches.sort_by(|a, b| a.0.total_cmp(&b.0));
+    proches.truncate(MAX_COQUES);
+    let mut donnees = vec![[0.0_f32; 4]; TAILLE_COQUES];
+    donnees[0][0] = proches.len() as f32;
+    for (k, (_, c, t)) in proches.iter().enumerate() {
+        // Monde → coque : lignes de la matrice affine inverse.
+        let m = Mat4::from(t.affine().inverse());
+        let base = 1 + k * 4;
+        for r in 0..3 {
+            donnees[base + r] = m.row(r).to_array();
+        }
+        donnees[base + 3] = [c.0.min.x, c.0.min.y, c.0.max.x, c.0.max.y];
+    }
+    if let Some(mut b) = buffers.get_mut(&tampons.coques)
+        && let Some(d) = b.cast_slice_mut::<[f32; 4]>()
+    {
+        d.copy_from_slice(&donnees);
+    }
+    let liste: Vec<usize> = proches
+        .iter()
+        .map(|(_, c, _)| Arc::as_ptr(&c.0) as usize)
+        .collect();
+    if *envoyees != liste {
+        let mut largeurs = vec![0.0_f32; TAILLE_LARGEURS * 4];
+        for (k, (_, c, _)) in proches.iter().enumerate() {
+            largeurs[k * NX * NY..(k + 1) * NX * NY].copy_from_slice(&c.0.largeurs);
+        }
+        if let Some(mut b) = buffers.get_mut(&tampons.largeurs)
+            && let Some(d) = b.cast_slice_mut::<f32>()
+        {
+            d.copy_from_slice(&largeurs);
+        }
+        *envoyees = liste;
     }
 }
 

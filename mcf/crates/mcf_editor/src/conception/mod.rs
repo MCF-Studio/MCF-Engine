@@ -15,6 +15,7 @@ mod gizmo;
 mod marqueurs;
 mod meteo;
 mod modeles;
+pub mod navires;
 mod notifications;
 mod outils;
 mod paysage;
@@ -352,6 +353,8 @@ pub struct Edition {
     pub disposition: Disposition,
     /// Promenade en cours (personnage au sol, voir `promenade`).
     pub promenade: bool,
+    /// Navigation en cours (navire piloté, voir `navires`).
+    pub navigation: bool,
     /// Point de la carte sous la souris (m) et son altitude.
     pub curseur: Option<(P2, f64)>,
     /// Accroche des tracés aux routes existantes (désactivable avec Alt).
@@ -448,6 +451,7 @@ impl Default for Edition {
             glisse: None,
             disposition: Disposition::Perspective,
             promenade: false,
+            navigation: false,
             curseur: None,
             accroche: true,
             chemin: String::new(),
@@ -579,6 +583,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         textures::TexturesPlugin,
         references::ReferencesPlugin,
         promenade::PromenadePlugin,
+        navires::NaviresPlugin,
         gizmo::GizmoPlugin,
         modeles::ModelesPlugin,
         decor::DecorPlugin,
@@ -598,6 +603,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
             paysage::noms,
             ui::interface,
             meteo::fenetre,
+            navires::tableau,
             outils::dessiner_rectangle,
             notifications::afficher,
         )
