@@ -1,0 +1,132 @@
+{
+  "format": "mcfui",
+  "version": 1,
+  "nom": "Options",
+  "reference": [1920, 1080],
+  "elements": [
+    {
+      "id": "c3e5a70900000001",
+      "nom": "Fond",
+      "taille": [1920, 1080],
+      "remplir": [0, 0, 0, 0],
+      "contenu": { "panneau": { "fond": [0.04, 0.05, 0.07, 1.0] } }
+    },
+    {
+      "id": "c3e5a70900000002",
+      "nom": "Titre",
+      "parent": "c3e5a70900000001",
+      "ancre": [0.5, 0.08],
+      "taille": [800, 80],
+      "contenu": { "texte": { "texte": "Options", "taille": 56, "gras": true, "alignement": "centre", "vertical": "centre" } }
+    },
+    {
+      "id": "c3e5a70900000003",
+      "nom": "Onglets",
+      "parent": "c3e5a70900000001",
+      "ancre": [0.5, 0.55],
+      "taille": [1000, 720],
+      "contenu": { "onglets": { "onglets": ["Général", "Son", "Joueurs"], "arrondi": 12, "action": "options.onglet" } }
+    },
+    {
+      "id": "c3e5a70900000010",
+      "nom": "Page général",
+      "parent": "c3e5a70900000003",
+      "taille": [1000, 672],
+      "remplir": [0, 0, 0, 0],
+      "contenu": { "panneau": { "fond": [0, 0, 0, 0], "disposition": "colonne", "ecart": 22, "marge_interne": 40 } }
+    },
+    {
+      "id": "c3e5a70900000011",
+      "nom": "Pseudo",
+      "parent": "c3e5a70900000010",
+      "taille": [600, 56],
+      "contenu": { "saisie": { "indice": "Votre pseudo", "arrondi": 8, "max_caracteres": 20, "filtre": "alphanumerique", "action": "options.pseudo" } }
+    },
+    {
+      "id": "c3e5a70900000012",
+      "nom": "Qualité",
+      "parent": "c3e5a70900000010",
+      "taille": [600, 52],
+      "contenu": { "choix": { "options": ["Basse", "Moyenne", "Haute", "Ultra"], "choisi": 2, "arrondi": 8, "action": "options.qualite" } }
+    },
+    {
+      "id": "c3e5a70900000013",
+      "nom": "Plein écran",
+      "parent": "c3e5a70900000010",
+      "taille": [600, 40],
+      "contenu": { "case": { "texte": "Plein écran", "cochee": true, "action": "options.plein_ecran" } }
+    },
+    {
+      "id": "c3e5a70900000014",
+      "nom": "Synchro verticale",
+      "parent": "c3e5a70900000010",
+      "taille": [600, 40],
+      "contenu": { "case": { "texte": "Synchronisation verticale", "action": "options.vsync" } }
+    },
+    {
+      "id": "c3e5a70900000020",
+      "nom": "Page son",
+      "parent": "c3e5a70900000003",
+      "taille": [1000, 672],
+      "remplir": [0, 0, 0, 0],
+      "contenu": { "panneau": { "fond": [0, 0, 0, 0], "disposition": "colonne", "ecart": 14, "marge_interne": 40 } }
+    },
+    {
+      "id": "c3e5a70900000021",
+      "nom": "Libellé volume",
+      "parent": "c3e5a70900000020",
+      "taille": [600, 36],
+      "contenu": { "texte": { "texte": "Volume général", "taille": 24 } }
+    },
+    {
+      "id": "c3e5a70900000022",
+      "nom": "Volume",
+      "parent": "c3e5a70900000020",
+      "taille": [600, 32],
+      "contenu": { "curseur": { "max": 100, "valeur": 80, "pas": 1, "action": "options.volume" } }
+    },
+    {
+      "id": "c3e5a70900000023",
+      "nom": "Libellé musique",
+      "parent": "c3e5a70900000020",
+      "taille": [600, 36],
+      "contenu": { "texte": { "texte": "Musique", "taille": 24 } }
+    },
+    {
+      "id": "c3e5a70900000024",
+      "nom": "Musique",
+      "parent": "c3e5a70900000020",
+      "taille": [600, 32],
+      "contenu": { "curseur": { "max": 1, "valeur": 0.4, "action": "options.musique" } }
+    },
+    {
+      "id": "c3e5a70900000030",
+      "nom": "Page joueurs",
+      "parent": "c3e5a70900000003",
+      "taille": [1000, 672],
+      "remplir": [40, 40, 40, 40],
+      "contenu": { "panneau": { "fond": [0, 0, 0, 0.25], "arrondi": 10, "disposition": "colonne", "ecart": 8, "marge_interne": 12, "alignement": "centre", "defilement": true } }
+    },
+    { "id": "c3e5a70900000031", "nom": "Joueur 1", "parent": "c3e5a70900000030", "taille": [860, 52], "contenu": { "bouton": { "texte": "Aroun", "fond": [0.16, 0.18, 0.22, 1], "fond_survol": [0.24, 0.27, 0.33, 1], "fond_appui": [0.12, 0.13, 0.16, 1], "arrondi": 6, "action": "joueurs.1" } } },
+    { "id": "c3e5a70900000032", "nom": "Joueur 2", "parent": "c3e5a70900000030", "taille": [860, 52], "contenu": { "bouton": { "texte": "Joaquine", "fond": [0.16, 0.18, 0.22, 1], "fond_survol": [0.24, 0.27, 0.33, 1], "fond_appui": [0.12, 0.13, 0.16, 1], "arrondi": 6, "action": "joueurs.2" } } },
+    { "id": "c3e5a70900000033", "nom": "Joueur 3", "parent": "c3e5a70900000030", "taille": [860, 52], "contenu": { "bouton": { "texte": "Joueur 3", "fond": [0.16, 0.18, 0.22, 1], "fond_survol": [0.24, 0.27, 0.33, 1], "fond_appui": [0.12, 0.13, 0.16, 1], "arrondi": 6, "action": "joueurs.3" } } },
+    { "id": "c3e5a70900000034", "nom": "Joueur 4", "parent": "c3e5a70900000030", "taille": [860, 52], "contenu": { "bouton": { "texte": "Joueur 4", "fond": [0.16, 0.18, 0.22, 1], "fond_survol": [0.24, 0.27, 0.33, 1], "fond_appui": [0.12, 0.13, 0.16, 1], "arrondi": 6, "action": "joueurs.4" } } },
+    { "id": "c3e5a70900000035", "nom": "Joueur 5", "parent": "c3e5a70900000030", "taille": [860, 52], "contenu": { "bouton": { "texte": "Joueur 5", "fond": [0.16, 0.18, 0.22, 1], "fond_survol": [0.24, 0.27, 0.33, 1], "fond_appui": [0.12, 0.13, 0.16, 1], "arrondi": 6, "action": "joueurs.5" } } },
+    { "id": "c3e5a70900000036", "nom": "Joueur 6", "parent": "c3e5a70900000030", "taille": [860, 52], "contenu": { "bouton": { "texte": "Joueur 6", "fond": [0.16, 0.18, 0.22, 1], "fond_survol": [0.24, 0.27, 0.33, 1], "fond_appui": [0.12, 0.13, 0.16, 1], "arrondi": 6, "action": "joueurs.6" } } },
+    { "id": "c3e5a70900000037", "nom": "Joueur 7", "parent": "c3e5a70900000030", "taille": [860, 52], "contenu": { "bouton": { "texte": "Joueur 7", "fond": [0.16, 0.18, 0.22, 1], "fond_survol": [0.24, 0.27, 0.33, 1], "fond_appui": [0.12, 0.13, 0.16, 1], "arrondi": 6, "action": "joueurs.7" } } },
+    { "id": "c3e5a70900000038", "nom": "Joueur 8", "parent": "c3e5a70900000030", "taille": [860, 52], "contenu": { "bouton": { "texte": "Joueur 8", "fond": [0.16, 0.18, 0.22, 1], "fond_survol": [0.24, 0.27, 0.33, 1], "fond_appui": [0.12, 0.13, 0.16, 1], "arrondi": 6, "action": "joueurs.8" } } },
+    { "id": "c3e5a70900000039", "nom": "Joueur 9", "parent": "c3e5a70900000030", "taille": [860, 52], "contenu": { "bouton": { "texte": "Joueur 9", "fond": [0.16, 0.18, 0.22, 1], "fond_survol": [0.24, 0.27, 0.33, 1], "fond_appui": [0.12, 0.13, 0.16, 1], "arrondi": 6, "action": "joueurs.9" } } },
+    { "id": "c3e5a7090000003a", "nom": "Joueur 10", "parent": "c3e5a70900000030", "taille": [860, 52], "contenu": { "bouton": { "texte": "Joueur 10", "fond": [0.16, 0.18, 0.22, 1], "fond_survol": [0.24, 0.27, 0.33, 1], "fond_appui": [0.12, 0.13, 0.16, 1], "arrondi": 6, "action": "joueurs.10" } } },
+    { "id": "c3e5a7090000003b", "nom": "Joueur 11", "parent": "c3e5a70900000030", "taille": [860, 52], "contenu": { "bouton": { "texte": "Joueur 11", "fond": [0.16, 0.18, 0.22, 1], "fond_survol": [0.24, 0.27, 0.33, 1], "fond_appui": [0.12, 0.13, 0.16, 1], "arrondi": 6, "action": "joueurs.11" } } },
+    { "id": "c3e5a7090000003c", "nom": "Joueur 12", "parent": "c3e5a70900000030", "taille": [860, 52], "contenu": { "bouton": { "texte": "Joueur 12", "fond": [0.16, 0.18, 0.22, 1], "fond_survol": [0.24, 0.27, 0.33, 1], "fond_appui": [0.12, 0.13, 0.16, 1], "arrondi": 6, "action": "joueurs.12" } } },
+    {
+      "id": "c3e5a70900000004",
+      "nom": "Retour",
+      "parent": "c3e5a70900000001",
+      "ancre": [0, 1],
+      "position": [40, -40],
+      "taille": [220, 60],
+      "contenu": { "bouton": { "texte": "Retour", "fond": [0.22, 0.24, 0.29, 1.0], "fond_survol": [0.30, 0.33, 0.40, 1.0], "fond_appui": [0.16, 0.18, 0.22, 1.0], "arrondi": 10, "action": "menu.retour" } }
+    }
+  ]
+}

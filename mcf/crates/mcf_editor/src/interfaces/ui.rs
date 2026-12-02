@@ -9,8 +9,8 @@ use mcf_scene::format::MAX_NOM;
 use mcf_ui::format::{MAX_TEXTE, POLICE, action_sure, id_interface_sur};
 use mcf_ui::projet::nom_image_propose;
 use mcf_ui::{
-    Alignement, AlignementTexte, Barre, Bouton, Contenu, Couleur, Disposition, Element, IdEntite, ImageUi,
-    Interface, Panneau, Sens, Texte, Vertical,
+    Alignement, AlignementTexte, Barre, Bouton, Case, Choix, Contenu, Couleur, Curseur, Disposition, Element,
+    Filtre, IdEntite, ImageUi, Interface, Onglets, Panneau, Saisie as ChampSaisie, Sens, Texte, Vertical,
 };
 
 use super::document::Document;
@@ -329,6 +329,30 @@ fn barre_haut(racine: &mut egui::Ui, ed: &mut Editeur) {
                         ed.doc.ajouter(Element::nouveau(nom, contenu()), parent);
                     }
                 }
+                ui.menu_button("➕ Contrôles", |ui| {
+                    let controles: [(&str, &str, fn() -> Contenu); 5] = [
+                        ("✏ Champ de saisie", "Saisie", || Contenu::Saisie(ChampSaisie::default())),
+                        ("☑ Case à cocher", "Case", || Contenu::Case(Case::default())),
+                        ("↔ Curseur", "Curseur", || Contenu::Curseur(Curseur::default())),
+                        ("🔽 Liste de choix", "Choix", || Contenu::Choix(Choix::default())),
+                        ("📁 Onglets", "Onglets", || Contenu::Onglets(Onglets::default())),
+                    ];
+                    for (libelle, nom, contenu) in controles {
+                        if ui.button(libelle).clicked() {
+                            ed.doc.ajouter(Element::nouveau(nom, contenu()), parent);
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    if ui
+                        .button("📜 Liste défilante")
+                        .on_hover_text("Panneau en colonne qui défile à la molette, avec 8 lignes d'exemple")
+                        .clicked()
+                    {
+                        ed.doc.ajouter_liste(parent);
+                        ui.close();
+                    }
+                });
             });
             ui.separator();
             ui.checkbox(&mut ed.ui.grille, "Grille");
@@ -515,6 +539,11 @@ fn icone(e: &Element) -> &'static str {
         Contenu::Bouton(_) => "🔘",
         Contenu::Image(_) => "🖼",
         Contenu::Barre(_) => "📊",
+        Contenu::Saisie(_) => "✏",
+        Contenu::Case(_) => "☑",
+        Contenu::Curseur(_) => "↔",
+        Contenu::Choix(_) => "🔽",
+        Contenu::Onglets(_) => "📁",
     }
 }
 
@@ -886,6 +915,8 @@ fn vue_canevas(ui: &mut egui::Ui, ed: &mut Editeur, c: &Canevas) -> bool {
     if reponse.dragged_by(egui::PointerButton::Primary)
         && let Some(g) = &ed.ui.geste
         && let (Some(depart), Some(p)) = ui.input(|i| (i.pointer.press_origin(), i.pointer.interact_pos()))
+        // Un clic qui tremble n'est pas un geste : sans ce seuil, le magnétisme recalait l'élément sur la grille.
+        && (p - depart).length() >= 3.0
     {
         let delta = (p - depart) / zoom;
         let libre = ui.input(|i| i.modifiers.alt) || !ed.ui.magnetisme;
@@ -1258,6 +1289,8 @@ fn inspecteur(ui: &mut egui::Ui, ed: &mut Editeur, canevas: Option<&Canevas>) {
                 );
                 ui.label("enfants");
             });
+            ui.checkbox(&mut p.defilement, "Défilement (liste)")
+                .on_hover_text("Le contenu qui dépasse défile à la molette, avec une barre de défilement");
             if p.disposition != Disposition::Libre {
                 nombre(ui, "écart (px)", &mut p.ecart, 0.0, 10_000.0, 0.5);
                 nombre(
@@ -1426,6 +1459,140 @@ fn inspecteur(ui: &mut egui::Ui, ed: &mut Editeur, canevas: Option<&Canevas>) {
             });
             ui.weak("En jeu : modifier le composant ValeurBarre de cet élément.");
         }
+        Contenu::Saisie(s) => {
+            ui.strong("Champ de saisie");
+            ui.horizontal(|ui| {
+                ui.label("Texte de départ");
+                ui.text_edit_singleline(&mut s.valeur);
+            });
+            nettoyer(&mut s.valeur, s.max_caracteres as usize, false);
+            ui.horizontal(|ui| {
+                ui.label("Indice");
+                ui.text_edit_singleline(&mut s.indice)
+                    .on_hover_text("Texte grisé affiché quand le champ est vide");
+            });
+            nettoyer(&mut s.indice, 200, false);
+            champ_action(
+                ui,
+                &mut s.action,
+                "Envoyée avec le texte quand le joueur appuie sur Entrée",
+            );
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(&mut s.max_caracteres).range(1..=1000));
+                ui.label("caractères au plus");
+            });
+            ui.horizontal(|ui| {
+                combo(
+                    ui,
+                    "filtre",
+                    &mut s.filtre,
+                    &[
+                        (Filtre::Tout, "Tout"),
+                        (Filtre::Chiffres, "Chiffres"),
+                        (Filtre::Alphanumerique, "Lettres et chiffres"),
+                    ],
+                );
+                ui.label("caractères admis");
+            });
+            nombre(
+                ui,
+                "taille de police (px)",
+                &mut s.taille_texte,
+                POLICE.0,
+                POLICE.1,
+                0.3,
+            );
+            couleur(ui, "texte", &mut s.couleur_texte);
+            couleur(ui, "fond", &mut s.fond);
+            couleur(ui, "bordure", &mut s.couleur_bordure);
+            couleur(ui, "bordure quand on écrit", &mut s.couleur_focus);
+            nombre(ui, "bordure (px)", &mut s.bordure, 0.0, 256.0, 0.2);
+            nombre(ui, "arrondi (px)", &mut s.arrondi, 0.0, 1000.0, 0.5);
+            ui.weak("Pas de masquage de mot de passe : Bevy 0.20 ne le permet pas encore.");
+        }
+        Contenu::Case(c) => {
+            ui.strong("Case à cocher");
+            ui.horizontal(|ui| {
+                ui.label("Libellé");
+                ui.text_edit_singleline(&mut c.texte);
+            });
+            nettoyer(&mut c.texte, MAX_TEXTE, false);
+            ui.checkbox(&mut c.cochee, "Cochée au départ");
+            champ_action(ui, &mut c.action, "Envoyée avec oui / non à chaque changement");
+            nombre(
+                ui,
+                "taille de police (px)",
+                &mut c.taille_texte,
+                POLICE.0,
+                POLICE.1,
+                0.3,
+            );
+            couleur(ui, "libellé", &mut c.couleur_texte);
+            couleur(ui, "case cochée", &mut c.couleur);
+        }
+        Contenu::Curseur(c) => {
+            ui.strong("Curseur");
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(&mut c.min).speed(0.1).prefix("min "));
+                ui.add(egui::DragValue::new(&mut c.max).speed(0.1).prefix("max "));
+            });
+            if c.max <= c.min {
+                c.max = c.min + 1.0;
+            }
+            let (min, max) = (c.min, c.max);
+            ui.add(egui::Slider::new(&mut c.valeur, min..=max).text("valeur de départ"));
+            c.valeur = c.valeur.clamp(min, max);
+            nombre(ui, "pas (0 : continu)", &mut c.pas, 0.0, max - min, 0.05);
+            champ_action(ui, &mut c.action, "Envoyée avec la valeur à chaque changement");
+            couleur(ui, "rail", &mut c.fond);
+            couleur(ui, "partie remplie", &mut c.couleur);
+            couleur(ui, "poignée", &mut c.couleur_poignee);
+        }
+        Contenu::Choix(c) => {
+            ui.strong("Liste de choix");
+            liste_libelles(ui, "options", &mut c.options, &mut c.choisi);
+            champ_action(ui, &mut c.action, "Envoyée avec l'option choisie");
+            nombre(
+                ui,
+                "taille de police (px)",
+                &mut c.taille_texte,
+                POLICE.0,
+                POLICE.1,
+                0.3,
+            );
+            couleur(ui, "texte", &mut c.couleur_texte);
+            couleur(ui, "fond", &mut c.fond);
+            couleur(ui, "survol", &mut c.fond_survol);
+            couleur(ui, "fond de la liste", &mut c.fond_liste);
+            nombre(ui, "arrondi (px)", &mut c.arrondi, 0.0, 1000.0, 0.5);
+        }
+        Contenu::Onglets(o) => {
+            ui.strong("Onglets");
+            ui.weak("Chaque enfant est une page (1er enfant = 1er onglet). Ajoutez un panneau avec les onglets sélectionnés : il remplit la page.");
+            liste_libelles(ui, "onglets", &mut o.onglets, &mut o.choisi);
+            champ_action(ui, &mut o.action, "Envoyée avec l'onglet choisi");
+            nombre(
+                ui,
+                "hauteur de la barre (px)",
+                &mut o.hauteur_barre,
+                8.0,
+                1000.0,
+                0.5,
+            );
+            nombre(
+                ui,
+                "taille de police (px)",
+                &mut o.taille_texte,
+                POLICE.0,
+                POLICE.1,
+                0.3,
+            );
+            couleur(ui, "titres", &mut o.couleur_texte);
+            couleur(ui, "fond de la barre", &mut o.fond);
+            couleur(ui, "onglet actif", &mut o.fond_actif);
+            couleur(ui, "fond de la page", &mut o.fond_page);
+            nombre(ui, "arrondi (px)", &mut o.arrondi, 0.0, 1000.0, 0.5);
+        }
     }
 
     let change = *e != avant;
@@ -1452,6 +1619,54 @@ fn inspecteur(ui: &mut egui::Ui, ed: &mut Editeur, canevas: Option<&Canevas>) {
         Some(Err(m)) => ed.doc.echec(m),
         None => {}
     }
+}
+
+/// Champ « action » filtré, avec message si invalide.
+fn champ_action(ui: &mut egui::Ui, action: &mut String, aide: &str) {
+    ui.horizontal(|ui| {
+        ui.label("Action");
+        ui.add(egui::TextEdit::singleline(action).hint_text("options.volume"))
+            .on_hover_text(aide);
+    });
+    filtrer_action(action);
+    if !action_sure(action) {
+        ui.colored_label(ERREUR, "Action : a-z, 0-9, _, - et . (ex. options.volume).");
+    }
+}
+
+/// Liste de libellés éditable (options, onglets) avec choix de celui affiché au départ.
+fn liste_libelles(ui: &mut egui::Ui, quoi: &str, libelles: &mut Vec<String>, choisi: &mut u32) {
+    let mut retirer = None;
+    let mut monter = None;
+    for (i, l) in libelles.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            ui.radio_value(choisi, i as u32, "")
+                .on_hover_text("Affiché au départ");
+            ui.add(egui::TextEdit::singleline(l).desired_width(150.0));
+            if i > 0 && ui.small_button("⬆").on_hover_text("Monter").clicked() {
+                monter = Some(i);
+            }
+            if ui.small_button("🗑").on_hover_text("Retirer").clicked() {
+                retirer = Some(i);
+            }
+        });
+        nettoyer(l, MAX_NOM, false);
+        if l.trim().is_empty() {
+            ui.colored_label(ERREUR, "Libellé vide.");
+        }
+    }
+    if let Some(i) = monter {
+        libelles.swap(i - 1, i);
+    }
+    if let Some(i) = retirer
+        && libelles.len() > 1
+    {
+        libelles.remove(i);
+    }
+    if libelles.len() < mcf_ui::format::MAX_OPTIONS && ui.button(format!("➕ Ajouter ({quoi})")).clicked() {
+        libelles.push(format!("Nouveau {}", libelles.len() + 1));
+    }
+    *choisi = (*choisi).min(libelles.len().saturating_sub(1) as u32);
 }
 
 /// Change l'ancre en gardant l'élément à la même place à l'écran (si sa place est connue).

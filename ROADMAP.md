@@ -168,7 +168,12 @@ par défaut `mcf/jeu`, exemples `hud` et `menus/principal`). Vu à l'écran : re
 texture à la résolution de référence), ouverture, sélection, glisser, poignée de redimensionnement, annuler, ajout d'un
 bouton rangé dans un panneau en colonne, aperçu plein écran (survol, clic → action reçue). Pas vu à l'écran (testé hors
 écran ou pas encore) : Ctrl+S, création / renommage d'interface, import d'image, copier / coller, glisser-déposer de la
-hiérarchie, magnétisme aux voisins. Polices personnalisées, champs de saisie, listes défilantes : plus tard (§ 1).
+hiérarchie, magnétisme aux voisins. Polices personnalisées : plus tard (§ 1).
+**Contrôles (2026-12-02)** : saisie, case, curseur, liste de choix, onglets, panneau défilant ; message `ValeurUi`
+(exemple `menus/options`). Vu à l'écran dans l'aperçu : case, liste de choix, onglets, curseur avec pas, liste défilante
+(molette, barre, survol), champ de saisie (clic → focus, frappe avec accents, Entrée → valeur reçue ; frappe envoyée par
+messages Windows simulés, pas encore essayée au vrai clavier). Limites : une liste de choix ne se ferme pas par un clic à
+côté ; pas de saisie masquée.
 
 ### Technique retenue
 

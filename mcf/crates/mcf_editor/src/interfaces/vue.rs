@@ -12,6 +12,7 @@ use bevy::render::render_resource::TextureFormat;
 use bevy::ui::UiGlobalTransform;
 use bevy_egui::{EguiTextureHandle, EguiUserTextures, egui};
 use mcf_ui::IdEntite;
+use mcf_ui::controles::{ValeurControle, ValeurUi};
 use mcf_ui::rendu::{ActionUi, EchelleAuto, ElementUi, ImagesUi, InterfaceUi, instancier};
 
 use super::Editeur;
@@ -225,6 +226,7 @@ pub fn apercu(
     fond: Query<Entity, With<super::CameraFenetre>>,
     mut ui_scale: ResMut<UiScale>,
     mut actions: MessageReader<ActionUi>,
+    mut valeurs: MessageReader<ValeurUi>,
 ) {
     let ed = &mut *ed;
     if ed.apercu.actif {
@@ -235,12 +237,37 @@ pub fn apercu(
                 .element(a.element)
                 .map_or_else(|| "?".to_string(), |e| e.nom.clone());
             ed.apercu.journal.push(format!("« {nom} » : action {}", a.action));
-            if ed.apercu.journal.len() > 8 {
-                ed.apercu.journal.remove(0);
-            }
+        }
+        for v in valeurs.read() {
+            let nom = ed
+                .doc
+                .interface
+                .element(v.element)
+                .map_or_else(|| "?".to_string(), |e| e.nom.clone());
+            let valeur = match &v.valeur {
+                ValeurControle::Booleen(b) => {
+                    if *b {
+                        "oui".to_string()
+                    } else {
+                        "non".to_string()
+                    }
+                }
+                ValeurControle::Nombre(n) => format!("{n}"),
+                ValeurControle::Choix { indice, texte } => format!("{indice} « {texte} »"),
+                ValeurControle::Texte(t) => format!("« {t} »"),
+            };
+            // Le glisser d'un curseur envoie une valeur par image : on ne garde que la dernière ligne.
+            let ligne = format!("« {nom} » : action {} = {valeur}", v.action);
+            let prefixe = format!("« {nom} » : action {} = ", v.action);
+            ed.apercu.journal.pop_if(|l| l.starts_with(&prefixe));
+            ed.apercu.journal.push(ligne);
+        }
+        while ed.apercu.journal.len() > 8 {
+            ed.apercu.journal.remove(0);
         }
     } else {
         actions.clear();
+        valeurs.clear();
     }
     if !std::mem::take(&mut ed.apercu.basculer) {
         return;

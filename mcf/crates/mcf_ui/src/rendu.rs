@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 
 use bevy::asset::uuid_handle;
+use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::picking::Pickable;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -47,6 +48,7 @@ impl Plugin for McfUiPlugin {
             &POLICE,
             Font::from_bytes(include_bytes!("../polices/MonaSans-VariableFont.ttf").to_vec()),
         );
+        crate::controles::installer(app);
         app.add_message::<ActionUi>()
             .init_resource::<ImagesUi>()
             .add_observer(activer)
@@ -82,9 +84,11 @@ pub struct InterfaceUi {
     pub ids: HashMap<IdEntite, Entity>,
     /// Nom d'élément → nœud (le premier élément de ce nom).
     pub noms: HashMap<String, Entity>,
-    /// Élément texte ou bouton → nœud qui porte le `Text`.
+    /// Élément texte, bouton, case, liste de choix → nœud qui porte le `Text` ; saisie → nœud `EditableText`.
     pub textes: HashMap<IdEntite, Entity>,
     noms_ids: HashMap<String, IdEntite>,
+    /// Élément → nœud où vont ses enfants (zone défilante d'un panneau, pages d'onglets ; sinon lui-même).
+    conteneurs: HashMap<IdEntite, Entity>,
 }
 
 impl InterfaceUi {
@@ -189,6 +193,8 @@ pub fn instancier(
                 ..default()
             },
             Pickable::IGNORE,
+            // Groupe de navigation au clavier (Tab) : nécessaire pour qu'un clic donne le clavier à un champ.
+            TabGroup::new(0),
         ))
         .id();
     if let Some(c) = camera {
@@ -208,18 +214,31 @@ pub fn instancier(
         let e = &interface.elements[i];
         let parent_entite = e
             .parent
-            .and_then(|p| index.ids.get(&p).copied())
+            .and_then(|p| index.conteneurs.get(&p).copied())
             .unwrap_or(racine);
         let disposition = e
             .parent
             .map(|p| dispositions.get(&p).copied().unwrap_or_default());
-        let (entite, texte) = creer_element(commands, e, disposition, images);
+        let (entite, texte, conteneur) = creer_element(commands, e, disposition, images);
         commands.entity(parent_entite).add_child(entite);
         index.ids.insert(e.id, entite);
+        index.conteneurs.insert(e.id, conteneur);
         index.noms.entry(e.nom.clone()).or_insert(entite);
         index.noms_ids.entry(e.nom.clone()).or_insert(e.id);
         if let Some(t) = texte {
             index.textes.insert(e.id, t);
+        }
+    }
+    // Onglets : leurs enfants, dans l'ordre, sont les pages.
+    for e in &interface.elements {
+        if matches!(e.contenu, Contenu::Onglets(_))
+            && let Some(&o) = index.ids.get(&e.id)
+        {
+            let pages = interface
+                .enfants(Some(e.id))
+                .filter_map(|p| index.ids.get(&p.id).copied())
+                .collect();
+            commands.entity(o).insert(crate::controles::PagesOnglets(pages));
         }
     }
     commands.entity(racine).insert(index);
@@ -232,7 +251,7 @@ fn creer_element(
     e: &Element,
     parent: Option<Disposition>,
     images: &ImagesUi,
-) -> (Entity, Option<Entity>) {
+) -> (Entity, Option<Entity>, Entity) {
     let mut n = noeud(e, parent);
     let visibilite = if e.visible {
         Visibility::Inherited
@@ -265,6 +284,32 @@ fn creer_element(
                     n.align_items = alignement_flex(p.alignement);
                 }
             }
+            if p.defilement {
+                // Cadre (fond, bordure) + zone intérieure défilante qui porte la disposition des enfants.
+                let mut interieur = Node {
+                    flex_direction: n.flex_direction,
+                    row_gap: n.row_gap,
+                    column_gap: n.column_gap,
+                    padding: n.padding,
+                    align_items: n.align_items,
+                    ..default()
+                };
+                if p.disposition == Disposition::Libre {
+                    interieur.flex_direction = FlexDirection::Column;
+                }
+                n.padding = UiRect::default();
+                n.overflow = Overflow::clip();
+                let id = commands
+                    .spawn((
+                        base,
+                        n,
+                        BackgroundColor(couleur(p.fond)),
+                        BorderColor::all(couleur(p.couleur_bordure)),
+                    ))
+                    .id();
+                let conteneur = crate::controles::defilement(commands, id, interieur);
+                return (id, None, conteneur);
+            }
             let id = commands
                 .spawn((
                     base,
@@ -273,7 +318,7 @@ fn creer_element(
                     BorderColor::all(couleur(p.couleur_bordure)),
                 ))
                 .id();
-            (id, None)
+            (id, None, id)
         }
         Contenu::Texte(t) => {
             n.justify_content = match t.alignement {
@@ -311,7 +356,7 @@ fn creer_element(
                 ))
                 .id();
             commands.entity(id).add_child(texte);
-            (id, Some(texte))
+            (id, Some(texte), id)
         }
         Contenu::Bouton(b) => {
             n.border = UiRect::all(px(b.bordure));
@@ -349,7 +394,7 @@ fn creer_element(
                 ))
                 .id();
             commands.entity(id).add_child(texte);
-            (id, Some(texte))
+            (id, Some(texte), id)
         }
         Contenu::Image(im) => {
             let id = match images.0.get(&im.image) {
@@ -366,7 +411,27 @@ fn creer_element(
                     .id(),
                 None => commands.spawn((base, n, BackgroundColor(MANQUANT))).id(),
             };
-            (id, None)
+            (id, None, id)
+        }
+        Contenu::Saisie(s) => {
+            let (id, champ) = crate::controles::creer_saisie(commands, base, n, s);
+            (id, Some(champ), id)
+        }
+        Contenu::Case(c) => {
+            let (id, texte) = crate::controles::creer_case(commands, base, n, c);
+            (id, Some(texte), id)
+        }
+        Contenu::Curseur(c) => {
+            let id = crate::controles::creer_curseur(commands, base, n, c, e.taille[1]);
+            (id, None, id)
+        }
+        Contenu::Choix(c) => {
+            let (id, texte) = crate::controles::creer_choix(commands, base, n, c, e.taille[1]);
+            (id, Some(texte), id)
+        }
+        Contenu::Onglets(o) => {
+            let (id, pages) = crate::controles::creer_onglets(commands, base, n, o);
+            (id, None, pages)
         }
         Contenu::Barre(b) => {
             n.border_radius = BorderRadius::all(px(b.arrondi));
@@ -394,7 +459,7 @@ fn creer_element(
                 ))
                 .add_child(remplissage)
                 .id();
-            (id, None)
+            (id, None, id)
         }
     }
 }

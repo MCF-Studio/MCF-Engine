@@ -42,6 +42,12 @@ pub const MAX_SEGMENTS: usize = 6;
 pub const MAX_ID_INTERFACE: usize = 200;
 /// Longueur maximale d'un nom d'action ou d'image (octets).
 pub const MAX_IDENT: usize = 64;
+/// Options d'une liste de choix, onglets d'un groupe d'onglets, au plus.
+pub const MAX_OPTIONS: usize = 64;
+/// Limite de caractères d'un champ de saisie, au plus.
+pub const MAX_CARACTERES: u32 = 1_000;
+/// Bornes d'un curseur (valeur absolue).
+pub const MAX_CURSEUR: f32 = 1.0e9;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Identifiants
@@ -170,6 +176,16 @@ pub enum Contenu {
     Image(ImageUi),
     /// Barre de progression (vie, chargement).
     Barre(Barre),
+    /// Champ de saisie de texte.
+    Saisie(Saisie),
+    /// Case à cocher avec libellé.
+    Case(Case),
+    /// Curseur (glissière) entre deux valeurs.
+    Curseur(Curseur),
+    /// Liste de choix déroulante.
+    Choix(Choix),
+    /// Groupe d'onglets : un enfant (page) par onglet.
+    Onglets(Onglets),
 }
 
 impl Contenu {
@@ -181,6 +197,11 @@ impl Contenu {
             Self::Bouton(_) => "Bouton",
             Self::Image(_) => "Image",
             Self::Barre(_) => "Barre",
+            Self::Saisie(_) => "Saisie",
+            Self::Case(_) => "Case à cocher",
+            Self::Curseur(_) => "Curseur",
+            Self::Choix(_) => "Liste de choix",
+            Self::Onglets(_) => "Onglets",
         }
     }
 }
@@ -290,6 +311,9 @@ pub struct Panneau {
     /// Alignement des enfants sur l'axe secondaire (colonne, ligne).
     #[serde(default, skip_serializing_if = "est_defaut")]
     pub alignement: Alignement,
+    /// Contenu défilant (molette, barre de défilement) quand il dépasse : listes.
+    #[serde(default, skip_serializing_if = "est_defaut")]
+    pub defilement: bool,
 }
 
 fn fond_panneau() -> Couleur {
@@ -313,6 +337,7 @@ impl Default for Panneau {
             ecart: 0.0,
             marge_interne: 0.0,
             alignement: Alignement::Debut,
+            defilement: false,
         }
     }
 }
@@ -475,6 +500,297 @@ impl Default for Barre {
     }
 }
 
+/// Caractères admis dans un champ de saisie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Filtre {
+    /// Tout caractère imprimable.
+    #[default]
+    Tout,
+    /// Chiffres seulement.
+    Chiffres,
+    /// Lettres, chiffres, espace, `_` et `-` (pseudo).
+    Alphanumerique,
+}
+
+impl Filtre {
+    /// Le caractère est admis.
+    pub fn admet(self, c: char) -> bool {
+        match self {
+            Self::Tout => !c.is_control(),
+            Self::Chiffres => c.is_ascii_digit(),
+            Self::Alphanumerique => c.is_alphanumeric() || matches!(c, ' ' | '_' | '-'),
+        }
+    }
+}
+
+fn accent() -> Couleur {
+    [0.24, 0.52, 0.95, 1.0]
+}
+fn police_controle() -> f32 {
+    24.0
+}
+fn fond_saisie() -> Couleur {
+    [0.05, 0.06, 0.08, 0.9]
+}
+fn deux() -> f32 {
+    2.0
+}
+fn soixante_quatre() -> u32 {
+    64
+}
+
+/// Champ de saisie d'une ligne. Entrée envoie l'action avec le texte. (Pas de masquage de mot de passe : Bevy 0.20
+/// ne le permet pas encore.)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Saisie {
+    /// Texte initial.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub valeur: String,
+    /// Texte indicatif affiché quand le champ est vide (« Votre pseudo »).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub indice: String,
+    /// Taille de police (px).
+    #[serde(default = "police_controle")]
+    pub taille_texte: f32,
+    /// Couleur du texte.
+    #[serde(default = "blanc", skip_serializing_if = "est_blanc")]
+    pub couleur_texte: Couleur,
+    /// Fond.
+    #[serde(default = "fond_saisie")]
+    pub fond: Couleur,
+    /// Bordure au repos.
+    #[serde(default = "couleur_bordure", skip_serializing_if = "est_couleur_bordure")]
+    pub couleur_bordure: Couleur,
+    /// Bordure quand le champ a le clavier.
+    #[serde(default = "accent")]
+    pub couleur_focus: Couleur,
+    /// Épaisseur de bordure (px).
+    #[serde(default = "deux")]
+    pub bordure: f32,
+    /// Rayon des coins (px).
+    #[serde(default, skip_serializing_if = "est_zero")]
+    pub arrondi: f32,
+    /// Nombre de caractères au plus.
+    #[serde(default = "soixante_quatre")]
+    pub max_caracteres: u32,
+    /// Caractères admis.
+    #[serde(default, skip_serializing_if = "est_defaut")]
+    pub filtre: Filtre,
+    /// Action envoyée avec le texte quand on appuie sur Entrée.
+    pub action: String,
+}
+
+impl Default for Saisie {
+    fn default() -> Self {
+        Self {
+            valeur: String::new(),
+            indice: "Écrire ici…".into(),
+            taille_texte: police_controle(),
+            couleur_texte: BLANC,
+            fond: fond_saisie(),
+            couleur_bordure: couleur_bordure(),
+            couleur_focus: accent(),
+            bordure: 2.0,
+            arrondi: 8.0,
+            max_caracteres: 64,
+            filtre: Filtre::Tout,
+            action: "saisie".into(),
+        }
+    }
+}
+
+/// Case à cocher.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Case {
+    /// Libellé à droite de la case.
+    pub texte: String,
+    /// Cochée au départ.
+    #[serde(default, skip_serializing_if = "est_defaut")]
+    pub cochee: bool,
+    /// Taille de police (px).
+    #[serde(default = "police_controle")]
+    pub taille_texte: f32,
+    /// Couleur du libellé.
+    #[serde(default = "blanc", skip_serializing_if = "est_blanc")]
+    pub couleur_texte: Couleur,
+    /// Couleur de la case cochée.
+    #[serde(default = "accent")]
+    pub couleur: Couleur,
+    /// Action envoyée (avec vrai / faux) à chaque changement.
+    pub action: String,
+}
+
+impl Default for Case {
+    fn default() -> Self {
+        Self {
+            texte: "Option".into(),
+            cochee: false,
+            taille_texte: police_controle(),
+            couleur_texte: BLANC,
+            couleur: accent(),
+            action: "case".into(),
+        }
+    }
+}
+
+/// Curseur (glissière).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Curseur {
+    /// Valeur à gauche.
+    #[serde(default)]
+    pub min: f32,
+    /// Valeur à droite.
+    pub max: f32,
+    /// Valeur de départ.
+    pub valeur: f32,
+    /// Pas (0 : continu).
+    #[serde(default, skip_serializing_if = "est_zero")]
+    pub pas: f32,
+    /// Couleur du rail.
+    #[serde(default = "fond_barre")]
+    pub fond: Couleur,
+    /// Couleur de la partie remplie.
+    #[serde(default = "accent")]
+    pub couleur: Couleur,
+    /// Couleur de la poignée.
+    #[serde(default = "blanc", skip_serializing_if = "est_blanc")]
+    pub couleur_poignee: Couleur,
+    /// Action envoyée avec la valeur à chaque changement.
+    pub action: String,
+}
+
+impl Default for Curseur {
+    fn default() -> Self {
+        Self {
+            min: 0.0,
+            max: 100.0,
+            valeur: 50.0,
+            pas: 1.0,
+            fond: fond_barre(),
+            couleur: accent(),
+            couleur_poignee: BLANC,
+            action: "curseur".into(),
+        }
+    }
+}
+
+/// Liste de choix déroulante.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Choix {
+    /// Options (1 à 64).
+    pub options: Vec<String>,
+    /// Option choisie au départ (indice).
+    #[serde(default, skip_serializing_if = "est_defaut")]
+    pub choisi: u32,
+    /// Taille de police (px).
+    #[serde(default = "police_controle")]
+    pub taille_texte: f32,
+    /// Couleur du texte.
+    #[serde(default = "blanc", skip_serializing_if = "est_blanc")]
+    pub couleur_texte: Couleur,
+    /// Fond.
+    #[serde(default = "fond_choix")]
+    pub fond: Couleur,
+    /// Fond d'une ligne survolée.
+    #[serde(default = "fond_choix_survol")]
+    pub fond_survol: Couleur,
+    /// Fond de la liste ouverte.
+    #[serde(default = "fond_liste")]
+    pub fond_liste: Couleur,
+    /// Rayon des coins (px).
+    #[serde(default, skip_serializing_if = "est_zero")]
+    pub arrondi: f32,
+    /// Action envoyée avec l'option choisie.
+    pub action: String,
+}
+
+fn fond_choix() -> Couleur {
+    [0.16, 0.18, 0.22, 1.0]
+}
+fn fond_choix_survol() -> Couleur {
+    [0.24, 0.27, 0.33, 1.0]
+}
+fn fond_liste() -> Couleur {
+    [0.11, 0.12, 0.15, 1.0]
+}
+
+impl Default for Choix {
+    fn default() -> Self {
+        Self {
+            options: vec!["Basse".into(), "Moyenne".into(), "Haute".into()],
+            choisi: 1,
+            taille_texte: police_controle(),
+            couleur_texte: BLANC,
+            fond: fond_choix(),
+            fond_survol: fond_choix_survol(),
+            fond_liste: fond_liste(),
+            arrondi: 8.0,
+            action: "choix".into(),
+        }
+    }
+}
+
+/// Groupe d'onglets : barre de titres en haut, et les enfants de l'élément comme pages (le 1er enfant pour le 1er
+/// onglet…). Seule la page de l'onglet choisi est affichée.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Onglets {
+    /// Titres des onglets (1 à 64).
+    pub onglets: Vec<String>,
+    /// Onglet affiché au départ (indice).
+    #[serde(default, skip_serializing_if = "est_defaut")]
+    pub choisi: u32,
+    /// Hauteur de la barre des titres (px).
+    #[serde(default = "hauteur_barre")]
+    pub hauteur_barre: f32,
+    /// Taille de police (px).
+    #[serde(default = "police_controle")]
+    pub taille_texte: f32,
+    /// Couleur des titres.
+    #[serde(default = "blanc", skip_serializing_if = "est_blanc")]
+    pub couleur_texte: Couleur,
+    /// Fond de la barre.
+    #[serde(default = "fond_liste")]
+    pub fond: Couleur,
+    /// Fond de l'onglet actif.
+    #[serde(default = "accent")]
+    pub fond_actif: Couleur,
+    /// Fond de la page.
+    #[serde(default = "fond_panneau")]
+    pub fond_page: Couleur,
+    /// Rayon des coins (px).
+    #[serde(default, skip_serializing_if = "est_zero")]
+    pub arrondi: f32,
+    /// Action envoyée avec l'onglet choisi.
+    pub action: String,
+}
+
+fn hauteur_barre() -> f32 {
+    48.0
+}
+
+impl Default for Onglets {
+    fn default() -> Self {
+        Self {
+            onglets: vec!["Général".into(), "Son".into(), "Contrôles".into()],
+            choisi: 0,
+            hauteur_barre: hauteur_barre(),
+            taille_texte: police_controle(),
+            couleur_texte: BLANC,
+            fond: fond_liste(),
+            fond_actif: accent(),
+            fond_page: fond_panneau(),
+            arrondi: 10.0,
+            action: "onglets".into(),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Interface : construction, arbre, validation, texte
 // ---------------------------------------------------------------------------------------------------------------
@@ -488,6 +804,11 @@ impl Element {
             Contenu::Bouton(_) => [260.0, 64.0],
             Contenu::Image(_) => [128.0, 128.0],
             Contenu::Barre(_) => [300.0, 24.0],
+            Contenu::Saisie(_) => [360.0, 56.0],
+            Contenu::Case(_) => [280.0, 40.0],
+            Contenu::Curseur(_) => [320.0, 32.0],
+            Contenu::Choix(_) => [300.0, 52.0],
+            Contenu::Onglets(_) => [640.0, 420.0],
         };
         Self {
             id: IdEntite::nouveau(),
@@ -761,6 +1082,110 @@ fn valider_element(e: &Element) -> Result<(), String> {
             verifier_couleur(&b.couleur, "couleur")?;
             verifier_borne(b.arrondi, 0.0, MAX_TAILLE, "arrondi")?;
         }
+        Contenu::Saisie(c) => {
+            if !(1..=MAX_CARACTERES).contains(&c.max_caracteres) {
+                return Err(format!("limite de caractères hors de [1, {MAX_CARACTERES}]"));
+            }
+            if !texte_sur(&c.valeur)
+                || c.valeur.contains('\n')
+                || c.valeur.chars().count() > c.max_caracteres as usize
+            {
+                return Err("valeur trop longue, sur plusieurs lignes ou avec caractère de contrôle".into());
+            }
+            if !texte_sur(&c.indice) || c.indice.contains('\n') {
+                return Err("indice trop long ou avec caractère de contrôle".into());
+            }
+            verifier_borne(c.taille_texte, POLICE.0, POLICE.1, "taille de police")?;
+            for (col, quoi) in [
+                (&c.couleur_texte, "couleur du texte"),
+                (&c.fond, "fond"),
+                (&c.couleur_bordure, "couleur de bordure"),
+                (&c.couleur_focus, "couleur de focus"),
+            ] {
+                verifier_couleur(col, quoi)?;
+            }
+            verifier_borne(c.bordure, 0.0, MAX_BORDURE, "bordure")?;
+            verifier_borne(c.arrondi, 0.0, MAX_TAILLE, "arrondi")?;
+            verifier_action(&c.action)?;
+        }
+        Contenu::Case(c) => {
+            if !texte_sur(&c.texte) {
+                return Err("libellé trop long ou avec caractère de contrôle".into());
+            }
+            verifier_borne(c.taille_texte, POLICE.0, POLICE.1, "taille de police")?;
+            verifier_couleur(&c.couleur_texte, "couleur du texte")?;
+            verifier_couleur(&c.couleur, "couleur")?;
+            verifier_action(&c.action)?;
+        }
+        Contenu::Curseur(c) => {
+            verifier_borne(c.min, -MAX_CURSEUR, MAX_CURSEUR, "minimum")?;
+            verifier_borne(c.max, -MAX_CURSEUR, MAX_CURSEUR, "maximum")?;
+            if c.min >= c.max {
+                return Err("minimum supérieur ou égal au maximum".into());
+            }
+            verifier_borne(c.valeur, c.min, c.max, "valeur")?;
+            verifier_borne(c.pas, 0.0, c.max - c.min, "pas")?;
+            verifier_couleur(&c.fond, "fond")?;
+            verifier_couleur(&c.couleur, "couleur")?;
+            verifier_couleur(&c.couleur_poignee, "couleur de la poignée")?;
+            verifier_action(&c.action)?;
+        }
+        Contenu::Choix(c) => {
+            verifier_options(&c.options)?;
+            if c.choisi as usize >= c.options.len() {
+                return Err("option choisie hors de la liste".into());
+            }
+            verifier_borne(c.taille_texte, POLICE.0, POLICE.1, "taille de police")?;
+            for (col, quoi) in [
+                (&c.couleur_texte, "couleur du texte"),
+                (&c.fond, "fond"),
+                (&c.fond_survol, "fond au survol"),
+                (&c.fond_liste, "fond de la liste"),
+            ] {
+                verifier_couleur(col, quoi)?;
+            }
+            verifier_borne(c.arrondi, 0.0, MAX_TAILLE, "arrondi")?;
+            verifier_action(&c.action)?;
+        }
+        Contenu::Onglets(o) => {
+            verifier_options(&o.onglets)?;
+            if o.choisi as usize >= o.onglets.len() {
+                return Err("onglet affiché hors de la liste".into());
+            }
+            verifier_borne(o.hauteur_barre, 8.0, MAX_TAILLE, "hauteur de la barre")?;
+            verifier_borne(o.taille_texte, POLICE.0, POLICE.1, "taille de police")?;
+            for (col, quoi) in [
+                (&o.couleur_texte, "couleur du texte"),
+                (&o.fond, "fond de la barre"),
+                (&o.fond_actif, "fond de l'onglet actif"),
+                (&o.fond_page, "fond de la page"),
+            ] {
+                verifier_couleur(col, quoi)?;
+            }
+            verifier_borne(o.arrondi, 0.0, MAX_TAILLE, "arrondi")?;
+            verifier_action(&o.action)?;
+        }
+    }
+    Ok(())
+}
+
+fn verifier_action(a: &str) -> Result<(), String> {
+    if action_sure(a) {
+        Ok(())
+    } else {
+        Err(format!(
+            "action « {a} » invalide (a-z, 0-9, _, - et . ; 64 caractères au plus)"
+        ))
+    }
+}
+
+/// Libellés d'options ou d'onglets : 1 à [`MAX_OPTIONS`], chacun un nom valide.
+fn verifier_options(options: &[String]) -> Result<(), String> {
+    if !(1..=MAX_OPTIONS).contains(&options.len()) {
+        return Err(format!("1 à {MAX_OPTIONS} libellés attendus"));
+    }
+    if options.iter().any(|o| !nom_sur(o)) {
+        return Err("libellé vide, trop long ou avec caractère de contrôle".into());
     }
     Ok(())
 }
@@ -833,6 +1258,15 @@ mod tests {
         logo.visible = false;
         let vie = Element::nouveau("Vie", Contenu::Barre(Barre::default()));
         i.elements = vec![fond, titre, jouer, logo, vie];
+        for c in [
+            Contenu::Saisie(Saisie::default()),
+            Contenu::Case(Case::default()),
+            Contenu::Curseur(Curseur::default()),
+            Contenu::Choix(Choix::default()),
+            Contenu::Onglets(Onglets::default()),
+        ] {
+            i.elements.push(Element::nouveau(c.genre(), c));
+        }
         i
     }
 
@@ -983,7 +1417,7 @@ mod tests {
     fn ordre_et_sous_arbre() {
         let i = exemple();
         let ordre = i.ordre_parents_dabord().expect("arbre");
-        assert_eq!(ordre.len(), 5);
+        assert_eq!(ordre.len(), 10);
         let fond = i.elements[0].id;
         assert_eq!(i.sous_arbre(fond).len(), 3);
         assert!(i.est_ancetre(fond, i.elements[2].id));
