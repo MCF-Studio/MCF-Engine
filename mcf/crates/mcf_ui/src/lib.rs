@@ -7,13 +7,15 @@
 //!
 //! Sans la fonctionnalité `rendu`, ce crate ne dépend pas de Bevy.
 
+#[cfg(feature = "rendu")]
+pub mod controles;
 pub mod format;
 pub mod projet;
 #[cfg(feature = "rendu")]
 pub mod rendu;
 
 pub use format::{
-    Alignement, AlignementTexte, Barre, Bouton, Contenu, Couleur, Disposition, Element, IdEntite, ImageUi,
-    Interface, Panneau, Sens, Texte, Vertical,
+    Alignement, AlignementTexte, Barre, Bouton, Case, Choix, Contenu, Couleur, Curseur, Disposition, Element,
+    Filtre, IdEntite, ImageUi, Interface, Onglets, Panneau, Saisie, Sens, Texte, Vertical,
 };
 pub use projet::Projet;
