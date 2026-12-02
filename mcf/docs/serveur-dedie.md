@@ -33,7 +33,7 @@ VPS : une instance = un conteneur mcf_server + sa base PostgreSQL + son volume d
 | Carte, collision | **pas dans l'image** : « paquet de contenu » versionné à part (il change plus souvent que le binaire), monté en **lecture seule** ; `manifest.json` (version, `build_id` compatibles, sha256 de chaque fichier) vérifié par le serveur au démarrage |
 | Client | `-p mcf_client`, .exe Windows + dossier d'assets ; liste exacte des fichiers fixée avec le premier vrai client (pas avant la phase 6). Publication au launcher inchangée : fiche signée minisign, fichiers rangés par sha256 |
 | Où se fait le build | **CI**, conformément aux règles du studio (pas de procédure manuelle comme mode principal) : build, tests, `cargo deny`, image poussée dans un registre privé, désignée par son **digest** (`sha256:…`), jamais par une étiquette mobile |
-| Déploiement | MCF Server Manager choisit un digest (et un paquet de contenu), le VPS le télécharge puis vérifie le digest et la signature de l'image. Registre et outil de signature : **à trancher par Aroun** (proposition : GHCR privé + signature cosign par la CI) |
+| Déploiement | MCF Server Manager choisit un digest (et un paquet de contenu), le VPS le télécharge puis vérifie le digest et la signature de l'image. Registre : **GHCR privé**, image signée par la CI avec **cosign** (décision du 2026-12-02) |
 
 ### Version
 
@@ -155,7 +155,7 @@ remplis.
 | `ban` | `compte`, `motif`, `duree_s` (absent = définitif) | ✔ | ✔ | ban par **compte** rp.mcfstudio.fr (pas par pseudo), connecté ou non |
 | `unban` | `compte` | ✔ | ✔ | lève un ban |
 | `bans` | — | ✔ | ✔ | liste des bans actifs (compte, pseudo connu, motif, auteur, fin) |
-| `money` | `joueur`, `compte_argent` (`liquide`/`banque`), `delta` | ✔ | ✔ | crédit / débit borné (plafond par opération à fixer) |
+| `money` | `joueur`, `compte_argent` (`liquide`/`banque`), `delta`, `confirmer` | ✔ | ✔ | crédit / débit (remboursements). Le palier du jeu (1 000 000 par transfert entre joueurs) **ne s'applique pas** à la console : un remboursement de 40 M se fait en une opération. Au-delà de 1 000 000, `confirmer: true` est exigé (garde-fou contre une faute de frappe) |
 | `save_all` | — | ✔ | ✔ | sauvegarde immédiate de toutes les parties |
 | `restart` | `delai_s`, `motif` | ✔ | ✔ | compte à rebours annoncé en jeu, sauvegarde, sortie 75 |
 | `cancel_restart` | — | ✔ | ✔ | annule le redémarrage programmé |
@@ -187,10 +187,23 @@ une commande `audit` (admin) à ajouter si besoin.
   clairement avant de le proposer.
 - Sauvegardes : `pg_dump` avant chaque déploiement et chaque nuit, gardées 30 jours, **restauration testée**
   régulièrement (restauration automatique dans une base jetable + `mcf_server migrate --verifier`).
-- Chiffrement au repos (disque du VPS ou volume chiffré) et copie des sauvegardes hors du VPS : **à trancher par
-  Aroun**.
-- Données de l'ancien jeu Godot (parties, admins, bans) : **départ de zéro** par défaut. Reprendre les personnages
-  des joueurs est une décision d'Aroun, en attente.
+- **Chiffrement** (décision d'Aroun, 2026-12-02 : « si on se fait voler la base, rien ne doit être exploitable ») :
+  - au repos : volume chiffré (LUKS) pour la base et les sauvegardes, sauvegardes chiffrées avant de quitter le VPS,
+    copie hors du VPS ;
+  - **en plus, dans l'application** : toute donnée personnelle ou sensible est chiffrée colonne par colonne par le
+    serveur avant d'entrer en base (AES-256-GCM ou XChaCha20-Poly1305, crate auditée, `cargo deny`) : pseudos et
+    noms des personnages liés à un compte, e-mails, identifiants de compte, IP, motifs de ban, messages privés,
+    arguments de l'audit. Une copie volée de la base (ou un `pg_dump`) ne révèle rien sans la clé ;
+  - recherche sur une donnée chiffrée (ban par compte, joueur par pseudo) : **index aveugle** (HMAC-SHA-256 avec
+    une clé distincte), jamais le clair ;
+  - clés **hors de la base et hors de l'image** : gestionnaire de secrets (fichier monté depuis le coffre de l'hôte,
+    puis KMS si l'hébergement le permet), une clé par instance, rotation prévue (version de clé stockée avec chaque
+    valeur chiffrée) ;
+  - non chiffré (aucune valeur sans le lien au joueur) : inventaires, positions, biens, états de jeu, rattachés à
+    un identifiant interne opaque.
+- Données de l'ancien jeu Godot : **départ de zéro** (décision d'Aroun, 2026-12-02). Le prototype était en low
+  poly, le nouveau jeu est en mid poly : ni personnages, ni véhicules, ni parties ne sont repris ; seuls quelques
+  assets de décor pourront l'être s'ils atteignent le niveau mid poly.
 
 ## 8. Isolation entre instances
 
@@ -249,15 +262,27 @@ une commande `audit` (admin) à ajouter si besoin.
 | Migration qui casse les données | sauvegarde avant migration, migrations testées en CI sur une copie anonymisée, restauration testée |
 | Parties perdues à l'arrêt | SIGTERM = sauvegarde complète ; délai d'arrêt mesuré ; sauvegarde périodique |
 | Boucle de plantages | relance limitée (5 en 5 min) puis alerte ; code 78 jamais relancé en boucle |
-| Abus de la console (argent) | plafond par opération, audit en ajout seul, consultable par les admins |
+| Abus de la console (argent) | confirmation au-delà de 1 000 000, audit en ajout seul consultable par les admins, droits fins de la modération réglés par Joaquine |
 | Client publié alors que le serveur n'a pas suivi | fiche du launcher mise en service seulement après `RESULT ok` |
 
-## 12. Points ouverts
+## 12. Décisions et points ouverts
 
-1. Reprise des personnages des joueurs de l'ancien jeu Godot : oui / non (Aroun).
-2. Registre d'images et signature (proposition : GHCR privé + cosign) (Aroun).
-3. Chiffrement au repos et copie des sauvegardes hors du VPS (Aroun).
-4. Délais (chargement jusqu'à `pret`, arrêt) : à mesurer dès que le serveur charge une vraie carte.
-5. Plafond d'argent par opération de la console, et `money` ouvert ou non au rôle `moderation` (Aroun).
-7. Seconde authentification des accès admin : clés SSH FIDO2 ou autre (Aroun).
-6. Transport du jeu (UDP / WebTransport selon le test B) : seul le port de jeu public en dépend.
+Décisions d'Aroun (2026-12-02) :
+
+1. Ancien jeu Godot : **rien n'est repris** (low poly refusé ; voir § 7).
+2. Registre : GHCR privé + signature cosign.
+3. Chiffrement : tout ce qui est sensible ou personnel, y compris pseudos et e-mails (§ 7).
+4. Argent : palier de 1 000 000 par transfert entre joueurs ; la console (admin et modération) peut le dépasser
+   en une opération ; la modération fait les remboursements.
+5. **Droits de la modération et panel d'administration : Joaquine** (attribution fine des droits, panel). Le
+   serveur fournit les deux rôles de base et la vérification côté serveur ; le découpage fin est à intégrer avec
+   Joaquine.
+6. 2FA : rp.mcfstudio.fr a déjà la 2FA (téléphone ou e-mail). Pour la couvrir aussi sur la console, l'opérateur
+   s'identifie dans MCF Server Manager avec son compte du site (2FA comprise), qui délivre un jeton de console
+   **court** (heures, pas mois) au lieu d'un jeton permanent ; l'accès SSH au VPS reste à clé. À détailler avec la
+   session MCF Server Manager.
+
+Points ouverts :
+
+- Délais (chargement jusqu'à `pret`, arrêt) : à mesurer dès que le serveur charge une vraie carte.
+- Transport du jeu (UDP / WebTransport selon le test B) : seul le port de jeu public en dépend.
