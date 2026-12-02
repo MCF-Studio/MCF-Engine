@@ -112,8 +112,10 @@ impl Plugin for MarqueursPlugin {
                 warn!("pack de marqueurs indisponible : {e}");
                 CatalogueMarqueurs::default()
             });
-        app.insert_resource(catalogue)
-            .add_systems(Startup, enregistrer_atlas);
+        app.insert_resource(catalogue).add_systems(
+            OnEnter(crate::moteur::Module::Carte),
+            enregistrer_atlas.in_set(crate::moteur::Preparation::Principale),
+        );
     }
 }
 

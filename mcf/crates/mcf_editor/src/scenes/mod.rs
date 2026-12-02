@@ -1,4 +1,5 @@
-//! Gestionnaire de scènes (spec `docs/SPEC_GESTIONNAIRE_SCENES.md`) : `cargo editor -- --scenes [dossier projet]`.
+//! Gestionnaire de scènes (spec `docs/SPEC_GESTIONNAIRE_SCENES.md`) : onglet « Scènes » du moteur
+//! (`cargo editor -- --scenes [dossier projet]` l'ouvre au lancement).
 //!
 //! Projet par défaut : `mcf/jeu/`. Les scènes (`scenes/**/*.mcfscene.json`) sont lues, validées, instanciées et
 //! écrites par `mcf_scene` (la même crate que le jeu) ; ce module n'ajoute que l'interface : liste des scènes,
@@ -17,11 +18,9 @@ use std::path::{Path, PathBuf};
 
 use bevy::{
     asset::io::{AssetSourceBuilder, file::FileAssetReader},
-    camera::{CameraOutputMode, visibility::RenderLayers},
     prelude::*,
-    render::render_resource::BlendState,
 };
-use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
+use bevy_egui::EguiPrimaryContextPass;
 use mcf_carte::bibliotheque::Bibliotheque;
 use mcf_scene::Projet;
 use mcf_scene::rendu::{CatalogueModeles, McfScenePlugin};
@@ -65,8 +64,17 @@ fn projet_par_defaut() -> PathBuf {
         .join("jeu")
 }
 
-/// Lance l'éditeur de scènes sur un dossier projet (créé s'il n'existe pas et qu'il s'agit du projet par défaut).
-pub fn lancer(dossier: Option<PathBuf>) -> AppExit {
+/// Module Scènes lu sur disque, prêt à installer. La source d'assets `jeu://` doit être déclarée avant
+/// `AssetPlugin` : [`lire`] la déclare, [`installer`] ajoute le reste après les plugins du moteur.
+pub struct Lu {
+    catalogue: CatalogueModeles,
+    doc: Document,
+    biblio: Option<Bibliotheque>,
+}
+
+/// Lit le projet de scènes (créé s'il n'existe pas et qu'il s'agit du projet par défaut) et sa bibliothèque, et
+/// déclare la source `jeu://`. À appeler **avant** `DefaultPlugins`.
+pub fn lire(app: &mut App, dossier: Option<PathBuf>) -> Lu {
     let dossier = dossier.unwrap_or_else(|| {
         let d = projet_par_defaut();
         let _ = std::fs::create_dir_all(&d);
@@ -126,8 +134,6 @@ pub fn lancer(dossier: Option<PathBuf>) -> AppExit {
     if !erreurs.is_empty() {
         doc.echec(erreurs.join(" · "));
     }
-    let titre = format!("MCF Editor — Scènes — {}", dossier.display());
-    let mut app = App::new();
     // Source `jeu://` : déclarée avant `AssetPlugin` ; lecture seule (ni écriture ni surveillance).
     if let Some(d) = source_jeu {
         app.register_asset_source(
@@ -135,44 +141,46 @@ pub fn lancer(dossier: Option<PathBuf>) -> AppExit {
             AssetSourceBuilder::new(move || Box::new(FileAssetReader::new(d.clone()))),
         );
     }
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(Window {
-            title: titre,
-            resolution: (1600, 900).into(),
-            ..default()
-        }),
-        ..default()
-    }))
-    .add_plugins((
-        EguiPlugin::default(),
-        crate::polices::PolicesPlugin,
-        crate::icone::IconePlugin,
-        McfScenePlugin,
-    ))
-    .insert_resource(catalogue)
-    .insert_resource(Editeur {
+    Lu {
+        catalogue,
         doc,
-        apercu: default(),
-        ui: default(),
         biblio: bibliotheque,
-    })
-    .init_resource::<ZoneVue>()
-    .add_systems(Startup, (preparer, vue::preparer_monde))
-    .add_systems(
-        Update,
-        (
-            raccourcis,
-            vue::apercu,
-            vue::synchroniser,
-            vue::ajuster_viewport,
-            vue::piloter_camera,
-            vue::selectionner_au_clic,
-            vue::dessiner,
+    }
+}
+
+/// Installe le module Scènes (onglet « Scènes » du moteur), après les plugins du moteur.
+pub fn installer(app: &mut App, lu: Lu) {
+    app.add_plugins(McfScenePlugin)
+        .insert_resource(lu.catalogue)
+        .insert_resource(Editeur {
+            doc: lu.doc,
+            apercu: default(),
+            ui: default(),
+            biblio: lu.biblio,
+        })
+        .init_resource::<ZoneVue>()
+        .add_systems(
+            OnEnter(crate::moteur::Module::Scenes),
+            (preparer, vue::preparer_monde).in_set(crate::moteur::Preparation::Principale),
         )
-            .chain(),
-    )
-    .add_systems(EguiPrimaryContextPass, ui::interface)
-    .run()
+        .add_systems(
+            Update,
+            (
+                raccourcis,
+                vue::apercu,
+                vue::synchroniser,
+                vue::ajuster_viewport,
+                vue::piloter_camera,
+                vue::selectionner_au_clic,
+                vue::dessiner,
+            )
+                .chain()
+                .in_set(crate::moteur::SCENES),
+        )
+        .add_systems(
+            EguiPrimaryContextPass,
+            ui::interface.in_set(crate::moteur::SCENES),
+        );
 }
 
 /// Source d'assets des modèles du jeu.
@@ -229,24 +237,9 @@ fn fusionner(
     }
 }
 
-fn preparer(mut commands: Commands, mut egui: ResMut<EguiGlobalSettings>) {
-    // Caméra dédiée à l'interface (comme la conception de carte) : la caméra 3D garde son viewport, et les caméras
-    // des scènes (inactives) ne reçoivent jamais egui.
-    egui.auto_create_primary_context = false;
-    commands.spawn((
-        PrimaryEguiContext,
-        Camera2d,
-        RenderLayers::none(),
-        Camera {
-            order: 10,
-            output_mode: CameraOutputMode::Write {
-                blend_state: Some(BlendState::ALPHA_BLENDING),
-                clear_color: ClearColorConfig::None,
-            },
-            clear_color: ClearColorConfig::Custom(Color::NONE),
-            ..default()
-        },
-    ));
+fn preparer(mut commands: Commands) {
+    // L'interface est dessinée par la caméra egui du moteur : la caméra 3D garde son viewport, et les caméras des
+    // scènes (inactives) ne reçoivent jamais egui.
     commands.spawn((
         CameraEditeur,
         Camera3d::default(),

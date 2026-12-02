@@ -49,8 +49,12 @@ pub struct PromenadePlugin;
 
 impl Plugin for PromenadePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Promenade>()
-            .add_systems(Update, (basculer, couper_murs, marcher).chain());
+        app.init_resource::<Promenade>().add_systems(
+            Update,
+            (basculer, couper_murs, marcher)
+                .chain()
+                .in_set(crate::moteur::CARTE),
+        );
     }
 }
 

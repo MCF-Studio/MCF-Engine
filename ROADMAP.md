@@ -175,6 +175,14 @@ hiérarchie, magnétisme aux voisins. Polices personnalisées : plus tard (§ 1)
 messages Windows simulés, pas encore essayée au vrai clavier). Limites : une liste de choix ne se ferme pas par un clic à
 côté ; pas de saisie masquée.
 
+**MCF Engine unifié (2026-12-02)** : `cargo editor` ouvre une seule fenêtre avec une barre d'onglets Carte / Scènes /
+Interfaces (`mcf_editor/src/moteur.rs`). Un module n'est préparé qu'à sa première ouverture ; en changeant d'onglet,
+ses systèmes s'arrêtent, ses entités sont masquées et ses caméras éteintes, puis rétablies à l'identique (document,
+sélection, caméra, lumière ambiante). `--scenes` / `--interfaces` choisissent l'onglet de départ. Vu à l'écran : les
+trois onglets, aller-retour Carte → Scènes → Interfaces → Carte sans perte ni fuite visuelle. Limites : la météo de la
+Carte (plugins `mcf_meteo`) continue de tourner hors de son onglet ; style egui commun (polices des Scènes et
+Interfaces +0,5 à 2 px). Le `.mcfmap` ouvre toujours l'ancien éditeur de calque, à part.
+
 ### Technique retenue
 
 - Interface : **`bevy_egui` + `egui_dock`** (panneaux ancrables, onglets, mise en page sauvegardée), versions

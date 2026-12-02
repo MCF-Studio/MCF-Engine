@@ -37,7 +37,9 @@ impl Plugin for DecorPlugin {
             .init_resource::<Modeles>()
             .add_systems(
                 Update,
-                (synchroniser, dessiner).after(super::outils::SystemesOutils),
+                (synchroniser, dessiner)
+                    .after(super::outils::SystemesOutils)
+                    .in_set(crate::moteur::CARTE),
             );
     }
 }

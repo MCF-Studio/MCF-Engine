@@ -1,11 +1,12 @@
-//! Éditeur MCF.
+//! **MCF Engine** : une fenêtre, un onglet par module (module `moteur`) — Carte (conception de carte 2D ↔ 3D),
+//! Scènes, Interfaces. Chaque module garde son état quand on change d'onglet.
 //!
-//! - `cargo editor` : **conception de carte 2D ↔ 3D** (module `conception`) sur la carte de test ;
-//!   `cargo editor -- <dossier de projet>` ouvre un projet de carte (`carte.mcfcarte.json`).
-//! - `cargo editor -- calque.mcfmap` : éditeur d'objets d'un calque `.mcfmap` (ci-dessous). La carte et la scène
-//!   affichent le même monde : la gauche est une caméra orthographique de dessus, la droite une caméra 3D.
-//! - `cargo editor -- --scenes [projet]` : gestionnaire de scènes ; `cargo editor -- --interfaces [projet]` :
-//!   éditeur d'interfaces du jeu (panneaux, textes, boutons, images, barres).
+//! - `cargo editor` : ouvre le moteur sur l'onglet Carte (carte de test) ; `cargo editor -- <dossier de projet>` y
+//!   ouvre un projet de carte (`carte.mcfcarte.json`).
+//! - `cargo editor -- --scenes [projet]` / `--interfaces [projet]` : ouvre le moteur sur l'onglet Scènes /
+//!   Interfaces, avec ce projet (par défaut `mcf/jeu`).
+//! - `cargo editor -- calque.mcfmap` : ancien éditeur d'objets d'un calque `.mcfmap`, à part (ci-dessous). La carte
+//!   et la scène affichent le même monde : la gauche est une caméra orthographique de dessus, la droite une caméra 3D.
 
 use std::path::{Path, PathBuf};
 
@@ -176,6 +177,7 @@ fn commit_drag(drag: &mut DragState, history: &mut TransformHistory, document: &
 mod conception;
 mod icone;
 mod interfaces;
+mod moteur;
 mod polices;
 mod scenes;
 
@@ -195,18 +197,34 @@ fn main() -> AppExit {
         // Vignettes de la bibliothèque d'assets (`--forcer` : toutes, sinon les manquantes).
         return conception::bibliotheque::vignettes::lancer(option("--forcer"));
     }
-    if option("--scenes") {
-        // Gestionnaire de scènes (docs/SPEC_GESTIONNAIRE_SCENES.md) ; dossier projet par défaut : mcf/jeu.
-        return scenes::lancer(chemin);
+    if chemin.as_deref().is_some_and(is_mcfmap_path) {
+        return editeur_calque();
     }
-    if option("--interfaces") {
-        // Éditeur d'interfaces du jeu (docs/SPEC_EDITEUR_INTERFACES.md) ; dossier projet par défaut : mcf/jeu.
-        return interfaces::lancer(chemin);
-    }
-    match chemin {
-        Some(p) if is_mcfmap_path(&p) => editeur_calque(),
-        dossier => conception::lancer(dossier, distant),
-    }
+    // Le chemin va au module ouvert au lancement ; les autres prennent leur projet par défaut (mcf/jeu).
+    let module = if option("--scenes") {
+        moteur::Module::Scenes
+    } else if option("--interfaces") {
+        moteur::Module::Interfaces
+    } else {
+        moteur::Module::Carte
+    };
+    let pour = |m: moteur::Module| chemin.clone().filter(|_| module == m);
+    let mut app = App::new();
+    // Avant `DefaultPlugins` : déclare la source d'assets `jeu://` des scènes.
+    let scenes = scenes::lire(&mut app, pour(moteur::Module::Scenes));
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: format!("MCF Engine — {}", module.nom()),
+            resolution: (1600, 900).into(),
+            ..default()
+        }),
+        ..default()
+    }))
+    .add_plugins(moteur::MoteurPlugin { module });
+    conception::installer(&mut app, pour(moteur::Module::Carte), distant);
+    scenes::installer(&mut app, scenes);
+    interfaces::installer(&mut app, pour(moteur::Module::Interfaces));
+    app.run()
 }
 
 /// Éditeur d'objets d'un calque `.mcfmap` (le chemin est relu dans `setup_editor`).

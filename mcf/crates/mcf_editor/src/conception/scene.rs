@@ -62,7 +62,8 @@ pub struct ScenePlugin;
 
 impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Affiche>().add_systems(Update, reconstruire);
+        app.init_resource::<Affiche>()
+            .add_systems(Update, reconstruire.in_set(crate::moteur::CARTE));
     }
 }
 

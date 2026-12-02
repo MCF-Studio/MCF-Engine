@@ -42,8 +42,11 @@ pub struct TexturesPlugin;
 impl Plugin for TexturesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<EnAttente>()
-            .add_systems(PreStartup, charger)
-            .add_systems(Update, completer_mipmaps);
+            .add_systems(
+                OnEnter(crate::moteur::Module::Carte),
+                charger.in_set(crate::moteur::Preparation::Avant),
+            )
+            .add_systems(Update, completer_mipmaps.in_set(crate::moteur::CARTE));
     }
 }
 

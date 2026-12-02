@@ -1,4 +1,5 @@
-//! Éditeur d'interfaces (spec `docs/SPEC_EDITEUR_INTERFACES.md`) : `cargo editor -- --interfaces [dossier projet]`.
+//! Éditeur d'interfaces (spec `docs/SPEC_EDITEUR_INTERFACES.md`) : onglet « Interfaces » du moteur
+//! (`cargo editor -- --interfaces [dossier projet]` l'ouvre au lancement).
 //!
 //! Projet par défaut : `mcf/jeu/`. Les interfaces (`interfaces/**/*.mcfui.json`) sont lues, validées, rendues et
 //! écrites par `mcf_ui` (la même crate que le jeu) ; ce module n'ajoute que l'édition : canevas à la résolution de
@@ -11,12 +12,8 @@ mod vue;
 
 use std::path::{Path, PathBuf};
 
-use bevy::{
-    camera::{CameraOutputMode, visibility::RenderLayers},
-    prelude::*,
-    render::render_resource::BlendState,
-};
-use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
+use bevy::prelude::*;
+use bevy_egui::EguiPrimaryContextPass;
 use mcf_ui::Projet;
 use mcf_ui::rendu::McfUiPlugin;
 
@@ -54,37 +51,26 @@ fn projet_par_defaut() -> PathBuf {
         .join("jeu")
 }
 
-/// Lance l'éditeur d'interfaces sur un dossier projet (le projet par défaut est créé s'il manque).
-pub fn lancer(dossier: Option<PathBuf>) -> AppExit {
+/// Installe le module Interfaces (onglet « Interfaces » du moteur) sur un dossier projet (le projet par défaut est
+/// créé s'il manque).
+pub fn installer(app: &mut App, dossier: Option<PathBuf>) {
     let dossier = dossier.unwrap_or_else(|| {
         let d = projet_par_defaut();
         let _ = std::fs::create_dir_all(&d);
         d
     });
     let doc = Document::nouveau(Projet::ouvrir(&dossier));
-    let titre = format!("MCF Editor — Interfaces — {}", dossier.display());
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: titre,
-                resolution: (1600, 900).into(),
-                ..default()
-            }),
-            ..default()
-        }))
-        .add_plugins((
-            EguiPlugin::default(),
-            crate::polices::PolicesPlugin,
-            crate::icone::IconePlugin,
-            McfUiPlugin,
-        ))
+    app.add_plugins(McfUiPlugin)
         .insert_resource(Editeur {
             doc,
             apercu: default(),
             ui: default(),
         })
         .init_resource::<Saisie>()
-        .add_systems(Startup, (preparer, vue::preparer_canevas))
+        .add_systems(
+            OnEnter(crate::moteur::Module::Interfaces),
+            (preparer, vue::preparer_canevas).in_set(crate::moteur::Preparation::Principale),
+        )
         .add_systems(
             Update,
             (
@@ -94,29 +80,17 @@ pub fn lancer(dossier: Option<PathBuf>) -> AppExit {
                 vue::lire_rects,
                 vue::synchroniser,
             )
-                .chain(),
+                .chain()
+                .in_set(crate::moteur::INTERFACES),
         )
-        .add_systems(EguiPrimaryContextPass, ui::interface)
-        .run()
+        .add_systems(
+            EguiPrimaryContextPass,
+            ui::interface.in_set(crate::moteur::INTERFACES),
+        );
 }
 
-fn preparer(mut commands: Commands, mut egui: ResMut<EguiGlobalSettings>) {
-    // Caméra dédiée à egui (comme les autres modules) : jamais confondue avec celles des interfaces.
-    egui.auto_create_primary_context = false;
-    commands.spawn((
-        PrimaryEguiContext,
-        Camera2d,
-        RenderLayers::none(),
-        Camera {
-            order: 10,
-            output_mode: CameraOutputMode::Write {
-                blend_state: Some(BlendState::ALPHA_BLENDING),
-                clear_color: ClearColorConfig::None,
-            },
-            clear_color: ClearColorConfig::Custom(Color::NONE),
-            ..default()
-        },
-    ));
+fn preparer(mut commands: Commands) {
+    // L'interface est dessinée par la caméra egui du moteur, jamais confondue avec celles des interfaces.
     // Fond de la fenêtre, et caméra de l'aperçu plein écran.
     commands.spawn((
         Name::new("caméra de la fenêtre"),

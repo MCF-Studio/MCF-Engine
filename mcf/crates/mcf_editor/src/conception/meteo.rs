@@ -80,7 +80,10 @@ impl Plugin for MeteoPlugin {
         ))
         .init_resource::<PanneauMeteo>()
         .init_resource::<MateriauxMeteo>()
-        .add_systems(Startup, (preparer_materiaux, meteo_de_depart))
+        .add_systems(
+            OnEnter(crate::moteur::Module::Carte),
+            (preparer_materiaux, meteo_de_depart).in_set(crate::moteur::Preparation::Principale),
+        )
         .add_systems(
             Update,
             (
@@ -91,7 +94,8 @@ impl Plugin for MeteoPlugin {
                 brancher_materiaux,
                 rafraichir_materiaux,
                 fond_rivage,
-            ),
+            )
+                .in_set(crate::moteur::CARTE),
         );
     }
 }

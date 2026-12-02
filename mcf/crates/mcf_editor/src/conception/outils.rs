@@ -84,12 +84,16 @@ impl Plugin for OutilsPlugin {
             .init_gizmo_group::<Gizmos3d>()
             .init_gizmo_group::<GizmosDessus>()
             .init_gizmo_group::<GizmosPlanDessus>()
-            .add_systems(Startup, regler_gizmos)
+            .add_systems(
+                OnEnter(crate::moteur::Module::Carte),
+                regler_gizmos.in_set(crate::moteur::Preparation::Principale),
+            )
             .add_systems(
                 Update,
                 (souris, clavier, dessiner, dessiner_pentes)
                     .chain()
-                    .in_set(SystemesOutils),
+                    .in_set(SystemesOutils)
+                    .in_set(crate::moteur::CARTE),
             );
     }
 }

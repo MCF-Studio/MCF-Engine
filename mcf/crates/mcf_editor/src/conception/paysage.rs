@@ -33,7 +33,8 @@ pub struct PaysagePlugin;
 
 impl Plugin for PaysagePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Affiche>().add_systems(Update, reconstruire);
+        app.init_resource::<Affiche>()
+            .add_systems(Update, reconstruire.in_set(crate::moteur::CARTE));
     }
 }
 
