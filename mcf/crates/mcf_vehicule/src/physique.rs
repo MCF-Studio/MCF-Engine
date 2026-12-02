@@ -214,6 +214,26 @@ impl Vehicule {
         }
     }
 
+    /// Change à chaud la répartition du couple entre les essieux (traction, propulsion, 4 roues motrices) : part
+    /// de chaque essieu, 0 = non moteur. La fiche modifiée est validée comme une fiche ; l'état (vitesse, rapport,
+    /// régime) est conservé.
+    pub fn regler_transmission(&mut self, parts: &[f32]) -> Result<(), crate::fiche::ErreurFiche> {
+        let mut fiche = (*self.fiche).clone();
+        if parts.len() != fiche.essieux.len() {
+            return Err(crate::fiche::ErreurFiche::Invalide {
+                champ: "essieux[].part_couple".into(),
+                raison: format!("{} parts pour {} essieux", parts.len(), fiche.essieux.len()),
+            });
+        }
+        for (e, p) in fiche.essieux.iter_mut().zip(parts) {
+            e.moteur = *p > 0.0;
+            e.part_couple = (*p > 0.0).then_some(*p);
+        }
+        fiche.valider()?;
+        self.fiche = Arc::new(fiche);
+        Ok(())
+    }
+
     /// Origine du repère du véhicule (monde) : ce que suit le `Transform` du modèle.
     pub fn origine(&self) -> Vec3 {
         self.centre - self.rotation * Vec3::from(self.fiche.centre_gravite_m)
@@ -463,26 +483,30 @@ impl Vehicule {
                 sol: contact.adherence,
             }));
         }
-        let motrices: Vec<usize> = (0..n_roues)
-            .filter(|&i| fiche.essieux[self.roues[i].essieu].moteur)
+        // Part du couple de chaque roue : celle de son essieu (différentiel central à répartition fixe), partagée
+        // à égalité entre ses roues (différentiel ouvert). Vitesse d'entrée de la transmission = Σ part × ω.
+        let parts: Vec<f32> = self
+            .roues
+            .iter()
+            .map(|r| {
+                let sur_essieu = self.roues.iter().filter(|q| q.essieu == r.essieu).count() as f32;
+                fiche.part_couple(r.essieu) / sur_essieu
+            })
             .collect();
-        let nm = motrices.len().max(1) as f32;
         // Couple transmis par l'embrayage (implicite, voir docs) : moteur et roues motrices résolus ensemble.
         let im = fiche.moteur.inertie_kg_m2;
         let wm = self.transmission.omega_moteur;
         let mut couple_embrayage = 0.0;
         if capacite > 0.0 && demultiplication != 0.0 {
-            let (mut somme_b, mut somme_inv) = (0.0, 0.0);
-            for &i in &motrices {
-                somme_b += bb[i] / aa[i];
-                somme_inv += 1.0 / aa[i];
+            // ω_entrée' = B + h G T_c A, avec B = Σ p b / a et A = Σ p² / a ; T_c = k (ω_m' − G ω_entrée').
+            let (mut b_entree, mut a_entree) = (0.0, 0.0);
+            for i in 0..n_roues {
+                b_entree += parts[i] * bb[i] / aa[i];
+                a_entree += parts[i] * parts[i] / aa[i];
             }
-            let moyenne_b = somme_b / nm;
-            let moyenne_inv = somme_inv / nm;
             let k = capacite / EMBRAYAGE_COLLE_RAD_S;
-            let x = wm + h * couple_moteur / im - demultiplication * moyenne_b;
-            let denominateur =
-                1.0 + k * h * (1.0 / im + demultiplication * demultiplication * moyenne_inv / nm);
+            let x = wm + h * couple_moteur / im - demultiplication * b_entree;
+            let denominateur = 1.0 + k * h * (1.0 / im + demultiplication * demultiplication * a_entree);
             couple_embrayage = (k * x / denominateur).clamp(-capacite, capacite);
         }
         self.transmission.omega_moteur = (wm + h * (couple_moteur - couple_embrayage) / im).clamp(
@@ -502,11 +526,7 @@ impl Vehicule {
                 frein_roue += c.frein_a_main * fiche.freins.frein_a_main_n_m / (essieux_fam * sur_essieu);
             }
             frein_roue += self.courbe.roulement * fz[i] * e.rayon_roue_m;
-            let moteur_roue = if e.moteur {
-                couple_embrayage * demultiplication / nm
-            } else {
-                0.0
-            };
+            let moteur_roue = couple_embrayage * demultiplication * parts[i];
             let libre = (bb[i] + h * moteur_roue) / aa[i];
             let delta = h * frein_roue / aa[i];
             let mut omega = libre - libre.signum() * libre.abs().min(delta);

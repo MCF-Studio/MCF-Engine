@@ -248,3 +248,52 @@ fn pas_de_divergence_en_conduite_aleatoire() {
     assert_eq!(v.incidents, 0, "divergences");
     assert!(v.centre.is_finite());
 }
+
+#[test]
+fn traction_propulsion_et_quatre_roues_motrices() {
+    let sol = SolPlan::default();
+    let c = Commandes {
+        accelerateur: 1.0,
+        ..Default::default()
+    };
+    for (nom, parts) in [
+        ("traction", [1.0, 0.0]),
+        ("propulsion", [0.0, 1.0]),
+        ("4×4", [0.4, 0.6]),
+    ] {
+        let mut v = berline();
+        v.regler_transmission(&parts).expect("répartition valide");
+        poser(&mut v, &sol);
+        let mut t = 0.0;
+        while kmh(&v) < 100.0 && t < 30.0 {
+            v.avancer(DT, c, &Preferences::default(), &sol);
+            t += DT;
+        }
+        println!("{nom} : 0 → 100 km/h en {t:.2} s");
+        assert!((7.0..=10.5).contains(&t), "{nom} : 0 → 100 en {t:.2} s");
+        assert!(
+            v.avant().dot(Vec3::NEG_Z) > 0.99,
+            "{nom} : accélère en ligne droite"
+        );
+    }
+    // Changement en roulant : la vitesse est conservée, la nouvelle répartition est appliquée.
+    let mut v = berline();
+    poser(&mut v, &sol);
+    while kmh(&v) < 50.0 {
+        v.avancer(DT, c, &Preferences::default(), &sol);
+    }
+    let avant = kmh(&v);
+    v.regler_transmission(&[0.0, 1.0]).expect("propulsion");
+    assert_eq!(kmh(&v), avant);
+    assert_eq!((v.fiche.part_couple(0), v.fiche.part_couple(1)), (0.0, 1.0));
+    v.avancer(DT, c, &Preferences::default(), &sol);
+    assert!(kmh(&v) > avant, "accélère toujours après le changement");
+    assert!(
+        v.regler_transmission(&[0.0, 0.0]).is_err(),
+        "aucun essieu moteur : refusé"
+    );
+    assert!(
+        v.regler_transmission(&[1.0]).is_err(),
+        "mauvais nombre d'essieux : refusé"
+    );
+}

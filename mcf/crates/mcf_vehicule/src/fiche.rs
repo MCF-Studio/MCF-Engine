@@ -96,6 +96,10 @@ pub struct Essieu {
     pub braquage_max_deg: f32,
     /// L'essieu reçoit le couple du moteur.
     pub moteur: bool,
+    /// Part du couple moteur envoyée à cet essieu (différentiel central à répartition fixe) ; absente : parts
+    /// égales entre les essieux moteurs. Si un essieu moteur la donne, tous la donnent et leur somme vaut 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_couple: Option<f32>,
     /// Part du couple de freinage total sur cet essieu (somme des essieux = 1).
     pub part_freinage: f32,
     /// Le frein à main agit sur cet essieu.
@@ -245,6 +249,28 @@ impl Fiche {
         if !self.essieux.iter().any(|e| e.moteur) {
             v.erreur("essieux[].moteur", "aucun essieu moteur".into());
         }
+        let moteurs: Vec<&Essieu> = self.essieux.iter().filter(|e| e.moteur).collect();
+        if self.essieux.iter().any(|e| !e.moteur && e.part_couple.is_some()) {
+            v.erreur("essieux[].part_couple", "donnée sur un essieu non moteur".into());
+        }
+        if moteurs.iter().any(|e| e.part_couple.is_some()) {
+            if moteurs.iter().any(|e| e.part_couple.is_none()) {
+                v.erreur(
+                    "essieux[].part_couple",
+                    "donnée pour certains essieux moteurs seulement".into(),
+                );
+            }
+            let mut somme = 0.0;
+            for (i, e) in self.essieux.iter().enumerate() {
+                if let Some(p) = e.part_couple {
+                    v.borne(&format!("essieux[{i}].part_couple"), p, 0.0, 1.0);
+                    somme += p;
+                }
+            }
+            if (somme - 1.0).abs() > 0.01 {
+                v.erreur("essieux[].part_couple", format!("somme {somme:.3}, attendu 1"));
+            }
+        }
         if !self.essieux.iter().any(|e| e.braquage_max_deg > 0.0) {
             v.erreur("essieux[].braquage_max_deg", "aucun essieu directeur".into());
         }
@@ -305,6 +331,16 @@ impl Fiche {
         );
         v.borne("aero.scx_m2", self.aero.scx_m2, 0.0, 20.0);
         v.fin()
+    }
+
+    /// Part du couple moteur reçue par l'essieu `i` (0 s'il n'est pas moteur).
+    pub fn part_couple(&self, i: usize) -> f32 {
+        let Some(e) = self.essieux.get(i) else { return 0.0 };
+        if !e.moteur {
+            return 0.0;
+        }
+        let n = self.essieux.iter().filter(|e| e.moteur).count().max(1);
+        e.part_couple.unwrap_or(1.0 / n as f32)
     }
 
     /// Moments d'inertie (kg·m²) : ceux de la fiche, sinon ceux d'une caisse pleine des dimensions données.
@@ -392,6 +428,28 @@ mod tests {
         let mut f = berline();
         f.masse_kg = 1.0e9;
         assert!(f.valider().is_err());
+    }
+
+    #[test]
+    fn parts_du_couple_par_essieu() {
+        let mut f = berline();
+        assert_eq!((f.part_couple(0), f.part_couple(1)), (1.0, 0.0), "traction");
+        f.essieux[1].moteur = true;
+        assert_eq!(
+            (f.part_couple(0), f.part_couple(1)),
+            (0.5, 0.5),
+            "parts égales par défaut"
+        );
+        f.essieux[0].part_couple = Some(0.4);
+        assert!(
+            f.valider().is_err(),
+            "part donnée pour un seul des deux essieux moteurs"
+        );
+        f.essieux[1].part_couple = Some(0.6);
+        assert!(f.valider().is_ok());
+        assert_eq!(f.part_couple(1), 0.6);
+        f.essieux[1].part_couple = Some(0.7);
+        assert!(f.valider().is_err(), "somme 1,1");
     }
 
     #[test]
