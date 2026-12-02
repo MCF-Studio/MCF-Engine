@@ -283,23 +283,19 @@ impl EauPont {
     fn lire_mer(&self, mer: &impl Fn(f32, f32, f32) -> f32) -> Vec<(f32, f32)> {
         let g = &self.grille;
         let nx = g.nx;
-        let mut lues: std::collections::HashMap<(usize, bool), (f32, f32)> = std::collections::HashMap::new();
+        let mut lues: std::collections::HashMap<(usize, bool), f32> = std::collections::HashMap::new();
         let mut valeurs = vec![(f32::NAN, f32::NAN); g.pont.len()];
         for (c, v) in valeurs.iter_mut().enumerate() {
             let (Some(y_pont), Some((cote, z_bord))) = (g.pont[c], g.bord[c]) else {
                 continue;
             };
             let i = c % nx;
-            // Au ras du pont : seulement si la case est mouillée (dalots) ; sèche, rien ne sort.
-            let mouille = self.h[c] > 0.0;
-            let lu = lues.entry((i / ECHANTILLON_BORD, cote > 0.0)).or_insert_with(|| {
-                let x = g.centre(i, c / nx).x;
-                (mer(x, z_bord, g.pavois[i]), f32::NAN)
-            });
-            if mouille && lu.1.is_nan() {
-                lu.1 = mer(g.centre(i, c / nx).x, z_bord, y_pont);
-            }
-            *v = (lu.0, if mouille { lu.1 } else { -1.0 });
+            // Une lecture au pavois par groupe ; au ras du pont, même point de bordé : la mer y est plus haute de
+            // l'écart pavois − pont (NaN reste NaN : pas d'échange).
+            let au_pavois = *lues
+                .entry((i / ECHANTILLON_BORD, cote > 0.0))
+                .or_insert_with(|| mer(g.centre(i, c / nx).x, z_bord, g.pavois[i]));
+            *v = (au_pavois, au_pavois + (g.pavois[i] - y_pont));
         }
         valeurs
     }
