@@ -360,8 +360,13 @@ fn virage_au_gaz_sans_patinage() {
             );
         }
     }
-    println!("pire rapport vitesse de roue motrice / vitesse : {pire:.2}, {passages} passages dans le virage");
-    assert!(passages <= 3, "la boîte pompe : {passages} passages en 10 s de virage");
+    println!(
+        "pire rapport vitesse de roue motrice / vitesse : {pire:.2}, {passages} passages dans le virage"
+    );
+    assert!(
+        passages <= 3,
+        "la boîte pompe : {passages} passages en 10 s de virage"
+    );
     assert!(
         pire < 1.35,
         "roue motrice qui patine : {pire:.2} × la vitesse du véhicule"
