@@ -302,7 +302,7 @@ mod tests {
         Bibliotheque::depuis_json(&format!(
             r#"{{"format":"mcfbibliotheque","version":1,"sections":[{{"id":"s_{id}","nom":"S","familles":[{{"id":"f","nom":"F","objets":[{{"id":"{id}","nom":"N","fichier":"{fichier}"}}]}}]}}]}}"#
         ))
-        .unwrap()
+        .expect("bibliothèque de test")
     }
 
     #[test]
@@ -311,7 +311,7 @@ mod tests {
             Some(biblio("banc", "props/banc.glb")),
             biblio("pb_fort", "bibliotheque/pb/fort.glb"),
         )
-        .unwrap();
+        .expect("fusion");
         assert_eq!(b.sections[0].familles[0].objets[0].id, "pb_fort");
         assert!(b.chercher_id("banc").is_some());
     }
@@ -322,10 +322,14 @@ mod tests {
             Some(biblio("banc", "props/banc.glb")),
             biblio("banc", "autre/banc.glb"),
         )
-        .unwrap_err();
+        .expect_err("identifiant pris");
         assert!(e.contains("banc"));
         assert_eq!(
-            rendue.unwrap().chercher_id("banc").unwrap().fichier,
+            rendue
+                .expect("bibliothèque du moteur gardée")
+                .chercher_id("banc")
+                .expect("banc")
+                .fichier,
             "props/banc.glb"
         );
     }
@@ -333,14 +337,14 @@ mod tests {
     #[test]
     fn bibliotheque_du_jeu_absente_ou_refusee() {
         let d = std::env::temp_dir().join(format!("mcf_biblio_jeu_{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
+        std::fs::create_dir_all(&d).expect("dossier temporaire");
         assert_eq!(bibliotheque_jeu(&d), Ok(None));
         std::fs::write(
             d.join(FICHIER_JEU),
             r#"{"format":"mcfbibliotheque","version":1,"sections":[{"id":"s","nom":"S","familles":[{"id":"f","nom":"F","objets":[{"id":"x","nom":"X","fichier":"../hors.glb"}]}]}]}"#,
         )
-        .unwrap();
+        .expect("écriture");
         assert!(bibliotheque_jeu(&d).is_err());
-        std::fs::remove_dir_all(&d).unwrap();
+        std::fs::remove_dir_all(&d).expect("nettoyage");
     }
 }
