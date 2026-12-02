@@ -11,7 +11,9 @@
 //!
 //! `MCF_PRESET=tempete|clair|pluie|neige` au départ ; `MCF_CAPTURE=fichier.png` (+ `MCF_IMAGES=n`) : capture puis
 //! quitte ; `MCF_BARRE=-1..1` : barre tenue (essais sans clavier) ; `MCF_NAVIRE=goelette` : piloter la goélette
-//! au départ.
+//! au départ ; `MCF_VUE=haut|pont` : vue plongeante, ou de près sur le bord (eau embarquée) ;
+//! `MCF_SUIVI=lacet,tangage,distance` : vue libre ; `MCF_EAU_PONT=0.15` : 15 cm d'eau sur le pont au départ
+//! (essai de la vidange).
 
 use bevy::camera::Exposure;
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -58,6 +60,7 @@ fn main() {
                 tableau,
                 capture,
                 couper_pour_mesure,
+                remplir_le_pont,
             ),
         )
         .run();
@@ -105,24 +108,42 @@ fn scene(
     commandes.spawn((
         Camera3d::default(),
         CameraMeteo,
+        // Embruns des vagues de bord et des navires (gerbe au pavois, pied des filets).
+        mcf_meteo::EmbrunsVagues,
         Transform::from_xyz(-30.0, 10.0, 25.0).looking_at(Vec3::ZERO, Vec3::Y),
         AtmosphereSettings::default(),
         Exposure::SUNLIGHT,
         Tonemapping::AcesFitted,
         AtmosphereEnvironmentMapLight::default(),
-        // `MCF_VUE=haut` : vue plongeante (sillage).
-        if std::env::var("MCF_VUE").as_deref() == Ok("haut") {
-            Suivi {
+        // `MCF_VUE=haut` : vue plongeante (sillage) ; `MCF_VUE=pont` : de près, sur le bord (eau embarquée) ;
+        // `MCF_SUIVI=lacet,tangage,distance` : vue libre (radians, mètres).
+        match std::env::var("MCF_VUE").as_deref() {
+            _ if let Some([lacet, tangage, distance]) = std::env::var("MCF_SUIVI").ok().and_then(|v| {
+                let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                <[f32; 3]>::try_from(n).ok()
+            }) =>
+            {
+                Suivi {
+                    lacet,
+                    tangage,
+                    distance,
+                }
+            }
+            Ok("haut") => Suivi {
                 lacet: 2.6,
                 tangage: 0.9,
                 distance: 70.0,
-            }
-        } else {
-            Suivi {
+            },
+            Ok("pont") => Suivi {
+                lacet: 1.9,
+                tangage: 0.55,
+                distance: 18.0,
+            },
+            _ => Suivi {
                 lacet: 2.4,
                 tangage: 0.28,
                 distance: 34.0,
-            }
+            },
         },
     ));
     // Deux navires côte à côte, cap à l'est (+X). Chacun se construit depuis son modèle (`NavireAuto`).
@@ -375,5 +396,26 @@ fn capture(mut commandes: Commands, mut images: Local<u32>, mut sortie: MessageW
     }
     if *images == n + 20 {
         sortie.write(AppExit::Success);
+    }
+}
+
+/// Essai de la vidange : `MCF_EAU_PONT=0.15` met 15 cm d'eau sur tout le pont à la construction du navire.
+fn remplir_le_pont(
+    mut eaux: Query<&mut mcf_navire::eau_pont::EauPont, Added<mcf_navire::eau_pont::EauPont>>,
+) {
+    let Some(h) = std::env::var("MCF_EAU_PONT")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|h| h.is_finite() && *h > 0.0)
+    else {
+        return;
+    };
+    for mut e in &mut eaux {
+        let pont: Vec<bool> = e.grille.pont.iter().map(Option::is_some).collect();
+        for (hauteur, sur_le_pont) in e.h.iter_mut().zip(pont) {
+            if sur_le_pont {
+                *hauteur = h.min(1.0);
+            }
+        }
     }
 }

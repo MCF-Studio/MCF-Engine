@@ -212,6 +212,14 @@ pub struct EauPont {
     flux: Vec<[f32; 4]>,
     /// Débit entré par-dessus le pavois récemment, par case (m³/s, lissé) : écume.
     pub entree: Vec<f32>,
+    /// Débit par-dessus le pavois pendant le dernier [`EauPont::avancer`], par case du bord (m³/s, positif vers le
+    /// pont, négatif vers la mer) : lame qui passe le pavois, gerbe.
+    pub deverse: Vec<f32>,
+    /// Débit sorti par les dalots pendant le dernier [`EauPont::avancer`], par case du bord (m³/s) : filets.
+    pub vidange: Vec<f32>,
+    /// Hauteur de la mer au-dessus du pont à la case du bord lors du dernier [`EauPont::avancer`] (m, négative si la
+    /// mer est plus bas ; `NaN` hors du bord ou mer inconnue) : hauteur de chute des filets.
+    pub mer_pont: Vec<f32>,
 }
 
 impl EauPont {
@@ -223,6 +231,9 @@ impl EauPont {
             h: vec![0.0; n],
             flux: vec![[0.0; 4]; n],
             entree: vec![0.0; n],
+            deverse: vec![0.0; n],
+            vidange: vec![0.0; n],
+            mer_pont: vec![f32::NAN; n],
         }
     }
 
@@ -273,6 +284,11 @@ impl EauPont {
         let haut = haut.normalize_or(Vec3::Y);
         let h_dt = dt / SOUS_PAS as f32;
         let echantillons = self.lire_mer(&mer);
+        self.deverse.fill(0.0);
+        self.vidange.fill(0.0);
+        for (m, (_, au_pont)) in self.mer_pont.iter_mut().zip(&echantillons) {
+            *m = *au_pont;
+        }
         for _ in 0..SOUS_PAS {
             self.pas(haut, h_dt, &echantillons);
         }
@@ -373,21 +389,26 @@ impl EauPont {
             if mer_pont.is_nan() {
                 continue;
             }
-            let mut q = 0.0;
             // Déversoir par-dessus le pavois, dans les deux sens : du plus haut (mer ou eau du pont) vers le plus
             // bas, noyé quand l'autre côté est aussi au-dessus de la crête (Villemonte). Les niveaux s'égalisent :
             // le pont ne se remplit jamais au-delà de la mer.
             let crete = g.pavois[c % g.nx];
             let dedans = g.pont[c].map_or(f32::MIN, |y| y + self.h[c]) - crete;
-            q += deversoir(mer_pavois, dedans) * PAS_M;
+            let q_pavois = deversoir(mer_pavois, dedans) * PAS_M;
             // Dalots à clapet : l'eau du pont sort si elle est plus haute que la mer au ras du pont ; la mer
             // n'entre pas par là (elle n'entre que par-dessus le pavois).
             let charge = self.h[c] - mer_pont.max(0.0);
-            if charge > 0.0 {
-                q -= C_ORIFICE * DALOTS_M2_PAR_M * PAS_M * (2.0 * G * charge).sqrt();
-            }
+            let mut q_dalots = if charge > 0.0 {
+                C_ORIFICE * DALOTS_M2_PAR_M * PAS_M * (2.0 * G * charge).sqrt()
+            } else {
+                0.0
+            };
             let avant = self.h[c];
-            self.h[c] = (self.h[c] + dt * q / aire).max(0.0);
+            // Les dalots ne vident pas plus que la case ne contient.
+            q_dalots = q_dalots.min((avant * aire / dt + q_pavois).max(0.0));
+            self.h[c] = (self.h[c] + dt * (q_pavois - q_dalots) / aire).max(0.0);
+            self.deverse[c] += q_pavois / SOUS_PAS as f32;
+            self.vidange[c] += q_dalots / SOUS_PAS as f32;
             let gagne = (self.h[c] - avant).max(0.0) * aire / dt;
             self.entree[c] = self.entree[c] * 0.97 + gagne * 0.03;
         }
@@ -549,5 +570,22 @@ mod tests {
         }
         assert!(e.volume() < 0.1 * v0, "{v0} → {}", e.volume());
         assert!(e.h.iter().all(|h| *h >= 0.0));
+    }
+
+    #[test]
+    fn le_debit_des_dalots_compte_l_eau_sortie() {
+        let g = pont();
+        let mut e = EauPont::nouvelle(g);
+        e.h.fill(0.1);
+        let v0 = e.volume();
+        let dt = 1.0 / 60.0;
+        let mut sorti = 0.0;
+        for _ in 0..(60 * 5) {
+            e.avancer(Vec3::Y, dt, mer_basse);
+            sorti += e.vidange.iter().sum::<f32>() * dt;
+            assert!(e.deverse.iter().all(|q| *q == 0.0), "la mer est sous le pavois");
+        }
+        let perdu = v0 - e.volume();
+        assert!((sorti - perdu).abs() < 0.01 * v0, "sorti {sorti}, perdu {perdu}");
     }
 }

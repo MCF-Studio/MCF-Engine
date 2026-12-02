@@ -144,6 +144,7 @@ impl Plugin for McfNavireRenduPlugin {
                     crate::pavillon::animer,
                     crate::pavillon::orienter_girouettes,
                     dessiner_eau_pont,
+                    dessiner_chutes,
                 )
                     .chain(),
             );
@@ -205,6 +206,7 @@ fn creer_ecume(
         ..ImageSamplerDescriptor::linear()
     });
     let texture = images.add(image);
+    commandes.insert_resource(TextureEcume(texture.clone()));
     commandes.insert_resource(MateriauEcume(materiaux.add(StandardMaterial {
         base_color: Color::srgba(0.95, 0.97, 1.0, 1.0),
         base_color_texture: Some(texture),
@@ -553,6 +555,222 @@ fn dessiner_eau_pont(
                     ChildOf(e),
                 ));
                 commandes.entity(e).insert(NappePont { maillage: h });
+            }
+        }
+    }
+}
+
+/// Maillage des chutes d'eau d'un navire (enfant du navire, repère du navire).
+#[derive(Component)]
+struct ChutesPont {
+    maillage: Handle<Mesh>,
+}
+
+/// Matériau commun des chutes d'eau.
+#[derive(Resource)]
+struct MateriauChutes(Handle<StandardMaterial>);
+
+/// Texture d'écume (filaments, répétable), partagée par le sillage et les chutes d'eau.
+#[derive(Resource)]
+struct TextureEcume(Handle<Image>);
+
+/// Vitesse (m/s) à laquelle les filaments d'écume défilent le long des chutes.
+const DEFILEMENT_CHUTES: f32 = 2.2;
+/// Longueur (m) d'une répétition de la texture le long d'une chute.
+const MOTIF_CHUTES_M: f32 = 1.4;
+
+/// Gerbes (bouffées par seconde) pour une lame pleine d'un mètre qui passe le pavois.
+const GERBES_PAR_S: f32 = 22.0;
+/// Éclaboussures (bouffées par seconde) au pied d'un filet plein.
+const ECLABOUSSURES_PAR_S: f32 = 5.0;
+
+/// Nombre pseudo-aléatoire dans `[0, 1)` (xorshift).
+fn hasard(etat: &mut u32) -> f32 {
+    let mut x = (*etat).max(1);
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *etat = x;
+    (x >> 8) as f32 / 16_777_216.0
+}
+
+/// Chutes d'eau (voir [`crate::chutes`]) : la lame verte qui passe le pavois et les filets des sabords de décharge,
+/// en rubans translucides plus blancs en bas (l'eau s'aère en tombant) ; une gerbe d'embruns (`mcf_meteo`) jaillit
+/// du pavois quand la vague embarque, et le pied des filets éclabousse la mer.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn dessiner_chutes(
+    mut commandes: Commands,
+    temps: Res<Time>,
+    navires: Query<(
+        Entity,
+        &crate::eau_pont::EauPont,
+        &GlobalTransform,
+        Option<&Mouvement>,
+        Option<&mcf_meteo::CoqueEtanche>,
+        Option<&ChutesPont>,
+    )>,
+    mut maillages: ResMut<Assets<Mesh>>,
+    mut materiaux: ResMut<Assets<StandardMaterial>>,
+    materiau: Option<Res<MateriauChutes>>,
+    texture: Option<Res<TextureEcume>>,
+    mut embruns: Option<ResMut<mcf_meteo::Embruns>>,
+    reglages_embruns: Option<Res<mcf_meteo::ReglagesEmbruns>>,
+    mut alea: Local<u32>,
+) {
+    let materiau = match materiau {
+        Some(m) => m.0.clone(),
+        None => {
+            let Some(texture) = texture else { return };
+            let m = materiaux.add(StandardMaterial {
+                base_color: Color::WHITE,
+                base_color_texture: Some(texture.0.clone()),
+                perceptual_roughness: 0.12,
+                reflectance: 0.4,
+                alpha_mode: AlphaMode::Blend,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            });
+            commandes.insert_resource(MateriauChutes(m.clone()));
+            m
+        }
+    };
+    let dt = temps.delta_secs();
+    // Les filaments d'écume coulent vers le bas (dans les UV : le matériau, partagé, ne change jamais).
+    let defile = (temps.elapsed_secs_wrapped() * DEFILEMENT_CHUTES / MOTIF_CHUTES_M).fract();
+    let taille_embruns = reglages_embruns.as_ref().map_or(0.42, |r| r.taille);
+    for (e, eau, gt, mouvement, coque, chutes) in &navires {
+        let rotation = gt.to_scale_rotation_translation().1;
+        let haut = rotation.inverse() * Vec3::Y;
+        let lames = crate::chutes::lames(eau, haut, coque.map(|c| c.0.as_ref()));
+        let mut positions = Vec::new();
+        let mut normales = Vec::new();
+        let mut couleurs = Vec::new();
+        let mut uvs = Vec::new();
+        let mut indices: Vec<u32> = Vec::new();
+        for l in &lames {
+            let n = l.points.len();
+            if n < 2 {
+                continue;
+            }
+            let base = positions.len() as u32;
+            let mut parcouru = 0.0;
+            for (k, p) in l.points.iter().enumerate() {
+                if k > 0 {
+                    parcouru += p.distance(l.points[k - 1]);
+                }
+                let s = k as f32 / (n - 1) as f32;
+                let tangente =
+                    (l.points[(k + 1).min(n - 1)] - l.points[k.saturating_sub(1)]).normalize_or(Vec3::NEG_Y);
+                let normale = tangente.cross(Vec3::X).normalize_or(Vec3::Z);
+                // La nappe s'élargit et s'aère en tombant : plus blanche, plus mince, effilée au bout.
+                let demi = l.largeur * 0.5 * (1.0 + 0.35 * s);
+                // Une lame qui passe le pavois est d'abord verte (eau pleine) ; un filet sort déjà blanc du sabord.
+                let blanc = if l.vers_la_mer {
+                    0.75 + 0.2 * s
+                } else {
+                    0.25 + 0.65 * s
+                } * (0.7 + 0.3 * l.force);
+                let rgb = Vec3::new(0.10, 0.22, 0.24).lerp(Vec3::splat(0.95), blanc);
+                let alpha = (0.5 + 0.5 * l.force) * (1.0 - 0.3 * s) * (1.0 - s * s * s * s);
+                // Le filet naît du sabord : départ fondu (sinon son bord haut, droit, fait un panneau).
+                let alpha = if l.vers_la_mer {
+                    let t = (s / 0.25).clamp(0.0, 1.0);
+                    alpha * t * t * (3.0 - 2.0 * t)
+                } else {
+                    alpha
+                };
+                // Un filet est effilé sur ses bords ; les lames du pavois, jointives, sont pleines sur toute leur
+                // largeur (sinon une vague qui passe sur 5 m fait des dents de scie).
+                let bord = if l.vers_la_mer { alpha * 0.3 } else { alpha };
+                for (cote, a) in [(-1.0, bord), (0.0, alpha), (1.0, bord)] {
+                    positions.push((*p + Vec3::X * demi * cote).to_array());
+                    normales.push(normale.to_array());
+                    couleurs.push([rgb.x, rgb.y, rgb.z, a]);
+                    uvs.push([
+                        (cote + 1.0) * 0.5 * l.largeur / MOTIF_CHUTES_M,
+                        parcouru / MOTIF_CHUTES_M - defile,
+                    ]);
+                }
+            }
+            for k in 0..(n as u32 - 1) {
+                for j in 0..2 {
+                    let a = base + k * 3 + j;
+                    let (b, c, d) = (a + 1, a + 3, a + 4);
+                    indices.extend_from_slice(&[a, c, b, b, c, d]);
+                }
+            }
+            // Embruns : gerbe au pavois, éclaboussure au pied des filets.
+            let Some(embruns) = embruns.as_mut() else {
+                continue;
+            };
+            let (debut, fin) = (l.points[0], l.points[n - 1]);
+            let (par_s, origine) = if l.vers_la_mer {
+                (ECLABOUSSURES_PAR_S * l.force * l.largeur, fin)
+            } else {
+                (GERBES_PAR_S * l.force * l.largeur, debut)
+            };
+            let vers = (l.points[1] - debut).with_y(0.0).normalize_or(Vec3::ZERO);
+            let vitesse_navire = mouvement.map_or(Vec3::ZERO, |m| m.vitesse);
+            let mut attendues = par_s * dt;
+            while attendues > 0.0 && hasard(&mut alea) < attendues {
+                attendues -= 1.0;
+                let (a, b, c, g) = (
+                    hasard(&mut alea),
+                    hasard(&mut alea),
+                    hasard(&mut alea),
+                    hasard(&mut alea),
+                );
+                let le_long = Vec3::X * (a - 0.5) * l.largeur;
+                // Vitesse locale : la gerbe monte et part vers l'intérieur ; l'éclaboussure monte peu.
+                let locale = if l.vers_la_mer {
+                    haut * (0.8 + 1.2 * b) + vers * 0.6
+                } else {
+                    haut * (1.5 + 2.5 * b * l.force) + vers * (0.8 + 1.5 * c)
+                };
+                let echelle = if l.vers_la_mer { 0.4 } else { 0.7 + 0.5 * l.force };
+                embruns.ajouter(mcf_meteo::embruns::Bouffee {
+                    position: gt.transform_point(origine + le_long),
+                    vitesse: vitesse_navire + rotation * locale,
+                    age: 0.0,
+                    vie: 0.4 + 0.5 * g,
+                    taille: taille_embruns * echelle * (0.7 + 0.6 * a),
+                    force: l.force * if l.vers_la_mer { 0.6 } else { 0.9 },
+                    graine: g,
+                });
+            }
+        }
+        if indices.is_empty() {
+            positions = vec![[0.0; 3]; 3];
+            normales = vec![[0.0, 1.0, 0.0]; 3];
+            couleurs = vec![[0.0; 4]; 3];
+            uvs = vec![[0.0; 2]; 3];
+            indices = vec![0, 1, 2];
+        }
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normales);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, couleurs);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+        mesh.insert_indices(Indices::U32(indices));
+        match chutes {
+            Some(c) => {
+                if let Some(mut m) = maillages.get_mut(&c.maillage) {
+                    *m = mesh;
+                }
+            }
+            None => {
+                let h = maillages.add(mesh);
+                commandes.spawn((
+                    Name::new("Chutes d'eau du pont"),
+                    Mesh3d(h.clone()),
+                    MeshMaterial3d(materiau.clone()),
+                    Transform::IDENTITY,
+                    NotShadowCaster,
+                    bevy::camera::visibility::NoFrustumCulling,
+                    ChildOf(e),
+                ));
+                commandes.entity(e).insert(ChutesPont { maillage: h });
             }
         }
     }

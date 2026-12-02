@@ -51,6 +51,19 @@ et `Mouvement` (vitesses, pour le réseau).
   virtuels) et sort par les dalots à clapet ; nappe translucide avec écume. La mer est celle que la physique a lue
   sous la coque (`Navire::eau_lue`) : aucune lecture de plus. Mesure (démo, tempête, release) : 139 / 137 / 175
   images/s sans, 153 / 159 / 153 avec. Une lecture exacte de la mer coûte ≈ 67 µs : ne jamais en faire par case.
+- **Chutes d'eau** (`chutes`, rendu `dessiner_chutes`) : `EauPont` expose les débits du dernier pas (`deverse` par
+  le pavois, `vidange` par les dalots, `mer_pont`). Un filet par sabord de décharge (un tous les 2 m, 35 cm) tombe
+  du ras du pont jusqu'à la mer en longeant le bordé sans le traverser (profil `CoqueEtanche` majoré sur les cases
+  voisines, 6 cm de décollement ; pas de sabord là où la coque ne couvre pas sa largeur) ; la lame qui passe le
+  pavois tombe vers le pont. Rubans translucides, écume qui défile dans les UV (le matériau ne change jamais :
+  le modifier à chaque image l'empêche d'être dessiné). Embruns `mcf_meteo` : gerbe au pavois, éclaboussure au
+  pied des filets (`Embruns::ajouter` ; il faut une caméra `EmbrunsVagues`). Le débordement (pont → mer par
+  le pavois) n'est pas dessiné : il n'arrive que pont noyé, état à corriger par la physique.
+  Essai : `MCF_PRESET=clair MCF_EAU_PONT=0.15 MCF_SUIVI=4.71,0.12,13` (de profil, au ras de l'eau). Vu d'en haut,
+  les filets sont cachés sous la préceinte : le pont n'est qu'à 0,65 m de l'eau.
+- **Défaut connu (avant ce travail)** : par tempête, toile pleine, le voilier pirate embarque 60 à 90 m³ et passe
+  sous les crêtes (pont noyé, coque masquée par la vague). C'est l'objet de l'étape suivante (poids, limite de
+  charge, réduction de toile).
 - Poids de l'eau embarquée (`Navire::charges`) : écrit mais **coupé** (`ReglagesNavigation::eau_embarquee_pese`) ;
   activé, un pont noyé fait chavirer le navire et la simulation diverge. À régler : sabords de décharge, inertie
   de l'eau.
