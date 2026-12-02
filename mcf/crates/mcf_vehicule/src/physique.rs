@@ -1,0 +1,638 @@
+//! Physique d'un véhicule : corps rigide à 6 degrés de liberté, roues par lancer de rayon avec suspension
+//! (ressort, amortisseur, butée, antiroulis), pneus ([`crate::pneu`]), transmission ([`crate::transmission`]),
+//! freins, aides à la conduite. Sans ECS : [`Vehicule::avancer`] est appelé par le plugin (serveur ou client), et
+//! par les tests.
+//!
+//! Intégration par **sous-pas** d'au plus [`SOUS_PAS_S`] : un pneu est un ressort raide.
+//! La rotation des roues et l'embrayage sont résolus de façon **implicite** (raideur locale du pneu, embrayage
+//! collé = lien rigide sans instabilité), le reste en Euler semi-implicite.
+//!
+//! Repère du véhicule : Y en haut, avant = −Z, droite = +X.
+
+use std::sync::Arc;
+
+use bevy::math::{Mat3, Quat, Vec3, ops};
+use serde::{Deserialize, Serialize};
+
+use crate::fiche::Fiche;
+use crate::pneu::CourbePneu;
+use crate::sol::Sol;
+use crate::transmission::{ModeBoite, TR_MIN, Transmission};
+
+/// Durée maximale d'un sous-pas (s).
+pub const SOUS_PAS_S: f32 = 1.0 / 500.0;
+/// Pesanteur (m/s²).
+pub const G: f32 = 9.81;
+/// Masse volumique de l'air (kg/m³).
+const RHO_AIR: f32 = 1.2;
+/// Glissement (rad/s) de l'embrayage sous lequel il transmet comme collé.
+const EMBRAYAGE_COLLE_RAD_S: f32 = 0.1;
+/// Raideur (N/m) des butées de suspension et des contacts de la caisse avec le sol.
+const RAIDEUR_BUTEE: f32 = 400_000.0;
+/// Vitesse maximale admise (m/s) et vitesse angulaire maximale (rad/s) : au-delà, quelque chose a divergé.
+const VITESSE_MAX: f32 = 150.0;
+const ROTATION_MAX: f32 = 40.0;
+
+/// Entrées du conducteur, bornées par [`Commandes::bornees`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Commandes {
+    /// Accélérateur, [0, 1].
+    pub accelerateur: f32,
+    /// Frein, [0, 1].
+    pub frein: f32,
+    /// Direction, [−1, 1] : −1 à gauche, 1 à droite.
+    pub direction: f32,
+    /// Frein à main, [0, 1].
+    pub frein_a_main: f32,
+    /// Pédale d'embrayage, [0, 1] (boîte manuelle sans embrayage automatique).
+    pub embrayage: f32,
+    /// Rapport demandé en boîte manuelle (−1 marche arrière, 0 point mort, 1..) ; `None` : inchangé.
+    pub rapport: Option<i32>,
+}
+
+impl Commandes {
+    /// Commandes ramenées dans leurs bornes ; une valeur non finie devient 0 (entrée réseau non fiable).
+    pub fn bornees(self) -> Self {
+        let b = |x: f32, min: f32| if x.is_finite() { x.clamp(min, 1.0) } else { 0.0 };
+        Self {
+            accelerateur: b(self.accelerateur, 0.0),
+            frein: b(self.frein, 0.0),
+            direction: b(self.direction, -1.0),
+            frein_a_main: b(self.frein_a_main, 0.0),
+            embrayage: b(self.embrayage, 0.0),
+            rapport: self.rapport.map(|r| r.clamp(-1, 64)),
+        }
+    }
+}
+
+/// Aides à la conduite, réglables d'arcade à simulation.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Aides {
+    /// Antiblocage des roues au freinage.
+    pub abs: bool,
+    /// Antipatinage à l'accélération.
+    pub antipatinage: bool,
+    /// Direction moins vive à haute vitesse, [0, 1] (0 = braquage plein à toute vitesse).
+    pub direction_progressive: f32,
+    /// Maintien à l'arrêt : sans pédale, le véhicule arrêté ne roule pas tout seul.
+    pub maintien_arret: bool,
+}
+
+impl Default for Aides {
+    fn default() -> Self {
+        Self {
+            abs: true,
+            antipatinage: true,
+            direction_progressive: 0.6,
+            maintien_arret: true,
+        }
+    }
+}
+
+/// Préférences du **joueur** (pas du véhicule) : boîte, embrayage, aides.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Preferences {
+    /// Boîte automatique ou manuelle.
+    pub boite: ModeBoite,
+    /// Embrayage automatique (en boîte manuelle, sinon toujours automatique).
+    pub embrayage_auto: bool,
+    /// Aides à la conduite.
+    pub aides: Aides,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            boite: ModeBoite::Auto,
+            embrayage_auto: true,
+            aides: Aides::default(),
+        }
+    }
+}
+
+/// État d'une roue.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Roue {
+    /// Essieu de la roue (index dans la fiche).
+    pub essieu: usize,
+    /// Côté : −1 gauche, 0 roue unique, 1 droite.
+    pub cote: f32,
+    /// Centre de roue suspension détendue, repère du véhicule (m).
+    pub attache: Vec3,
+    /// Vitesse de rotation (rad/s, positive en marche avant).
+    pub omega: f32,
+    /// Angle de rotation cumulé (rad), pour le rendu.
+    pub angle: f32,
+    /// Braquage (rad, positif vers la droite).
+    pub braquage: f32,
+    /// Compression de la suspension (m, 0 = détendue).
+    pub compression: f32,
+    /// La roue touche le sol.
+    pub contact: bool,
+    /// Charge sur la roue (N).
+    pub charge: f32,
+    /// Glissement normalisé du pneu (1 = pic) : fumée, crissement.
+    pub glissement: f32,
+}
+
+/// Un véhicule simulé.
+#[derive(Debug, Clone)]
+pub struct Vehicule {
+    /// Réglages du modèle.
+    pub fiche: Arc<Fiche>,
+    courbe: CourbePneu,
+    inertie: Vec3,
+    /// Centre de gravité (monde).
+    pub centre: Vec3,
+    /// Orientation.
+    pub rotation: Quat,
+    /// Vitesse du centre de gravité (m/s).
+    pub vitesse: Vec3,
+    /// Vitesse angulaire (rad/s, monde).
+    pub vitesse_angulaire: Vec3,
+    /// Roues.
+    pub roues: Vec<Roue>,
+    /// Transmission.
+    pub transmission: Transmission,
+    /// Facteur de gaz de l'antipatinage, [0, 1].
+    antipatinage: f32,
+    /// Empattement de référence des essieux directeurs (m) : distance au milieu des essieux non directeurs.
+    reference_z: f32,
+    /// Un incident (valeur non finie, divergence) a remis le véhicule au repos : compteur, pour le journal.
+    pub incidents: u32,
+}
+
+impl Vehicule {
+    /// Véhicule posé au repos, origine de son repère en `origine` (au sol), orienté par `rotation`.
+    pub fn nouveau(fiche: Arc<Fiche>, origine: Vec3, rotation: Quat) -> Self {
+        let courbe = CourbePneu::nouvelle(&fiche.pneu);
+        let inertie = Vec3::from(fiche.inertie());
+        let mut roues = Vec::new();
+        for (i, e) in fiche.essieux.iter().enumerate() {
+            let cotes: &[f32] = if e.voie_m > 0.0 { &[-1.0, 1.0] } else { &[0.0] };
+            for &cote in cotes {
+                roues.push(Roue {
+                    essieu: i,
+                    cote,
+                    attache: Vec3::new(cote * e.voie_m * 0.5, e.hauteur_m, e.z_m),
+                    omega: 0.0,
+                    angle: 0.0,
+                    braquage: 0.0,
+                    compression: 0.0,
+                    contact: false,
+                    charge: 0.0,
+                    glissement: 0.0,
+                });
+            }
+        }
+        let fixes: Vec<f32> = fiche
+            .essieux
+            .iter()
+            .filter(|e| e.braquage_max_deg <= 0.0)
+            .map(|e| e.z_m)
+            .collect();
+        let reference_z = if fixes.is_empty() {
+            fiche.essieux.last().map_or(0.0, |e| e.z_m)
+        } else {
+            fixes.iter().sum::<f32>() / fixes.len() as f32
+        };
+        let transmission = Transmission::nouvelle(&fiche.moteur);
+        let centre = origine + rotation * Vec3::from(fiche.centre_gravite_m);
+        Self {
+            fiche,
+            courbe,
+            inertie,
+            centre,
+            rotation,
+            vitesse: Vec3::ZERO,
+            vitesse_angulaire: Vec3::ZERO,
+            roues,
+            transmission,
+            antipatinage: 1.0,
+            reference_z,
+            incidents: 0,
+        }
+    }
+
+    /// Change à chaud la répartition du couple entre les essieux (traction, propulsion, 4 roues motrices) : part
+    /// de chaque essieu, 0 = non moteur. La fiche modifiée est validée comme une fiche ; l'état (vitesse, rapport,
+    /// régime) est conservé.
+    pub fn regler_transmission(&mut self, parts: &[f32]) -> Result<(), crate::fiche::ErreurFiche> {
+        let mut fiche = (*self.fiche).clone();
+        if parts.len() != fiche.essieux.len() {
+            return Err(crate::fiche::ErreurFiche::Invalide {
+                champ: "essieux[].part_couple".into(),
+                raison: format!("{} parts pour {} essieux", parts.len(), fiche.essieux.len()),
+            });
+        }
+        for (e, p) in fiche.essieux.iter_mut().zip(parts) {
+            e.moteur = *p > 0.0;
+            e.part_couple = (*p > 0.0).then_some(*p);
+        }
+        fiche.valider()?;
+        self.fiche = Arc::new(fiche);
+        Ok(())
+    }
+
+    /// Origine du repère du véhicule (monde) : ce que suit le `Transform` du modèle.
+    pub fn origine(&self) -> Vec3 {
+        self.centre - self.rotation * Vec3::from(self.fiche.centre_gravite_m)
+    }
+
+    /// Vers l'avant du véhicule (monde).
+    pub fn avant(&self) -> Vec3 {
+        self.rotation * Vec3::NEG_Z
+    }
+
+    /// Vitesse vers l'avant (m/s, négative en marche arrière).
+    pub fn vitesse_avant(&self) -> f32 {
+        self.vitesse.dot(self.avant())
+    }
+
+    /// Centre de la roue `i` dans le repère du véhicule (suspension comprise), pour le rendu.
+    pub fn centre_roue(&self, i: usize) -> Vec3 {
+        let r = &self.roues[i];
+        r.attache + Vec3::Y * r.compression
+    }
+
+    /// Avance la simulation de `dt` secondes (découpé en sous-pas).
+    pub fn avancer(&mut self, dt: f32, commandes: Commandes, preferences: &Preferences, sol: &dyn Sol) {
+        if !(dt > 0.0 && dt.is_finite()) {
+            return;
+        }
+        let c = commandes.bornees();
+        if preferences.boite == ModeBoite::Manuelle
+            && let Some(r) = c.rapport
+        {
+            let boite = self.fiche.boite.clone();
+            self.transmission.passer(&boite, r);
+        }
+        let n = (dt / SOUS_PAS_S).ceil().max(1.0) as usize;
+        let h = dt / n as f32;
+        for _ in 0..n {
+            self.sous_pas(h, &c, preferences, sol);
+        }
+        self.verifier();
+    }
+
+    /// Remet le véhicule au repos sur place si une valeur a divergé (voir « Menaces », `docs/vehicule.md`).
+    fn verifier(&mut self) {
+        let fini = self.centre.is_finite()
+            && self.rotation.is_finite()
+            && self.vitesse.is_finite()
+            && self.vitesse_angulaire.is_finite()
+            && self.transmission.omega_moteur.is_finite()
+            && self
+                .roues
+                .iter()
+                .all(|r| r.omega.is_finite() && r.compression.is_finite());
+        let borne = self.vitesse.length() <= VITESSE_MAX && self.vitesse_angulaire.length() <= ROTATION_MAX;
+        if fini && borne {
+            return;
+        }
+        self.incidents += 1;
+        bevy::log::warn!(
+            "véhicule « {} » : divergence (fini {fini}, borné {borne}), remis au repos",
+            self.fiche.nom
+        );
+        if !self.centre.is_finite() {
+            self.centre = Vec3::ZERO;
+        }
+        if !self.rotation.is_finite() {
+            self.rotation = Quat::IDENTITY;
+        }
+        self.rotation = self.rotation.normalize();
+        self.vitesse = Vec3::ZERO;
+        self.vitesse_angulaire = Vec3::ZERO;
+        self.transmission.omega_moteur = self.fiche.moteur.ralenti_tr_min * TR_MIN;
+        for r in &mut self.roues {
+            r.omega = 0.0;
+            if !r.compression.is_finite() {
+                r.compression = 0.0;
+            }
+        }
+    }
+
+    fn sous_pas(&mut self, h: f32, c: &Commandes, preferences: &Preferences, sol: &dyn Sol) {
+        let fiche = Arc::clone(&self.fiche);
+        let auto = preferences.boite == ModeBoite::Auto;
+        let aides = preferences.aides;
+        let vitesse_avant = self.vitesse_avant();
+
+        // Pédales : en boîte auto, marche arrière engagée, l'accélérateur et le frein s'échangent (le frein fait
+        // reculer, l'accélérateur freine).
+        let recule = auto && self.transmission.rapport_vise < 0;
+        let (mut gaz_pied, mut frein) = if recule {
+            (c.frein, c.accelerateur)
+        } else {
+            (c.accelerateur, c.frein)
+        };
+        if auto {
+            let boite = fiche.boite.clone();
+            self.transmission
+                .piloter_auto(&fiche.moteur, &boite, c.accelerateur, c.frein, vitesse_avant, h);
+        }
+        self.transmission.avancer(h);
+        // Maintien à l'arrêt : sans pédale d'accélérateur, un véhicule presque arrêté est tenu.
+        if aides.maintien_arret && gaz_pied < 0.02 && vitesse_avant.abs() < 0.3 {
+            frein = frein.max(0.3);
+        }
+        if self.transmission.passage_s > 0.0 {
+            gaz_pied = 0.0;
+        }
+
+        // Direction : braquage visé selon la vitesse, atteint à vitesse de rotation bornée ; épure d'Ackermann.
+        let progressif =
+            1.0 / (1.0 + aides.direction_progressive * ops::FloatPow::squared(vitesse_avant.abs() / 25.0));
+        for r in &mut self.roues {
+            let e = &fiche.essieux[r.essieu];
+            let max = e.braquage_max_deg.to_radians();
+            if max <= 0.0 {
+                continue;
+            }
+            let delta = c.direction * max * progressif;
+            let empattement = (self.reference_z - e.z_m).abs().max(0.5);
+            let vise = if delta.abs() < 1e-4 || e.voie_m <= 0.0 {
+                delta
+            } else {
+                // `delta` est le braquage de la roue extérieure ; la roue intérieure braque plus.
+                let rayon_ext = empattement / ops::tan(delta.abs());
+                let interieure = delta.signum() == r.cote;
+                let rayon = if interieure {
+                    (rayon_ext - e.voie_m).max(0.5)
+                } else {
+                    rayon_ext
+                };
+                delta.signum() * ops::atan(empattement / rayon)
+            };
+            let pas = max * 3.0 * h;
+            r.braquage += (vise - r.braquage).clamp(-pas, pas);
+        }
+
+        let haut = self.rotation * Vec3::Y;
+        let origine = self.origine();
+        let mut force = Vec3::new(0.0, -fiche.masse_kg * G, 0.0);
+        let mut couple = Vec3::ZERO;
+
+        // Suspensions : lancer de rayon depuis la position de roue la plus comprimée.
+        let n_roues = self.roues.len();
+        let mut fz = vec![0.0_f32; n_roues];
+        let mut contacts = vec![None; n_roues];
+        for (i, r) in self.roues.iter_mut().enumerate() {
+            let e = &fiche.essieux[r.essieu];
+            let haut_roue = origine + self.rotation * (r.attache + Vec3::Y * e.course_m);
+            let longueur = e.course_m + e.rayon_roue_m;
+            let precedente = r.compression;
+            match sol.lancer(haut_roue, -haut, longueur) {
+                Some(contact) => {
+                    let x = longueur - contact.distance;
+                    let compression = x.min(e.course_m);
+                    let vitesse = (compression - precedente) / h;
+                    let amortissement = if vitesse > 0.0 {
+                        e.amortissement_compression
+                    } else {
+                        e.amortissement_detente
+                    };
+                    let butee = (x - e.course_m).max(0.0) * RAIDEUR_BUTEE;
+                    fz[i] = (e.raideur_n_m * compression + amortissement * vitesse + butee).max(0.0);
+                    r.compression = compression;
+                    r.contact = true;
+                    contacts[i] = Some(contact);
+                }
+                None => {
+                    // Roue en l'air : la suspension se détend (la roue suit son ressort).
+                    r.compression = (r.compression - h * 2.0).max(0.0);
+                    r.contact = false;
+                }
+            }
+        }
+        // Antiroulis : entre les deux roues d'un même essieu.
+        for (k, e) in fiche.essieux.iter().enumerate() {
+            if e.antiroulis_n_m <= 0.0 {
+                continue;
+            }
+            let g = self.roues.iter().position(|r| r.essieu == k && r.cote < 0.0);
+            let d = self.roues.iter().position(|r| r.essieu == k && r.cote > 0.0);
+            if let (Some(g), Some(d)) = (g, d) {
+                let f = e.antiroulis_n_m * (self.roues[g].compression - self.roues[d].compression);
+                if self.roues[g].contact {
+                    fz[g] = (fz[g] + f).max(0.0);
+                }
+                if self.roues[d].contact {
+                    fz[d] = (fz[d] - f).max(0.0);
+                }
+            }
+        }
+
+        // Pneus : glissements, puis rotation des roues (implicite) couplée au moteur par l'embrayage.
+        let boite = &fiche.boite;
+        let demultiplication = self.transmission.demultiplication(boite);
+        let tr_min = self.transmission.tr_min();
+        let mut gaz = fiche.moteur.gaz(tr_min, gaz_pied * self.antipatinage);
+        if self.transmission.passage_s > 0.0 {
+            gaz = gaz.min(fiche.moteur.gaz(tr_min, 0.0));
+        }
+        let couple_moteur = fiche.moteur.couple(tr_min, gaz);
+        let engagement =
+            self.transmission
+                .engagement(&fiche.moteur, auto || preferences.embrayage_auto, c.embrayage);
+        let capacite = boite.embrayage_n_m * engagement;
+
+        struct Pneu {
+            avant: Vec3,
+            droite: Vec3,
+            point: Vec3,
+            vx: f32,
+            vy: f32,
+            sol: f32,
+        }
+        let mut pneus: Vec<Option<Pneu>> = Vec::with_capacity(n_roues);
+        // Roues en l'air : seule leur inertie (le moteur peut les faire tourner).
+        let mut aa: Vec<f32> = self
+            .roues
+            .iter()
+            .map(|r| fiche.essieux[r.essieu].inertie_roue_kg_m2)
+            .collect();
+        let mut bb: Vec<f32> = self.roues.iter().zip(&aa).map(|(r, a)| a * r.omega).collect();
+        for (i, r) in self.roues.iter().enumerate() {
+            let e = &fiche.essieux[r.essieu];
+            let Some(contact) = contacts[i] else {
+                pneus.push(None);
+                continue;
+            };
+            let n = contact.normale;
+            let cap = self.rotation * (Quat::from_rotation_y(-r.braquage) * Vec3::NEG_Z);
+            let avant = (cap - n * cap.dot(n)).normalize_or_zero();
+            let droite = avant.cross(n);
+            let point = contact.point;
+            let v = self.vitesse + self.vitesse_angulaire.cross(point - self.centre);
+            let (vx, vy) = (v.dot(avant), v.dot(droite));
+            let rr = e.rayon_roue_m;
+            let ef = self
+                .courbe
+                .efforts(fz[i], vx, vy, r.omega * rr, contact.adherence);
+            // Rotation implicite : I (ω' − ω) = h (T − r (Fx + k r (ω' − ω))), soit a ω' = b + h T.
+            aa[i] = e.inertie_roue_kg_m2 + h * ef.raideur_x * rr * rr;
+            bb[i] = e.inertie_roue_kg_m2 * r.omega - h * ef.x * rr + h * ef.raideur_x * rr * rr * r.omega;
+            pneus.push(Some(Pneu {
+                avant,
+                droite,
+                point,
+                vx,
+                vy,
+                sol: contact.adherence,
+            }));
+        }
+        // Part du couple de chaque roue : celle de son essieu (différentiel central à répartition fixe), partagée
+        // à égalité entre ses roues (différentiel ouvert). Vitesse d'entrée de la transmission = Σ part × ω.
+        let parts: Vec<f32> = self
+            .roues
+            .iter()
+            .map(|r| {
+                let sur_essieu = self.roues.iter().filter(|q| q.essieu == r.essieu).count() as f32;
+                fiche.part_couple(r.essieu) / sur_essieu
+            })
+            .collect();
+        // Couple transmis par l'embrayage (implicite, voir docs) : moteur et roues motrices résolus ensemble.
+        let im = fiche.moteur.inertie_kg_m2;
+        let wm = self.transmission.omega_moteur;
+        let mut couple_embrayage = 0.0;
+        if capacite > 0.0 && demultiplication != 0.0 {
+            // ω_entrée' = B + h G T_c A, avec B = Σ p b / a et A = Σ p² / a ; T_c = k (ω_m' − G ω_entrée').
+            let (mut b_entree, mut a_entree) = (0.0, 0.0);
+            for i in 0..n_roues {
+                b_entree += parts[i] * bb[i] / aa[i];
+                a_entree += parts[i] * parts[i] / aa[i];
+            }
+            let k = capacite / EMBRAYAGE_COLLE_RAD_S;
+            let x = wm + h * couple_moteur / im - demultiplication * b_entree;
+            let denominateur = 1.0 + k * h * (1.0 / im + demultiplication * demultiplication * a_entree);
+            couple_embrayage = (k * x / denominateur).clamp(-capacite, capacite);
+        }
+        self.transmission.omega_moteur = (wm + h * (couple_moteur - couple_embrayage) / im).clamp(
+            0.3 * fiche.moteur.ralenti_tr_min * TR_MIN,
+            1.05 * fiche.moteur.rupteur_tr_min * TR_MIN,
+        );
+
+        // Freins (couples par roue), puis nouvelles vitesses des roues.
+        let mut glissement_motrices = 0.0_f32;
+        for i in 0..n_roues {
+            let r = &self.roues[i];
+            let e = &fiche.essieux[r.essieu];
+            let sur_essieu = self.roues.iter().filter(|q| q.essieu == r.essieu).count() as f32;
+            let mut frein_roue = frein * fiche.freins.couple_n_m * e.part_freinage / sur_essieu;
+            if e.frein_a_main {
+                let essieux_fam = fiche.essieux.iter().filter(|q| q.frein_a_main).count().max(1) as f32;
+                frein_roue += c.frein_a_main * fiche.freins.frein_a_main_n_m / (essieux_fam * sur_essieu);
+            }
+            frein_roue += self.courbe.roulement * fz[i] * e.rayon_roue_m;
+            let moteur_roue = couple_embrayage * demultiplication * parts[i];
+            let libre = (bb[i] + h * moteur_roue) / aa[i];
+            let delta = h * frein_roue / aa[i];
+            let mut omega = libre - libre.signum() * libre.abs().min(delta);
+            if let Some(p) = &pneus[i] {
+                let rr = e.rayon_roue_m;
+                // ABS : la roue freinée ne descend pas sous le glissement du pic (les freins relâchent).
+                if aides.abs && frein > 0.0 && p.vx.abs() > 2.0 {
+                    let limite = p.vx * (1.0 - self.courbe.kappa_pic) / rr;
+                    let bloque = if p.vx > 0.0 {
+                        omega < limite && libre >= limite
+                    } else {
+                        omega > limite && libre <= limite
+                    };
+                    if bloque {
+                        omega = limite;
+                    }
+                }
+                if e.moteur && p.vx.abs() > 1.0 {
+                    glissement_motrices = glissement_motrices.max((omega * rr - p.vx) / p.vx.abs());
+                }
+            }
+            self.roues[i].omega = omega;
+        }
+        // Antipatinage : coupe les gaz quand les roues motrices patinent au-delà du pic.
+        if aides.antipatinage && gaz_pied > 0.0 {
+            let trop = glissement_motrices > self.courbe.kappa_pic * 1.2;
+            self.antipatinage = (self.antipatinage + if trop { -8.0 * h } else { 3.0 * h }).clamp(0.2, 1.0);
+        } else {
+            self.antipatinage = 1.0;
+        }
+
+        // Efforts des pneus avec la nouvelle rotation, appliqués au point de contact ; suspension au centre de roue.
+        for i in 0..n_roues {
+            let r = &mut self.roues[i];
+            let e = &fiche.essieux[r.essieu];
+            r.angle = (r.angle + r.omega * h).rem_euclid(std::f32::consts::TAU);
+            r.charge = fz[i];
+            let Some(p) = &pneus[i] else {
+                r.glissement = 0.0;
+                continue;
+            };
+            let rr = e.rayon_roue_m;
+            let ef = self.courbe.efforts(fz[i], p.vx, p.vy, r.omega * rr, p.sol);
+            r.glissement = ef.glissement;
+            let f = p.avant * ef.x + p.droite * ef.y + haut * fz[i];
+            force += f;
+            couple += (p.point - self.centre).cross(f);
+        }
+
+        // Caisse : coins qui touchent le sol (retournement, talus), ressort raide et frottement.
+        let [l, hauteur, longueur] = fiche.dimensions_m;
+        let bas = fiche
+            .essieux
+            .iter()
+            .map(|e| e.rayon_roue_m)
+            .fold(f32::MAX, f32::min)
+            * 0.9;
+        for (x, y, z) in [
+            (-0.5, bas, -0.5),
+            (0.5, bas, -0.5),
+            (-0.5, bas, 0.5),
+            (0.5, bas, 0.5),
+            (-0.5, hauteur, -0.5),
+            (0.5, hauteur, -0.5),
+            (-0.5, hauteur, 0.5),
+            (0.5, hauteur, 0.5),
+        ] {
+            let coin = origine + self.rotation * Vec3::new(x * l, y, z * longueur);
+            let Some(contact) = sol.lancer(coin + Vec3::Y * 1.0, -Vec3::Y, 2.0) else {
+                continue;
+            };
+            let enfoncement = (contact.point - coin).dot(contact.normale);
+            if enfoncement <= 0.0 {
+                continue;
+            }
+            let v = self.vitesse + self.vitesse_angulaire.cross(coin - self.centre);
+            let vn = v.dot(contact.normale);
+            let normal = (RAIDEUR_BUTEE * enfoncement - 4_000.0 * vn).max(0.0);
+            let vt = v - contact.normale * vn;
+            let frottement =
+                -vt.normalize_or_zero() * (0.6 * normal).min(vt.length() * fiche.masse_kg * 20.0);
+            let f = contact.normale * normal + frottement;
+            force += f;
+            couple += (coin - self.centre).cross(f);
+        }
+
+        // Air.
+        let v = self.vitesse.length();
+        force += -0.5 * RHO_AIR * fiche.aero.scx_m2 * v * self.vitesse;
+
+        // Intégration du corps.
+        self.vitesse += force / fiche.masse_kg * h;
+        let rot = Mat3::from_quat(self.rotation);
+        let inertie_monde = rot * Mat3::from_diagonal(self.inertie) * rot.transpose();
+        let inverse = rot * Mat3::from_diagonal(self.inertie.recip()) * rot.transpose();
+        let w = self.vitesse_angulaire;
+        self.vitesse_angulaire += inverse * (couple - w.cross(inertie_monde * w)) * h;
+        self.centre += self.vitesse * h;
+        let w = self.vitesse_angulaire;
+        let dq = Quat::from_xyzw(w.x, w.y, w.z, 0.0) * self.rotation;
+        self.rotation = Quat::from_xyzw(
+            self.rotation.x + 0.5 * h * dq.x,
+            self.rotation.y + 0.5 * h * dq.y,
+            self.rotation.z + 0.5 * h * dq.z,
+            self.rotation.w + 0.5 * h * dq.w,
+        )
+        .normalize();
+    }
+}

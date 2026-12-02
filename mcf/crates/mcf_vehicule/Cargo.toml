@@ -1,0 +1,31 @@
+[package]
+name = "mcf_vehicule"
+description = "Véhicules terrestres MCF : voitures, camions et remorques, motos ; une base commune réglée par données"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["rendu"]
+# Rendu (roues qui tournent et braquent, construction depuis le modèle). Le serveur dédié s'en passe :
+# `default-features = false` (physique seule).
+rendu = ["bevy/3d_bevy_render"]
+
+[dependencies]
+bevy = { workspace = true, features = ["std", "bevy_log"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# Démo jouable (`cargo run -p mcf_vehicule --example demo_vehicule`).
+bevy = { workspace = true, features = ["3d", "ui"] }
+
+[[example]]
+name = "demo_vehicule"
+required-features = ["rendu"]
+
+[lints]
+workspace = true

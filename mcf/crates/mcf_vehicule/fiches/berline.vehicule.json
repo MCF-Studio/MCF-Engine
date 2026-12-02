@@ -1,0 +1,68 @@
+{
+  "nom": "Berline A (traction, segment D)",
+  "masse_kg": 1450.0,
+  "centre_gravite_m": [0.0, 0.55, -0.28],
+  "dimensions_m": [1.85, 1.45, 4.70],
+  "essieux": [
+    {
+      "z_m": -1.40,
+      "hauteur_m": 0.22,
+      "voie_m": 1.58,
+      "rayon_roue_m": 0.34,
+      "inertie_roue_kg_m2": 1.2,
+      "raideur_n_m": 35500.0,
+      "amortissement_compression": 2300.0,
+      "amortissement_detente": 3400.0,
+      "course_m": 0.20,
+      "antiroulis_n_m": 15000.0,
+      "braquage_max_deg": 30.0,
+      "moteur": true,
+      "part_freinage": 0.65,
+      "frein_a_main": false
+    },
+    {
+      "z_m": 1.40,
+      "hauteur_m": 0.235,
+      "voie_m": 1.58,
+      "rayon_roue_m": 0.34,
+      "inertie_roue_kg_m2": 1.2,
+      "raideur_n_m": 26800.0,
+      "amortissement_compression": 1600.0,
+      "amortissement_detente": 2400.0,
+      "course_m": 0.20,
+      "antiroulis_n_m": 8000.0,
+      "braquage_max_deg": 0.0,
+      "moteur": false,
+      "part_freinage": 0.35,
+      "frein_a_main": true
+    }
+  ],
+  "pneu": {
+    "adherence": 1.05,
+    "glissement_pic": 0.10,
+    "derive_pic_deg": 8.0,
+    "adherence_glissade": 0.75,
+    "resistance_roulement": 0.012
+  },
+  "moteur": {
+    "couple": [[800.0, 170.0], [1500.0, 250.0], [4000.0, 250.0], [5000.0, 230.0], [6000.0, 175.0], [6500.0, 150.0]],
+    "ralenti_tr_min": 800.0,
+    "rupteur_tr_min": 6500.0,
+    "inertie_kg_m2": 0.18,
+    "pertes_n_m": [12.0, 6.0]
+  },
+  "boite": {
+    "rapports": [3.60, 2.10, 1.40, 1.00, 0.80, 0.65],
+    "marche_arriere": 3.50,
+    "pont": 4.10,
+    "passage_s": 0.25,
+    "embrayage_n_m": 400.0
+  },
+  "freins": {
+    "couple_n_m": 6500.0,
+    "frein_a_main_n_m": 2500.0
+  },
+  "aero": {
+    "scx_m2": 0.65
+  }
+}
