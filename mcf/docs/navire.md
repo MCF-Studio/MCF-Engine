@@ -39,6 +39,35 @@ et `Mouvement` (vitesses, pour le réseau).
 - Rendu : voiles qui se gonflent selon la charge, fasèyent mal bordées, ondulent ; ris (la toile remonte vers la
   vergue) ; sillage d'écume + bras de Kelvin à l'étrave.
 
+## Eau et coque
+
+- **L'eau n'entre jamais dans la coque** (`mcf_meteo::coques`) : `NavireAuto` pose un `CoqueEtanche` (profil de la
+  coque mesuré sur ses triangles, 48 stations × 24 hauteurs, section exacte à chaque hauteur). Le shader de l'océan
+  rejette la surface dans ce volume, et au-dessus du pavois dans l'emprise du pont : une vague plus haute que le
+  pavois s'ouvre autour du navire au lieu de noyer le pont. 16 coques à la fois (les plus proches de la caméra).
+  Tout modèle peut porter `CoqueEtanche` (radeau, ponton, quai flottant).
+- À venir : eau embarquée sur le pont quand une vague déferle, qui s'évacue par les dalots.
+
+## Vent : pavillon, girouette
+
+- **Pavillon / flamme** (`pavillon`) : nœud nommé pavillon, drapeau, flamme, flag, pennant (`mots_pavillons`). Il
+  flotte dans le vent apparent : il pend sans vent, ondule puis claque quand le vent forcit (`ReglagesPavillon`).
+- **Girouette** (`Girouette`) : posée en tête du plus haut mât quand le navire n'a pas de pavillon
+  (`NavireAuto::indicateur_vent` = `Auto`, ou `Girouette` pour toujours, `Aucun` pour rien). La pointe rouge indique
+  d'où vient le vent.
+- **Remplacer l'indicateur** : mettre `indicateur_vent: Aucun` (et vider `mots_pavillons` si besoin), puis poser le
+  composant `Girouette { navire }` sur son propre modèle, enfant du navire : il est orienté tout seul. Ou lire
+  `EtatNavigation::vent_apparent` pour un affichage à l'écran.
+
+## Navigation simple / experte
+
+- **Simple** : `Barre::reglage_auto = true`, l'équipage règle les voiles (30°/s) ; le joueur tient la barre et la
+  toile.
+- **Experte** : `reglage_auto = false`, le jeu écrit `Voile::reglage_deg` ; `voile::qualite_reglage` donne la part
+  de la poussée optimale obtenue (0 à 1) pour guider le joueur, `Voile::faseyement` si la voile bat.
+- Dans l'éditeur (onglet Carte, ⛵ Naviguer / N) : M bascule simple / experte, A / E bordent / choquent (AZERTY),
+  rose des vents (vent apparent rouge, réel bleu) dans le tableau.
+
 ## Démo
 
 `cargo run -p mcf_navire --example demo_navire --release` — Q/D barre, Z/S toile, 1-5 météo, clic droit caméra.

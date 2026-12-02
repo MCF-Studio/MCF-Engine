@@ -37,6 +37,8 @@ pub mod voile;
 #[cfg(feature = "rendu")]
 mod auto;
 #[cfg(feature = "rendu")]
+pub mod pavillon;
+#[cfg(feature = "rendu")]
 pub mod rendu;
 
 use bevy::prelude::*;
