@@ -303,10 +303,20 @@ fn couper_pour_mesure(
 }
 
 fn tableau(
-    navires: Query<(&EtatNavigation, &Barre, &Navire, &Bateau), With<Pilote>>,
+    navires: Query<
+        (
+            &EtatNavigation,
+            &Barre,
+            &Navire,
+            &Bateau,
+            Option<&mcf_navire::eau_pont::EauPont>,
+        ),
+        With<Pilote>,
+    >,
     meteo: Res<mcf_meteo::EtatMeteo>,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
     mut textes: Query<&mut Text, With<Tableau>>,
+    mut eau_max: Local<f32>,
 ) {
     let ips = diagnostics
         .get(&bevy::diagnostic::FrameTimeDiagnosticsPlugin::FPS)
@@ -319,15 +329,17 @@ fn tableau(
     let Ok(mut texte) = textes.single_mut() else {
         return;
     };
-    let Ok((e, b, n, bateau)) = navires.single() else {
+    let Ok((e, b, n, bateau, eau)) = navires.single() else {
         texte.0 = "Chargement du navire…".into();
         return;
     };
+    let volume = eau.map_or(0.0, mcf_navire::eau_pont::EauPont::volume);
+    *eau_max = eau_max.max(volume);
     let vent = e.vent_reel.length();
     let gonflees = n.voiles.iter().map(|v| v.gonflement).sum::<f32>() / n.voiles.len().max(1) as f32;
     texte.0 = format!(
         // La police par défaut n'a pas les accents : texte sans caractères spéciaux.
-        "{} - {:.1} noeuds - {}\nVent {:.0} nd ({:.0} m/s) a {:.0} deg du cap - gite {:+.0} deg\nToile {:.0} % - voiles pleines a {:.0} % - barre {:+.0} deg\nHoule : vent {:.0} m/s, fetch {:.0} km\n{:.0} images/s ({:.1} ms)\n\nQ/D barre - Z/S toile - 1-5 meteo - Tab : navire - clic droit : camera",
+        "{} - {:.1} noeuds - {}\nVent {:.0} nd ({:.0} m/s) a {:.0} deg du cap - gite {:+.0} deg\nToile {:.0} % - voiles pleines a {:.0} % - barre {:+.0} deg\nHoule : vent {:.0} m/s, fetch {:.0} km\n{:.0} images/s ({:.1} ms)\nEau sur le pont : {:.2} m3 (max {:.2})\n\nQ/D barre - Z/S toile - 1-5 meteo - Tab : navire - clic droit : camera",
         bateau.0,
         e.vitesse_noeuds,
         e.allure.nom(),
@@ -342,6 +354,8 @@ fn tableau(
         meteo.fetch_km,
         ips,
         ms,
+        volume,
+        *eau_max,
     );
 }
 

@@ -23,8 +23,9 @@ const G: f32 = 9.81;
 const RHO_EAU: f32 = 1025.0;
 /// Coefficient de débit d'un déversoir à crête mince.
 const C_DEVERSOIR: f32 = 0.6;
-/// Ouverture des dalots par mètre de bord (m² / m) : un dalot de 15 × 20 cm tous les 1,5 m.
-const DALOTS_M2_PAR_M: f32 = 0.02;
+/// Ouverture des dalots et sabords de décharge par mètre de pavois (m² / m) : la règle de franc-bord demande
+/// ≈ 0,7 + 0,035 L m² par bord pour un pavois de L m, soit ≈ 1,2 m² pour 14 m (0,085 m² / m).
+const DALOTS_M2_PAR_M: f32 = 0.08;
 /// Coefficient de débit d'un orifice.
 const C_ORIFICE: f32 = 0.62;
 /// Amortissement des flux d'une image à l'autre (frottement sur le pont).
@@ -164,6 +165,27 @@ impl GrillePont {
     pub fn cases(&self) -> usize {
         self.pont.iter().filter(|p| p.is_some()).count()
     }
+}
+
+/// Débit par mètre de crête (m²/s, positif vers le pont) d'un déversoir entre la mer et le pont : `dehors` et
+/// `dedans`, hauteurs de l'eau au-dessus de la crête de chaque côté (négatives : sous la crête).
+pub fn deversoir(dehors: f32, dedans: f32) -> f32 {
+    let (amont, aval, sens) = if dehors >= dedans {
+        (dehors, dedans, 1.0)
+    } else {
+        (dedans, dehors, -1.0)
+    };
+    if amont <= 0.0 || amont.is_nan() {
+        return 0.0;
+    }
+    let libre = C_DEVERSOIR * amont * (2.0 * G * amont).sqrt();
+    // Noyé : l'aval au-dessus de la crête freine le débit, jusqu'à zéro à niveaux égaux.
+    let noye = if aval > 0.0 {
+        bevy::math::ops::powf((1.0 - bevy::math::ops::powf(aval / amont, 1.5)).max(0.0), 0.385)
+    } else {
+        1.0
+    };
+    sens * libre * noye
 }
 
 /// Hauteur du triangle à la verticale de `p` (x, z), si `p` est dedans.
@@ -356,11 +378,12 @@ impl EauPont {
                 continue;
             }
             let mut q = 0.0;
-            // Déversoir : la mer au-dessus du pavois.
-            let d = mer_pavois;
-            if d > 0.0 {
-                q += C_DEVERSOIR * d * (2.0 * G * d).sqrt() * PAS_M;
-            }
+            // Déversoir par-dessus le pavois, dans les deux sens : du plus haut (mer ou eau du pont) vers le plus
+            // bas, noyé quand l'autre côté est aussi au-dessus de la crête (Villemonte). Les niveaux s'égalisent :
+            // le pont ne se remplit jamais au-delà de la mer.
+            let crete = g.pavois[c % g.nx];
+            let dedans = g.pont[c].map_or(f32::MIN, |y| y + self.h[c]) - crete;
+            q += deversoir(mer_pavois, dedans) * PAS_M;
             // Dalots à clapet : l'eau du pont sort si elle est plus haute que la mer au ras du pont ; la mer
             // n'entre pas par là (elle n'entre que par-dessus le pavois).
             let charge = self.h[c] - mer_pont.max(0.0);
@@ -494,6 +517,29 @@ mod tests {
             e.avancer(Vec3::Y, 1.0 / 60.0, |_, _, y| 3.4 - y);
         }
         assert!(e.volume() > 0.5, "{}", e.volume());
+    }
+
+    #[test]
+    fn le_pont_ne_se_remplit_jamais_au_dela_de_la_mer() {
+        let g = pont();
+        let mut e = EauPont::nouvelle(g);
+        // Mer 40 cm au-dessus du pavois (y = 3) pendant 60 s : le pont se remplit jusqu'au niveau de la mer, pas
+        // au-delà (pont à y = 2 : au plus 1,4 m d'eau).
+        for _ in 0..(60 * 60) {
+            e.avancer(Vec3::Y, 1.0 / 60.0, |_, _, y| 3.4 - y);
+        }
+        let h_max = e.h.iter().copied().fold(0.0, f32::max);
+        assert!(h_max < 1.45, "{h_max}");
+        assert!(h_max > 1.2, "il s'est bien rempli : {h_max}");
+    }
+
+    #[test]
+    fn le_deversoir_coule_du_plus_haut_vers_le_plus_bas() {
+        assert!(deversoir(0.3, -1.0) > 0.0);
+        assert!(deversoir(-1.0, 0.3) < 0.0);
+        assert_eq!(deversoir(0.3, 0.3), 0.0);
+        assert_eq!(deversoir(-0.1, -0.2), 0.0);
+        assert!(deversoir(0.3, 0.29).abs() < deversoir(0.3, 0.0).abs());
     }
 
     #[test]
