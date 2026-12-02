@@ -233,6 +233,7 @@ pub fn transformable(selection: &Selection) -> bool {
 pub fn actif(edition: &Edition) -> bool {
     edition.gizmo_visible
         && !edition.promenade
+        && !edition.navigation
         && match (&edition.outil, &edition.selection) {
             (Outil::Selection, s) => transformable(s),
             (Outil::Lotir, Selection::Batiments(_)) => true,

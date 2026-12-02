@@ -386,6 +386,7 @@ fn etat(
             "disposition": nom_disposition(edition.disposition),
             "vues_affichees": vues,
             "promenade": edition.promenade,
+            "navigation": edition.navigation,
             "conflits": edition.conflits.len(),
         },
         "message": { "texte": projet.message, "erreur": projet.erreur },

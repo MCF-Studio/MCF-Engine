@@ -128,7 +128,12 @@ impl Plugin for NoyauMoteurPlugin {
             .init_resource::<Ambiances>()
             .add_systems(Last, etiqueter);
         for m in Module::TOUS {
-            for schedule in [PreUpdate.intern(), Update.intern(), PostUpdate.intern()] {
+            for schedule in [
+                PreUpdate.intern(),
+                FixedUpdate.intern(),
+                Update.intern(),
+                PostUpdate.intern(),
+            ] {
                 app.configure_sets(schedule, DansModule(m).run_if(in_state(m)));
             }
             app.configure_sets(

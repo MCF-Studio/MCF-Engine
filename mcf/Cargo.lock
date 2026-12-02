@@ -5716,6 +5716,7 @@ dependencies = [
  "mcf_core",
  "mcf_geo",
  "mcf_meteo",
+ "mcf_navire",
  "mcf_scene",
  "mcf_ui",
  "png",

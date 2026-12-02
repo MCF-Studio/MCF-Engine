@@ -324,8 +324,9 @@ fn naviguer_3d(
         }
     }
     let actif_3d = edition.disposition != Disposition::Plan;
-    // En promenade, ZQSD fait marcher le personnage (module `promenade`), la caméra le suit.
-    if actif_3d && !zone.clavier_ui && !edition.promenade {
+    // En promenade, ZQSD fait marcher le personnage (module `promenade`), la caméra le suit ; en navigation, ZQSD
+    // mène le navire (module `navires`).
+    if actif_3d && !zone.clavier_ui && !edition.promenade && !edition.navigation {
         let (s, c) = ops::sin_cos(orbite.lacet);
         let droite = Vec3::new(c, 0.0, -s);
         let avant = Vec3::new(-s, 0.0, -c);
@@ -368,7 +369,8 @@ fn naviguer_3d(
     suivi.0 = Some(xz);
     let sculpte = matches!(edition.outil, super::Outil::Pinceau(_)) && boutons.pressed(MouseButton::Left);
     let p = [f64::from(orbite.cible.x), f64::from(orbite.cible.z)];
-    if suivi.1 > 0.0 && !sculpte && projet.carte.manifeste.contient(p) {
+    // En navigation, la cible est le navire, sur l'eau : pas sur le fond.
+    if suivi.1 > 0.0 && !sculpte && !edition.navigation && projet.carte.manifeste.contient(p) {
         let h = projet.carte.derive().terrain.hauteur(p) as f32;
         orbite.cible.y += (h - orbite.cible.y) * (temps.delta_secs() * 6.0).min(1.0);
     }
@@ -390,7 +392,8 @@ fn raccourcis_vues(touches: Res<ButtonInput<KeyCode>>, zone: Res<ZoneVues>, mut 
             return;
         }
     }
-    if !touches.just_pressed(KeyCode::Tab) {
+    // En navigation, Tab passe d'un navire à l'autre (module `navires`).
+    if edition.navigation || !touches.just_pressed(KeyCode::Tab) {
         return;
     }
     let maj = touches.pressed(KeyCode::ShiftLeft) || touches.pressed(KeyCode::ShiftRight);

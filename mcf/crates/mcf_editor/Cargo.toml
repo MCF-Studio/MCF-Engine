@@ -30,6 +30,7 @@ mcf_carte.workspace = true
 mcf_core.workspace = true
 mcf_geo.workspace = true
 mcf_meteo = { workspace = true, features = ["rendu"] }
+mcf_navire = { workspace = true, features = ["rendu"] }
 # Scènes du jeu (format, projet, instanciation) : gestionnaire de scènes `--scenes`.
 mcf_scene = { workspace = true, features = ["rendu"] }
 # Interfaces du jeu (format, projet, rendu bevy_ui) : éditeur d'interfaces `--interfaces`.
