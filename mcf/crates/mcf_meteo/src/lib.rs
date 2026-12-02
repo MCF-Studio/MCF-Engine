@@ -35,6 +35,7 @@ pub mod audio;
 pub mod bruit;
 #[cfg(feature = "rendu")]
 pub mod ciel_nuages;
+pub mod coques;
 #[cfg(feature = "rendu")]
 pub mod eclaboussures;
 #[cfg(feature = "rendu")]
@@ -67,6 +68,7 @@ pub mod vent;
 pub use abris::{AbriPrecipitations, CarteAbris};
 #[cfg(feature = "son")]
 pub use audio::{AuditeurMeteo, McfSonPlugin};
+pub use coques::{CoqueEtanche, ProfilCoque};
 #[cfg(feature = "rendu")]
 pub use eclaboussures::{EclaboussuresPluie, ReglagesEclaboussures};
 #[cfg(feature = "rendu")]
