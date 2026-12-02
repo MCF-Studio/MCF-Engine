@@ -12,7 +12,8 @@ reprend la discipline : schéma fermé, fichiers non fiables, crate partagée je
 | Fait en v1 | Pour plus tard |
 |---|---|
 | Format texte versionné `*.mcfui.json`, crate `mcf_ui` sans éditeur (le jeu la charge aussi) | Polices au choix (v1 : Mona Sans, OFL 1.1, embarquée dans `mcf_ui` : la police par défaut de Bevy n'a pas les accents) |
-| Éléments : **panneau**, **texte**, **bouton**, **image** (PNG du projet), **barre** (vie, chargement) | Champ de saisie, case à cocher, curseur, liste défilante |
+| Éléments : **panneau**, **texte**, **bouton**, **image** (PNG du projet), **barre** (vie, chargement) | Saisie masquée (mot de passe : Bevy 0.20 ne la permet pas) |
+| Contrôles (2026-12-02) : **champ de saisie**, **case à cocher**, **curseur**, **liste de choix**, **onglets**, panneau **défilant** (liste) | Fermeture d'une liste de choix par un clic à côté |
 | Placement par **ancre** (9 points ou libre) + décalage + taille, ou **remplir** le parent avec marges | Animations d'interface (apparition, survol animé) |
 | Panneaux « libre », « colonne » ou « ligne » (enfants empilés automatiquement) | Styles partagés (thèmes) entre interfaces |
 | Rendu **bevy_ui** identique dans l'éditeur et le jeu (WYSIWYG) | Traductions (textes par clé de langue) |
@@ -61,12 +62,26 @@ reprend la discipline : schéma fermé, fichiers non fiables, crate partagée je
   - `bouton` : `texte`, `taille_texte`, `couleur_texte`, `fond`, `fond_survol`, `fond_appui`, `bordure`,
     `couleur_bordure`, `arrondi`, `action` ;
   - `image` : `image` (nom d'un PNG de `<projet>/interfaces/images/`), `teinte` ;
-  - `barre` : `valeur` ∈ [0, 1], `fond`, `couleur`, `arrondi`, `sens` `droite` | `gauche` | `haut` | `bas`.
+  - `barre` : `valeur` ∈ [0, 1], `fond`, `couleur`, `arrondi`, `sens` `droite` | `gauche` | `haut` | `bas` ;
+  - `saisie` : `valeur`, `indice` (texte grisé quand vide), `taille_texte`, `couleur_texte`, `fond`,
+    `couleur_bordure`, `couleur_focus`, `bordure`, `arrondi`, `max_caracteres` (1…1 000, 64 par défaut), `filtre`
+    `tout` | `chiffres` | `alphanumerique`, `action` ;
+  - `case` : `texte`, `cochee`, `taille_texte`, `couleur_texte`, `couleur`, `action` ;
+  - `curseur` : `min`, `max` (±10⁹), `valeur`, `pas` (0 = continu), `fond`, `couleur`, `couleur_poignee`, `action` ;
+  - `choix` (liste déroulante) : `options` (1…64 libellés), `choisi`, `taille_texte`, `couleur_texte`, `fond`,
+    `fond_survol`, `fond_liste`, `arrondi`, `action` ;
+  - `onglets` : `onglets` (1…64 libellés), `choisi`, `hauteur_barre`, `taille_texte`, `couleur_texte`, `fond`,
+    `fond_actif`, `fond_page`, `arrondi`, `action`. Le *n*-ième enfant de l'élément est la page du *n*-ième onglet ;
+  - `panneau` avec `defilement: true` : contenu défilant (molette, barre de défilement) ; avec la disposition
+    `colonne`, c'est une liste.
 - **Couleurs** : `[r, g, b, a]` sRGB, chaque composante dans [0, 1]. Valeurs par défaut omises à l'écriture.
 - **Identifiant d'interface** : chemin relatif sous `<projet>/interfaces/`, sans extension, segments
   `[a-z0-9_-]` (`menus/principal` → `<projet>/interfaces/menus/principal.mcfui.json`).
 - **Action** d'un bouton : 1 à 64 caractères `a-z 0-9 _ - .` (`menu.jouer`, `inventaire.fermer`). Le jeu
-  reçoit le message `ActionUi { action, element }` et décide ; **un nom inconnu du jeu ne fait rien**.
+  reçoit le message `ActionUi { action, element }` et décide ; **un nom inconnu du jeu ne fait rien**. Les
+  contrôles envoient `ValeurUi { action, element, valeur, finale }` (`valeur` : `Booleen`, `Nombre`,
+  `Choix { indice, texte }` ou `Texte` ; `finale` est faux pendant le glisser d'un curseur). Une saisie n'envoie sa
+  valeur qu'à Entrée. Clic ou Tab donne le clavier à un champ.
 
 ## 3. Côté jeu (`mcf_ui`, fonctionnalité `rendu`)
 
@@ -76,6 +91,12 @@ let interface = projet.lire("menus/principal")?;          // validée
 let racine = instancier(&mut commands, &interface, &images, None);
 // boutons :
 fn actions(mut lus: MessageReader<ActionUi>) { for a in lus.read() { match a.action.as_str() { "menu.jouer" => …, _ => {} } } }
+// contrôles :
+fn reglages(mut lus: MessageReader<ValeurUi>) {
+    for v in lus.read().filter(|v| v.finale) {
+        match (v.action.as_str(), &v.valeur) { ("options.volume", ValeurControle::Nombre(x)) => …, _ => {} }
+    }
+}
 // textes et barres par nom :
 let score = interfaces.get(racine)?.texte("Score");      // entité Text à modifier
 commands.entity(barre).insert(ValeurBarre(0.4));        // barre de vie
@@ -113,6 +134,8 @@ Les fichiers d'interface et les images sont **non fiables** (dépôt Git, mod, �
 | Explosion du nombre d'éléments, arbre incohérent | ≤ 5 000 éléments ; parent absent, cycle de parents, doublon d'id refusés |
 | Nombres invalides (NaN, ∞, tailles absurdes) | refusés ; bornes : positions ±100 000 px, tailles 0…100 000 px, police 4…512 px, couleurs [0, 1] |
 | Textes piégés (contrôles, très longs) | noms ≤ 80 caractères sans contrôle ; textes ≤ 2 000 caractères, seuls `\n` et `\t` permis |
+| Saisie du joueur (longueur, caractères) | `max_caracteres` borné à 1 000, filtre `chiffres` / `alphanumerique` appliqué à la frappe ; la valeur reste une donnée non fiable pour le jeu (le serveur revalide un pseudo, un message…) |
+| Listes géantes (options, onglets) | ≤ 64 libellés, chacun un nom valide ; `choisi` hors bornes refusé |
 | Écriture partielle | validation **avant** écriture, fichier temporaire + renommage atomique |
 | Écrasement involontaire | créer / renommer / dupliquer refusent une cible existante ; supprimer = corbeille |
 
@@ -131,4 +154,6 @@ Les fichiers d'interface et les images sont **non fiables** (dépôt Git, mod, �
 - Dans l'éditeur : créer une interface, poser un panneau, un texte, un bouton, une image, une barre, les déplacer
   et redimensionner à la souris, enregistrer, rouvrir à l'identique ; annuler / refaire ; aperçu où le bouton
   change de couleur au survol et signale son action.
+- Contrôles : dans l'aperçu, cocher une case, choisir dans une liste, changer d'onglet, glisser un curseur, faire
+  défiler une liste, saisir un texte et valider par Entrée ; chaque geste écrit un `ValeurUi` dans le journal.
 - `cargo fmt`, `cargo clippy -D warnings` propres sur nos crates.
