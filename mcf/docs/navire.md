@@ -46,7 +46,14 @@ et `Mouvement` (vitesses, pour le réseau).
   rejette la surface dans ce volume, et au-dessus du pavois dans l'emprise du pont : une vague plus haute que le
   pavois s'ouvre autour du navire au lieu de noyer le pont. 16 coques à la fois (les plus proches de la caméra).
   Tout modèle peut porter `CoqueEtanche` (radeau, ponton, quai flottant).
-- À venir : eau embarquée sur le pont quand une vague déferle, qui s'évacue par les dalots.
+- **Eau embarquée** (`eau_pont`, nœud `Pont` / `deck`, `NavireAuto::mots_pont`) : une vague qui passe le pavois
+  verse de l'eau sur le pont (déversoir) ; elle court selon la gîte et le tangage (grille de 25 cm, tuyaux
+  virtuels) et sort par les dalots à clapet ; nappe translucide avec écume. La mer est celle que la physique a lue
+  sous la coque (`Navire::eau_lue`) : aucune lecture de plus. Mesure (démo, tempête, release) : 139 / 137 / 175
+  images/s sans, 153 / 159 / 153 avec. Une lecture exacte de la mer coûte ≈ 67 µs : ne jamais en faire par case.
+- Poids de l'eau embarquée (`Navire::charges`) : écrit mais **coupé** (`ReglagesNavigation::eau_embarquee_pese`) ;
+  activé, un pont noyé fait chavirer le navire et la simulation diverge. À régler : sabords de décharge, inertie
+  de l'eau.
 
 ## Vent : pavillon, girouette
 
