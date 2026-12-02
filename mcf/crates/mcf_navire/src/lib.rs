@@ -31,6 +31,7 @@
 //! ```
 
 pub mod carene;
+pub mod chutes;
 pub mod eau_pont;
 pub mod physique;
 pub mod voile;

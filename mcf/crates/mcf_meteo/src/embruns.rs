@@ -121,6 +121,27 @@ impl Embruns {
         &self.bouffees
     }
 
+    /// Ajoute une bouffée venue d'ailleurs (gerbe d'un navire, d'un rocher…). `false` : plus de place, ou
+    /// bouffée invalide.
+    pub fn ajouter(&mut self, b: Bouffee) -> bool {
+        let valide = b.position.is_finite()
+            && b.vitesse.is_finite()
+            && b.vie > 0.0
+            && b.taille.is_finite()
+            && b.taille > 0.0
+            && b.force.is_finite();
+        if !valide || self.bouffees.len() >= MAX_EMBRUNS {
+            return false;
+        }
+        self.bouffees.push(Bouffee {
+            age: b.age.max(0.0),
+            force: b.force.clamp(0.0, 1.0),
+            graine: b.graine.fract().abs(),
+            ..b
+        });
+        true
+    }
+
     /// Supprime toutes les bouffées.
     pub fn vider(&mut self) {
         self.bouffees.clear();
