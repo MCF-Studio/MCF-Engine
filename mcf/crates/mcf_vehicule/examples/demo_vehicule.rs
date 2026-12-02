@@ -8,6 +8,7 @@
 //! - B : boîte auto / manuelle ; en manuelle, E : monter un rapport, Q (A) : descendre ;
 //! - F1 traction, F2 propulsion, F3 quatre roues motrices (en roulant) ;
 //! - H : aides (ABS, antipatinage) oui / non ; R : remettre la voiture sur ses roues ;
+//! - 1 / 3 : clignotant gauche / droit (annulé après le virage), 2 : détresse, L : phares (codes, route), N : nuit ;
 //! - molette : distance de la caméra.
 //!
 //! Modèle : `MCF_MODELE=chemin/vers/modele.glb` (convention `mcf/docs/convention-vehicules.md`), par défaut la
@@ -35,8 +36,8 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use mcf_vehicule::fiche::BERLINE;
 use mcf_vehicule::{
-    Commandes, Fiche, McfVehiculePlugin, McfVehiculeRenduPlugin, ModeBoite, Preferences, RoueVisuelle,
-    SolHauteur, SolVehicules, VehiculeAuto, VehiculeSimule,
+    Clignotant, Commandes, Feux, Fiche, McfVehiculePlugin, McfVehiculeRenduPlugin, ModeBoite, Phares,
+    Preferences, RoueVisuelle, SolHauteur, SolVehicules, VehiculeAuto, VehiculeSimule,
 };
 
 /// Demi-côté du terrain (m).
@@ -109,7 +110,16 @@ fn main() {
             adherence: 1.0,
         })))
         .add_systems(Startup, scene)
-        .add_systems(Update, ((conduire, reglages).chain(), camera, tableau, capture))
+        .add_systems(
+            Update,
+            (
+                (conduire, reglages).chain(),
+                feux_et_nuit,
+                camera,
+                tableau,
+                capture,
+            ),
+        )
         .run();
 }
 
@@ -164,6 +174,7 @@ fn scene(
     commandes.insert_resource(Entrainement::Traction);
     commandes.spawn(Atmosphere::earth(milieux.add(ScatteringMedium::earth(256, 256))));
     commandes.spawn((
+        Soleil,
         DirectionalLight {
             illuminance: lux::RAW_SUNLIGHT,
             shadow_maps_enabled: true,
@@ -183,6 +194,7 @@ fn scene(
         AtmosphereSettings::default(),
         Exposure::SUNLIGHT,
         Tonemapping::AcesFitted,
+        bevy::post_process::bloom::Bloom::NATURAL,
         AtmosphereEnvironmentMapLight::default(),
     ));
 
@@ -448,6 +460,78 @@ fn conduire(
     }
 }
 
+/// Soleil (la nuit : lune).
+#[derive(Component)]
+struct Soleil;
+
+/// Feux (1 clignotant gauche, 2 détresse, 3 clignotant droit, L phares) et nuit (N). Pour les essais sans clavier :
+/// `MCF_NUIT=1`, `MCF_PHARES=codes|route`, `MCF_CLIGNOTANT=g|d|detresse`.
+#[allow(clippy::type_complexity)]
+fn feux_et_nuit(
+    clavier: Res<ButtonInput<KeyCode>>,
+    mut nuit: Local<Option<bool>>,
+    mut voitures: Query<&mut Feux, With<Pilote>>,
+    mut soleils: Query<&mut DirectionalLight, With<Soleil>>,
+    mut cameras: Query<&mut Exposure>,
+    mut ambiante: ResMut<GlobalAmbientLight>,
+    mut ambiante_jour: Local<f32>,
+) {
+    let Ok(mut feux) = voitures.single_mut() else {
+        return;
+    };
+    let mut basculer_nuit = clavier.just_pressed(KeyCode::KeyN);
+    if nuit.is_none() {
+        // Première image : réglages de l'environnement.
+        *nuit = Some(false);
+        basculer_nuit = std::env::var("MCF_NUIT").is_ok();
+        match std::env::var("MCF_PHARES").as_deref() {
+            Ok("codes") => feux.phares = Phares::Codes,
+            Ok("route") => feux.phares = Phares::Route,
+            _ => {}
+        }
+        match std::env::var("MCF_CLIGNOTANT").as_deref() {
+            Ok("g") => feux.basculer_clignotant(Clignotant::Gauche),
+            Ok("d") => feux.basculer_clignotant(Clignotant::Droite),
+            Ok("detresse") => feux.basculer_clignotant(Clignotant::Detresse),
+            _ => {}
+        }
+    }
+    for (touche, voulu) in [
+        (KeyCode::Digit1, Clignotant::Gauche),
+        (KeyCode::Digit2, Clignotant::Detresse),
+        (KeyCode::Digit3, Clignotant::Droite),
+    ] {
+        if clavier.just_pressed(touche) {
+            feux.basculer_clignotant(voulu);
+        }
+    }
+    if clavier.just_pressed(KeyCode::KeyL) {
+        feux.phares = feux.phares.suivant();
+    }
+    if basculer_nuit {
+        let n = !nuit.unwrap_or(false);
+        *nuit = Some(n);
+        // Nuit : clair de lune (≈ 0,3 lx), exposition d'une rue la nuit, lumière ambiante par défaut coupée
+        // (80 cd/m², invisible de jour, elle blanchirait tout la nuit).
+        if n {
+            *ambiante_jour = ambiante.brightness;
+            ambiante.brightness = 0.0;
+        } else {
+            ambiante.brightness = *ambiante_jour;
+        }
+        for mut soleil in &mut soleils {
+            soleil.illuminance = if n { 0.3 } else { lux::RAW_SUNLIGHT };
+        }
+        for mut e in &mut cameras {
+            *e = if n {
+                Exposure { ev100: 0.0 }
+            } else {
+                Exposure::SUNLIGHT
+            };
+        }
+    }
+}
+
 /// Touches de réglage : boîte, transmission, aides, remise sur les roues ; rapport manuel relatif.
 fn reglages(
     clavier: Res<ButtonInput<KeyCode>>,
@@ -523,7 +607,7 @@ fn camera(
 }
 
 fn tableau(
-    voitures: Query<(&VehiculeSimule, &Preferences), With<Pilote>>,
+    voitures: Query<(&VehiculeSimule, &Preferences, &Feux), With<Pilote>>,
     entrainement: Res<Entrainement>,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
     mut textes: Query<&mut Text, With<Tableau>>,
@@ -531,7 +615,7 @@ fn tableau(
     let Ok(mut texte) = textes.single_mut() else {
         return;
     };
-    let Ok((v, prefs)) = voitures.single() else {
+    let Ok((v, prefs, feux)) = voitures.single() else {
         return;
     };
     let ips = diagnostics
@@ -547,7 +631,7 @@ fn tableau(
     let glisse = v.0.roues.iter().map(|r| r.glissement).fold(0.0, f32::max);
     texte.0 = format!(
         // La police par défaut n'a pas les accents : texte sans caractères spéciaux.
-        "{} - {:.0} km/h - rapport {} ({}) - {:.0} tr/min\nTransmission : {} - aides {} - glissement {:.2}\n{:.0} images/s\n\nW/S (Z/S) gaz / frein - A/D (Q/D) direction - Espace frein a main\nB boite auto / manuelle (E / A rapports) - F1 F2 F3 transmission - H aides - R remettre sur les roues",
+        "{} - {:.0} km/h - rapport {} ({}) - {:.0} tr/min\nTransmission : {} - aides {} - glissement {:.2}\n{:.0} images/s\n\nW/S (Z/S) gaz / frein - A/D (Q/D) direction - Espace frein a main\nB boite auto / manuelle (E / A rapports) - F1 F2 F3 transmission - H aides - R remettre sur les roues\n1 / 3 clignotant gauche / droit - 2 detresse - L phares ({}) - N nuit",
         v.0.fiche.nom.replace('é', "e"),
         v.0.vitesse_avant() * 3.6,
         rapport,
@@ -561,6 +645,11 @@ fn tableau(
         if prefs.aides.abs { "oui" } else { "non" },
         glisse,
         ips,
+        match feux.phares {
+            Phares::Eteints => "eteints",
+            Phares::Codes => "codes",
+            Phares::Route => "route",
+        },
     );
 }
 

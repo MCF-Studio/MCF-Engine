@@ -14,6 +14,19 @@ manuelle au choix du joueur. Décision moteur : ROADMAP, phase 7.
 4. Moto : inclinaison, contre-braquage, chute.
 5. Chocs, monter / descendre, caméra de conduite, réseau (prédiction, réconciliation).
 
+**Entrées (demande d'Aroun, 2026-12-02)** : clavier, **manette** et **volant** gérés par le moteur, pas par chaque
+jeu. Module `entree` de `mcf_vehicule` : périphérique → `Commandes` (déjà analogiques, embrayage et rapport absolu
+prévus). Clavier : rampes de direction / pédales, direction ramenée selon la vitesse. Manette : gâchettes
+(gaz / frein), stick avec zone morte et courbe, vibrations (glissement, rupteur, chocs). Volant : axes et
+boutons associés par profil (pédalier séparé ou combiné, embrayage, levier en H, palettes), étalonnage, angle de
+rotation (900° → braquage réel, sans assistance de vitesse), **retour de force** (couple d'auto-alignement tiré
+des pneus, vibreurs, chocs). Profils utilisateur = fichiers non fiables : validation stricte, valeurs bornées.
+Retour de force : gilrs ne le fait pas pour les volants sous Windows ; à faire via Windows.Gaming.Input
+(`RacingWheel`, crate `windows`, `cargo deny` avant) ou DirectInput. Matériel d'essai : manette Xbox (Aroun),
+Thrustmaster T500 RS (volant PC/PS3, chez un ami : retour de force a priori par DirectInput ; prévoir un exécutable
+de diagnostic autonome, axes + étalonnage + test du retour de force, à lui envoyer). Le serveur ne reçoit que des `Commandes`
+bornées : le périphérique ne change rien au modèle de confiance.
+
 Une seule base pour tout : un véhicule = un corps + des essieux + une transmission, **décrits par données**. Pas
 trois physiques séparées.
 
