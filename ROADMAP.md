@@ -289,6 +289,10 @@ La bibliothèque est choisie par le test B.
 - Prédiction pour le joueur et les véhicules, interpolation pour les autres.
 - Authentification avec les comptes existants (rp.mcfstudio.fr) par jeton court signé, révocable côté serveur.
 - Persistance (personnages, inventaires, biens) en **PostgreSQL**, migrations versionnées, backups testés.
+- **Contrat d'exploitation et d'administration** (avec MCF Server Manager) : `mcf/docs/serveur-dedie.md`
+  (PROPOSITION du 2026-12-02 : image Docker par digest, config par environnement, `/healthz`, journaux JSON,
+  console HTTP locale à jeton personnel et rôles admin / moderation, audit en base, `mcf_server migrate`, codes de
+  sortie 0 / 75 / 78). Points ouverts pour Aroun : § 12.
 
 **MCF Network** (module générique, spec `docs/MCF_Network_Specification_v0.2.md`, 2026-12-01) : sessions hôte
 joueur / invité / serveur dédié, lobbies, LAN, pour d'autres jeux (premier consommateur : Dead or Alive
