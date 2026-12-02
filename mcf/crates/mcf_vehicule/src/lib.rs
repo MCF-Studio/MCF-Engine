@@ -10,6 +10,8 @@
 pub mod fiche;
 pub mod physique;
 pub mod pneu;
+#[cfg(feature = "rendu")]
+pub mod rendu;
 pub mod sol;
 pub mod transmission;
 
@@ -21,6 +23,9 @@ pub use fiche::{ErreurFiche, Fiche};
 pub use physique::{Aides, Commandes, Preferences, Roue, Vehicule};
 pub use sol::{Contact, Sol, SolHauteur, SolPlan};
 pub use transmission::{ModeBoite, Transmission};
+
+#[cfg(feature = "rendu")]
+pub use rendu::{McfVehiculeRenduPlugin, RoueVisuelle};
 
 /// Véhicule simulé par le plugin.
 #[derive(Component, Debug, Clone)]
