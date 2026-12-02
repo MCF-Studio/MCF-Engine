@@ -293,7 +293,7 @@ impl Document {
     pub fn parent_pour_ajout(&self) -> Option<IdEntite> {
         let e = self.selection.and_then(|id| self.interface.element(id))?;
         match e.contenu {
-            Contenu::Panneau(_) => Some(e.id),
+            Contenu::Panneau(_) | Contenu::Onglets(_) => Some(e.id),
             _ => e.parent,
         }
     }
@@ -310,11 +310,62 @@ impl Document {
         }
         e.parent = parent;
         e.ancre = [0.5, 0.5];
+        // Un panneau posé dans des onglets devient une page : il remplit la zone des pages.
+        let dans_onglets = parent
+            .and_then(|p| self.interface.element(p))
+            .is_some_and(|p| matches!(p.contenu, Contenu::Onglets(_)));
+        if dans_onglets && matches!(e.contenu, Contenu::Panneau(_)) {
+            e.remplir = Some([0.0; 4]);
+        }
         e.nom = self.nom_libre(&e.nom);
         let id = e.id;
         self.info(format!("{} « {} » ajouté.", e.contenu.genre(), e.nom));
         self.interface.elements.push(e);
         self.selection = Some(id);
+        self.toucher();
+    }
+
+    /// Ajoute une liste défilante : panneau en colonne avec défilement et quelques lignes d'exemple.
+    pub fn ajouter_liste(&mut self, parent: Option<IdEntite>) {
+        let liste = Element::nouveau(
+            "Liste",
+            Contenu::Panneau(mcf_ui::Panneau {
+                disposition: mcf_ui::Disposition::Colonne,
+                defilement: true,
+                ecart: 8.0,
+                marge_interne: 12.0,
+                alignement: mcf_ui::Alignement::Centre,
+                ..mcf_ui::Panneau::default()
+            }),
+        );
+        let mut liste = liste;
+        liste.taille = [380.0, 320.0];
+        let id = liste.id;
+        self.ajouter(liste, parent);
+        if self.selection != Some(id) {
+            return;
+        }
+        for i in 1..=8 {
+            let mut ligne = Element::nouveau(
+                format!("Ligne {i}"),
+                Contenu::Bouton(mcf_ui::Bouton {
+                    texte: format!("Élément {i}"),
+                    action: format!("liste.element_{i}"),
+                    fond: [0.16, 0.18, 0.22, 1.0],
+                    fond_survol: [0.24, 0.27, 0.33, 1.0],
+                    fond_appui: [0.12, 0.13, 0.16, 1.0],
+                    taille_texte: 22.0,
+                    arrondi: 6.0,
+                    ..mcf_ui::Bouton::default()
+                }),
+            );
+            ligne.taille = [340.0, 48.0];
+            ligne.parent = Some(id);
+            ligne.nom = self.nom_libre(&ligne.nom);
+            self.interface.elements.push(ligne);
+        }
+        self.selection = Some(id);
+        self.info("Liste défilante ajoutée : remplacez les lignes d'exemple, la molette fait défiler.");
         self.toucher();
     }
 
