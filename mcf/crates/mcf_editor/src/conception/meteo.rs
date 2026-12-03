@@ -5,6 +5,8 @@
 //! - Raccourcis : F5 Clair, F6 Nuageux, F7 Pluie, F8 Tempête, F9 Neige.
 //! - Variable d'environnement `MCF_METEO` (clair, nuageux, pluie, tempete, neige) : météo dès le lancement, sans
 //!   transition (démonstrations, captures par le pilotage `--remote`).
+//! - Nuages volumétriques (`McfNuagesPlugin`) et leur ombre au sol : posés sur la caméra 3D seule
+//!   (`NuagesVolumetriques`, voir `camera`), couverture selon l'état météo (quelques cumulus par temps clair, ciel couvert en tempête).
 //! - La pluie et l'océan ne sont dessinés que par la caméra 3D (couche `COUCHE_3D`), jamais dans le Plan.
 //! - Les matériaux texturés de la 3D (`textures::Surfaces`) sont remplacés par leur version météo
 //!   (`MateriauMeteo` : mouillé, flaques, neige) au moment où une entité les reçoit.
@@ -19,8 +21,8 @@ use std::collections::HashMap;
 use bevy::{camera::visibility::RenderLayers, light::light_consts::lux, prelude::*};
 use bevy_egui::{EguiContexts, egui};
 use mcf_meteo::{
-    ChangerMeteo, EtatMeteo, McfMateriauMeteoPlugin, McfMeteoPlugin, McfOceanPlugin, McfPrecipitationsPlugin,
-    Ocean, PresetMeteo, SurfacesMeteo, TransitionMeteo,
+    ChangerMeteo, EtatMeteo, McfMateriauMeteoPlugin, McfMeteoPlugin, McfNuagesPlugin, McfOceanPlugin,
+    McfPrecipitationsPlugin, Ocean, PresetMeteo, SurfacesMeteo, TransitionMeteo,
     abris::CarteAbris,
     materiau_meteo::{MateriauMeteo, materiau_meteo},
     ocean::SurfaceOcean,
@@ -77,6 +79,7 @@ impl Plugin for MeteoPlugin {
             McfMateriauMeteoPlugin,
             mcf_meteo::McfTracesPlugin,
             McfOceanPlugin,
+            McfNuagesPlugin,
         ))
         .init_resource::<PanneauMeteo>()
         .init_resource::<MateriauxMeteo>()

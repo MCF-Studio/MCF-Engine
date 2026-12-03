@@ -148,6 +148,8 @@ fn creer(mut commands: Commands, projet: Res<Projet>) {
             ..default()
         },
         AtmosphereEnvironmentMapLight::default(),
+        // Nuages volumétriques de la météo (aussi dans les reflets et la lumière ambiante du ciel).
+        mcf_meteo::NuagesVolumetriques::default(),
         Exposure::SUNLIGHT,
         Tonemapping::AcesFitted,
         Transform::default(),
