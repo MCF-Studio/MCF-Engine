@@ -32,17 +32,20 @@ use super::{COUCHE_PLAN, Projet, terrain_fin::TUILE};
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EmpriseTerrain(pub usize, pub usize);
 
-/// Répétition de la texture (m) et porosité (mouillé) de chaque revêtement, dans l'ordre des codes.
-fn reglage(s: Surface) -> (f32, f32) {
+/// Réglages de rendu d'un revêtement : répétition de la texture (m), porosité (mouillé, 0 à 1) et relief (mélange
+/// par hauteur, 0 à 1 : à la jonction de deux revêtements, le plus en relief passe devant ; au bord de la peinture,
+/// ses reliefs débordent sur le terrain) et absence de motif (texture relue tournée par plaques contre la répétition
+/// visible ; pas pour les pavés, dalles, plaques de béton ni pierres de quai, dont les joints doivent rester alignés).
+fn reglage(s: Surface) -> (f32, f32, f32, bool) {
     match s {
-        Surface::Bitume => (3.0, 0.6),
-        Surface::Gravier => (2.0, 1.0),
-        Surface::Dalles => (2.5, 0.35),
-        Surface::Paves => (2.0, 0.45),
-        Surface::Beton => (3.0, 0.5),
-        Surface::Terre => (3.0, 1.0),
-        Surface::Sable => (3.0, 1.0),
-        Surface::Quai => (3.0, 0.4),
+        Surface::Bitume => (3.0, 0.6, 0.1, true),
+        Surface::Gravier => (2.0, 1.0, 0.5, true),
+        Surface::Dalles => (2.5, 0.35, 0.4, false),
+        Surface::Paves => (2.0, 0.45, 0.6, false),
+        Surface::Beton => (3.0, 0.5, 0.15, false),
+        Surface::Terre => (3.0, 1.0, 0.3, true),
+        Surface::Sable => (3.0, 1.0, 0.25, true),
+        Surface::Quai => (3.0, 0.4, 0.4, false),
     }
 }
 
@@ -381,7 +384,7 @@ fn tuiles(
     }
 }
 
-/// Uniformes des couches (répétition, porosité).
+/// Uniformes des couches (répétition, porosité, relief, absence de motif).
 fn uniformes_sol(placement: Vec4) -> UniformesSol {
     let mut u = UniformesSol {
         peinture: placement,
@@ -392,8 +395,13 @@ fn uniformes_sol(placement: Vec4) -> UniformesSol {
         .enumerate()
         .take(COUCHES_SOL.min(NB_SURFACES))
     {
-        let (repetition, porosite) = reglage(s);
-        u.couches[i] = Vec4::new(1.0 / repetition, porosite, 0.0, 0.0);
+        let (repetition, porosite, relief, sans_motif) = reglage(s);
+        u.couches[i] = Vec4::new(
+            1.0 / repetition,
+            porosite,
+            relief,
+            f32::from(u8::from(sans_motif)),
+        );
     }
     u
 }

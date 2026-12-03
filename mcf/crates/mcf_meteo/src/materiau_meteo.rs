@@ -129,7 +129,8 @@ pub struct UniformesSol {
     /// Position (m) x, z du coin du premier texel de la carte de peinture, texels par mètre, 1 si active.
     pub peinture: Vec4,
     /// Par couche : x = 1 / répétition de la texture (m⁻¹), y = porosité (mouillé, voir
-    /// [`UniformesSurface::porosite`]).
+    /// [`UniformesSurface::porosite`]), z = relief (mélange par hauteur entre revêtements, 0 à 1), w = 1 pour une texture sans motif (relue
+    /// tournée par plaques contre la répétition visible).
     pub couches: [Vec4; COUCHES_SOL],
 }
 

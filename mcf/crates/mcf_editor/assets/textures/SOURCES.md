@@ -17,5 +17,5 @@ Poly Haven, licence CC0 (domaine public). Générées par `tools/textures_polyha
 | sol/paves | Cobblestone Floor 03 | https://polyhaven.com/a/cobblestone_floor_03 |
 | sol/beton | Concrete Pavement 02 | https://polyhaven.com/a/concrete_pavement_02 |
 | sol/terre | Dirt | https://polyhaven.com/a/dirt |
-| sol/sable | Coast Sand 03 | https://polyhaven.com/a/coast_sand_03 |
+| sol/sable | Dense Sand | https://polyhaven.com/a/dense_sand |
 | sol/quai | Seaworn Stone Tiles | https://polyhaven.com/a/seaworn_stone_tiles |
