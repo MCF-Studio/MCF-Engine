@@ -175,3 +175,29 @@ panneau a permis de poser le mobilier. Reproduction manuelle à effectuer avant 
 État restant : l’éditeur signale un conflit bâtiment/route dans le document courant. Les pentes des voies
 périphériques restaurées ne sont pas toutes validées pour la conduite. Ne pas considérer cet habillage
 initial comme une ville terminée ni comme une validation de circulation.
+
+## 8. Composition des abords après retour de l’équipe
+
+L’habillage initial était trop sommaire pour la demande. Reprise avec une composition de place :
+
+- cinq bâtiments supplémentaires, implantés sans chevaucher les empreintes existantes, la place ou les voies ;
+- sol minéral assemblé sur le contour du calque, approche piétonne au nord et bande devant les façades sud ;
+- terrasse de quatre tables avec leurs chaises, deux parasols, circulation centrale dégagée autour de la fontaine ;
+- quatre bancs supplémentaires, quatre lampadaires de parc, quatre jardinières avec arbustes, deux corbeilles,
+  sept pots, trois bornes et deux arceaux à vélos ;
+- fontaine et arbres existants conservés, arbre oriental décalé pour dégager la terrasse ; banc utilisateur conservé.
+
+Total ajouté pour cette reprise : **5 bâtiments et 55 instances de décor**, dont 23 éléments de sol et 32 de
+mobilier. Les modèles et maillages du catalogue sont réutilisés ; aucun nouveau système d’éclairage ou de
+simulation. Ce nombre ne constitue pas une mesure de coût GPU ou une validation du budget de la grande carte.
+
+Le contrôle par `Carte` conserve le même conflit routier préexistant (`61862cdbe653f049`) et n’en ajoute aucun.
+Le mobilier sur le pavage est rehaussé ; les éléments sur bandes végétales restent au terrain. Le banc déjà
+présent a reçu un ajustement vertical local pour le nouveau sol. Le rapport conserve les identifiants créés :
+`mcf/outils/kavala/composition-place-appliquee.json`. La sauvegarde partielle `_10-avant-composition-place`
+conserve les deux cellules de bâti/décor avant intervention. Aucune route ni donnée de relief n’a été modifiée.
+
+L’outil `composer_place_session.rs` est ponctuel et **ne doit pas être rejoué sur cette carte** : il ajouterait
+une nouvelle composition. La spécification `composition-place.json` décrit les implantations, pas une fonction
+du moteur. Les sols sont une solution provisoire avec les assets disponibles ; pour le pack final, prévoir
+un vrai traitement de surface et des transitions aux bords, adapté à la pente et au streaming.

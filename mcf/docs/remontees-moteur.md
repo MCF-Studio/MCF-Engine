@@ -7,7 +7,8 @@ d'après la session paintball (`I:/Aa_MCF_Studio/MCF-PaintBall`, dépôt privé 
 Priorité : **P1** bloque ou fait perdre du travail ; **P2** gêne à chaque jeu ; **P3** confort.
 
 Retour cartographie du 2026-12-03 : [Kavala — pilotage distant, décor, lancement et contrôles de rendu](retour-cartographie-kavala-2026-12-03.md).
-Observations et suggestions pour l'agent moteur ; aucune fonctionnalité développée pendant ce travail de carte.
+Observations et suggestions pour l’agent moteur ; le correctif routier a ensuite été explicitement autorisé.
+Coordination avec Claude : [passation cartographie](passation-claude-cartographie-2026-12-03.md).
 
 ## 1. Dépôt et outillage
 
