@@ -1338,9 +1338,10 @@ fn appliquer_glisse(projet: &mut Projet, edition: &Edition, g: Glisse, alt: bool
         // Traité au relâchement par `fin_rectangle` (il lui faut la caméra).
         CibleGlisse::Rectangle { .. } => {}
         CibleGlisse::Gizmo(_) if matches!(edition.selection, Selection::Objets(_)) => {
-            let (Selection::Objets(ids), Some(t)) =
-                (&edition.selection, super::gizmo::transformation(&g, alt))
-            else {
+            let (Selection::Objets(ids), Some(t)) = (
+                &edition.selection,
+                super::gizmo::transformation(&g, &edition.aimant, alt),
+            ) else {
                 return;
             };
             if t.est_nulle() {
@@ -1350,9 +1351,10 @@ fn appliquer_glisse(projet: &mut Projet, edition: &Edition, g: Glisse, alt: bool
             projet.resultat(r, |n| format!("{n} objet(s) transformé(s)."));
         }
         CibleGlisse::Batiments | CibleGlisse::Gizmo(_) => {
-            let (Selection::Batiments(ids), Some(t)) =
-                (&edition.selection, super::gizmo::transformation(&g, alt))
-            else {
+            let (Selection::Batiments(ids), Some(t)) = (
+                &edition.selection,
+                super::gizmo::transformation(&g, &edition.aimant, alt),
+            ) else {
                 return;
             };
             if t.est_nulle() {
@@ -1402,6 +1404,10 @@ fn appliquer_glisse(projet: &mut Projet, edition: &Edition, g: Glisse, alt: bool
             let Selection::Objets(ids) = &edition.selection else {
                 return;
             };
+            let delta = edition.aimant.deplacement(delta, alt);
+            if delta == [0.0, 0.0] {
+                return;
+            }
             let r = projet
                 .carte
                 .transformer_objets(ids, &mcf_carte::Transformation::deplacement(delta));

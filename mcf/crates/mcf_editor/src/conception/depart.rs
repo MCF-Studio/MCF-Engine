@@ -5,6 +5,9 @@
 //! vues). Choix : 🚶 se promener, 🚗 conduire, ⛵ naviguer d'ici, ou centrer la vue 3D sur ce point. Échap, un clic
 //! ailleurs ou un nouveau clic droit le ferment.
 //!
+//! Avec des bâtiments ou des objets de décor sélectionnés, le menu propose aussi d'ajouter à la sélection les
+//! éléments du même type, à l'écran ou dans un rayon autour du point cliqué (module `semblables`).
+//!
 //! Direction du départ : en 3D, de la caméra vers le point cliqué (on part « droit devant » ce qu'on regarde) ; dans
 //! le Plan, celle de la caméra 3D.
 //!
@@ -19,6 +22,7 @@ use super::{
     Edition, Projet, ZoneVues,
     camera::{Orbite, Vue, vue_sous},
     outils::{GizmosDessus, GizmosPlanDessus, REPERES_PLAN_M, Reperes},
+    semblables::{self, Portee},
 };
 
 /// Un clic droit qui bouge de plus que ça (px) est un glisser de la vue, pas une demande de menu.
@@ -91,8 +95,8 @@ pub fn prendre(edition: &mut Edition, orbite: &Orbite) -> Depart {
 pub struct MenuDepart {
     /// Clic droit en cours : position à l'écran, point visé et vue.
     appui: Option<(Vec2, P2, f64, Vue)>,
-    /// Menu ouvert : position à l'écran, départ proposé et altitude du point.
-    ouvert: Option<(Vec2, Depart, f64)>,
+    /// Menu ouvert : position à l'écran, départ proposé, altitude du point et vue cliquée.
+    ouvert: Option<(Vec2, Depart, f64, Vue)>,
 }
 
 pub struct DepartPlugin;
@@ -146,7 +150,7 @@ fn clic_droit(
             Vue::Perspective => cap_vers(&orbite, p),
             Vue::Plan => orbite.lacet,
         };
-        menu.ouvert = Some((depart_ecran, Depart { position: p, cap }, h));
+        menu.ouvert = Some((depart_ecran, Depart { position: p, cap }, h, vue));
     }
 }
 
@@ -157,7 +161,7 @@ fn marquer(
     mut d3: Gizmos<GizmosDessus>,
     mut plan: Gizmos<GizmosPlanDessus>,
 ) {
-    let Some((_, depart, h)) = menu.ouvert else {
+    let Some((_, depart, h, _)) = menu.ouvert else {
         return;
     };
     let mut r = Reperes {
@@ -180,11 +184,13 @@ pub fn menu(
     mut edition: ResMut<Edition>,
     mut zone: ResMut<ZoneVues>,
     mut orbite: ResMut<Orbite>,
+    mut demande: ResMut<semblables::Demande>,
     projet: Res<Projet>,
 ) -> Result {
-    let Some((ecran, depart, h)) = menu.ouvert else {
+    let Some((ecran, depart, h, vue)) = menu.ouvert else {
         return Ok(());
     };
+    let semblables = semblables::possible(&edition.selection);
     let ctx = contexts.ctx_mut()?;
     let mer = projet.carte.manifeste.niveau_eau_m.is_some();
     let mut choix = None;
@@ -222,6 +228,40 @@ pub fn menu(
                 if ui.button("🎯 Centrer la vue 3D ici").clicked() {
                     choix = Some('c');
                 }
+                if semblables {
+                    ui.separator();
+                    ui.label(egui::RichText::new("Sélectionner les mêmes").small().weak());
+                    if ui
+                        .button("▣ Visibles à l'écran")
+                        .on_hover_text(
+                            "Ajoute à la sélection les éléments du même type (même modèle, même fiche) visibles                              dans cette vue.",
+                        )
+                        .clicked()
+                    {
+                        demande.0 = Some(Portee::Ecran(vue));
+                        choix = Some('s');
+                    }
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button("◎ Dans un rayon de")
+                            .on_hover_text("Autour du point cliqué, mesuré au sol.")
+                            .clicked()
+                        {
+                            demande.0 = Some(Portee::Rayon {
+                                centre: depart.position,
+                                rayon: edition.rayon_semblables,
+                            });
+                            choix = Some('s');
+                        }
+                        ui.add(
+                            egui::DragValue::new(&mut edition.rayon_semblables)
+                                .range(1.0..=2_000.0)
+                                .speed(1.0)
+                                .fixed_decimals(0)
+                                .suffix(" m"),
+                        );
+                    });
+                }
             });
         })
         .response;
@@ -234,6 +274,7 @@ pub fn menu(
             .pointer_interact_pos()
             .is_some_and(|p| reponse.rect.contains(p));
     match choix {
+        Some('s') => menu.ouvert = None,
         Some('c') => {
             orbite.cible = depart.xz().extend(h as f32).xzy();
             orbite.lacet = depart.cap;

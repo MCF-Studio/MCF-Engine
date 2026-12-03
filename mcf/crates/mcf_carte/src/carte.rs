@@ -1900,6 +1900,44 @@ impl Carte {
         })
     }
 
+    /// Met des objets de décor à la même altitude absolue `altitude_m` (m) : le décalage vertical de chacun compense
+    /// le terrain sous lui (une dalle sur une pente reste horizontale avec ses voisines). Les verrouillés ne bougent
+    /// pas. Renvoie le nombre d'objets mis à niveau et, parmi eux, ceux dont le décalage a été borné à
+    /// ± [`crate::decor::DECALAGE_Y_MAX_M`] (terrain trop loin de l'altitude visée : ils n'y sont pas).
+    pub fn niveler_objets(&mut self, ids: &[Id], altitude_m: f64) -> Result<(usize, usize), String> {
+        if !altitude_m.is_finite() {
+            return Err("altitude invalide".into());
+        }
+        let max = crate::decor::DECALAGE_Y_MAX_M;
+        let sols: Vec<(Id, f64)> = {
+            let positions: Vec<(Id, P2)> = ids
+                .iter()
+                .filter_map(|id| self.decor.get(id).map(|o| (*id, o.position)))
+                .collect();
+            let terrain = &self.derive().terrain;
+            positions
+                .into_iter()
+                .map(|(id, p)| (id, terrain.hauteur(p)))
+                .collect()
+        };
+        self.modifier("Mettre à niveau des objets", |tx| {
+            let (mut n, mut bornes) = (0, 0);
+            for (id, sol) in &sols {
+                if let Some(o) = tx.objet(*id)
+                    && !o.verrou
+                {
+                    let voulu = altitude_m - sol;
+                    o.decalage_y_m = voulu.clamp(-max, max);
+                    if o.decalage_y_m != voulu {
+                        bornes += 1;
+                    }
+                    n += 1;
+                }
+            }
+            Ok((n, bornes))
+        })
+    }
+
     /// Pose un bâtiment modélisé de la fiche `fiche`, centré sur `centre`, orienté de `cap_deg`. Il est manuel.
     pub fn poser_modele(
         &mut self,
@@ -2339,5 +2377,44 @@ mod tests {
         // Le terrain final est plat en travers de la rue verticale x = 0.
         let (a, b) = (d.terrain.hauteur([-5.0, 50.0]), d.terrain.hauteur([5.0, 50.0]));
         assert!((a - b).abs() < 0.05);
+    }
+
+    #[test]
+    fn niveler_met_les_objets_a_la_meme_altitude_malgre_la_pente() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 512.0)).expect("carte");
+        c.pinceau(Pinceau::Lever, [0.0, 0.0], 40.0, 6.0, 0.0);
+        c.fin_trait();
+        let ids: Vec<Id> = [[0.0, 0.0], [25.0, 0.0], [120.0, 0.0]]
+            .iter()
+            .map(|p| c.poser_objet("floor_4x4", *p, 0.0).expect("poser"))
+            .collect();
+        let verrouille = c.poser_objet("floor_4x4", [10.0, 10.0], 0.0).expect("poser");
+        c.verrouiller_objets(&[verrouille], true).expect("verrou");
+        let positions: Vec<P2> = ids.iter().map(|id| c.decor[id].position).collect();
+        let sols: Vec<f64> = positions.iter().map(|p| c.derive().terrain.hauteur(*p)).collect();
+        assert!(
+            sols[0] - sols[2] > 0.5,
+            "le pinceau doit créer une pente : {sols:?}"
+        );
+        let mut tous = ids.clone();
+        tous.push(verrouille);
+        let (n, bornes) = c.niveler_objets(&tous, sols[0] + 0.3).expect("niveau");
+        assert_eq!((n, bornes), (3, 0));
+        for id in &ids {
+            let (p, dy) = (c.decor[id].position, c.decor[id].decalage_y_m);
+            let h = c.derive().terrain.hauteur(p) + dy;
+            assert!((h - (sols[0] + 0.3)).abs() < 1e-9, "{h}");
+        }
+        assert_eq!(
+            c.decor[&verrouille].decalage_y_m, 0.0,
+            "un objet verrouillé ne bouge pas"
+        );
+        // Trop haut : borné à 50 m au-dessus du sol, et signalé.
+        let (_, bornes) = c.niveler_objets(&ids, sols[0] + 500.0).expect("niveau");
+        assert_eq!(bornes, 3);
+        assert!(c.niveler_objets(&ids, f64::NAN).is_err());
+        // Une seule étape d'historique.
+        c.annuler();
+        assert!((c.decor[&ids[0]].decalage_y_m - 0.3).abs() < 1e-9);
     }
 }

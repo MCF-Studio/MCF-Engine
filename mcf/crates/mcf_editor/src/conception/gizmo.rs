@@ -10,7 +10,9 @@
 //! - anneaux rouge et bleu (3D, un seul bâtiment modélisé ou un seul objet de décor) : tangage et roulis autour
 //!   des axes X et Z du modèle.
 //!
-//! Crans : 5° pour les rotations, 10 cm en hauteur ; Alt : libre. Le gizmo garde la même taille à l'écran quel que
+//! Aimant (bouton 🧲 du bandeau, [`Aimant`]) : crans réglables, par défaut 10 cm au sol et en hauteur, 5° en
+//! rotation ; un pas à 0 laisse cet axe libre ; aimant coupé ou Alt tenu : tout est libre. Les déplacements suivent
+//! le pas par écart au point de départ (un objet calé reste calé sur la même grille). Le gizmo garde la même taille à l'écran quel que
 //! soit le zoom. Le geste n'écrit rien avant le relâchement (`Carte::transformer_batiments`, une seule annulation) ;
 //! pendant le geste, contours et modèles montrent l'aperçu.
 
@@ -30,10 +32,68 @@ const ANNEAU: f32 = 1.25;
 const ANNEAU_INCLINAISON: f32 = 1.0;
 /// Tolérance de clic (pixels).
 const TOLERANCE_PX: f32 = 9.0;
-/// Cran de rotation (degrés).
+/// Cran de rotation par défaut (degrés).
 pub const CRAN_DEG: f64 = 5.0;
-/// Cran de hauteur (m).
+/// Cran de hauteur par défaut (m).
 pub const CRAN_Y_M: f64 = 0.1;
+/// Cran de déplacement au sol par défaut (m).
+pub const CRAN_M: f64 = 0.1;
+
+/// Accroche des gestes de transformation (bâtiments, objets de décor) : crans de déplacement, de hauteur et de
+/// rotation. Un pas nul ou négatif laisse l'axe libre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Aimant {
+    /// Aimant en marche (sinon tout est libre).
+    pub actif: bool,
+    /// Pas des déplacements au sol, X et Z (m).
+    pub pas_m: f64,
+    /// Pas de la hauteur (m).
+    pub pas_y_m: f64,
+    /// Pas des rotations : cap, tangage, roulis (degrés).
+    pub pas_deg: f64,
+}
+
+impl Default for Aimant {
+    fn default() -> Self {
+        Self {
+            actif: true,
+            pas_m: CRAN_M,
+            pas_y_m: CRAN_Y_M,
+            pas_deg: CRAN_DEG,
+        }
+    }
+}
+
+impl Aimant {
+    /// Aimant sans effet (coupé, ou Alt tenu).
+    fn libre(&self, alt: bool) -> bool {
+        alt || !self.actif
+    }
+
+    /// Valeur accrochée au pas `pas`, sauf aimant libre ou pas nul.
+    fn cran(&self, v: f64, pas: f64, alt: bool) -> f64 {
+        if self.libre(alt) || pas <= 0.0 || !pas.is_finite() {
+            v
+        } else {
+            (v / pas).round() * pas
+        }
+    }
+
+    /// Déplacement au sol accroché (chaque axe à `pas_m`).
+    pub fn deplacement(&self, d: P2, alt: bool) -> P2 {
+        [self.cran(d[0], self.pas_m, alt), self.cran(d[1], self.pas_m, alt)]
+    }
+
+    /// Hauteur accrochée.
+    pub fn hauteur(&self, dy: f64, alt: bool) -> f64 {
+        self.cran(dy, self.pas_y_m, alt)
+    }
+
+    /// Angle accroché (degrés).
+    pub fn angle(&self, deg: f64, alt: bool) -> f64 {
+        self.cran(deg, self.pas_deg, alt)
+    }
+}
 
 /// Partie du gizmo saisie.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,16 +168,12 @@ fn regler(mut store: ResMut<GizmoConfigStore>) {
 
 /// Aperçu de la transformation en cours. `None` hors d'un geste sur des bâtiments.
 pub fn apercu(edition: &Edition, alt: bool) -> Option<Transformation> {
-    transformation(&edition.glisse?, alt)
+    transformation(&edition.glisse?, &edition.aimant, alt)
 }
 
-fn cran(v: f64, pas: f64, libre: bool) -> f64 {
-    if libre { v } else { (v / pas).round() * pas }
-}
-
-/// Transformation décrite par un geste sur des bâtiments (Alt : sans crans).
-pub fn transformation(g: &Glisse, alt: bool) -> Option<Transformation> {
-    let d = [g.actuel[0] - g.depart[0], g.actuel[1] - g.depart[1]];
+/// Transformation décrite par un geste sur des bâtiments ou le gizmo, accrochée par `aimant` (Alt : sans crans).
+pub fn transformation(g: &Glisse, aimant: &Aimant, alt: bool) -> Option<Transformation> {
+    let d = aimant.deplacement([g.actuel[0] - g.depart[0], g.actuel[1] - g.depart[1]], alt);
     let s = match g.cible {
         CibleGlisse::Batiments => return Some(Transformation::deplacement(d)),
         CibleGlisse::Gizmo(s) => s,
@@ -146,20 +202,16 @@ pub fn transformation(g: &Glisse, alt: bool) -> Option<Transformation> {
                 0.0
             };
             Transformation {
-                dy_m: cran(dy, CRAN_Y_M, alt),
+                dy_m: aimant.hauteur(dy, alt),
                 ..base
             }
         }
         Poignee::Cap => Transformation {
-            cap_deg: angle_glisse(g, s.pivot, !alt),
+            cap_deg: aimant.angle(angle_glisse(g, s.pivot), alt),
             ..base
         },
         Poignee::Tangage | Poignee::Roulis => {
-            let deg = cran(
-                angle_ecran(g.ecran[0], g.ecran[1], s.centre_px, s.signe),
-                CRAN_DEG,
-                alt,
-            );
+            let deg = aimant.angle(angle_ecran(g.ecran[0], g.ecran[1], s.centre_px, s.signe), alt);
             if s.poignee == Poignee::Tangage {
                 Transformation {
                     tangage_deg: deg,
@@ -191,20 +243,15 @@ fn angle(v: P2) -> f64 {
     (-v[1]).atan2(v[0]).to_degrees()
 }
 
-/// Rotation décrite par un glisser au sol autour de `pivot`, ramenée à ]−180 ; 180], par crans si `cran`.
-pub fn angle_glisse(g: &Glisse, pivot: P2, cran: bool) -> f64 {
+/// Rotation décrite par un glisser au sol autour de `pivot`, ramenée à ]−180 ; 180], sans cran.
+pub fn angle_glisse(g: &Glisse, pivot: P2) -> f64 {
     let a = [g.depart[0] - pivot[0], g.depart[1] - pivot[1]];
     let b = [g.actuel[0] - pivot[0], g.actuel[1] - pivot[1]];
     if a[0].hypot(a[1]) < 0.25 || b[0].hypot(b[1]) < 0.25 {
         return 0.0;
     }
-    let mut deg = angle(b) - angle(a);
-    deg = (deg + 180.0).rem_euclid(360.0) - 180.0;
-    if cran {
-        (deg / CRAN_DEG).round() * CRAN_DEG
-    } else {
-        deg
-    }
+    let deg = angle(b) - angle(a);
+    (deg + 180.0).rem_euclid(360.0) - 180.0
 }
 
 /// Centre de la sélection (moyenne des centres des bâtiments).
@@ -566,7 +613,7 @@ mod tests {
     fn angle_dans_le_sens_de_tourner() {
         // De +X vers −Z : +90°, comme `tourner` et `Quat::from_rotation_y`.
         let g = glisse([10.0, 0.0], [0.0, -10.0]);
-        assert!((angle_glisse(&g, [0.0, 0.0], false) - 90.0).abs() < 1e-9);
+        assert!((angle_glisse(&g, [0.0, 0.0]) - 90.0).abs() < 1e-9);
         let q = tourner([10.0, 0.0], [0.0, 0.0], 90.0);
         assert!(q[0].abs() < 1e-9 && (q[1] + 10.0).abs() < 1e-9);
         let r = Quat::from_rotation_y(90f32.to_radians()) * Vec3::X;
@@ -576,17 +623,17 @@ mod tests {
     #[test]
     fn crans_et_bornes() {
         let g = glisse([10.0, 0.0], [10.0, -1.2]);
-        let libre = angle_glisse(&g, [0.0, 0.0], false);
+        let libre = angle_glisse(&g, [0.0, 0.0]);
         assert!((libre - 6.84).abs() < 0.01, "{libre}");
-        assert_eq!(angle_glisse(&g, [0.0, 0.0], true), 5.0);
+        let aimant = Aimant::default();
+        assert_eq!(transformation(&g, &aimant, false).expect("geste").cap_deg, 5.0);
+        let cap = transformation(&g, &aimant, true).expect("geste").cap_deg;
+        assert!((cap - libre).abs() < 1e-12, "Alt : sans cran");
         // Demi-tour par le bas : reste dans ]−180 ; 180].
         let g = glisse([10.0, 0.1], [-10.0, 0.1]);
-        assert!(angle_glisse(&g, [0.0, 0.0], false).abs() <= 180.0);
+        assert!(angle_glisse(&g, [0.0, 0.0]).abs() <= 180.0);
         // Départ sur le pivot : pas de rotation.
-        assert_eq!(
-            angle_glisse(&glisse([0.0, 0.0], [5.0, 5.0]), [0.0, 0.0], false),
-            0.0
-        );
+        assert_eq!(angle_glisse(&glisse([0.0, 0.0], [5.0, 5.0]), [0.0, 0.0]), 0.0);
     }
 
     #[test]
@@ -601,11 +648,12 @@ mod tests {
                 ..saisie(Poignee::AxeY)
             }),
         };
-        let libre = transformation(&g, true).expect("geste").dy_m;
+        let aimant = Aimant::default();
+        let libre = transformation(&g, &aimant, true).expect("geste").dy_m;
         assert!((libre - 47.0 / 30.0).abs() < 1e-6, "{libre}");
-        let cran = transformation(&g, false).expect("geste").dy_m;
+        let cran = transformation(&g, &aimant, false).expect("geste").dy_m;
         assert!((cran - 1.6).abs() < 1e-9, "{cran}");
-        let t = transformation(&g, false).expect("geste");
+        let t = transformation(&g, &aimant, false).expect("geste");
         assert_eq!(
             (t.delta, t.cap_deg),
             ([0.0, 0.0], 0.0),
@@ -624,5 +672,55 @@ mod tests {
         // ce qui paraît trigonométrique quand on regarde vers −X.
         let q = Quat::from_rotation_x(90f32.to_radians()) * Vec3::Y;
         assert!((q - Vec3::Z).length() < 1e-6);
+    }
+
+    #[test]
+    fn aimant_reglable_coupe_ou_pas_nul() {
+        let g = Glisse {
+            depart: [3.0, 7.0],
+            actuel: [3.0 + 1.234_567, 7.0 - 0.000_4],
+            ecran: [Vec2::ZERO; 2],
+            cible: CibleGlisse::Batiments,
+        };
+        let d = |a: Aimant, alt: bool| transformation(&g, &a, alt).expect("geste").delta;
+        let par_defaut = d(Aimant::default(), false);
+        assert!(
+            (par_defaut[0] - 1.2).abs() < 1e-9 && par_defaut[1] == 0.0,
+            "{par_defaut:?}"
+        );
+        // Pas d'un millimètre : on garde le millimètre, plus le demi-millimètre parasite.
+        let mm = d(
+            Aimant {
+                pas_m: 0.001,
+                ..Aimant::default()
+            },
+            false,
+        );
+        assert!((mm[0] - 1.235).abs() < 1e-9 && mm[1].abs() < 1e-12, "{mm:?}");
+        // Aimant coupé, Alt tenu ou pas nul : déplacement exact.
+        let exact = [1.234_567, -0.000_4];
+        let coupe = Aimant {
+            actif: false,
+            ..Aimant::default()
+        };
+        let pas_nul = Aimant {
+            pas_m: 0.0,
+            ..Aimant::default()
+        };
+        for v in [d(coupe, false), d(Aimant::default(), true), d(pas_nul, false)] {
+            assert!(
+                (v[0] - exact[0]).abs() < 1e-9 && (v[1] - exact[1]).abs() < 1e-9,
+                "{v:?}"
+            );
+        }
+        // Hauteur et angle suivent leur propre pas.
+        let a = Aimant {
+            pas_y_m: 0.25,
+            pas_deg: 45.0,
+            ..Aimant::default()
+        };
+        assert_eq!(a.hauteur(0.6, false), 0.5);
+        assert_eq!(a.angle(30.0, false), 45.0);
+        assert_eq!(coupe.angle(30.0, false), 30.0);
     }
 }
