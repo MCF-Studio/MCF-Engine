@@ -30,6 +30,10 @@ pub struct Resistance {
     pub quadratique: Vec3,
     /// Amortissement angulaire propre (1/s), en plus de celui que donnent les tranches.
     pub angulaire: f32,
+    /// Portance latérale de la quille et du plan de dérive (N par (m/s)² et par m³) : force de travers
+    /// ∝ vitesse d'avance × vitesse de dérive, comme une aile à faible incidence. C'est elle qui empêche un voilier
+    /// lancé de glisser sous le vent : quelques degrés de dérive suffisent à équilibrer la poussée latérale des voiles.
+    pub quille: f32,
 }
 
 impl Default for Resistance {
@@ -40,6 +44,9 @@ impl Default for Resistance {
             lineaire: Vec3::new(5.0, 2700.0, 300.0),
             quadratique: Vec3::new(12.5, 400.0, 300.0),
             angulaire: 0.15,
+            // Quille de ~4 m² pour 20 m³ immergés : ½ ρ A 2π ≈ 13 kN par (m/s)², soit ~650 par m³ ; un peu plus
+            // pour la coque elle-même (mesuré : dérive de 4 à 8° au travers au lieu de 15 à 28°).
+            quille: 900.0,
         }
     }
 }
@@ -268,6 +275,33 @@ impl Default for ReglagesNavigation {
     }
 }
 
+/// Vent apparent (m/s) au-delà duquel l'équipage prend des ris (navigation simple) : la poussée reste celle de ce vent.
+pub const VENT_RIS_MS: f32 = 13.0;
+/// Gîte (degrés) à partir de laquelle l'équipage choque les écoutes (navigation simple).
+pub const GITE_CHOQUE_DEG: f32 = 12.0;
+/// Gîte (degrés) à partir de laquelle même en navigation experte l'équipage choque pour ne pas chavirer.
+pub const GITE_SECURITE_DEG: f32 = 30.0;
+
+/// Part de la toile qui porte vraiment, selon l'équipage : ris quand le vent apparent dépasse [`VENT_RIS_MS`]
+/// (surface en (V_ris / V)², la force reste constante), puis écoutes choquées progressivement au-delà de
+/// [`GITE_CHOQUE_DEG`] (12° de plus : il ne reste qu'un quart de la toile qui porte). En navigation experte
+/// (`auto` faux), le joueur règle : seule la sécurité au-delà de [`GITE_SECURITE_DEG`] s'applique.
+pub fn toile_equipage(vent_apparent: f32, gite_deg: f32, auto: bool) -> f32 {
+    let choque = |seuil: f32| 1.0 - 0.75 * ((gite_deg.abs() - seuil) / 12.0).clamp(0.0, 1.0);
+    if !auto {
+        return choque(GITE_SECURITE_DEG);
+    }
+    let ris = if vent_apparent > VENT_RIS_MS {
+        {
+            let r = VENT_RIS_MS / vent_apparent;
+            (r * r).max(0.15)
+        }
+    } else {
+        1.0
+    };
+    ris * choque(GITE_CHOQUE_DEG)
+}
+
 /// Un pas de simulation. `eau(x, z)` : hauteur de l'eau ; `vent(p)` : vent réel au point `p` (monde). Fonction
 /// pure : testable et rejouable (serveur).
 #[allow(clippy::too_many_arguments)]
@@ -327,6 +361,7 @@ pub fn pas_simulation(
     };
     let eau_locale = |lx: f32, lz: f32| lue.hauteur(lx, lz);
     let (mut immerge, total) = (0.0, navire.carene.volume().max(1e-6));
+    let derive_navire = inv * m.vitesse;
     for col in &navire.carene.colonnes {
         let Some(milieu) = col.tranches.get(col.tranches.len() / 2) else {
             continue;
@@ -340,7 +375,10 @@ pub fn pas_simulation(
             }
             immerge += v;
             let vl = inv * vitesse_point(c);
-            let fl = -v * (res.lineaire * vl + res.quadratique * vl * vl.abs());
+            let mut fl = -v * (res.lineaire * vl + res.quadratique * vl * vl.abs());
+            // Quille : sur la dérive du navire (vitesse du centre de masse), pas sur celle de la tranche, sinon elle
+            // freinerait aussi la giration (l'avant et l'arrière glissent en sens contraires quand on tourne).
+            fl.z -= v * res.quille * derive_navire.x.abs() * derive_navire.z;
             let f = Vec3::Y * RHO_EAU * G * v + rot * fl;
             force += f;
             couple += (c - com).cross(f);
@@ -365,8 +403,10 @@ pub fn pas_simulation(
         couple += (p - com).cross(f);
     }
 
-    // 3. Voiles.
+    // 3. Voiles. En navigation simple, l'équipage prend des ris dans le vent fort et choque quand le navire se couche
+    // (voir `toile_equipage`) ; en navigation experte, il ne choque qu'au-delà de la gîte de sécurité.
     let haut = rot * Vec3::Y;
+    let gite_actuelle = bevy::math::ops::asin((-(rot * Vec3::Z).y).clamp(-1.0, 1.0)).to_degrees();
     let mut vent_reel = Vec3::ZERO;
     let mut vent_apparent = Vec3::ZERO;
     for voile in &mut navire.voiles {
@@ -383,7 +423,8 @@ pub fn pas_simulation(
             let ecart = vise - voile.reglage_deg;
             voile.reglage_deg += ecart.clamp(-30.0 * dt, 30.0 * dt);
         }
-        let surface = voile.surface_m2 * barre.voilure.clamp(0.0, 1.0) * haut.y.max(0.0);
+        let equipage = toile_equipage(al.length(), gite_actuelle, barre.reglage_auto);
+        let surface = voile.surface_m2 * barre.voilure.clamp(0.0, 1.0) * equipage * haut.y.max(0.0);
         let (fl, alpha, cote) = force_voile(al, voile.normale(voile.reglage_deg), surface);
         let f = rot * fl;
         force += f;
@@ -527,6 +568,104 @@ mod tests {
         assert!(e.vitesse_noeuds > 1.0, "vitesse {} nd", e.vitesse_noeuds);
         assert!(e.gite_deg > 0.3, "gîte sous le vent attendue : {}", e.gite_deg);
         assert!(e.gite_deg < 30.0, "chavire presque : {}", e.gite_deg);
+    }
+
+    /// Navire proche de ceux des modèles (`NavireAuto`) : masse au déplacement à 35 % du creux, centre de masse
+    /// par défaut, beaucoup de toile haut perchée (gréement carré + foc).
+    fn trois_mats() -> Navire {
+        let carene = Carene::boite(24.0, 6.0, 4.0, 0.5);
+        let masse = RHO_EAU * carene.volume_sous(carene.min.y + 0.35 * (carene.max.y - carene.min.y));
+        let carree = |x: f32, y: f32, s: f32| Voile {
+            nom: format!("v{x}"),
+            type_voile: TypeVoile::Carree,
+            centre: Vec3::new(x, y, 0.0),
+            pivot: Vec3::new(x, y, 0.0),
+            surface_m2: s,
+            reglage_deg: 0.0,
+            gonflement: 0.0,
+            faseyement: 0.0,
+            cote: 1.0,
+            force: Vec3::ZERO,
+        };
+        let foc = Voile {
+            type_voile: TypeVoile::Longitudinale,
+            ..carree(11.0, 9.0, 60.0)
+        };
+        Navire::nouveau(
+            carene,
+            masse,
+            None,
+            vec![
+                carree(6.0, 13.0, 180.0),
+                carree(-2.0, 14.0, 200.0),
+                carree(-9.0, 11.0, 120.0),
+                foc,
+            ],
+        )
+    }
+
+    /// (gîte moyenne °, gîte max °, dérive °, vitesse nd) sur les 30 dernières secondes de 90 s de vent réel
+    /// `vent` (m/s, souffle vers +Z : vient de bâbord, vent de travers), cap tenu vers +X.
+    fn travers(n: &mut Navire, vent: f32) -> (f32, f32, f32, f32) {
+        let y = -n.carene.flottaison_au_repos(n.masse_kg, RHO_EAU);
+        let mut t = Transform::from_xyz(0.0, y, 0.0);
+        let mut m = Mouvement::default();
+        let r = ReglagesNavigation::default();
+        let dt = 1.0 / 120.0;
+        let (mut somme, mut max, mut derive, mut vitesse, mut k) = (0.0, 0.0f32, 0.0, 0.0, 0.0);
+        for i in 0..(90.0 / dt) as u32 {
+            // Barreur : garde le cap +X (barre proportionnelle à l'écart de cap).
+            let avant = t.rotation * Vec3::X;
+            let cap = bevy::math::ops::atan2(avant.z, avant.x);
+            let b = Barre {
+                barre: (cap * 3.0 - m.vitesse_angulaire.y).clamp(-1.0, 1.0),
+                ..Barre::default()
+            };
+            let e = pas_simulation(n, &mut t, &mut m, &b, &|_, _| 0.0, &|_| Vec3::Z * vent, &r, dt);
+            if i as f32 * dt > 60.0 {
+                let l = t.rotation.inverse() * m.vitesse;
+                somme += e.gite_deg;
+                max = max.max(e.gite_deg.abs());
+                derive += bevy::math::ops::atan2(l.z, l.x.abs().max(0.1)).to_degrees();
+                vitesse += e.vitesse_noeuds;
+                k += 1.0;
+            }
+        }
+        (somme / k, max, derive / k, vitesse / k)
+    }
+
+    /// Ressenti au vent de travers (demande d'Aroun, 2026-12-03 : les navires se couchaient, dérivaient et
+    /// n'avançaient plus dès qu'il y avait du vent). Brise (8 m/s), vent frais (12 m/s), coup de vent (16 m/s).
+    #[test]
+    fn vent_de_travers_sans_se_coucher() {
+        for (nom, mut n) in [("voilier", voilier()), ("trois-mâts", trois_mats())] {
+            for vent in [8.0, 12.0, 16.0] {
+                let (gite, max, derive, nd) = travers(&mut n, vent);
+                eprintln!(
+                    "{nom} vent {vent} m/s : gîte {gite:.1}° (max {max:.1}°), dérive {derive:.1}°, {nd:.1} nd"
+                );
+                assert!(max < 20.0, "{nom} se couche par {vent} m/s : {max:.1}°");
+                assert!(derive.abs() < 8.0, "{nom} dérive par {vent} m/s : {derive:.1}°");
+                assert!(nd > 3.0, "{nom} n'avance pas par {vent} m/s : {nd:.1} nd");
+            }
+        }
+    }
+
+    /// Ris et choque de l'équipage : rien par brise, force constante au-delà du vent de ris, toile réduite quand
+    /// le navire se couche ; en experte, seulement la sécurité.
+    #[test]
+    fn l_equipage_reduit_la_toile() {
+        assert_eq!(toile_equipage(8.0, 5.0, true), 1.0);
+        let f = |v: f32| v * v * toile_equipage(v, 0.0, true);
+        assert!(
+            (f(26.0) - f(VENT_RIS_MS)).abs() < 1.0,
+            "{} vs {}",
+            f(26.0),
+            f(VENT_RIS_MS)
+        );
+        assert!((toile_equipage(8.0, 30.0, true) - 0.25).abs() < 1e-6);
+        assert_eq!(toile_equipage(25.0, 20.0, false), 1.0);
+        assert!(toile_equipage(25.0, 40.0, false) < 0.6);
     }
 
     #[test]
