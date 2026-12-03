@@ -41,6 +41,14 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
                 "déplacer la vue (aussi les flèches)",
             ),
             ("3D : clic droit maintenu", "tourner autour de la cible"),
+            (
+                "Clic droit sans bouger",
+                "jouer d'ici : se promener, conduire, naviguer depuis ce point",
+            ),
+            (
+                "P · V · N",
+                "se promener · conduire · naviguer depuis le point sous la souris",
+            ),
             ("3D : clic molette maintenu", "déplacer la vue"),
             ("3D : molette", "rapprocher / éloigner"),
             (

@@ -1,7 +1,8 @@
 //! Navires dans la Carte (`mcf_navire`) : pour essayer la mer de la carte en vrai.
 //!
 //! N (ou le bouton « ⛵ Naviguer ») met le voilier pirate et la goélette à l'eau, dans l'eau assez profonde la plus
-//! proche du point visé par la caméra 3D, et donne la barre du premier :
+//! proche du point sous la souris (sinon du point visé par la caméra 3D ; clic droit → « Naviguer d'ici » : point
+//! choisi, étrave vers ce que regarde la caméra s'il y a assez d'eau, voir `depart`), et donne la barre du premier :
 //! - Q / D (touches physiques A / D) : barre à bâbord / tribord ; Z / S (W / S) : établir / réduire la toile ;
 //! - Tab : passer d'un navire à l'autre ; clic droit : tourner autour, molette : distance ;
 //! - N ou Échap : revenir à l'édition (les navires restent à l'eau, voiles serrées).
@@ -134,6 +135,12 @@ fn cap_vers_le_large(carte: &mut Carte, p: P2) -> Quat {
     Quat::from_rotation_y(-meilleur as f32)
 }
 
+/// Rotation qui pointe l'étrave (+X du modèle) vers `avant` (direction `(x, z)` au sol).
+fn cap_etrave(avant: Vec2) -> Quat {
+    // +X tourné de −a autour de Y pointe vers (cos a, sin a).
+    Quat::from_rotation_y(-bevy::math::ops::atan2(avant.y, avant.x))
+}
+
 /// Point d'eau profonde le plus proche de `depart`, par anneaux de plus en plus larges, à `rayon_max` au plus.
 fn chercher_eau(carte: &mut Carte, niveau: f64, depart: P2, rayon_max: f64) -> Option<P2> {
     if profond(carte, niveau, depart) {
@@ -192,18 +199,22 @@ fn basculer(
             ));
             return;
         }
-        // Navires déjà à l'eau près de la vue : on les reprend ; sinon, à l'eau près de la vue.
-        let proches = nav.bateaux.iter().any(|e| {
-            bateaux
-                .get(*e)
-                .is_ok_and(|(t, _)| t.translation().xz().distance(orbite.cible.xz()) < RAPPEL_M)
-        });
+        // Départ (module `depart`) : choisi au menu « Naviguer d'ici », sinon sous la souris, sinon la vue 3D.
+        // Navires déjà à l'eau près du départ : on les reprend (sauf départ choisi au menu) ; sinon, mis à l'eau
+        // au plus près du départ.
+        let choisi = edition.depart.is_some();
+        let depart = super::depart::prendre(&mut edition, &orbite);
+        let proches = !choisi
+            && nav.bateaux.iter().any(|e| {
+                bateaux
+                    .get(*e)
+                    .is_ok_and(|(t, _)| t.translation().xz().distance(depart.xz()) < RAPPEL_M)
+            });
         if !proches {
             for e in nav.bateaux.drain(..) {
                 commands.entity(e).try_despawn();
             }
-            let depart = [f64::from(orbite.cible.x), f64::from(orbite.cible.z)];
-            let Some(p) = chercher_eau(&mut projet.carte, niveau, depart, RECHERCHE_M) else {
+            let Some(p) = chercher_eau(&mut projet.carte, niveau, depart.position, RECHERCHE_M) else {
                 edition.navigation = false;
                 projet.echec(format!(
                     "Navigation : pas d'eau d'au moins {PROFONDEUR_M} m à moins de {} km de la vue 3D. Approchez la \
@@ -227,9 +238,15 @@ fn basculer(
                             voilure: 0.0,
                             ..default()
                         },
-                        // L'étrave (+X du modèle) vers le large.
-                        Transform::from_xyz(q[0] as f32, niveau as f32 + 0.5, q[1] as f32)
-                            .with_rotation(cap_vers_le_large(&mut projet.carte, q)),
+                        // L'étrave (+X du modèle) vers le cap du départ si le navire est posé au point même,
+                        // sinon vers le large.
+                        Transform::from_xyz(q[0] as f32, niveau as f32 + 0.5, q[1] as f32).with_rotation(
+                            if q == depart.position {
+                                cap_etrave(depart.avant())
+                            } else {
+                                cap_vers_le_large(&mut projet.carte, q)
+                            },
+                        ),
                     ))
                     .id();
                 nav.bateaux.push(e);
@@ -521,6 +538,14 @@ mod tests {
         let mut c = Carte::nouvelle(mcf_carte::Manifeste::nouveau("noyee", 512.0)).expect("carte");
         let p = chercher_eau(&mut c, 100.0, [0.0, 0.0], 300.0).expect("eau");
         assert_eq!(p, [0.0, 0.0]);
+    }
+
+    #[test]
+    fn l_etrave_pointe_vers_l_avant_du_depart() {
+        for avant in [Vec2::X, Vec2::NEG_Y, Vec2::new(-0.6, 0.8)] {
+            let etrave = cap_etrave(avant) * Vec3::X;
+            assert!(etrave.xz().distance(avant) < 1e-5, "{avant:?} → {etrave:?}");
+        }
     }
 
     #[test]
