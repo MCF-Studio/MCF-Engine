@@ -11,6 +11,7 @@
 //!          /batiments/c_X_Z.json   bâti par cellule
 //!          /decor/c_X_Z.json       décor posé depuis la bibliothèque, par cellule (facultatif)
 //!          /relief/t_X_Z.png       heightmap source 16 bits par tuile (bords partagés)
+//!          /peinture/p_X_Z.png     peinture du sol par bloc de 64 m (facultatif, voir `peinture`)
 //!          /calques/<nom>.mcfmap   objets posés
 //!          /exports/               rendus (dérivés, régénérables)
 //! ```
@@ -35,6 +36,7 @@ use crate::decor::{self, FichierDecor};
 use crate::ids::Id;
 use crate::manifeste::{Manifeste, nom_sur};
 use crate::quartiers::Quartiers;
+use crate::peinture::{self, Peinture};
 use crate::references::{self, ImageRgba, References};
 use crate::relief::Relief;
 use crate::reseau::Reseau;
@@ -187,6 +189,35 @@ fn lire_references(dossier: &Path, m: &Manifeste) -> Result<(References, BTreeMa
         images.insert(*id, image);
     }
     Ok((refs, images))
+}
+
+/// Dossier `peinture/` (facultatif) : noms `p_X_Z.png` stricts, liens refusés, blocs validés et dans la carte.
+fn lire_peinture(dossier: &Path, m: &Manifeste) -> Result<Peinture, String> {
+    let d = dossier.join("peinture");
+    let mut p = Peinture::default();
+    if !d.exists() {
+        return Ok(p);
+    }
+    verifier_pas_lien(&d)?;
+    for entree in fs::read_dir(&d).map_err(|e| erreur(&d, e))? {
+        let chemin = entree.map_err(|e| erreur(&d, e))?.path();
+        let nom = chemin.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !nom.starts_with("p_") {
+            continue;
+        }
+        let k = peinture::bloc_du_nom(nom).ok_or_else(|| erreur(&chemin, "nom de bloc de peinture refusé"))?;
+        if p.bloc(k).is_some() {
+            return Err(erreur(&chemin, "bloc de peinture en double"));
+        }
+        if p.nb_blocs() >= peinture::MAX_BLOCS {
+            return Err(erreur(&chemin, "trop de blocs de peinture"));
+        }
+        let b = peinture::decoder_bloc(&lire_borne(&chemin, peinture::MAX_OCTETS_BLOC)?)
+            .map_err(|e| erreur(&chemin, e))?;
+        p.poser(k, Some(b));
+    }
+    p.valider(m).map_err(|e| erreur(&d, e))?;
+    Ok(p)
 }
 
 impl Carte {
@@ -356,6 +387,7 @@ impl Carte {
                 decoder_tuile(octets, &manifeste, &mut relief, x, z).map_err(|e| erreur(&chemin, e))?;
             }
         }
+        let peinture = lire_peinture(dossier, &manifeste)?;
         let mut calques = BTreeMap::new();
         let dossier_calques = dossier.join("calques");
         if dossier_calques.exists() {
@@ -393,6 +425,7 @@ impl Carte {
         );
         carte.decor = tout_decor;
         carte.paysage = paysage;
+        carte.peinture = peinture;
         carte.valider()?;
         Ok(carte)
     }
@@ -425,6 +458,7 @@ impl Carte {
                     relief: (0..tz).flat_map(|z| (0..tx).map(move |x| (x, z))).collect(),
                     calques: self.calques.keys().cloned().collect(),
                     images: std::collections::BTreeSet::new(),
+                    peinture: self.peinture.blocs().map(|(k, _)| *k).collect(),
                 };
                 d.to_path_buf()
             }
@@ -506,6 +540,25 @@ impl Carte {
             for (x, z) in self.sale.relief.clone() {
                 let octets = encoder_tuile(&self.relief, &self.manifeste, x, z)?;
                 mcf_map::write_atomic(&d.join(nom_tuile(x, z)), &octets).map_err(|e| erreur(&d, e))?;
+            }
+        }
+        if !self.sale.peinture.is_empty() {
+            let d = cible.join("peinture");
+            fs::create_dir_all(&d).map_err(|e| erreur(&d, e))?;
+            verifier_pas_lien(&d)?;
+            for k in self.sale.peinture.clone() {
+                let f = d.join(peinture::nom_fichier(k));
+                match self.peinture.bloc(k) {
+                    Some(b) => {
+                        let octets = peinture::encoder_bloc(b)?;
+                        mcf_map::write_atomic(&f, &octets).map_err(|e| erreur(&f, e))?;
+                    }
+                    None => {
+                        if f.exists() {
+                            fs::remove_file(&f).map_err(|e| erreur(&f, e))?;
+                        }
+                    }
+                }
             }
         }
         for nom in self.sale.calques.clone() {
@@ -642,6 +695,47 @@ mod tests {
         )
         .expect("écrire");
         assert!(Carte::ouvrir(&d).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn peinture_aller_retour_annulation_et_pieges() {
+        use crate::peinture::Surface;
+        let mut c = Carte::nouvelle(Manifeste::nouveau("peinture", 512.0)).expect("carte");
+        // Un geste de trois coups = une seule étape d'historique.
+        for x in [0.0, 2.0, 4.0] {
+            assert!(c.peindre_sol(Some(Surface::Dalles), [x, 0.0], 3.0, 0.5, 1.0));
+        }
+        c.fin_trait();
+        assert_eq!(c.historique().0.last(), Some(&"Sol : Dalles"));
+        assert_eq!(c.peinture.surface(&c.manifeste, [2.0, 0.0]).map(|s| s.0), Some(Surface::Dalles));
+        // Le trait passe sur le centre de la carte, coin commun de quatre blocs.
+        assert_eq!(c.peinture.nb_blocs(), 4);
+        c.annuler();
+        assert_eq!(c.peinture.nb_blocs(), 0);
+        c.refaire();
+        assert_eq!(c.peinture.nb_blocs(), 4);
+        let d = dossier_test("peinture");
+        c.enregistrer(Some(&d)).expect("enregistrer");
+        let relue = Carte::ouvrir(&d).expect("ouvrir");
+        let blocs = |c: &Carte| c.peinture.blocs().map(|(k, b)| (*k, b.clone())).collect::<Vec<_>>();
+        assert_eq!(blocs(&relue), blocs(&c));
+        // Tout gommer : le fichier du bloc disparaît.
+        c.peindre_sol(None, [2.0, 0.0], 10.0, 1.0, 1.0);
+        c.fin_trait();
+        c.enregistrer(None).expect("enregistrer");
+        assert!(fs::read_dir(d.join("peinture")).expect("dossier").next().is_none());
+        // Fichiers piégés : nom non conforme, bloc hors de la carte, contenu qui n'est pas un PNG.
+        let png = crate::peinture::encoder_bloc(relue.peinture.blocs().next().expect("bloc").1).expect("png");
+        for (nom, octets) in [
+            ("p_1_x.png", png.clone()),
+            ("p_050_000.png", png.clone()),
+            ("p_000_000.png", b"pas un png".to_vec()),
+        ] {
+            fs::write(d.join("peinture").join(nom), octets).expect("écrire");
+            assert!(Carte::ouvrir(&d).is_err(), "{nom} accepté");
+            fs::remove_file(d.join("peinture").join(nom)).expect("retirer");
+        }
         let _ = fs::remove_dir_all(&d);
     }
 
