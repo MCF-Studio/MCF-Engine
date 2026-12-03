@@ -8,6 +8,8 @@
 //  5. Le givre (objets seulement : bâtiments, véhicules, décor), discret : fleurs de givre sur les vitres, liseré
 //     sur les arêtes arrondies, quelques cristaux sur les faces planes, une légère pellicule ailleurs.
 // Les zones abritées (carte des abris) restent sèches et sans neige.
+// 0. Avant tout cela, la peinture du sol (bitume, gravier, dalles… peints sur le terrain) remplace l'herbe : l'eau et la
+//    neige se posent ensuite sur le revêtement, avec sa porosité.
 
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
@@ -49,6 +51,18 @@ struct ExtensionMeteo {
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var carte_rivage: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var carte_eau: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var echantillonneur_eau: sampler;
+
+struct UniformesSol {
+    peinture: vec4<f32>, // coin x, z du premier texel de `carte_peinture` (m), texels par mètre, 1 si active
+    couches: array<vec4<f32>, 16>, // par couche : x = 1 / répétition (m⁻¹), y = porosité
+};
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var carte_peinture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var sol_couleur: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var sol_echantillonneur: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(108) var sol_normale: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(109) var sol_arm: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(110) var<uniform> sol: UniformesSol;
 
 fn hachage(x_in: u32) -> u32 {
     var x = x_in;
@@ -173,6 +187,78 @@ fn ruissellement(p: vec3<f32>, tangente: vec3<f32>, temps: f32) -> vec2<f32> {
     return vec2<f32>(filet * (0.2 + 0.8 * smoothstep(0.55, 1.0, s)), ecart);
 }
 
+// Revêtement peint sous `p` : couleur, normale (espace tangent : u = +X, v = +Z), ARM, porosité et part (0 à 1).
+struct SolPeint {
+    couleur: vec3<f32>,
+    normale: vec3<f32>,
+    arm: vec3<f32>,
+    porosite: f32,
+    part: f32,
+};
+
+// Les quatre texels voisins sont mélangés (interpolation bilinéaire pondérée par leur couverture, mêmes surfaces
+// regroupées) ; un léger bruit déforme la position lue pour que les bords ne suivent pas la grille de 0,5 m, et
+// raidit les fondus (un pinceau doux donne un bord semé, comme du gravier qui déborde). `dx`, `dy` : dérivées
+// écran de p.xz, prises hors de toute branche (échantillonnage avec gradients explicites).
+fn sol_peint(p: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>) -> SolPeint {
+    var r: SolPeint;
+    r.couleur = vec3<f32>(0.0);
+    r.normale = vec3<f32>(0.0);
+    r.arm = vec3<f32>(0.0);
+    r.porosite = 0.0;
+    r.part = 0.0;
+    let bruit = bruit_valeur(p.xz * 1.9) * 0.65 + bruit_valeur(p.xz * 6.1 + 11.0) * 0.35;
+    let bruit2 = bruit_valeur(p.zx * 1.9 + 31.0);
+    let f = (p.xz - sol.peinture.xy) * sol.peinture.z - 0.5 + (vec2<f32>(bruit, bruit2) - 0.5) * 0.7;
+    let i0 = vec2<i32>(floor(f));
+    let t = fract(f);
+    let dims = vec2<i32>(textureDimensions(carte_peinture));
+    var codes = array<u32, 4>(0u, 0u, 0u, 0u);
+    var poids = array<f32, 4>(0.0, 0.0, 0.0, 0.0);
+    var n = 0u;
+    for (var k = 0; k < 4; k++) {
+        let o = vec2<i32>(k & 1, k >> 1u);
+        let c = clamp(i0 + o, vec2<i32>(0), dims - vec2<i32>(1));
+        let v = textureLoad(carte_peinture, c, 0).rg;
+        let code = u32(round(v.r * 255.0));
+        let wb = select(1.0 - t.x, t.x, o.x == 1) * select(1.0 - t.y, t.y, o.y == 1);
+        let w = wb * v.g;
+        if (code == 0u || code > 16u || w <= 0.0) {
+            continue;
+        }
+        var trouve = false;
+        for (var j = 0u; j < n; j++) {
+            if (codes[j] == code) {
+                poids[j] += w;
+                trouve = true;
+            }
+        }
+        if (!trouve) {
+            codes[n] = code;
+            poids[n] = w;
+            n += 1u;
+        }
+    }
+    let total = poids[0] + poids[1] + poids[2] + poids[3];
+    if (total < 1e-3) {
+        return r;
+    }
+    for (var j = 0u; j < n; j++) {
+        let couche = i32(codes[j]) - 1;
+        let reglage = sol.couches[couche];
+        let uv = p.xz * reglage.x;
+        let gx = dx * reglage.x;
+        let gy = dy * reglage.x;
+        let w = poids[j] / total;
+        r.couleur += textureSampleGrad(sol_couleur, sol_echantillonneur, uv, couche, gx, gy).rgb * w;
+        r.normale += (textureSampleGrad(sol_normale, sol_echantillonneur, uv, couche, gx, gy).rgb * 2.0 - 1.0) * w;
+        r.arm += textureSampleGrad(sol_arm, sol_echantillonneur, uv, couche, gx, gy).rgb * w;
+        r.porosite += reglage.y * w;
+    }
+    r.part = saturate((total - 0.5) * 1.8 + 0.5 + (bruit - 0.5) * 0.5);
+    return r;
+}
+
 @fragment
 fn fragment(
     in: VertexOutput,
@@ -181,6 +267,34 @@ fn fragment(
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
     let p = pbr_input.world_position.xyz;
+    var porosite = meteo.porosite;
+    // 0. Peinture du sol (dérivées prises ici, hors de toute branche).
+    let dx_sol = dpdx(p.xz);
+    let dy_sol = dpdy(p.xz);
+    if (sol.peinture.w > 0.5) {
+        let peint = sol_peint(p, dx_sol, dy_sol);
+        if (peint.part > 0.0) {
+            let a = peint.part;
+            pbr_input.material.base_color = vec4<f32>(
+                mix(pbr_input.material.base_color.rgb, peint.couleur, a),
+                pbr_input.material.base_color.a,
+            );
+            pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, peint.arm.g, a);
+            pbr_input.material.metallic = mix(pbr_input.material.metallic, peint.arm.b, a);
+            pbr_input.diffuse_occlusion = mix(pbr_input.diffuse_occlusion, vec3<f32>(peint.arm.r), a);
+            // Repère tangent du sol : u = +X, v = +Z (comme les maillages du terrain, `tangente_sol`).
+            let ng = normalize(pbr_input.world_normal);
+            let tg = normalize(vec3<f32>(1.0, 0.0, 0.0) - ng * ng.x);
+            var bt = cross(ng, tg);
+            if (bt.z < 0.0) {
+                bt = -bt;
+            }
+            let nt = normalize(peint.normale);
+            let np = normalize(tg * nt.x + bt * nt.y + ng * nt.z);
+            pbr_input.N = normalize(mix(pbr_input.N, np, a));
+            porosite = mix(porosite, peint.porosite, a);
+        }
+    }
     let n = pbr_input.N;
     // Matériau d'origine (avant l'eau) : repère le verre et les surfaces lisses pour le givre.
     let rugosite0 = pbr_input.material.perceptual_roughness;
@@ -229,7 +343,6 @@ fn fragment(
     // 1-2. Surface mouillée (les faces verticales reçoivent moins de pluie).
     // Les vagues mouillent aussi sous un abri (un ponton), et toutes les faces.
     let mouillage = max(max(meteo.mouillage * expose * mix(0.6, 1.0, vers_ciel), rive_mouillee(p)), mouille_local);
-    let porosite = meteo.porosite;
     pbr_input.material.base_color = vec4<f32>(
         pbr_input.material.base_color.rgb * mix(1.0, mix(0.85, 0.45, porosite), mouillage),
         pbr_input.material.base_color.a,

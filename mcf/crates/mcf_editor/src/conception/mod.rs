@@ -25,6 +25,7 @@ mod raccourcis;
 mod references;
 mod releve;
 mod scene;
+mod sol_peint;
 mod terrain_fin;
 mod textures;
 mod ui;
@@ -148,7 +149,7 @@ impl Etape {
     pub const fn resume(self) -> &'static str {
         match self {
             Self::Cadre => "Créer, ouvrir, enregistrer la carte",
-            Self::Relief => "Collines, vallées, plateaux",
+            Self::Relief => "Collines, vallées, sols peints",
             Self::Reseau => "Tracer et modifier les routes",
             Self::Quartiers => "Donner un usage aux îlots",
             Self::Bati => "Faire pousser et ajuster le bâti",
@@ -217,6 +218,10 @@ pub enum Outil {
     Releve,
     /// Peindre sur le calque de relief actif (niveaux de gris) avant de l'appliquer.
     PeindreCalque(mcf_carte::relief_image::PinceauCalque),
+    /// Peindre un revêtement sur le sol au pinceau (`None` : gomme).
+    PeindreSol(Option<mcf_carte::peinture::Surface>),
+    /// Remplir une zone de revêtement : clics du contour, Entrée pour finir (`None` : gomme).
+    ZoneSol(Option<mcf_carte::peinture::Surface>),
     /// Poser le bâtiment modélisé d'indice donné du catalogue (clic : poser, R : tourner de 90°).
     Poser(usize),
     /// Poser l'objet de la bibliothèque à cette place (décor : clic pour poser, R : tourner de 90°).
@@ -439,6 +444,14 @@ pub struct Edition {
     pub presse_papiers: copier::PressePapiers,
     /// Fenêtre d'aide des raccourcis ouverte (touche H, module `raccourcis`).
     pub aide_raccourcis: bool,
+    /// Peinture du sol : rayon du pinceau (m).
+    pub sol_rayon: f64,
+    /// Peinture du sol : part du rayon peinte à pleine force (0 à 1).
+    pub sol_durete: f64,
+    /// Peinture du sol : débit (part du chemin parcourue en 1/8 s au centre, 0 à 1).
+    pub sol_debit: f64,
+    /// Peinture du sol : fondu du bord d'une zone remplie (m).
+    pub sol_fondu: f64,
 }
 
 impl Default for Edition {
@@ -487,6 +500,10 @@ impl Default for Edition {
             couleur_marqueur: mcf_carte::paysage::COULEUR_DEFAUT,
             selecteur_marqueur: marqueurs::Selecteur::default(),
             nom_marqueur: "Repère".into(),
+            sol_rayon: 4.0,
+            sol_durete: 0.6,
+            sol_debit: 0.5,
+            sol_fondu: 0.5,
             largeur_riviere: 8.0,
             profondeur_riviere: 1.5,
             hauteur_cascade: 6.0,
@@ -601,6 +618,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         paysage::PaysagePlugin,
         marqueurs::MarqueursPlugin,
     ))
+    .add_plugins(sol_peint::SolPeintPlugin)
     .add_systems(
         OnEnter(crate::moteur::Module::Carte),
         (notifications::bienvenue, preparer).in_set(crate::moteur::Preparation::Principale),

@@ -404,7 +404,9 @@ fn reconstruire(
                 mats.plan.clone(),
                 COUCHE_PLAN,
             );
-            commands.entity(e).insert(m);
+            commands
+                .entity(e)
+                .insert((m, super::sol_peint::EmpriseTerrain(m.0, m.1)));
             let (mesh, transform) = recentrer(trois_d);
             let e = ajouter(
                 &mut commands,
@@ -413,9 +415,12 @@ fn reconstruire(
                 surfaces.herbe.clone(),
                 COUCHE_3D,
             );
-            commands
-                .entity(e)
-                .insert((m, transform, super::terrain_fin::portee_grossier()));
+            commands.entity(e).insert((
+                m,
+                transform,
+                super::terrain_fin::portee_grossier(),
+                super::sol_peint::EmpriseTerrain(m.0, m.1),
+            ));
             let zone = relief::Zone {
                 x0: m.0,
                 z0: m.1,

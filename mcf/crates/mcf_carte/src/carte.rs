@@ -17,6 +17,7 @@ use crate::ilots::{self, Ilot};
 use crate::lotissement;
 use crate::manifeste::Manifeste;
 use crate::paysage::{self, GeoGrotte, Paysage, ProfilRiviere, Riviere};
+use crate::peinture::{Bloc, Peinture, Surface};
 use crate::quartiers::{Affectation, Quartiers, ZoneLibre};
 use crate::references::{self, ImageRgba, Reference, References};
 use crate::releve;
@@ -44,10 +45,16 @@ struct Etape {
     calques: BTreeMap<String, Option<mcf_map::McfMap>>,
     /// Pixels des calques de référence peints (image « avant »).
     images: BTreeMap<Id, ImageRgba>,
+    /// Blocs de peinture du sol (image « avant », `None` : bloc absent).
+    peinture: BTreeMap<(usize, usize), Option<Bloc>>,
 }
 
 impl Etape {
     fn vide(&self) -> bool {
+        self.peinture.is_empty() && self.vide_hors_peinture()
+    }
+
+    fn vide_hors_peinture(&self) -> bool {
         self.manifeste.is_none()
             && self.reseau.is_none()
             && self.quartiers.is_none()
@@ -87,6 +94,8 @@ pub struct Sale {
     pub calques: BTreeSet<String>,
     /// Images de calques de référence peintes (à réécrire).
     pub images: BTreeSet<Id>,
+    /// Blocs de peinture du sol `(x, z)` (à réécrire ou supprimer).
+    pub peinture: BTreeSet<(usize, usize)>,
 }
 
 impl Sale {
@@ -119,6 +128,8 @@ pub struct Revisions {
     pub calques: u64,
     /// Manifeste.
     pub manifeste: u64,
+    /// Peinture du sol (voir aussi [`Peinture::blocs_changes_depuis`]).
+    pub peinture: u64,
 }
 
 /// Données dérivées.
@@ -183,6 +194,8 @@ pub struct Carte {
     pub decor: BTreeMap<Id, ObjetDecor>,
     /// Relief source.
     pub relief: Relief,
+    /// Peinture du sol (revêtements drapés sur le terrain).
+    pub peinture: Peinture,
     /// Calques d'objets posés (`.mcfmap`), par nom de fichier.
     pub calques: BTreeMap<String, mcf_map::McfMap>,
     /// Modifications non enregistrées.
@@ -377,8 +390,10 @@ impl Carte {
                 relief: (0..tz).flat_map(|z| (0..tx).map(move |x| (x, z))).collect(),
                 calques: BTreeSet::new(),
                 images: BTreeSet::new(),
+                peinture: BTreeSet::new(),
             },
             revisions: Revisions::default(),
+            peinture: Peinture::default(),
             manifeste,
             passe: Vec::new(),
             futur: Vec::new(),
@@ -414,6 +429,7 @@ impl Carte {
             batiments,
             decor: BTreeMap::new(),
             relief,
+            peinture: Peinture::default(),
             calques,
             sale: Sale::default(),
             revisions: Revisions::default(),
@@ -457,6 +473,9 @@ impl Carte {
             o.valider(&self.manifeste)
                 .map_err(|e| format!("objet de décor {id} : {e}"))?;
         }
+        self.peinture
+            .valider(&self.manifeste)
+            .map_err(|e| format!("peinture du sol : {e}"))?;
         Ok(())
     }
 
@@ -515,6 +534,11 @@ impl Carte {
             }
             if c.decor.len() > crate::decor::MAX_OBJETS {
                 return Err("trop d'objets de décor".into());
+            }
+            if e.manifeste.is_some() {
+                c.peinture
+                    .valider(&c.manifeste)
+                    .map_err(|m| format!("peinture du sol : {m}"))?;
             }
             Ok(r)
         });
@@ -603,6 +627,10 @@ impl Carte {
                 *self.versions_images.entry(*id).or_default() += 1;
             }
         }
+        if !e.peinture.is_empty() {
+            self.revisions.peinture += 1;
+            self.sale.peinture.extend(e.peinture.keys().copied());
+        }
     }
 
     /// Remet l'image « avant » d'une étape et renvoie l'image inverse (pour refaire).
@@ -659,6 +687,9 @@ impl Carte {
             if let Some(courant) = self.images_references.insert(id, avant) {
                 inverse.images.insert(id, courant);
             }
+        }
+        for (k, avant) in e.peinture {
+            inverse.peinture.insert(k, self.peinture.poser(k, avant));
         }
         inverse
     }
@@ -729,6 +760,94 @@ impl Carte {
         self.toucher_relief(zone);
         self.revisions.relief += 1;
         self.trait_en_cours = Some(etape);
+    }
+
+    // ---------------------------------------------------------------- peinture du sol
+
+    /// Un coup de pinceau de peinture du sol (`surface` : `None` = gomme), voir [`Peinture::peindre`]. Les coups
+    /// successifs d'un même geste forment une seule étape (voir `fin_trait`). Renvoie `false` si des blocs neufs
+    /// n'ont pas pu être créés (plafond [`crate::peinture::MAX_BLOCS`]).
+    pub fn peindre_sol(
+        &mut self,
+        surface: Option<Surface>,
+        centre: P2,
+        rayon: f64,
+        durete: f64,
+        force: f64,
+    ) -> bool {
+        if !self.manifeste.contient(centre) {
+            return true;
+        }
+        let libelle = format!("Sol : {}", surface.map_or("gomme", Surface::nom));
+        let mut etape = match self.trait_en_cours.take() {
+            // Un geste de sculpture en cours (ne devrait pas arriver) : il est clos avant.
+            Some(e) if !e.relief.is_empty() => {
+                self.trait_en_cours = Some(e);
+                self.fin_trait();
+                Etape {
+                    libelle,
+                    ..Default::default()
+                }
+            }
+            Some(e) => e,
+            None => Etape {
+                libelle,
+                ..Default::default()
+            },
+        };
+        for k in Peinture::blocs_disque(&self.manifeste, centre, rayon.min(crate::peinture::RAYON_MAX_M)) {
+            etape
+                .peinture
+                .entry(k)
+                .or_insert_with(|| self.peinture.bloc(k).cloned());
+        }
+        let complet = self
+            .peinture
+            .peindre(&self.manifeste, surface, centre, rayon, durete, force);
+        self.revisions.peinture += 1;
+        self.trait_en_cours = Some(etape);
+        complet
+    }
+
+    /// Remplit une zone de peinture du sol (place, quai) : une étape d'historique. Voir [`Peinture::remplir_zone`].
+    pub fn peindre_zone(
+        &mut self,
+        surface: Option<Surface>,
+        zone: &[P2],
+        fondu_m: f64,
+    ) -> Result<(), String> {
+        self.fin_trait();
+        crate::peinture::valider_zone(&self.manifeste, zone)?;
+        let mut etape = Etape {
+            libelle: format!("Zone de sol : {}", surface.map_or("gomme", Surface::nom)),
+            ..Default::default()
+        };
+        for k in Peinture::blocs_zone(&self.manifeste, zone) {
+            etape.peinture.insert(k, self.peinture.bloc(k).cloned());
+        }
+        let complet = self
+            .peinture
+            .remplir_zone(&self.manifeste, surface, zone, fondu_m);
+        // Seuls les blocs réellement changés comptent (une zone en dehors de toute peinture gommée : rien).
+        etape
+            .peinture
+            .retain(|k, avant| self.peinture.bloc(*k) != avant.as_ref());
+        if !etape.vide() {
+            self.marquer(&etape);
+            self.passe.push(etape);
+            if self.passe.len() > HISTORIQUE_MAX {
+                self.passe.remove(0);
+            }
+            self.futur.clear();
+        }
+        if complet {
+            Ok(())
+        } else {
+            Err(format!(
+                "zone peinte en partie : plafond de {} blocs de peinture atteint",
+                crate::peinture::MAX_BLOCS
+            ))
+        }
     }
 
     /// Termine le geste de sculpture en cours (une seule annulation pour tout le geste).

@@ -525,7 +525,84 @@ fn etape_relief(ui: &mut egui::Ui, edition: &mut Edition, pack: &super::marqueur
             "Les routes sont terrassées automatiquement : retracer une route ne détruit pas le relief.",
         ],
     );
+    sol_outils(ui, edition);
     paysage_outils(ui, edition, pack);
+}
+
+/// Peinture du sol : revêtements (bitume, gravier, dalles…) peints sur le terrain, au pinceau ou par zone.
+fn sol_outils(ui: &mut egui::Ui, edition: &mut Edition) {
+    use mcf_carte::peinture::Surface;
+    ui.separator();
+    ui.strong("Peinture du sol");
+    let actuel = match edition.outil {
+        Outil::PeindreSol(s) | Outil::ZoneSol(s) => Some(s),
+        _ => None,
+    };
+    let zone = matches!(edition.outil, Outil::ZoneSol(_));
+    ui.horizontal_wrapped(|ui| {
+        for s in Surface::TOUTES.into_iter().map(Some).chain([None]) {
+            let nom = s.map_or("Gomme", Surface::nom);
+            let pastille = s.map_or(egui::Color32::from_rgb(230, 80, 64), |s| {
+                let [r, g, b] = s.couleur_plan();
+                egui::Color32::from_rgb(r, g, b)
+            });
+            let texte = egui::RichText::new(nom).color(pastille);
+            if ui.selectable_label(actuel == Some(s), texte).clicked() {
+                edition.outil = if zone {
+                    Outil::ZoneSol(s)
+                } else {
+                    Outil::PeindreSol(s)
+                };
+            }
+        }
+    });
+    if let Some(s) = actuel {
+        ui.horizontal(|ui| {
+            if ui.selectable_label(!zone, "Pinceau").clicked() {
+                edition.outil = Outil::PeindreSol(s);
+                edition.points.clear();
+            }
+            if ui.selectable_label(zone, "Zone (contour)").clicked() {
+                edition.outil = Outil::ZoneSol(s);
+            }
+        });
+        if zone {
+            ui.add(
+                egui::Slider::new(&mut edition.sol_fondu, 0.0..=mcf_carte::peinture::FONDU_MAX_M)
+                    .text("fondu du bord (m)"),
+            );
+            aide(
+                ui,
+                &[
+                    "Clics : contour de la place ou du quai ; double-clic ou Entrée pour remplir, Retour arrière :                      retirer le dernier point.",
+                    "Le revêtement épouse le relief et les terrassements : peindre après avoir réglé le terrain.",
+                ],
+            );
+        } else {
+            ui.add(
+                egui::Slider::new(
+                    &mut edition.sol_rayon,
+                    mcf_carte::peinture::RAYON_MIN_M * 2.0..=mcf_carte::peinture::RAYON_MAX_M,
+                )
+                .logarithmic(true)
+                .text("rayon (m)"),
+            );
+            ui.add(egui::Slider::new(&mut edition.sol_durete, 0.0..=1.0).text("dureté du bord"));
+            ui.add(egui::Slider::new(&mut edition.sol_debit, 0.05..=1.0).text("débit"));
+            aide(
+                ui,
+                &[
+                    "Clic maintenu : peindre (un geste = une annulation). Ctrl+clic : prendre le revêtement                      sous la souris.",
+                    "Un bord doux sème le revêtement (gravier qui déborde) ; un bord dur fait une limite nette.",
+                ],
+            );
+        }
+    } else {
+        aide(
+            ui,
+            &["Choisissez un revêtement : pinceau ou zone, la peinture suit le relief."],
+        );
+    }
 }
 
 /// Outils du paysage : rivières, cascades, grottes, marqueurs.

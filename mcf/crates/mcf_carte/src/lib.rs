@@ -22,6 +22,7 @@ pub mod lotissement;
 pub mod manifeste;
 pub mod pack_marqueurs;
 pub mod paysage;
+pub mod peinture;
 pub mod quartiers;
 pub mod references;
 pub mod releve;
