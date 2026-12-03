@@ -29,6 +29,7 @@ mod raccourcis;
 mod references;
 mod releve;
 mod scene;
+mod semblables;
 mod sol_peint;
 mod terrain_fin;
 mod textures;
@@ -424,6 +425,10 @@ pub struct Edition {
     pub cap_pose: f64,
     /// Gizmo de transformation affiché (touche G).
     pub gizmo_visible: bool,
+    /// Accroche des déplacements, hauteurs et rotations (bouton 🧲 du bandeau ; Alt : libre).
+    pub aimant: gizmo::Aimant,
+    /// Rayon de « Sélectionner les mêmes dans un rayon » (menu du clic droit), en mètres.
+    pub rayon_semblables: f64,
     /// Icône du prochain marqueur (pack de marqueurs).
     pub icone_marqueur: String,
     /// Couleur du prochain marqueur (sRGB).
@@ -509,6 +514,8 @@ impl Default for Edition {
             nouvelle_plage_m: (-64.0, 448.0),
             cap_pose: 0.0,
             gizmo_visible: true,
+            aimant: gizmo::Aimant::default(),
+            rayon_semblables: 30.0,
             icone_marqueur: mcf_carte::paysage::ICONE_DEFAUT.into(),
             couleur_marqueur: mcf_carte::paysage::COULEUR_DEFAUT,
             selecteur_marqueur: marqueurs::Selecteur::default(),
@@ -635,6 +642,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         sol_peint::SolPeintPlugin,
         conduite::ConduitePlugin,
         depart::DepartPlugin,
+        semblables::SemblablesPlugin,
     ))
     .add_systems(
         OnEnter(crate::moteur::Module::Carte),

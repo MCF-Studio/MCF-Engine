@@ -43,7 +43,7 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
             ("3D : clic droit maintenu", "tourner autour de la cible"),
             (
                 "Clic droit sans bouger",
-                "jouer d'ici : se promener, conduire, naviguer depuis ce point",
+                "jouer d'ici, ou sélectionner les mêmes (à l'écran, dans un rayon)",
             ),
             (
                 "P · V · N",
@@ -80,7 +80,10 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
                 "Gizmo : anneaux rouge et bleu",
                 "incliner (3D, un seul bâtiment modélisé ou objet)",
             ),
-            ("Alt pendant le geste", "sans crans (sinon 5° et 10 cm)"),
+            (
+                "Alt pendant le geste",
+                "sans crans (bouton 🧲 Aimant du bandeau : pas réglables)",
+            ),
             ("Suppr", "supprimer la sélection"),
             ("Ctrl+C · Ctrl+X", "copier · couper la sélection"),
             ("Ctrl+V", "coller sous la souris"),

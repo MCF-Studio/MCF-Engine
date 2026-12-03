@@ -116,23 +116,23 @@ fn oeil(orbite: &Orbite) -> (Vec3, f32) {
     )
 }
 
-/// Objet tel qu'il est vu pendant un glisser des objets sélectionnés.
-fn vu(edition: &Edition, id: Id, o: &ObjetDecor) -> ObjetDecor {
+/// Objet tel qu'il est vu pendant un glisser des objets sélectionnés (`alt` : sans les crans de l'aimant).
+fn vu(edition: &Edition, alt: bool, id: Id, o: &ObjetDecor) -> ObjetDecor {
     let mut v = o.clone();
     if let (Some(g), Selection::Objets(ids)) = (&edition.glisse, &edition.selection)
         && ids.contains(&id)
         && !o.verrou
     {
         match g.cible {
+            // Aperçu avec les crans de l'aimant, comme au relâchement.
             CibleGlisse::Objets => {
-                v.position = [
-                    o.position[0] + g.actuel[0] - g.depart[0],
-                    o.position[1] + g.actuel[1] - g.depart[1],
-                ];
+                let d = edition
+                    .aimant
+                    .deplacement([g.actuel[0] - g.depart[0], g.actuel[1] - g.depart[1]], alt);
+                v.position = [o.position[0] + d[0], o.position[1] + d[1]];
             }
-            // Geste sur le gizmo : aperçu avec les crans (Alt n'est pas lu ici).
             CibleGlisse::Gizmo(_) => {
-                if let Some(t) = super::gizmo::transformation(g, false) {
+                if let Some(t) = super::gizmo::transformation(g, &edition.aimant, alt) {
                     v.transformer(&t);
                 }
             }
@@ -150,13 +150,15 @@ fn synchroniser(
     assets: Res<AssetServer>,
     biblio: Res<Bibliotheque>,
     edition: Res<Edition>,
+    touches: Res<ButtonInput<KeyCode>>,
     orbite: Res<Orbite>,
     mut projet: ResMut<Projet>,
     mut modeles: ResMut<Modeles>,
     mut instances: ResMut<Instances>,
     mut transforms: Query<&mut Transform, With<ModeleDecor>>,
-    mut vu_avant: Local<Option<(Revisions, Option<super::Glisse>, Option<(i64, i64)>)>>,
+    mut vu_avant: Local<Option<(Revisions, Option<super::Glisse>, Option<(i64, i64)>, bool)>>,
 ) {
+    let alt = touches.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     let (oeil, hauteur) = oeil(&orbite);
     let zone = (hauteur < PORTEE_DECOR_M).then(|| {
         (
@@ -164,7 +166,12 @@ fn synchroniser(
             (oeil.z / PAS_ZONE_M).floor() as i64,
         )
     });
-    let etat = (projet.carte.revisions, edition.glisse, zone);
+    let etat = (
+        projet.carte.revisions,
+        edition.glisse,
+        zone,
+        alt && edition.glisse.is_some(),
+    );
     if *vu_avant == Some(etat) {
         return;
     }
@@ -178,7 +185,7 @@ fn synchroniser(
             .filter(|(_, o)| {
                 Vec2::new(o.position[0] as f32 - oeil.x, o.position[1] as f32 - oeil.z).length() < portee
             })
-            .map(|(id, o)| (*id, vu(&edition, *id, o)))
+            .map(|(id, o)| (*id, vu(&edition, alt, *id, o)))
             .collect()
     } else {
         Vec::new()
@@ -262,10 +269,12 @@ fn dessiner(
     mut dessus_3d: Gizmos<GizmosDessus>,
     mut dessus_plan: Gizmos<GizmosPlanDessus>,
     edition: Res<Edition>,
+    touches: Res<ButtonInput<KeyCode>>,
     vue_plan: Res<VuePlan>,
     window: Option<Single<&Window, With<bevy::window::PrimaryWindow>>>,
     mut projet: ResMut<Projet>,
 ) {
+    let alt = touches.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     let carte = &mut projet.carte;
     let y_plan = (carte.manifeste.altitude_max_m + REPERES_PLAN_M) as f32;
     let y_marques = y_plan - 2.0;
@@ -290,7 +299,7 @@ fn dessiner(
         }
         for (_, id) in dans {
             if let Some(o) = carte.decor.get(&id) {
-                let o = vu(&edition, id, o);
+                let o = vu(&edition, alt, id, o);
                 let p = Vec3::new(o.position[0] as f32, y_marques, o.position[1] as f32);
                 marque(&mut plan, p, o.cap_deg, rayon, brun);
             }
@@ -299,7 +308,7 @@ fn dessiner(
     let choisis: Vec<ObjetDecor> = match &edition.selection {
         Selection::Objets(ids) => ids
             .iter()
-            .filter_map(|id| carte.decor.get(id).map(|o| vu(&edition, *id, o)))
+            .filter_map(|id| carte.decor.get(id).map(|o| vu(&edition, alt, *id, o)))
             .collect(),
         _ => Vec::new(),
     };

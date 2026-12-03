@@ -61,6 +61,52 @@ fn remplacer(
     edition.releve.vider();
 }
 
+/// Bouton de l'aimant et ses pas (déplacement, hauteur, rotation), modifiables au clavier ou en glissant.
+fn aimant(ui: &mut egui::Ui, a: &mut super::gizmo::Aimant) {
+    if ui
+        .selectable_label(a.actif, "🧲 Aimant")
+        .on_hover_text(
+            "Accroche les déplacements, hauteurs et rotations des bâtiments et objets à des crans réguliers. \
+             Coupé : tout est libre, au millimètre près. Alt tenu pendant un geste : libre aussi. Un pas à 0 laisse \
+             cet axe libre.",
+        )
+        .clicked()
+    {
+        a.actif = !a.actif;
+    }
+    ui.add_enabled_ui(a.actif, |ui| {
+        ui.add(
+            egui::DragValue::new(&mut a.pas_m)
+                .range(0.0..=100.0)
+                .speed(0.01)
+                .min_decimals(2)
+                .max_decimals(3)
+                .prefix("↔ ")
+                .suffix(" m"),
+        )
+        .on_hover_text("Pas des déplacements au sol (X et Z). 0 : libre.");
+        ui.add(
+            egui::DragValue::new(&mut a.pas_y_m)
+                .range(0.0..=10.0)
+                .speed(0.01)
+                .min_decimals(2)
+                .max_decimals(3)
+                .prefix("↕ ")
+                .suffix(" m"),
+        )
+        .on_hover_text("Pas de la hauteur (flèche verte du gizmo). 0 : libre.");
+        ui.add(
+            egui::DragValue::new(&mut a.pas_deg)
+                .range(0.0..=90.0)
+                .speed(0.1)
+                .max_decimals(2)
+                .prefix("⟳ ")
+                .suffix("°"),
+        )
+        .on_hover_text("Pas des rotations (cap, tangage, roulis). 0 : libre.");
+    });
+}
+
 pub fn interface(
     mut contexts: EguiContexts,
     mut projet: ResMut<Projet>,
@@ -129,6 +175,8 @@ pub fn interface(
             if ui.button("Recentrer").clicked() {
                 recentrer(&projet.carte.manifeste, &mut plan, &mut orbite);
             }
+            ui.separator();
+            aimant(ui, &mut edition.aimant);
             ui.separator();
             if ui
                 .selectable_label(edition.promenade, "🚶 Se promener (P)")
@@ -1730,14 +1778,16 @@ fn objets(
                 let rx = ui.add(
                     egui::DragValue::new(&mut x)
                         .speed(0.05)
-                        .fixed_decimals(2)
+                        .min_decimals(2)
+                        .max_decimals(3)
                         .prefix("X : ")
                         .suffix(" m"),
                 );
                 let rz = ui.add(
                     egui::DragValue::new(&mut z)
                         .speed(0.05)
-                        .fixed_decimals(2)
+                        .min_decimals(2)
+                        .max_decimals(3)
                         .prefix("Z : ")
                         .suffix(" m"),
                 );
@@ -1786,7 +1836,8 @@ fn objets(
                     egui::DragValue::new(&mut dy)
                         .range(-mcf_carte::decor::DECALAGE_Y_MAX_M..=mcf_carte::decor::DECALAGE_Y_MAX_M)
                         .speed(0.02)
-                        .fixed_decimals(2)
+                        .min_decimals(2)
+                        .max_decimals(3)
                         .prefix("hauteur : ")
                         .suffix(" m"),
                 )
@@ -1841,6 +1892,7 @@ fn objets(
     } else {
         ui.strong(format!("{} objets", ids.len()));
     }
+    niveau_objets(ui, projet, ids, &premiers);
     let mut echelle = o.echelle;
     let (min, max) = mcf_carte::decor::ECHELLE;
     if ui
@@ -1873,6 +1925,81 @@ fn objets(
     );
 }
 
+/// Mise à niveau des objets sélectionnés : même altitude absolue pour tous (dalles d'une terrasse sur une pente).
+/// L'altitude proposée est celle du premier objet ; « Mettre à niveau » l'applique à tous (une étape d'historique).
+fn niveau_objets(
+    ui: &mut egui::Ui,
+    projet: &mut Projet,
+    ids: &[mcf_carte::Id],
+    objets: &[mcf_carte::ObjetDecor],
+) {
+    let Some(premier) = objets.first() else {
+        return;
+    };
+    let terrain = &projet.carte.derive().terrain;
+    let altitudes: Vec<f64> = objets
+        .iter()
+        .map(|o| terrain.hauteur(o.position) + o.decalage_y_m)
+        .collect();
+    let (min, max) = altitudes
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), h| {
+            (a.min(*h), b.max(*h))
+        });
+    let actuelle = terrain.hauteur(premier.position) + premier.decalage_y_m;
+    // Saisie gardée d'une image à l'autre tant que la sélection ne change pas.
+    let cle = egui::Id::new(("niveau_objets", ids.first().copied(), ids.len()));
+    let mut cible: f64 = ui.data_mut(|d| *d.get_temp_mut_or(cle, actuelle));
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::DragValue::new(&mut cible)
+                .speed(0.005)
+                .min_decimals(2)
+                .max_decimals(3)
+                .prefix("altitude : ")
+                .suffix(" m"),
+        )
+        .on_hover_text("Altitude absolue visée (m) : chaque objet est monté ou descendu pour l'atteindre.");
+        let tous = ids.len() > 1;
+        let texte = if tous { "Mettre à niveau" } else { "Appliquer" };
+        if ui
+            .button(texte)
+            .on_hover_text("Met tous les objets sélectionnés à cette altitude, quel que soit le terrain sous eux.")
+            .clicked()
+        {
+            let r = projet.carte.niveler_objets(ids, cible);
+            match r {
+                Ok((n, 0)) => projet.info(format!("{n} objet(s) à {cible:.3} m.")),
+                Ok((n, b)) => projet.attention(format!(
+                    "{n} objet(s) mis à niveau, dont {b} bornés à ± {} m du terrain : ils n'atteignent pas {cible:.3} m.",
+                    mcf_carte::decor::DECALAGE_Y_MAX_M
+                )),
+                Err(e) => projet.echec(e),
+            }
+        }
+        if ui
+            .small_button("↺")
+            .on_hover_text("Reprendre l'altitude du premier objet")
+            .clicked()
+        {
+            cible = actuelle;
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(cle, cible));
+    if ids.len() > 1 {
+        let ecart = max - min;
+        let texte = if ecart < 0.0005 {
+            "Tous à la même altitude.".to_string()
+        } else {
+            format!(
+                "Altitudes de {min:.3} à {max:.3} m (écart {:.1} cm).",
+                ecart * 100.0
+            )
+        };
+        ui.label(egui::RichText::new(texte).weak());
+    }
+}
+
 /// Position du centre et orientation, au clavier : une étape d'historique par valeur saisie.
 fn position_et_cap(ui: &mut egui::Ui, projet: &mut Projet, id: mcf_carte::Id, b: &mcf_carte::Batiment) {
     let c = b.centre();
@@ -1886,14 +2013,16 @@ fn position_et_cap(ui: &mut egui::Ui, projet: &mut Projet, id: mcf_carte::Id, b:
             let rx = ui.add(
                 egui::DragValue::new(&mut x)
                     .speed(0.1)
-                    .fixed_decimals(2)
+                    .min_decimals(2)
+                    .max_decimals(3)
                     .prefix("X : ")
                     .suffix(" m"),
             );
             let rz = ui.add(
                 egui::DragValue::new(&mut z)
                     .speed(0.1)
-                    .fixed_decimals(2)
+                    .min_decimals(2)
+                    .max_decimals(3)
                     .prefix("Z : ")
                     .suffix(" m"),
             );
