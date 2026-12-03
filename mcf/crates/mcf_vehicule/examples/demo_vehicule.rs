@@ -7,7 +7,9 @@
 //! (ABS, antipatinage) oui / non ; R remettre la voiture sur ses roues ; N nuit ; molette : distance de la caméra.
 //!
 //! Modèle : `MCF_MODELE=chemin/vers/modele.glb` (convention `mcf/docs/convention-vehicules.md`), par défaut la
-//! berline A de Remember This Life si elle est présente, sinon une voiture en blocs.
+//! berline A de Remember This Life si elle est présente, sinon une voiture en blocs. Fiche : `MCF_FICHE=chemin`,
+//! sinon `<modèle sans .glb>.vehicule.json` à côté du modèle s'il existe, sinon la berline de référence. Une fiche
+//! présente mais invalide arrête la démo avec l'erreur (pas de repli silencieux sur la berline).
 //!
 //! `MCF_CAPTURE=fichier.png` (+ `MCF_IMAGES=n`) : capture puis quitte ; `MCF_AUTO=1` : conduite automatique
 //! (accélère et tourne doucement), pour les essais sans clavier.
@@ -68,9 +70,33 @@ const MODELE_DEFAUT: &str = "G:/MCF-Remember-this-life/assets/vehicules/berline_
 #[derive(Resource)]
 struct Modele(Option<String>);
 
+/// Fiche du véhicule simulé (voir l'en-tête : `MCF_FICHE`, fiche voisine du modèle, sinon la berline).
+#[derive(Resource)]
+struct FicheDemo(Arc<Fiche>);
+
+/// Lit la fiche à utiliser pour le modèle `modele` ; s'arrête avec un message clair si elle est illisible.
+fn charger_fiche(modele: &std::path::Path) -> Fiche {
+    let chemin = std::env::var_os("MCF_FICHE")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            let voisine = modele.with_extension("vehicule.json");
+            voisine.is_file().then_some(voisine)
+        });
+    let Some(chemin) = chemin else {
+        return Fiche::lire(BERLINE.as_bytes()).expect("la berline de référence est valide");
+    };
+    let octets =
+        std::fs::read(&chemin).unwrap_or_else(|e| panic!("fiche {} illisible : {e}", chemin.display()));
+    let fiche =
+        Fiche::lire(&octets).unwrap_or_else(|e| panic!("fiche {} invalide : {e:?}", chemin.display()));
+    info!("Fiche {} : {}", chemin.display(), fiche.nom);
+    fiche
+}
+
 fn main() {
     let chemin = std::env::var("MCF_MODELE").unwrap_or_else(|_| MODELE_DEFAUT.to_owned());
     let chemin = std::path::PathBuf::from(chemin);
+    let fiche = charger_fiche(&chemin);
     let mut app = App::new();
     let modele = match (chemin.is_file(), chemin.parent(), chemin.file_name()) {
         (true, Some(dossier), Some(fichier)) => {
@@ -87,6 +113,7 @@ fn main() {
         }
     };
     app.insert_resource(Modele(modele))
+        .insert_resource(FicheDemo(Arc::new(fiche)))
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
@@ -166,6 +193,7 @@ fn scene(
     mut images: ResMut<Assets<Image>>,
     mut milieux: ResMut<Assets<ScatteringMedium>>,
     modele: Res<Modele>,
+    fiche_demo: Res<FicheDemo>,
     assets: Res<AssetServer>,
 ) {
     commandes.insert_resource(Entrainement::Traction);
@@ -231,8 +259,8 @@ fn scene(
         ));
     }
 
-    // Berline : modèle glTF (roues reconnues à leur nom) ou voiture en blocs.
-    let fiche = Arc::new(Fiche::lire(BERLINE.as_bytes()).expect("fiche de la berline"));
+    // Véhicule : modèle glTF (roues reconnues à leur nom) ou voiture en blocs.
+    let fiche = Arc::clone(&fiche_demo.0);
     let vehicule = VehiculeSimule::nouveau(Arc::clone(&fiche), Vec3::new(0.0, 0.0, 10.0), Quat::IDENTITY);
     if let Some(fichier) = &modele.0 {
         let scene = assets.load(GltfAssetLabel::Scene(0).from_asset(format!("modele://{fichier}")));
