@@ -510,7 +510,13 @@ fn reconstruire(
                 } else {
                     0.10
                 };
-                let m = mcf_geo::maillage_bande(b, &altitudes, surelevation);
+                let mut m = mcf_geo::maillage_bande(b, &altitudes, surelevation);
+                // Dévers au départ des carrefours inclinés (voir `relief::Devers`).
+                if !long.devers.is_empty() {
+                    for v in &mut m.positions {
+                        v[1] += long.devers([v[0], v[2]]);
+                    }
+                }
                 let cp = match b.nature {
                     NatureBande::Chaussee => lin(profil.couleur_plan, 1.0),
                     NatureBande::TerrePlein => lin(mcf_geo::COULEUR_TERRE_PLEIN, 1.0),
@@ -532,19 +538,20 @@ fn reconstruire(
             if !sol.touche(&rect_case(case)) {
                 continue;
             }
-            let Some(&h) = d.altitudes.noeuds.get(id) else {
+            // Plan incliné du carrefour (il épouse la pente du terrain, bornée).
+            let Some(&plan_c) = d.altitudes.plans.get(id) else {
                 continue;
             };
             let classe = classe_noeud.get(id).copied().unwrap_or(mcf_geo::ClasseRoute::Rue);
             let profil = profils.get(classe);
             let (plan, voirie) = cases.entry(case).or_default();
             if !n.carrefour.emprise.is_empty() {
-                let m = mcf_geo::maillage_polygone(&n.carrefour.emprise, |_| h + 0.10);
+                let m = mcf_geo::maillage_polygone(&n.carrefour.emprise, |p| plan_c.altitude(p) + 0.10);
                 plan.ajouter(&m, trottoir_plan);
                 voirie.trottoir.ajouter(&m, blanc);
             }
             if !n.carrefour.chaussee.is_empty() {
-                let m = mcf_geo::maillage_polygone(&n.carrefour.chaussee, |_| h + 0.12);
+                let m = mcf_geo::maillage_polygone(&n.carrefour.chaussee, |p| plan_c.altitude(p) + 0.12);
                 plan.ajouter(&m, lin(profil.couleur_plan, 1.0));
                 match profil.revetement {
                     Revetement::Revetu => voirie.asphalte.ajouter(&m, blanc),
@@ -552,7 +559,7 @@ fn reconstruire(
                 }
             }
             if !n.ilot.is_empty() {
-                let m = mcf_geo::maillage_polygone(&n.ilot, |_| h + 0.25);
+                let m = mcf_geo::maillage_polygone(&n.ilot, |p| plan_c.altitude(p) + 0.25);
                 plan.ajouter(&m, lin([170, 214, 150], 1.0));
                 voirie.herbe.ajouter(&m, blanc);
             }

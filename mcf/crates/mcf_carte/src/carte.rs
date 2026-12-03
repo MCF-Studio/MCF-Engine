@@ -1006,7 +1006,7 @@ impl Carte {
         let mut blocs = BTreeSet::new();
         let terrain_src = &self.relief;
         let autour_troncon = |g: &geometrie::GeoTroncon, blocs: &mut BTreeSet<(usize, usize)>| {
-            let portee = relief::portee_terrassement(profils, g.classe);
+            let portee = relief::portee_terrassement(profils, g.classe, terrain_src.resolution);
             for s in g.axe.windows(2) {
                 let [a, b] = relief::englobant(s);
                 blocs.extend(
@@ -1041,7 +1041,8 @@ impl Carte {
             for n in [avant, apres].into_iter().flatten() {
                 if !n.carrefour.emprise.is_empty() {
                     let [a, b] = relief::englobant(&n.carrefour.emprise);
-                    blocs.extend(terrain_src.blocs_rectangle(a, b));
+                    let m = relief::portee_carrefour(terrain_src.resolution);
+                    blocs.extend(terrain_src.blocs_rectangle([a[0] - m, a[1] - m], [b[0] + m, b[1] + m]));
                 }
             }
         }
