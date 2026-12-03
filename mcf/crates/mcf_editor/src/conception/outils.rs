@@ -1473,8 +1473,20 @@ fn clavier(
             refaire(&mut projet, &mut edition);
         } else if touches.just_pressed(KeyCode::KeyS) {
             enregistrer(&mut projet, &edition);
+        } else if touches.just_pressed(KeyCode::KeyC) {
+            super::copier::copier(&mut projet, &mut edition);
+        } else if touches.just_pressed(KeyCode::KeyX) {
+            super::copier::couper(&mut projet, &mut edition);
+        } else if touches.just_pressed(KeyCode::KeyV) {
+            super::copier::coller(&mut projet, &mut edition);
+        } else if touches.just_pressed(KeyCode::KeyD) {
+            super::copier::dupliquer(&mut projet, &mut edition);
         }
         return;
+    }
+    // H : aide des raccourcis.
+    if touches.just_pressed(KeyCode::KeyH) {
+        edition.aide_raccourcis = !edition.aide_raccourcis;
     }
     // G : afficher / masquer le gizmo de transformation.
     if touches.just_pressed(KeyCode::KeyG) {

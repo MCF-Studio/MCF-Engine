@@ -99,9 +99,9 @@ pub struct Transformation {
     pub cap_deg: f64,
     /// Centre de la rotation.
     pub pivot: P2,
-    /// Tangage ajouté (degrés, bâtiments modélisés seulement).
+    /// Tangage ajouté (degrés, bâtiments modélisés et objets de décor).
     pub tangage_deg: f64,
-    /// Roulis ajouté (degrés, bâtiments modélisés seulement).
+    /// Roulis ajouté (degrés, bâtiments modélisés et objets de décor).
     pub roulis_deg: f64,
 }
 

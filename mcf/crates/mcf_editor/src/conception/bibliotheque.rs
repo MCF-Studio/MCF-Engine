@@ -53,6 +53,10 @@ pub struct Etat {
     aller_section: Option<String>,
     /// Replier la fenêtre à la prochaine image (une pose vient d'être armée).
     replier: bool,
+    /// Vignette tirée hors de la grille (glisser-déposer) et l'outil d'avant, rendu si on lâche sur un panneau.
+    tiree: Option<(Place, super::Outil)>,
+    /// Objet lâché sur la carte : posé par [`deposer`] à l'image suivante, sous la souris.
+    depot: Option<Place>,
 }
 
 pub struct BibliothequePlugin;
@@ -61,7 +65,13 @@ impl Plugin for BibliothequePlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(charger(&racine_assets()))
             .init_resource::<Etat>()
-            .add_systems(Update, (basculer, charger_vignettes).in_set(crate::moteur::CARTE));
+            .add_systems(Update, (basculer, charger_vignettes).in_set(crate::moteur::CARTE))
+            .add_systems(
+                Update,
+                deposer
+                    .after(super::outils::SystemesOutils)
+                    .in_set(crate::moteur::CARTE),
+            );
     }
 }
 
@@ -105,6 +115,11 @@ pub fn vignette(id: &str) -> String {
 }
 
 impl Etat {
+    /// Une vignette est en train d'être glissée vers la carte.
+    pub fn tire(&self) -> bool {
+        self.tiree.is_some()
+    }
+
     /// Ouvre la fenêtre sur la section d'identifiant `section` (si elle existe ; sinon telle quelle).
     pub fn ouvrir_sur(&mut self, section: &str) {
         self.ouverte = true;
@@ -142,6 +157,96 @@ fn armer(
     };
     etat.selection = Some(p);
     etat.replier = true;
+}
+
+/// Pose l'objet lâché sur la carte (glisser-déposer depuis la grille) au point visé par la souris, puis le
+/// sélectionne pour qu'on l'ajuste au gizmo. Lâché hors du terrain (ciel, hors carte) : rien n'est posé.
+fn deposer(
+    mut etat: ResMut<Etat>,
+    catalogue: Res<Catalogue>,
+    fiches: Res<super::modeles::Catalogue>,
+    mut projet: ResMut<super::Projet>,
+    mut edition: ResMut<super::Edition>,
+) {
+    let Some(p) = etat.depot.take() else { return };
+    edition.outil = super::Outil::Selection;
+    let Some(o) = catalogue.biblio.as_ref().and_then(|b| b.objet(p)) else {
+        return;
+    };
+    let Some((point, _)) = edition.curseur else {
+        projet.attention(format!("« {} » lâché hors du terrain : rien n'est posé.", o.nom));
+        return;
+    };
+    let cap = edition.cap_pose;
+    let (nom, r) = match fiche_de(o, &fiches).and_then(|i| fiches.fiches.get(i)) {
+        Some(f) => (
+            f.nom.clone(),
+            projet
+                .carte
+                .poser_modele(f, point, cap)
+                .map(|id| super::Selection::Batiments(vec![id])),
+        ),
+        None => (
+            o.nom.clone(),
+            projet
+                .carte
+                .poser_objet(&o.id, point, cap)
+                .map(|id| super::Selection::Objets(vec![id])),
+        ),
+    };
+    match r {
+        Ok(s) => {
+            edition.selection = s;
+            projet.info(format!(
+                "« {nom} » posé et sélectionné : gizmo pour l'ajuster, Ctrl+D pour le dupliquer."
+            ));
+        }
+        Err(e) => projet.echec(e),
+    }
+}
+
+/// Glisser-déposer d'une vignette : la pose est armée tant qu'on tient (repère de pose sous la souris), une
+/// vignette suit le curseur ; lâchée au-dessus des vues, l'objet est posé ([`deposer`]), au-dessus d'un panneau la
+/// pose est abandonnée.
+fn suivre_tiree(ctx: &egui::Context, b: &Bibliotheque, etat: &mut Etat, edition: &mut super::Edition) {
+    let Some((p, avant)) = etat.tiree else { return };
+    let (lache, position) = ctx.input(|i| (!i.pointer.primary_down(), i.pointer.latest_pos()));
+    if lache {
+        etat.tiree = None;
+        // La vignette flottante n'est pas saisissable : seul ce qui est dessous compte.
+        if ctx.is_pointer_over_egui() || position.is_none() {
+            edition.outil = avant;
+        } else {
+            etat.depot = Some(p);
+        }
+        return;
+    }
+    let (Some(o), Some(pos)) = (b.objet(p), position) else {
+        return;
+    };
+    let tex = texture(etat, &o.id);
+    egui::Area::new(egui::Id::new("biblio_tiree"))
+        .order(egui::Order::Tooltip)
+        .interactable(false)
+        .fixed_pos(pos + egui::vec2(18.0, 18.0))
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if let Some(t) = tex {
+                        ui.image(egui::load::SizedTexture::new(t, egui::vec2(56.0, 56.0)));
+                    }
+                    ui.vertical(|ui| {
+                        ui.strong(&o.nom);
+                        ui.label(
+                            egui::RichText::new("Lâcher sur la carte pour poser")
+                                .small()
+                                .weak(),
+                        );
+                    });
+                });
+            });
+        });
+    ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
 }
 
 /// Touche B : ouvrir / fermer (sauf pendant une saisie).
@@ -208,6 +313,7 @@ pub fn fenetre(
     fiches: &super::modeles::Catalogue,
 ) {
     if !etat.ouverte {
+        etat.tiree = None;
         return;
     }
     if let (Some(id), Some(b)) = (etat.aller_section.take(), &catalogue.biblio)
@@ -223,12 +329,15 @@ pub fn fenetre(
         fenetre = fenetre.open(&mut ouverte).collapsible(true);
         // Repliée : la carte reste visible pendant la pose ; un clic sur la barre la rouvre.
         let id = egui::Id::new("📚 Bibliothèque d'assets");
-        if let Some(mut etat_egui) =
-            egui::collapsing_header::CollapsingState::load(ctx, id.with("collapsing"))
-        {
-            etat_egui.set_open(false);
-            etat_egui.store(ctx);
-        }
+        // `load` ne rend rien tant qu'egui n'a pas encore enregistré l'état de la fenêtre : elle restait alors
+        // ouverte devant la carte (remontée de la cartographie, 2026-12-03). L'état est créé s'il manque.
+        let mut etat_egui = egui::collapsing_header::CollapsingState::load_with_default_open(
+            ctx,
+            id.with("collapsing"),
+            true,
+        );
+        etat_egui.set_open(false);
+        etat_egui.store(ctx);
     } else {
         fenetre = fenetre.open(&mut ouverte);
     }
@@ -249,6 +358,9 @@ pub fn fenetre(
             contenu(ui, b, etat, edition, fiches);
         });
     etat.ouverte = ouverte;
+    if let Some(b) = &catalogue.biblio {
+        suivre_tiree(ctx, b, etat, edition);
+    }
 }
 
 fn contenu(
@@ -308,15 +420,32 @@ fn contenu(
         } else {
             resultats(ui, b, etat, &recherche)
         };
-        if let Some(p) = arme {
-            armer(p, b, etat, edition, fiches);
+        match arme {
+            Some(Geste::Poser(p)) => armer(p, b, etat, edition, fiches),
+            Some(Geste::Tirer(p)) => {
+                // Pose armée pendant le geste (repère sous la souris), sans replier la fenêtre.
+                let avant = edition.outil;
+                armer(p, b, etat, edition, fiches);
+                etat.replier = false;
+                etat.tiree = Some((p, avant));
+            }
+            None => {}
         }
     });
 }
 
-/// Familles de la section courante (une ligne de choix) puis la grille de la famille choisie. Renvoie l'objet
-/// double-cliqué (à poser).
-fn famille_courante(ui: &mut egui::Ui, b: &Bibliotheque, etat: &mut Etat) -> Option<Place> {
+/// Geste sur une vignette de la grille.
+#[derive(Debug, Clone, Copy)]
+enum Geste {
+    /// Double-clic : poser à la chaîne.
+    Poser(Place),
+    /// Vignette tirée hors de la grille : glisser-déposer.
+    Tirer(Place),
+}
+
+/// Familles de la section courante (une ligne de choix) puis la grille de la famille choisie. Renvoie le geste
+/// fait sur une vignette.
+fn famille_courante(ui: &mut egui::Ui, b: &Bibliotheque, etat: &mut Etat) -> Option<Geste> {
     let s = b.sections.get(etat.section)?;
     ui.heading(format!("{} {}", s.icone, s.nom));
     ui.horizontal_wrapped(|ui| {
@@ -339,7 +468,7 @@ fn famille_courante(ui: &mut egui::Ui, b: &Bibliotheque, etat: &mut Etat) -> Opt
         .inner
 }
 
-fn resultats(ui: &mut egui::Ui, b: &Bibliotheque, etat: &mut Etat, recherche: &str) -> Option<Place> {
+fn resultats(ui: &mut egui::Ui, b: &Bibliotheque, etat: &mut Etat, recherche: &str) -> Option<Geste> {
     let places = b.chercher(recherche, MAX_RESULTATS);
     ui.horizontal(|ui| {
         ui.heading("Résultats");
@@ -365,8 +494,8 @@ fn resultats(ui: &mut egui::Ui, b: &Bibliotheque, etat: &mut Etat, recherche: &s
         .inner
 }
 
-/// Grille de cartes (vignette + nom). Renvoie l'objet double-cliqué.
-fn grille(ui: &mut egui::Ui, b: &Bibliotheque, etat: &mut Etat, places: &[Place]) -> Option<Place> {
+/// Grille de cartes (vignette + nom). Renvoie le geste fait sur une vignette (double-clic, glisser).
+fn grille(ui: &mut egui::Ui, b: &Bibliotheque, etat: &mut Etat, places: &[Place]) -> Option<Geste> {
     let largeur = ui.available_width();
     let colonnes = ((largeur / (CARTE + 8.0)).floor() as usize).max(1);
     let mut arme = None;
@@ -382,10 +511,17 @@ fn grille(ui: &mut egui::Ui, b: &Bibliotheque, etat: &mut Etat, places: &[Place]
                     etat.selection = Some(*p);
                 }
                 if rep.double_clicked() {
-                    arme = Some(*p);
+                    arme = Some(Geste::Poser(*p));
+                }
+                if rep.drag_started() && etat.tiree.is_none() {
+                    etat.selection = Some(*p);
+                    arme = Some(Geste::Tirer(*p));
                 }
                 let famille = &b.sections[p.0].familles[p.1].nom;
-                rep.on_hover_text(format!("{}\n{famille}\nDouble-clic : poser sur la carte", o.nom));
+                rep.on_hover_text(format!(
+                    "{}\n{famille}\nGlisser sur la carte : poser ici · double-clic : poser à la chaîne",
+                    o.nom
+                ));
                 if (n + 1) % colonnes == 0 {
                     ui.end_row();
                 }
@@ -395,7 +531,7 @@ fn grille(ui: &mut egui::Ui, b: &Bibliotheque, etat: &mut Etat, places: &[Place]
 }
 
 fn carte(ui: &mut egui::Ui, nom: &str, tex: Option<egui::TextureId>, choisi: bool) -> egui::Response {
-    let (rect, rep) = ui.allocate_exact_size(egui::vec2(CARTE, CARTE + 34.0), egui::Sense::click());
+    let (rect, rep) = ui.allocate_exact_size(egui::vec2(CARTE, CARTE + 34.0), egui::Sense::click_and_drag());
     if ui.is_rect_visible(rect) {
         let v = ui.visuals();
         let fond = if choisi {
@@ -526,7 +662,9 @@ fn fiche(
             "Bâtiment modélisé « {} » : posé avec son empreinte ({:.0} × {:.0} m), vu par les routes et le lotissement.",
             f.nom, f.largeur_m, f.profondeur_m
         )),
-        None => bouton.on_hover_text("Décor : clic sur la carte pour poser, R pour tourner, Échap pour finir."),
+        None => bouton.on_hover_text(
+            "Décor : clic sur la carte pour poser, R pour tourner, Échap pour finir. Plus rapide : glisser la vignette sur la carte.",
+        ),
     };
     let bouton = if present {
         bouton

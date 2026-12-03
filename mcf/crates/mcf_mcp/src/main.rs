@@ -123,11 +123,21 @@ fn outils() -> Value {
         },
         {
             "name": "lister",
-            "description": "Liste les éléments de la carte en JSON compact (identifiants, classes, noms, centres ; 200 au \
-                plus par catégorie). `quoi` : troncons, quartiers, batiments ou lignes ; tout par défaut. Lecture seule.",
+            "description": "Liste en JSON compact (200 au plus par appel). `quoi` : troncons, quartiers, batiments, \
+                lignes, decor (objets posés : id, modele, position, cap, échelle, inclinaison) — tout cela par défaut. \
+                Pour batiments et decor : `autour` [x, z] + `rayon_m` (les plus proches d'abord), `debut` (page suivante) ; bibliotheque : toute la bibliothèque d'assets \
+                (sans autre paramètre : sections et familles ; `recherche` : mots en français ou en anglais ; \
+                `section` + `debut` : la section entière page par page) ; fiches : bâtiments modélisés. Lecture seule.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "quoi": { "type": "string", "enum": ["troncons", "quartiers", "batiments", "lignes"] } },
+                "properties": {
+                    "quoi": { "type": "string", "enum": ["troncons", "quartiers", "batiments", "lignes", "decor", "bibliotheque", "fiches"] },
+                    "recherche": { "type": "string" },
+                    "section": { "type": "string" },
+                    "debut": { "type": "integer", "minimum": 0 },
+                    "autour": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+                    "rayon_m": { "type": "number", "exclusiveMinimum": 0 },
+                },
                 "additionalProperties": false,
             },
         },
@@ -136,7 +146,13 @@ fn outils() -> Value {
             "description": "Modifie la carte comme l'interface, une étape d'historique annulable par appel (refusé si \
                 l'éditeur est en lecture seule). `action` : tracer_route {classe, points, accroche_m?} ; \
                 ligne_electrique {points} ; affecter {point, famille, densite} ; zone_libre {points, famille, densite} ; \
-                lotir {point} ou {tout: true} ; poser_modele {fiche, centre, cap_deg?} (façade du modèle vers +Z au cap 0, soit le sud) ; \n                transformer {batiments: [ids], cap_deg?, deplacement? [dx, dz], dy_m?} ; relief {pinceau: \
+                lotir {point} ou {tout: true} ; poser_modele {fiche, centre, cap_deg?} (façade du modèle vers +Z au cap 0, soit le sud) ; \
+                poser_objet {modele (id de lister quoi=bibliotheque), position, cap_deg?, echelle?, dy_m?, tangage_deg?, \
+                roulis_deg?} (un bâtiment modélisé se pose avec son empreinte) ; poser_objets {objets: [mêmes poses]} (500 au plus, \
+                tout validé avant d'écrire, une seule annulation) ; transformer_objets {objets: [ids], \
+                deplacement?, cap_deg?, dy_m?, tangage_deg?, roulis_deg?, echelle?} (chaque objet tourne sur lui-même, \
+                échelle absolue) ; supprimer {batiments?: [ids], objets?: [ids]} ; \
+                transformer {batiments: [ids], cap_deg?, deplacement? [dx, dz], dy_m?} ; relief {pinceau: \
                 lever|abaisser|lisser|aplanir|naturel, centre, rayon_m, force (m, ou 0-1 pour lisser/aplanir), cible_m?} ; \
                 nommer {troncon, nom} ; annuler ; refaire ; enregistrer. Points : [x, z] en mètres (nord = -z). \
                 Classes : sentier, chemin_terre, route, ruelle, rue, avenue, voie_rapide, autoroute. Familles : \
@@ -144,7 +160,7 @@ fn outils() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "action": { "type": "string", "enum": ["tracer_route", "ligne_electrique", "affecter", "zone_libre", "lotir", "poser_modele", "transformer", "relief", "nommer", "annuler", "refaire", "enregistrer"] },
+                    "action": { "type": "string", "enum": ["tracer_route", "ligne_electrique", "affecter", "zone_libre", "lotir", "poser_modele", "poser_objet", "poser_objets", "transformer", "transformer_objets", "supprimer", "relief", "nommer", "annuler", "refaire", "enregistrer"] },
                 },
                 "required": ["action"],
             },

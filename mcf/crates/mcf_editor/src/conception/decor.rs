@@ -46,10 +46,10 @@ impl Plugin for DecorPlugin {
 
 /// Modèles de la bibliothèque : identifiant → chemin d'asset s'il est présent et sûr (vérifié une fois).
 #[derive(Resource, Default)]
-struct Modeles(HashMap<String, Option<String>>);
+pub(super) struct Modeles(HashMap<String, Option<String>>);
 
 impl Modeles {
-    fn chemin(&mut self, biblio: &Bibliotheque, id: &str) -> Option<String> {
+    pub(super) fn chemin(&mut self, biblio: &Bibliotheque, id: &str) -> Option<String> {
         if let Some(c) = self.0.get(id) {
             return c.clone();
         }
@@ -86,14 +86,23 @@ struct Instances(HashMap<Id, (Entity, String)>);
 #[derive(Component)]
 struct ModeleDecor;
 
-/// Place d'un objet : posé au sol sous sa position, plus son décalage ; tourné de son cap ; mis à l'échelle.
+/// Rotation d'un objet : cap, puis tangage (axe X de l'objet), puis roulis (axe Z), comme les bâtiments modélisés.
+pub fn rotation(o: &ObjetDecor) -> Quat {
+    let r = |deg: f64| (deg as f32).to_radians();
+    Quat::from_rotation_y(r(o.cap_deg))
+        * Quat::from_rotation_x(r(o.tangage_deg))
+        * Quat::from_rotation_z(r(o.roulis_deg))
+}
+
+/// Place d'un objet : posé au sol sous sa position, plus son décalage ; tourné de son cap et incliné autour de son
+/// origine (pied de l'objet) ; mis à l'échelle.
 pub fn placement(o: &ObjetDecor, sol: f64) -> Transform {
     Transform::from_xyz(
         o.position[0] as f32,
         (sol + o.decalage_y_m) as f32,
         o.position[1] as f32,
     )
-    .with_rotation(Quat::from_rotation_y((o.cap_deg as f32).to_radians()))
+    .with_rotation(rotation(o))
     .with_scale(Vec3::splat(o.echelle as f32))
 }
 
