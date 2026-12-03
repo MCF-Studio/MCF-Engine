@@ -1,0 +1,1346 @@
+{
+  "cibles": [
+    "09a53d26e266a345",
+    "1353f2a6f2602ce9",
+    "1f4af772ffbcfad1",
+    "4c34e7b4e4c6eb3f",
+    "5a722120a415919d",
+    "729534d024026881",
+    "820202774b83e70d",
+    "830719bdc7ffbb3e",
+    "9428980b7652d9ae",
+    "a55dc30b02eaf650",
+    "ad6b6cc3606c662f",
+    "ae60034d39f67d75",
+    "b2446a66f187024b",
+    "b7fd4e76a3653f0e",
+    "bf66811b8abef58c",
+    "c370c4d03c670255",
+    "d4e8fb33049d6acb",
+    "d64134c4a6ba2e70",
+    "dad196753564a93b",
+    "dbbeee55bd9be41d",
+    "ea4ed040ae1e94e1",
+    "ed32e3f385b478d6"
+  ],
+  "reseau": {
+    "format": "mcfreseau",
+    "version": 1,
+    "noeuds": {
+      "003a3220bb8659b0": {
+        "position": [
+          -11335.503105590062,
+          8162.931677018633
+        ]
+      },
+      "09a53d26e266a345": {
+        "position": [
+          -11223.578869688214,
+          8255.964085849577
+        ]
+      },
+      "1353f2a6f2602ce9": {
+        "position": [
+          -11208.401675153586,
+          8267.961093936328
+        ]
+      },
+      "138731eba4745c16": {
+        "position": [
+          -11316.437734800555,
+          8733.868216470913
+        ]
+      },
+      "1462a08ade011ece": {
+        "position": [
+          -11499.478260869566,
+          8292.124223602485
+        ]
+      },
+      "1657ffd847b0972e": {
+        "position": [
+          -11206.310559006211,
+          8266.037267080745
+        ]
+      },
+      "1763f539f05a0495": {
+        "position": [
+          -11383.942872019936,
+          8280.242397193191
+        ]
+      },
+      "187afbdac391bf50": {
+        "position": [
+          -11053.51552795031,
+          8523.180124223602
+        ]
+      },
+      "1e8427c31b3ae98e": {
+        "position": [
+          -11310.397937403153,
+          8187.071261813737
+        ]
+      },
+      "1f4af772ffbcfad1": {
+        "position": [
+          -11045.354727398206,
+          7903.0878976096365
+        ]
+      },
+      "2f02fb615c63de2a": {
+        "position": [
+          -11275.171796228728,
+          8662.164331671447
+        ]
+      },
+      "35c1c533b9742b08": {
+        "position": [
+          -11312.535180536843,
+          8185.0162203390355
+        ]
+      },
+      "377e7f68956de9e3": {
+        "position": [
+          -11197.6149068323,
+          8615.10559006211
+        ]
+      },
+      "4c34e7b4e4c6eb3f": {
+        "position": [
+          -11415.480280051795,
+          8394.40019313917
+        ]
+      },
+      "4d2bd8a27494f206": {
+        "position": [
+          -11305.147989650382,
+          8357.116715195183
+        ]
+      },
+      "53be400b27f8a6c5": {
+        "position": [
+          -11175.254658385093,
+          8352.993788819875
+        ]
+      },
+      "56075f14bf28177d": {
+        "position": [
+          -11385.19254658385,
+          8282.186335403727
+        ]
+      },
+      "5a722120a415919d": {
+        "position": [
+          -11237.451275556568,
+          8599.849108423028
+        ]
+      },
+      "5ea48ea460312150": {
+        "position": [
+          -11220.835164835165,
+          8864.221691352126
+        ]
+      },
+      "70531d7840e65040": {
+        "position": [
+          -11402.583850931678,
+          8259.826086956522
+        ]
+      },
+      "729534d024026881": {
+        "position": [
+          -11135.503105590062,
+          8196.47204968944
+        ]
+      },
+      "757d77d4f51406aa": {
+        "position": [
+          -11439.85093167702,
+          8351.75155279503
+        ]
+      },
+      "767dc251022b85da": {
+        "position": [
+          -11039.85093167702,
+          8389.018633540372
+        ]
+      },
+      "7a3646951a84bec4": {
+        "position": [
+          -11181.465838509317,
+          8544.298136645963
+        ]
+      },
+      "7fad619ee9485b4a": {
+        "position": [
+          -11162.832298136645,
+          8766.658385093167
+        ]
+      },
+      "820202774b83e70d": {
+        "position": [
+          -11289.920084492167,
+          8587.69341413735
+        ]
+      },
+      "82b7c7d1435628e7": {
+        "position": [
+          -11262.422870229155,
+          8316.980490832375
+        ]
+      },
+      "830719bdc7ffbb3e": {
+        "position": [
+          -11361.088884129365,
+          8193.169415292354
+        ]
+      },
+      "8435a2e5f2c5a5e6": {
+        "position": [
+          -11350.904633650305,
+          8233.772110152257
+        ]
+      },
+      "8c21fd5cee36db95": {
+        "position": [
+          -11405.120422002068,
+          8261.428131843084
+        ]
+      },
+      "900c95bbd6c4ac43": {
+        "position": [
+          -11095.75155279503,
+          8372.86956521739
+        ]
+      },
+      "909323ce681e62e9": {
+        "position": [
+          -11254.966336937352,
+          8765.47442680776
+        ]
+      },
+      "90dfab965e7cd0b0": {
+        "position": [
+          -11083.329192546584,
+          8854.857142857143
+        ]
+      },
+      "9428980b7652d9ae": {
+        "position": [
+          -11298.23602484472,
+          8110.757763975154
+        ]
+      },
+      "99ad073eccab3cee": {
+        "position": [
+          -11518.111801242236,
+          8401.44099378882
+        ]
+      },
+      "a0bd951e72cb1793": {
+        "position": [
+          -11446.062111801242,
+          8300.819875776397
+        ]
+      },
+      "a14cce9103236193": {
+        "position": [
+          -11356.621118012423,
+          8625.043478260868
+        ]
+      },
+      "a55dc30b02eaf650": {
+        "position": [
+          -11399.34857688895,
+          8230.421950720087
+        ]
+      },
+      "ad6b6cc3606c662f": {
+        "position": [
+          -11186.542556510394,
+          8806.534728721745
+        ]
+      },
+      "adf20bc7cc022d5e": {
+        "position": [
+          -11182.708074534163,
+          7872.248447204968
+        ]
+      },
+      "ae60034d39f67d75": {
+        "position": [
+          -11319.975155279502,
+          8347.403726708075
+        ]
+      },
+      "aff618e2f66e6414": {
+        "position": [
+          -11288.298136645963,
+          8367.900621118011
+        ]
+      },
+      "b07ffdb79aa76e89": {
+        "position": [
+          -11290.782608695652,
+          8654.857142857143
+        ]
+      },
+      "b2446a66f187024b": {
+        "position": [
+          -11081.162407086855,
+          8369.627532837796
+        ]
+      },
+      "b7fd4e76a3653f0e": {
+        "position": [
+          -11415.006211180124,
+          8251.130434782608
+        ]
+      },
+      "bca917ec1deffa2f": {
+        "position": [
+          -11411.27950310559,
+          8463.552795031055
+        ]
+      },
+      "bf100ca0efaf27da": {
+        "position": [
+          -11302.225909562849,
+          8177.5753326731765
+        ]
+      },
+      "bf66811b8abef58c": {
+        "position": [
+          -11377.144472236723,
+          8211.918530176565
+        ]
+      },
+      "c263edb1fd401f7b": {
+        "position": [
+          -11499.478260869566,
+          8315.726708074533
+        ]
+      },
+      "c370c4d03c670255": {
+        "position": [
+          -11337.987577639751,
+          8716.968944099379
+        ]
+      },
+      "c464e19b3072b814": {
+        "position": [
+          -11294.509316770187,
+          8498.335403726707
+        ]
+      },
+      "cd4482661de35957": {
+        "position": [
+          -10780.223602484471,
+          7771.627329192546
+        ]
+      },
+      "cd4850ba4e8a38bc": {
+        "position": [
+          -11303.2049689441,
+          8176.596273291925
+        ]
+      },
+      "d06f39a545436446": {
+        "position": [
+          -11026.863211400563,
+          7841.540061463452
+        ]
+      },
+      "d4e8fb33049d6acb": {
+        "position": [
+          -11349.788819875777,
+          8317.5900621118
+        ]
+      },
+      "d64134c4a6ba2e70": {
+        "position": [
+          -10885.933309207467,
+          7856.724189629323
+        ]
+      },
+      "dad196753564a93b": {
+        "position": [
+          -11432.086956521738,
+          8278.459627329192
+        ]
+      },
+      "dbbeee55bd9be41d": {
+        "position": [
+          -11359.236351748938,
+          8226.481856815954
+        ]
+      },
+      "e07b8ccc2a8cb2aa": {
+        "position": [
+          -11376.496894409938,
+          8211.378881987577
+        ]
+      },
+      "e3940ec8988aad22": {
+        "position": [
+          -11057.242236024846,
+          7949.267080745341
+        ]
+      },
+      "e8f9c65e4a874ae1": {
+        "position": [
+          -10837.36645962733,
+          7904.546583850932
+        ]
+      },
+      "ea20ff0dc73329a3": {
+        "position": [
+          -11008.7950310559,
+          7798.95652173913
+        ]
+      },
+      "ea4ed040ae1e94e1": {
+        "position": [
+          -11283.851551978845,
+          8156.224255433763
+        ]
+      },
+      "eb1eef821bffde4f": {
+        "position": [
+          -11314.576548899131,
+          8730.802733809745
+        ]
+      },
+      "ec748aec6f5bd807": {
+        "position": [
+          -10986.434782608696,
+          7909.515527950311
+        ]
+      },
+      "ed32e3f385b478d6": {
+        "position": [
+          -11179.04640499496,
+          8495.909466358817
+        ]
+      },
+      "f01b459c04ddeb5e": {
+        "position": [
+          -11266.741944195204,
+          8138.214141977299
+        ]
+      },
+      "f04ac9e794c4ca51": {
+        "position": [
+          -11164.074534161491,
+          8278.459627329192
+        ]
+      },
+      "f42d003b1d6aeb0b": {
+        "position": [
+          -11314.385093167703,
+          8584.049689440993
+        ]
+      },
+      "f824dc28c4be8ed8": {
+        "position": [
+          -11128.330415579843,
+          8197.69005365344
+        ]
+      },
+      "fa1a537b25cb44fc": {
+        "position": [
+          -11256.0,
+          8126.906832298137
+        ]
+      },
+      "ff46de413e3300ef": {
+        "position": [
+          -11352.894409937888,
+          8396.47204968944
+        ]
+      }
+    },
+    "troncons": {
+      "03f51e5c83ef3fcc": {
+        "classe": "ruelle",
+        "de": "ae60034d39f67d75",
+        "vers": "4d2bd8a27494f206",
+        "points": [
+          [
+            -11319.354037267081,
+            8348.024844720496
+          ]
+        ],
+        "rayons": [
+          6.0
+        ],
+        "nom": "Kavala — traverse centre 3"
+      },
+      "04514ae6a2185773": {
+        "classe": "ruelle",
+        "de": "bf66811b8abef58c",
+        "vers": "b7fd4e76a3653f0e",
+        "points": [
+          [
+            -11385.19254658385,
+            8221.316770186335
+          ]
+        ],
+        "rayons": [
+          6.0
+        ],
+        "nom": "Kavala — liaison centre 2"
+      },
+      "059ef27e0b7d25a3": {
+        "classe": "rue",
+        "de": "bca917ec1deffa2f",
+        "vers": "ed32e3f385b478d6",
+        "points": [
+          [
+            -11352.894409937888,
+            8479.701863354037
+          ],
+          [
+            -11272.149068322982,
+            8485.91304347826
+          ],
+          [
+            -11202.583850931678,
+            8488.39751552795
+          ]
+        ],
+        "rayons": [
+          10.0,
+          10.0,
+          10.0
+        ],
+        "nom": "Kavala — traverse est"
+      },
+      "0ee2364813dfd03d": {
+        "classe": "route",
+        "de": "2f02fb615c63de2a",
+        "vers": "5a722120a415919d",
+        "points": [
+          [
+            -11264.695652173914,
+            8643.67701863354
+          ]
+        ],
+        "rayons": [
+          40.0
+        ],
+        "nom": "Kavala — axe principal"
+      },
+      "130bfb24ea77d48e": {
+        "classe": "rue",
+        "de": "d64134c4a6ba2e70",
+        "vers": "cd4482661de35957",
+        "points": [
+          [
+            -10837.36645962733,
+            7830.012422360248
+          ]
+        ],
+        "rayons": [
+          10.0
+        ],
+        "nom": "Kavala — boulevard de la place"
+      },
+      "160f856ea540012c": {
+        "classe": "rue",
+        "de": "a14cce9103236193",
+        "vers": "c370c4d03c670255",
+        "nom": "Kavala — promenade du port"
+      },
+      "16222822aa1eced6": {
+        "classe": "ruelle",
+        "de": "1763f539f05a0495",
+        "vers": "d4e8fb33049d6acb",
+        "points": [
+          [
+            -11376.496894409938,
+            8288.39751552795
+          ]
+        ],
+        "rayons": [
+          6.0
+        ],
+        "nom": "Kavala — liaison centre 1"
+      },
+      "19210d8b55981fac": {
+        "classe": "ruelle",
+        "de": "dbbeee55bd9be41d",
+        "vers": "8435a2e5f2c5a5e6",
+        "nom": "Kavala — traverse centre 2"
+      },
+      "1eb53b8a96076d2a": {
+        "classe": "ruelle",
+        "de": "fa1a537b25cb44fc",
+        "vers": "729534d024026881",
+        "points": [
+          [
+            -11218.732919254659,
+            8160.447204968944
+          ],
+          [
+            -11190.16149068323,
+            8176.596273291925
+          ]
+        ],
+        "rayons": [
+          6.0,
+          6.0
+        ],
+        "nom": "Kavala — rue haute 1"
+      },
+      "1ed8da130f2047dc": {
+        "classe": "ruelle",
+        "de": "56075f14bf28177d",
+        "vers": "d4e8fb33049d6acb",
+        "points": [
+          [
+            -11351.652173913044,
+            8315.726708074533
+          ]
+        ],
+        "rayons": [
+          6.0
+        ],
+        "nom": "Kavala — traverse centre 3"
+      },
+      "1f20408387a3e657": {
+        "classe": "rue",
+        "de": "f01b459c04ddeb5e",
+        "vers": "729534d024026881",
+        "points": [
+          [
+            -11249.788819875777,
+            8152.993788819876
+          ],
+          [
+            -11208.7950310559,
+            8185.291925465838
+          ]
+        ],
+        "rayons": [
+          10.0,
+          10.0
+        ],
+        "nom": "Kavala — route des hauteurs"
+      },
+      "23c8074eb3604094": {
+        "classe": "rue",
+        "de": "f824dc28c4be8ed8",
+        "vers": "b2446a66f187024b",
+        "points": [
+          [
+            -11069.664596273293,
+            8207.652173913044
+          ],
+          [
+            -11019.975155279502,
+            8252.372670807454
+          ],
+          [
+            -10996.372670807454,
+            8297.093167701863
+          ],
+          [
+            -10992.64596273292,
+            8335.602484472049
+          ],
+          [
+            -11039.85093167702,
+            8360.447204968943
+          ]
+        ],
+        "rayons": [
+          10.0,
+          10.0,
+          10.0,
+          10.0,
+          10.0
+        ],
+        "nom": "Kavala — route des hauteurs"
+      },
+      "25b475c3ae3ee840": {
+        "classe": "ruelle",
+        "de": "1657ffd847b0972e",
+        "vers": "1353f2a6f2602ce9",
+        "nom": "Kavala — liaison centre 4"
+      },
+      "263af7285b649027": {
+        "classe": "ruelle",
+        "de": "5a722120a415919d",
+        "vers": "377e7f68956de9e3",
+        "nom": "Kavala — rue des jardins"
+      },
+      "2eadc31427c84ba6": {
+        "classe": "rue",
+        "de": "53be400b27f8a6c5",
+        "vers": "b2446a66f187024b",
+        "points": [
+          [
+            -11100.72049689441,
+            8360.447204968943
+          ]
+        ],
+        "rayons": [
+          10.0
+        ],
+        "nom": "Kavala — traverse des quais"
+      },
+      "2f7cad7f1fa0c256": {
+        "classe": "ruelle",
+        "de": "c370c4d03c670255",
+        "vers": "eb1eef821bffde4f",
+        "nom": "Kavala — rue sud 4"
+      },
+      "32a63179ad2f4018": {
+        "classe": "rue",
+        "de": "bf66811b8abef58c",
+        "vers": "a55dc30b02eaf650",
+        "nom": "Kavala — front de mer nord"
+      },
+      "38a6ce6a0f2f2d58": {
+        "classe": "ruelle",
+        "de": "f42d003b1d6aeb0b",
+        "vers": "820202774b83e70d",
+        "nom": "Kavala — rue des jardins"
+      },
+      "3ba6c124438e0c78": {
+        "classe": "ruelle",
+        "de": "bf100ca0efaf27da",
+        "vers": "09a53d26e266a345",
+        "points": [
+          [
+            -11272.149068322982,
+            8207.652173913044
+          ],
+          [
+            -11242.335403726709,
+            8238.708074534161
+          ]
+        ],
+        "rayons": [
+          6.0,
+          6.0
+        ],
+        "nom": "Kavala — traverse centre 5"
+      },
+      "3c1181cb1368d14e": {
+        "classe": "ruelle",
+        "de": "1353f2a6f2602ce9",
+        "vers": "82b7c7d1435628e7",
+        "points": [
+          [
+            -11237.36645962733,
+            8294.608695652174
+          ]
+        ],
+        "rayons": [
+          6.0
+        ],
+        "nom": "Kavala — liaison centre 4"
+      },
+      "402e14f6330b7517": {
+        "classe": "ruelle",
+        "de": "820202774b83e70d",
+        "vers": "5a722120a415919d",
+        "points": [
+          [
+            -11256.0,
+            8592.745341614906
+          ]
+        ],
+        "rayons": [
+          6.0
+        ],
+        "nom": "Kavala — rue des jardins"
+      },
+      "411101c80069fee9": {
+        "classe": "rue",
+        "de": "9428980b7652d9ae",
+        "vers": "f01b459c04ddeb5e",
+        "nom": "Kavala — route des hauteurs"
+      },
+      "4821f71c566c1995": {
+        "classe": "rue",
+        "de": "830719bdc7ffbb3e",
+        "vers": "e07b8ccc2a8cb2aa",
+        "nom": "Kavala — front de mer nord"
+      },
+      "48610757809d1332": {
+        "classe": "ruelle",
+        "de": "1e8427c31b3ae98e",
+        "vers": "09a53d26e266a345",
+        "points": [
+          [
+            -11303.2049689441,
+            8193.987577639751
+          ],
+          [
+            -11270.906832298137,
+            8221.316770186335
+          ],
+          [
+            -11236.124223602485,
+            8248.645962732919
+          ]
+        ],
+        "rayons": [
+          6.0,
+          6.0,
+          6.0
+        ],
+        "nom": "Kavala — traverse centre 1"
+      },
+      "502cd4503b7a47c4": {
+        "classe": "rue",
+        "de": "cd4850ba4e8a38bc",
+        "vers": "ea4ed040ae1e94e1",
+        "nom": "Kavala — boulevard de la place"
+      },
+      "547ed985980b2bc7": {
+        "classe": "ruelle",
+        "de": "c464e19b3072b814",
+        "vers": "820202774b83e70d",
+        "points": [
+          [
+            -11282.08695652174,
+            8541.813664596273
+          ]
+        ],
+        "rayons": [
+          6.0
+        ],
+        "nom": "Kavala — rue sud 2"
+      },
+      "56282f6d3e34d3e1": {
+        "classe": "rue",
+        "de": "4c34e7b4e4c6eb3f",
+        "vers": "ff46de413e3300ef",
+        "points": [
+          [
+            -11403.826086956522,
+            8396.47204968944
+          ]
+        ],
+        "rayons": [
+          10.0
+        ],
+        "nom": "Kavala — traverse des quais"
+      },
+      "5ced44d10aeb880a": {
+        "classe": "ruelle",
+        "de": "d4e8fb33049d6acb",
+        "vers": "ae60034d39f67d75",
+        "nom": "Kavala — traverse centre 3"
+      },
+      "5d8d4ad60e59eb6f": {
+        "classe": "ruelle",
+        "de": "1353f2a6f2602ce9",
+        "vers": "f04ac9e794c4ca51",
+        "nom": "Kavala — traverse centre 5"
+      },
+      "5da26a01d44e01c8": {
+        "classe": "rue",
+        "de": "70531d7840e65040",
+        "vers": "dbbeee55bd9be41d",
+        "nom": "Kavala — boulevard de la place"
+      },
+      "5dda837fa815e02e": {
+        "classe": "rue",
+        "de": "b2446a66f187024b",
+        "vers": "767dc251022b85da",
+        "nom": "Kavala — traverse des quais"
+      },
+      "636d5954e2ad6087": {
+        "classe": "rue",
+        "de": "4c34e7b4e4c6eb3f",
+        "vers": "bca917ec1deffa2f",
+        "points": [
+          [
+            -11410.037267080745,
+            8403.925465838509
+          ]
+        ],
+        "rayons": [
+          10.0
+        ],
+        "nom": "Kavala — promenade du port"
+      },
+      "652c2c4782face20": {
+        "classe": "route",
+        "de": "ed32e3f385b478d6",
+        "vers": "53be400b27f8a6c5",
+        "points": [
+          [
+            -11178.981366459628,
+            8494.608695652174
+          ],
+          [
+            -11181.465838509317,
+            8434.981366459628
+          ]
+        ],
+        "rayons": [
+          40.0,
+          40.0
+        ],
+        "nom": "Kavala — axe principal"
+      },
+      "678a76460e31e37a": {
+        "classe": "rue",
+        "de": "e07b8ccc2a8cb2aa",
+        "vers": "bf66811b8abef58c",
+        "nom": "Kavala — front de mer nord"
+      },
+      "694c24252aa6279b": {
+        "classe": "ruelle",
+        "de": "ea20ff0dc73329a3",
+        "vers": "d64134c4a6ba2e70",
+        "points": [
+          [
+            -10937.987577639751,
+            7842.434782608695
+          ]
+        ],
+        "rayons": [
+          6.0
+        ],
+        "nom": "Kavala — rue nord 1"
+      },
+      "6b35299a116f1fce": {
+        "classe": "rue",
+        "de": "dad196753564a93b",
+        "vers": "a0bd951e72cb1793",
+        "nom": "Kavala — promenade du port"
+      },
+      "6ed325d7348fc5c6": {
+        "classe": "rue",
+        "de": "b2446a66f187024b",
+        "vers": "900c95bbd6c4ac43",
+        "nom": "Kavala — route des hauteurs"
+      },
+      "6f9d63fe1de3be02": {
+        "classe": "rue",
+        "de": "ea4ed040ae1e94e1",
+        "vers": "f01b459c04ddeb5e",
+        "nom": "Kavala — boulevard de la place"
+      },
+      "7118b014eb1512c9": {
+        "classe": "ruelle",
+        "de": "1f4af772ffbcfad1",
+        "vers": "d06f39a545436446",
+        "points": [
+          [
+            -11032.397515527951,
+            7853.6149068322975
+          ]
+        ],
+        "rayons": [
+          6.0
+        ],
+        "nom": "Kavala — rue de l'esplanade ouest"
+      },
+      "71c07e956d0c6bcd": {
+        "classe": "rue",
+        "de": "dbbeee55bd9be41d",
+        "vers": "35c1c533b9742b08",
+        "points": [
+          [
+            -11354.136645962733,
+            8222.55900621118
+          ]
+        ],
+        "rayons": [
+          10.0
+        ],
+        "nom": "Kavala — boulevard de la place"
+      },
+      "724dec725a1dfa7e": {
+        "classe": "rue",
+        "de": "adf20bc7cc022d5e",
+        "vers": "9428980b7652d9ae",
+        "points": [
+          [
+            -11197.6149068323,
+            7949.267080745341
+          ],
+          [
+            -11222.459627329194,
+            8017.590062111801
+          ],
+          [
+            -11258.48447204969,
+            8068.521739130434
+          ]
+        ],
+        "rayons": [
+          10.0,
+          10.0,
+          10.0
+        ],
+        "nom": "Kavala — front de mer nord"
+      },
+      "73c88aca77c8656e": {
+        "classe": "ruelle",
+        "de": "e07b8ccc2a8cb2aa",
+        "vers": "dbbeee55bd9be41d",
+        "nom": "Kavala — traverse centre 2"
+      },
+      "753152823107af82": {
+        "classe": "ruelle",
+        "de": "1f4af772ffbcfad1",
+        "vers": "ec748aec6f5bd807",
+        "nom": "Kavala — rue nord 3"
+      },
+      "7779e7b46df62372": {
+        "classe": "ruelle",
+        "de": "09a53d26e266a345",
+        "vers": "1353f2a6f2602ce9",
+        "points": [
+          [
+            -11211.27950310559,
+            8267.27950310559
+          ]
+        ],
+        "rayons": [
+          6.0
+        ],
+        "nom": "Kavala — traverse centre 5"
+      },
+      "7f725d90e8db9a83": {
+        "classe": "rue",
+        "de": "729534d024026881",
+        "vers": "f824dc28c4be8ed8",
+        "nom": "Kavala — route des hauteurs"
+      },
+      "8030c1b22c1665dd": {
+        "classe": "route",
+        "de": "5a722120a415919d",
+        "vers": "7a3646951a84bec4",
+        "points": [
+          [
+            -11236.124223602485,
+            8597.714285714284
+          ],
+          [
+            -11206.310559006211,
+            8569.142857142857
+          ]
+        ],
+        "rayons": [
+          40.0,
+          40.0
+        ],
+        "nom": "Kavala — axe principal"
+      },
+      "80aaab4fc29f3f40": {
+        "classe": "ruelle",
+        "de": "820202774b83e70d",
+        "vers": "b07ffdb79aa76e89",
+        "points": [
+          [
+            -11290.782608695652,
+            8592.745341614906
+          ]
+        ],
+        "rayons": [
+          6.0
+        ],
+        "nom": "Kavala — rue sud 2"
+      },
+      "8abc2c51f561c5f0": {
+        "classe": "ruelle",
+        "de": "adf20bc7cc022d5e",
+        "vers": "1f4af772ffbcfad1",
+        "points": [
+          [
+            -11118.111801242236,
+            7888.3975155279495
+          ],
+          [
+            -11054.757763975156,
+            7902.062111801242
+          ]
+        ],
+        "rayons": [
+          6.0,
+          6.0
+        ],
+        "nom": "Kavala — rue nord 3"
+      },
+      "8c66aa350b9f41b2": {
+        "classe": "ruelle",
+        "de": "5ea48ea460312150",
+        "vers": "ad6b6cc3606c662f",
+        "points": [
+          [
+            -11190.16149068323,
+            8812.621118012423
+          ]
+        ],
+        "rayons": [
+          6.0
+        ],
+        "nom": "Kavala — rue sud 7"
+      },
+      "8ca7860d216587de": {
+        "classe": "ruelle",
+        "de": "e3940ec8988aad22",
+        "vers": "1f4af772ffbcfad1",
+        "points": [
+          [
+            -11046.062111801242,
+            7905.788819875776
+          ]
+        ],
+        "rayons": [
+          6.0
+        ],
+        "nom": "Kavala — rue de l'esplanade ouest"
+      },
+      "8db15d01ea35674d": {
+        "classe": "rue",
+        "de": "a55dc30b02eaf650",
+        "vers": "b7fd4e76a3653f0e",
+        "nom": "Kavala — promenade du port"
+      },
+      "90aa5eb85d7f63f8": {
+        "classe": "rue",
+        "de": "c263edb1fd401f7b",
+        "vers": "dad196753564a93b",
+        "points": [
+          [
+            -11449.788819875777,
+            8289.639751552795
+          ]
+        ],
+        "rayons": [
+          10.0
+        ],
+        "nom": "Kavala — boulevard de la place"
+      },
+      "a2fd5eee6daab64a": {
+        "classe": "ruelle",
+        "de": "ae60034d39f67d75",
+        "vers": "aff618e2f66e6414",
+        "nom": "Kavala — liaison centre 1"
+      },
+      "a6a22c750e39544f": {
+        "classe": "rue",
+        "de": "a55dc30b02eaf650",
+        "vers": "1462a08ade011ece",
+        "points": [
+          [
+            -11421.217391304348,
+            8248.645962732919
+          ],
+          [
+            -11468.422360248447,
+            8279.701863354037
+          ]
+        ],
+        "rayons": [
+          10.0,
+          10.0
+        ],
+        "nom": "Kavala — front de mer nord"
+      },
+      "a7c8731dc1d4be68": {
+        "classe": "ruelle",
+        "de": "830719bdc7ffbb3e",
+        "vers": "bf66811b8abef58c",
+        "nom": "Kavala — liaison centre 2"
+      },
+      "a7edc6141ceeb1f6": {
+        "classe": "ruelle",
+        "de": "ad6b6cc3606c662f",
+        "vers": "90dfab965e7cd0b0",
+        "points": [
+          [
+            -11182.708074534163,
+            8808.894409937888
+          ],
+          [
+            -11123.080745341615,
+            8831.254658385093
+          ]
+        ],
+        "rayons": [
+          6.0,
+          6.0
+        ],
+        "nom": "Kavala — rue sud 4"
+      },
+      "ab9afa85b9b32616": {
+        "classe": "rue",
+        "de": "9428980b7652d9ae",
+        "vers": "003a3220bb8659b0",
+        "nom": "Kavala — front de mer nord"
+      },
+      "ad38d883d7783560": {
+        "classe": "rue",
+        "de": "757d77d4f51406aa",
+        "vers": "4c34e7b4e4c6eb3f",
+        "nom": "Kavala — promenade du port"
+      },
+      "ad540a53c68f2271": {
+        "classe": "ruelle",
+        "de": "ea4ed040ae1e94e1",
+        "vers": "bf100ca0efaf27da",
+        "nom": "Kavala — liaison centre 3"
+      },
+      "ae83f6845db9f758": {
+        "classe": "route",
+        "de": "7a3646951a84bec4",
+        "vers": "ed32e3f385b478d6",
+        "nom": "Kavala — axe principal"
+      },
+      "b35fc9cd50a00fe9": {
+        "classe": "rue",
+        "de": "b7fd4e76a3653f0e",
+        "vers": "dad196753564a93b",
+        "nom": "Kavala — promenade du port"
+      },
+      "b549ca033efbb110": {
+        "classe": "rue",
+        "de": "dad196753564a93b",
+        "vers": "8c21fd5cee36db95",
+        "nom": "Kavala — boulevard de la place"
+      },
+      "b9429c33b3ec68b0": {
+        "classe": "ruelle",
+        "de": "09a53d26e266a345",
+        "vers": "1657ffd847b0972e",
+        "nom": "Kavala — traverse centre 1"
+      },
+      "bca22f274b9a58c9": {
+        "classe": "ruelle",
+        "de": "909323ce681e62e9",
+        "vers": "ad6b6cc3606c662f",
+        "points": [
+          [
+            -11231.155279503106,
+            8779.080745341615
+          ]
+        ],
+        "rayons": [
+          6.0
+        ],
+        "nom": "Kavala — rue sud 4"
+      },
+      "bd4ca990b39bbf99": {
+        "classe": "rue",
+        "de": "9428980b7652d9ae",
+        "vers": "a55dc30b02eaf650",
+        "points": [
+          [
+            -11339.229813664597,
+            8151.751552795031
+          ],
+          [
+            -11376.496894409938,
+            8200.198757763974
+          ]
+        ],
+        "rayons": [
+          10.0,
+          10.0
+        ],
+        "nom": "Kavala — promenade du port"
+      },
+      "c40c313f9ab2e2af": {
+        "classe": "ruelle",
+        "de": "b7fd4e76a3653f0e",
+        "vers": "8c21fd5cee36db95",
+        "nom": "Kavala — traverse centre 3"
+      },
+      "c5ea0fa35a006b69": {
+        "classe": "rue",
+        "de": "99ad073eccab3cee",
+        "vers": "4c34e7b4e4c6eb3f",
+        "points": [
+          [
+            -11459.726708074535,
+            8386.534161490683
+          ]
+        ],
+        "rayons": [
+          10.0
+        ],
+        "nom": "Kavala — traverse des quais"
+      },
+      "c89b9fdda2833d67": {
+        "classe": "rue",
+        "de": "003a3220bb8659b0",
+        "vers": "830719bdc7ffbb3e",
+        "nom": "Kavala — front de mer nord"
+      },
+      "dc445103b9cb9492": {
+        "classe": "rue",
+        "de": "ed32e3f385b478d6",
+        "vers": "187afbdac391bf50",
+        "points": [
+          [
+            -11144.198757763976,
+            8507.031055900621
+          ],
+          [
+            -11094.509316770187,
+            8524.422360248447
+          ]
+        ],
+        "rayons": [
+          10.0,
+          10.0
+        ],
+        "nom": "Kavala — traverse est"
+      },
+      "dd5fa653454414cf": {
+        "classe": "ruelle",
+        "de": "ad6b6cc3606c662f",
+        "vers": "7fad619ee9485b4a",
+        "nom": "Kavala — rue sud 7"
+      },
+      "eedd8f08396c1e6e": {
+        "classe": "rue",
+        "de": "ec748aec6f5bd807",
+        "vers": "d64134c4a6ba2e70",
+        "points": [
+          [
+            -10911.900621118013,
+            7871.0062111801235
+          ]
+        ],
+        "rayons": [
+          10.0
+        ],
+        "nom": "Kavala — boulevard de la place"
+      },
+      "fa02c64a473825b2": {
+        "classe": "ruelle",
+        "de": "d64134c4a6ba2e70",
+        "vers": "e8f9c65e4a874ae1",
+        "points": [
+          [
+            -10874.633540372672,
+            7859.826086956521
+          ]
+        ],
+        "rayons": [
+          6.0
+        ],
+        "nom": "Kavala — rue nord 1"
+      },
+      "fe47928c4861a37f": {
+        "classe": "rue",
+        "de": "c370c4d03c670255",
+        "vers": "138731eba4745c16",
+        "nom": "Kavala — promenade du port"
+      }
+    }
+  }
+}
