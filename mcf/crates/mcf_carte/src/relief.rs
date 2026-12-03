@@ -334,9 +334,40 @@ pub struct ProfilLong {
     /// Portions plus raides que la pente maximale de la classe : intervalles `[début, fin]` d'abscisses (m), à
     /// signaler (la pente n'est pas imposée, voir `profil_troncon`).
     pub trop_raide: Vec<[f64; 2]>,
+    /// Dévers au départ des carrefours inclinés (0 à 2), voir [`ProfilLong::devers`].
+    pub devers: Vec<Devers>,
+}
+
+/// Dévers d'une route au départ d'un carrefour incliné : à la coupe, la chaussée a la pente en travers du plan du
+/// carrefour (sinon le bord du carrefour, incliné, et la chaussée, plate en travers, feraient une marche) ; elle la
+/// perd linéairement sur [`RACCORD_CARREFOUR_M`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Devers {
+    /// Milieu de la coupe (m).
+    pub origine: P2,
+    /// Direction de l'axe en s'éloignant du carrefour (unitaire).
+    pub axe: P2,
+    /// Pente en travers vers la gauche de `axe` (m par m).
+    pub pente: f64,
+    /// Demi-largeur de la plate-forme (m) : au-delà, le dévers garde la valeur du bord (référence des talus).
+    pub demi: f64,
 }
 
 impl ProfilLong {
+    /// Écart d'altitude dû au dévers en `p` (m), à ajouter à [`ProfilLong::altitude`] de l'abscisse de `p` : nul
+    /// sur l'axe et au-delà du raccord.
+    pub fn devers(&self, p: P2) -> f64 {
+        self.devers
+            .iter()
+            .map(|v| {
+                let r = [p[0] - v.origine[0], p[1] - v.origine[1]];
+                let d = r[0] * v.axe[0] + r[1] * v.axe[1];
+                let l = (-r[0] * v.axe[1] + r[1] * v.axe[0]).clamp(-v.demi, v.demi);
+                v.pente * l * (1.0 - d.max(0.0) / RACCORD_CARREFOUR_M).max(0.0)
+            })
+            .sum()
+    }
+
     /// Bandes dérivées suivant le profil vertical à 2 cm près aux stations de référence. Les sommets horizontaux
     /// et les coupes des carrefours sont obligatoires ; seules les stations supplémentaires sont adaptatives.
     /// La subdivision binaire borne le travail à O(n log n), même pour un profil très accidenté.
@@ -437,15 +468,76 @@ impl ProfilLong {
     }
 }
 
+/// Plan d'un carrefour : il épouse la pente du terrain (bornée à [`PENTE_MAX_CARREFOUR`]) au lieu d'être un plateau
+/// horizontal. Sur une pente douce, poser une route et ses carrefours ne déplace donc (presque) pas de terrain ; un
+/// plateau plat imposait un déblai d'un côté, un remblai de l'autre et un raccord raide à chaque bras.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PlanCarrefour {
+    /// Centre (position du nœud, m).
+    pub centre: P2,
+    /// Altitude au centre (m).
+    pub h: f64,
+    /// Pente `(dh/dx, dh/dz)`.
+    pub pente: [f64; 2],
+}
+
+impl PlanCarrefour {
+    /// Altitude du plan en `p` (prolongé au-delà de l'emprise pour les talus et les bras).
+    pub fn altitude(&self, p: P2) -> f64 {
+        self.h + self.pente[0] * (p[0] - self.centre[0]) + self.pente[1] * (p[1] - self.centre[1])
+    }
+}
+
+/// Pente maximale du plan d'un carrefour (8 %) : au-delà, le carrefour reste incliné de 8 % et ses bras se raccordent
+/// au terrain (voir `profil_troncon`).
+pub const PENTE_MAX_CARREFOUR: f64 = 0.08;
+
+/// Plan d'un nœud : moyenne et pente (moindres carrés) du relief sur une grille de 5 × 5 points couvrant
+/// l'emprise du carrefour (6 m de rayon au moins), pente bornée à [`PENTE_MAX_CARREFOUR`].
+fn plan_noeud(n: &crate::geometrie::GeoNoeud, relief: &Relief) -> PlanCarrefour {
+    let c = n.position;
+    let r = n
+        .carrefour
+        .emprise
+        .iter()
+        .map(|p| distance(*p, c))
+        .fold(6.0, f64::max);
+    let (mut somme, mut sx, mut sz, mut xx) = (0.0, 0.0, 0.0, 0.0);
+    for i in -2..=2 {
+        for j in -2..=2 {
+            let (dx, dz) = (f64::from(i) * r * 0.5, f64::from(j) * r * 0.5);
+            let h = relief.hauteur([c[0] + dx, c[1] + dz]);
+            somme += h;
+            sx += dx * h;
+            sz += dz * h;
+            xx += dx * dx;
+        }
+    }
+    // Grille symétrique : Σdx² = Σdz², Σdx·dz = 0.
+    let mut pente = [sx / xx, sz / xx];
+    let norme = (pente[0] * pente[0] + pente[1] * pente[1]).sqrt();
+    if norme > PENTE_MAX_CARREFOUR {
+        let k = PENTE_MAX_CARREFOUR / norme;
+        pente = [pente[0] * k, pente[1] * k];
+    }
+    PlanCarrefour {
+        centre: c,
+        h: somme / 25.0,
+        pente,
+    }
+}
+
 /// Altitudes du réseau : nœuds et profils en long.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AltitudesReseau {
-    /// Altitude de chaque nœud (carrefour plat).
+    /// Altitude de chaque nœud (au centre de son plan, voir [`AltitudesReseau::plans`]).
     pub noeuds: BTreeMap<Id, f64>,
+    /// Plan (incliné) de chaque nœud.
+    pub plans: BTreeMap<Id, PlanCarrefour>,
     /// Profil de chaque tronçon.
     pub troncons: BTreeMap<Id, ProfilLong>,
-    /// Altitudes imposées aux deux bouts de chaque profil quand il a été calculé (reprise incrémentale).
-    pub extremites: BTreeMap<Id, (Option<f64>, Option<f64>)>,
+    /// Plans imposés aux deux bouts de chaque profil quand il a été calculé (reprise incrémentale).
+    pub extremites: BTreeMap<Id, (Option<PlanCarrefour>, Option<PlanCarrefour>)>,
 }
 
 /// Pas d'échantillonnage des profils en long (m).
@@ -483,12 +575,9 @@ pub fn altitudes_reseau_depuis(
 ) -> AltitudesReseau {
     let mut alt = AltitudesReseau::default();
     for (id, n) in &geo.noeuds {
-        let p = n.position;
-        let mut s = 0.0;
-        for (dx, dz) in [(0.0, 0.0), (5.0, 0.0), (-5.0, 0.0), (0.0, 5.0), (0.0, -5.0)] {
-            s += relief.hauteur([p[0] + dx, p[1] + dz]);
-        }
-        alt.noeuds.insert(*id, s / 5.0);
+        let plan = plan_noeud(n, relief);
+        alt.noeuds.insert(*id, plan.h);
+        alt.plans.insert(*id, plan);
     }
     // Marge : `hauteur` lit les échantillons voisins du point.
     let marge = relief.resolution * 1.5;
@@ -496,7 +585,7 @@ pub fn altitudes_reseau_depuis(
         let Some(t) = reseau.troncons.get(id) else {
             continue;
         };
-        let (ha, hb) = (alt.noeuds.get(&t.de).copied(), alt.noeuds.get(&t.vers).copied());
+        let (ha, hb) = (alt.plans.get(&t.de).copied(), alt.plans.get(&t.vers).copied());
         let repris = reprise.and_then(|r| {
             let ancien = r.altitudes.troncons.get(id)?;
             let meme = r.geo.troncons.get(id) == Some(g)
@@ -537,8 +626,8 @@ pub fn englobant(points: &[P2]) -> [P2; 2] {
 /// plusieurs dizaines de mètres et le terrassement le défigurait.)
 fn profil_troncon(
     g: &crate::geometrie::GeoTroncon,
-    ha: Option<f64>,
-    hb: Option<f64>,
+    ha: Option<PlanCarrefour>,
+    hb: Option<PlanCarrefour>,
     relief: &Relief,
     profils: &TableProfils,
 ) -> ProfilLong {
@@ -550,17 +639,19 @@ fn profil_troncon(
     // Échantillons tenus : plat du carrefour de départ jusqu'à un pas après son recul (l'altitude au bout de la
     // chaussée interpole deux échantillons tenus : exactement celle du carrefour), de même à l'arrivée.
     let (fin_plat_a, debut_plat_b) = (g.recul_debut + pas, g.longueur - g.recul_fin - pas);
-    // Tronçon court entre deux carrefours : pas la place de raccorder au terrain, pente régulière entre les plats.
+    let point = |d: f64| mcf_geo::point_a(&g.axe, d.clamp(0.0, g.longueur)).unwrap_or(g.axe[0]);
+    // Tronçon court entre deux carrefours : pas la place de raccorder au terrain, pente régulière entre les plans.
     let court = debut_plat_b - fin_plat_a < 2.0 * pas;
     let tenu: Vec<Option<f64>> = (0..=n)
         .map(|i| {
             let d = i as f64 * pas;
             match (ha, hb) {
-                (Some(a), _) if i == 0 || d < fin_plat_a => Some(a),
-                (_, Some(b)) if i == n || d > debut_plat_b => Some(b),
+                (Some(a), _) if i == 0 || d < fin_plat_a => Some(a.altitude(point(d))),
+                (_, Some(b)) if i == n || d > debut_plat_b => Some(b.altitude(point(d))),
                 (Some(a), Some(b)) if court => {
+                    let (va, vb) = (a.altitude(point(fin_plat_a)), b.altitude(point(debut_plat_b)));
                     let t = ((d - fin_plat_a) / (debut_plat_b - fin_plat_a).max(1e-9)).clamp(0.0, 1.0);
-                    Some(a + (b - a) * t)
+                    Some(va + (vb - va) * t)
                 }
                 _ => None,
             }
@@ -590,6 +681,34 @@ fn profil_troncon(
         }
         tenir(&mut h);
     }
+    // Raccord en sortie de carrefour : la route part dans le prolongement du plan du carrefour et rejoint le profil
+    // du terrain sur [`RACCORD_CARREFOUR_M`] (déblai ou remblai entre les deux, talutés). Sur une pente plus douce
+    // que [`PENTE_MAX_CARREFOUR`], plan et terrain se confondent : rien ne bouge. Sans raccord, un carrefour en haut
+    // d'une pente finissait en marche : le plat tenu puis l'altitude du terrain (−4,5 m sur 6 m mesurés).
+    if !court {
+        let fondu = |x: f64| {
+            let t = (x / RACCORD_CARREFOUR_M).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        for (i, hi) in h.iter_mut().enumerate() {
+            let d = i as f64 * pas;
+            // Seulement au bout d'un vrai carrefour (un plateau, donc un recul) ; une impasse suit le terrain.
+            if let Some(a) = ha
+                && g.recul_debut > 0.0
+                && d > fin_plat_a
+            {
+                let base = a.altitude(point(d));
+                *hi = base + (*hi - base) * fondu(d - fin_plat_a);
+            }
+            if let Some(b) = hb
+                && g.recul_fin > 0.0
+                && d < debut_plat_b
+            {
+                let base = b.altitude(point(d));
+                *hi = base + (*hi - base) * fondu(debut_plat_b - d);
+            }
+        }
+    }
     // Portions plus raides que la classe ne le permet, pente mesurée sur [`BASE_PENTE_M`] (pas sur un seul pas : le
     // bruit de la maille du relief), en intervalles d'abscisses fusionnés.
     let pente_max = profils.get(g.classe).pente_max;
@@ -604,9 +723,40 @@ fn profil_troncon(
             }
         }
     }
-    ProfilLong { pas, h, trop_raide }
+    // Dévers aux bouts tenus par un carrefour incliné.
+    let mut devers = Vec::new();
+    for (plan, s, vers) in [
+        (ha.filter(|_| g.recul_debut > 0.0), g.recul_debut, 1.0),
+        (hb.filter(|_| g.recul_fin > 0.0), g.longueur - g.recul_fin, -1.0),
+    ] {
+        let Some(plan) = plan else { continue };
+        let o = point(s);
+        let q = point(s + vers * 0.5);
+        let l = distance(o, q);
+        if l < 1e-6 {
+            continue;
+        }
+        let axe = [(q[0] - o[0]) / l, (q[1] - o[1]) / l];
+        let pente = -plan.pente[0] * axe[1] + plan.pente[1] * axe[0];
+        if pente.abs() > 1e-6 {
+            devers.push(Devers {
+                origine: o,
+                axe,
+                pente,
+                demi: profils.get(g.classe).emprise_m() * 0.5 + banquette(relief.resolution),
+            });
+        }
+    }
+    ProfilLong {
+        pas,
+        h,
+        trop_raide,
+        devers,
+    }
 }
 
+/// Longueur du raccord entre le plateau d'un carrefour et le profil du terrain (m), voir `profil_troncon`.
+pub const RACCORD_CARREFOUR_M: f64 = 24.0;
 /// Longueur sur laquelle la pente d'une route est mesurée pour la signaler (m).
 pub const BASE_PENTE_M: f64 = 10.0;
 /// Demi-fenêtre de lissage du profil en long (m) : deux mailles d'un relief à 4 m.
@@ -616,15 +766,73 @@ pub const TALUS: f64 = 3.0;
 /// Largeur maximale d'un talus (m). Au-delà de `TALUS_MAX_M / TALUS` de dénivelé, le talus se raidit (il reste
 /// raccordé en douceur) ; un ouvrage d'art (pont, tranchée couverte) sera alors le bon outil.
 pub const TALUS_MAX_M: f64 = 120.0;
-/// Accotement terrassé de chaque côté de l'emprise (m).
+/// Accotement terrassé de chaque côté de l'emprise (m), au moins : voir [`banquette`].
 pub const BANQUETTE_M: f64 = 1.0;
+
+/// Accotement plat réellement terrassé de chaque côté de l'emprise sur un relief de pas `resolution` (m) : au moins
+/// la diagonale d'une maille. Le terrain affiché est fait de triangles entre échantillons ; si un échantillon de talus
+/// (plus haut que la route en déblai) est sommet d'un triangle qui passe sous la chaussée, ce triangle remonte au
+/// travers de la route (bandes de terrain sur la chaussée dans les pentes). Avec cet accotement, tout triangle qui
+/// touche l'emprise n'a que des sommets à l'altitude de la route.
+pub fn banquette(resolution: f64) -> f64 {
+    BANQUETTE_M.max(resolution * std::f64::consts::SQRT_2)
+}
 /// Côté des blocs de terrain recalculés ensemble (échantillons) : 32 × 4 m = 128 m sur une carte à 4 m.
 pub const BLOC_TERRAIN: usize = 32;
 
 /// Portée maximale du terrassement d'une route de cette classe autour de son axe (m) : au-delà, le terrain final
 /// est le relief source.
-pub fn portee_terrassement(profils: &TableProfils, classe: mcf_geo::ClasseRoute) -> f64 {
-    profils.get(classe).emprise_m() * 0.5 + BANQUETTE_M + TALUS_MAX_M
+pub fn portee_terrassement(profils: &TableProfils, classe: mcf_geo::ClasseRoute, resolution: f64) -> f64 {
+    profils.get(classe).emprise_m() * 0.5 + banquette(resolution) + TALUS_MAX_M
+}
+
+/// Portée des talus propres d'un carrefour au-delà de son accotement (m). Courte : plus loin, ce sont ses bras qui
+/// terrassent. (Portée de 120 m mesurée : le plan incliné prolongé relevait du terrain que la route laissait
+/// naturel, jusqu'à une paroi de 76° à 30 m du carrefour sur une pente de 30 %.)
+pub const TALUS_CARREFOUR_M: f64 = 30.0;
+
+/// Portée du terrassement autour de l'emprise d'un carrefour (m) : son plateau, son accotement, puis ses talus.
+pub fn portee_carrefour(resolution: f64) -> f64 {
+    banquette(resolution) + TALUS_CARREFOUR_M
+}
+
+/// Terrain d'un échantillon `p` autour d'un carrefour (emprise `poly`, fermée dans `anneau`, de centre `c` et rayon
+/// `r`) de plan `plan`, sur le terrain naturel `h_src` : `(clé, altitude)`, ou `None` s'il n'est pas touché ou si
+/// un élément plus prioritaire (`meilleur`, plus petite clé) le tient déjà. La clé est la distance au bord de la
+/// partie plate, comme pour les routes. Dans l'emprise : le plateau (toujours prioritaire) ; autour : accotement plat
+/// puis talus, comme le long d'une route (le plateau ne se termine plus par une marche verticale dans une pente).
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn cellule_carrefour(
+    p: P2,
+    poly: &[P2],
+    anneau: &[P2],
+    c: P2,
+    r: f64,
+    plan: &PlanCarrefour,
+    h_src: f64,
+    banq: f64,
+    meilleur: f32,
+) -> Option<(f32, f32)> {
+    let h = plan.altitude(p);
+    if mcf_geo::polygone::contient(poly, p) {
+        return Some((f32::NEG_INFINITY, h as f32));
+    }
+    // Borne basse bon marché avant la distance exacte au contour.
+    let borne = distance(p, c) - r;
+    if borne > banq + TALUS_CARREFOUR_M || ((borne - banq) as f32) >= meilleur {
+        return None;
+    }
+    let d = mcf_geo::distance_polyligne(p, anneau);
+    if d > banq + TALUS_CARREFOUR_M || ((d - banq) as f32) >= meilleur {
+        return None;
+    }
+    let hh = if d <= banq {
+        h
+    } else {
+        talus_jusqua(h_src, h, d - banq, TALUS_CARREFOUR_M)?
+    };
+    Some(((d - banq) as f32, hh as f32))
 }
 
 impl Relief {
@@ -732,13 +940,14 @@ fn terrasser_blocs(
 ) {
     // Copies locales : la boucle par échantillon ne relit rien à travers des références.
     let (nx, res, o) = (source.nx, source.resolution, source.origine);
+    let banq = banquette(res);
     let h_source: &[f32] = &source.h;
     let h_sortie: &mut [f32] = &mut sortie.h;
     for (id, g) in &geo.troncons {
         let Some(profil) = alt.troncons.get(id) else {
             continue;
         };
-        let w = profils.get(g.classe).emprise_m() * 0.5 + BANQUETTE_M;
+        let w = profils.get(g.classe).emprise_m() * 0.5 + banq;
         let portee = w + TALUS_MAX_M;
         let mut abscisse = 0.0;
         for s in g.axe.windows(2) {
@@ -762,17 +971,21 @@ fn terrasser_blocs(
                     let p = [o[0] + ix as f64 * res, o[1] + iz as f64 * res];
                     let (q, t) = projection(p, a, b);
                     let d = distance(p, q);
-                    if d > portee || (d as f32) >= meilleur {
+                    // Clé de priorité : distance au bord de la plate-forme (négative dessus), la même pour les
+                    // carrefours (voir `cellule_carrefour`) : la chaussée l'emporte toujours sur un accotement voisin.
+                    if d > portee || ((d - w) as f32) >= meilleur {
                         return None;
                     }
-                    let route = profil.altitude(da + (db - da) * t);
+                    let route = profil.altitude(da + (db - da) * t) + profil.devers(p);
                     let h_src = f64::from(h_source[iz * nx + ix]);
                     let h = if d <= w {
                         route
                     } else {
-                        talus(h_src, route, d - w)?
+                        // Terrain laissé naturel : la route la plus proche le revendique quand même (voir
+                        // `terrain_final`).
+                        talus(h_src, route, d - w).unwrap_or(h_src)
                     };
-                    Some((d as f32, h as f32))
+                    Some(((d - w) as f32, h as f32))
                 };
                 meilleurs.visiter(zone, |ix, iz, meilleur| {
                     if let Some((d, h)) = cellule(ix, iz, *meilleur) {
@@ -786,16 +999,21 @@ fn terrasser_blocs(
     }
     for (id, n) in &geo.noeuds {
         let poly = &n.carrefour.emprise;
-        let Some(&h) = alt.noeuds.get(id) else { continue };
+        let Some(&plan) = alt.plans.get(id) else { continue };
         if poly.is_empty() {
             continue;
         }
         let c = mcf_geo::polygone::centroide(poly);
         let r = poly.iter().map(|p| distance(*p, c)).fold(0.0, f64::max);
-        let zone = source.zone_disque(c, r);
-        meilleurs.visiter(zone, |ix, iz, _| {
-            if mcf_geo::polygone::contient(poly, [o[0] + ix as f64 * res, o[1] + iz as f64 * res]) {
-                h_sortie[iz * nx + ix] = h as f32;
+        let mut anneau = poly.clone();
+        anneau.push(poly[0]);
+        let zone = source.zone_disque(c, r + banq + TALUS_CARREFOUR_M);
+        meilleurs.visiter(zone, |ix, iz, meilleur| {
+            let p = [o[0] + ix as f64 * res, o[1] + iz as f64 * res];
+            let h_src = f64::from(h_source[iz * nx + ix]);
+            if let Some((d, hh)) = cellule_carrefour(p, poly, &anneau, c, r, &plan, h_src, banq, *meilleur) {
+                *meilleur = d;
+                h_sortie[iz * nx + ix] = hh;
             }
         });
     }
@@ -811,11 +1029,12 @@ pub fn terrain_final(
 ) -> Relief {
     let mut sortie = source.clone();
     let mut meilleur = vec![f32::INFINITY; source.h.len()];
+    let banq = banquette(source.resolution);
     for (id, g) in &geo.troncons {
         let Some(profil) = alt.troncons.get(id) else {
             continue;
         };
-        let w = profils.get(g.classe).emprise_m() * 0.5 + BANQUETTE_M;
+        let w = profils.get(g.classe).emprise_m() * 0.5 + banq;
         let mut abscisse = 0.0;
         for s in g.axe.windows(2) {
             let l = distance(s[0], s[1]);
@@ -844,20 +1063,20 @@ pub fn terrain_final(
                             continue;
                         }
                         let i = source.index(ix, iz);
-                        if (d as f32) >= meilleur[i] {
+                        if ((d - w) as f32) >= meilleur[i] {
                             continue;
                         }
-                        let route = profil.altitude(da + (db - da) * t);
+                        let route = profil.altitude(da + (db - da) * t) + profil.devers(p);
                         let h_src = f64::from(source.h[i]);
                         let h = if d <= w {
                             route
                         } else {
-                            match talus(h_src, route, d - w) {
-                                Some(h) => h,
-                                None => continue,
-                            }
+                            // Terrain laissé naturel : la route la plus proche décide quand même. Sinon une route
+                            // plus lointaine imposait ici son talus, juste à côté d'échantillons que la proche tenait :
+                            // paroi de 76° mesurée sur une pente de 30 %.
+                            talus(h_src, route, d - w).unwrap_or(h_src)
                         };
-                        meilleur[i] = d as f32;
+                        meilleur[i] = (d - w) as f32;
                         sortie.h[i] = h as f32;
                     }
                 }
@@ -867,18 +1086,25 @@ pub fn terrain_final(
     }
     for (id, n) in &geo.noeuds {
         let poly = &n.carrefour.emprise;
-        let Some(&h) = alt.noeuds.get(id) else { continue };
+        let Some(&plan) = alt.plans.get(id) else { continue };
         if poly.is_empty() {
             continue;
         }
         let c = mcf_geo::polygone::centroide(poly);
         let r = poly.iter().map(|p| distance(*p, c)).fold(0.0, f64::max);
-        let zone = source.zone_disque(c, r);
+        let mut anneau = poly.clone();
+        anneau.push(poly[0]);
+        let zone = source.zone_disque(c, r + banq + TALUS_CARREFOUR_M);
         for iz in zone.z0..zone.z1 {
             for ix in zone.x0..zone.x1 {
-                if mcf_geo::polygone::contient(poly, source.position(ix, iz)) {
-                    let i = source.index(ix, iz);
-                    sortie.h[i] = h as f32;
+                let i = source.index(ix, iz);
+                let p = source.position(ix, iz);
+                let h_src = f64::from(source.h[i]);
+                if let Some((d, hh)) =
+                    cellule_carrefour(p, poly, &anneau, c, r, &plan, h_src, banq, meilleur[i])
+                {
+                    meilleur[i] = d;
+                    sortie.h[i] = hh;
                 }
             }
         }
@@ -896,7 +1122,13 @@ pub fn terrain_final(
 /// faisait monter).
 #[inline]
 fn talus(h_src: f64, route: f64, ecart: f64) -> Option<f64> {
-    let reste = 1.0 - ecart / TALUS_MAX_M;
+    talus_jusqua(h_src, route, ecart, TALUS_MAX_M)
+}
+
+/// [`talus`] dont la borne s'élargit jusqu'à ne plus rien contraindre à `portee` m (au lieu de [`TALUS_MAX_M`]).
+#[inline]
+fn talus_jusqua(h_src: f64, route: f64, ecart: f64, portee: f64) -> Option<f64> {
+    let reste = 1.0 - ecart / portee;
     if reste <= 0.0 {
         return None;
     }
@@ -1195,6 +1427,131 @@ mod tests {
         assert_eq!(fin.hauteur([10.0, 100.0]), src.hauteur([10.0, 100.0]));
     }
 
+    /// Carrefour sur une pente de 30 % : pas de terrain au-dessus de la chaussée (sur toute sa largeur, jusqu'à
+    /// la diagonale d'une maille au-delà), pas de marche entre le plateau et ses bras, et le terrain autour du plateau
+    /// reste talutée (pas de paroi verticale).
+    #[test]
+    fn carrefour_sur_une_pente_sans_marche_ni_terrain_sur_la_chaussee() {
+        let m = m();
+        let mut src = Relief::plat(&m, 0.0);
+        for iz in 0..src.nz {
+            for ix in 0..src.nx {
+                let p = src.position(ix, iz);
+                let i = src.index(ix, iz);
+                src.h[i] = (p[0] * 0.3 + 60.0) as f32;
+            }
+        }
+        let mut res = Reseau::default();
+        res.tracer(ClasseRoute::Rue, &[[-100.0, 0.0], [100.0, 0.0]], 2.0, &m)
+            .expect("rue");
+        res.tracer(ClasseRoute::Rue, &[[0.0, -100.0], [0.0, 100.0]], 2.0, &m)
+            .expect("rue en travers");
+        let geo = geometrie::calculer(&res, &m.profils);
+        let alt = altitudes_reseau(&res, &geo, &src, &m.profils);
+        let fin = terrain_final(&src, &geo, &alt, &m.profils);
+        // Chaque bras : profil continu (pas plus de 2 m par pas de 2 m, même au bout du plateau) et terrain sous la
+        // chaussée.
+        for (id, g) in &geo.troncons {
+            let profil = &alt.troncons[id];
+            for w in profil.h.windows(2) {
+                assert!(
+                    (w[1] - w[0]).abs() <= 1.0 * profil.pas + 1e-6,
+                    "marche de {} m",
+                    w[1] - w[0]
+                );
+            }
+            let demi = m.profils.get(g.classe).emprise_m() * 0.5;
+            // La chaussée commence à la coupe du carrefour (dedans, c'est la surface du carrefour).
+            let mut d = g.recul_debut;
+            while d <= g.longueur - g.recul_fin {
+                let p = mcf_geo::point_a(&g.axe, d).expect("point");
+                let q = mcf_geo::point_a(&g.axe, (d + 0.5).min(g.longueur)).expect("point");
+                let l = distance(p, q).max(1e-9);
+                let n = [-(q[1] - p[1]) / l, (q[0] - p[0]) / l];
+                for o in [-demi, -demi * 0.5, 0.0, demi * 0.5, demi] {
+                    let q = [p[0] + n[0] * o, p[1] + n[1] * o];
+                    let (t, r) = (fin.hauteur(q), profil.altitude(d) + profil.devers(q));
+                    assert!(
+                        t <= r + 0.3,
+                        "terrain {t} au-dessus de la route ({r}) à {d} m, écart {o}"
+                    );
+                }
+                d += 3.0;
+            }
+        }
+        // Autour du carrefour : pente du terrain final bornée entre échantillons voisins (talus à 1 pour 3 et pente
+        // naturelle de 30 % et raccord cumulés). Mesuré : 1,84 sur la bissectrice de deux bras (bascule d une route à
+        // l autre, pli à fondre) ; avant : 4,13 et une marche verticale au bout du plateau.
+        let z = fin.zone_disque([0.0, 0.0], 60.0);
+        let (mut pire, mut ou) = (0.0, [0.0; 2]);
+        for iz in z.z0..z.z1 - 1 {
+            for ix in z.x0..z.x1 - 1 {
+                let h = fin.h[fin.index(ix, iz)];
+                for j in [fin.index(ix + 1, iz), fin.index(ix, iz + 1)] {
+                    let pente = f64::from((fin.h[j] - h).abs()) / fin.resolution;
+                    if pente > pire {
+                        (pire, ou) = (pente, fin.position(ix, iz));
+                    }
+                }
+            }
+        }
+        assert!(pire <= 2.0, "pente de {pire:.2} en {ou:?}");
+    }
+
+    /// Pente douce (6 %, sous [`PENTE_MAX_CARREFOUR`]) : poser deux rues qui se croisent ne déplace presque pas le
+    /// terrain. La rue qui descend la pente le laisse intact ; celle qui la longe n'aplanit que sa largeur (pas de
+    /// dévers) ; le carrefour suit la pente au lieu d'imposer un plateau.
+    #[test]
+    fn route_sur_pente_douce_sans_bouger_le_terrain() {
+        let m = m();
+        let mut src = Relief::plat(&m, 0.0);
+        let pente = 0.06;
+        for iz in 0..src.nz {
+            for ix in 0..src.nx {
+                let p = src.position(ix, iz);
+                let i = src.index(ix, iz);
+                src.h[i] = (p[0] * pente + 40.0) as f32;
+            }
+        }
+        let mut res = Reseau::default();
+        res.tracer(ClasseRoute::Rue, &[[-100.0, 0.0], [100.0, 0.0]], 2.0, &m)
+            .expect("rue dans la pente");
+        res.tracer(ClasseRoute::Rue, &[[0.0, -100.0], [0.0, 100.0]], 2.0, &m)
+            .expect("rue le long de la pente");
+        let geo = geometrie::calculer(&res, &m.profils);
+        let alt = altitudes_reseau(&res, &geo, &src, &m.profils);
+        let fin = terrain_final(&src, &geo, &alt, &m.profils);
+        // Le plan du carrefour a la pente du terrain.
+        let plan = alt
+            .plans
+            .values()
+            .find(|p| distance(p.centre, [0.0, 0.0]) < 1.0)
+            .expect("carrefour");
+        assert!(
+            (plan.pente[0] - pente).abs() < 0.005 && plan.pente[1].abs() < 0.005,
+            "{plan:?}"
+        );
+        // Écart au terrain naturel : au plus la demi-largeur aplanie de la rue qui longe la pente × la pente.
+        let demi = m.profils.get(ClasseRoute::Rue).emprise_m() * 0.5 + banquette(src.resolution);
+        let tolere = demi * pente + 0.05;
+        let mut pire: f64 = 0.0;
+        for (a, b) in fin.h.iter().zip(&src.h) {
+            pire = pire.max(f64::from((a - b).abs()));
+        }
+        assert!(
+            pire <= tolere,
+            "terrain déplacé de {pire:.2} m (toléré {tolere:.2})"
+        );
+        // Loin de la rue qui longe la pente (x > 20 m) et du bout au bord de la carte, sur la rue qui descend : terrain
+        // intact.
+        for x in [30.0, 60.0, 75.0] {
+            for z in [-6.0, 0.0, 6.0] {
+                let e = (fin.hauteur([x, z]) - src.hauteur([x, z])).abs();
+                assert!(e < 0.05, "terrain déplacé de {e:.2} m en ({x}, {z})");
+            }
+        }
+    }
+
     /// Case en selle (deux coins hauts en diagonale) : le maillage affiché coupe par la diagonale (x1, z0)–(x0, z1),
     /// l'interpolation bilinéaire passe 1 m plus bas au centre. `hauteur_maillage` suit les triangles.
     #[test]
@@ -1256,7 +1613,8 @@ mod tests {
                     continue;
                 }
                 carrefours += 1;
-                let marche = (p.altitude(s) - alt.noeuds[&noeud]).abs();
+                let q = mcf_geo::point_a(&g.axe, s).expect("point");
+                let marche = (p.altitude(s) - alt.plans[&noeud].altitude(q)).abs();
                 assert!(marche < 1e-6, "marche de {marche:.3} m au carrefour");
             }
             // Loin des carrefours, la chaussée colle au relief sculpté (lissage de quelques mètres seulement).
