@@ -126,6 +126,58 @@ impl Surface {
             Self::Quai => [168, 154, 132],
         }
     }
+
+    /// Adhérence relative d'un pneu sur ce revêtement **sec** (1 = bitume sec, la référence des fiches de véhicules,
+    /// voir `mcf_vehicule::sol::Contact::adherence`). Ordres de grandeur des coefficients pneu / sol usuels (bitume
+    /// sec 0,9 à 1 ; pavés 0,75 ; gravier 0,55 à 0,6 ; terre 0,6 à 0,7 ; sable meuble 0,4 à 0,5) : à affiner aux essais.
+    pub const fn adherence(self) -> f32 {
+        match self {
+            Self::Bitume => 1.0,
+            Self::Gravier => 0.6,
+            Self::Dalles => 0.8,
+            Self::Paves => 0.75,
+            Self::Beton => 0.95,
+            Self::Terre => 0.65,
+            Self::Sable => 0.45,
+            Self::Quai => 0.8,
+        }
+    }
+
+    /// Adhérence relative sur ce revêtement **détrempé** (même référence que [`Surface::adherence`]). La pierre
+    /// polie (dalles, pavés, quai) devient glissante, la terre tourne à la boue, le sable mouillé se tasse.
+    pub const fn adherence_mouillee(self) -> f32 {
+        match self {
+            Self::Bitume => 0.7,
+            Self::Gravier => 0.55,
+            Self::Dalles => 0.5,
+            Self::Paves => 0.5,
+            Self::Beton => 0.7,
+            Self::Terre => 0.4,
+            Self::Sable => 0.55,
+            Self::Quai => 0.5,
+        }
+    }
+
+    /// Adhérence relative selon le mouillage (0 = sec, 1 = détrempé ; borné).
+    pub fn adherence_a(self, mouillage: f32) -> f32 {
+        let m = if mouillage.is_finite() {
+            mouillage.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.adherence() + (self.adherence_mouillee() - self.adherence()) * m
+    }
+
+    /// Famille de sons de pas et de roulement (clé stable, choisie par le jeu dans sa banque de sons).
+    pub const fn son(self) -> &'static str {
+        match self {
+            Self::Bitume | Self::Beton => "dur",
+            Self::Dalles | Self::Paves | Self::Quai => "pierre",
+            Self::Gravier => "gravier",
+            Self::Terre => "terre",
+            Self::Sable => "sable",
+        }
+    }
 }
 
 /// Un bloc de [`COTE_BLOC`]² texels `[code de surface, couverture]`, rangés par lignes (z puis x).
@@ -197,8 +249,28 @@ fn lisse(a: f64, b: f64, x: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Tirage pseudo-aléatoire déterministe (0 à 1) d'un texel pour un coup de pinceau : `coup` change à chaque coup,
+/// pour que les coups successifs gagnent d'autres texels.
+fn tirage(tx: i64, tz: i64, coup: u64) -> f64 {
+    let mut x = (tx as u64)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .wrapping_add((tz as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F))
+        .wrapping_add(coup.wrapping_mul(0x1656_67B1_9E37_79F9));
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^= x >> 31;
+    (x >> 11) as f64 / (1u64 << 53) as f64
+}
+
 /// Applique `surface` (`None` : gomme) avec le poids `w` (0 à 1) à un texel. Renvoie vrai s'il a changé.
-fn appliquer(t: &mut [u8; 2], surface: Option<Surface>, w: f64) -> bool {
+///
+/// Sur un **autre** revêtement, le texel (un seul code) bascule entier vers le nouveau avec la probabilité `w`
+/// (`tirage` : son tirage pour ce coup) et garde au moins sa couverture : peindre du gravier sur des pavés ne fait
+/// jamais réapparaître le terrain, un pinceau doux sème le nouveau revêtement texel par texel (le rendu fond ce semis
+/// par hauteur) et les coups successifs s'accumulent.
+fn appliquer(t: &mut [u8; 2], surface: Option<Surface>, w: f64, tirage: f64) -> bool {
     let avant = *t;
     let cov = f64::from(t[1]);
     *t = match surface {
@@ -209,16 +281,8 @@ fn appliquer(t: &mut [u8; 2], surface: Option<Surface>, w: f64) -> bool {
         Some(s) if t[0] == s.code() || t[1] == 0 => {
             [s.code(), (cov + (255.0 - cov) * w).ceil().min(255.0) as u8]
         }
-        Some(s) => {
-            // Une autre surface : elle recule, la nouvelle prend la place dès qu'elle domine.
-            let reste = cov * (1.0 - w);
-            let neuve = 255.0 * w;
-            if neuve >= reste {
-                [s.code(), neuve.ceil().min(255.0) as u8]
-            } else {
-                [t[0], reste.floor() as u8]
-            }
-        }
+        Some(s) if tirage < w => [s.code(), cov.max((255.0 * w).ceil()).min(255.0) as u8],
+        Some(_) => *t,
     };
     *t != avant
 }
@@ -272,6 +336,7 @@ impl Peinture {
             return true;
         }
         let fondu = fondu_m.clamp(0.0, FONDU_MAX_M);
+        let coup = self.version;
         let mut anneau = zone.to_vec();
         anneau.push(zone[0]);
         let (coin, _) = m.bornes();
@@ -303,7 +368,7 @@ impl Peinture {
                     };
                     if w > 0.0 {
                         let t = &mut bloc.texels[(tz - oz) as usize * COTE_BLOC + (tx - ox) as usize];
-                        change |= appliquer(t, surface, w);
+                        change |= appliquer(t, surface, w, tirage(tx, tz, coup));
                     }
                 }
             }
@@ -391,6 +456,7 @@ impl Peinture {
             return true;
         }
         let mut complet = true;
+        let coup = self.version;
         let (coin, _) = m.bornes();
         let (nbx, nbz) = blocs_par_cote(m);
         let (tx_max, tz_max) = ((nbx * COTE_BLOC) as i64, (nbz * COTE_BLOC) as i64);
@@ -422,7 +488,7 @@ impl Peinture {
                         continue;
                     }
                     let t = &mut bloc.texels[(tz - oz) as usize * COTE_BLOC + (tx - ox) as usize];
-                    change |= appliquer(t, surface, w);
+                    change |= appliquer(t, surface, w, tirage(tx, tz, coup));
                 }
             }
             if change {
@@ -451,6 +517,17 @@ impl Peinture {
         Surface::depuis_code(t[0])
             .filter(|_| t[1] > 0)
             .map(|s| (s, f32::from(t[1]) / 255.0))
+    }
+
+    /// Adhérence relative sous `p` : celle du revêtement peint, mêlée à `adherence_terrain` (terrain nu : herbe,
+    /// roche…) selon sa couverture, au `mouillage` donné (0 à 1). Même référence que [`Surface::adherence`].
+    pub fn adherence(&self, m: &Manifeste, p: P2, adherence_terrain: f32, mouillage: f32) -> f32 {
+        match self.surface(m, p) {
+            Some((s, couverture)) => {
+                adherence_terrain + (s.adherence_a(mouillage) - adherence_terrain) * couverture
+            }
+            None => adherence_terrain,
+        }
     }
 
     /// Remplit `sortie` (`largeur × hauteur` texels `[code, couverture]`, par lignes) avec la peinture du rectangle de
@@ -589,6 +666,62 @@ mod tests {
         p.peindre(&m, None, [10.0, 10.0], 10.0, 1.0, 1.0);
         assert_eq!(p.nb_blocs(), 0);
         assert!(p.blocs_changes_depuis(0).count() >= 1);
+    }
+
+    #[test]
+    fn repeindre_ne_decouvre_jamais_le_terrain() {
+        let m = manifeste();
+        let mut p = Peinture::default();
+        p.remplir_zone(
+            &m,
+            Some(Surface::Paves),
+            &[[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]],
+            0.0,
+        );
+        let compter = |p: &Peinture| {
+            let mut tampon = vec![[0u8; 2]; 30 * 30];
+            p.remplir(texel_de(&m, [2.5, 2.5]), 30, 30, &mut tampon);
+            assert!(tampon.iter().all(|t| t[1] == 255), "couverture perdue");
+            tampon.iter().filter(|t| t[0] == Surface::Gravier.code()).count()
+        };
+        // Pinceau doux à mi-force : une partie des texels passe au gravier, aucun ne découvre le terrain.
+        p.peindre(&m, Some(Surface::Gravier), [10.0, 10.0], 20.0, 1.0, 0.5);
+        let un = compter(&p);
+        assert!((300..600).contains(&un), "{un} texels sur 900 à 50 %");
+        // Les coups suivants gagnent d'autres texels.
+        for _ in 0..6 {
+            p.peindre(&m, Some(Surface::Gravier), [10.0, 10.0], 20.0, 1.0, 0.5);
+        }
+        let sept = compter(&p);
+        assert!(sept > 850, "{sept} texels après 7 coups");
+    }
+
+    #[test]
+    fn adherence_lue_par_le_jeu() {
+        let m = manifeste();
+        let mut p = Peinture::default();
+        p.peindre(&m, Some(Surface::Sable), [0.0, 0.0], 4.0, 1.0, 1.0);
+        // Terrain nu : l'adhérence du terrain, quel que soit le mouillage passé.
+        assert_eq!(p.adherence(&m, [50.0, 50.0], 0.55, 1.0), 0.55);
+        // Sable plein, sec puis détrempé (il se tasse : un peu plus d'adhérence).
+        assert_eq!(p.adherence(&m, [0.1, 0.1], 0.55, 0.0), Surface::Sable.adherence());
+        assert_eq!(
+            p.adherence(&m, [0.1, 0.1], 0.55, 1.0),
+            Surface::Sable.adherence_mouillee()
+        );
+        // Valeurs bornées et cohérentes pour toutes les surfaces.
+        for s in Surface::TOUTES {
+            for mouillage in [-1.0, 0.0, 0.5, 1.0, 3.0, f32::NAN] {
+                let a = s.adherence_a(mouillage);
+                assert!((0.3..=1.0).contains(&a), "{} à {mouillage} : {a}", s.nom());
+            }
+            assert!(!s.son().is_empty());
+        }
+        assert!(Surface::Paves.adherence_mouillee() < Surface::Paves.adherence());
+        // Couverture partielle : entre le terrain et le revêtement.
+        p.peindre(&m, Some(Surface::Bitume), [100.0, 100.0], 10.0, 0.0, 0.3);
+        let a = p.adherence(&m, [100.1, 100.1], 0.5, 0.0);
+        assert!(a > 0.5 && a < 1.0, "{a}");
     }
 
     #[test]

@@ -54,7 +54,7 @@ struct ExtensionMeteo {
 
 struct UniformesSol {
     peinture: vec4<f32>, // coin x, z du premier texel de `carte_peinture` (m), texels par mètre, 1 si active
-    couches: array<vec4<f32>, 16>, // par couche : x = 1 / répétition (m⁻¹), y = porosité
+    couches: array<vec4<f32>, 16>, // par couche : x = 1 / répétition (m⁻¹), y = porosité, z = relief, w = sans motif
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var carte_peinture: texture_2d<f32>;
@@ -187,7 +187,7 @@ fn ruissellement(p: vec3<f32>, tangente: vec3<f32>, temps: f32) -> vec2<f32> {
     return vec2<f32>(filet * (0.2 + 0.8 * smoothstep(0.55, 1.0, s)), ecart);
 }
 
-// Revêtement peint sous `p` : couleur, normale (espace tangent : u = +X, v = +Z), ARM, porosité et part (0 à 1).
+// Revêtement peint sous `p` : couleur, normale (monde), ARM, porosité et part (0 à 1).
 struct SolPeint {
     couleur: vec3<f32>,
     normale: vec3<f32>,
@@ -196,11 +196,120 @@ struct SolPeint {
     part: f32,
 };
 
+// Une couche lue sous `p` : couleur, normale (monde), ARM.
+struct EchantillonSol {
+    couleur: vec3<f32>,
+    normale: vec3<f32>,
+    arm: vec3<f32>,
+};
+
+// Normale d'une carte (convention OpenGL, déjà ramenée à [-1, 1]) dans le repère de la surface `ng`, la texture étant
+// projetée avec `u_axe` (sens où u croît) et `v_axe` (sens où v croît).
+fn normale_projetee(nt: vec3<f32>, ng: vec3<f32>, u_axe: vec3<f32>, v_axe: vec3<f32>) -> vec3<f32> {
+    let tg = normalize(u_axe - ng * dot(ng, u_axe));
+    let bt = normalize(v_axe - ng * dot(ng, v_axe) - tg * dot(tg, v_axe));
+    return normalize(tg * nt.x + bt * nt.y + ng * normalize(nt).z);
+}
+
+// Lit une couche avec une projection : `uv` en mètres × répétition, `gx`, `gy` ses dérivées écran.
+fn lire_projection(
+    couche: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, ng: vec3<f32>, u_axe: vec3<f32>, v_axe: vec3<f32>,
+) -> EchantillonSol {
+    var e: EchantillonSol;
+    e.couleur = textureSampleGrad(sol_couleur, sol_echantillonneur, uv, couche, gx, gy).rgb;
+    let nt = textureSampleGrad(sol_normale, sol_echantillonneur, uv, couche, gx, gy).rgb * 2.0 - 1.0;
+    e.normale = normale_projetee(nt, ng, u_axe, v_axe);
+    e.arm = textureSampleGrad(sol_arm, sol_echantillonneur, uv, couche, gx, gy).rgb;
+    return e;
+}
+
+// Comme `lire_projection`, sans répétition visible. Les textures sans motif (sable, gravier, terre, bitume, béton :
+// `w` des réglages à 1) sont relues tournées et décalées par plaques de quelques répétitions,
+// fondues au bord des plaques (second tirage seulement dans ces fondus) ; les textures à motif (pavés, dalles)
+// gardent l'alignement de leurs joints. Toutes reçoivent une légère variation de teinte à grande échelle.
+fn lire_couche(
+    couche: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, ng: vec3<f32>, u_axe: vec3<f32>, v_axe: vec3<f32>,
+) -> EchantillonSol {
+    let melange = sol.couches[couche].w > 0.5;
+    let b = select(0.0, smoothstep(0.4, 0.6, bruit_valeur(uv * 0.27 + 17.0)), melange);
+    var e: EchantillonSol;
+    e.couleur = vec3<f32>(0.0);
+    e.normale = vec3<f32>(0.0);
+    e.arm = vec3<f32>(0.0);
+    if (b < 1.0) {
+        let a = lire_projection(couche, uv, gx, gy, ng, u_axe, v_axe);
+        e.couleur += a.couleur * (1.0 - b);
+        e.normale += a.normale * (1.0 - b);
+        e.arm += a.arm * (1.0 - b);
+    }
+    if (b > 0.0) {
+        // Rotation de ~48° (un quart de tour garderait les traînées alignées sur la même grille) ; les axes du
+        // repère tournent avec.
+        let rot = mat2x2<f32>(0.6735, 0.7392, -0.7392, 0.6735); // colonnes : (cos, sin), (−sin, cos)
+        let c = lire_projection(
+            couche, rot * uv + vec2<f32>(0.37, 0.61), rot * gx, rot * gy, ng,
+            0.6735 * u_axe - 0.7392 * v_axe, 0.7392 * u_axe + 0.6735 * v_axe,
+        );
+        e.couleur += c.couleur * b;
+        e.normale += c.normale * b;
+        e.arm += c.arm * b;
+    }
+    let teinte = bruit_valeur(uv * 0.11 + 5.0) * 0.6 + bruit_valeur(uv * 0.043 + 9.0) * 0.4;
+    e.couleur *= mix(0.88, 1.1, teinte);
+    e.normale = normalize(e.normale);
+    return e;
+}
+
+// Hauteur apparente d'un revêtement (0 à 1) : les creux sont sombres et occultés (joints, interstices du gravier).
+fn hauteur_sol(e: EchantillonSol) -> f32 {
+    let lum = dot(e.couleur, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return saturate(e.arm.r * 0.6 + sqrt(lum) * 0.6 - 0.15);
+}
+
+// Une couche sous `p`, projetée du dessus (u = +X, v = +Z) et, sur les pentes raides, de côté (u horizontal, v vers
+// le bas) : la texture ne s'étire plus sur les talus. Le côté ne coûte que là où la pente dépasse ~42°.
+fn couche_sol(couche: i32, p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, ng: vec3<f32>) -> EchantillonSol {
+    let k = sol.couches[couche].x;
+    let cote = smoothstep(0.74, 0.64, abs(ng.y));
+    var dessus: EchantillonSol;
+    var flanc: EchantillonSol;
+    if (cote < 1.0) {
+        dessus = lire_couche(
+            couche, p.xz * k, dx.xz * k, dy.xz * k, ng, vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0),
+        );
+    }
+    if (cote > 0.0) {
+        // Axe horizontal de la face : Z pour une face tournée vers ±X, X sinon (fixe : pas de glissement).
+        let vers_x = abs(ng.x) > abs(ng.z);
+        let u_axe = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), vers_x);
+        let v_axe = vec3<f32>(0.0, -1.0, 0.0);
+        let uv = vec2<f32>(dot(p, u_axe), -p.y) * k;
+        let gx = vec2<f32>(dot(dx, u_axe), -dx.y) * k;
+        let gy = vec2<f32>(dot(dy, u_axe), -dy.y) * k;
+        flanc = lire_couche(couche, uv, gx, gy, ng, u_axe, v_axe);
+    }
+    if (cote <= 0.0) {
+        return dessus;
+    }
+    if (cote >= 1.0) {
+        return flanc;
+    }
+    // Dans la bande de passage, la projection la plus haute l'emporte (la jonction suit les joints au lieu d'un
+    // fondu flou de deux motifs décalés).
+    let w = saturate((cote - 0.5) * 2.5 + 0.5 + (hauteur_sol(flanc) - hauteur_sol(dessus)) * 2.0);
+    var e: EchantillonSol;
+    e.couleur = mix(dessus.couleur, flanc.couleur, w);
+    e.normale = normalize(mix(dessus.normale, flanc.normale, w));
+    e.arm = mix(dessus.arm, flanc.arm, w);
+    return e;
+}
+
 // Les quatre texels voisins sont mélangés (interpolation bilinéaire pondérée par leur couverture, mêmes surfaces
-// regroupées) ; un léger bruit déforme la position lue pour que les bords ne suivent pas la grille de 0,5 m, et
-// raidit les fondus (un pinceau doux donne un bord semé, comme du gravier qui déborde). `dx`, `dy` : dérivées
-// écran de p.xz, prises hors de toute branche (échantillonnage avec gradients explicites).
-fn sol_peint(p: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>) -> SolPeint {
+// regroupées) ; un léger bruit déforme la position lue pour que les bords ne suivent pas la grille de 0,5 m. Puis
+// mélange par hauteur : à la jonction de deux revêtements, le plus haut (pavé, pierre) passe devant le plus bas
+// (joints, sable dans les interstices), et au bord de la peinture les reliefs débordent sur l'herbe. `dx`, `dy` :
+// dérivées écran de p, prises hors de toute branche (échantillonnage avec gradients explicites).
+fn sol_peint(p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, ng: vec3<f32>) -> SolPeint {
     var r: SolPeint;
     r.couleur = vec3<f32>(0.0);
     r.normale = vec3<f32>(0.0);
@@ -243,19 +352,40 @@ fn sol_peint(p: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>) -> SolPeint {
     if (total < 1e-3) {
         return r;
     }
+    // Lecture des couches, puis poids par hauteur (relief de la couche en z de ses réglages).
+    var lus: array<EchantillonSol, 4>;
+    var h = array<f32, 4>(0.0, 0.0, 0.0, 0.0);
+    var plus_haut = -1.0;
+    var relief_moyen = 0.0;
+    var hauteur_moyenne = 0.0;
     for (var j = 0u; j < n; j++) {
         let couche = i32(codes[j]) - 1;
-        let reglage = sol.couches[couche];
-        let uv = p.xz * reglage.x;
-        let gx = dx * reglage.x;
-        let gy = dy * reglage.x;
+        lus[j] = couche_sol(couche, p, dx, dy, ng);
+        let relief = sol.couches[couche].z;
+        let hj = hauteur_sol(lus[j]);
         let w = poids[j] / total;
-        r.couleur += textureSampleGrad(sol_couleur, sol_echantillonneur, uv, couche, gx, gy).rgb * w;
-        r.normale += (textureSampleGrad(sol_normale, sol_echantillonneur, uv, couche, gx, gy).rgb * 2.0 - 1.0) * w;
-        r.arm += textureSampleGrad(sol_arm, sol_echantillonneur, uv, couche, gx, gy).rgb * w;
-        r.porosite += reglage.y * w;
+        h[j] = w + (hj - 0.5) * relief * 2.0;
+        plus_haut = max(plus_haut, h[j]);
+        relief_moyen += relief * w;
+        hauteur_moyenne += hj * w;
     }
-    r.part = saturate((total - 0.5) * 1.8 + 0.5 + (bruit - 0.5) * 0.5);
+    // Largeur de la transition : 0,2 en poids (franche, sans halo flou).
+    var somme = 0.0;
+    for (var j = 0u; j < n; j++) {
+        h[j] = max(h[j] - (plus_haut - 0.2), 0.0);
+        somme += h[j];
+    }
+    for (var j = 0u; j < n; j++) {
+        let couche = i32(codes[j]) - 1;
+        let w = h[j] / somme;
+        r.couleur += lus[j].couleur * w;
+        r.normale += lus[j].normale * w;
+        r.arm += lus[j].arm * w;
+        r.porosite += sol.couches[couche].y * w;
+    }
+    r.normale = normalize(r.normale);
+    let bord = (total - 0.5) * 1.8 + (bruit - 0.5) * 0.5 + (hauteur_moyenne - 0.5) * relief_moyen * 1.6;
+    r.part = saturate(bord + 0.5);
     return r;
 }
 
@@ -269,10 +399,10 @@ fn fragment(
     let p = pbr_input.world_position.xyz;
     var porosite = meteo.porosite;
     // 0. Peinture du sol (dérivées prises ici, hors de toute branche).
-    let dx_sol = dpdx(p.xz);
-    let dy_sol = dpdy(p.xz);
+    let dx_sol = dpdx(p);
+    let dy_sol = dpdy(p);
     if (sol.peinture.w > 0.5) {
-        let peint = sol_peint(p, dx_sol, dy_sol);
+        let peint = sol_peint(p, dx_sol, dy_sol, normalize(pbr_input.world_normal));
         if (peint.part > 0.0) {
             let a = peint.part;
             pbr_input.material.base_color = vec4<f32>(
@@ -282,16 +412,7 @@ fn fragment(
             pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, peint.arm.g, a);
             pbr_input.material.metallic = mix(pbr_input.material.metallic, peint.arm.b, a);
             pbr_input.diffuse_occlusion = mix(pbr_input.diffuse_occlusion, vec3<f32>(peint.arm.r), a);
-            // Repère tangent du sol : u = +X, v = +Z (comme les maillages du terrain, `tangente_sol`).
-            let ng = normalize(pbr_input.world_normal);
-            let tg = normalize(vec3<f32>(1.0, 0.0, 0.0) - ng * ng.x);
-            var bt = cross(ng, tg);
-            if (bt.z < 0.0) {
-                bt = -bt;
-            }
-            let nt = normalize(peint.normale);
-            let np = normalize(tg * nt.x + bt * nt.y + ng * nt.z);
-            pbr_input.N = normalize(mix(pbr_input.N, np, a));
+            pbr_input.N = normalize(mix(pbr_input.N, peint.normale, a));
             porosite = mix(porosite, peint.porosite, a);
         }
     }

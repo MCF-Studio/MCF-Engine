@@ -252,8 +252,16 @@ dalles, pavés, béton, terre battue, sable, pierre de quai) peints sur le terra
 débit, Ctrl+clic = pipette, gomme) ou par **zone** (contour cliqué, Entrée, fondu du bord) : drapés sur le relief
 et les terrassements, visibles à toute distance, mouillés / enneigés par la météo selon leur porosité ; Plan en
 aplats. Données `mcf_carte::peinture` (grille creuse à 0,5 m, blocs de 64 m, `peinture/p_X_Z.png` validés),
-annulable, MCP `sol` / `sol_zone`. Reste : triplanar sur les pentes fortes, mélange par hauteur entre revêtements,
-surface lue par le jeu (sons, adhérence des véhicules : `Peinture::surface`).
+annulable, MCP `sol` / `sol_zone`. Suite (2026-12-03, branche `editeur/peinture-sol-2`) : **mélange par hauteur**
+(à la jonction, les pavés entiers ressortent et le gravier remplit les joints ; relief réglé par revêtement),
+**projection de côté** sur les pentes au-delà de ~42° (plus d'étirement sur les talus ; passage dessus / flanc choisi
+par hauteur), **anti-répétition** (textures sans motif égalisées par `tools/textures_polyhaven.py`, relues tournées
+par plaques ; sable remplacé par `dense_sand`, l'ancien dessinait une grille de 3 m), pinceau qui **ne découvre plus
+le terrain** en repeignant un revêtement par-dessus un autre (bascule texel par texel, tirage déterministe), et
+**surface lue par le jeu** : `Surface::adherence` / `adherence_mouillee` / `son`, `Peinture::adherence` (mêlée au
+terrain selon la couverture). Coût mesuré (RTX 3070, écran plein de peinture) : 7,3 ms par image contre 7,1 ms sur
+l'herbe (médianes). Reste : brancher `Peinture::adherence` dans le sol réel des véhicules (étape 2 de
+`mcf_vehicule`) et les sons de pas.
 
 Critères de fin :
 - une personne qui n'a jamais vu l'outil pose, déplace et enregistre 20 objets en moins de 10 minutes avec la
