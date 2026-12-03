@@ -388,6 +388,7 @@ fn etat(
             "vues_affichees": vues,
             "promenade": edition.promenade,
             "navigation": edition.navigation,
+            "conduite": edition.conduite,
             "conflits": edition.conflits.len(),
         },
         "message": { "texte": projet.message, "erreur": projet.erreur },

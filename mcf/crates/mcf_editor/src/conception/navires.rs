@@ -174,9 +174,9 @@ fn basculer(
     }
     // Entrée.
     if edition.navigation && !nav.active {
-        if edition.promenade {
+        if edition.promenade || edition.conduite {
             edition.navigation = false;
-            projet.echec("Navigation : quittez d'abord la promenade (P).");
+            projet.echec("Navigation : quittez d'abord la promenade (P) ou la conduite (V).");
             return;
         }
         let Some(niveau) = projet.carte.manifeste.niveau_eau_m else {

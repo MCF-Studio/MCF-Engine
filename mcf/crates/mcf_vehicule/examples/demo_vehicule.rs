@@ -74,23 +74,17 @@ struct Modele(Option<String>);
 #[derive(Resource)]
 struct FicheDemo(Arc<Fiche>);
 
-/// Lit la fiche à utiliser pour le modèle `modele` ; s'arrête avec un message clair si elle est illisible.
+/// Fiche du modèle (`MCF_FICHE`, sinon voisine du modèle), sinon la berline ; s'arrête si elle est invalide.
 fn charger_fiche(modele: &std::path::Path) -> Fiche {
-    let chemin = std::env::var_os("MCF_FICHE")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            let voisine = modele.with_extension("vehicule.json");
-            voisine.is_file().then_some(voisine)
-        });
-    let Some(chemin) = chemin else {
-        return Fiche::lire(BERLINE.as_bytes()).expect("la berline de référence est valide");
-    };
-    let octets =
-        std::fs::read(&chemin).unwrap_or_else(|e| panic!("fiche {} illisible : {e}", chemin.display()));
-    let fiche =
-        Fiche::lire(&octets).unwrap_or_else(|e| panic!("fiche {} invalide : {e:?}", chemin.display()));
-    info!("Fiche {} : {}", chemin.display(), fiche.nom);
-    fiche
+    let force = std::env::var_os("MCF_FICHE").map(std::path::PathBuf::from);
+    match mcf_vehicule::fiche::fiche_du_modele(modele, force.as_deref()) {
+        Ok(Some((chemin, fiche))) => {
+            info!("Fiche {} : {}", chemin.display(), fiche.nom);
+            fiche
+        }
+        Ok(None) => Fiche::lire(BERLINE.as_bytes()).expect("la berline de référence est valide"),
+        Err(e) => panic!("{e}"),
+    }
 }
 
 fn main() {

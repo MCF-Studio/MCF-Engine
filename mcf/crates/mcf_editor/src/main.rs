@@ -214,6 +214,8 @@ fn main() -> AppExit {
     let scenes = scenes::lire(&mut app, pour(moteur::Module::Scenes));
     // Et la source `navires://` des modèles de navires de la Carte.
     conception::navires::declarer_source(&mut app);
+    // Et la source `vehicule://` du véhicule conduit dans la Carte.
+    conception::declarer_source_vehicule(&mut app);
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
             title: format!("MCF Engine — {}", module.nom()),

@@ -40,6 +40,7 @@ mcf_navire = { path = "crates/mcf_navire", default-features = false }
 mcf_godot = { path = "crates/mcf_godot" }
 mcf_scene = { path = "crates/mcf_scene" }
 mcf_ui = { path = "crates/mcf_ui" }
+mcf_vehicule = { path = "crates/mcf_vehicule", default-features = false }
 
 # `bevy_egui` dépend des sous-crates publiées de Bevy. Le moteur est un fork
 # local : sans ces redirections Cargo mélangerait deux copies incompatibles de
