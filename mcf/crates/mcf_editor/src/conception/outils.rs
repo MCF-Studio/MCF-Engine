@@ -493,6 +493,7 @@ fn souris(
         (Some(c), Some((v, cam, gt))) => viser(*v, cam, gt, c, &mut projet.carte),
         _ => None,
     };
+    edition.vue_curseur = edition.curseur.and(vue);
     // Coup de pinceau en 3D : on vise le plan horizontal pris au début du geste.
     let pinceau = matches!(edition.outil, Outil::Pinceau(_)) && boutons.pressed(MouseButton::Left);
     match (pinceau, edition.plan_pinceau, curseur, camera) {

@@ -12,6 +12,7 @@ mod conduite;
 pub use conduite::declarer_source as declarer_source_vehicule;
 mod copier;
 mod decor;
+mod depart;
 #[cfg(feature = "remote")]
 mod distant;
 mod fichiers;
@@ -369,6 +370,10 @@ pub struct Edition {
     pub conduite: bool,
     /// Point de la carte sous la souris (m) et son altitude.
     pub curseur: Option<(P2, f64)>,
+    /// Vue où se trouve ce point.
+    pub vue_curseur: Option<camera::Vue>,
+    /// Départ choisi au menu « Jouer d'ici » (clic droit), pris par le mode lancé (voir `depart`).
+    pub depart: Option<depart::Depart>,
     /// Accroche des tracés aux routes existantes (désactivable avec Alt).
     pub accroche: bool,
     /// Chemin saisi (ouvrir / enregistrer).
@@ -478,6 +483,8 @@ impl Default for Edition {
             navigation: false,
             conduite: false,
             curseur: None,
+            vue_curseur: None,
+            depart: None,
             accroche: true,
             chemin: String::new(),
             nouveau_nom: "ma_carte".into(),
@@ -624,7 +631,11 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         paysage::PaysagePlugin,
         marqueurs::MarqueursPlugin,
     ))
-    .add_plugins((sol_peint::SolPeintPlugin, conduite::ConduitePlugin))
+    .add_plugins((
+        sol_peint::SolPeintPlugin,
+        conduite::ConduitePlugin,
+        depart::DepartPlugin,
+    ))
     .add_systems(
         OnEnter(crate::moteur::Module::Carte),
         (notifications::bienvenue, preparer).in_set(crate::moteur::Preparation::Principale),
@@ -637,6 +648,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
             meteo::fenetre,
             navires::tableau,
             conduite::tableau,
+            depart::menu,
             outils::dessiner_rectangle,
             notifications::afficher,
         )

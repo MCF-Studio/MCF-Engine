@@ -1,5 +1,6 @@
 //! Promenade : un personnage du jeu marche sur la carte, pour juger l'échelle (rues, bâtiments, distances) au niveau
-//! du sol. P (ou le bouton « 🚶 Se promener ») le pose là où regarde la caméra 3D ; ZQSD / WASD (touches physiques)
+//! du sol. P (ou le bouton « 🚶 Se promener ») le pose au point sous la souris, sinon là où regarde la caméra 3D
+//! (clic droit → « Se promener ici » : point exact, voir `depart`) ; ZQSD / WASD (touches physiques)
 //! le font marcher par rapport à la caméra, Maj pour courir ; la caméra le suit (clic droit : tourner autour,
 //! molette : distance). P ou Échap pour revenir à l'édition.
 //!
@@ -626,7 +627,14 @@ fn basculer(
         }
         promenade.active = true;
         promenade.gltf.get_or_insert_with(|| assets.load(MODELE));
-        promenade.position = [f64::from(orbite.cible.x), f64::from(orbite.cible.z)];
+        let depart = super::depart::prendre(&mut edition, &orbite);
+        promenade.position = depart.position;
+        orbite.lacet = depart.cap;
+        let sol = projet.carte.derive().terrain.hauteur(depart.position) as f32;
+        orbite.cible = depart.xz().extend(sol).xzy();
+        // Le modèle regarde vers +Z : même convention que dans `marcher`.
+        let avant = depart.avant();
+        promenade.cap = bevy::math::ops::atan2(avant.x, avant.y);
         promenade.camera_avant = Some((orbite.distance, orbite.tangage, orbite.elevation));
         orbite.distance = 5.0;
         orbite.tangage = 0.3;

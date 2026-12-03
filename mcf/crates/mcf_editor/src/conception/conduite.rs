@@ -1,7 +1,8 @@
 //! Conduite dans la Carte (`mcf_vehicule`) : essayer la carte au volant, avant son intégration au jeu.
 //!
-//! V (ou le bouton « 🚗 Conduire ») pose le véhicule de test là où regarde la caméra 3D, tourné comme elle, et en
-//! donne le volant ; la caméra le suit (clic droit : tourner autour, molette : distance). V ou Échap pour revenir à
+//! V (ou le bouton « 🚗 Conduire ») pose le véhicule de test au point sous la souris (sinon là où regarde la caméra
+//! 3D), tourné vers ce que regarde la caméra, et en donne le volant ; clic droit → « Conduire d'ici » choisit le
+//! point exact, marqué au sol (module `depart`) ; la caméra le suit (clic droit : tourner autour, molette : distance). V ou Échap pour revenir à
 //! l'édition (le véhicule est retiré).
 //!
 //! Commandes : celles de `mcf_vehicule::entree`, clavier ou manette (Z / S gaz et frein, Q / D direction, Espace frein
@@ -171,14 +172,12 @@ fn basculer(
                 return;
             }
         };
-        let centre = orbite.cible.xz();
-        if !projet
-            .carte
-            .manifeste
-            .contient([f64::from(centre.x), f64::from(centre.y)])
-        {
+        let depart = super::depart::prendre(&mut edition, &orbite);
+        let centre = depart.xz();
+        if !projet.carte.manifeste.contient(depart.position) {
             edition.conduite = false;
-            projet.echec("Conduite : visez un point de la carte avec la caméra 3D.");
+            projet
+                .echec("Conduite : visez un point de la carte (souris, ou clic droit → « Conduire d'ici »).");
             return;
         }
         donner_sol(&mut conduite, &mut projet, centre, &mut sol);
@@ -186,8 +185,9 @@ fn basculer(
             return;
         };
         let origine = centre.extend(fenetre.hauteur(centre.x, centre.y) + POSE_M).xzy();
-        // L'avant du véhicule (−Z) tourné comme la caméra : on part droit devant la vue.
-        let rotation = Quat::from_rotation_y(orbite.lacet);
+        // L'avant du véhicule (−Z) tourné vers le cap du départ ; la caméra se place derrière lui.
+        let rotation = Quat::from_rotation_y(depart.cap);
+        orbite.lacet = depart.cap;
         let fichier = modele
             .file_name()
             .map(|f| f.to_string_lossy().into_owned())
