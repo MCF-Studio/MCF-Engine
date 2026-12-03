@@ -896,6 +896,9 @@ fn preparer_pose(
 /// - `lotir` {point} ou {tout: true} ; `poser_modele` {fiche, centre, cap_deg?} (fiches : maison_a, superette ; une fiche inconnue liste les autres) ;
 /// - `transformer` {batiments, cap_deg?, deplacement? [dx, dz], dy_m?} (autour du centre de la sélection) ;
 /// - `relief` {pinceau: lever|abaisser|lisser|aplanir|naturel, centre, rayon_m, force, cible_m?} ;
+/// - `sol` {surface, centre, rayon_m, durete?, force?} : un coup de pinceau de peinture du sol ; `sol_zone`
+///   {surface, points, fondu_m?} : remplit un contour (place, quai). `surface` : bitume, gravier, dalles, paves,
+///   beton, terre, sable, quai ou gomme ;
 /// - `poser_objet` {modele, position, cap_deg?, echelle?, dy_m?, tangage_deg?, roulis_deg?} : n'importe quel objet
 ///   de la bibliothèque (identifiant de `lister` {quoi: "bibliotheque"}) ; un bâtiment modélisé se pose avec son
 ///   empreinte, comme dans l'interface ; `poser_objets` {objets: [poses]} : un lot de `LOT_MAX` au plus, tout
@@ -1150,6 +1153,44 @@ fn commande(
             // Un appel = un trait = une annulation.
             projet.carte.fin_trait();
             Ok(json!({ "message": "relief modifié" }))
+        }
+        "sol" | "sol_zone" => {
+            use mcf_carte::peinture::Surface;
+            let cle = params
+                .get("surface")
+                .and_then(Value::as_str)
+                .ok_or("« surface » manquante")?;
+            let surface = match cle {
+                "gomme" => None,
+                c => Some(Surface::depuis_cle(c).ok_or_else(|| {
+                    let toutes: Vec<&str> = Surface::TOUTES.iter().map(|s| s.cle()).collect();
+                    format!("« surface » : {} ou gomme", toutes.join(", "))
+                })?),
+            };
+            let nom = surface.map_or("gomme", Surface::nom);
+            if action == "sol_zone" {
+                let zone = points(params, "points")?;
+                let fondu = nombre(params, "fondu_m")?.unwrap_or(0.5);
+                projet.carte.peindre_zone(surface, &zone, fondu)?;
+                return Ok(json!({ "message": format!("zone de sol peinte : {nom}") }));
+            }
+            let centre = point(params, "centre")?;
+            if !projet.carte.manifeste.contient(centre) {
+                return Err("« centre » hors de la carte".into());
+            }
+            let rayon = nombre(params, "rayon_m")?.ok_or("« rayon_m » manquant")?;
+            let durete = nombre(params, "durete")?.unwrap_or(0.6);
+            let force = nombre(params, "force")?.unwrap_or(1.0);
+            let complet = projet.carte.peindre_sol(surface, centre, rayon, durete, force);
+            // Un appel = un trait = une annulation.
+            projet.carte.fin_trait();
+            if !complet {
+                return Err(format!(
+                    "sol peint en partie : plafond de {} blocs atteint",
+                    mcf_carte::peinture::MAX_BLOCS
+                ));
+            }
+            Ok(json!({ "message": format!("sol peint : {nom}") }))
         }
         "nommer" => {
             let id: Id = params
@@ -1526,6 +1567,9 @@ mod tests {
             json!({ "action": "tracer_route", "classe": "tgv", "points": [[0, 0], [10, 0]] }),
             json!({ "action": "tracer_route", "classe": "rue", "points": [[0, 0], [9000, 0]] }),
             json!({ "action": "relief", "pinceau": "lever", "centre": [9000, 0], "rayon_m": 10, "force": 1 }),
+            json!({ "action": "sol", "surface": "lave", "centre": [0, 0], "rayon_m": 10 }),
+            json!({ "action": "sol", "surface": "bitume", "centre": [9000, 0], "rayon_m": 10 }),
+            json!({ "action": "sol_zone", "surface": "dalles", "points": [[0, 0], [10, 10], [10, 0], [0, 10]] }),
             json!({ "action": "supprimer_fichier" }),
             json!({ "action": "enregistrer" }),
         ] {

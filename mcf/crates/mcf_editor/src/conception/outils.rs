@@ -405,6 +405,11 @@ pub fn terminer(projet: &mut Projet, edition: &mut Edition, sans_accroche: bool)
             });
             projet.resultat(r, |_| "Ligne électrique tracée.".into());
         }
+        Outil::ZoneSol(surface) if points.len() >= 3 => {
+            let r = projet.carte.peindre_zone(surface, &points, edition.sol_fondu);
+            let nom = surface.map_or("gommée", mcf_carte::peinture::Surface::nom);
+            projet.resultat(r, |()| format!("Zone de sol : {nom}."));
+        }
         Outil::ZoneLibre if points.len() >= 3 => {
             if !polygone::est_simple(&points) {
                 projet.echec("Zone refusée : ses bords se croisent.");
@@ -448,7 +453,12 @@ pub fn terminer(projet: &mut Projet, edition: &mut Edition, sans_accroche: bool)
                 Some(p) => format!("{} enterré(e) à {p:.0} m sous le terrain.", genre.nom()),
             });
         }
-        Outil::Tracer | Outil::ZoneLibre | Outil::LigneElectrique | Outil::Riviere | Outil::Grotte
+        Outil::Tracer
+        | Outil::ZoneLibre
+        | Outil::ZoneSol(_)
+        | Outil::LigneElectrique
+        | Outil::Riviere
+        | Outil::Grotte
             if !points.is_empty() =>
         {
             edition.points = points;
@@ -632,7 +642,12 @@ fn souris(
                 }
             }
         }
-        Outil::Tracer | Outil::ZoneLibre | Outil::LigneElectrique | Outil::Riviere | Outil::Grotte => {
+        Outil::Tracer
+        | Outil::ZoneLibre
+        | Outil::ZoneSol(_)
+        | Outil::LigneElectrique
+        | Outil::Riviere
+        | Outil::Grotte => {
             if appui {
                 // Double-clic (même point) : termine.
                 if edition
@@ -660,6 +675,33 @@ fn souris(
                 };
                 let (rayon, cible) = (edition.rayon, edition.cible);
                 projet.carte.pinceau(outil, p, rayon, force, cible);
+            }
+        }
+        Outil::PeindreSol(surface) => {
+            // Ctrl+clic : prendre le revêtement sous la souris (terrain nu : gomme).
+            if appui && ctrl {
+                let s = projet
+                    .carte
+                    .peinture
+                    .surface(&projet.carte.manifeste, p)
+                    .map(|s| s.0);
+                edition.outil = Outil::PeindreSol(s);
+                projet.info(format!(
+                    "Revêtement pris : {}.",
+                    s.map_or("terrain nu (gomme)", mcf_carte::peinture::Surface::nom)
+                ));
+                return;
+            }
+            if boutons.pressed(MouseButton::Left) && !ctrl {
+                let dt = f64::from(temps.delta_secs()).min(0.05);
+                let force = (edition.sol_debit * 8.0 * dt).min(1.0);
+                let (rayon, durete) = (edition.sol_rayon, edition.sol_durete);
+                if !projet.carte.peindre_sol(surface, p, rayon, durete, force) && appui {
+                    projet.echec(format!(
+                        "Plafond de peinture atteint ({} blocs de 64 m) : gommez ailleurs pour peindre ici.",
+                        mcf_carte::peinture::MAX_BLOCS
+                    ));
+                }
             }
         }
         Outil::Affecter => {
@@ -1640,6 +1682,17 @@ pub(super) fn nettoyer_selection(projet: &Projet, edition: &mut Edition) {
     };
 }
 
+/// Couleur des repères de la peinture du sol : celle du revêtement dans le Plan, rouge pour la gomme.
+fn couleur_sol(s: Option<mcf_carte::peinture::Surface>) -> Color {
+    match s {
+        Some(s) => {
+            let [r, g, b] = s.couleur_plan();
+            Color::srgb_u8(r, g, b)
+        }
+        None => Color::srgb(1.0, 0.3, 0.25),
+    }
+}
+
 /// Polyligne posée sur le terrain final (un point tous les 2 m au plus).
 fn drape(terrain: &mcf_carte::relief::Relief, pts: &[P2], ferme: bool, dessus: f64) -> Vec<Vec3> {
     let mut v = Vec::new();
@@ -2042,6 +2095,9 @@ fn dessiner(
         Outil::ZoneLibre if pts.len() >= 2 => {
             dessus.linestrip(drape(terrain, &pts, true, 0.5), jaune);
         }
+        Outil::ZoneSol(s) if pts.len() >= 2 => {
+            dessus.linestrip(drape(terrain, &pts, true, 0.5), couleur_sol(s));
+        }
         Outil::LigneElectrique if pts.len() >= 2 => {
             dessus.linestrip(drape(terrain, &pts, false, 1.0), orange);
         }
@@ -2103,6 +2159,28 @@ fn dessiner(
                 let c = Vec3::new(p[0] as f32, h as f32 + 0.5, p[1] as f32);
                 dessus.circle(horizontal(c), edition.rayon as f32, jaune);
                 dessus.circle(horizontal(c), (edition.rayon * 0.5) as f32, jaune.with_alpha(0.4));
+            }
+        }
+        Outil::PeindreSol(s) => {
+            if let Some((p, _)) = edition.curseur {
+                // Cercles drapés sur le relief : le pinceau peint le sol tel qu'il est.
+                let cercle = |r: f64| -> Vec<P2> {
+                    (0..=48)
+                        .map(|i| {
+                            let a = i as f64 / 48.0 * std::f64::consts::TAU;
+                            [p[0] + r * a.cos(), p[1] + r * a.sin()]
+                        })
+                        .collect()
+                };
+                let couleur = couleur_sol(s);
+                dessus.linestrip(drape(terrain, &cercle(edition.sol_rayon), false, 0.3), couleur);
+                let interieur = edition.sol_rayon * edition.sol_durete;
+                if interieur > 0.3 {
+                    dessus.linestrip(
+                        drape(terrain, &cercle(interieur), false, 0.3),
+                        couleur.with_alpha(0.5),
+                    );
+                }
             }
         }
         _ => {}

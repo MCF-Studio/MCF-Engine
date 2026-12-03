@@ -154,13 +154,16 @@ fn outils() -> Value {
                 échelle absolue) ; supprimer {batiments?: [ids], objets?: [ids]} ; \
                 transformer {batiments: [ids], cap_deg?, deplacement? [dx, dz], dy_m?} ; relief {pinceau: \
                 lever|abaisser|lisser|aplanir|naturel, centre, rayon_m, force (m, ou 0-1 pour lisser/aplanir), cible_m?} ; \
+                sol {surface, centre, rayon_m, durete? (0-1), force? (0-1)} : peinture du sol au pinceau ; sol_zone \
+                {surface, points, fondu_m?} : remplit un contour (place, quai), drapé sur le relief ; surfaces : bitume, \
+                gravier, dalles, paves, beton, terre, sable, quai, gomme ; \
                 nommer {troncon, nom} ; annuler ; refaire ; enregistrer. Points : [x, z] en mètres (nord = -z). \
                 Classes : sentier, chemin_terre, route, ruelle, rue, avenue, voie_rapide, autoroute. Familles : \
                 residentiel, commerce, activite, services, nature, eau. Densités : faible, moyenne, forte, centre.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "action": { "type": "string", "enum": ["tracer_route", "ligne_electrique", "affecter", "zone_libre", "lotir", "poser_modele", "poser_objet", "poser_objets", "transformer", "transformer_objets", "supprimer", "relief", "nommer", "annuler", "refaire", "enregistrer"] },
+                    "action": { "type": "string", "enum": ["tracer_route", "ligne_electrique", "affecter", "zone_libre", "lotir", "poser_modele", "poser_objet", "poser_objets", "transformer", "transformer_objets", "supprimer", "relief", "sol", "sol_zone", "nommer", "annuler", "refaire", "enregistrer"] },
                 },
                 "required": ["action"],
             },

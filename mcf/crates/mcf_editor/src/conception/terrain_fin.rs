@@ -196,6 +196,7 @@ fn fabriquer(
     commands
         .spawn((
             TuileFine,
+            super::sol_peint::EmpriseTerrain(x0, z0),
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(surfaces.herbe.clone()),
             transform,

@@ -197,7 +197,127 @@ fn lisse(a: f64, b: f64, x: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Applique `surface` (`None` : gomme) avec le poids `w` (0 à 1) à un texel. Renvoie vrai s'il a changé.
+fn appliquer(t: &mut [u8; 2], surface: Option<Surface>, w: f64) -> bool {
+    let avant = *t;
+    let cov = f64::from(t[1]);
+    *t = match surface {
+        None => {
+            let c = (cov * (1.0 - w)).floor();
+            if c <= 0.0 { [0, 0] } else { [t[0], c as u8] }
+        }
+        Some(s) if t[0] == s.code() || t[1] == 0 => {
+            [s.code(), (cov + (255.0 - cov) * w).ceil().min(255.0) as u8]
+        }
+        Some(s) => {
+            // Une autre surface : elle recule, la nouvelle prend la place dès qu'elle domine.
+            let reste = cov * (1.0 - w);
+            let neuve = 255.0 * w;
+            if neuve >= reste {
+                [s.code(), neuve.ceil().min(255.0) as u8]
+            } else {
+                [t[0], reste.floor() as u8]
+            }
+        }
+    };
+    *t != avant
+}
+
+/// Points au plus d'une zone peinte.
+pub const MAX_POINTS_ZONE: usize = 4096;
+/// Fondu maximal du bord d'une zone (m).
+pub const FONDU_MAX_M: f64 = 20.0;
+
+/// Vérifie une zone à peindre : 3 à [`MAX_POINTS_ZONE`] points dans la carte, bords qui ne se croisent pas.
+pub fn valider_zone(m: &Manifeste, zone: &[P2]) -> Result<(), String> {
+    if zone.len() < 3 || zone.len() > MAX_POINTS_ZONE {
+        return Err(format!("zone : 3 à {MAX_POINTS_ZONE} points"));
+    }
+    if !zone.iter().all(|p| m.contient(*p)) {
+        return Err("zone : un point est hors de la carte".into());
+    }
+    if !mcf_geo::polygone::est_simple(zone) {
+        return Err("zone : ses bords se croisent".into());
+    }
+    Ok(())
+}
+
 impl Peinture {
+    /// Blocs (dans la carte) que touche le rectangle englobant d'une zone.
+    pub fn blocs_zone(m: &Manifeste, zone: &[P2]) -> Vec<(usize, usize)> {
+        if zone.is_empty() {
+            return Vec::new();
+        }
+        let (a, b) = mcf_geo::polygone::englobant(zone);
+        let (coin, _) = m.bornes();
+        let (nbx, nbz) = blocs_par_cote(m);
+        let i =
+            |v: f64, c: f64, n: usize| ((v - c) / COTE_BLOC_M).floor().clamp(0.0, n as f64 - 1.0) as usize;
+        let (x0, x1) = (i(a[0], coin[0], nbx), i(b[0], coin[0], nbx));
+        let (z0, z1) = (i(a[1], coin[1], nbz), i(b[1], coin[1], nbz));
+        (z0..=z1).flat_map(|z| (x0..=x1).map(move |x| (x, z))).collect()
+    }
+
+    /// Remplit une zone (polygone simple, voir [`valider_zone`]) : pleine couverture à l'intérieur, fondu sur
+    /// `fondu_m` mètres le long du bord intérieur. `surface` `None` : gomme. Renvoie `false` si des blocs neufs n'ont
+    /// pas pu être créés (plafond [`MAX_BLOCS`]).
+    pub fn remplir_zone(
+        &mut self,
+        m: &Manifeste,
+        surface: Option<Surface>,
+        zone: &[P2],
+        fondu_m: f64,
+    ) -> bool {
+        if valider_zone(m, zone).is_err() {
+            return true;
+        }
+        let fondu = fondu_m.clamp(0.0, FONDU_MAX_M);
+        let mut anneau = zone.to_vec();
+        anneau.push(zone[0]);
+        let (coin, _) = m.bornes();
+        let (a, b) = mcf_geo::polygone::englobant(zone);
+        let (ta, tb) = (texel_de(m, a), texel_de(m, b));
+        let mut complet = true;
+        for k in Self::blocs_zone(m, zone) {
+            let existe = self.blocs.contains_key(&k);
+            if !existe && (surface.is_none() || self.blocs.len() >= MAX_BLOCS) {
+                complet &= surface.is_none();
+                continue;
+            }
+            let mut bloc = self.blocs.remove(&k).unwrap_or_else(Bloc::vide);
+            let (ox, oz) = ((k.0 * COTE_BLOC) as i64, (k.1 * COTE_BLOC) as i64);
+            let mut change = false;
+            for tz in ta.1.max(oz)..=tb.1.min(oz + COTE_BLOC as i64 - 1) {
+                for tx in ta.0.max(ox)..=tb.0.min(ox + COTE_BLOC as i64 - 1) {
+                    let c = [
+                        coin[0] + (tx as f64 + 0.5) * RESOLUTION_M,
+                        coin[1] + (tz as f64 + 0.5) * RESOLUTION_M,
+                    ];
+                    if !mcf_geo::polygone::contient(zone, c) {
+                        continue;
+                    }
+                    let w = if fondu > 0.0 {
+                        lisse(0.0, fondu, mcf_geo::distance_polyligne(c, &anneau))
+                    } else {
+                        1.0
+                    };
+                    if w > 0.0 {
+                        let t = &mut bloc.texels[(tz - oz) as usize * COTE_BLOC + (tx - ox) as usize];
+                        change |= appliquer(t, surface, w);
+                    }
+                }
+            }
+            if change {
+                self.version += 1;
+                self.versions.insert(k, self.version);
+            }
+            if !bloc.est_vide() {
+                self.blocs.insert(k, bloc);
+            }
+        }
+        complet
+    }
+
     /// Bloc peint `(bx, bz)`.
     pub fn bloc(&self, k: (usize, usize)) -> Option<&Bloc> {
         self.blocs.get(&k)
@@ -240,9 +360,16 @@ impl Peinture {
     pub fn blocs_disque(m: &Manifeste, centre: P2, rayon: f64) -> Vec<(usize, usize)> {
         let (coin, _) = m.bornes();
         let (nbx, nbz) = blocs_par_cote(m);
-        let b = |v: f64, c: f64, n: usize| ((v - c) / COTE_BLOC_M).floor().clamp(0.0, n as f64 - 1.0) as usize;
-        let (x0, x1) = (b(centre[0] - rayon, coin[0], nbx), b(centre[0] + rayon, coin[0], nbx));
-        let (z0, z1) = (b(centre[1] - rayon, coin[1], nbz), b(centre[1] + rayon, coin[1], nbz));
+        let b =
+            |v: f64, c: f64, n: usize| ((v - c) / COTE_BLOC_M).floor().clamp(0.0, n as f64 - 1.0) as usize;
+        let (x0, x1) = (
+            b(centre[0] - rayon, coin[0], nbx),
+            b(centre[0] + rayon, coin[0], nbx),
+        );
+        let (z0, z1) = (
+            b(centre[1] - rayon, coin[1], nbz),
+            b(centre[1] + rayon, coin[1], nbz),
+        );
         (z0..=z1).flat_map(|z| (x0..=x1).map(move |x| (x, z))).collect()
     }
 
@@ -267,7 +394,10 @@ impl Peinture {
         let (coin, _) = m.bornes();
         let (nbx, nbz) = blocs_par_cote(m);
         let (tx_max, tz_max) = ((nbx * COTE_BLOC) as i64, (nbz * COTE_BLOC) as i64);
-        let (a, b) = (texel_de(m, [centre[0] - rayon, centre[1] - rayon]), texel_de(m, [centre[0] + rayon, centre[1] + rayon]));
+        let (a, b) = (
+            texel_de(m, [centre[0] - rayon, centre[1] - rayon]),
+            texel_de(m, [centre[0] + rayon, centre[1] + rayon]),
+        );
         for k in Self::blocs_disque(m, centre, rayon) {
             let existe = self.blocs.contains_key(&k);
             if !existe && (surface.is_none() || self.blocs.len() >= MAX_BLOCS) {
@@ -292,28 +422,7 @@ impl Peinture {
                         continue;
                     }
                     let t = &mut bloc.texels[(tz - oz) as usize * COTE_BLOC + (tx - ox) as usize];
-                    let avant = *t;
-                    let cov = f64::from(t[1]);
-                    *t = match surface {
-                        None => {
-                            let c = (cov * (1.0 - w)).floor();
-                            if c <= 0.0 { [0, 0] } else { [t[0], c as u8] }
-                        }
-                        Some(s) if t[0] == s.code() || t[1] == 0 => {
-                            [s.code(), (cov + (255.0 - cov) * w).ceil().min(255.0) as u8]
-                        }
-                        Some(s) => {
-                            // Une autre surface : elle recule, la nouvelle prend la place dès qu'elle domine.
-                            let reste = cov * (1.0 - w);
-                            let neuve = 255.0 * w;
-                            if neuve >= reste {
-                                [s.code(), neuve.ceil().min(255.0) as u8]
-                            } else {
-                                [t[0], reste.floor() as u8]
-                            }
-                        }
-                    };
-                    change |= *t != avant;
+                    change |= appliquer(t, surface, w);
                 }
             }
             if change {
@@ -335,7 +444,10 @@ impl Peinture {
             return None;
         }
         let (tx, tz) = (tx as usize, tz as usize);
-        let t = self.blocs.get(&(tx / COTE_BLOC, tz / COTE_BLOC))?.texel(tx % COTE_BLOC, tz % COTE_BLOC);
+        let t = self
+            .blocs
+            .get(&(tx / COTE_BLOC, tz / COTE_BLOC))?
+            .texel(tx % COTE_BLOC, tz % COTE_BLOC);
         Surface::depuis_code(t[0])
             .filter(|_| t[1] > 0)
             .map(|s| (s, f32::from(t[1]) / 255.0))
@@ -521,7 +633,14 @@ mod tests {
         let octets = encoder_bloc(&b).expect("png");
         assert_eq!(decoder_bloc(&octets).expect("relu"), b);
         assert_eq!(bloc_du_nom(&nom_fichier(k)), Some(k));
-        for nom in ["p_1_2.json", "p_-1_2.png", "p_1.png", "x_1_2.png", "p_1_2_3.png", "p__2.png"] {
+        for nom in [
+            "p_1_2.json",
+            "p_-1_2.png",
+            "p_1.png",
+            "x_1_2.png",
+            "p_1_2_3.png",
+            "p__2.png",
+        ] {
             assert_eq!(bloc_du_nom(nom), None, "{nom}");
         }
         // Code inconnu, couverture sans surface, mauvaise taille.
@@ -536,6 +655,23 @@ mod tests {
         let mut hors = Peinture::default();
         hors.poser((999, 0), Some(b));
         assert!(hors.valider(&m).is_err());
+    }
+
+    #[test]
+    fn zone_remplie_avec_fondu_et_gommee() {
+        let m = manifeste();
+        let mut p = Peinture::default();
+        let place = [[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]];
+        assert!(p.remplir_zone(&m, Some(Surface::Dalles), &place, 2.0));
+        assert_eq!(p.surface(&m, [10.0, 5.0]), Some((Surface::Dalles, 1.0)));
+        let bord = p.surface(&m, [10.0, 0.3]).expect("bord peint").1;
+        assert!(bord < 0.5, "fondu du bord : {bord}");
+        assert_eq!(p.surface(&m, [21.0, 5.0]), None, "hors de la zone");
+        // Bords qui se croisent, point hors carte : refusés sans rien peindre.
+        assert!(valider_zone(&m, &[[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 10.0]]).is_err());
+        assert!(valider_zone(&m, &[[0.0, 0.0], [900.0, 0.0], [0.0, 10.0]]).is_err());
+        p.remplir_zone(&m, None, &place, 0.0);
+        assert_eq!(p.nb_blocs(), 0);
     }
 
     #[test]

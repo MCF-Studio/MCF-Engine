@@ -1,0 +1,578 @@
+//! Affichage de la peinture du sol (`mcf_carte::peinture`) : bitume, gravier, dalles… peints sur le terrain.
+//!
+//! - Les huit revêtements (Poly Haven, CC0, `assets/textures/sol/`) sont assemblés en trois tableaux de textures
+//!   (couleur, normales, ARM), une couche par code de surface.
+//! - Chaque morceau de terrain (même découpage en tuiles de `terrain_fin::TUILE` échantillons pour le terrain fin, le
+//!   terrain grossier et le Plan) qui contient de la peinture reçoit une petite image de peinture (2 octets par texel
+//!   de 0,5 m, 2 Mio pour une tuile de 512 m) et ses propres matériaux : en 3D le matériau météo du terrain avec la
+//!   peinture active (l'eau et la neige se posent ensuite sur le revêtement), dans le Plan un aplat de couleur par
+//!   revêtement. Les morceaux sans peinture gardent les matériaux partagés : aucun coût hors des zones peintes.
+//! - Seules les tuiles dont un bloc de peinture a changé sont refaites (versions de `Peinture`).
+
+use std::collections::{HashMap, HashSet};
+
+use bevy::{
+    asset::{RenderAssetUsages, embedded_asset, embedded_path},
+    camera::visibility::RenderLayers,
+    image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor},
+    pbr::{ExtendedMaterial, MaterialExtension},
+    prelude::*,
+    render::render_resource::{
+        AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, TextureViewDescriptor,
+        TextureViewDimension,
+    },
+    shader::ShaderRef,
+};
+use mcf_carte::peinture::{self, NB_SURFACES, Surface};
+use mcf_meteo::materiau_meteo::{COUCHES_SOL, MateriauMeteo, UniformesSol};
+
+use super::{COUCHE_PLAN, Projet, terrain_fin::TUILE};
+
+/// Morceau de terrain affiché (3D grossier, 3D fin ou Plan) : premier échantillon `(x0, z0)` de sa tuile.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct EmpriseTerrain(pub usize, pub usize);
+
+/// Répétition de la texture (m) et porosité (mouillé) de chaque revêtement, dans l'ordre des codes.
+fn reglage(s: Surface) -> (f32, f32) {
+    match s {
+        Surface::Bitume => (3.0, 0.6),
+        Surface::Gravier => (2.0, 1.0),
+        Surface::Dalles => (2.5, 0.35),
+        Surface::Paves => (2.0, 0.45),
+        Surface::Beton => (3.0, 0.5),
+        Surface::Terre => (3.0, 1.0),
+        Surface::Sable => (3.0, 1.0),
+        Surface::Quai => (3.0, 0.4),
+    }
+}
+
+/// Matériau du Plan pour un morceau peint : le matériau du terrain du Plan (aplat, couleurs de sommet) et la peinture.
+pub type MateriauPlanPeint = ExtendedMaterial<StandardMaterial, ExtensionPlanPeint>;
+
+/// Uniformes de l'extension du Plan (même ordre que dans `plan_peint.wesl`).
+#[derive(ShaderType, Reflect, Debug, Clone, Copy, PartialEq, Default)]
+pub struct UniformesPlanPeint {
+    /// Comme [`UniformesSol::peinture`].
+    pub peinture: Vec4,
+    /// Couleur (linéaire) de chaque couche.
+    pub couleurs: [Vec4; COUCHES_SOL],
+}
+
+/// Extension du Plan : carte de peinture et couleurs des revêtements.
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
+pub struct ExtensionPlanPeint {
+    /// Uniformes.
+    #[uniform(100)]
+    pub uniformes: UniformesPlanPeint,
+    /// Carte de peinture (comme `ExtensionMeteo::carte_peinture`).
+    #[texture(101, filterable = false)]
+    pub carte_peinture: Handle<Image>,
+}
+
+impl MaterialExtension for ExtensionPlanPeint {
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Path(
+            bevy::asset::AssetPath::from_path_buf(embedded_path!("plan_peint.wesl")).with_source("embedded"),
+        )
+    }
+}
+
+/// Les trois tableaux de textures des revêtements, une fois assemblés.
+#[derive(Resource, Default)]
+struct TexturesSol {
+    /// Images sources en cours de chargement : `[couleur, normale, arm]` par surface.
+    sources: Vec<[Handle<Image>; 3]>,
+    /// Tableaux assemblés `[couleur, normale, arm]`.
+    tableaux: Option<[Handle<Image>; 3]>,
+}
+
+/// Une tuile peinte : son image de peinture et ses matériaux.
+struct TuileSol {
+    image: Handle<Image>,
+    /// Matériau 3D (créé depuis le matériau météo du premier morceau rencontré).
+    mat_3d: Option<Handle<MateriauMeteo>>,
+    /// Matériau du Plan.
+    mat_plan: Option<Handle<MateriauPlanPeint>>,
+    /// Coin du premier texel (m) et texels par mètre.
+    placement: Vec4,
+    /// Génération (croît à chaque changement d'image).
+    generation: u64,
+}
+
+#[derive(Resource, Default)]
+struct TuilesSol {
+    tuiles: HashMap<(usize, usize), TuileSol>,
+    /// Version de la peinture affichée, révision du manifeste et résolution du terrain.
+    vu: Option<(u64, u64, u64)>,
+    generation: u64,
+}
+
+/// Ce qu'un morceau de terrain affiche : son matériau d'origine et la génération de peinture posée.
+#[derive(Component)]
+struct SolDuMorceau {
+    base_3d: Option<Handle<MateriauMeteo>>,
+    base_plan: Option<Handle<StandardMaterial>>,
+    applique: Option<u64>,
+}
+
+pub struct SolPeintPlugin;
+
+impl Plugin for SolPeintPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "plan_peint.wesl");
+        app.add_plugins(MaterialPlugin::<MateriauPlanPeint>::default())
+            .init_resource::<TexturesSol>()
+            .init_resource::<TuilesSol>()
+            .add_systems(
+                OnEnter(crate::moteur::Module::Carte),
+                charger.in_set(crate::moteur::Preparation::Avant),
+            )
+            .add_systems(
+                Update,
+                (assembler, tuiles, poser_materiaux, rafraichir_bases)
+                    .chain()
+                    .in_set(crate::moteur::CARTE),
+            );
+    }
+}
+
+fn charger(assets: Res<AssetServer>, mut textures: ResMut<TexturesSol>) {
+    if !textures.sources.is_empty() || textures.tableaux.is_some() {
+        return;
+    }
+    let image = |chemin: String, srgb: bool| -> Handle<Image> {
+        assets
+            .load_builder()
+            .with_settings(move |s: &mut ImageLoaderSettings| {
+                s.is_srgb = srgb;
+                // Gardées en mémoire principale : elles sont recopiées dans les tableaux.
+                s.asset_usage = RenderAssetUsages::MAIN_WORLD;
+            })
+            .load(chemin)
+    };
+    textures.sources = Surface::TOUTES
+        .iter()
+        .map(|s| {
+            let d = format!("textures/sol/{}", s.cle());
+            [
+                image(format!("{d}/diff.png"), true),
+                image(format!("{d}/nor_gl.png"), false),
+                image(format!("{d}/arm.png"), false),
+            ]
+        })
+        .collect();
+}
+
+/// Assemble les tableaux (avec mipmaps) dès que toutes les images sources sont chargées.
+fn assembler(mut textures: ResMut<TexturesSol>, mut images: ResMut<Assets<Image>>) {
+    if textures.tableaux.is_some() || textures.sources.is_empty() {
+        return;
+    }
+    if textures.sources.iter().flatten().any(|h| images.get(h).is_none()) {
+        return;
+    }
+    let mut tableaux = Vec::new();
+    for carte in 0..3 {
+        let couches: Vec<&Image> = textures
+            .sources
+            .iter()
+            .filter_map(|s| images.get(&s[carte]))
+            .collect();
+        match tableau(&couches, carte == 0) {
+            Ok(t) => tableaux.push(images.add(t)),
+            Err(e) => {
+                error!("peinture du sol : textures refusées ({e}), revêtements non affichés");
+                textures.sources.clear();
+                return;
+            }
+        }
+    }
+    textures.sources.clear();
+    textures.tableaux = tableaux.try_into().ok();
+}
+
+/// Tableau de textures (couches de même taille, RGBA 8 bits), mipmaps comprises.
+fn tableau(couches: &[&Image], srgb: bool) -> Result<Image, String> {
+    let premiere = couches.first().ok_or("aucune couche")?;
+    let (l, h) = (premiere.width(), premiere.height());
+    let format = if srgb {
+        TextureFormat::Rgba8UnormSrgb
+    } else {
+        TextureFormat::Rgba8Unorm
+    };
+    let mut donnees = Vec::new();
+    let mut niveaux = 1;
+    for c in couches {
+        if c.width() != l || c.height() != h || c.texture_descriptor.format != format {
+            return Err(format!(
+                "couches de tailles ou formats différents ({}×{} {:?})",
+                c.width(),
+                c.height(),
+                c.texture_descriptor.format
+            ));
+        }
+        let data = c.data.as_ref().ok_or("image sans données")?;
+        let (chaine, n) = super::textures::mipmaps(data, l, h, srgb).ok_or("taille incohérente")?;
+        donnees.extend_from_slice(&chaine);
+        niveaux = n;
+    }
+    // `Image::new` vérifie la taille du seul niveau 0 : l'image est créée vide, puis reçoit la chaîne complète.
+    let mut image = Image::new_uninit(
+        Extent3d {
+            width: l,
+            height: h,
+            depth_or_array_layers: couches.len() as u32,
+        },
+        TextureDimension::D2,
+        format,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.data = Some(donnees);
+    image.texture_descriptor.mip_level_count = niveaux;
+    image.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        ..default()
+    });
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 8,
+        ..default()
+    });
+    Ok(image)
+}
+
+/// Rectangle de texels globaux couvert par l'image d'une tuile : premier texel, largeur, hauteur (un texel de marge
+/// tout autour, pour l'interpolation au bord).
+fn texels_tuile(projet: &mut Projet, k: (usize, usize)) -> ((i64, i64), usize, usize) {
+    let m = projet.carte.manifeste.clone();
+    let t = &projet.carte.derive().terrain;
+    let a = t.position(k.0, k.1);
+    let b = t.position((k.0 + TUILE).min(t.nx - 1), (k.1 + TUILE).min(t.nz - 1));
+    let (ta, tb) = (peinture::texel_de(&m, a), peinture::texel_de(&m, b));
+    let premier = (ta.0 - 1, ta.1 - 1);
+    (
+        premier,
+        (tb.0 - premier.0 + 2) as usize,
+        (tb.1 - premier.1 + 2) as usize,
+    )
+}
+
+/// Tuiles de terrain (premier échantillon) qui touchent un bloc de peinture.
+fn tuiles_du_bloc(projet: &mut Projet, k: (usize, usize)) -> Vec<(usize, usize)> {
+    let m = projet.carte.manifeste.clone();
+    let t = &projet.carte.derive().terrain;
+    if t.nx < 2 || t.nz < 2 {
+        return Vec::new();
+    }
+    let a = peinture::position_texel(
+        &m,
+        (
+            (k.0 * peinture::COTE_BLOC) as i64,
+            (k.1 * peinture::COTE_BLOC) as i64,
+        ),
+    );
+    let cote_tuile = TUILE as f64 * t.resolution;
+    // Une marge d'un texel : l'image d'une tuile déborde d'un texel sur ses voisines.
+    let marge = peinture::RESOLUTION_M;
+    let i =
+        |v: f64, o: f64, n: usize| (((v - o) / cote_tuile).floor().max(0.0) as usize).min((n - 2) / TUILE);
+    let (i0, i1) = (
+        i(a[0] - marge, t.origine[0], t.nx),
+        i(a[0] + peinture::COTE_BLOC_M + marge, t.origine[0], t.nx),
+    );
+    let (j0, j1) = (
+        i(a[1] - marge, t.origine[1], t.nz),
+        i(a[1] + peinture::COTE_BLOC_M + marge, t.origine[1], t.nz),
+    );
+    (j0..=j1)
+        .flat_map(|j| (i0..=i1).map(move |i| (i * TUILE, j * TUILE)))
+        .collect()
+}
+
+/// Refait les images des tuiles dont la peinture a changé.
+fn tuiles(
+    mut projet: ResMut<Projet>,
+    mut etat: ResMut<TuilesSol>,
+    mut images: ResMut<Assets<Image>>,
+    mut mats_3d: ResMut<Assets<MateriauMeteo>>,
+    mut mats_plan: ResMut<Assets<MateriauPlanPeint>>,
+) {
+    let version = projet.carte.peinture.version();
+    let manifeste = projet.carte.revisions.manifeste;
+    let resolution = projet.carte.derive().terrain.resolution.to_bits();
+    let a_refaire: HashSet<(usize, usize)> = match etat.vu {
+        Some((v, m, r)) if m == manifeste && r == resolution => {
+            if v == version {
+                return;
+            }
+            let blocs: Vec<_> = projet.carte.peinture.blocs_changes_depuis(v).collect();
+            blocs
+                .into_iter()
+                .flat_map(|b| tuiles_du_bloc(&mut projet, b))
+                .collect()
+        }
+        // Première fois ou nouvelle carte : tout est refait.
+        _ => {
+            etat.tuiles.clear();
+            let blocs: Vec<_> = projet.carte.peinture.blocs().map(|(k, _)| *k).collect();
+            blocs
+                .into_iter()
+                .flat_map(|b| tuiles_du_bloc(&mut projet, b))
+                .collect()
+        }
+    };
+    etat.vu = Some((version, manifeste, resolution));
+    let texels_par_m = (1.0 / peinture::RESOLUTION_M) as f32;
+    for k in a_refaire {
+        let (premier, l, h) = texels_tuile(&mut projet, k);
+        let mut texels = vec![[0u8; 2]; l * h];
+        projet.carte.peinture.remplir(premier, l, h, &mut texels);
+        if texels.iter().all(|t| t[1] == 0) {
+            etat.tuiles.remove(&k);
+            continue;
+        }
+        etat.generation += 1;
+        let generation = etat.generation;
+        let coin = peinture::position_texel(&projet.carte.manifeste, premier);
+        let placement = Vec4::new(coin[0] as f32, coin[1] as f32, texels_par_m, 1.0);
+        let donnees = texels.as_flattened().to_vec();
+        match etat.tuiles.get_mut(&k) {
+            Some(t) if t.placement == placement => {
+                if let Some(mut image) = images.get_mut(&t.image) {
+                    image.data = Some(donnees);
+                }
+                // L'image a changé : les matériaux qui la lisent refont leur groupe de liaison.
+                if let Some(m) = &t.mat_3d {
+                    let _ = mats_3d.get_mut(m);
+                }
+                if let Some(m) = &t.mat_plan {
+                    let _ = mats_plan.get_mut(m);
+                }
+                t.generation = generation;
+            }
+            _ => {
+                let image = images.add(Image::new(
+                    Extent3d {
+                        width: l as u32,
+                        height: h as u32,
+                        depth_or_array_layers: 1,
+                    },
+                    TextureDimension::D2,
+                    donnees,
+                    TextureFormat::Rg8Unorm,
+                    RenderAssetUsages::default(),
+                ));
+                etat.tuiles.insert(
+                    k,
+                    TuileSol {
+                        image,
+                        mat_3d: None,
+                        mat_plan: None,
+                        placement,
+                        generation,
+                    },
+                );
+            }
+        }
+    }
+}
+
+/// Uniformes des couches (répétition, porosité).
+fn uniformes_sol(placement: Vec4) -> UniformesSol {
+    let mut u = UniformesSol {
+        peinture: placement,
+        ..default()
+    };
+    for (i, s) in Surface::TOUTES
+        .into_iter()
+        .enumerate()
+        .take(COUCHES_SOL.min(NB_SURFACES))
+    {
+        let (repetition, porosite) = reglage(s);
+        u.couches[i] = Vec4::new(1.0 / repetition, porosite, 0.0, 0.0);
+    }
+    u
+}
+
+fn uniformes_plan(placement: Vec4) -> UniformesPlanPeint {
+    let mut u = UniformesPlanPeint {
+        peinture: placement,
+        ..default()
+    };
+    for (i, s) in Surface::TOUTES
+        .into_iter()
+        .enumerate()
+        .take(COUCHES_SOL.min(NB_SURFACES))
+    {
+        let [r, g, b] = s.couleur_plan();
+        u.couleurs[i] = Color::srgb_u8(r, g, b).to_linear().to_vec4();
+    }
+    u
+}
+
+/// Pose sur chaque morceau de terrain le matériau peint de sa tuile, ou lui rend son matériau d'origine.
+#[allow(clippy::type_complexity)]
+fn poser_materiaux(
+    mut commands: Commands,
+    textures: Res<TexturesSol>,
+    mut etat: ResMut<TuilesSol>,
+    mut mats_3d: ResMut<Assets<MateriauMeteo>>,
+    mut mats_plan: ResMut<Assets<MateriauPlanPeint>>,
+    standards: Res<Assets<StandardMaterial>>,
+    mut morceaux: Query<(
+        Entity,
+        &EmpriseTerrain,
+        &RenderLayers,
+        Option<&mut MeshMaterial3d<MateriauMeteo>>,
+        Option<&MeshMaterial3d<StandardMaterial>>,
+        Option<&MeshMaterial3d<MateriauPlanPeint>>,
+        Option<&mut SolDuMorceau>,
+    )>,
+) {
+    let Some([couleur, normale, arm]) = textures.tableaux.clone() else {
+        return;
+    };
+    for (e, emprise, couches, meteo, standard, plan_peint, sol) in &mut morceaux {
+        let plan = couches.intersects(&RenderLayers::layer(COUCHE_PLAN));
+        let tuile = etat.tuiles.get_mut(&(emprise.0, emprise.1));
+        let voulu = tuile.as_ref().map(|t| t.generation);
+        if let Some(sol) = &sol
+            && sol.applique == voulu
+        {
+            continue;
+        }
+        if plan {
+            // Plan : StandardMaterial d'origine ↔ matériau du Plan peint.
+            let base = match (&sol, standard) {
+                (Some(s), _) => s.base_plan.clone(),
+                (None, Some(m)) => Some(m.0.clone()),
+                (None, None) => None,
+            };
+            let Some(base) = base else {
+                continue;
+            };
+            match tuile {
+                Some(t) => {
+                    let mat = match &t.mat_plan {
+                        Some(m) => m.clone(),
+                        None => {
+                            let Some(b) = standards.get(&base) else {
+                                continue;
+                            };
+                            let m = mats_plan.add(MateriauPlanPeint {
+                                base: b.clone(),
+                                extension: ExtensionPlanPeint {
+                                    uniformes: uniformes_plan(t.placement),
+                                    carte_peinture: t.image.clone(),
+                                },
+                            });
+                            t.mat_plan = Some(m.clone());
+                            m
+                        }
+                    };
+                    commands
+                        .entity(e)
+                        .try_remove::<MeshMaterial3d<StandardMaterial>>()
+                        .try_insert(MeshMaterial3d(mat));
+                }
+                None => {
+                    if plan_peint.is_some() {
+                        commands
+                            .entity(e)
+                            .try_remove::<MeshMaterial3d<MateriauPlanPeint>>()
+                            .try_insert(MeshMaterial3d(base.clone()));
+                    }
+                }
+            }
+            commands.entity(e).try_insert(SolDuMorceau {
+                base_3d: None,
+                base_plan: Some(base),
+                applique: voulu,
+            });
+            continue;
+        }
+        // 3D : attendre que le terrain ait reçu son matériau météo (module `meteo`).
+        let Some(mut meteo) = meteo else {
+            continue;
+        };
+        let base = sol
+            .as_ref()
+            .and_then(|s| s.base_3d.clone())
+            .unwrap_or_else(|| meteo.0.clone());
+        let voulu_mat = match tuile {
+            Some(t) => match &t.mat_3d {
+                Some(m) => m.clone(),
+                None => {
+                    let Some(b) = mats_3d.get(&base).cloned() else {
+                        continue;
+                    };
+                    let mut m = b;
+                    m.extension.carte_peinture = t.image.clone();
+                    m.extension.sol_couleur = Some(couleur.clone());
+                    m.extension.sol_normale = Some(normale.clone());
+                    m.extension.sol_arm = Some(arm.clone());
+                    m.extension.sol = uniformes_sol(t.placement);
+                    let h = mats_3d.add(m);
+                    t.mat_3d = Some(h.clone());
+                    h
+                }
+            },
+            None => base.clone(),
+        };
+        if meteo.0 != voulu_mat {
+            meteo.0 = voulu_mat;
+        }
+        match sol {
+            Some(mut s) => s.applique = voulu,
+            None => {
+                commands.entity(e).try_insert(SolDuMorceau {
+                    base_3d: Some(base),
+                    base_plan: None,
+                    applique: voulu,
+                });
+            }
+        }
+    }
+}
+
+/// Le matériau météo d'origine d'un morceau a changé (mipmaps de l'herbe calculées après coup, voir `textures` et
+/// `meteo`) : les matériaux peints qui en dérivent reprennent son `StandardMaterial`.
+fn rafraichir_bases(
+    mut evenements: MessageReader<AssetEvent<MateriauMeteo>>,
+    etat: Res<TuilesSol>,
+    morceaux: Query<&SolDuMorceau>,
+    mut mats_3d: ResMut<Assets<MateriauMeteo>>,
+) {
+    let modifies: HashSet<AssetId<MateriauMeteo>> = evenements
+        .read()
+        .filter_map(|ev| match ev {
+            AssetEvent::Modified { id } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    if modifies.is_empty() || etat.tuiles.is_empty() {
+        return;
+    }
+    let Some(base) = morceaux
+        .iter()
+        .filter_map(|s| s.base_3d.as_ref())
+        .find(|b| modifies.contains(&b.id()))
+        .cloned()
+    else {
+        return;
+    };
+    let Some(standard) = mats_3d.get(&base).map(|m| m.base.clone()) else {
+        return;
+    };
+    for t in etat.tuiles.values() {
+        if let Some(h) = &t.mat_3d
+            && let Some(mut m) = mats_3d.get_mut(h)
+        {
+            m.base = standard.clone();
+        }
+    }
+}

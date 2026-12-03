@@ -99,6 +99,47 @@ pub struct ExtensionMeteo {
     #[texture(103)]
     #[sampler(104)]
     pub carte_eau: Handle<Image>,
+    /// Peinture du sol du morceau de terrain (revêtements peints, `mcf_carte::peinture`), lue sans filtrage :
+    /// R = code de surface / 255, G = couverture. Voir [`UniformesSol::peinture`] ; inactive par défaut.
+    #[texture(105, filterable = false)]
+    pub carte_peinture: Handle<Image>,
+    /// Couleurs des revêtements, une couche par code de surface (couche = code − 1). `None` : tableau de repli (le
+    /// `Handle::default()` de Bevy est une image 2D, refusée pour un tableau).
+    #[texture(106, dimension = "2d_array")]
+    #[sampler(107)]
+    pub sol_couleur: Option<Handle<Image>>,
+    /// Normales des revêtements (convention OpenGL), mêmes couches.
+    #[texture(108, dimension = "2d_array")]
+    pub sol_normale: Option<Handle<Image>>,
+    /// AO / rugosité / métal des revêtements, mêmes couches.
+    #[texture(109, dimension = "2d_array")]
+    pub sol_arm: Option<Handle<Image>>,
+    /// Placement de la peinture et réglages des couches.
+    #[uniform(110)]
+    pub sol: UniformesSol,
+}
+
+/// Couches de revêtement au plus.
+pub const COUCHES_SOL: usize = 16;
+
+/// Peinture du sol : placement de [`ExtensionMeteo::carte_peinture`] et réglages des couches (même ordre que
+/// `UniformesSol` dans `materiau_meteo.wesl`).
+#[derive(ShaderType, Reflect, Debug, Clone, Copy, PartialEq)]
+pub struct UniformesSol {
+    /// Position (m) x, z du coin du premier texel de la carte de peinture, texels par mètre, 1 si active.
+    pub peinture: Vec4,
+    /// Par couche : x = 1 / répétition de la texture (m⁻¹), y = porosité (mouillé, voir
+    /// [`UniformesSurface::porosite`]).
+    pub couches: [Vec4; COUCHES_SOL],
+}
+
+impl Default for UniformesSol {
+    fn default() -> Self {
+        Self {
+            peinture: Vec4::ZERO,
+            couches: [Vec4::new(0.5, 0.5, 0.0, 0.0); COUCHES_SOL],
+        }
+    }
 }
 
 impl MaterialExtension for ExtensionMeteo {
@@ -134,6 +175,7 @@ pub fn materiau_meteo(
             carte_abris: carte.image.clone(),
             carte_rivage: Handle::default(),
             carte_eau: Handle::default(),
+            ..default()
         },
     }
 }
@@ -166,6 +208,7 @@ pub fn materiau_objet(base: StandardMaterial, carte: Option<&CarteAbris>) -> Mat
             // Posée par `mettre_a_jour_materiaux` quand une grille du rivage existe, comme pour `materiau_meteo`.
             carte_rivage: Handle::default(),
             carte_eau: Handle::default(),
+            ..default()
         },
     }
 }

@@ -247,7 +247,13 @@ aide **⌨ Raccourcis (H)** ; **collisions du décor en promenade** (emprise des
 1,8 m ; les dalles restent franchissables) ; **MCP** : toute la bibliothèque (`lister` bibliotheque / fiches),
 décor listé avec emprise `autour` + `rayon_m` et pagination `debut` (aussi les bâtiments), `poser_objet`,
 `poser_objets` (lot de 500, tout validé avant d'écrire, une annulation), `transformer_objets`, `supprimer`.
-À faire : **peinture du sol** (bitume, gravier, dalles drapées sur le relief, aussi pour les places et quais).
+**Peinture du sol** (étape Relief, branche `editeur/peinture-sol`) : 8 revêtements Poly Haven (bitume, gravier,
+dalles, pavés, béton, terre battue, sable, pierre de quai) peints sur le terrain au **pinceau** (rayon, dureté,
+débit, Ctrl+clic = pipette, gomme) ou par **zone** (contour cliqué, Entrée, fondu du bord) : drapés sur le relief
+et les terrassements, visibles à toute distance, mouillés / enneigés par la météo selon leur porosité ; Plan en
+aplats. Données `mcf_carte::peinture` (grille creuse à 0,5 m, blocs de 64 m, `peinture/p_X_Z.png` validés),
+annulable, MCP `sol` / `sol_zone`. Reste : triplanar sur les pentes fortes, mélange par hauteur entre revêtements,
+surface lue par le jeu (sons, adhérence des véhicules : `Peinture::surface`).
 
 Critères de fin :
 - une personne qui n'a jamais vu l'outil pose, déplace et enregistre 20 objets en moins de 10 minutes avec la

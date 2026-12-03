@@ -25,6 +25,18 @@ CHOIX = {
     "toit": "bitumen",
     "roche": "rock_face",
 }
+# Peinture du sol (`mcf_carte::peinture::Surface::cle` → slug), dans `textures/sol/<clé>/`. Toutes les couches d'une
+# carte ont la même taille : elles forment un tableau de textures. Garder en accord avec `conception/sol_peint.rs`.
+SOL = {
+    "bitume": "asphalt_02",
+    "gravier": "gravel_floor",
+    "dalles": "large_grey_tiles",
+    "paves": "cobblestone_floor_03",
+    "beton": "concrete_pavement_02",
+    "terre": "dirt",
+    "sable": "coast_sand_03",
+    "quai": "seaworn_stone_tiles",
+}
 TAILLES = {"diff": 1024, "nor_gl": 512, "arm": 512}
 
 
@@ -32,9 +44,10 @@ def main() -> None:
     manifeste = json.loads((BIBLIO / "manifest.json").read_text(encoding="utf-8"))["materials"]
     par_slug = {m["slug"]: m for m in manifeste} if isinstance(manifeste, list) else manifeste
     credits = []
-    for role, slug in CHOIX.items():
+    roles = [(role, slug, CIBLE / role) for role, slug in CHOIX.items()]
+    roles += [(f"sol/{cle}", slug, CIBLE / "sol" / cle) for cle, slug in SOL.items()]
+    for role, slug, dossier in roles:
         m = par_slug[slug]
-        dossier = CIBLE / role
         dossier.mkdir(parents=True, exist_ok=True)
         for carte, taille in TAILLES.items():
             image = Image.open(BIBLIO / m["files"][carte]).convert("RGB")

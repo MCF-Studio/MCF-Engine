@@ -809,6 +809,47 @@ impl Carte {
         complet
     }
 
+    /// Remplit une zone de peinture du sol (place, quai) : une étape d'historique. Voir [`Peinture::remplir_zone`].
+    pub fn peindre_zone(
+        &mut self,
+        surface: Option<Surface>,
+        zone: &[P2],
+        fondu_m: f64,
+    ) -> Result<(), String> {
+        self.fin_trait();
+        crate::peinture::valider_zone(&self.manifeste, zone)?;
+        let mut etape = Etape {
+            libelle: format!("Zone de sol : {}", surface.map_or("gomme", Surface::nom)),
+            ..Default::default()
+        };
+        for k in Peinture::blocs_zone(&self.manifeste, zone) {
+            etape.peinture.insert(k, self.peinture.bloc(k).cloned());
+        }
+        let complet = self
+            .peinture
+            .remplir_zone(&self.manifeste, surface, zone, fondu_m);
+        // Seuls les blocs réellement changés comptent (une zone en dehors de toute peinture gommée : rien).
+        etape
+            .peinture
+            .retain(|k, avant| self.peinture.bloc(*k) != avant.as_ref());
+        if !etape.vide() {
+            self.marquer(&etape);
+            self.passe.push(etape);
+            if self.passe.len() > HISTORIQUE_MAX {
+                self.passe.remove(0);
+            }
+            self.futur.clear();
+        }
+        if complet {
+            Ok(())
+        } else {
+            Err(format!(
+                "zone peinte en partie : plafond de {} blocs de peinture atteint",
+                crate::peinture::MAX_BLOCS
+            ))
+        }
+    }
+
     /// Termine le geste de sculpture en cours (une seule annulation pour tout le geste).
     pub fn fin_trait(&mut self) {
         if let Some(e) = self.trait_en_cours.take()

@@ -35,8 +35,8 @@ use crate::contours::Contours;
 use crate::decor::{self, FichierDecor};
 use crate::ids::Id;
 use crate::manifeste::{Manifeste, nom_sur};
-use crate::quartiers::Quartiers;
 use crate::peinture::{self, Peinture};
+use crate::quartiers::Quartiers;
 use crate::references::{self, ImageRgba, References};
 use crate::relief::Relief;
 use crate::reseau::Reseau;
@@ -205,7 +205,8 @@ fn lire_peinture(dossier: &Path, m: &Manifeste) -> Result<Peinture, String> {
         if !nom.starts_with("p_") {
             continue;
         }
-        let k = peinture::bloc_du_nom(nom).ok_or_else(|| erreur(&chemin, "nom de bloc de peinture refusé"))?;
+        let k =
+            peinture::bloc_du_nom(nom).ok_or_else(|| erreur(&chemin, "nom de bloc de peinture refusé"))?;
         if p.bloc(k).is_some() {
             return Err(erreur(&chemin, "bloc de peinture en double"));
         }
@@ -708,7 +709,10 @@ mod tests {
         }
         c.fin_trait();
         assert_eq!(c.historique().0.last(), Some(&"Sol : Dalles"));
-        assert_eq!(c.peinture.surface(&c.manifeste, [2.0, 0.0]).map(|s| s.0), Some(Surface::Dalles));
+        assert_eq!(
+            c.peinture.surface(&c.manifeste, [2.0, 0.0]).map(|s| s.0),
+            Some(Surface::Dalles)
+        );
         // Le trait passe sur le centre de la carte, coin commun de quatre blocs.
         assert_eq!(c.peinture.nb_blocs(), 4);
         c.annuler();
@@ -718,13 +722,23 @@ mod tests {
         let d = dossier_test("peinture");
         c.enregistrer(Some(&d)).expect("enregistrer");
         let relue = Carte::ouvrir(&d).expect("ouvrir");
-        let blocs = |c: &Carte| c.peinture.blocs().map(|(k, b)| (*k, b.clone())).collect::<Vec<_>>();
+        let blocs = |c: &Carte| {
+            c.peinture
+                .blocs()
+                .map(|(k, b)| (*k, b.clone()))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(blocs(&relue), blocs(&c));
         // Tout gommer : le fichier du bloc disparaît.
         c.peindre_sol(None, [2.0, 0.0], 10.0, 1.0, 1.0);
         c.fin_trait();
         c.enregistrer(None).expect("enregistrer");
-        assert!(fs::read_dir(d.join("peinture")).expect("dossier").next().is_none());
+        assert!(
+            fs::read_dir(d.join("peinture"))
+                .expect("dossier")
+                .next()
+                .is_none()
+        );
         // Fichiers piégés : nom non conforme, bloc hors de la carte, contenu qui n'est pas un PNG.
         let png = crate::peinture::encoder_bloc(relue.peinture.blocs().next().expect("bloc").1).expect("png");
         for (nom, octets) in [
