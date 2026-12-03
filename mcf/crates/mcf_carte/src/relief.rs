@@ -798,7 +798,7 @@ pub fn portee_carrefour(resolution: f64) -> f64 {
 
 /// Terrain d'un échantillon `p` autour d'un carrefour (emprise `poly`, fermée dans `anneau`, de centre `c` et rayon
 /// `r`) de plan `plan`, sur le terrain naturel `h_src` : `(clé, altitude)`, ou `None` s'il n'est pas touché ou si
-/// un élément plus prioritaire (`meilleur`, plus petite clé) le tient déjà. La clé est la distance au bord de la
+/// sa clé n'atteint pas le `seuil` des candidats déjà retenus. La clé est la distance au bord de la
 /// partie plate, comme pour les routes. Dans l'emprise : le plateau (toujours prioritaire) ; autour : accotement plat
 /// puis talus, comme le long d'une route (le plateau ne se termine plus par une marche verticale dans une pente).
 #[allow(clippy::too_many_arguments)]
@@ -812,7 +812,7 @@ fn cellule_carrefour(
     plan: &PlanCarrefour,
     h_src: f64,
     banq: f64,
-    meilleur: f32,
+    seuil: f32,
 ) -> Option<(f32, f32)> {
     let h = plan.altitude(p);
     if mcf_geo::polygone::contient(poly, p) {
@@ -820,11 +820,11 @@ fn cellule_carrefour(
     }
     // Borne basse bon marché avant la distance exacte au contour.
     let borne = distance(p, c) - r;
-    if borne > banq + TALUS_CARREFOUR_M || ((borne - banq) as f32) >= meilleur {
+    if borne > banq + TALUS_CARREFOUR_M || ((borne - banq) as f32) >= seuil {
         return None;
     }
     let d = mcf_geo::distance_polyligne(p, anneau);
-    if d > banq + TALUS_CARREFOUR_M || ((d - banq) as f32) >= meilleur {
+    if d > banq + TALUS_CARREFOUR_M || ((d - banq) as f32) >= seuil {
         return None;
     }
     let hh = if d <= banq {
@@ -879,12 +879,203 @@ impl Relief {
     }
 }
 
-/// Blocs à refaire et, par échantillon, la distance du terrassement retenu (le plus proche l'emporte).
-struct Meilleurs(std::collections::HashMap<(usize, usize), (Zone, Vec<f32>)>);
+/// Largeur du fondu entre terrassements voisins (m) : là où deux routes (ou une route et un carrefour) se disputent
+/// un échantillon à moins de `FONDU_M` d'écart de distance, leurs terrains se mélangent au lieu de basculer de l'un à
+/// l'autre. Sans fondu, la bissectrice de deux bras d'un carrefour en pente faisait un pli (pente de 1,84 entre deux
+/// échantillons voisins mesurée sur une pente de 30 %).
+pub const FONDU_M: f64 = 8.0;
 
-impl Meilleurs {
-    /// Visite les échantillons de `zone` qui sont à refaire, avec leur distance retenue.
-    fn visiter(&mut self, zone: Zone, mut f: impl FnMut(usize, usize, &mut f32)) {
+/// Terrassements retenus par échantillon : les bras de part et d'autre d'une bissectrice et le carrefour lui-même
+/// se disputent le coin entre deux bras. Avec deux places seulement, la paire retenue changeait d'un échantillon à
+/// l'autre près du carrefour : nouvelle cassure.
+const PLACES: usize = 3;
+
+/// Les terrassements les plus proches d'un échantillon, de sources différentes (tronçon ou carrefour), triés : clé
+/// (distance au bord de la plate-forme, négative dessus), altitude proposée, source. Le plus proche décide ; les
+/// autres ne comptent que s'ils sont presque aussi proches (voir [`Candidats::hauteur`]).
+#[derive(Debug, Clone, Copy)]
+struct Candidats {
+    k: [f32; PLACES],
+    h: [f32; PLACES],
+    s: [u32; PLACES],
+}
+
+impl Candidats {
+    const VIDE: Self = Self {
+        k: [f32::INFINITY; PLACES],
+        h: [0.0; PLACES],
+        s: [u32::MAX; PLACES],
+    };
+
+    /// Clé en dessous de laquelle un terrassement de la source `s` change quelque chose. Une autre source trop loin
+    /// du plus proche (au-delà du fondu) ne sert à rien : élaguée sans calculer son altitude.
+    #[inline]
+    fn seuil(&self, s: u32) -> f32 {
+        match self.s.iter().position(|&x| x == s) {
+            Some(i) => self.k[i],
+            None => self.k[PLACES - 1].min(self.k[0] + FONDU_M as f32),
+        }
+    }
+
+    /// Retient un terrassement admis (`k < seuil(s)`), en gardant l'ordre des clés.
+    #[inline]
+    fn inserer(&mut self, s: u32, k: f32, h: f32) {
+        let mut i = self.s.iter().position(|&x| x == s).unwrap_or(PLACES - 1);
+        (self.k[i], self.h[i], self.s[i]) = (k, h, s);
+        while i > 0 && self.k[i] < self.k[i - 1] {
+            self.k.swap(i, i - 1);
+            self.h.swap(i, i - 1);
+            self.s.swap(i, i - 1);
+            i -= 1;
+        }
+    }
+
+    /// Altitude retenue, `None` si aucun terrassement n'atteint l'échantillon. Sur une plate-forme (clé ≤ 0) : celle
+    /// de la plate-forme, exactement (jamais de terrain sur la chaussée). Ailleurs, moyenne pondérée : poids 1 pour le
+    /// plus proche, décroissant en douceur avec l'écart de clé, nul au-delà du fondu. À égale distance (bissectrice),
+    /// moitié-moitié ; la moyenne ne dépend pas de l'ordre, donc pas de saut quand le plus proche change. La largeur
+    /// du fondu se réduit près du bord de la plate-forme (pas plus que la distance à ce bord).
+    #[inline]
+    fn hauteur(&self) -> Option<f32> {
+        let k0 = self.k[0];
+        if k0 == f32::INFINITY {
+            return None;
+        }
+        if k0 <= 0.0 {
+            return Some(self.h[0]);
+        }
+        let largeur = (FONDU_M as f32).min(k0);
+        let (mut somme, mut poids) = (self.h[0], 1.0);
+        for i in 1..PLACES {
+            let t = (self.k[i] - k0) / largeur;
+            if t >= 1.0 {
+                break;
+            }
+            let w = 1.0 - t * t * (3.0 - 2.0 * t);
+            somme += w * self.h[i];
+            poids += w;
+        }
+        Some(somme / poids)
+    }
+}
+
+/// Un morceau de terrassement : 16 m au plus d'un tronçon, ou un carrefour.
+enum Forme<'a> {
+    Route {
+        a: P2,
+        b: P2,
+        da: f64,
+        db: f64,
+        /// Demi-largeur de la plate-forme (emprise + accotement).
+        w: f64,
+        portee: f64,
+        profil: &'a ProfilLong,
+    },
+    Carrefour {
+        poly: &'a [P2],
+        anneau: Vec<P2>,
+        c: P2,
+        r: f64,
+        plan: PlanCarrefour,
+    },
+}
+
+struct Morceau<'a> {
+    /// Source (tronçon ou carrefour) : deux morceaux d'une même source ne se fondent pas entre eux.
+    source: u32,
+    /// Échantillons atteints.
+    zone: Zone,
+    forme: Forme<'a>,
+}
+
+/// Morceaux de terrassement du réseau, dans un ordre fixe (tronçons puis carrefours) : le calcul complet et le calcul
+/// par blocs les appliquent dans le même ordre, donc donnent le même terrain.
+fn morceaux<'a>(
+    source: &Relief,
+    geo: &'a GeoReseau,
+    alt: &'a AltitudesReseau,
+    profils: &TableProfils,
+) -> Vec<Morceau<'a>> {
+    let banq = banquette(source.resolution);
+    let mut v = Vec::new();
+    let mut s: u32 = 0;
+    for (id, g) in &geo.troncons {
+        s += 1;
+        let Some(profil) = alt.troncons.get(id) else {
+            continue;
+        };
+        let w = profils.get(g.classe).emprise_m() * 0.5 + banq;
+        let portee = w + TALUS_MAX_M;
+        let mut abscisse = 0.0;
+        for seg in g.axe.windows(2) {
+            let l = distance(seg[0], seg[1]);
+            // Morceaux de 16 m au plus : rectangles englobants petits même pour une longue ligne droite.
+            let n = ((l / 16.0).ceil() as usize).max(1);
+            for k in 0..n {
+                let (t0, t1) = (k as f64 / n as f64, (k + 1) as f64 / n as f64);
+                let a = [
+                    seg[0][0] + (seg[1][0] - seg[0][0]) * t0,
+                    seg[0][1] + (seg[1][1] - seg[0][1]) * t0,
+                ];
+                let b = [
+                    seg[0][0] + (seg[1][0] - seg[0][0]) * t1,
+                    seg[0][1] + (seg[1][1] - seg[0][1]) * t1,
+                ];
+                let c = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+                v.push(Morceau {
+                    source: s,
+                    zone: source.zone_disque(c, distance(a, b) * 0.5 + portee),
+                    forme: Forme::Route {
+                        a,
+                        b,
+                        da: abscisse + l * t0,
+                        db: abscisse + l * t1,
+                        w,
+                        portee,
+                        profil,
+                    },
+                });
+            }
+            abscisse += l;
+        }
+    }
+    for (id, n) in &geo.noeuds {
+        s += 1;
+        let poly = &n.carrefour.emprise;
+        let Some(&plan) = alt.plans.get(id) else { continue };
+        if poly.is_empty() {
+            continue;
+        }
+        let c = mcf_geo::polygone::centroide(poly);
+        let r = poly.iter().map(|p| distance(*p, c)).fold(0.0, f64::max);
+        let mut anneau = poly.clone();
+        anneau.push(poly[0]);
+        v.push(Morceau {
+            source: s,
+            zone: source.zone_disque(c, r + banq + TALUS_CARREFOUR_M),
+            forme: Forme::Carrefour {
+                poly,
+                anneau,
+                c,
+                r,
+                plan,
+            },
+        });
+    }
+    v
+}
+
+/// Échantillons en cours de calcul, avec leurs candidats.
+trait Tampon {
+    /// Visite les échantillons de `zone` tenus par le tampon.
+    fn visiter(&mut self, zone: Zone, f: impl FnMut(usize, usize, &mut Candidats));
+}
+
+/// Blocs à refaire (calcul partiel), avec leurs candidats.
+struct Blocs(std::collections::HashMap<(usize, usize), (Zone, Vec<Candidats>)>);
+
+impl Tampon for Blocs {
+    fn visiter(&mut self, zone: Zone, mut f: impl FnMut(usize, usize, &mut Candidats)) {
         if zone.vide() {
             return;
         }
@@ -901,6 +1092,83 @@ impl Meilleurs {
                 }
             }
         }
+    }
+}
+
+/// Bande de lignes entières (calcul complet) : la mémoire des candidats reste bornée sur une grande carte.
+struct Bande {
+    z0: usize,
+    z1: usize,
+    nx: usize,
+    c: Vec<Candidats>,
+}
+
+impl Tampon for Bande {
+    fn visiter(&mut self, zone: Zone, mut f: impl FnMut(usize, usize, &mut Candidats)) {
+        let nx = self.nx;
+        for iz in zone.z0.max(self.z0)..zone.z1.min(self.z1) {
+            let ligne = &mut self.c[(iz - self.z0) * nx..(iz - self.z0 + 1) * nx];
+            let x1 = zone.x1.min(nx);
+            for (ix, c) in ligne.iter_mut().enumerate().take(x1).skip(zone.x0) {
+                f(ix, iz, c);
+            }
+        }
+    }
+}
+
+/// Applique un morceau aux échantillons du tampon.
+#[inline]
+fn appliquer(m: &Morceau<'_>, source: &Relief, tampon: &mut impl Tampon) {
+    // Copies locales : la boucle par échantillon ne relit rien à travers des références.
+    let (nx, res, o) = (source.nx, source.resolution, source.origine);
+    let banq = banquette(res);
+    let h_source: &[f32] = &source.h;
+    let s = m.source;
+    match &m.forme {
+        &Forme::Route {
+            a,
+            b,
+            da,
+            db,
+            w,
+            portee,
+            profil,
+        } => tampon.visiter(m.zone, |ix, iz, cand| {
+            let p = [o[0] + ix as f64 * res, o[1] + iz as f64 * res];
+            let (q, t) = projection(p, a, b);
+            let d = distance(p, q);
+            // Clé de priorité : distance au bord de la plate-forme (négative dessus), la même pour les carrefours
+            // (voir `cellule_carrefour`) : la chaussée l'emporte toujours sur un accotement voisin.
+            let k = (d - w) as f32;
+            if d > portee || k >= cand.seuil(s) {
+                return;
+            }
+            let route = profil.altitude(da + (db - da) * t) + profil.devers(p);
+            let h = if d <= w {
+                route
+            } else {
+                // Terrain laissé naturel : la route proche le revendique quand même. Sinon une route plus lointaine
+                // imposait ici son talus, juste à côté d'échantillons que la proche tenait : paroi de 76° mesurée sur
+                // une pente de 30 %.
+                let h_src = f64::from(h_source[iz * nx + ix]);
+                talus(h_src, route, d - w).unwrap_or(h_src)
+            };
+            cand.inserer(s, k, h as f32);
+        }),
+        Forme::Carrefour {
+            poly,
+            anneau,
+            c,
+            r,
+            plan,
+        } => tampon.visiter(m.zone, |ix, iz, cand| {
+            let p = [o[0] + ix as f64 * res, o[1] + iz as f64 * res];
+            let h_src = f64::from(h_source[iz * nx + ix]);
+            if let Some((k, h)) = cellule_carrefour(p, poly, anneau, *c, *r, plan, h_src, banq, cand.seuil(s))
+            {
+                cand.inserer(s, k, h);
+            }
+        }),
     }
 }
 
@@ -921,106 +1189,34 @@ pub fn terrain_final_partiel(
             continue;
         }
         sortie.coller(z, &source.copier(z));
-        table.insert(b, (z, vec![f32::INFINITY; (z.x1 - z.x0) * (z.z1 - z.z0)]));
+        table.insert(b, (z, vec![Candidats::VIDE; (z.x1 - z.x0) * (z.z1 - z.z0)]));
     }
-    if !table.is_empty() {
-        terrasser_blocs(source, geo, alt, profils, sortie, &mut Meilleurs(table));
+    if table.is_empty() {
+        return;
+    }
+    let mut tampon = Blocs(table);
+    for m in &morceaux(source, geo, alt, profils) {
+        appliquer(m, source, &mut tampon);
+    }
+    let nx = source.nx;
+    for (z, v) in tampon.0.values() {
+        let w = z.x1 - z.x0;
+        for (j, c) in v.iter().enumerate() {
+            if let Some(h) = c.hauteur() {
+                sortie.h[(z.z0 + j / w) * nx + z.x0 + j % w] = h;
+            }
+        }
     }
 }
 
-/// Même calcul que [`terrain_final`], limité aux blocs de `meilleurs` (le calcul complet garde sa boucle directe,
-/// 26 % plus rapide mesuré sur la carte de 32 km ; le test `derives_incrementaux_identiques` vérifie l'égalité).
-fn terrasser_blocs(
-    source: &Relief,
-    geo: &GeoReseau,
-    alt: &AltitudesReseau,
-    profils: &TableProfils,
-    sortie: &mut Relief,
-    meilleurs: &mut Meilleurs,
-) {
-    // Copies locales : la boucle par échantillon ne relit rien à travers des références.
-    let (nx, res, o) = (source.nx, source.resolution, source.origine);
-    let banq = banquette(res);
-    let h_source: &[f32] = &source.h;
-    let h_sortie: &mut [f32] = &mut sortie.h;
-    for (id, g) in &geo.troncons {
-        let Some(profil) = alt.troncons.get(id) else {
-            continue;
-        };
-        let w = profils.get(g.classe).emprise_m() * 0.5 + banq;
-        let portee = w + TALUS_MAX_M;
-        let mut abscisse = 0.0;
-        for s in g.axe.windows(2) {
-            let l = distance(s[0], s[1]);
-            // Morceaux de 16 m au plus : rectangles englobants petits même pour une longue ligne droite.
-            let morceaux = ((l / 16.0).ceil() as usize).max(1);
-            for k in 0..morceaux {
-                let (t0, t1) = (k as f64 / morceaux as f64, (k + 1) as f64 / morceaux as f64);
-                let a = [
-                    s[0][0] + (s[1][0] - s[0][0]) * t0,
-                    s[0][1] + (s[1][1] - s[0][1]) * t0,
-                ];
-                let b = [
-                    s[0][0] + (s[1][0] - s[0][0]) * t1,
-                    s[0][1] + (s[1][1] - s[0][1]) * t1,
-                ];
-                let (da, db) = (abscisse + l * t0, abscisse + l * t1);
-                let c = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-                let zone = source.zone_disque(c, distance(a, b) * 0.5 + portee);
-                let cellule = |ix: usize, iz: usize, meilleur: f32| -> Option<(f32, f32)> {
-                    let p = [o[0] + ix as f64 * res, o[1] + iz as f64 * res];
-                    let (q, t) = projection(p, a, b);
-                    let d = distance(p, q);
-                    // Clé de priorité : distance au bord de la plate-forme (négative dessus), la même pour les
-                    // carrefours (voir `cellule_carrefour`) : la chaussée l'emporte toujours sur un accotement voisin.
-                    if d > portee || ((d - w) as f32) >= meilleur {
-                        return None;
-                    }
-                    let route = profil.altitude(da + (db - da) * t) + profil.devers(p);
-                    let h_src = f64::from(h_source[iz * nx + ix]);
-                    let h = if d <= w {
-                        route
-                    } else {
-                        // Terrain laissé naturel : la route la plus proche le revendique quand même (voir
-                        // `terrain_final`).
-                        talus(h_src, route, d - w).unwrap_or(h_src)
-                    };
-                    Some(((d - w) as f32, h as f32))
-                };
-                meilleurs.visiter(zone, |ix, iz, meilleur| {
-                    if let Some((d, h)) = cellule(ix, iz, *meilleur) {
-                        *meilleur = d;
-                        h_sortie[iz * nx + ix] = h;
-                    }
-                });
-            }
-            abscisse += l;
-        }
-    }
-    for (id, n) in &geo.noeuds {
-        let poly = &n.carrefour.emprise;
-        let Some(&plan) = alt.plans.get(id) else { continue };
-        if poly.is_empty() {
-            continue;
-        }
-        let c = mcf_geo::polygone::centroide(poly);
-        let r = poly.iter().map(|p| distance(*p, c)).fold(0.0, f64::max);
-        let mut anneau = poly.clone();
-        anneau.push(poly[0]);
-        let zone = source.zone_disque(c, r + banq + TALUS_CARREFOUR_M);
-        meilleurs.visiter(zone, |ix, iz, meilleur| {
-            let p = [o[0] + ix as f64 * res, o[1] + iz as f64 * res];
-            let h_src = f64::from(h_source[iz * nx + ix]);
-            if let Some((d, hh)) = cellule_carrefour(p, poly, &anneau, c, r, &plan, h_src, banq, *meilleur) {
-                *meilleur = d;
-                h_sortie[iz * nx + ix] = hh;
-            }
-        });
-    }
-}
+/// Lignes d'une bande du calcul complet : 4 blocs (512 m sur une carte à 4 m, 37 Mo de candidats sur 32 km).
+const LIGNES_BANDE: usize = BLOC_TERRAIN * 4;
+/// Fils du calcul complet au plus (une bande de candidats en mémoire par fil).
+const FILS_TERRAIN: usize = 8;
 
 /// Terrain final : relief source terrassé sous les routes (plat en travers, talus à 1 pour 3) et sous les
-/// carrefours.
+/// carrefours, fondu entre terrassements voisins ([`FONDU_M`]). Calculé par bandes de lignes indépendantes, réparties
+/// sur plusieurs fils.
 pub fn terrain_final(
     source: &Relief,
     geo: &GeoReseau,
@@ -1028,87 +1224,69 @@ pub fn terrain_final(
     profils: &TableProfils,
 ) -> Relief {
     let mut sortie = source.clone();
-    let mut meilleur = vec![f32::INFINITY; source.h.len()];
-    let banq = banquette(source.resolution);
-    for (id, g) in &geo.troncons {
-        let Some(profil) = alt.troncons.get(id) else {
+    let morceaux = morceaux(source, geo, alt, profils);
+    let (nx, nz) = (source.nx, source.nz);
+    if nx == 0 || nz == 0 {
+        return sortie;
+    }
+    let mut par_bande: Vec<Vec<usize>> = vec![Vec::new(); nz.div_ceil(LIGNES_BANDE)];
+    for (i, m) in morceaux.iter().enumerate() {
+        if m.zone.vide() {
             continue;
-        };
-        let w = profils.get(g.classe).emprise_m() * 0.5 + banq;
-        let mut abscisse = 0.0;
-        for s in g.axe.windows(2) {
-            let l = distance(s[0], s[1]);
-            // Morceaux de 16 m au plus : rectangles englobants petits même pour une longue ligne droite.
-            let morceaux = ((l / 16.0).ceil() as usize).max(1);
-            for k in 0..morceaux {
-                let (t0, t1) = (k as f64 / morceaux as f64, (k + 1) as f64 / morceaux as f64);
-                let a = [
-                    s[0][0] + (s[1][0] - s[0][0]) * t0,
-                    s[0][1] + (s[1][1] - s[0][1]) * t0,
-                ];
-                let b = [
-                    s[0][0] + (s[1][0] - s[0][0]) * t1,
-                    s[0][1] + (s[1][1] - s[0][1]) * t1,
-                ];
-                let (da, db) = (abscisse + l * t0, abscisse + l * t1);
-                let portee = w + TALUS_MAX_M;
-                let c = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-                let zone = source.zone_disque(c, distance(a, b) * 0.5 + portee);
-                for iz in zone.z0..zone.z1 {
-                    for ix in zone.x0..zone.x1 {
-                        let p = source.position(ix, iz);
-                        let (q, t) = projection(p, a, b);
-                        let d = distance(p, q);
-                        if d > portee {
-                            continue;
+        }
+        for liste in &mut par_bande[m.zone.z0 / LIGNES_BANDE..=(m.zone.z1 - 1) / LIGNES_BANDE] {
+            liste.push(i);
+        }
+    }
+    // Chaque bande écrit ses propres lignes de la sortie : aucun partage entre fils.
+    let travaux: Vec<(usize, &mut [f32], &Vec<usize>)> = sortie
+        .h
+        .chunks_mut(LIGNES_BANDE * nx)
+        .zip(&par_bande)
+        .enumerate()
+        .filter(|(_, (_, liste))| !liste.is_empty())
+        .map(|(b, (lignes, liste))| (b, lignes, liste))
+        .collect();
+    let fils = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, FILS_TERRAIN)
+        .min(travaux.len().max(1));
+    let file = std::sync::Mutex::new(travaux);
+    let morceaux = &morceaux;
+    std::thread::scope(|portee| {
+        for _ in 0..fils {
+            portee.spawn(|| {
+                let mut bande = Bande {
+                    z0: 0,
+                    z1: 0,
+                    nx,
+                    c: Vec::new(),
+                };
+                loop {
+                    // Un fil qui a paniqué n'invalide pas la file (simple pile de travaux).
+                    let travail = file
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .pop();
+                    let Some((b, lignes, liste)) = travail else {
+                        break;
+                    };
+                    bande.z0 = b * LIGNES_BANDE;
+                    bande.z1 = ((b + 1) * LIGNES_BANDE).min(nz);
+                    bande.c.clear();
+                    bande.c.resize((bande.z1 - bande.z0) * nx, Candidats::VIDE);
+                    for &i in liste {
+                        appliquer(&morceaux[i], source, &mut bande);
+                    }
+                    for (h, c) in lignes.iter_mut().zip(&bande.c) {
+                        if let Some(v) = c.hauteur() {
+                            *h = v;
                         }
-                        let i = source.index(ix, iz);
-                        if ((d - w) as f32) >= meilleur[i] {
-                            continue;
-                        }
-                        let route = profil.altitude(da + (db - da) * t) + profil.devers(p);
-                        let h_src = f64::from(source.h[i]);
-                        let h = if d <= w {
-                            route
-                        } else {
-                            // Terrain laissé naturel : la route la plus proche décide quand même. Sinon une route
-                            // plus lointaine imposait ici son talus, juste à côté d'échantillons que la proche tenait :
-                            // paroi de 76° mesurée sur une pente de 30 %.
-                            talus(h_src, route, d - w).unwrap_or(h_src)
-                        };
-                        meilleur[i] = (d - w) as f32;
-                        sortie.h[i] = h as f32;
                     }
                 }
-            }
-            abscisse += l;
+            });
         }
-    }
-    for (id, n) in &geo.noeuds {
-        let poly = &n.carrefour.emprise;
-        let Some(&plan) = alt.plans.get(id) else { continue };
-        if poly.is_empty() {
-            continue;
-        }
-        let c = mcf_geo::polygone::centroide(poly);
-        let r = poly.iter().map(|p| distance(*p, c)).fold(0.0, f64::max);
-        let mut anneau = poly.clone();
-        anneau.push(poly[0]);
-        let zone = source.zone_disque(c, r + banq + TALUS_CARREFOUR_M);
-        for iz in zone.z0..zone.z1 {
-            for ix in zone.x0..zone.x1 {
-                let i = source.index(ix, iz);
-                let p = source.position(ix, iz);
-                let h_src = f64::from(source.h[i]);
-                if let Some((d, hh)) =
-                    cellule_carrefour(p, poly, &anneau, c, r, &plan, h_src, banq, meilleur[i])
-                {
-                    meilleur[i] = d;
-                    sortie.h[i] = hh;
-                }
-            }
-        }
-    }
+    });
     sortie
 }
 
@@ -1479,23 +1657,41 @@ mod tests {
                 d += 3.0;
             }
         }
-        // Autour du carrefour : pente du terrain final bornée entre échantillons voisins (talus à 1 pour 3 et pente
-        // naturelle de 30 % et raccord cumulés). Mesuré : 1,84 sur la bissectrice de deux bras (bascule d une route à
-        // l autre, pli à fondre) ; avant : 4,13 et une marche verticale au bout du plateau.
+        // Autour du carrefour : pente du terrain final bornée entre échantillons voisins (talus à 1 pour 3, pente
+        // naturelle de 30 % et raccord cumulés), et pas de pli sur les bissectrices des bras. Mesuré : pente 0,71
+        // (0,61 hors bissectrices), cassure (dérivée seconde par maille) 0,25 sur les bissectrices, 0,20 ailleurs.
+        // Avant le fondu : pente 1,84 et cassure 0,76 (bascule nette d'une route à l'autre), et avant encore 4,13 et
+        // une marche verticale au bout du plateau.
         let z = fin.zone_disque([0.0, 0.0], 60.0);
-        let (mut pire, mut ou) = (0.0, [0.0; 2]);
-        for iz in z.z0..z.z1 - 1 {
-            for ix in z.x0..z.x1 - 1 {
-                let h = fin.h[fin.index(ix, iz)];
-                for j in [fin.index(ix + 1, iz), fin.index(ix, iz + 1)] {
-                    let pente = f64::from((fin.h[j] - h).abs()) / fin.resolution;
-                    if pente > pire {
-                        (pire, ou) = (pente, fin.position(ix, iz));
+        let h = |ix: usize, iz: usize| f64::from(fin.h[fin.index(ix, iz)]);
+        let bissectrice = |p: P2| (p[0].abs() - p[1].abs()).abs() < 8.0;
+        let (mut pente, mut ou) = (0.0, [0.0; 2]);
+        let (mut cassure, mut cassure_ailleurs, mut ou_cassure) = (0.0f64, 0.0f64, [0.0; 2]);
+        for iz in z.z0 + 1..z.z1 - 1 {
+            for ix in z.x0 + 1..z.x1 - 1 {
+                let p = fin.position(ix, iz);
+                for (a, b) in [((ix + 1, iz), (ix - 1, iz)), ((ix, iz + 1), (ix, iz - 1))] {
+                    let v = (h(a.0, a.1) - h(ix, iz)).abs() / fin.resolution;
+                    if v > pente {
+                        (pente, ou) = (v, p);
+                    }
+                    let c = (h(a.0, a.1) + h(b.0, b.1) - 2.0 * h(ix, iz)).abs() / fin.resolution;
+                    // Hors du carrefour lui-même (ses angles sont des bissectrices aussi).
+                    if bissectrice(p) && p[0].abs() > 12.0 {
+                        if c > cassure {
+                            (cassure, ou_cassure) = (c, p);
+                        }
+                    } else if !bissectrice(p) {
+                        cassure_ailleurs = cassure_ailleurs.max(c);
                     }
                 }
             }
         }
-        assert!(pire <= 2.0, "pente de {pire:.2} en {ou:?}");
+        assert!(pente <= 0.8, "pente de {pente:.2} en {ou:?}");
+        assert!(
+            cassure <= 0.35 && cassure <= cassure_ailleurs * 1.5,
+            "pli de {cassure:.2} sur une bissectrice en {ou_cassure:?} (ailleurs {cassure_ailleurs:.2})"
+        );
     }
 
     /// Pente douce (6 %, sous [`PENTE_MAX_CARREFOUR`]) : poser deux rues qui se croisent ne déplace presque pas le
