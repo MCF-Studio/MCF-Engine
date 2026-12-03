@@ -139,6 +139,13 @@ Critère de fin : les deux rapports sont écrits dans `bancs-essai.md` (bruts + 
 
 ## Phase 3 — Éditeur MCF (la vraie interface)
 
+**Voirie (2026-12-03)** : correction des coupures de chaussée sur le relief par maillage adaptatif vertical
+(tolérance 2 cm) et des carrefours par sections de coupe partagées ; repli borné pour les contours non simples.
+122 tests du noyau réussis, contrôle clippy noyau/éditeur réussi. Mesures `bench-release` sur les 3 566 tronçons
+de la carte de 32 km : géométrie 26,332 → 27,986 ms ; construction des rubans 12,399 → 59,554 ms ; 570 014 sommets
+contre 3 271 550 en densification uniforme. Coût de construction, pas par image ; GPU/FPS non mesurés.
+Résultats et limites : [`mcf/docs/correctif-voirie-2026-12-03.md`](mcf/docs/correctif-voirie-2026-12-03.md).
+
 Bevy n'a **pas d'éditeur** (l'équipe Bevy en prépare un, pas prêt). On construit le nôtre, utilisable par des
 personnes **sans connaissance technique** pour la carte, et assez complet pour les devs.
 

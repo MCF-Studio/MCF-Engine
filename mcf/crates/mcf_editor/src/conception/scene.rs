@@ -502,8 +502,8 @@ fn reconstruire(
                 continue;
             };
             let (plan, voirie) = cases.entry(case).or_default();
-            let altitudes: Vec<f64> = g.abscisses_rognees().iter().map(|s| long.altitude(*s)).collect();
-            for b in &g.bandes {
+            let (bandes, altitudes) = long.bandes_adaptees(g, profil);
+            for b in &bandes {
                 // Le terre-plein central est un muret béton posé sur la chaussée : plus haut que les autres bandes.
                 let surelevation = if b.nature == NatureBande::TerrePlein {
                     0.30

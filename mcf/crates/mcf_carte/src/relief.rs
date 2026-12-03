@@ -337,6 +337,94 @@ pub struct ProfilLong {
 }
 
 impl ProfilLong {
+    /// Bandes dérivées suivant le profil vertical à 2 cm près aux stations de référence. Les sommets horizontaux
+    /// et les coupes des carrefours sont obligatoires ; seules les stations supplémentaires sont adaptatives.
+    /// La subdivision binaire borne le travail à O(n log n), même pour un profil très accidenté.
+    pub fn bandes_adaptees(
+        &self,
+        g: &crate::geometrie::GeoTroncon,
+        profil: &mcf_geo::ProfilRoute,
+    ) -> (Vec<mcf_geo::Bande>, Vec<f64>) {
+        const TOLERANCE_M: f64 = 0.02;
+        let obligatoires = g.abscisses_rognees();
+        if self.pas <= 0.0 || self.h.len() < 2 {
+            let h = obligatoires.iter().map(|s| self.altitude(*s)).collect();
+            return (g.bandes.clone(), h);
+        }
+        let mut stations = Vec::new();
+        for w in obligatoires.windows(2) {
+            let a = (w[0] / self.pas).floor() as usize + 1;
+            let b = (w[1] / self.pas).ceil() as usize;
+            let (debut, fin) = (self.altitude(w[0]), self.altitude(w[1]));
+            // Cas courant (plat ou pente régulière) : aucune allocation temporaire ni subdivision.
+            if (a..b.min(self.h.len())).all(|i| {
+                let s = i as f64 * self.pas;
+                let t = (s - w[0]) / (w[1] - w[0]);
+                (self.h[i] - (debut + (fin - debut) * t)).abs() <= TOLERANCE_M
+            }) {
+                stations.extend_from_slice(w);
+                continue;
+            }
+            let mut candidates = vec![w[0]];
+            for i in a..b.min(self.h.len()) {
+                let s = i as f64 * self.pas;
+                if s > w[0] + 1e-9 && s < w[1] - 1e-9 {
+                    candidates.push(s);
+                }
+            }
+            candidates.push(w[1]);
+            let h: Vec<_> = candidates.iter().map(|s| self.altitude(*s)).collect();
+            let mut garder = vec![false; candidates.len()];
+            garder[0] = true;
+            garder[candidates.len() - 1] = true;
+            let mut pile = vec![(0, candidates.len() - 1)];
+            while let Some((a, b)) = pile.pop() {
+                if b - a < 2 {
+                    continue;
+                }
+                let trop_ecarte = (a + 1..b).any(|i| {
+                    let t = (candidates[i] - candidates[a]) / (candidates[b] - candidates[a]);
+                    (h[i] - (h[a] + (h[b] - h[a]) * t)).abs() > TOLERANCE_M
+                });
+                if trop_ecarte {
+                    let milieu = (a + b) / 2;
+                    garder[milieu] = true;
+                    pile.push((a, milieu));
+                    pile.push((milieu, b));
+                }
+            }
+            stations.extend(
+                candidates
+                    .into_iter()
+                    .zip(garder)
+                    .filter_map(|(s, garde)| garde.then_some(s)),
+            );
+        }
+        stations.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+        // Interpolation dans chaque segment rogné : on conserve les sommets et les onglets d'origine, et on
+        // évite de reparcourir tout l'axe à chaque station (coût linéaire de la reconstruction horizontale).
+        let mut axe = Vec::with_capacity(stations.len());
+        let mut segment = 0;
+        for &s in &stations {
+            while segment + 2 < obligatoires.len() && s > obligatoires[segment + 1] + 1e-9 {
+                segment += 1;
+            }
+            let a = g.axe_rogne[segment];
+            let b = g.axe_rogne[segment + 1];
+            let t = ((s - obligatoires[segment]) / (obligatoires[segment + 1] - obligatoires[segment]))
+                .clamp(0., 1.);
+            axe.push(if (s - obligatoires[segment]).abs() < 1e-9 {
+                a
+            } else if (s - obligatoires[segment + 1]).abs() < 1e-9 {
+                b
+            } else {
+                [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+            });
+        }
+        let h = stations.iter().map(|s| self.altitude(*s)).collect();
+        (mcf_geo::bandes(&axe, profil), h)
+    }
+
     /// Altitude à l'abscisse `d`.
     pub fn altitude(&self, d: f64) -> f64 {
         if self.h.is_empty() {
@@ -969,6 +1057,89 @@ mod tests {
 
     fn m() -> Manifeste {
         Manifeste::nouveau("t", 256.0)
+    }
+
+    #[test]
+    fn maillage_adaptatif_suit_bosse_et_creux_sans_densifier_le_plat() {
+        use mcf_geo::{ClasseRoute, NatureBande, distance};
+        let mut m = Manifeste::nouveau("ruban", 512.);
+        m.resolution_relief_m = 4.;
+        let mut reseau = crate::Reseau::default();
+        let ids = reseau
+            .tracer(ClasseRoute::Rue, &[[-200., 0.], [200., 0.]], 0., &m)
+            .expect("rue");
+        let geo = crate::geometrie::calculer(&reseau, &m.profils);
+        let g = &geo.troncons[&ids[0]];
+        for amplitude in [0., 8., -8.] {
+            let mut src = Relief::plat(&m, 12.);
+            for iz in 0..src.nz {
+                for ix in 0..src.nx {
+                    let p = src.position(ix, iz);
+                    let i = src.index(ix, iz);
+                    src.h[i] = (12. + amplitude * (-0.5 * (p[0] / 60.).powi(2)).exp()) as f32;
+                }
+            }
+            let alt = altitudes_reseau(&reseau, &geo, &src, &m.profils);
+            let long = &alt.troncons[&ids[0]];
+            let (bandes, h) = long.bandes_adaptees(g, m.profils.get(g.classe));
+            let b = bandes
+                .iter()
+                .find(|b| b.nature == NatureBande::Chaussee)
+                .expect("chaussée");
+            if amplitude == 0. {
+                assert_eq!(h.len(), 2, "une droite plate reste à quatre sommets");
+            } else {
+                assert!(
+                    h.len() < long.h.len() / 2,
+                    "échantillonnage adaptatif : {} / {}",
+                    h.len(),
+                    long.h.len()
+                );
+            }
+            let centres: Vec<_> = b
+                .gauche
+                .iter()
+                .zip(&b.droite)
+                .map(|(a, b)| [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.])
+                .collect();
+            let mut s = 0.;
+            let mut pire: f64 = 0.;
+            for (i, w) in centres.windows(2).enumerate() {
+                let l = distance(w[0], w[1]);
+                for k in 0..=100 {
+                    let t = k as f64 / 100.;
+                    pire = pire.max((h[i] + (h[i + 1] - h[i]) * t - long.altitude(s + l * t)).abs());
+                }
+                s += l;
+            }
+            assert!(pire <= 0.020001, "écart vertical {pire}");
+            assert_eq!(b.gauche[0], g.bandes[0].gauche[0]);
+            assert_eq!(b.droite.last(), g.bandes[0].droite.last());
+        }
+    }
+
+    #[test]
+    fn maillage_adaptatif_conserve_les_onglets_et_coupes_courbes() {
+        let m = Manifeste::nouveau("virage", 512.);
+        let mut r = crate::Reseau::default();
+        r.tracer(
+            mcf_geo::ClasseRoute::Rue,
+            &[[-100., 0.], [0., 0.], [0., 100.]],
+            0.,
+            &m,
+        )
+        .expect("virage");
+        let geo = crate::geometrie::calculer(&r, &m.profils);
+        let src = Relief::plat(&m, 12.);
+        let alt = altitudes_reseau(&r, &geo, &src, &m.profils);
+        for (id, g) in &geo.troncons {
+            let (b, h) = alt.troncons[id].bandes_adaptees(g, m.profils.get(g.classe));
+            assert_eq!(
+                b, g.bandes,
+                "les bords horizontaux et les onglets restent inchangés"
+            );
+            assert!(h.iter().all(|v| (*v - 12.).abs() < 1e-9));
+        }
     }
 
     #[test]

@@ -34,6 +34,30 @@ pub struct GeoTroncon {
 }
 
 impl GeoTroncon {
+    /// Section de raccord partagée avec le carrefour, dans le sens sortant du nœud.
+    pub fn section(&self, depart: bool) -> mcf_geo::SectionBras {
+        let axe = &self.axe_rogne;
+        let i = if depart { 0 } else { axe.len() - 1 };
+        let j = if depart { 1 } else { i - 1 };
+        let chaussee = &self.bandes[0];
+        let gauche = self
+            .bandes
+            .iter()
+            .find(|b| b.nature == mcf_geo::NatureBande::CoteGauche)
+            .unwrap_or(chaussee);
+        let droite = self
+            .bandes
+            .iter()
+            .find(|b| b.nature == mcf_geo::NatureBande::CoteDroit)
+            .unwrap_or(chaussee);
+        let orienter = |a, b| if depart { [a, b] } else { [b, a] };
+        mcf_geo::SectionBras {
+            direction: direction(axe[i], axe[j]),
+            chaussee: orienter(chaussee.gauche[i], chaussee.droite[i]),
+            emprise: orienter(gauche.gauche[i], droite.droite[i]),
+        }
+    }
+
     /// Abscisse sur l'axe complet du point `i` de `axe_rogne`.
     pub fn abscisses_rognees(&self) -> Vec<f64> {
         let mut d = self.recul_debut;
@@ -148,7 +172,7 @@ pub fn calculer(reseau: &Reseau, profils: &TableProfils) -> GeoReseau {
                     }
                 })
                 .collect();
-            g.carrefour = mcf_geo::carrefour(n.position, &b, RAYON_BORDURE_M);
+            g.carrefour.reculs = mcf_geo::reculs_carrefour(&b, RAYON_BORDURE_M);
         }
         for ((t, depart), recul) in liste.iter().zip(&g.carrefour.reculs) {
             if let Some(gt) = geo.troncons.get_mut(t) {
@@ -165,6 +189,21 @@ pub fn calculer(reseau: &Reseau, profils: &TableProfils) -> GeoReseau {
     for gt in geo.troncons.values_mut() {
         gt.axe_rogne = mcf_geo::rogner(&gt.axe, gt.recul_debut, gt.recul_fin);
         gt.bandes = mcf_geo::bandes(&gt.axe_rogne, profils.get(gt.classe));
+    }
+    // Les coupes d'un bras courbe sont sur sa polyligne, et non sur sa tangente initiale.
+    // Employer leurs bords exacts pour le remplissage ; mêmes sections en Plan, en 3D et au terrassement.
+    for (nid, liste) in &bras {
+        if reseau.noeuds[nid].rond_point_m.is_some() {
+            continue;
+        }
+        let sections: Vec<_> = liste
+            .iter()
+            .map(|(id, depart)| geo.troncons[id].section(*depart))
+            .collect();
+        let n = geo.noeuds.get_mut(nid).expect("nœud du réseau calculé");
+        let (chaussee, emprise) = mcf_geo::raccorder_sections(n.position, &sections);
+        n.carrefour.chaussee = chaussee;
+        n.carrefour.emprise = emprise;
     }
     geo
 }
@@ -232,6 +271,59 @@ impl GeoReseau {
 mod tests {
     use super::*;
     use crate::manifeste::Manifeste;
+
+    #[test]
+    fn intersections_reelles_kavala_remplies_jusqu_aux_coupes() {
+        #[derive(serde::Deserialize)]
+        struct Cas {
+            cibles: Vec<Id>,
+            reseau: Reseau,
+        }
+        let cas: Cas = serde_json::from_str(include_str!("../tests/donnees/intersections_kavala.json"))
+            .expect("réseau de régression");
+        let m = Manifeste::nouveau("Kavala", 32000.);
+        cas.reseau.valider(&m).expect("réseau valide");
+        let g = calculer(&cas.reseau, &m.profils);
+        let couvert = |poly: &[P2], p: P2| {
+            mcf_geo::polygone::contient(poly, p)
+                || poly
+                    .iter()
+                    .zip(poly.iter().cycle().skip(1))
+                    .take(poly.len())
+                    .any(|(a, b)| mcf_geo::distance_segment(p, *a, *b) < 1e-6)
+        };
+        for id in cas.cibles {
+            let n = &g.noeuds[&id];
+            assert!(
+                mcf_geo::polygone::est_simple(&n.carrefour.chaussee),
+                "chaussée {id}"
+            );
+            assert!(
+                mcf_geo::polygone::est_simple(&n.carrefour.emprise),
+                "emprise {id}"
+            );
+            for (tid, t) in &cas.reseau.troncons {
+                if t.de != id && t.vers != id {
+                    continue;
+                }
+                let section = g.troncons[tid].section(t.de == id);
+                for (poly, bords) in [
+                    (&n.carrefour.chaussee, section.chaussee),
+                    (&n.carrefour.emprise, section.emprise),
+                ] {
+                    // Toute la section doit appartenir au centre, pas seulement son milieu.
+                    for i in 0..=10 {
+                        let u = i as f64 / 10.;
+                        let p = [
+                            bords[0][0] + (bords[1][0] - bords[0][0]) * u,
+                            bords[0][1] + (bords[1][1] - bords[0][1]) * u,
+                        ];
+                        assert!(couvert(poly, p), "raccord {id}/{tid}, point {p:?}");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn croisement_recule_les_rubans() {
