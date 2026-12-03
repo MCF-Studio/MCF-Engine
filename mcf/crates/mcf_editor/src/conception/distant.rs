@@ -252,6 +252,7 @@ fn repondre(
     diagnostics: Res<DiagnosticsStore>,
     lecture_seule: Res<LectureSeule>,
     catalogue: Res<super::modeles::Catalogue>,
+    biblio: Res<super::bibliotheque::Catalogue>,
 ) {
     let Ok(rx) = boite.0.lock() else { return };
     for _ in 0..8 {
@@ -271,12 +272,12 @@ fn repondre(
                 }
                 Err(e) => Err(e),
             },
-            "mcf.lister" => lister(&r.params, &mut projet),
+            "mcf.lister" => lister(&r.params, &mut projet, &biblio, &catalogue),
             "mcf.commande" if lecture_seule.0 => {
                 Err("éditeur lancé en lecture seule (--remote-lecture-seule)".into())
             }
             "mcf.commande" => {
-                let r = commande(&r.params, &mut projet, &mut edition, &catalogue);
+                let r = commande(&r.params, &mut projet, &mut edition, &catalogue, &biblio);
                 super::outils::nettoyer_selection(&projet, &mut edition);
                 if let Ok(v) = &r
                     && let Some(m) = v.get("message").and_then(Value::as_str)
@@ -579,10 +580,175 @@ fn enumeration<T: serde::de::DeserializeOwned + serde::Serialize + Copy>(
     })
 }
 
+/// Filtre d'emprise et page d'une liste : `autour` [x, z] + `rayon_m` (les plus proches d'abord), `debut`.
+struct Page {
+    autour: Option<[f64; 2]>,
+    rayon: f64,
+    debut: usize,
+}
+
+impl Page {
+    fn lire(params: &Value) -> Result<Self, String> {
+        Ok(Self {
+            autour: match params.get("autour") {
+                Some(_) => Some(point(params, "autour")?),
+                None => None,
+            },
+            rayon: nombre(params, "rayon_m")?.unwrap_or(f64::INFINITY),
+            debut: nombre(params, "debut")?.unwrap_or(0.0).max(0.0) as usize,
+        })
+    }
+
+    /// Garde les éléments dans l'emprise, triés par distance si `autour` est donné, puis découpe la page.
+    /// Renvoie (éléments de la page, nombre dans l'emprise).
+    fn appliquer<T>(&self, elements: impl Iterator<Item = (mcf_geo::P2, T)>) -> (Vec<T>, usize) {
+        let mut v: Vec<(f64, T)> = elements
+            .map(|(p, e)| (self.autour.map_or(0.0, |a| mcf_geo::distance(a, p)), e))
+            .filter(|(d, _)| *d <= self.rayon)
+            .collect();
+        if self.autour.is_some() {
+            v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        let n = v.len();
+        (
+            v.into_iter()
+                .skip(self.debut)
+                .take(LISTE_MAX)
+                .map(|(_, e)| e)
+                .collect(),
+            n,
+        )
+    }
+}
+
+/// Identifiants d'une liste de paramètres (au plus `LISTE_MAX`).
+fn identifiants(params: &Value, cle: &str) -> Result<Vec<Id>, String> {
+    let Some(v) = tableau(params, cle) else {
+        return Ok(Vec::new());
+    };
+    v.iter()
+        .take(LISTE_MAX)
+        .map(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .and_then(|s| Id::try_from(s).ok())
+                .ok_or_else(|| format!("« {cle} » : identifiant invalide {v}"))
+        })
+        .collect()
+}
+
+/// Un objet de la bibliothèque en JSON : où il est rangé, s'il se pose comme un bâtiment (fiche), si son modèle
+/// est présent sur le disque.
+fn objet_json(
+    b: &mcf_carte::Bibliotheque,
+    p: mcf_carte::bibliotheque::Place,
+    fiches: &super::modeles::Catalogue,
+) -> Option<Value> {
+    let o = b.objet(p)?;
+    let (s, f) = (&b.sections[p.0], &b.sections[p.0].familles[p.1]);
+    let fiche = super::bibliotheque::fiche_de(o, fiches).and_then(|i| fiches.fiches.get(i));
+    let present = super::bibliotheque::racine_assets()
+        .join(super::bibliotheque::DOSSIER)
+        .join(&o.fichier)
+        .is_file();
+    Some(json!({
+        "id": o.id,
+        "nom": o.nom,
+        "section": s.id,
+        "famille": f.nom,
+        "batiment": fiche.map(|f| f.id.clone()),
+        "present": present,
+    }))
+}
+
+/// `mcf.lister` {quoi: "bibliotheque"} : sans autre paramètre, les sections et leurs familles (avec le nombre
+/// d'objets) ; `recherche` (mots en français ou en anglais) ou `section` (identifiant, `debut` pour la suite) : les
+/// objets, `LISTE_MAX` au plus par appel.
+fn lister_bibliotheque(
+    params: &Value,
+    biblio: &super::bibliotheque::Catalogue,
+    fiches: &super::modeles::Catalogue,
+) -> Result<Value, String> {
+    let b = biblio.biblio.as_ref().ok_or_else(|| {
+        format!(
+            "bibliothèque absente : {}",
+            biblio.erreur.as_deref().unwrap_or("?")
+        )
+    })?;
+    if let Some(r) = params.get("recherche").and_then(Value::as_str) {
+        let places = b.chercher(r, LISTE_MAX);
+        let v: Vec<Value> = places.iter().filter_map(|p| objet_json(b, *p, fiches)).collect();
+        return Ok(json!({ "recherche": r, "trouves": v.len(), "objets": v }));
+    }
+    if let Some(id) = params.get("section").and_then(Value::as_str) {
+        let (i, s) = b
+            .sections
+            .iter()
+            .enumerate()
+            .find(|(_, s)| s.id == id)
+            .ok_or_else(|| {
+                let noms: Vec<&str> = b.sections.iter().map(|s| s.id.as_str()).collect();
+                format!("section inconnue « {id} » (connues : {})", noms.join(", "))
+            })?;
+        let debut = nombre(params, "debut")?.unwrap_or(0.0).max(0.0) as usize;
+        let places: Vec<_> = s
+            .familles
+            .iter()
+            .enumerate()
+            .flat_map(|(j, f)| (0..f.objets.len()).map(move |k| (i, j, k)))
+            .collect();
+        let v: Vec<Value> = places
+            .iter()
+            .skip(debut)
+            .take(LISTE_MAX)
+            .filter_map(|p| objet_json(b, *p, fiches))
+            .collect();
+        return Ok(json!({ "section": id, "total": places.len(), "debut": debut, "objets": v }));
+    }
+    let sections: Vec<Value> = b
+        .sections
+        .iter()
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "nom": s.nom,
+                "familles": s.familles.iter().map(|f| json!({ "nom": f.nom, "objets": f.objets.len() })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "total": b.nombre(),
+        "sections": sections,
+        "aide": "recherche (mots) ou section (identifiant, debut) pour lister les objets ; commande poser_objet {modele: id} pour poser",
+    }))
+}
+
 /// `mcf.lister` : éléments de la carte en JSON compact (au plus `LISTE_MAX` par catégorie). Paramètre facultatif
-/// `quoi` : `troncons`, `quartiers`, `batiments`, `lignes` ; tout par défaut.
-fn lister(params: &Value, projet: &mut Projet) -> Result<Value, String> {
+/// `quoi` : `troncons`, `quartiers`, `batiments`, `lignes`, `decor` (tout cela par défaut), ou `bibliotheque`
+/// (voir [`lister_bibliotheque`]), `fiches` (bâtiments modélisés du catalogue). `decor` accepte `autour` [x, z] et
+/// `rayon_m` (objets les plus proches d'abord).
+fn lister(
+    params: &Value,
+    projet: &mut Projet,
+    biblio: &super::bibliotheque::Catalogue,
+    fiches: &super::modeles::Catalogue,
+) -> Result<Value, String> {
     let quoi = params.get("quoi").and_then(Value::as_str);
+    match quoi {
+        Some("bibliotheque") => return lister_bibliotheque(params, biblio, fiches),
+        Some("fiches") => {
+            let v: Vec<Value> = fiches
+                .fiches
+                .iter()
+                .map(|f| {
+                    json!({ "id": f.id, "nom": f.nom, "famille": f.famille, "largeur_m": f.largeur_m,
+                            "profondeur_m": f.profondeur_m, "hauteur_m": f.hauteur_m })
+                })
+                .collect();
+            return Ok(json!({ "fiches": v }));
+        }
+        _ => {}
+    }
     let veut = |q: &str| quoi.is_none_or(|x| x == q);
     let c = &projet.carte;
     let mut r = serde_json::Map::new();
@@ -622,11 +788,11 @@ fn lister(params: &Value, projet: &mut Projet) -> Result<Value, String> {
         v.truncate(LISTE_MAX);
         r.insert("quartiers".into(), json!(v));
     }
+    let page = Page::lire(params)?;
     if veut("batiments") {
-        let v: Vec<Value> = c
-            .batiments
-            .iter()
-            .take(LISTE_MAX)
+        let (v, trouves) = page.appliquer(c.batiments.iter().map(|(id, b)| (b.centre(), (id, b))));
+        let v: Vec<Value> = v
+            .into_iter()
             .map(|(id, b)| {
                 json!({
                     "id": id.to_string(),
@@ -639,7 +805,7 @@ fn lister(params: &Value, projet: &mut Projet) -> Result<Value, String> {
             .collect();
         r.insert(
             "batiments".into(),
-            json!({ "total": c.batiments.len(), "liste": v }),
+            json!({ "total": c.batiments.len(), "trouves": trouves, "debut": page.debut, "liste": v }),
         );
     }
     if veut("lignes") {
@@ -652,10 +818,76 @@ fn lister(params: &Value, projet: &mut Projet) -> Result<Value, String> {
             .collect();
         r.insert("lignes_electriques".into(), json!(v));
     }
+    if veut("decor") {
+        let (v, trouves) = page.appliquer(c.decor.iter().map(|(id, o)| (o.position, (id, o))));
+        let liste: Vec<Value> = v
+            .into_iter()
+            .map(|(id, o)| {
+                json!({
+                    "id": id.to_string(),
+                    "modele": o.modele,
+                    "position": p2(o.position),
+                    "cap_deg": arrondi(o.cap_deg),
+                    "echelle": o.echelle,
+                    "dy_m": arrondi(o.decalage_y_m),
+                    "tangage_deg": arrondi(o.tangage_deg),
+                    "roulis_deg": arrondi(o.roulis_deg),
+                    "verrou": o.verrou,
+                })
+            })
+            .collect();
+        r.insert(
+            "decor".into(),
+            json!({ "total": c.decor.len(), "trouves": trouves, "debut": page.debut, "liste": liste }),
+        );
+    }
     if r.is_empty() {
-        return Err("« quoi » : troncons, quartiers, batiments ou lignes".into());
+        return Err(
+            "« quoi » : troncons, quartiers, batiments, lignes, decor, bibliotheque ou fiches".into(),
+        );
     }
     Ok(Value::Object(r))
+}
+
+/// Poses au plus par appel de `poser_objets` (une composition de mobilier, pas un remplissage de quartier).
+const LOT_MAX: usize = 500;
+
+/// Une pose validée, prête à écrire.
+enum Pose {
+    Batiment(mcf_carte::Batiment),
+    Objet(mcf_carte::ObjetDecor),
+}
+
+/// Prépare une pose {modele, position, cap_deg?, echelle?, dy_m?, tangage_deg?, roulis_deg?} : objet connu de la
+/// bibliothèque (jamais un chemin), bâtiment modélisé s'il a une fiche, bornes de `ObjetDecor` / `Batiment`.
+fn preparer_pose(
+    v: &Value,
+    b: &mcf_carte::Bibliotheque,
+    catalogue: &super::modeles::Catalogue,
+    m: &mcf_carte::Manifeste,
+) -> Result<Pose, String> {
+    let modele = v
+        .get("modele")
+        .and_then(Value::as_str)
+        .ok_or("« modele » manquant (identifiant d'objet de la bibliothèque)")?;
+    let o = b.chercher_id(modele).ok_or_else(|| {
+        format!("objet inconnu « {modele} » : lister {{quoi: \"bibliotheque\", recherche: …}}")
+    })?;
+    let position = point(v, "position")?;
+    let cap = nombre(v, "cap_deg")?.unwrap_or(0.0);
+    if let Some(f) = super::bibliotheque::fiche_de(o, catalogue).and_then(|i| catalogue.fiches.get(i)) {
+        let mut bat = f.batiment(position, cap);
+        bat.decalage_y_m = nombre(v, "dy_m")?.unwrap_or(0.0);
+        bat.valider(m)?;
+        return Ok(Pose::Batiment(bat));
+    }
+    let mut d = mcf_carte::ObjetDecor::nouveau(&o.id, position, cap);
+    d.echelle = nombre(v, "echelle")?.unwrap_or(1.0);
+    d.decalage_y_m = nombre(v, "dy_m")?.unwrap_or(0.0);
+    d.tangage_deg = nombre(v, "tangage_deg")?.unwrap_or(0.0);
+    d.roulis_deg = nombre(v, "roulis_deg")?.unwrap_or(0.0);
+    d.valider(m)?;
+    Ok(Pose::Objet(d))
 }
 
 /// `mcf.commande` : une action de l'interface, une étape d'historique annulable. Paramètre `action` :
@@ -664,12 +896,20 @@ fn lister(params: &Value, projet: &mut Projet) -> Result<Value, String> {
 /// - `lotir` {point} ou {tout: true} ; `poser_modele` {fiche, centre, cap_deg?} (fiches : maison_a, superette ; une fiche inconnue liste les autres) ;
 /// - `transformer` {batiments, cap_deg?, deplacement? [dx, dz], dy_m?} (autour du centre de la sélection) ;
 /// - `relief` {pinceau: lever|abaisser|lisser|aplanir|naturel, centre, rayon_m, force, cible_m?} ;
+/// - `poser_objet` {modele, position, cap_deg?, echelle?, dy_m?, tangage_deg?, roulis_deg?} : n'importe quel objet
+///   de la bibliothèque (identifiant de `lister` {quoi: "bibliotheque"}) ; un bâtiment modélisé se pose avec son
+///   empreinte, comme dans l'interface ; `poser_objets` {objets: [poses]} : un lot de `LOT_MAX` au plus, tout
+///   validé avant d'écrire, une seule étape d'historique ;
+/// - `transformer_objets` {objets, deplacement?, cap_deg?, dy_m?, tangage_deg?, roulis_deg?, echelle?} : chaque
+///   objet tourne sur lui-même ; `echelle` est absolue, le reste s'ajoute ;
+/// - `supprimer` {batiments?, objets?} (les éléments verrouillés restent) ;
 /// - `nommer` {troncon, nom} ; `annuler` ; `refaire` ; `enregistrer` (dossier du projet déjà ouvert seulement).
 fn commande(
     params: &Value,
     projet: &mut Projet,
     edition: &mut Edition,
     catalogue: &super::modeles::Catalogue,
+    biblio: &super::bibliotheque::Catalogue,
 ) -> Result<Value, String> {
     use mcf_carte::{Densite, Famille, relief::Pinceau};
     use mcf_geo::ClasseRoute;
@@ -739,6 +979,122 @@ fn commande(
             let cap = nombre(params, "cap_deg")?.unwrap_or(0.0);
             let id = projet.carte.poser_modele(fiche, centre, cap)?;
             Ok(json!({ "message": format!("« {} » posé", fiche.nom), "id": id.to_string() }))
+        }
+        "poser_objet" | "poser_objets" => {
+            let liste: Vec<Value> = if action == "poser_objet" {
+                vec![params.clone()]
+            } else {
+                tableau(params, "objets").ok_or("« objets » : liste de poses {modele, position, …}")?
+            };
+            if liste.is_empty() || liste.len() > LOT_MAX {
+                return Err(format!("« objets » : 1 à {LOT_MAX} poses par appel"));
+            }
+            let b = biblio.biblio.as_ref().ok_or("bibliothèque absente")?;
+            // Tout est préparé et validé avant d'écrire : une pose refusée n'en laisse aucune.
+            let poses = liste
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    preparer_pose(v, b, catalogue, &projet.carte.manifeste)
+                        .map_err(|e| format!("pose {i} : {e}"))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            let libelle = if poses.len() == 1 {
+                "Poser un objet".to_owned()
+            } else {
+                format!("Poser {} objets", poses.len())
+            };
+            let crees = projet.carte.modifier(&libelle, |tx| {
+                let mut v = Vec::new();
+                for p in &poses {
+                    let id = Id::nouveau();
+                    match p {
+                        Pose::Batiment(b) => tx.poser_batiment(id, b.clone()),
+                        Pose::Objet(o) => tx.poser_objet(id, o.clone()),
+                    }
+                    v.push(json!({ "id": id.to_string(), "type": match p { Pose::Batiment(_) => "batiment", Pose::Objet(_) => "objet" } }));
+                }
+                Ok::<_, String>(v)
+            })?;
+            let n = crees.len();
+            if action == "poser_objet" {
+                let mut r = crees.into_iter().next().unwrap_or(Value::Null);
+                r["message"] = json!("objet posé");
+                Ok(r)
+            } else {
+                Ok(
+                    json!({ "message": format!("{n} objet(s) posé(s), une seule annulation"), "poses": crees }),
+                )
+            }
+        }
+        "transformer_objets" => {
+            let ids = identifiants(params, "objets")?;
+            if ids.is_empty() {
+                return Err("« objets » : liste d'identifiants (lister {quoi: \"decor\"})".into());
+            }
+            let delta = match params.get("deplacement") {
+                Some(_) => point(params, "deplacement")?,
+                None => [0.0, 0.0],
+            };
+            let t = mcf_carte::Transformation {
+                delta,
+                dy_m: nombre(params, "dy_m")?.unwrap_or(0.0),
+                cap_deg: nombre(params, "cap_deg")?.unwrap_or(0.0),
+                tangage_deg: nombre(params, "tangage_deg")?.unwrap_or(0.0),
+                roulis_deg: nombre(params, "roulis_deg")?.unwrap_or(0.0),
+                ..Default::default()
+            };
+            let echelle = nombre(params, "echelle")?
+                .map(|e| e.clamp(mcf_carte::decor::ECHELLE.0, mcf_carte::decor::ECHELLE.1));
+            let m = projet.carte.manifeste.clone();
+            let n = projet.carte.modifier("Transformer des objets", |tx| {
+                let mut n = 0;
+                for id in &ids {
+                    if let Some(o) = tx.objet(*id)
+                        && !o.verrou
+                    {
+                        let mut v = o.clone();
+                        v.transformer(&mcf_carte::Transformation {
+                            pivot: v.position,
+                            ..t
+                        });
+                        if let Some(e) = echelle {
+                            v.echelle = e;
+                        }
+                        v.valider(&m)?;
+                        *o = v;
+                        n += 1;
+                    }
+                }
+                Ok::<_, String>(n)
+            })?;
+            Ok(json!({ "message": format!("{n} objet(s) transformé(s)") }))
+        }
+        "supprimer" => {
+            let (bats, objs) = (
+                identifiants(params, "batiments")?,
+                identifiants(params, "objets")?,
+            );
+            if bats.is_empty() && objs.is_empty() {
+                return Err("« batiments » et / ou « objets » : listes d'identifiants".into());
+            }
+            let (nb, no) = projet.carte.modifier("Supprimer (IA)", |tx| {
+                let (mut nb, mut no) = (0, 0);
+                for id in &bats {
+                    if tx.carte().batiments.get(id).is_some_and(|b| !b.verrou) {
+                        tx.retirer_batiment(*id);
+                        nb += 1;
+                    }
+                }
+                for id in &objs {
+                    if tx.carte().decor.get(id).is_some_and(|o| !o.verrou) {
+                        tx.retirer_objet(*id);
+                        no += 1;
+                    }
+                }
+                Ok::<_, String>((nb, no))
+            })?;
+            Ok(json!({ "message": format!("{nb} bâtiment(s) et {no} objet(s) supprimé(s)") }))
         }
         "transformer" => {
             let ids: Vec<Id> = tableau(params, "batiments")
@@ -833,7 +1189,7 @@ fn commande(
         }
         a => Err(format!(
             "action inconnue « {a} » (tracer_route, ligne_electrique, affecter, zone_libre, lotir, poser_modele, \
-             transformer, relief, nommer, annuler, refaire, enregistrer)"
+             poser_objet, poser_objets, transformer, transformer_objets, supprimer, relief, nommer, annuler, refaire, enregistrer)"
         )),
     }
 }
@@ -1091,6 +1447,7 @@ mod tests {
     #[test]
     fn commandes_comme_a_la_main_et_annulables() {
         let catalogue = super::super::modeles::Catalogue::default();
+        let biblio = super::super::bibliotheque::Catalogue::default();
         // Même carte de départ (même graine de lotissement) pour les deux chemins.
         let base = mcf_carte::Carte::nouvelle(mcf_carte::Manifeste::nouveau("t", 512.0)).expect("carte");
         let mut ia = projet(&base);
@@ -1105,11 +1462,11 @@ mod tests {
         ];
         for r in rues {
             let v = json!({ "action": "tracer_route", "classe": "rue", "points": r });
-            commande(&v, &mut ia, &mut edition, &catalogue).expect("tracer");
+            commande(&v, &mut ia, &mut edition, &catalogue, &biblio).expect("tracer");
         }
         let v =
             json!({ "action": "affecter", "point": [0, 0], "famille": "residentiel", "densite": "moyenne" });
-        commande(&v, &mut ia, &mut edition, &catalogue).expect("affecter");
+        commande(&v, &mut ia, &mut edition, &catalogue, &biblio).expect("affecter");
         // … et à la main (mêmes fonctions que l'interface).
         for r in rues {
             main.carte
@@ -1132,7 +1489,7 @@ mod tests {
         // même état par les deux chemins.
         let mut main = projet(&ia.carte);
         let v = json!({ "action": "lotir", "point": [0, 0] });
-        let lotis = commande(&v, &mut ia, &mut edition, &catalogue).expect("lotir");
+        let lotis = commande(&v, &mut ia, &mut edition, &catalogue, &biblio).expect("lotir");
         let id = super::super::outils::quartier_en(&mut main.carte, [0.0, 0.0]).expect("quartier");
         main.carte.lotir(id).expect("lotir");
         // Identifiants neufs de part et d'autre : on compare le contenu, trié.
@@ -1145,10 +1502,24 @@ mod tests {
         assert!(lotis["batiments"].as_u64().is_some_and(|n| n > 0), "{lotis}");
         // Annuler le lotissement par le MCP : plus aucun bâtiment, le reste intact ; refaire le rétablit.
         let avant = forme(&ia);
-        commande(&json!({ "action": "annuler" }), &mut ia, &mut edition, &catalogue).expect("annuler");
+        commande(
+            &json!({ "action": "annuler" }),
+            &mut ia,
+            &mut edition,
+            &catalogue,
+            &biblio,
+        )
+        .expect("annuler");
         assert_eq!(ia.carte.batiments.len(), 0);
         assert_eq!(forme(&ia).1, avant.1);
-        commande(&json!({ "action": "refaire" }), &mut ia, &mut edition, &catalogue).expect("refaire");
+        commande(
+            &json!({ "action": "refaire" }),
+            &mut ia,
+            &mut edition,
+            &catalogue,
+            &biblio,
+        )
+        .expect("refaire");
         assert_eq!(forme(&ia), avant);
         // Entrées refusées sans rien modifier.
         for v in [
@@ -1158,9 +1529,145 @@ mod tests {
             json!({ "action": "supprimer_fichier" }),
             json!({ "action": "enregistrer" }),
         ] {
-            assert!(commande(&v, &mut ia, &mut edition, &catalogue).is_err(), "{v}");
+            assert!(
+                commande(&v, &mut ia, &mut edition, &catalogue, &biblio).is_err(),
+                "{v}"
+            );
         }
         assert_eq!(forme(&ia), avant);
+    }
+
+    /// Le MCP voit toute la bibliothèque (sections, recherche, section entière) et pose, transforme, supprime du
+    /// décor comme l'interface.
+    #[test]
+    fn bibliotheque_et_decor_par_le_mcp() {
+        let racine = super::super::bibliotheque::racine_assets();
+        let biblio = super::super::bibliotheque::charger(&racine);
+        let b = biblio.biblio.as_ref().expect("bibliothèque versionnée");
+        let catalogue = super::super::modeles::Catalogue::default();
+        let mut ia =
+            projet(&mcf_carte::Carte::nouvelle(mcf_carte::Manifeste::nouveau("t", 512.0)).expect("carte"));
+        let mut edition = Edition::default();
+
+        let tout =
+            lister(&json!({ "quoi": "bibliotheque" }), &mut ia, &biblio, &catalogue).expect("sections");
+        assert_eq!(tout["total"].as_u64(), Some(b.nombre() as u64));
+        assert_eq!(tout["sections"].as_array().map(Vec::len), Some(b.sections.len()));
+        // Chaque section se liste en entier, page par page.
+        let mut vus = 0;
+        for s in &b.sections {
+            let mut debut = 0;
+            loop {
+                let r = lister(
+                    &json!({ "quoi": "bibliotheque", "section": s.id, "debut": debut }),
+                    &mut ia,
+                    &biblio,
+                    &catalogue,
+                )
+                .expect("section");
+                let n = r["objets"].as_array().map_or(0, Vec::len);
+                vus += n;
+                debut += n;
+                if n == 0 || debut >= r["total"].as_u64().unwrap_or(0) as usize {
+                    break;
+                }
+            }
+        }
+        assert_eq!(vus, b.nombre(), "tous les objets sont accessibles");
+        let bancs = lister(
+            &json!({ "quoi": "bibliotheque", "recherche": "banc" }),
+            &mut ia,
+            &biblio,
+            &catalogue,
+        )
+        .expect("recherche");
+        let banc = bancs["objets"][0]["id"].as_str().expect("un banc").to_owned();
+
+        let v = json!({ "action": "poser_objet", "modele": banc, "position": [10, 20], "cap_deg": 90, "tangage_deg": 10 });
+        let r = commande(&v, &mut ia, &mut edition, &catalogue, &biblio).expect("poser");
+        let id = r["id"].as_str().expect("id").to_owned();
+        let v = json!({ "action": "transformer_objets", "objets": [id], "cap_deg": 90, "roulis_deg": -5, "echelle": 2 });
+        commande(&v, &mut ia, &mut edition, &catalogue, &biblio).expect("transformer");
+        let d = lister(
+            &json!({ "quoi": "decor", "autour": [10, 20], "rayon_m": 1 }),
+            &mut ia,
+            &biblio,
+            &catalogue,
+        )
+        .expect("décor");
+        let o = &d["decor"]["liste"][0];
+        assert_eq!(o["position"], json!([10.0, 20.0]), "tourne sur lui-même : {o}");
+        assert_eq!(
+            (
+                o["cap_deg"].as_f64(),
+                o["tangage_deg"].as_f64(),
+                o["roulis_deg"].as_f64(),
+                o["echelle"].as_f64()
+            ),
+            (Some(180.0), Some(10.0), Some(-5.0), Some(2.0))
+        );
+        for v in [
+            json!({ "action": "poser_objet", "modele": "../secret", "position": [0, 0] }),
+            json!({ "action": "poser_objet", "modele": banc, "position": [9000, 0] }),
+            json!({ "action": "poser_objet", "modele": banc, "position": [0, 0], "tangage_deg": 400 }),
+        ] {
+            assert!(
+                commande(&v, &mut ia, &mut edition, &catalogue, &biblio).is_err(),
+                "{v}"
+            );
+        }
+        commande(
+            &json!({ "action": "supprimer", "objets": [id] }),
+            &mut ia,
+            &mut edition,
+            &catalogue,
+            &biblio,
+        )
+        .expect("supprimer");
+        assert!(ia.carte.decor.is_empty());
+
+        // Lot : une pose invalide au milieu → aucune pose ; lot valide → une seule annulation.
+        let pose = |x: f64| json!({ "modele": banc, "position": [x, 0] });
+        let mauvais = json!({ "action": "poser_objets", "objets": [pose(0.0), pose(9000.0), pose(4.0)] });
+        assert!(commande(&mauvais, &mut ia, &mut edition, &catalogue, &biblio).is_err());
+        assert!(ia.carte.decor.is_empty(), "pose partielle");
+        let lot: Vec<Value> = (0..250).map(|i| pose(f64::from(i))).collect();
+        let r = commande(
+            &json!({ "action": "poser_objets", "objets": lot }),
+            &mut ia,
+            &mut edition,
+            &catalogue,
+            &biblio,
+        )
+        .expect("lot");
+        assert_eq!(r["poses"].as_array().map(Vec::len), Some(250));
+        // Plus de 200 objets : la pagination et l'emprise donnent accès à tous.
+        let page2 = lister(
+            &json!({ "quoi": "decor", "debut": 200 }),
+            &mut ia,
+            &biblio,
+            &catalogue,
+        )
+        .expect("page");
+        assert_eq!(page2["decor"]["liste"].as_array().map(Vec::len), Some(50));
+        let pres = lister(
+            &json!({ "quoi": "decor", "autour": [100, 0], "rayon_m": 2.5 }),
+            &mut ia,
+            &biblio,
+            &catalogue,
+        )
+        .expect("emprise");
+        assert_eq!(pres["decor"]["trouves"].as_u64(), Some(5));
+        assert_eq!(pres["decor"]["liste"][0]["position"], json!([100.0, 0.0]));
+        commande(
+            &json!({ "action": "annuler" }),
+            &mut ia,
+            &mut edition,
+            &catalogue,
+            &biblio,
+        )
+        .expect("annuler");
+        assert!(ia.carte.decor.is_empty(), "une seule étape d'historique");
     }
 
     #[test]

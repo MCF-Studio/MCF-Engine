@@ -283,7 +283,8 @@ fn piloter(
         return;
     }
     let dt = temps.delta_secs();
-    if !zone.clavier_ui && touches.just_pressed(KeyCode::KeyM) {
+    // M : touche physique M en QWERTY, Semicolon (marquée M) en AZERTY.
+    if !zone.clavier_ui && (touches.just_pressed(KeyCode::KeyM) || touches.just_pressed(KeyCode::Semicolon)) {
         nav.expert = !nav.expert;
         projet.info(if nav.expert {
             "Navigation experte : A / E bordent / choquent les voiles (touches AZERTY), le tableau montre ce que              le réglage donne."

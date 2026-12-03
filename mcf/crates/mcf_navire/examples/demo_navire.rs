@@ -13,7 +13,8 @@
 //! quitte ; `MCF_BARRE=-1..1` : barre tenue (essais sans clavier) ; `MCF_NAVIRE=goelette` : piloter la goélette
 //! au départ ; `MCF_VUE=haut|pont` : vue plongeante, ou de près sur le bord (eau embarquée) ;
 //! `MCF_SUIVI=lacet,tangage,distance` : vue libre ; `MCF_EAU_PONT=0.15` : 15 cm d'eau sur le pont au départ
-//! (essai de la vidange).
+//! (essai de la vidange) ; `MCF_MESURE=secondes` : écrit les paramètres construits de chaque navire puis, chaque
+//! seconde, gîte, dérive, vitesse et vent, et quitte (réglage de la navigation sur les vrais modèles).
 
 use bevy::camera::Exposure;
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -61,9 +62,85 @@ fn main() {
                 capture,
                 couper_pour_mesure,
                 remplir_le_pont,
+                mesurer,
             ),
         )
         .run();
+}
+
+/// `MCF_MESURE=secondes` : relevé chiffré des navires (paramètres une fois, puis l'état chaque seconde), puis quitte.
+fn mesurer(
+    temps: Res<Time>,
+    navires: Query<(
+        &Bateau,
+        &Navire,
+        &EtatNavigation,
+        &Transform,
+        &mcf_navire::Mouvement,
+        &Barre,
+    )>,
+    mut decrits: Local<bool>,
+    mut prochain: Local<f32>,
+    mut sortie: MessageWriter<AppExit>,
+) {
+    let Some(duree) = std::env::var("MCF_MESURE")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+    else {
+        return;
+    };
+    if navires.is_empty() {
+        return;
+    }
+    let t = temps.elapsed_secs();
+    if !*decrits {
+        *decrits = true;
+        *prochain = t + 1.0;
+        for (b, n, ..) in &navires {
+            let voiles: f32 = n.voiles.iter().map(|v| v.surface_m2).sum();
+            let haut = n.voiles.iter().map(|v| v.centre.y * v.surface_m2).sum::<f32>() / voiles.max(1e-3);
+            println!(
+                "MESURE {} : masse {:.1} t, carène {:.1} m³ ({:.1} × {:.1} × {:.1} m), centre de masse {:?},                  inertie {:?}, {} voile(s) {:.0} m² (centre de poussée moyen à {:.1} m), gouvernail {:.2} m²",
+                b.0,
+                n.masse_kg / 1000.0,
+                n.carene.volume(),
+                n.carene.max.x - n.carene.min.x,
+                n.carene.max.z - n.carene.min.z,
+                n.carene.max.y - n.carene.min.y,
+                n.centre_masse,
+                n.inertie,
+                n.voiles.len(),
+                voiles,
+                haut,
+                n.gouvernail.surface_m2,
+            );
+        }
+    }
+    if t < *prochain {
+        return;
+    }
+    *prochain += 1.0;
+    for (b, _, e, tr, m, barre) in &navires {
+        let l = tr.rotation.inverse() * m.vitesse;
+        let derive = bevy::math::ops::atan2(l.z, l.x.abs().max(0.1)).to_degrees();
+        let tangage = bevy::math::ops::asin((tr.rotation * Vec3::X).y.clamp(-1.0, 1.0)).to_degrees();
+        println!(
+            "MESURE t={t:5.1} {} : gîte {:+6.1}°, tangage {:+5.1}°, dérive {:+6.1}°, {:5.1} nd, vent réel {:4.1} m/s à {:3.0}°              ({}), immersion {:.2}, toile {:.2}",
+            b.0,
+            e.gite_deg,
+            tangage,
+            derive,
+            e.vitesse_noeuds,
+            e.vent_reel.length(),
+            e.angle_vent_deg,
+            e.allure.nom(),
+            e.immersion,
+            barre.voilure,
+        );
+    }
+    if t > duree {
+        sortie.write(AppExit::Success);
+    }
 }
 
 /// Navire de la démo (nom affiché).

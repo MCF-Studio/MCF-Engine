@@ -240,6 +240,14 @@ listes de points). Promenade : murs = coupe des maillages `-col` des modèles à
 long des murs et des coins. **Décor** : la bibliothèque se pose sur la carte (« ✋ Poser » ou double-clic ; un
 bâtiment du catalogue se pose avec son empreinte, le reste en décor `decor/c_<x>_<z>.json`), sélection, glisser,
 R, Suppr, inspecteur (position, cap, échelle, hauteur, verrou), annulable.
+2026-12-03 (retours d'Aroun et de la cartographie) : **inclinaison du décor** (tangage / roulis ±90°, anneaux du
+gizmo en 3D et inspecteur) ; **presse-papiers** Ctrl+C / X / V (collé sous la souris) / D (dupliqué à côté), une
+annulation par collage ; **glisser-déposer** d'une vignette de la bibliothèque sur la carte (posé et sélectionné) ;
+aide **⌨ Raccourcis (H)** ; **collisions du décor en promenade** (emprise des parties à hauteur du corps, 0,2 à
+1,8 m ; les dalles restent franchissables) ; **MCP** : toute la bibliothèque (`lister` bibliotheque / fiches),
+décor listé avec emprise `autour` + `rayon_m` et pagination `debut` (aussi les bâtiments), `poser_objet`,
+`poser_objets` (lot de 500, tout validé avant d'écrire, une annulation), `transformer_objets`, `supprimer`.
+À faire : **peinture du sol** (bitume, gravier, dalles drapées sur le relief, aussi pour les places et quais).
 
 Critères de fin :
 - une personne qui n'a jamais vu l'outil pose, déplace et enregistre 20 objets en moins de 10 minutes avec la
@@ -444,6 +452,12 @@ Portage de SkyForge (C++ / DX12) en plugin Bevy, en petites PR. Ne passe pas dev
 - ✅ Étape 24 : écume du rivage en réseau de rubans blancs + bourrelet au front, exposition adaptée au ciel couvert (RTX 3070 : coût moyen dans le bruit, complet 2,39 → 2,42 ms).
 - ✅ Étape 25 : sable mouillé moins sombre, écume du large recalée sur la mesure RTX 3070 (remesurée : −16 % à +22 % de la cible, contre +13 à +43 % avant).
 - ✅ Étape 26 : embruns des vagues qui cassent au rivage (aspect et coût à mesurer sur GPU réel).
+- ✅ Navires : quille porteuse (dérive ∝ 1 / vitesse) et équipage qui prend des ris au-delà de 13 m/s de vent
+  apparent et choque dès 12° de gîte. Mesuré sur les vrais modèles (démo, `MCF_MESURE=60`, tempête) : gîte
+  37–54° → moyenne 10°, maximum 21° ; dérive au travers ±28° → ±4° (pointes à 17° au près lent).
+- ⬜ Navires dans la très grosse mer (demande d'Aroun, 2026-12-03) : épouser des creux de 10 m et plus voiles
+  dehors, vagues déferlantes qui tombent sur le pont, **vague exceptionnelle (tsunami)** qui emporte le navire.
+  Vérifier d'abord la grille d'eau sous la coque (5 × 3) et la portance des tranches sur ces longueurs d'onde.
 - 🚧 Étape 27 : rouleaux près du bord (vagues qui ralentissent et se resserrent selon le fond, hauteur gardée jusqu'au bord, masse d'écume sur la crête, maillage ×4, embruns fins) : mur visible en capture logicielle, aspect et coût à juger sur GPU réel.
 
 ---

@@ -7,7 +7,8 @@
 //! - flèches : déplacement sur X, Y (monter / descendre, 3D seulement) et Z ;
 //! - carré blanc au centre : déplacement libre au sol ;
 //! - anneau vert (horizontal) : cap, rotation autour du centre de la sélection ;
-//! - anneaux rouge et bleu (3D, un seul bâtiment modélisé) : tangage et roulis autour des axes X et Z du modèle.
+//! - anneaux rouge et bleu (3D, un seul bâtiment modélisé ou un seul objet de décor) : tangage et roulis autour
+//!   des axes X et Z du modèle.
 //!
 //! Crans : 5° pour les rotations, 10 cm en hauteur ; Alt : libre. Le gizmo garde la même taille à l'écran quel que
 //! soit le zoom. Le geste n'écrit rien avant le relâchement (`Carte::transformer_batiments`, une seule annulation) ;
@@ -242,7 +243,7 @@ pub fn actif(edition: &Edition) -> bool {
 }
 
 /// Repère du gizmo pour la sélection : position du centre (pivot, décalage vertical moyen) et, pour un seul
-/// bâtiment modélisé, sa rotation (axes des anneaux d'inclinaison).
+/// bâtiment modélisé ou objet de décor, sa rotation (axes des anneaux d'inclinaison).
 struct Repere {
     pivot: P2,
     dy: f64,
@@ -277,8 +278,7 @@ fn repere(projet: &Projet, selection: &Selection, t: Option<&Transformation>) ->
                 {
                     o.transformer(t);
                 }
-                // Pas d'inclinaison pour le décor.
-                (o.position, o.decalage_y_m, None)
+                (o.position, o.decalage_y_m, Some(super::decor::rotation(&o)))
             })
             .collect(),
         _ => Vec::new(),

@@ -1714,6 +1714,8 @@ impl Carte {
     pub fn transformer_objets(&mut self, ids: &[Id], t: &Transformation) -> Result<usize, String> {
         let libelle = if t.cap_deg != 0.0 {
             "Tourner des objets"
+        } else if t.tangage_deg != 0.0 || t.roulis_deg != 0.0 {
+            "Incliner des objets"
         } else if t.dy_m != 0.0 && t.delta == [0.0, 0.0] {
             "Monter / descendre des objets"
         } else {

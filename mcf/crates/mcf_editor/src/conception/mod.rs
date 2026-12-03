@@ -7,6 +7,7 @@
 
 pub mod bibliotheque;
 mod camera;
+mod copier;
 mod decor;
 #[cfg(feature = "remote")]
 mod distant;
@@ -20,6 +21,7 @@ mod notifications;
 mod outils;
 mod paysage;
 mod promenade;
+mod raccourcis;
 mod references;
 mod releve;
 mod scene;
@@ -433,6 +435,10 @@ pub struct Edition {
     pub souterrain_enterre: bool,
     /// Profondeur de la voûte sous le terrain d'un ouvrage enterré (m).
     pub profondeur_souterrain: f64,
+    /// Presse-papiers (Ctrl+C / Ctrl+X, Ctrl+V).
+    pub presse_papiers: copier::PressePapiers,
+    /// Fenêtre d'aide des raccourcis ouverte (touche H, module `raccourcis`).
+    pub aide_raccourcis: bool,
 }
 
 impl Default for Edition {
@@ -490,6 +496,8 @@ impl Default for Edition {
             genre_souterrain: mcf_carte::paysage::GenreSouterrain::Grotte,
             souterrain_enterre: false,
             profondeur_souterrain: 6.0,
+            presse_papiers: copier::PressePapiers::Vide,
+            aide_raccourcis: false,
         }
     }
 }

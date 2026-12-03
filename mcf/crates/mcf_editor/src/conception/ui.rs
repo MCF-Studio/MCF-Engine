@@ -149,6 +149,7 @@ pub fn interface(
                 edition.navigation = !edition.navigation;
             }
             ui.separator();
+            super::raccourcis::bouton(ui, &mut edition.aide_raccourcis);
             super::bibliotheque::bouton(ui, &mut etat_biblio);
             ui.separator();
             let titre = format!("{} Météo", super::meteo::icone(meteo.actuel));
@@ -286,10 +287,14 @@ pub fn interface(
         });
 
     super::bibliotheque::fenetre(ctx, &biblio, &mut etat_biblio, edition, &catalogue);
+    super::raccourcis::fenetre(ctx, &mut edition.aide_raccourcis);
 
     let reste = racine.available_rect_before_wrap();
     zone.rect = Rect::new(reste.min.x, reste.min.y, reste.max.x, reste.max.y);
-    zone.souris_sur_ui = ctx.is_pointer_over_egui() || ctx.egui_wants_pointer_input();
+    // Pendant un glisser-déposer depuis la bibliothèque, egui garde le pointeur : seule compte alors la position (la
+    // vignette flottante n'est pas saisissable), pour que la carte vise le point de dépôt.
+    zone.souris_sur_ui =
+        ctx.is_pointer_over_egui() || (ctx.egui_wants_pointer_input() && !etat_biblio.tire());
     zone.clavier_ui = ctx.egui_wants_keyboard_input();
     Ok(())
 }
@@ -1708,6 +1713,44 @@ fn objets(
                 let r = projet.carte.transformer_objets(&[id], &t);
                 projet.resultat(r, |_| format!("Hauteur : {dy:+.2} m."));
             }
+            // Inclinaison (aussi aux anneaux rouge et bleu du gizmo, en 3D).
+            let borne = mcf_carte::decor::INCLINAISON_MAX_DEG;
+            let (mut tg, mut rl) = (o.tangage_deg, o.roulis_deg);
+            ui.horizontal(|ui| {
+                let a = ui.add(
+                    egui::DragValue::new(&mut tg)
+                        .range(-borne..=borne)
+                        .speed(0.25)
+                        .fixed_decimals(1)
+                        .prefix("tangage : ")
+                        .suffix("°"),
+                );
+                let r = ui.add(
+                    egui::DragValue::new(&mut rl)
+                        .range(-borne..=borne)
+                        .speed(0.25)
+                        .fixed_decimals(1)
+                        .prefix("roulis : ")
+                        .suffix("°"),
+                );
+                let remettre = (o.tangage_deg != 0.0 || o.roulis_deg != 0.0)
+                    && ui
+                        .small_button("droit")
+                        .on_hover_text("Remettre l'objet droit")
+                        .clicked();
+                if remettre {
+                    (tg, rl) = (0.0, 0.0);
+                }
+                if a.changed() || r.changed() || remettre {
+                    let t = Transformation {
+                        tangage_deg: tg - o.tangage_deg,
+                        roulis_deg: rl - o.roulis_deg,
+                        ..Default::default()
+                    };
+                    let r = projet.carte.transformer_objets(&[id], &t);
+                    projet.resultat(r, |_| format!("Inclinaison : tangage {tg:.1}°, roulis {rl:.1}°."));
+                }
+            });
         });
     } else {
         ui.strong(format!("{} objets", ids.len()));

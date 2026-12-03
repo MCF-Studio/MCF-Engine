@@ -13,6 +13,11 @@
 //! auvents, perrons). Un bloc, ou un modèle sans maillage de collision, garde son empreinte. Le personnage est un
 //! disque repoussé hors de chaque mur proche : il glisse le long d'un mur quel que soit son angle et contourne les
 //! coins.
+//!
+//! Décor (bancs, lampadaires, barrières, arbres…) : chaque modèle approché est lu une fois ; l'emprise de ses parties
+//! à hauteur du corps ([`BANDE_DECOR_M`], maillages `-col` s'il en a, sinon tout le modèle) devient un rectangle
+//! tourné et mis à l'échelle comme l'objet. Un objet plat (dalle, sol de place) n'a rien dans cette bande : on
+//! marche dessus.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -51,7 +56,7 @@ impl Plugin for PromenadePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Promenade>().add_systems(
             Update,
-            (basculer, couper_murs, marcher)
+            (basculer, couper_murs, mesurer_decor, marcher)
                 .chain()
                 .in_set(crate::moteur::CARTE),
         );
@@ -101,6 +106,150 @@ pub struct Promenade {
     gltf_murs: HashMap<String, Handle<Gltf>>,
     /// Murs de chaque fiche, dans le repère du modèle (`None` : pas de maillage de collision utilisable).
     murs: HashMap<String, Option<Arc<Vec<[P2; 2]>>>>,
+    /// Modèles de décor chargés pour en mesurer l'emprise.
+    gltf_decor: HashMap<String, Handle<Gltf>>,
+    /// Emprise de chaque modèle de décor (repère du modèle, coins min / max en `(x, z)`) ; `None` : rien à hauteur
+    /// du corps, ou modèle illisible.
+    emprises_decor: HashMap<String, Option<[P2; 2]>>,
+    /// Décor proche en obstacles, refait quand le décor ou les emprises connues changent.
+    obstacles_decor: Option<ObstaclesDecor>,
+}
+
+/// Parties d'un modèle de décor qui arrêtent le personnage : entre ces hauteurs au-dessus de son pied (m).
+pub const BANDE_DECOR_M: (f32, f32) = (0.2, 1.8);
+/// Rayon autour du personnage où le décor est lu et compté comme obstacle (m).
+const PORTEE_DECOR_M: f64 = 40.0;
+
+/// Décor proche du personnage, en polygones (repère de la carte).
+struct ObstaclesDecor {
+    revision: u64,
+    connues: usize,
+    centre: P2,
+    polys: Vec<Vec<P2>>,
+}
+
+impl ObstaclesDecor {
+    fn de(carte: &mcf_carte::Carte, emprises: &HashMap<String, Option<[P2; 2]>>, centre: P2) -> Self {
+        let polys = carte
+            .decor
+            .values()
+            .filter(|o| mcf_geo::distance(o.position, centre) < PORTEE_DECOR_M)
+            .filter_map(|o| {
+                let [a, b] = (*emprises.get(&o.modele)?)?;
+                let t = super::decor::placement(o, 0.0);
+                let coin = |x: f64, z: f64| {
+                    let q = t.transform_point(Vec3::new(x as f32, 0.0, z as f32));
+                    [f64::from(q.x), f64::from(q.z)]
+                };
+                Some(vec![
+                    coin(a[0], a[1]),
+                    coin(b[0], a[1]),
+                    coin(b[0], b[1]),
+                    coin(a[0], b[1]),
+                ])
+            })
+            .collect();
+        Self {
+            revision: carte.revisions.decor,
+            connues: emprises.len(),
+            centre,
+            polys,
+        }
+    }
+
+    /// Repousse `p` hors des objets touchés (ceux où l'on se trouvait au départ sont ignorés : on peut en sortir).
+    fn repousser(&self, depart: P2, p: P2) -> P2 {
+        let mut p = p;
+        for _ in 0..4 {
+            let mut bouge = false;
+            for poly in &self.polys {
+                if mcf_geo::polygone::contient(poly, depart) {
+                    continue;
+                }
+                let n = poly.len();
+                for k in 0..n {
+                    let q = point_proche(p, poly[k], poly[(k + 1) % n]);
+                    let (dx, dz) = (p[0] - q[0], p[1] - q[1]);
+                    let d = dx.hypot(dz);
+                    let dedans = mcf_geo::polygone::contient(poly, p);
+                    if d >= RAYON && !dedans {
+                        continue;
+                    }
+                    let (nx, nz) = if d > 1e-9 {
+                        if dedans {
+                            (-dx / d, -dz / d)
+                        } else {
+                            (dx / d, dz / d)
+                        }
+                    } else {
+                        let (rx, rz) = (depart[0] - p[0], depart[1] - p[1]);
+                        let r = rx.hypot(rz).max(1e-9);
+                        (rx / r, rz / r)
+                    };
+                    let pousse = if dedans { RAYON + d } else { RAYON - d };
+                    p = [p[0] + nx * pousse, p[1] + nz * pousse];
+                    bouge = true;
+                }
+            }
+            if !bouge {
+                break;
+            }
+        }
+        p
+    }
+}
+
+/// Emprise `(x, z)` des parties d'un modèle chargé entre `bande` (hauteurs, repère du modèle) : maillages `-col` s'il
+/// en a, sinon tous. `None` si un maillage n'est pas (encore) disponible ; `Some(None)` si rien n'est dans la bande.
+fn emprise_modele(
+    gltf: &Gltf,
+    noeuds: &Assets<GltfNode>,
+    gmeshes: &Assets<GltfMesh>,
+    meshes: &Assets<Mesh>,
+    bande: (f32, f32),
+) -> Option<Option<[P2; 2]>> {
+    let mut enfants = std::collections::HashSet::new();
+    for h in &gltf.nodes {
+        enfants.extend(noeuds.get(h)?.children.iter().map(|c| c.id()));
+    }
+    let mut pile: Vec<(Handle<GltfNode>, bevy::math::Affine3A)> = gltf
+        .nodes
+        .iter()
+        .filter(|h| !enfants.contains(&h.id()))
+        .map(|h| (h.clone(), bevy::math::Affine3A::IDENTITY))
+        .collect();
+    // (avec -col, sans) : min, max.
+    let mut boites: [Option<(Vec3, Vec3)>; 2] = [None, None];
+    while let Some((h, parent)) = pile.pop() {
+        let n = noeuds.get(&h)?;
+        let m = parent * n.transform.compute_affine();
+        if let Some(gm) = &n.mesh {
+            let k = usize::from(!n.name.contains("-col"));
+            for prim in &gmeshes.get(gm)?.primitives {
+                let mesh = meshes.get(&prim.mesh)?;
+                let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    continue;
+                };
+                for p in pos {
+                    let q = m.transform_point3(Vec3::from(*p));
+                    if q.y < bande.0 || q.y > bande.1 {
+                        continue;
+                    }
+                    boites[k] = Some(match boites[k] {
+                        Some((a, b)) => (a.min(q), b.max(q)),
+                        None => (q, q),
+                    });
+                }
+            }
+        }
+        pile.extend(n.children.iter().map(|c| (c.clone(), m)));
+    }
+    Some(
+        boites[0]
+            .or(boites[1])
+            .map(|(a, b)| [[f64::from(a.x), f64::from(a.z)], [f64::from(b.x), f64::from(b.z)]]),
+    )
 }
 
 /// Rayon du personnage (m).
@@ -379,6 +528,57 @@ fn couper_murs(
     }
 }
 
+/// Pendant la promenade : mesure l'emprise des modèles de décor posés près du personnage, une fois par modèle.
+#[allow(clippy::too_many_arguments)]
+fn mesurer_decor(
+    assets: Res<AssetServer>,
+    biblio: Res<super::bibliotheque::Catalogue>,
+    mut modeles: ResMut<super::decor::Modeles>,
+    projet: Res<Projet>,
+    gltfs: Res<Assets<Gltf>>,
+    noeuds: Res<Assets<GltfNode>>,
+    gmeshes: Res<Assets<GltfMesh>>,
+    meshes: Res<Assets<Mesh>>,
+    mut promenade: ResMut<Promenade>,
+) {
+    if !promenade.active || promenade.sans_collisions {
+        return;
+    }
+    let p = &mut *promenade;
+    let centre = p.position;
+    let voulus: std::collections::BTreeSet<&str> = projet
+        .carte
+        .decor
+        .values()
+        .filter(|o| mcf_geo::distance(o.position, centre) < PORTEE_DECOR_M)
+        .map(|o| o.modele.as_str())
+        .filter(|m| !p.emprises_decor.contains_key(*m))
+        .collect();
+    for id in voulus {
+        let Some(chemin) = modeles.chemin(&biblio, id) else {
+            // Modèle absent : l'objet n'est qu'une marque, il n'arrête rien.
+            p.emprises_decor.insert(id.to_owned(), None);
+            continue;
+        };
+        let h = p
+            .gltf_decor
+            .entry(id.to_owned())
+            .or_insert_with(|| assets.load(chemin));
+        if assets.load_state(h.id()).is_failed() {
+            p.emprises_decor.insert(id.to_owned(), None);
+            continue;
+        }
+        if !assets.is_loaded_with_dependencies(h.id()) {
+            continue;
+        }
+        let Some(g) = gltfs.get(h.id()) else { continue };
+        if let Some(e) = emprise_modele(g, &noeuds, &gmeshes, &meshes, BANDE_DECOR_M) {
+            p.emprises_decor.insert(id.to_owned(), e);
+            p.gltf_decor.remove(id);
+        }
+    }
+}
+
 /// Racine du personnage.
 #[derive(Component)]
 struct Marcheur;
@@ -595,9 +795,21 @@ fn marcher(
             {
                 p.obstacles = Some(Obstacles::de(&projet.carte, connus));
             }
-            match p.obstacles.as_mut() {
+            let apres_bati = match p.obstacles.as_mut() {
                 Some(o) => o.deplacer(depart, suivant, &projet.carte, &catalogue, &p.murs),
                 None => suivant,
+            };
+            // Décor proche : refait quand il change, qu'une emprise arrive ou qu'on s'est éloigné.
+            if p.obstacles_decor.as_ref().is_none_or(|o| {
+                o.revision != projet.carte.revisions.decor
+                    || o.connues != p.emprises_decor.len()
+                    || mcf_geo::distance(o.centre, depart) > PORTEE_DECOR_M * 0.25
+            }) {
+                p.obstacles_decor = Some(ObstaclesDecor::de(&projet.carte, &p.emprises_decor, depart));
+            }
+            match p.obstacles_decor.as_ref() {
+                Some(o) => o.repousser(depart, apres_bati),
+                None => apres_bati,
             }
         };
         if projet.carte.manifeste.contient(arrivee) {
@@ -720,6 +932,35 @@ mod tests {
             p = o.deplacer(p, [p[0] + d[0] * pas, p[1] + d[1] * pas], c, &cat, &murs);
         }
         p
+    }
+
+    /// Un banc (rectangle de 2 × 0,6 m) arrête le personnage, qui glisse le long ; posé dedans, il peut en sortir.
+    #[test]
+    fn le_decor_arrete_le_personnage() {
+        let banc = ObstaclesDecor {
+            revision: 0,
+            connues: 0,
+            centre: [0.0, 0.0],
+            polys: vec![vec![[-1.0, -0.3], [1.0, -0.3], [1.0, 0.3], [-1.0, 0.3]]],
+        };
+        let mut p = [0.2, -2.0];
+        for _ in 0..40 {
+            let suivant = [p[0], p[1] + 0.1];
+            p = banc.repousser(p, suivant);
+        }
+        assert!(p[1] <= -0.3 - RAYON + 1e-6, "traverse le banc : {p:?}");
+        // En biais, on glisse le long du banc.
+        let mut q = [-0.5, -1.0];
+        for _ in 0..40 {
+            q = banc.repousser(q, [q[0] + 0.07, q[1] + 0.07]);
+            assert!(
+                !mcf_geo::polygone::contient(&banc.polys[0], q),
+                "dans le banc : {q:?}"
+            );
+        }
+        assert!(q[0] > 1.0, "bloqué au lieu de glisser : {q:?}");
+        // Posé dans le banc : on en sort.
+        assert_eq!(banc.repousser([0.0, 0.0], [0.0, 0.1]), [0.0, 0.1]);
     }
 
     #[test]

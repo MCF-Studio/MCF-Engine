@@ -27,6 +27,8 @@ pub const ECHELLE: (f64, f64) = (0.1, 10.0);
 pub const DECALAGE_Y_MAX_M: f64 = 50.0;
 /// Longueur maximale d'un identifiant de modèle.
 pub const MAX_MODELE: usize = 64;
+/// Inclinaison maximale (degrés, tangage comme roulis) : jusqu'à coucher un objet (panneau tombé, tronc).
+pub const INCLINAISON_MAX_DEG: f64 = 90.0;
 
 fn un() -> f64 {
     1.0
@@ -56,6 +58,13 @@ pub struct ObjetDecor {
     /// Décalage vertical par rapport au sol (m, + vers le haut), borné à ± [`DECALAGE_Y_MAX_M`].
     #[serde(default, skip_serializing_if = "est_zero")]
     pub decalage_y_m: f64,
+    /// Tangage (degrés) : inclinaison autour de l'axe X de l'objet, appliquée après le cap (même convention que
+    /// les bâtiments modélisés). Borné à ± [`INCLINAISON_MAX_DEG`].
+    #[serde(default, skip_serializing_if = "est_zero")]
+    pub tangage_deg: f64,
+    /// Roulis (degrés) : inclinaison autour de l'axe Z de l'objet, appliquée après le tangage. Mêmes bornes.
+    #[serde(default, skip_serializing_if = "est_zero")]
+    pub roulis_deg: f64,
     /// Verrouillé : ni déplacé, ni supprimé.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub verrou: bool,
@@ -70,6 +79,8 @@ impl ObjetDecor {
             cap_deg: normaliser_cap(cap_deg),
             echelle: 1.0,
             decalage_y_m: 0.0,
+            tangage_deg: 0.0,
+            roulis_deg: 0.0,
             verrou: false,
         }
     }
@@ -91,15 +102,24 @@ impl ObjetDecor {
         if !(self.decalage_y_m.is_finite() && self.decalage_y_m.abs() <= DECALAGE_Y_MAX_M) {
             return Err(format!("décalage vertical hors de ± {DECALAGE_Y_MAX_M} m"));
         }
+        if ![self.tangage_deg, self.roulis_deg]
+            .iter()
+            .all(|a| a.is_finite() && a.abs() <= INCLINAISON_MAX_DEG)
+        {
+            return Err(format!("inclinaison hors de ± {INCLINAISON_MAX_DEG}°"));
+        }
         Ok(())
     }
 
-    /// Applique un geste (déplacement, rotation autour du pivot, hauteur) ; l'inclinaison est ignorée.
+    /// Applique un geste (déplacement, rotation autour du pivot, hauteur, inclinaison), ramené dans les bornes.
     pub fn transformer(&mut self, t: &Transformation) {
         let p = tourner(self.position, t.pivot, t.cap_deg);
         self.position = [p[0] + t.delta[0], p[1] + t.delta[1]];
         self.cap_deg = normaliser_cap(self.cap_deg + t.cap_deg);
         self.decalage_y_m = (self.decalage_y_m + t.dy_m).clamp(-DECALAGE_Y_MAX_M, DECALAGE_Y_MAX_M);
+        let borne = |v: f64| v.clamp(-INCLINAISON_MAX_DEG, INCLINAISON_MAX_DEG);
+        self.tangage_deg = borne(self.tangage_deg + t.tangage_deg);
+        self.roulis_deg = borne(self.roulis_deg + t.roulis_deg);
     }
 }
 
@@ -164,9 +184,27 @@ mod tests {
                 decalage_y_m: f64::NAN,
                 ..ObjetDecor::nouveau("a", [0.0, 0.0], 0.0)
             },
+            ObjetDecor {
+                tangage_deg: 120.0,
+                ..ObjetDecor::nouveau("a", [0.0, 0.0], 0.0)
+            },
+            ObjetDecor {
+                roulis_deg: f64::INFINITY,
+                ..ObjetDecor::nouveau("a", [0.0, 0.0], 0.0)
+            },
         ] {
             assert!(mauvais.valider(&m).is_err(), "{mauvais:?}");
         }
+        // Inclinaison ajoutée puis bornée ; un objet sans inclinaison ne l'écrit pas (fichiers inchangés).
+        o.transformer(&Transformation {
+            tangage_deg: 12.0,
+            roulis_deg: -200.0,
+            ..Default::default()
+        });
+        assert!((o.tangage_deg - 12.0).abs() < 1e-9 && o.roulis_deg == -INCLINAISON_MAX_DEG);
+        assert!(o.valider(&m).is_ok());
+        let json = serde_json::to_string(&ObjetDecor::nouveau("a", [0.0, 0.0], 0.0)).expect("json");
+        assert!(!json.contains("tangage") && !json.contains("roulis"), "{json}");
         // Champ inconnu refusé.
         let r: Result<ObjetDecor, _> =
             serde_json::from_str(r#"{"modele":"a","position":[0,0],"cap_deg":0,"script":"x"}"#);
