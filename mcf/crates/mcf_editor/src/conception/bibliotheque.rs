@@ -250,8 +250,14 @@ fn suivre_tiree(ctx: &egui::Context, b: &Bibliotheque, etat: &mut Etat, edition:
 }
 
 /// Touche B : ouvrir / fermer (sauf pendant une saisie).
-fn basculer(touches: Res<ButtonInput<KeyCode>>, zone: Res<super::ZoneVues>, mut etat: ResMut<Etat>) {
-    if touches.just_pressed(KeyCode::KeyB) && !zone.clavier_ui {
+fn basculer(
+    touches: Res<ButtonInput<KeyCode>>,
+    zone: Res<super::ZoneVues>,
+    edition: Res<super::Edition>,
+    mut etat: ResMut<Etat>,
+) {
+    // En conduite, B change la boîte du véhicule.
+    if touches.just_pressed(KeyCode::KeyB) && !zone.clavier_ui && !edition.conduite {
         etat.ouverte = !etat.ouverte;
     }
 }

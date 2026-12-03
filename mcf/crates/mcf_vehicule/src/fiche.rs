@@ -393,9 +393,54 @@ impl Verif {
 /// Fiche de la berline de référence (traction, segment D), embarquée pour les tests et la démo.
 pub const BERLINE: &str = include_str!("../fiches/berline.vehicule.json");
 
+/// Fiche d'un modèle de véhicule : `force` s'il est donné (ex. variable `MCF_FICHE`), sinon
+/// `<modèle sans .glb>.vehicule.json` à côté du modèle s'il existe. `Ok(None)` : aucune fiche, à l'appelant de choisir
+/// (la berline de référence en démo). Un fichier présent mais illisible ou invalide est une erreur, jamais un repli
+/// silencieux.
+pub fn fiche_du_modele(
+    modele: &std::path::Path,
+    force: Option<&std::path::Path>,
+) -> Result<Option<(std::path::PathBuf, Fiche)>, String> {
+    let chemin = match force {
+        Some(f) => f.to_path_buf(),
+        None => {
+            let voisine = modele.with_extension("vehicule.json");
+            if !voisine.is_file() {
+                return Ok(None);
+            }
+            voisine
+        }
+    };
+    let octets = std::fs::read(&chemin).map_err(|e| format!("fiche {} illisible : {e}", chemin.display()))?;
+    let fiche = Fiche::lire(&octets).map_err(|e| format!("fiche {} : {e}", chemin.display()))?;
+    Ok(Some((chemin, fiche)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fiche_voisine_du_modele() {
+        let dossier = std::env::temp_dir().join(format!("mcf_fiche_voisine_{}", std::process::id()));
+        std::fs::create_dir_all(&dossier).expect("dossier temporaire");
+        let modele = dossier.join("essai.glb");
+        // Pas de fiche à côté : rien.
+        assert_eq!(fiche_du_modele(&modele, None), Ok(None));
+        // Fiche voisine valide : lue.
+        std::fs::write(dossier.join("essai.vehicule.json"), BERLINE).expect("écriture");
+        let (chemin, fiche) = fiche_du_modele(&modele, None)
+            .expect("lisible")
+            .expect("présente");
+        assert_eq!(chemin, dossier.join("essai.vehicule.json"));
+        assert_eq!(fiche, berline());
+        // Fiche voisine invalide : erreur, pas de repli.
+        std::fs::write(dossier.join("essai.vehicule.json"), "{}").expect("écriture");
+        assert!(fiche_du_modele(&modele, None).is_err());
+        // Chemin forcé absent : erreur.
+        assert!(fiche_du_modele(&modele, Some(&dossier.join("absente.json"))).is_err());
+        let _ = std::fs::remove_dir_all(&dossier);
+    }
 
     fn berline() -> Fiche {
         Fiche::lire(BERLINE.as_bytes()).expect("la berline de référence est valide")

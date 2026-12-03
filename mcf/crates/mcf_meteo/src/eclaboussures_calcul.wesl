@@ -78,8 +78,10 @@ fn etat(pos: vec3<f32>) -> Etat {
     if (any(abs(ndc.xy) >= vec2<f32>(1.0))) {
         return e;
     }
-    let taille = vec2<f32>(textureDimensions(profondeur));
-    let px = vec2<i32>(clamp((ndc.xy * vec2<f32>(0.5, -0.5) + 0.5) * taille, vec2<f32>(0.0), taille - 1.0));
+    // La texture de profondeur couvre la cible entière, la vue seulement son viewport.
+    let debut = view.viewport.xy;
+    let fin = debut + max(view.viewport.zw, vec2<f32>(1.0)) - 1.0;
+    let px = vec2<i32>(clamp(debut + (ndc.xy * vec2<f32>(0.5, -0.5) + 0.5) * view.viewport.zw, debut, fin));
     let d = textureLoad(profondeur, px, 0);
     e.distance = clip.w;
     // Z inversé : plus petit = plus loin. Perspective infinie : distance de vue = proche / profondeur.

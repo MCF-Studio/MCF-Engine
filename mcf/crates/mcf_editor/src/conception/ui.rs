@@ -148,6 +148,15 @@ pub fn interface(
             {
                 edition.navigation = !edition.navigation;
             }
+            if ui
+                .selectable_label(edition.conduite, "🚗 Conduire (V)")
+                .on_hover_text(
+                    "Pose le véhicule de test (Aurex S9-R, ou MCF_MODELE) là où regarde la caméra 3D : Z / S gaz et                      frein, Q / D direction, manette acceptée. Pas encore de collisions avec les bâtiments.",
+                )
+                .clicked()
+            {
+                edition.conduite = !edition.conduite;
+            }
             ui.separator();
             super::raccourcis::bouton(ui, &mut edition.aide_raccourcis);
             super::bibliotheque::bouton(ui, &mut etat_biblio);

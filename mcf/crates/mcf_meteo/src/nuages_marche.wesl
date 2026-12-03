@@ -126,13 +126,15 @@ fn marcher(@builtin(global_invocation_id) id: vec3<u32>) {
     let dir = normalize(monde_depuis_ndc(vec3(ndc, 1.0)) - camera);
 
     // Géométrie opaque : profondeur la plus proche de l'empreinte du pixel (Z inversé : plus grand = plus
-    // proche), pour que les nuages ne débordent pas sur les silhouettes au premier plan.
-    let taille_prof = vec2<i32>(textureDimensions(profondeur));
-    let p0 = vec2<i32>(floor(uv * vec2<f32>(taille_prof) - 0.5));
+    // proche), pour que les nuages ne débordent pas sur les silhouettes au premier plan. La texture de profondeur a
+    // la taille de la cible entière : la vue n'en occupe que le viewport (éditeur : 3D entre les panneaux).
+    let debut_vue = vec2<i32>(view.viewport.xy);
+    let fin_vue = debut_vue + max(vec2<i32>(view.viewport.zw), vec2(1)) - 1;
+    let p0 = vec2<i32>(floor(view.viewport.xy + uv * view.viewport.zw - 0.5));
     var prof = 0.0;
     for (var j = 0; j < 2; j++) {
         for (var i = 0; i < 2; i++) {
-            let c = clamp(p0 + vec2(i, j), vec2(0), taille_prof - 1);
+            let c = clamp(p0 + vec2(i, j), debut_vue, fin_vue);
             prof = max(prof, textureLoad(profondeur, c, 0));
         }
     }

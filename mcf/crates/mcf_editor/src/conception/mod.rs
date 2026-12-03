@@ -7,6 +7,9 @@
 
 pub mod bibliotheque;
 mod camera;
+mod conduite;
+
+pub use conduite::declarer_source as declarer_source_vehicule;
 mod copier;
 mod decor;
 #[cfg(feature = "remote")]
@@ -362,6 +365,8 @@ pub struct Edition {
     pub promenade: bool,
     /// Navigation en cours (navire piloté, voir `navires`).
     pub navigation: bool,
+    /// Conduite en cours (véhicule piloté, voir `conduite`).
+    pub conduite: bool,
     /// Point de la carte sous la souris (m) et son altitude.
     pub curseur: Option<(P2, f64)>,
     /// Accroche des tracés aux routes existantes (désactivable avec Alt).
@@ -471,6 +476,7 @@ impl Default for Edition {
             disposition: Disposition::Perspective,
             promenade: false,
             navigation: false,
+            conduite: false,
             curseur: None,
             accroche: true,
             chemin: String::new(),
@@ -618,7 +624,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         paysage::PaysagePlugin,
         marqueurs::MarqueursPlugin,
     ))
-    .add_plugins(sol_peint::SolPeintPlugin)
+    .add_plugins((sol_peint::SolPeintPlugin, conduite::ConduitePlugin))
     .add_systems(
         OnEnter(crate::moteur::Module::Carte),
         (notifications::bienvenue, preparer).in_set(crate::moteur::Preparation::Principale),
@@ -630,6 +636,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
             ui::interface,
             meteo::fenetre,
             navires::tableau,
+            conduite::tableau,
             outils::dessiner_rectangle,
             notifications::afficher,
         )

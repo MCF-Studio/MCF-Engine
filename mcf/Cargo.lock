@@ -5719,6 +5719,7 @@ dependencies = [
  "mcf_navire",
  "mcf_scene",
  "mcf_ui",
+ "mcf_vehicule",
  "png",
  "rfd",
  "serde",

@@ -330,7 +330,8 @@ fn naviguer_3d(
     // mène le navire (module `navires`).
     // Ctrl tenu : raccourcis (Ctrl+S, Ctrl+D…), la caméra ne bouge pas.
     let ctrl = touches.pressed(KeyCode::ControlLeft) || touches.pressed(KeyCode::ControlRight);
-    if actif_3d && !zone.clavier_ui && !edition.promenade && !edition.navigation && !ctrl {
+    if actif_3d && !zone.clavier_ui && !edition.promenade && !edition.navigation && !edition.conduite && !ctrl
+    {
         let (s, c) = ops::sin_cos(orbite.lacet);
         let droite = Vec3::new(c, 0.0, -s);
         let avant = Vec3::new(-s, 0.0, -c);
@@ -373,8 +374,13 @@ fn naviguer_3d(
     suivi.0 = Some(xz);
     let sculpte = matches!(edition.outil, super::Outil::Pinceau(_)) && boutons.pressed(MouseButton::Left);
     let p = [f64::from(orbite.cible.x), f64::from(orbite.cible.z)];
-    // En navigation, la cible est le navire, sur l'eau : pas sur le fond.
-    if suivi.1 > 0.0 && !sculpte && !edition.navigation && projet.carte.manifeste.contient(p) {
+    // En navigation, la cible est le navire, sur l'eau : pas sur le fond ; en conduite, c'est le véhicule.
+    if suivi.1 > 0.0
+        && !sculpte
+        && !edition.navigation
+        && !edition.conduite
+        && projet.carte.manifeste.contient(p)
+    {
         let h = projet.carte.derive().terrain.hauteur(p) as f32;
         orbite.cible.y += (h - orbite.cible.y) * (temps.delta_secs() * 6.0).min(1.0);
     }

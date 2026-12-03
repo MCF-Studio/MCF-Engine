@@ -1501,7 +1501,8 @@ fn clavier(
     mut projet: ResMut<Projet>,
     mut edition: ResMut<Edition>,
 ) {
-    if zone.clavier_ui {
+    // En conduite, le clavier est au véhicule (1 à 3 clignotants, R remettre sur les roues…), pas aux outils.
+    if zone.clavier_ui || edition.conduite {
         return;
     }
     let ctrl = touches.pressed(KeyCode::ControlLeft) || touches.pressed(KeyCode::ControlRight);

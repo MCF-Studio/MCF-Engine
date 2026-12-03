@@ -610,9 +610,9 @@ fn basculer(
     }
     // Entrée en promenade.
     if edition.promenade && !promenade.active {
-        if edition.navigation {
+        if edition.navigation || edition.conduite {
             edition.promenade = false;
-            projet.echec("Promenade : quittez d'abord la navigation (N).");
+            projet.echec("Promenade : quittez d'abord la navigation (N) ou la conduite (V).");
             return;
         }
         if !chemin_modele().is_file() {
