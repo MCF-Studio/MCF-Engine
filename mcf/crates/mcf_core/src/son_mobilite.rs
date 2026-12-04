@@ -49,6 +49,9 @@ pub struct SynthMobilite {
     phase: f32,
     phase_coque: f32,
     phase_toile: f32,
+    phase_clapot: f32,
+    phase_goutte: f32,
+    goutte: f32,
     toile: f32,
     alea: u32,
     grave: f32,
@@ -66,6 +69,9 @@ impl Default for SynthMobilite {
             phase: 0.0,
             phase_coque: 0.0,
             phase_toile: 0.0,
+            phase_clapot: 0.0,
+            phase_goutte: 0.0,
+            goutte: 0.0,
             toile: 0.0,
             alea: 0x1678ab01,
             grave: 0.0,
@@ -114,15 +120,35 @@ impl SynthMobilite {
                 * (0.32 + charge * 0.68)
                 + self.grave * (0.18 + charge * 0.5)
                 + self.doux * (vitesse / 80.0).min(0.18);
-            let eau = self.doux * (vitesse / 15.0).min(0.7) + self.grave * (0.18 + (vent / 35.0).min(0.8));
-            let craquement =
-                ops::sin(self.phase_coque * std::f32::consts::TAU) * self.grave.abs() * roulis.min(0.6) * 1.5;
+            // Clapot discontinu : des passages d'eau espacés, sans tapis de bruit de cascade.
+            self.phase_clapot =
+                (self.phase_clapot + (0.43 + vitesse.min(12.0) * 0.035) / FREQUENCE as f32).fract();
+            let passage = (ops::sin(self.phase_clapot * std::f32::consts::TAU) - 0.25).max(0.0);
+            let passage = passage * passage;
+            if self.alea as f32 / (u32::MAX as f32) < (0.7 + vitesse.min(12.0) * 0.18) / FREQUENCE as f32 {
+                self.goutte = 0.12 + (vitesse / 100.0).min(0.08);
+                self.phase_goutte = 0.0;
+            }
+            self.goutte *= 0.9991;
+            self.phase_goutte = (self.phase_goutte
+                + (230.0 + 450.0 * (1.0 - self.goutte * 5.0).max(0.0)) / FREQUENCE as f32)
+                .fract();
+            let goutte = ops::sin(self.phase_goutte * std::f32::consts::TAU) * self.goutte;
+            let eau = (self.doux - self.grave) * passage * (0.1 + (vitesse / 45.0).min(0.25))
+                + self.grave * (0.008 + (vent / 2000.0).min(0.02))
+                + goutte;
+            let craquement = ops::sin(self.phase_coque * std::f32::consts::TAU)
+                * self.grave.abs()
+                * roulis.min(0.6)
+                * 0.25
+                * passage;
             let voile = self.doux
                 * self.toile
                 * (0.4 + ops::sin(self.phase_toile * std::f32::consts::TAU).abs())
-                * (vent / 20.0).min(1.0);
+                * (vent / 20.0).min(1.0)
+                * 0.15;
             self.choc *= 0.99988;
-            let bateau = eau + craquement + voile + self.doux * self.choc * 1.5;
+            let bateau = (eau + craquement + voile + self.doux * self.choc * 0.7) * 0.45;
             let v = (moteur * self.moteur + bateau * self.navire) * self.gain;
             // Limiteur doux ; une entrée invalide ne doit jamais atteindre le périphérique.
             let v = v / (1.0 + v.abs());
@@ -227,6 +253,38 @@ impl Plugin for McfSonMobilitePlugin {
 mod tests {
     use super::*;
     #[test]
+    fn bateau_discret_et_choc_distinct_du_fond() {
+        let mut s = SynthMobilite::default();
+        let mut b = [0.0; 960];
+        let e = EntreesMobilite {
+            type_son: 2,
+            vent: 5.0,
+            volume: 1.0,
+            ..default()
+        };
+        let mut energie = 0.0_f64;
+        for _ in 0..1000 {
+            s.rendre(e, &mut b);
+            energie += b.iter().map(|v| f64::from(*v) * f64::from(*v)).sum::<f64>();
+        }
+        let fond = ops::sqrt((energie / (1000.0 * 960.0)) as f32);
+        assert!(fond < 0.01, "fond continu trop fort : {fond}");
+        let mut choc = 0.0;
+        for _ in 0..10 {
+            s.rendre(
+                EntreesMobilite {
+                    choc: 1.0,
+                    numero_choc: 1,
+                    ..e
+                },
+                &mut b,
+            );
+            choc += b.iter().map(|v| v * v).sum::<f32>();
+        }
+        let choc = ops::sqrt(choc / 9600.0);
+        assert!(choc > fond * 2.0, "impact noyé dans le bruit : {choc} vs {fond}");
+    }
+    #[test]
     fn voiles_serrees_sans_faseyement_sonore() {
         let mut reference = SynthMobilite::default();
         let mut bateau = SynthMobilite::default();
@@ -255,7 +313,7 @@ mod tests {
             );
         }
         assert!(
-            a.iter().zip(b).any(|(a, b)| (a - b).abs() > 0.005),
+            a.iter().zip(b).any(|(a, b)| (a - b).abs() > 0.0002),
             "toile établie : le faseyement reste audible"
         );
         for _ in 0..50 {
@@ -292,7 +350,7 @@ mod tests {
                 );
             }
             assert!(b.iter().all(|v| v.is_finite() && v.abs() < 1.0));
-            assert!(b.iter().any(|v| v.abs() > 0.01));
+            assert!(b.iter().any(|v| v.abs() > 0.0005));
             assert!(b.windows(2).all(|p| (p[1] - p[0]).abs() < 0.5));
         }
         for _ in 0..100 {

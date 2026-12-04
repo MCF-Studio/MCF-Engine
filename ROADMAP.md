@@ -30,6 +30,9 @@
 | 10 | **Transition du jeu** Godot → MCF Engine | ⬜ |
 
 Documents de référence :
+- **Ambiance du bateau (2026-12-04)** : mixage abaissé, clapot discontinu et petites gouttes espacées,
+  impacts distincts, vent et craquements atténués. Régression audio : fond discret à l'arrêt, impact audible,
+  toile serrée silencieuse ; 7 tests `mcf_core` réussis. Son de la voiture conservé.
 - **Passage des vagues (2026-12-04)** : suppression du couplage parasite entre freinage vertical et déplacement
   horizontal, amortissement du rebond dans les crêtes ; 33 tests navire réussis. Cas de régression et limites :
   [`mcf/docs/correctif-navigation-vagues-2026-12-04.md`](mcf/docs/correctif-navigation-vagues-2026-12-04.md).
