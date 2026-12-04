@@ -203,7 +203,7 @@ fn fabriquer(
     let (x0, z0) = (i * TUILE, j * TUILE);
     let xs: Vec<usize> = (x0..=(x0 + TUILE).min(t.nx - 1)).collect();
     let zs: Vec<usize> = (z0..=(z0 + TUILE).min(t.nz - 1)).collect();
-    let (_, trois_d) = super::scene::maillage_morceau(t, &xs, &zs, eau, &grottes);
+    let trois_d = super::scene::maillage_morceau_3d(t, &xs, &zs, eau, &grottes);
     let (mesh, transform) = super::scene::recentrer(trois_d);
     commands
         .spawn((

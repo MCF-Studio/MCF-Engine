@@ -638,7 +638,6 @@ pub fn maillage_morceau(
 }
 
 /// Maillage d'une tuile fine exclusivement 3D, sans couleurs ni buffers du Plan.
-#[cfg(any(test, feature = "mesures"))]
 pub fn maillage_morceau_3d(
     t: &Relief,
     xs: &[usize],

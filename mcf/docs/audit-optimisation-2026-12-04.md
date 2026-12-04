@@ -184,5 +184,11 @@ mesures de recompilation incrémentale comparables à celles de la phase 1.
 
 Le lot 0 reste **partiel** tant que les mesures représentatives manquent.
 
+**Suite mesurée du 2026-12-04** : première optimisation du terrain fin, 28–31 % de temps CPU en moins
+pour la construction et le recentrage des tuiles, avec égalité des maillages. Activation, protocole,
+bruts et limites : [`optimisation-terrain-2026-12-04.md`](optimisation-terrain-2026-12-04.md).
+Le jeu de données courant contient six bâtiments modélisés et 57 objets de décor : il ne remplace
+pas le scénario de stress d’une ville dense. Pas de validation globale des 32 km / 80 joueurs.
+
 Le lancement exploratoire du squelette serveur n’a pas produit de journal exploitable dans les captures
 initiales : cadence et P99 serveur restent **N/D**, aucune capacité réseau n’est validée.

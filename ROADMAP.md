@@ -32,10 +32,12 @@
 Documents de référence :
 - [`mcf/docs/audit-optimisation-2026-12-04.md`](mcf/docs/audit-optimisation-2026-12-04.md) : audit initial
   de la nouvelle architecture grands mondes ; lot 0 partiel, mesures représentatives encore à réaliser.
-- **Mesure CPU du terrain (2026-12-04, en cours)** : comparateur `bench/terrain.ps1` et feature éditeur
+- **Mesure CPU du terrain (2026-12-04)** : comparateur `bench/terrain.ps1` et feature éditeur
   `mesures`, sans fenêtre ni écriture de carte. Référence figée, égalité complète des maillages contrôlée,
   essais alternés sur le terrain réel. Candidat : ne pas fabriquer le Plan pour les tuiles fines exclusivement
-  3D ; activation en attente du résultat avant/après. Test eau/bords/grotte et clippy réussis.
+  3D : **28 à 31 % de temps CPU en moins**, trois passages sur douze tuiles réelles, maillages identiques.
+  Chemin activé ; 85 tests éditeur et clippy réussis. Ce n’est pas un gain de FPS mesuré ni une validation A/B.
+  Protocole, bruts et limites : [`mcf/docs/optimisation-terrain-2026-12-04.md`](mcf/docs/optimisation-terrain-2026-12-04.md).
 - [`mcf/docs/rendu-lod-objets.md`](mcf/docs/rendu-lod-objets.md) : comment Bevy gère objets, culling, LOD,
   scènes ; budgets mid poly.
 - [`mcf/docs/bancs-essai.md`](mcf/docs/bancs-essai.md) : protocole et seuils des deux tests décisifs.
