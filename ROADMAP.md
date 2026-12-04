@@ -301,6 +301,19 @@ rejette les tuiles et cellules que le triangle ne touche pas : sur une diagonale
 une fois côté CPU au lieu de trois racines carrées / divisions par triangle et fragment. Ce comptage ne constitue
 pas une mesure du gain de FPS sur la carte de production.
 
+**Enseignes et paysage (2026-12-04)** : enseigne par instance de bâtiment (texte / couleurs / original),
+extensible par les noms de matériaux déclarés dans le catalogue. Rivières : creusement limité au lit et alerte
+de contre-pente ; cascades posées : réglages A/B en distance et altitude. Promenade : seuil des tunnels
+franchissable sans collision avec le terrain au-dessus, sans téléporter sous terre un personnage sur le toit.
+Fonds marins : sable / roche, lumière filtrée et caustiques, brume / bloom, herbiers et poissons décoratifs locaux
+désactivables. Contrôles : aller-retour disque / annulation des enseignes, borne de creusement sur une colline,
+cascade A/B et lecture historique, entrée de tunnel / maintien sur le toit, distribution marine reproductible.
+Enseigne, rétablissement / annulation, déplacement A/B avec une seule annulation et ambiance marine vérifiés
+à l'écran sur une carte dédiée (exécutable installé contrôlé) ; coût GPU
+marin à mesurer. Validation automatisée : **318 tests réussis, 1 ignoré** (carte, éditeur et météo, rendu actif),
+Clippy sur toutes leurs cibles sans avertissement. La collision latérale des souterrains reste une limite de
+la v1 (`docs/SPEC_PAYSAGE.md`).
+
 Critères de fin :
 - une personne qui n'a jamais vu l'outil pose, déplace et enregistre 20 objets en moins de 10 minutes avec la
   seule aide intégrée (test fait avec un vrai contributeur) ;
@@ -316,7 +329,7 @@ Bevy n'a **pas de terrain**.
 - Heightmap en tuiles, LOD par **clipmap** (GPU), sculpture dans l'éditeur (monter, creuser, lisser, aplatir).
 - Peinture du sol : splatmap (jusqu'à 16 matériaux Poly Haven), mélange par hauteur, triplanar sur les pentes.
 - Collision dérivée de la heightmap : **le serveur charge la collision, pas les visuels**.
-- Routes sur spline : tracé en quelques clics, terrain déformé sous la route, carrefours, marquages.
+- Routes sur spline : tracé en quelques clics, revêtement peint sans déformer le terrain, carrefours, marquages.
 - Végétation : herbe en instancing GPU avec densité peinte, arbres en instances + imposteurs.
 
 Critère de fin : l'île actuelle (heightmap exportée de Terrain3D) rechargée à la même échelle, mêmes routes,

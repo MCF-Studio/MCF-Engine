@@ -16,7 +16,7 @@
 - **Marqueur** : un point nommé (repère, apparition, info, danger, objectif, lieu) avec une note. Dessiné dans le Plan
   et en 3D (éditeur seulement), exporté au jeu plus tard avec le reste de la carte.
 - **Rivière** : un tracé cliqué de la source vers l'embouchure (le sens compte), arrondi comme une route. Le lit est
-  **dérivé** : comme les routes, il creuse le **terrain final**, jamais le relief sculpté ; supprimer la rivière rend
+  **dérivé** : il creuse le **terrain final**, jamais le relief sculpté ; supprimer la rivière rend
   le terrain d'origine.
   - Niveau d'eau : on lit le relief **source** sur les deux berges (hors du lit) tous les 2 m ; l'eau ne remonte jamais
     (minimum courant depuis la source). Le calcul ne dépend que du relief source : il est stable, refaire le terrain
@@ -25,7 +25,7 @@
   - **Cascades** : toute chute d'eau de plus de 1,5 m à plus de 35° devient une cascade (rideau d'eau blanc, écume en
     pied). On peut aussi en **poser** une : clic sur la rivière, hauteur ; l'eau chute d'autant à cet endroit et la
     gorge en aval s'efface quand le terrain redescend.
-  - Une route qui passe au-dessus garde son ruban : le terrain est creusé dessous (pont sans piles, v1).
+  - Une route peinte suit le terrain final ; un pont nécessite un objet distinct.
 - **Grotte** : un tracé cliqué depuis l'entrée, avec l'altitude du sol à chaque point (`sols`, proposée à la pose :
   le sol part du terrain de l'entrée puis reste à plat ou descend pour garder 3 m de roche au-dessus ; réglable
   ensuite). Section en voûte de `largeur_m` × `hauteur_m`. Le terrain est **percé** là où sa surface traverse le
@@ -75,3 +75,23 @@ Une carte = un dossier ; rien n'est partagé entre cartes. Les éléments ne ré
 - Limites v1 : pas de collision avec les parois en promenade (on marche sur le sol, on traverse les murs) ; pas de
   route posée dans un tunnel (le tunnel est un volume, la route reste à tracer dessus plus tard) ; eau des rivières
   sans animation d'écoulement.
+
+## 7. Ajustements de l'éditeur (2026-12-04)
+
+- **Lit limité** : le creusement ne dépasse plus `profondeur_m + 0,4 m` par rapport au relief source. Le profil
+  d'eau continue de descendre ; les portions où il s'enfonce sous un relief montant sont signalées dans
+  l'inspecteur. L'auteur corrige le relief ou le tracé ; l'outil n'éventre plus une colline pour dégager l'eau.
+  Le terrain source reste intact et deux calculs successifs donnent le même résultat.
+- **Cascade A/B** : `distance_m` désigne le haut A ; `fin_m` facultatif désigne le pied B le long de la rivière,
+  et `niveau_amont_m` facultatif règle l'altitude de A. L'altitude de B est A moins `hauteur_m`. L'inspecteur
+  permet de déplacer la chute, régler les deux altitudes, et les caler sur le terrain. Ces opérations s'annulent.
+  Lecture des anciennes cascades : sans ces deux champs, la chute ponctuelle historique est conservée.
+- **Entrée des souterrains** : la promenade choisit le sol du volume accessible, y compris au seuil de l'ouverture.
+  La caméra ne se recale plus sur le terrain situé au-dessus pendant la promenade. Un personnage marchant sur le
+  toit du tunnel reste sur ce toit.
+- **Ambiance marine** : sable / roche selon la pente, atténuation des rouges avec la profondeur et caustiques
+  animées dans le matériau du sol. Sous l'eau libre, la caméra reçoit une brume turquoise et un bloom modéré ;
+  ces effets se retirent à la sortie et ne s'appliquent pas à une galerie sèche sous une colline. Des herbiers et
+  petits bancs de poissons sont générés près de l'œil, d'après le relief et la graine, puis retirés au loin.
+  Le réglage « Vie marine » désactive ce décor d'ambiance. Aucun objet n'est ajouté au fichier de carte.
+  Ce sont des effets visuels et une faune décorative, sans simulation d'écosystème ni pêche.

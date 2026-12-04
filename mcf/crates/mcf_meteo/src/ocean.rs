@@ -257,6 +257,8 @@ fn creer_ocean(
         perceptual_roughness: 0.05,
         // F0 de l'eau ≈ 0,02 (réflectance 0,5 = F0 0,04).
         reflectance: 0.35,
+        double_sided: true,
+        cull_mode: None,
         ..default()
     };
     commandes.spawn((

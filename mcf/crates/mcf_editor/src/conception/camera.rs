@@ -379,6 +379,7 @@ fn naviguer_3d(
         && !sculpte
         && !edition.navigation
         && !edition.conduite
+        && !edition.promenade
         && projet.carte.manifeste.contient(p)
     {
         let h = projet.carte.derive().terrain.hauteur(p) as f32;

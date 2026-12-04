@@ -586,7 +586,7 @@ fn etape_relief(ui: &mut egui::Ui, edition: &mut Edition, pack: &super::marqueur
         ui,
         &[
             "Clic gauche maintenu : sculpter (un geste = une annulation).",
-            "Les routes sont terrassées automatiquement : retracer une route ne détruit pas le relief.",
+            "Les routes sont peintes sur le terrain : leur tracé ne modifie pas le relief.",
         ],
     );
     sol_outils(ui, edition);
@@ -821,11 +821,12 @@ fn reglage(
     let r = ui.add(
         egui::DragValue::new(&mut v)
             .range(plage)
+            .update_while_editing(false)
             .suffix(suffixe)
             .speed(vitesse)
             .max_decimals(2),
     );
-    if r.drag_stopped() || (r.changed() && !r.dragged()) {
+    if r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged() && !r.has_focus()) {
         ui.data_mut(|d| d.remove::<f64>(cle));
         return (v != actuel).then_some(v);
     }
@@ -1039,31 +1040,132 @@ fn inspecteur_paysage(
                     "{longueur:.0} m de long, {denivele:.1} m de dénivelé, {cascades} cascade(s) en tout."
                 ));
             }
-            if !r.cascades.is_empty() {
-                ui.label("Cascades posées :");
-                let mut retirer = None;
-                for (k, c) in r.cascades.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("à {:.0} m : {:.1} m", c.distance_m, c.hauteur_m));
-                        if ui
-                            .small_button("✖")
-                            .on_hover_text("Retirer cette cascade")
-                            .clicked()
-                        {
-                            retirer = Some(k);
+            let (longueur, niveaux, contre_pentes) = projet
+                .carte
+                .derive()
+                .rivieres
+                .get(&id)
+                .map(|(_, p)| {
+                    let niveaux: Vec<_> = r
+                        .cascades
+                        .iter()
+                        .map(|c| {
+                            let i = p
+                                .abscisses
+                                .partition_point(|s| *s < c.distance_m)
+                                .min(p.eau.len().saturating_sub(1));
+                            // Une chute historique applique sa hauteur au premier échantillon après A.
+                            let i = if c.fin_m.is_none() { i.saturating_sub(1) } else { i };
+                            p.eau.get(i).copied().unwrap_or(0.0)
+                        })
+                        .collect();
+                    (
+                        p.abscisses.last().copied().unwrap_or(0.0),
+                        niveaux,
+                        p.contre_pentes.len(),
+                    )
+                })
+                .unwrap_or_default();
+            if contre_pentes > 0 {
+                ui.colored_label(egui::Color32::YELLOW, format!("{contre_pentes} portions sous le relief : creusement limité à la profondeur du lit. Corrigez la pente ou le tracé pour dégager l’eau."));
+            }
+            let mut retirer = None;
+            let mut changement = None;
+            for (k, c) in r.cascades.iter().enumerate() {
+                ui.collapsing(format!("Cascade {} · A / B", k + 1), |ui| {
+                    let mut nouveau = *c;
+                    if let Some(v) = reglage(
+                        ui,
+                        egui::Id::new(("cascade_a", id, k)),
+                        c.distance_m,
+                        0.0..=(longueur - 1.0).max(0.0),
+                        " m · A depuis la source",
+                        0.1,
+                    ) {
+                        nouveau.distance_m = v;
+                        nouveau.fin_m = c.fin_m.map(|b| (b + v - c.distance_m).min(longueur));
+                    }
+                    let b = c.fin_m.unwrap_or((c.distance_m + 2.0).min(longueur));
+                    if let Some(v) = reglage(
+                        ui,
+                        egui::Id::new(("cascade_b", id, k)),
+                        b,
+                        (c.distance_m + 0.1)..=longueur.max(c.distance_m + 0.1),
+                        " m · B depuis la source",
+                        0.1,
+                    ) {
+                        nouveau.fin_m = Some(v);
+                    }
+                    let haut = c.niveau_amont_m.unwrap_or(niveaux.get(k).copied().unwrap_or(0.0));
+                    let bas = haut - c.hauteur_m;
+                    if let Some(v) = reglage(
+                        ui,
+                        egui::Id::new(("cascade_ha", id, k)),
+                        haut,
+                        projet.carte.manifeste.altitude_min_m..=projet.carte.manifeste.altitude_max_m,
+                        " m · altitude A",
+                        0.1,
+                    ) {
+                        nouveau.niveau_amont_m = Some(v);
+                        nouveau.hauteur_m = (v - bas).max(0.2);
+                        nouveau.fin_m = Some(b.max(nouveau.distance_m + 0.1));
+                    }
+                    if let Some(v) = reglage(
+                        ui,
+                        egui::Id::new(("cascade_hb", id, k)),
+                        bas,
+                        projet.carte.manifeste.altitude_min_m..=(haut - 0.2),
+                        " m · altitude B",
+                        0.1,
+                    ) {
+                        nouveau.niveau_amont_m = Some(haut);
+                        nouveau.hauteur_m = haut - v;
+                        nouveau.fin_m = Some(b.max(nouveau.distance_m + 0.1));
+                    }
+                    if ui.button("Caler A et B sur le terrain").clicked() {
+                        let axe = r.axe();
+                        if let (Some(a), Some(pied)) = (
+                            mcf_geo::point_a(&axe, nouveau.distance_m),
+                            mcf_geo::point_a(&axe, b),
+                        ) {
+                            let ha = projet.carte.relief.hauteur(a);
+                            let hb = projet.carte.relief.hauteur(pied);
+                            nouveau.niveau_amont_m = Some(ha);
+                            nouveau.hauteur_m = (ha - hb).max(0.2);
+                            nouveau.fin_m = Some(b.max(nouveau.distance_m + 0.1));
                         }
-                    });
-                }
-                if let Some(k) = retirer {
-                    let res = projet.carte.modifier("Retirer une cascade", |tx| {
-                        let x = tx.paysage().rivieres.get_mut(&id).ok_or("rivière introuvable")?;
-                        if k < x.cascades.len() {
-                            x.cascades.remove(k);
-                        }
-                        Ok(())
-                    });
-                    projet.resultat(res, |()| "Cascade retirée.".into());
-                }
+                    }
+                    if ui.button("Retirer cette cascade").clicked() {
+                        retirer = Some(k);
+                    }
+                    if nouveau != *c {
+                        changement = Some((k, nouveau));
+                    }
+                });
+            }
+            if let Some(k) = retirer {
+                let res = projet.carte.modifier("Retirer une cascade", |tx| {
+                    tx.paysage()
+                        .rivieres
+                        .get_mut(&id)
+                        .ok_or("rivière introuvable")?
+                        .cascades
+                        .remove(k);
+                    Ok(())
+                });
+                projet.resultat(res, |()| "Cascade retirée.".into());
+            } else if let Some((k, cascade)) = changement {
+                let res = projet.carte.modifier("Régler les points de la cascade", |tx| {
+                    tx.paysage()
+                        .rivieres
+                        .get_mut(&id)
+                        .ok_or("rivière introuvable")?
+                        .cascades[k] = cascade;
+                    Ok(())
+                });
+                projet.resultat(res, |()| {
+                    "Position et altitudes de la cascade mises à jour.".into()
+                });
             }
             ui.label(
                 egui::RichText::new("Outil « 💧 Cascade » : cliquer sur la rivière pour en poser une.")
@@ -1535,6 +1637,7 @@ fn inspecteur(
                 None => ui.strong(format!("Bâtiment · {}", b.famille.nom())),
             };
             position_et_cap(ui, projet, id, &b);
+            super::enseignes::inspecteur(ui, projet, edition, catalogue, id, &b);
             egui::Grid::new("bat").num_columns(2).show(ui, |ui| {
                 ui.label("Origine");
                 ui.label(match b.origine {
@@ -2696,5 +2799,57 @@ fn relief_depuis_calque(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Ed
                  application remplace la précédente, Ctrl+Z pour annuler)."
             )
         });
+    }
+}
+
+#[cfg(test)]
+mod tests_reglage {
+    use super::*;
+
+    #[test]
+    fn saisie_numerique_bornee_validee_en_une_seule_modification() {
+        fn image(ctx: &egui::Context, events: Vec<egui::Event>) -> (Option<f64>, egui::Rect) {
+            let mut valeur = None;
+            let mut rect = egui::Rect::NOTHING;
+            let mut sortie = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let r = ui.scope(|ui| {
+                        reglage(ui, egui::Id::new("cascade_a_test"), 30.0, 0.0..=200.0, " m", 0.1)
+                    });
+                    valeur = r.inner;
+                    rect = r.response.rect;
+                },
+            );
+            sortie.textures_delta.clear();
+            (valeur, rect)
+        }
+        let ctx = egui::Context::default();
+        let (_, rect) = image(&ctx, vec![]);
+        let pos = rect.center();
+        let bouton = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        image(&ctx, vec![egui::Event::PointerMoved(pos), bouton(true)]);
+        image(&ctx, vec![bouton(false)]);
+        image(&ctx, vec![]);
+        // Ajouter deux chiffres au nombre existant dépasse la borne. La correction doit être appliquée
+        // seulement à la validation, sans créer deux étapes d'historique pendant la frappe.
+        assert_eq!(image(&ctx, vec![egui::Event::Text("4".into())]).0, None);
+        assert_eq!(image(&ctx, vec![egui::Event::Text("0".into())]).0, None);
+        let entree = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        assert_eq!(image(&ctx, vec![entree]).0, Some(200.0));
     }
 }

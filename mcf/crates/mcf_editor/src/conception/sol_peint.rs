@@ -685,15 +685,29 @@ fn rafraichir_bases(
 }
 
 /// Mise à jour des seules portées modifiées ; le dessin et les tampons ne sont pas reconstruits.
-fn portee_routes(affichage: Res<super::affichage::Affichage>, mut materiaux: ResMut<Assets<MateriauMeteo>>) {
+fn portee_routes(
+    affichage: Res<super::affichage::Affichage>,
+    projet: Res<Projet>,
+    mut materiaux: ResMut<Assets<MateriauMeteo>>,
+) {
+    let marin = Vec4::new(
+        projet.carte.manifeste.niveau_eau_m.unwrap_or(-100_000.0) as f32,
+        f32::from(projet.carte.manifeste.niveau_eau_m.is_some()),
+        0.5,
+        0.0,
+    );
     let modifies: Vec<_> = materiaux
         .iter()
-        .filter(|(_, m)| m.extension.routes_zone.w > 0.0 && m.extension.distance_routes != affichage.routes_m)
+        .filter(|(_, m)| {
+            (m.extension.routes_zone.w > 0.0 && m.extension.distance_routes != affichage.routes_m)
+                || m.extension.marin != marin
+        })
         .map(|(id, _)| id)
         .collect();
     for id in modifies {
         if let Some(mut m) = materiaux.get_mut(id) {
             m.extension.distance_routes = affichage.routes_m;
+            m.extension.marin = marin;
         }
     }
 }

@@ -959,7 +959,12 @@ impl Carte {
         // Les routes dessinent leur revêtement ; seul le relief sculpté porte leurs pentes.
         let mut terrain = self.relief.clone();
         let rivieres = self.profils_rivieres();
-        paysage::creuser_rivieres(&mut terrain, rivieres.values().map(|(r, p)| (r, p)), None);
+        paysage::creuser_rivieres(
+            &mut terrain,
+            &self.relief,
+            rivieres.values().map(|(r, p)| (r, p)),
+            None,
+        );
         let grottes = self.geo_grottes();
         let ilots = ilots::calculer(&self.reseau, &geo, profils);
         let version = self.version_terrain + 1;
@@ -1050,7 +1055,12 @@ impl Carte {
             let zone = self.relief.zone_bloc_terrain(bloc);
             terrain.coller(zone, &self.relief.copier(zone));
         }
-        paysage::creuser_rivieres(&mut terrain, rivieres.values().map(|(r, p)| (r, p)), Some(&blocs));
+        paysage::creuser_rivieres(
+            &mut terrain,
+            &self.relief,
+            rivieres.values().map(|(r, p)| (r, p)),
+            Some(&blocs),
+        );
         let ilots = if reseau_change {
             ilots::calculer(&self.reseau, &geo, profils)
         } else {
@@ -1167,6 +1177,8 @@ impl Carte {
             r.cascades.push(paysage::Cascade {
                 distance_m: d,
                 hauteur_m,
+                fin_m: None,
+                niveau_amont_m: None,
             });
             Ok(d)
         })
@@ -2220,7 +2232,15 @@ mod tests {
         let (i, eau) = (p.axe.len() / 3, p.eau[p.axe.len() / 3]);
         let q = p.axe[i];
         let fond = c.derive().terrain.hauteur(q);
-        assert!(fond <= eau - 1.9, "lit creusé : fond {fond}, eau {eau}");
+        let minimum = c.relief.hauteur(q) - 2.0 - paysage::BERGE_M;
+        assert!(
+            fond >= minimum - 0.1,
+            "creusement borné : fond {fond}, minimum {minimum}"
+        );
+        assert!(
+            fond <= (eau - 2.0).max(minimum) + 0.15,
+            "lit ajusté sans éventrer le relief"
+        );
         c.poser_cascade(riv, q, 5.0, 3.0).expect("cascade");
         verifier(&mut c, "cascade posée", true);
         assert!(!c.derive().rivieres[&riv].1.cascades.is_empty());

@@ -9,6 +9,8 @@ mod affichage;
 pub mod bibliotheque;
 mod camera;
 mod conduite;
+mod enseignes;
+mod fonds_marins;
 
 pub use conduite::declarer_source as declarer_source_vehicule;
 mod copier;
@@ -399,6 +401,8 @@ pub struct Edition {
     pub plan_pinceau: Option<f64>,
     /// Nom de voie en cours de saisie (tronçon, texte).
     pub nom_saisi: Option<(Id, String)>,
+    /// Enseigne en cours de saisie ; appliquée d'un seul geste.
+    pub enseigne_saisie: Option<(Id, mcf_carte::batiments::Enseigne)>,
     /// Calque de référence actif (réglages, outils Déplacer / Caler).
     pub reference_active: Option<Id>,
     /// Réglages du calque actif en cours de saisie : affichés en direct, écrits dans la carte (une étape
@@ -504,6 +508,7 @@ impl Default for Edition {
             duree_scene_ms: 0.0,
             plan_pinceau: None,
             nom_saisi: None,
+            enseigne_saisie: None,
             reference_active: None,
             reference_saisie: None,
             chemin_image: String::new(),
@@ -624,6 +629,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
     })
     .insert_resource(edition)
     .insert_resource(affichage::Affichage::charger())
+    .init_resource::<enseignes::Variantes>()
     .init_resource::<ZoneVues>()
     .init_resource::<fichiers::Dialogue>()
     .init_resource::<notifications::Notifications>()
@@ -646,6 +652,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
     ))
     .add_plugins((
         sol_peint::SolPeintPlugin,
+        fonds_marins::FondsMarinsPlugin,
         conduite::ConduitePlugin,
         depart::DepartPlugin,
         semblables::SemblablesPlugin,
@@ -660,6 +667,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         (
             paysage::noms,
             ui::interface,
+            enseignes::personnaliser,
             meteo::fenetre,
             navires::tableau,
             conduite::tableau,

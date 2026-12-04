@@ -2,7 +2,8 @@
 //! modélisés (fiche du catalogue + cap, spec §6.5). Rangés par cellule pour limiter les conflits Git quand deux
 //! personnes travaillent sur des quartiers différents.
 //!
-//! Version 2 : champ facultatif `modele`. La version 1 (sans modèles) se lit toujours, telle quelle.
+//! Version 2 : champ facultatif `modele`. Son extension `enseigne` est facultative (absente : aspect original).
+//! La version 1 (sans modèles) se lit toujours, telle quelle.
 
 use std::collections::BTreeMap;
 
@@ -75,6 +76,9 @@ pub struct Batiment {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelePose {
+    /// Enseigne personnalisée (absente : matériau original du modèle).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enseigne: Option<Enseigne>,
     /// Identifiant de la fiche (`crate::catalogue`).
     pub fiche: String,
     /// Cap (degrés, [0 ; 360[) : rotation autour de +Y, main droite (vue de dessus, +X tourne vers −Z).
@@ -86,6 +90,41 @@ pub struct ModelePose {
     /// Roulis (degrés) : inclinaison autour de l'axe Z du modèle, appliquée après le tangage. Mêmes bornes.
     #[serde(default, skip_serializing_if = "est_zero")]
     pub roulis_deg: f64,
+}
+
+/// Contenu d'une enseigne, indépendant du bâtiment qui l'affiche.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Enseigne {
+    /// Texte court du commerce.
+    pub texte: String,
+    /// Couleur de fond en sRGB.
+    pub fond: [u8; 3],
+    /// Couleur du texte en sRGB.
+    pub lettres: [u8; 3],
+}
+
+impl Default for Enseigne {
+    fn default() -> Self {
+        Self {
+            texte: "SUPÉRETTE".into(),
+            fond: [22, 90, 54],
+            lettres: [244, 243, 232],
+        }
+    }
+}
+
+impl Enseigne {
+    /// Donnée de carte : jamais de code ni de chemin de fichier.
+    pub fn valider(&self) -> Result<(), String> {
+        if self.texte.trim().is_empty()
+            || self.texte.chars().count() > 40
+            || self.texte.chars().any(char::is_control)
+        {
+            return Err("Enseigne : 1 à 40 caractères, sans caractère de contrôle.".into());
+        }
+        Ok(())
+    }
 }
 
 /// Transformation d'un geste sur des bâtiments (gizmo, inspecteur, touche R).
@@ -206,6 +245,9 @@ impl Batiment {
             return Err(format!("décalage vertical hors de ± {DECALAGE_Y_MAX_M} m"));
         }
         if let Some(m) = &self.modele {
+            if let Some(e) = &m.enseigne {
+                e.valider()?;
+            }
             if ![m.tangage_deg, m.roulis_deg]
                 .iter()
                 .all(|a| a.is_finite() && a.abs() <= INCLINAISON_MAX_DEG)

@@ -868,15 +868,12 @@ fn marcher(
 /// Demi-pointure : les pieds se posent sur le point le plus haut du sol dans ce rayon (m), pour qu'aucun ne
 /// s'enfonce dans une bosse du terrain.
 const DEMI_PIED_M: f64 = 0.12;
-/// Surélévation de la chaussée et des trottoirs au-dessus du terrain terrassé (maillages de `scene`, 10 à 12 cm).
-const DESSUS_VOIRIE_M: f64 = 0.11;
 
 /// Altitude où poser les pieds : le sol **affiché** (triangles du maillage, pas l'interpolation bilinéaire qui
-/// passait jusqu'à plusieurs centimètres sous la surface vue), au plus haut sous les deux pieds, plus la chaussée
-/// sur une route ou un carrefour (sinon les pieds s'enfonçaient de 10 cm dans l'asphalte). Dans une grotte ou un
-/// tunnel, le sol de l'ouvrage s'il est plus proche de l'altitude précédente `y` que le terrain au-dessus.
+/// passait jusqu'à plusieurs centimètres sous la surface vue), au plus haut sous les deux pieds, ou le sol
+/// dans le volume praticable d'une grotte ou d'un tunnel. Une ouverture n'a plus de collision de terrain ;
+/// au-dessus d'un tunnel couvert, le personnage garde le terrain, sans être téléporté sous terre.
 fn hauteur_pieds(carte: &mut mcf_carte::Carte, p: P2, y: f64) -> f64 {
-    let profils = carte.manifeste.profils;
     let d = carte.derive();
     let t = &d.terrain;
     let mut h = t.hauteur_maillage(p);
@@ -886,17 +883,18 @@ fn hauteur_pieds(carte: &mut mcf_carte::Carte, p: P2, y: f64) -> f64 {
     let mut sous_terre: Option<f64> = None;
     for g in d.grottes.values() {
         if let Some(s) = g.sol(p)
-            && s < h - 0.5
-            && (y - s).abs() < (y - sous_terre.unwrap_or(h)).abs()
+            && let Some((ecart, _)) = g.proche(p)
+            && g.voute(ecart) >= 1.8
+            && y >= s - 0.6
+            && y + 1.65 <= s + g.voute(ecart) + 0.15
+            && (g.perce(p, h, 0.25) || y < h - 0.5)
+            && sous_terre.is_none_or(|ancien| (y - s).abs() < (y - ancien).abs())
         {
             sous_terre = Some(s);
         }
     }
     if let Some(s) = sous_terre {
         return s;
-    }
-    if d.geo.sur_emprise(p, &profils) {
-        h += DESSUS_VOIRIE_M;
     }
     h
 }
@@ -905,6 +903,37 @@ fn hauteur_pieds(carte: &mut mcf_carte::Carte, p: P2, y: f64) -> f64 {
 mod tests {
     use super::*;
     use mcf_carte::{Batiment, Carte, Famille, Manifeste, Origine, batiments::empreinte_rectangle};
+
+    #[test]
+    fn entree_du_tunnel_franchissable_sans_aspirer_le_personnage_sur_le_toit() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("tunnel", 256.0)).expect("carte");
+        for z in 0..c.relief.nz {
+            for x in 0..c.relief.nx {
+                let p = c.relief.position(x, z);
+                c.relief.h[z * c.relief.nx + x] = ((p[0] + 15.0) * 0.3).max(0.0) as f32;
+            }
+        }
+        let id = c
+            .creuser_grotte(
+                &[[-20.0, 0.0], [30.0, 0.0]],
+                mcf_carte::paysage::GenreSouterrain::Tunnel,
+                (6.0, 4.0),
+                None,
+            )
+            .expect("tunnel");
+        c.modifier("Sol du tunnel", |tx| {
+            tx.paysage().grottes.get_mut(&id).expect("grotte").sols = vec![0.0, 0.0];
+            Ok(())
+        })
+        .expect("sol");
+        let mut y = 0.0;
+        for x in -24..=5 {
+            y = hauteur_pieds(&mut c, [f64::from(x), 0.0], y);
+            assert!(y.abs() < 0.01, "terrain fantôme à x={x} : {y}");
+        }
+        let toit = c.derive().terrain.hauteur_maillage([15.0, 0.0]);
+        assert!(hauteur_pieds(&mut c, [15.0, 0.0], toit) >= toit - 0.1);
+    }
 
     /// Carte avec un bloc de 10 × 10 m centré en (0, 0), tourné de `cap` degrés.
     fn carte(cap: f64) -> Carte {

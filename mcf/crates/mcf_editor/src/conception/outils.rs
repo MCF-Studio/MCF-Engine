@@ -1664,6 +1664,7 @@ pub fn tourner_90(projet: &mut Projet, edition: &mut Edition, deg: f64) {
 
 /// Annule (et oublie une sélection qui ne correspondrait plus à rien).
 pub fn annuler(projet: &mut Projet, edition: &mut Edition) {
+    edition.enseigne_saisie = None;
     edition.points.clear();
     match projet.carte.annuler() {
         Some(l) => projet.info(format!("Annulé : {l}.")),
@@ -1674,6 +1675,7 @@ pub fn annuler(projet: &mut Projet, edition: &mut Edition) {
 
 /// Refait.
 pub fn refaire(projet: &mut Projet, edition: &mut Edition) {
+    edition.enseigne_saisie = None;
     match projet.carte.refaire() {
         Some(l) => projet.info(format!("Refait : {l}.")),
         None => projet.info("Rien à refaire."),

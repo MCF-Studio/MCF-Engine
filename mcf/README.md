@@ -121,6 +121,26 @@ Le choix **Jointifs** colle les boîtes ; **Espacés** permet de saisir l'espace
 (de 0 à 1 000 m). L'aperçu et le nombre d'éléments se recalculent immédiatement.
 Au plus 500 objets par ligne ; **Ctrl+Z** annule toute la ligne, **Échap** abandonne le trait puis quitte l'outil.
 
+### Enseignes et paysage
+
+Sélectionner une supérette dans **Bâti / Ajuster** : l'inspecteur propose **Enseigne du commerce**, des modèles,
+un texte et deux couleurs. **Appliquer l’enseigne** modifie cette instance ; le bouton de rétablissement rend
+sa texture d'origine. Ces changements s'enregistrent avec la carte et s'annulent. Pour un futur bâtiment, sa fiche
+de catalogue déclare les noms glTF des matériaux concernés dans `materiaux_enseigne` ; aucun chemin libre
+n'est accepté. Sans déclaration, le modèle conserve son apparence d'origine.
+
+L'inspecteur d'une rivière signale les passages sous un relief montant : le creusement est limité à la profondeur
+du lit. Les cascades posées ont un panneau **Cascade · A / B** pour déplacer le haut et le pied le long du tracé,
+ajuster leurs altitudes ou les caler sur le terrain. En promenade, les entrées de souterrains sont franchissables
+sans recaler les pieds et la caméra sur le terrain situé au-dessus. La collision des parois reste celle de la v1,
+sans obstacle latéral.
+
+Sous la mer : sol sableux / rocheux, lumière filtrée, caustiques animées, brume et bloom modéré. Des herbiers et
+poissons décoratifs apparaissent à proximité ; **Options d’affichage / Vie marine** permet de les désactiver.
+Ils sont dérivés de la graine et du relief, sans ajout d'objets dans la carte.
+Le banc `cargo run -p mcf_carte --example validation_editeur_paysage -- <dossier neuf>` prépare une carte de
+contrôle avec deux enseignes, une colline traversée par une rivière, une cascade A/B, un tunnel et des fonds marins.
+
 ### Installation locale et bâtiments affichés en blocs
 
 Le catalogue des bâtiments vérifie que chaque modèle reste sous la racine canonique de

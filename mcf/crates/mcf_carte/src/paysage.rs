@@ -1,8 +1,8 @@
 //! Paysage (`paysage.json`, `docs/SPEC_PAYSAGE.md`) : marqueurs, rivières (avec cascades) et grottes.
 //!
 //! - **Marqueur** : point nommé, posé sur la carte (repère, apparition, danger…).
-//! - **Rivière** : tracé cliqué de la source vers l'embouchure. Son lit est **dérivé** (comme le terrassement des
-//!   routes) : il creuse le terrain final, jamais le relief sculpté. Le niveau d'eau se lit sur le relief **source**
+//! - **Rivière** : tracé cliqué de la source vers l'embouchure. Son lit est **dérivé**, borné à sa profondeur :
+//!   il creuse le terrain final, jamais le relief sculpté. Le niveau d'eau se lit sur le relief **source**
 //!   (axe et berges hors du lit) et ne remonte jamais : le calcul est stable. Une chute raide devient une cascade.
 //! - **Grotte** : tracé souterrain depuis l'entrée, avec l'altitude du sol à chaque point. Le terrain est percé là où
 //!   sa surface traverse le volume de la grotte (voir [`GeoGrotte::perce`]).
@@ -90,13 +90,19 @@ pub struct Marqueur {
 }
 
 /// Une cascade posée sur une rivière.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cascade {
     /// Distance depuis la source, le long de l'axe arrondi (m).
     pub distance_m: f64,
     /// Hauteur de la chute (m).
     pub hauteur_m: f64,
+    /// Pied B le long de la rivière ; absent : chute ponctuelle historique.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fin_m: Option<f64>,
+    /// Altitude choisie du point A ; absente : niveau entrant de la rivière.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub niveau_amont_m: Option<f64>,
 }
 
 /// Une rivière.
@@ -326,6 +332,16 @@ impl Riviere {
             if !dans(c.distance_m, (0.0, longueur)) || !dans(c.hauteur_m, HAUTEUR_CASCADE_M) {
                 return Err("cascade hors de la rivière ou de hauteur invalide".into());
             }
+            if c.fin_m
+                .is_some_and(|b| !b.is_finite() || b <= c.distance_m || b > longueur)
+            {
+                return Err("Point B de la cascade : après A et dans la rivière.".into());
+            }
+            if c.niveau_amont_m.is_some_and(|h| {
+                !dans(h, (m.altitude_min_m, m.altitude_max_m)) || h - c.hauteur_m < m.altitude_min_m
+            }) {
+                return Err("Altitudes de cascade hors des limites de la carte.".into());
+            }
         }
         Ok(())
     }
@@ -392,17 +408,38 @@ impl Riviere {
                 .hauteur(axe[i])
                 .min(source.hauteur(gauche[i]))
                 .min(source.hauteur(droite[i]));
-            let niveau = match eau.last() {
+            let mut niveau = match eau.last() {
                 None => terrain,
                 Some(&avant) => {
                     let chute: f64 = cascades_posees
                         .iter()
-                        .filter(|c| c.distance_m > abscisses[i - 1] && c.distance_m <= abscisses[i])
+                        .filter(|c| {
+                            c.fin_m.is_none()
+                                && c.distance_m > abscisses[i - 1]
+                                && c.distance_m <= abscisses[i]
+                        })
                         .map(|c| c.hauteur_m)
                         .sum();
                     (avant - chute).min(terrain)
                 }
             };
+            for c in &cascades_posees {
+                if let Some(b) = c.fin_m
+                    && abscisses[i] >= c.distance_m
+                {
+                    let a = abscisses.partition_point(|s| *s < c.distance_m).min(i);
+                    let haut = c
+                        .niveau_amont_m
+                        .unwrap_or_else(|| eau.get(a.saturating_sub(1)).copied().unwrap_or(terrain));
+                    let pied = haut - c.hauteur_m;
+                    if abscisses[i] <= b {
+                        let t = ((abscisses[i] - c.distance_m) / (b - c.distance_m)).clamp(0.0, 1.0);
+                        niveau = haut - c.hauteur_m * t;
+                    } else {
+                        niveau = niveau.min(pied);
+                    }
+                }
+            }
             eau.push(niveau);
         }
         // Cascades : suites de pas plus raides que `PENTE_CASCADE` qui chutent d'au moins `CHUTE_CASCADE_M`.
@@ -425,7 +462,25 @@ impl Riviere {
                 _ => {}
             }
         }
+        for c in &cascades_posees {
+            if let Some(b) = c.fin_m {
+                let a = abscisses.partition_point(|s| *s < c.distance_m).saturating_sub(1);
+                let b = abscisses.partition_point(|s| *s < b).min(n.saturating_sub(1));
+                if b > a {
+                    cascades.retain(|(x, y)| *y < a || *x > b);
+                    cascades.push((a, b));
+                }
+            }
+        }
+        let contre_pentes = axe
+            .iter()
+            .zip(&eau)
+            .enumerate()
+            .filter(|(_, (p, h))| source.hauteur(**p) - **h > BERGE_M + 0.05)
+            .map(|(i, _)| i)
+            .collect();
         ProfilRiviere {
+            contre_pentes,
             axe,
             abscisses,
             eau,
@@ -459,6 +514,8 @@ pub fn abscisse_sur(axe: &[P2], p: P2) -> Option<(f64, f64)> {
 /// Profil de l'eau d'une rivière (dérivé).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProfilRiviere {
+    /// Échantillons nécessitant de retoucher le relief ou le tracé ; le creusement est volontairement borné.
+    pub contre_pentes: Vec<usize>,
     /// Axe arrondi, un point tous les [`PAS_RIVIERE_M`] environ.
     pub axe: Vec<P2>,
     /// Distance depuis la source de chaque point (m).
@@ -533,6 +590,7 @@ pub fn reechantillonner(ligne: &[P2], pas: f64) -> Vec<P2> {
 /// de ces blocs de terrain ([`BLOC_TERRAIN`]) sont touchés.
 pub fn creuser_rivieres<'a>(
     terrain: &mut Relief,
+    source: &Relief,
     rivieres: impl IntoIterator<Item = (&'a Riviere, &'a ProfilRiviere)>,
     blocs: Option<&std::collections::BTreeSet<(usize, usize)>>,
 ) {
@@ -555,8 +613,12 @@ pub fn creuser_rivieres<'a>(
                         continue;
                     };
                     let h = &mut terrain.h[iz * nx + ix];
-                    if (lit as f32) < *h {
-                        *h = lit as f32;
+                    // Un tracé à contre-pente ne doit pas éventrer une colline jusqu'au niveau d'eau aval.
+                    // Le lit est borné par la profondeur demandée, lue sur la source immuable (idempotence).
+                    let minimum = source.h[iz * nx + ix] - (r.profondeur_m + BERGE_M) as f32;
+                    let cible = (lit as f32).max(minimum);
+                    if cible < *h {
+                        *h = cible;
                     }
                 }
             }
@@ -866,7 +928,7 @@ mod tests {
         let r = riviere();
         let profil = r.profil(&src);
         let mut t = src.clone();
-        creuser_rivieres(&mut t, [(&r, &profil)], None);
+        creuser_rivieres(&mut t, &src, [(&r, &profil)], None);
         // Au milieu du lit : profondeur sous l'eau.
         let p = [-100.0, 0.0];
         let i = profil
@@ -884,8 +946,54 @@ mod tests {
         // Le profil se lit sur la source : il ne change pas quand on recreuse.
         assert_eq!(r.profil(&src), profil);
         let mut t2 = t.clone();
-        creuser_rivieres(&mut t2, [(&r, &profil)], None);
+        creuser_rivieres(&mut t2, &src, [(&r, &profil)], None);
         assert_eq!(t2.h, t.h, "creuser deux fois = creuser une fois");
+    }
+
+    #[test]
+    fn riviere_ne_transforme_pas_une_colline_en_canyon() {
+        let m = m();
+        let mut src = Relief::plat(&m, 0.0);
+        for z in 0..src.nz {
+            for x in 0..src.nx {
+                let p = src.position(x, z);
+                src.h[z * src.nx + x] = (20.0 * (1.0 - p[0].abs() / 50.0).max(0.0)) as f32;
+            }
+        }
+        let r = riviere();
+        let p = r.profil(&src);
+        assert!(!p.contre_pentes.is_empty());
+        let mut t = src.clone();
+        creuser_rivieres(&mut t, &src, [(&r, &p)], None);
+        for (h, avant) in t.h.iter().zip(&src.h) {
+            assert!(*h >= *avant - (r.profondeur_m + BERGE_M) as f32 - 0.001);
+        }
+        assert!(t.hauteur([0.0, 0.0]) > 15.0, "colline conservée");
+    }
+
+    #[test]
+    fn cascade_deux_points_reglables_et_ancienne_forme_lue() {
+        let m = m();
+        let src = Relief::plat(&m, 10.0);
+        let mut r = riviere();
+        r.cascades.push(Cascade {
+            distance_m: 80.0,
+            fin_m: Some(100.0),
+            niveau_amont_m: Some(10.0),
+            hauteur_m: 6.0,
+        });
+        assert_eq!(r.valider(&m), Ok(()));
+        let p = r.profil(&src);
+        let a = p.abscisses.iter().position(|s| *s >= 80.0).expect("A");
+        let b = p.abscisses.iter().position(|s| *s >= 100.0).expect("B");
+        assert!((p.eau[a] - 10.0).abs() < 0.7);
+        assert!((p.eau[b] - 4.0).abs() < 0.7);
+        assert!(!p.cascades.is_empty());
+        let ancienne: Cascade =
+            serde_json::from_str(r#"{"distance_m":10.0,"hauteur_m":2.0}"#).expect("cascade historique");
+        assert!(ancienne.fin_m.is_none() && ancienne.niveau_amont_m.is_none());
+        r.cascades[0].fin_m = Some(70.0);
+        assert!(r.valider(&m).is_err());
     }
 
     #[test]
@@ -896,6 +1004,7 @@ mod tests {
         r.cascades.push(Cascade {
             distance_m: 100.0,
             hauteur_m: 4.0,
+            ..Default::default()
         });
         let p = r.profil(&src);
         assert!((p.eau[0] - 10.0).abs() < 1e-9);
