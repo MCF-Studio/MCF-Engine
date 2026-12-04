@@ -490,6 +490,15 @@ lobby, jetons de connexion).
   une crate `mcf_collision`) ; 3 poids lourd (essieux multiples, cabine suspendue, ralentisseur, semi-remorque
   articulée, attelage / dételage) ; 4 moto (inclinaison, chute) ; 5 chocs, monter / descendre, caméra, réseau.
   Convention d'asset : `Carrosserie`, `Cabine`, `ROUE_<essieu>_<G|D>`, sockets `SOCK_*`.
+- **Décor dynamique et destructible** (demande d'Aroun 2026-12-05) : lampadaires, poubelles, bancs, cabines,
+  abris bus ne bloquent pas un véhicule : l'objet vole ou casse, le véhicule ne s'arrête pas net. Classes `fixe` /
+  `cassable` / `mobile`, fiche `<modele>.objet.json`, morceaux `MORCEAU_<n>`, réapparition hors vue, serveur qui
+  fait autorité. Spec : `mcf/docs/objets-dynamiques.md`. Physique de corps rigides : `avian3d` à évaluer.
+- **Personnage jouable** (remontée d'Aroun 2026-12-05 : sol traversé dans les bâtiments, portes traversées et
+  impossibles à ouvrir ; demandes : monter / descendre d'un véhicule, vues 3e et 1re personne). La promenade de
+  l'éditeur est un prototype 2D (terrain seul, murs coupés à hauteur de hanche, portes exclues). À faire :
+  contrôleur capsule 3D (terrain + `*_Shell-col`), portes interactives (extras glTF), entrée / sortie de véhicule,
+  caméras 3e / 1re personne. Spec : `mcf/docs/personnage-jouable.md`.
 - **Intérieurs visitables** : portes animées, portails d'occlusion, lumières intérieures sans ombres par défaut.
 - Cycle jour / nuit : atmosphère de Bevy, budget de lampes à ombre la nuit.
 - Audio : `bevy_audio` est trop simple → `bevy_kira_audio` (compatible 0.20) ou équivalent (bus, réverbération,
@@ -583,7 +592,7 @@ Classé par impact estimé pour un RP 3D multijoueur mid poly. Chaque ligne = un
 | 5 | Occlusion culling | Existe, désactivé par défaut, incompatible rendu différé | Ville dense, intérieurs | Activer et mesurer ; rester en rendu *forward* |
 | 6 | Éditeur | Absent | Personne d'autre qu'un dev ne construit le jeu | Phase 3 |
 | 7 | Terrain | Absent | Toute l'île en dépend | Clipmap GPU (phase 4) |
-| 8 | Physique | Absente | Personnages, véhicules, collisions serveur | `avian3d` / `rapier` |
+| 8 | Physique | Absente | Personnages, véhicules, collisions serveur, décor destructible (`objets-dynamiques.md`) | `avian3d` / `rapier` |
 | 9 | Chat vocal spatial | Absent | Cœur du RP | Opus + spatialisation |
 | 10 | Compression glTF | Pas de meshopt / Draco / quantization | Taille du jeu, temps de chargement | Pré-traitement d'assets dans notre format |
 | 11 | Textures | KTX2/Basis disponibles, pas branchés par défaut | Mémoire GPU, chargement | `compressed_image_saver` dans le pipeline |

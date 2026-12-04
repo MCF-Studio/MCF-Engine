@@ -1,0 +1,54 @@
+# Tableau des chantiers — orchestre MCF
+
+Écrit par la session **Engine** seulement. Les autres sessions le lisent au début de session.
+Règles d'équipe : skill `mcf-equipe`. Méthode du chef : skill `mcf-chef-orchestre`.
+Règle d'exclusion : un seul agent par zone.
+
+Dernière mise à jour : 2026-12-05 vers 0 h. Feu vert d'Aroun : intégration de Codex (Engine) et Character Studio à faire avancer vite (tool character, autonome sur ses essais visuels).
+
+Relais des passations : `mcf/tools/orchestre/relais.ps1` (processus caché, journal `I:\Aa_MCF_Studio\orchestre\relais\relais.log`). Une session écrit son prompt de reprise dans `I:\Aa_MCF_Studio\orchestre\relais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
+elais
+elais.log`). Une session écrit son prompt de reprise dans `I:\Aa_MCF_Studio\orchestre
+elais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
+
+## Sessions
+
+| Session | Dépôt | Branche au 2026-12-04 |
+|---|---|---|
+| Engine | `G:\MCF-Engine` | `codex/editeur-enseignes-paysage-marin` (branche de Codex, à intégrer) |
+| Game | `G:\MCF-Remember-this-life` | relancée par le relais le 2026-12-04 à 23 h 55 (onglet `session-mcf.ps1`) |
+| tool character | `I:\Aa_MCF_Studio\MCF Character Studio`, `I:\Aa_MCF_Studio\MCF-Tissu` | `feat/character-morphology`, `main` |
+| Codex (externe) | `G:\MCF-Engine` | `codex/*` — processus encore ouverts le 2026-12-04 au soir |
+
+## Chantiers
+
+| Id | Session | Zone | Branche / PR | État | Critère de fin | Blocage |
+|---|---|---|---|---|---|---|
+| E-1 | Engine | `mcf/` (éditeur, navire, météo, core, carte) | PR #61 à #64 | **fait** (fusionnées le 2026-12-05) | CI verte, relecture sans bloquant | — |
+| E-3 | Engine | suite de Codex : sillage (copie par image, budget), options d'affichage, son « bulle » du bateau retiré | `moteur/suite-codex` | en cours | CI verte, exe refait en release | — |
+| E-4 | Engine | routes visibles au-delà de 2 km (vue d'hélico / d'avion) | — | à faire | routes lisibles à 5 km et plus sans coût notable | — |
+| E-5 | Engine | décor dynamique et destructible (`mcf/docs/objets-dynamiques.md`) | — | à faire | démo : voiture contre lampadaire, poubelle, banc, abri bus ; le véhicule ne s'arrête pas net | évaluer avian3d |
+| E-6 | Engine | personnage jouable : contrôleur 3D (planchers, étages), portes, monter / descendre, caméras 3e / 1re personne (`mcf/docs/personnage-jouable.md`) | — | à faire (après E-3) | entrer, monter à l'étage, ouvrir une porte, conduire et ressortir, sans traverser de sol | base physique partagée avec E-5 |
+| E-7 | Engine | nuages : halo autour des objets au premier plan (mât, voiles) — composition en demi résolution sans tenir compte de la profondeur | — | à faire | plus de liseré autour d'un mât sur fond de nuages (capture avant / après) | — |
+| E-2 | Engine | `mcf_monde` (nouvelle crate) | — | en attente | API validée par Game | réponse de Game sur `mcf/docs/mcf-monde.md` |
+| G-1 | Game | `carte/` du jeu | non commité | **question à Aroun** | décision sur 1 315 fichiers `carte/batiments` supprimés | voulu ou non ? |
+| G-2 | Game | `assets/vehicles_plan/Aurex/Aurex_SM690R/` | non commité | en revue | validation artistique d'Aroun, puis livraison (`mcf-livraison-asset`) | — |
+| G-3 | Game | carte déménagée | `carte/demenagement`, PR #17 du jeu | fait | PR fusionnée | — |
+| G-4 | Game | `docs/` du jeu | PR #18 du jeu | fait | `docs/SUIVI_PROJET.md`, PR fusionnée | — |
+| G-5 | Game | `docs/17_JALON_2_PROPOSITION.md` | — | à faire | IP du VPS retirée du dépôt (lignes 7 et 144) | feu vert d'Aroun |
+| G-6 | Game | `docs/` du jeu | à venir | en cours | réponse d'Aroun à Q1 (forme du monde) inscrite, docs dépassées corrigées, liste des noms venus d'autres jeux | — |
+| G-7 | à attribuer | `carte/` : île nord-est | — | à faire | île remodelée (contour, routes, quartiers), 2-3 clins d'œil à GTA IV seulement, aucun calque | décision sur le bâti supprimé (G-1) |
+| G-8 | Game | `docs/` du jeu | — | à faire | catalogue du décor classé (fixe / cassable / mobile) + règles RP (réapparition, dégâts, amendes, métier de réparation) dans les décisions ouvertes | — |
+| T-1 | tool character | casquette, tissu, couture | — | **gelé** (Aroun, 2026-12-05) | — | — |
+| T-A | tool character | Studio : squelette Mixamo 52 os + clips Mixamo du jeu | consigne C-2026-12-05-T2 | en cours (priorité 1) | 5 clips joués dans le Studio et Blender, planche de poses | — |
+| T-B | tool character | Studio : tenue de base (t-shirt, pantalon, chaussures), skinnée seulement | C-2026-12-05-T2 | à faire (priorité 3) | aucune peau visible en idle, marche, course | T-A |
+| T-C | tool character | Studio : génération de personnages (base MPFB, homme et femme, visage, peau, cheveux, « Surprends-moi ») | C-2026-12-05-T2 | à faire (priorité 2) | 10 personnages crédibles et différents à la suite, captures au niveau de `perso_civil_h` | — |
+| T-D | tool character | Studio : export sans interface + livraison | C-2026-12-05-T1 | à faire | .glb + manifeste livrés (`mcf-livraison-asset`) | T-A, T-B |
+
+## Demandes d'Aroun non attribuées
+
+- Très grosse mer (creux ≥ 10 m), vagues sur le pont, tsunami qui emporte le navire (Aroun le demandera).
+- `todo.md` du moteur : gestionnaire de scène (Ctrl+Z, déplacer, gizmo) ; éditeur d'UI (polices, contour, liste
+  déroulante, souligné, copier la couleur) ; rivière creusée à travers un relief ; cascade déplaçable et ajustable ;
+  collision du terrain à l'entrée d'un souterrain ; fonds marins (sol, lumière, faune et flore — début par Codex).
+- Restes connus : collisions voiture / bâti / eau, navire / côte, navire / navire ; poids de l'eau embarquée.
