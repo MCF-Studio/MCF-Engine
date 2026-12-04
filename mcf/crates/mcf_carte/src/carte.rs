@@ -984,7 +984,7 @@ impl Carte {
         let profils = &self.manifeste.profils;
         let reseau_change = d.revisions.reseau != self.revisions.reseau;
         let geo = if reseau_change {
-            geometrie::calculer(&self.reseau, profils)
+            geometrie::calculer_depuis(&self.reseau, profils, Some(&d.geo))
         } else {
             d.geo.clone()
         };

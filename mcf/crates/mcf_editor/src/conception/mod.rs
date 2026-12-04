@@ -5,6 +5,7 @@
 //! mêmes maillages, seul le style change (couche de rendu « plan » à aplats, couche « 3D » éclairée). egui ne dessine
 //! aucune géométrie de carte : seulement les panneaux.
 
+mod affichage;
 pub mod bibliotheque;
 mod camera;
 mod conduite;
@@ -622,6 +623,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         erreur,
     })
     .insert_resource(edition)
+    .insert_resource(affichage::Affichage::charger())
     .init_resource::<ZoneVues>()
     .init_resource::<fichiers::Dialogue>()
     .init_resource::<notifications::Notifications>()

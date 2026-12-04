@@ -35,7 +35,7 @@ fn fragment(
 ) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     let p = pbr_input.world_position.xz;
-    let route = lire_routes(p,max(length(dpdx(p)),length(dpdy(p))));
+    let route = lire_routes(p,max(length(dpdx(p)),length(dpdy(p))),0.0,0.0);
     if (route.part > 0.0 && route.surface > 0u) {
         pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb,route.couleur_plan,route.part),pbr_input.material.base_color.a);
     }

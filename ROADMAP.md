@@ -294,6 +294,13 @@ après tracé / déplacement / annulation, continuité courbes / carrefours, anc
 après scission. Les performances de ce dessin routier restent à mesurer sur une carte reconstruite ; les
 mesures historiques de peinture ci-dessus ne constituent pas une mesure de cette évolution.
 
+**Longues routes (2026-12-04)** : verrouillage sauvegardé / annulable (poignées et aides désactivées, axe conservé
+en cache), options de portée 3D / terrain détaillé / dessin routier avec fondu et sauvegarde locale. L'index
+rejette les tuiles et cellules que le triangle ne touche pas : sur une diagonale de 32 km, **187 tuiles contre
+3969** par simple rectangle englobant (`mesurer_routes_peintes`). Les distances aux trois bords sont normalisées
+une fois côté CPU au lieu de trois racines carrées / divisions par triangle et fragment. Ce comptage ne constitue
+pas une mesure du gain de FPS sur la carte de production.
+
 Critères de fin :
 - une personne qui n'a jamais vu l'outil pose, déplace et enregistre 20 objets en moins de 10 minutes avec la
   seule aide intégrée (test fait avec un vrai contributeur) ;

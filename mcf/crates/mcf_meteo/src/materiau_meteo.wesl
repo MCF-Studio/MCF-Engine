@@ -47,6 +47,7 @@ struct ExtensionMeteo {
     grille_eau: vec4<f32>, // carte d'eau locale (UV_1, m) : origine u, origine v, 1 / largeur, 1 / profondeur
 };
 
+@group(constants::MATERIAL_BIND_GROUP) @binding(113) var<uniform> distance_routes: f32;
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> meteo: ExtensionMeteo;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var carte_abris: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var carte_rivage: texture_2d<f32>;
@@ -402,7 +403,7 @@ fn fragment(
     // 0. Peinture du sol (dérivées prises ici, hors de toute branche).
     let dx_sol = dpdx(p);
     let dy_sol = dpdy(p);
-    let route = lire_routes(p.xz, max(length(dx_sol.xz),length(dy_sol.xz)));
+    let route = lire_routes(p.xz, max(length(dx_sol.xz),length(dy_sol.xz)), distance(p,view.world_position), distance_routes);
     if (route.part > 0.0 && route.surface > 0u && route.surface <= 8u) {
         let couche = i32(route.surface) - 1;
         let revetement = couche_sol(couche,p,dx_sol,dy_sol,normalize(pbr_input.world_normal));

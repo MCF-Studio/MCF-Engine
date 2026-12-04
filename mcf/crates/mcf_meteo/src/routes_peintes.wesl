@@ -10,14 +10,9 @@ struct RouteLue {
     couleur_plan: vec3<f32>,
 };
 
-fn distance_bord(a: vec2<f32>, b: vec2<f32>, p: vec2<f32>) -> f32 {
-    let d = b - a;
-    return (d.x * (p.y - a.y) - d.y * (p.x - a.x)) / max(length(d), 0.00001);
-}
-
-fn lire_routes(position: vec2<f32>, pixel: f32) -> RouteLue {
+fn lire_routes(position: vec2<f32>, pixel: f32, distance_vue: f32, portee: f32) -> RouteLue {
     var r: RouteLue;
-    if (routes_zone.w < 1.0) { return r; }
+    if (routes_zone.w < 1.0 || (portee > 0.0 && distance_vue >= portee)) { return r; }
     let p = position - routes_zone.xy;
     let cellule = vec2<i32>(floor(p / routes_zone.z));
     let n = u32(routes_zone.w);
@@ -35,9 +30,8 @@ fn lire_routes(position: vec2<f32>, pixel: f32) -> RouteLue {
         let a = routes[triangles + id * 4u];
         let b = routes[triangles + id * 4u + 1u];
         let c = routes[triangles + id * 4u + 2u];
-        let couleur = routes[triangles + id * 4u + 3u].rgb;
-        let distances = vec3<f32>(distance_bord(a.xy,a.zw,p), distance_bord(a.zw,b.xy,p), distance_bord(b.xy,a.xy,p));
-        let contours = u32(c.x);
+        let distances = vec3<f32>(dot(a.xy,p)+a.z, dot(b.xy,p)+b.z, dot(c.xy,p)+c.z);
+        let contours = u32(c.w);
         var couverture = 1.0;
         for (var e = 0u; e < 3u; e++) {
             if ((contours & (1u << e)) != 0u) {
@@ -47,7 +41,7 @@ fn lire_routes(position: vec2<f32>, pixel: f32) -> RouteLue {
             }
         }
         if (couverture <= 0.0) { continue; }
-        let code = u32(b.z);
+        let code = u32(a.w);
         if (code == 9u) {
             r.blanc = max(r.blanc,couverture);
         } else if (code == r.surface && priorite >= 0.0) {
@@ -56,9 +50,14 @@ fn lire_routes(position: vec2<f32>, pixel: f32) -> RouteLue {
         } else if (priorite < 0.0 || (b.w >= priorite && couverture >= 0.5)) {
             r.surface = code;
             r.part = couverture;
-            r.couleur_plan = couleur;
+            r.couleur_plan = routes[triangles + id * 4u + 3u].rgb;
             priorite = b.w;
         }
+    }
+    if (portee > 0.0) {
+        let fondu = 1.0 - smoothstep(portee * 0.85, portee, distance_vue);
+        r.part *= fondu;
+        r.blanc *= fondu;
     }
     return r;
 }

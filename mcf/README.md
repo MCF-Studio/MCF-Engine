@@ -65,6 +65,18 @@ séparations discontinues de 12 cm). Ces traits vectoriels gardent leur précisi
 peinture manuelle de 50 cm. Le pinceau peut retoucher le résultat. Les trottoirs et bordures se placent comme
 objets. Les routes restent sélectionnables sur leur chaussée ; leur tracé s'enregistre et s'annule normalement.
 
+Dans l'inspecteur, **🔒 Verrouiller la route** conserve le dessin mais retire les poignées et aides d'édition.
+Le déplacement et la suppression sont refusés jusqu'au déverrouillage ; l'état est sauvegardé et annulable.
+Les axes verrouillés inchangés sont réutilisés lors des autres modifications du réseau. Les nouveaux raccords
+restent calculés pour permettre de tracer une rue qui rejoint une route verrouillée.
+
+**Options d’affichage** règle la distance maximale de la 3D, la portée du terrain détaillé et celle du dessin
+des routes / marquages. Le Plan reste complet. Les routes s'effacent progressivement avant leur limite, puis
+leur dessin n'est plus évalué. **Enregistrer ces options** conserve les réglages locaux au prochain lancement.
+Le banc `cargo run -p mcf_carte --example mesurer_routes_peintes` compare l'ancien index par rectangle et les
+intersections réelles d'une diagonale de 32 km ; un dossier neuf facultatif génère une carte de 8 km avec 300
+points de forme pour les contrôles visuels.
+
 Dans l’inspecteur d’une route, **+ Point final** et **− Point final** modifient le tracé (au minimum deux points), régénèrent les rubans 2D/3D, puis sont sauvegardés dans le `.mcfmap` lors de l’enregistrement explicite.
 | `cargo editor -- --scenes [dossier]` | Ouvre le moteur sur l'onglet Scènes. Gestionnaire de scènes (projet `mcf/jeu` par défaut) : liste, hiérarchie (glisser pour reparenter), inspecteur, `➕ Ajouter` (modèles de la bibliothèque, lumières, caméra, apparition, zone, prefab), `Ctrl+S`, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+D`, `Suppr`, `Ctrl+P` aperçu. Spec : `docs/SPEC_GESTIONNAIRE_SCENES.md` |
 | `cargo editor -- --interfaces [dossier]` | Ouvre le moteur sur l'onglet Interfaces. Éditeur d'interfaces du jeu (projet `mcf/jeu` par défaut) : panneaux, textes, boutons, images, barres, saisies, cases, curseurs, listes de choix, onglets, listes défilantes ; canevas à la résolution de référence rendu par le vrai `bevy_ui`, glisser pour déplacer, poignées pour redimensionner, magnétisme (grille, bords et centre du parent et des voisins), ancres, hiérarchie, inspecteur, `Ctrl+C` / `Ctrl+V`, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+S`, `Ctrl+P` aperçu interactif. Côté jeu : `mcf_ui::rendu` (`McfUiPlugin`, `instancier`, messages `ActionUi` et `ValeurUi`). Spec : `docs/SPEC_EDITEUR_INTERFACES.md` |

@@ -416,6 +416,7 @@ fn raccourcis_vues(touches: Res<ButtonInput<KeyCode>>, zone: Res<ZoneVues>, mut 
 }
 
 fn appliquer(
+    affichage: Res<super::affichage::Affichage>,
     plan: Res<VuePlan>,
     orbite: Res<Orbite>,
     projet: Res<Projet>,
@@ -446,6 +447,9 @@ fn appliquer(
                 }
             }
             Vue::Perspective => {
+                if let Projection::Perspective(p) = &mut *projection {
+                    p.far = affichage.distance_m;
+                }
                 let (s, c) = ops::sin_cos(orbite.lacet);
                 let (ts, tc) = ops::sin_cos(orbite.tangage);
                 let dir = Vec3::new(s * tc, ts, c * tc);

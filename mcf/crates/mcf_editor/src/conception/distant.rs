@@ -768,6 +768,7 @@ fn lister(
                     "de": pts.first().map(|p| p2(*p)),
                     "vers": pts.last().map(|p| p2(*p)),
                     "points": t.points.len(),
+                    "verrou": t.verrou,
                 })
             })
             .collect();
@@ -907,6 +908,7 @@ fn preparer_pose(
 /// - `transformer_objets` {objets, deplacement?, cap_deg?, dy_m?, tangage_deg?, roulis_deg?, echelle?} : chaque
 ///   objet tourne sur lui-même ; `echelle` est absolue, le reste s'ajoute ;
 /// - `supprimer` {batiments?, objets?} (les éléments verrouillés restent) ;
+/// - `verrouiller_route` {troncon, verrou} ; `selectionner_route` {troncon} ;
 /// - `nommer` {troncon, nom} ; `annuler` ; `refaire` ; `enregistrer` (dossier du projet déjà ouvert seulement).
 fn commande(
     params: &Value,
@@ -923,6 +925,33 @@ fn commande(
         .ok_or("« action » manquante")?;
     let ids = |v: &[Id]| v.iter().map(Id::to_string).collect::<Vec<_>>();
     match action {
+        "verrouiller_route" | "selectionner_route" => {
+            let id = params
+                .get("troncon")
+                .and_then(Value::as_str)
+                .and_then(|s| Id::try_from(s.to_owned()).ok())
+                .ok_or("Identifiant de tronçon attendu")?;
+            if !projet.carte.reseau.troncons.contains_key(&id) {
+                return Err("Route introuvable".into());
+            }
+            if action == "verrouiller_route" {
+                let verrou = params
+                    .get("verrou")
+                    .and_then(Value::as_bool)
+                    .ok_or("Booléen verrou attendu")?;
+                projet.carte.modifier("Verrouiller la route", |tx| {
+                    tx.reseau()
+                        .troncons
+                        .get_mut(&id)
+                        .ok_or("Route introuvable")?
+                        .verrou = verrou;
+                    Ok(())
+                })?;
+            } else {
+                edition.selection = Selection::Troncon(id);
+            }
+            Ok(json!({"message": "Route mise à jour", "troncon": id.to_string()}))
+        }
         "tracer_route" => {
             let classe: ClasseRoute = enumeration(params, "classe", &ClasseRoute::TOUTES)?;
             let pts = points(params, "points")?;

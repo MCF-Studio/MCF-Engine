@@ -109,6 +109,7 @@ fn aimant(ui: &mut egui::Ui, a: &mut super::gizmo::Aimant) {
 
 pub fn interface(
     mut contexts: EguiContexts,
+    mut affichage: ResMut<super::affichage::Affichage>,
     mut projet: ResMut<Projet>,
     mut edition: ResMut<Edition>,
     mut zone: ResMut<ZoneVues>,
@@ -132,6 +133,11 @@ pub fn interface(
     );
     let (projet, edition) = (&mut *projet, &mut *edition);
     recevoir_fichiers(projet, edition, &dialogue, &mut deposes);
+    let anciennes_portees = (affichage.distance_m, affichage.detail_m, affichage.routes_m);
+    affichage.bypass_change_detection().panneau(ctx);
+    if anciennes_portees != (affichage.distance_m, affichage.detail_m, affichage.routes_m) {
+        affichage.set_changed();
+    }
 
     egui::Panel::top("haut").show(&mut racine, |ui| {
         ui.horizontal_wrapped(|ui| {
@@ -172,6 +178,7 @@ pub fn interface(
                     edition.disposition = d;
                 }
             }
+            if ui.button("Options d’affichage").clicked() { affichage.ouvert = !affichage.ouvert; }
             if ui.button("Recentrer").clicked() {
                 recentrer(&projet.carte.manifeste, &mut plan, &mut orbite);
             }
@@ -1599,6 +1606,30 @@ fn inspecteur(
             }
         }
         Selection::Troncon(id) => {
+            let Some(mut verrou) = projet.carte.reseau.troncons.get(&id).map(|t| t.verrou) else {
+                return;
+            };
+            if ui.checkbox(&mut verrou, "🔒 Verrouiller la route").changed() {
+                let r = projet.carte.modifier("Verrouiller la route", |tx| {
+                    tx.reseau()
+                        .troncons
+                        .get_mut(&id)
+                        .ok_or("Route introuvable")?
+                        .verrou = verrou;
+                    Ok(())
+                });
+                projet.resultat(r, |()| {
+                    if verrou {
+                        "Route verrouillée : poignées et aides désactivées.".into()
+                    } else {
+                        "Route déverrouillée.".into()
+                    }
+                });
+            }
+            if verrou {
+                ui.label("Route visible et conservée en cache. Déverrouillez pour modifier son tracé.");
+                return;
+            }
             let Some(t) = projet.carte.reseau.troncons.get(&id).cloned() else {
                 return;
             };

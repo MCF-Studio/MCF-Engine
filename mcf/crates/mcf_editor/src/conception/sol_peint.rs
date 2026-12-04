@@ -147,7 +147,13 @@ impl Plugin for SolPeintPlugin {
             )
             .add_systems(
                 Update,
-                (assembler, tuiles, poser_materiaux, rafraichir_bases)
+                (
+                    assembler,
+                    tuiles,
+                    poser_materiaux,
+                    rafraichir_bases,
+                    portee_routes,
+                )
                     .chain()
                     .in_set(crate::moteur::CARTE),
             );
@@ -674,6 +680,20 @@ fn rafraichir_bases(
             && let Some(mut m) = mats_3d.get_mut(h)
         {
             m.base = standard.clone();
+        }
+    }
+}
+
+/// Mise à jour des seules portées modifiées ; le dessin et les tampons ne sont pas reconstruits.
+fn portee_routes(affichage: Res<super::affichage::Affichage>, mut materiaux: ResMut<Assets<MateriauMeteo>>) {
+    let modifies: Vec<_> = materiaux
+        .iter()
+        .filter(|(_, m)| m.extension.routes_zone.w > 0.0 && m.extension.distance_routes != affichage.routes_m)
+        .map(|(id, _)| id)
+        .collect();
+    for id in modifies {
+        if let Some(mut m) = materiaux.get_mut(id) {
+            m.extension.distance_routes = affichage.routes_m;
         }
     }
 }

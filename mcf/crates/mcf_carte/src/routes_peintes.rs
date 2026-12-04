@@ -43,6 +43,21 @@ impl TriangleRoute {
     pub fn contient(&self, p: P2) -> bool {
         (0..3).all(|i| croix(self.points[i], self.points[(i + 1) % 3], p) >= -1e-8)
     }
+
+    /// Intersection avec une case de l'index. Le rectangle englobant seul remplit inutilement toute la
+    /// diagonale d'une grande carte lorsqu'un triangle de chaussée suit un long segment oblique.
+    pub fn touche_rectangle(&self, a: P2, b: P2) -> bool {
+        let [min, max] = self.bornes();
+        if (0..2).any(|k| max[k] < a[k] || min[k] > b[k]) {
+            return false;
+        }
+        let coins = [a, [b[0], a[1]], b, [a[0], b[1]]];
+        !(0..3).any(|k| {
+            coins
+                .iter()
+                .all(|p| croix(self.points[k], self.points[(k + 1) % 3], *p) < -1e-8)
+        })
+    }
 }
 
 fn croix(a: P2, b: P2, p: P2) -> f64 {
@@ -223,6 +238,13 @@ impl DessinRoutes {
             };
             for z in index(a[1] - 0.5, 1, dimensions.1)..=index(b[1] + 0.5, 1, dimensions.1) {
                 for x in index(a[0] - 0.5, 0, dimensions.0)..=index(b[0] + 0.5, 0, dimensions.0) {
+                    let coin = [origine[0] + x as f64 * cote, origine[1] + z as f64 * cote];
+                    if !t.touche_rectangle(
+                        [coin[0] - 0.5, coin[1] - 0.5],
+                        [coin[0] + cote + 0.5, coin[1] + cote + 0.5],
+                    ) {
+                        continue;
+                    }
                     r.entry((x, z)).or_default().push(id);
                 }
             }
@@ -244,6 +266,28 @@ impl DessinRoutes {
 mod tests {
     use super::*;
     use crate::{Carte, Manifeste};
+
+    #[test]
+    fn longue_diagonale_ne_remplit_pas_toute_la_carte() {
+        let t = TriangleRoute {
+            points: [[0.0, 0.0], [32000.0, 32000.0], [32000.0, 32006.0]],
+            surface: 1,
+            priorite: 10,
+            contours: 7,
+            couleur_plan: [0; 3],
+        };
+        assert!(t.touche_rectangle([1000.0, 1000.0], [1100.0, 1100.0]));
+        assert!(!t.touche_rectangle([1000.0, 5000.0], [1100.0, 5100.0]));
+        let dessin = DessinRoutes { triangles: vec![t] };
+        let index = dessin.tuiles([0.0, 0.0], 512.0, (64, 64));
+        assert!(
+            index.len() < 200,
+            "{} tuiles pour une diagonale, au lieu de 3969 avec le seul rectangle englobant",
+            index.len()
+        );
+        assert!(index.contains_key(&(30, 30)));
+        assert!(!index.contains_key(&(10, 50)));
+    }
 
     #[test]
     fn routes_sans_modification_du_relief_et_marquages_fins() {
@@ -297,6 +341,36 @@ mod tests {
         assert_eq!(relu, c.reseau);
         c.annuler();
         assert!(c.reseau.troncons[&id].surface.is_none() && c.reseau.troncons[&id].marquages);
+    }
+
+    #[test]
+    fn verrou_garde_le_dessin_et_bloque_les_gestes() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("test", 256.0)).expect("carte");
+        let id = c
+            .tracer_route(ClasseRoute::Route, &[[-70.0, 0.0], [0.0, 15.0], [70.0, 0.0]], 0.0)
+            .expect("route")[0];
+        let avant = c.derive().geo.clone();
+        c.modifier("Verrouiller", |tx| {
+            tx.reseau().troncons.get_mut(&id).expect("route").verrou = true;
+            Ok(())
+        })
+        .expect("verrou");
+        assert_eq!(c.derive().geo, avant);
+        let noeud = c.reseau.troncons[&id].de;
+        assert!(!c.reseau.deplacer_noeud(noeud, [-60.0, 0.0], &c.manifeste));
+        assert!(!c.reseau.deplacer_point(id, 0, [0.0, 10.0], &c.manifeste));
+        assert!(!c.reseau.supprimer_troncon(id));
+        let relu: Reseau =
+            serde_json::from_str(&serde_json::to_string(&c.reseau).expect("JSON")).expect("réseau");
+        assert!(relu.troncons[&id].verrou);
+        c.tracer_route(ClasseRoute::Rue, &[[-60.0, 90.0], [60.0, 90.0]], 0.0)
+            .expect("autre route");
+        let complet = crate::geometrie::calculer(&c.reseau, &c.manifeste.profils);
+        assert_eq!(c.derive().geo, complet);
+        c.annuler();
+        c.annuler();
+        assert!(!c.reseau.troncons[&id].verrou);
+        assert!(c.reseau.deplacer_point(id, 0, [0.0, 10.0], &c.manifeste));
     }
 
     #[test]

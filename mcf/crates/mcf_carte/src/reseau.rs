@@ -81,6 +81,9 @@ pub struct Troncon {
     /// Dessiner les lignes de rive et de séparation sur les chaussées revêtues.
     #[serde(default = "marquages_defaut")]
     pub marquages: bool,
+    /// Édition du tracé verrouillée ; les poignées et aides de calcul sont désactivées.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub verrou: bool,
 }
 
 fn marquages_defaut() -> bool {
@@ -258,6 +261,7 @@ impl Reseau {
             nom: t.nom.clone(),
             surface: t.surface,
             marquages: t.marquages,
+            verrou: t.verrou,
         };
         let b = Troncon {
             classe: t.classe,
@@ -268,6 +272,7 @@ impl Reseau {
             nom: t.nom,
             surface: t.surface,
             marquages: t.marquages,
+            verrou: t.verrou,
         };
         self.troncons.insert(tid, a);
         self.troncons.insert(Id::nouveau(), b);
@@ -399,6 +404,7 @@ impl Reseau {
                             nom: None,
                             surface: None,
                             marquages: true,
+                            verrou: false,
                         },
                     );
                     crees.push(id);
@@ -412,6 +418,9 @@ impl Reseau {
 
     /// Supprime un tronçon et les nœuds devenus isolés.
     pub fn supprimer_troncon(&mut self, id: Id) -> bool {
+        if self.troncons.get(&id).is_some_and(|t| t.verrou) {
+            return false;
+        }
         let Some(t) = self.troncons.remove(&id) else {
             return false;
         };
@@ -592,6 +601,7 @@ impl Reseau {
             u.nom.clone_from(&t.nom);
             u.surface = t.surface;
             u.marquages = t.marquages;
+            u.verrou = t.verrou;
             for (i, p) in u.points.iter().enumerate() {
                 if let Some(k) = t.points.iter().position(|q| distance(*q, *p) < 1e-9) {
                     u.rayons[i] = t.rayons.get(k).copied().unwrap_or(0.0);
@@ -603,6 +613,13 @@ impl Reseau {
 
     /// Déplace un nœud (refusé hors de la carte).
     pub fn deplacer_noeud(&mut self, id: Id, p: P2, manifeste: &Manifeste) -> bool {
+        if self
+            .troncons
+            .values()
+            .any(|t| t.verrou && (t.de == id || t.vers == id))
+        {
+            return false;
+        }
         match self.noeuds.get_mut(&id) {
             Some(n) if manifeste.contient(p) => {
                 n.position = p;
@@ -614,6 +631,9 @@ impl Reseau {
 
     /// Déplace un point de forme.
     pub fn deplacer_point(&mut self, troncon: Id, index: usize, p: P2, manifeste: &Manifeste) -> bool {
+        if self.troncons.get(&troncon).is_some_and(|t| t.verrou) {
+            return false;
+        }
         match self
             .troncons
             .get_mut(&troncon)

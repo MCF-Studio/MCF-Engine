@@ -323,6 +323,12 @@ pub fn enregistrer(projet: &mut Projet, edition: &Edition) {
 
 /// Supprime la sélection (une seule étape d'historique).
 pub fn supprimer(projet: &mut Projet, edition: &mut Edition) {
+    if let Selection::Troncon(id) = edition.selection
+        && projet.carte.reseau.troncons.get(&id).is_some_and(|t| t.verrou)
+    {
+        projet.echec("Déverrouillez la route avant de la supprimer.");
+        return;
+    }
     let sel = std::mem::take(&mut edition.selection);
     let r = match &sel {
         Selection::Rien => return,
@@ -909,7 +915,9 @@ fn selectionner(
         }
     }
     // 1. Poignées et tracé du tronçon sélectionné.
-    if let Selection::Troncon(id) = edition.selection {
+    if let Selection::Troncon(id) = edition.selection
+        && projet.carte.reseau.troncons.get(&id).is_some_and(|t| !t.verrou)
+    {
         let controle = projet
             .carte
             .reseau
@@ -1182,9 +1190,19 @@ pub fn dessiner_pentes(
         // `bypass_change_detection` : lire les dérivés ne modifie pas le projet.
         let carte = &mut projet.bypass_change_detection().carte;
         let profils = carte.manifeste.profils;
+        let verrouilles: std::collections::HashSet<_> = carte
+            .reseau
+            .troncons
+            .iter()
+            .filter(|(_, t)| t.verrou)
+            .map(|(id, _)| *id)
+            .collect();
         let d = carte.derive();
         let mut traits = Vec::new();
-        for g in d.geo.troncons.values() {
+        for (id, g) in &d.geo.troncons {
+            if verrouilles.contains(id) {
+                continue;
+            }
             let limite = profils.get(g.classe).pente_max;
             for seg in g.axe.windows(2) {
                 let h0 = d.terrain.hauteur(seg[0]);
@@ -1295,6 +1313,9 @@ fn inserer_point(projet: &mut Projet, id: Id, controle: &[P2], p: P2) {
             .troncons
             .get_mut(&id)
             .ok_or_else(|| "tronçon introuvable".to_string())?;
+        if t.verrou {
+            return Err("Route verrouillée".into());
+        }
         let rayon = mcf_carte::reseau::rayon_defaut(t.classe);
         t.points.insert(k, p);
         t.rayons.insert(k.min(t.rayons.len()), rayon);
@@ -1317,6 +1338,9 @@ fn supprimer_point(projet: &mut Projet, id: Id, index: usize, nombre: usize) {
             .troncons
             .get_mut(&id)
             .ok_or_else(|| "tronçon introuvable".to_string())?;
+        if t.verrou {
+            return Err("Route verrouillée".into());
+        }
         if index - 1 < t.points.len() {
             t.points.remove(index - 1);
             t.rayons.remove(index - 1);
@@ -1830,6 +1854,7 @@ fn dessiner(
             .reseau
             .troncons
             .get(id)
+            .filter(|t| !t.verrou)
             .and_then(|t| carte.reseau.controle(t)),
         _ => None,
     };
@@ -2012,7 +2037,9 @@ fn dessiner(
             }
         }
         Selection::Troncon(id) => {
-            if let Some(g) = d.geo.troncons.get(id) {
+            if controle_sel.is_some()
+                && let Some(g) = d.geo.troncons.get(id)
+            {
                 dessus.linestrip(drape(terrain, &g.axe, false, 0.6), jaune);
             }
             if let Some((mut pts, _)) = controle_sel {

@@ -124,6 +124,9 @@ pub struct ExtensionMeteo {
     /// Origine XZ, côté d'une cellule et nombre de cellules par côté (0 : désactivé).
     #[uniform(112)]
     pub routes_zone: Vec4,
+    /// Portée du dessin routier depuis la caméra 3D (0 : sans limite).
+    #[uniform(113)]
+    pub distance_routes: f32,
 }
 
 /// Couches de revêtement au plus.
