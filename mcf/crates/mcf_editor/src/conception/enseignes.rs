@@ -147,10 +147,13 @@ fn pixels(ctx: &egui::Context, e: &Enseigne, largeur: u32, hauteur: u32) -> Vec<
                         continue;
                     }
                     let alpha = f32::from(atlas.pixels[ty * atlas.size[0] + tx].a()) / 255.0;
-                    for k in 0..3 {
-                        let i = (y * l + x) * 4 + k;
-                        image[i] = (f32::from(image[i]) * (1.0 - alpha) + f32::from(e.lettres[k]) * alpha)
-                            .round() as u8;
+                    let debut_pixel = (y * l + x) * 4;
+                    for (canal, &lettre) in image[debut_pixel..debut_pixel + 3]
+                        .iter_mut()
+                        .zip(&e.lettres[..3])
+                    {
+                        *canal =
+                            (f32::from(*canal) * (1.0 - alpha) + f32::from(lettre) * alpha).round() as u8;
                     }
                 }
             }
