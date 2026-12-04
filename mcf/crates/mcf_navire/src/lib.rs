@@ -34,10 +34,13 @@ pub mod carene;
 pub mod chutes;
 pub mod eau_pont;
 pub mod physique;
+pub mod pont;
 pub mod voile;
 
 #[cfg(feature = "rendu")]
 mod auto;
+#[cfg(feature = "rendu")]
+pub mod entree;
 #[cfg(feature = "rendu")]
 pub mod pavillon;
 #[cfg(feature = "rendu")]

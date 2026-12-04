@@ -1,3 +1,4 @@
+import mcf_meteo::routes_peintes::lire_routes;
 // Surfaces mouillées, flaques et neige, par-dessus le StandardMaterial de Bevy. Porté de `WetSurface.hlsli` de
 // SkyForge (d'après Lagarde, « Water drop », 2013) :
 //  1. L'eau remplit les pores : l'albédo s'assombrit, d'autant plus que le matériau est poreux.
@@ -46,6 +47,8 @@ struct ExtensionMeteo {
     grille_eau: vec4<f32>, // carte d'eau locale (UV_1, m) : origine u, origine v, 1 / largeur, 1 / profondeur
 };
 
+@group(constants::MATERIAL_BIND_GROUP) @binding(113) var<uniform> distance_routes: f32;
+@group(constants::MATERIAL_BIND_GROUP) @binding(114) var<uniform> marin: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> meteo: ExtensionMeteo;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var carte_abris: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var carte_rivage: texture_2d<f32>;
@@ -401,8 +404,27 @@ fn fragment(
     // 0. Peinture du sol (dérivées prises ici, hors de toute branche).
     let dx_sol = dpdx(p);
     let dy_sol = dpdy(p);
+    let route = lire_routes(p.xz, dx_sol.xz, dy_sol.xz, distance(p,view.world_position), distance_routes);
+    if (route.part > 0.0 && route.surface > 0u && route.surface <= 8u) {
+        let couche = i32(route.surface) - 1;
+        let revetement = couche_sol(couche,p,dx_sol,dy_sol,normalize(pbr_input.world_normal));
+        let a = route.part;
+        pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb,revetement.couleur,a),pbr_input.material.base_color.a);
+        pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness,revetement.arm.g,a);
+        pbr_input.material.metallic = mix(pbr_input.material.metallic,revetement.arm.b,a);
+        pbr_input.diffuse_occlusion = mix(pbr_input.diffuse_occlusion,vec3<f32>(revetement.arm.r),a);
+        pbr_input.N = normalize(mix(pbr_input.N,revetement.normale,a));
+        porosite = mix(porosite,sol.couches[couche].y,a);
+    }
+    if (route.blanc > 0.0) {
+        pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb,vec3<f32>(0.82),route.blanc),pbr_input.material.base_color.a);
+        pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness,0.65,route.blanc);
+    }
+    var part_peinture = 0.0;
+    // La peinture manuelle vient après le dessin routier : les retouches restent possibles.
     if (sol.peinture.w > 0.5) {
         let peint = sol_peint(p, dx_sol, dy_sol, normalize(pbr_input.world_normal));
+        part_peinture = peint.part;
         if (peint.part > 0.0) {
             let a = peint.part;
             pbr_input.material.base_color = vec4<f32>(
@@ -423,7 +445,7 @@ fn fragment(
     // Arêtes arrondies : la normale y tourne vite d'un pixel à l'autre. Dérivée calculée ici, hors de toute
     // branche (WGSL exige un flot de contrôle uniforme).
     let arete = saturate(length(fwidth(pbr_input.world_normal)) * 4.0);
-    let expose = select(1.0, 0.0, sous_abri(p));
+    let expose = select(1.0, 0.0, sous_abri(p) || (marin.y > 0.5 && p.y < marin.x));
     let vers_ciel = saturate(n.y);
 
     // 0. Eau locale (eau embarquée sur un pont, voir `mcf_navire::eau_pont`) : pas de couche d'eau par-dessus, le
@@ -571,7 +593,7 @@ fn fragment(
     }
 
     // 5. Givre : seulement sur les objets, lent à venir (voir `SurfacesMeteo::givre`), toujours discret.
-    let givre = meteo.givre * meteo.reception_givre * mix(0.6, 1.0, expose);
+    let givre = meteo.givre * meteo.reception_givre * mix(0.6, 1.0, expose) * select(1.0,0.0,marin.y > 0.5 && p.y < marin.x);
     if (givre > 0.001) {
         let q = plan_local(p, n);
         // Verre et surfaces très lisses non métalliques.
@@ -600,6 +622,26 @@ fn fragment(
         );
     }
 
+    // Fond marin : sable / roche selon la pente, perte des rouges avec la profondeur et caustiques mouvantes.
+    if (marin.y > 0.5 && marin.w > 0.5 && p.y < marin.x) {
+        let profondeur = max(marin.x - p.y, 0.0);
+        let transmission = exp(-profondeur * vec3<f32>(0.065, 0.022, 0.014));
+        let terrain = meteo.reception_flaques > 0.5 && meteo.reception_givre < 0.5;
+        if (terrain && part_peinture < 0.01 && route.part < 0.01) {
+            let grain = bruit_valeur(p.xz * 7.0) * 0.12 + bruit_valeur(p.xz * 0.25) * 0.1;
+            let sable = vec3<f32>(0.44, 0.38, 0.25) + grain;
+            let roche = vec3<f32>(0.19, 0.22, 0.20) + grain * 0.5;
+            let pente = smoothstep(0.55,0.9,abs(pbr_input.world_normal.y));
+            pbr_input.material.base_color = vec4<f32>(mix(roche,sable,pente),1.0);
+            pbr_input.material.perceptual_roughness = 0.88;
+        }
+        let q = p.xz * 1.4;
+        let t = globals.time * 0.6;
+        let caustique = pow(1.0 - abs(sin(q.x + sin(q.y*0.73+t))*cos(q.y+sin(q.x*0.65-t))), 18.0)
+            * exp(-profondeur*0.09) * max(pbr_input.world_normal.y,0.0) * marin.z;
+        pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb * transmission * (0.8 + caustique*1.5),pbr_input.material.base_color.a);
+        pbr_input.material.emissive += vec4<f32>(vec3<f32>(0.12,0.20,0.17) * caustique,0.0);
+    }
     pbr_input.material.base_color = alpha_discard(
         pbr_input.material.flags,
         pbr_input.material.alpha_cutoff,

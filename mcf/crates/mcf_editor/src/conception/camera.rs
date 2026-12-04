@@ -129,6 +129,7 @@ fn creer(mut commands: Commands, projet: Res<Projet>) {
         Vue::Perspective,
         // La pluie, la neige et la carte des abris suivent cette caméra (pas celle du Plan).
         mcf_meteo::CameraMeteo,
+        mcf_meteo::gouttes::GouttesObjectif::default(),
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection {
             near: 0.5,
@@ -379,6 +380,7 @@ fn naviguer_3d(
         && !sculpte
         && !edition.navigation
         && !edition.conduite
+        && !edition.promenade
         && projet.carte.manifeste.contient(p)
     {
         let h = projet.carte.derive().terrain.hauteur(p) as f32;
@@ -416,6 +418,7 @@ fn raccourcis_vues(touches: Res<ButtonInput<KeyCode>>, zone: Res<ZoneVues>, mut 
 }
 
 fn appliquer(
+    affichage: Res<super::affichage::Affichage>,
     plan: Res<VuePlan>,
     orbite: Res<Orbite>,
     projet: Res<Projet>,
@@ -446,6 +449,9 @@ fn appliquer(
                 }
             }
             Vue::Perspective => {
+                if let Projection::Perspective(p) = &mut *projection {
+                    p.far = affichage.distance_m;
+                }
                 let (s, c) = ops::sin_cos(orbite.lacet);
                 let (ts, tc) = ops::sin_cos(orbite.tangage);
                 let dir = Vec3::new(s * tc, ts, c * tc);

@@ -21,7 +21,7 @@ pub const NOEUDS_PAR_MS: f32 = 1.943_844;
 /// Angle maximal de barre (degrés).
 pub const BARRE_MAX_DEG: f32 = 35.0;
 
-/// Résistance de l'eau par m³ immergé, dans le repère du navire (x avant, y haut, z travers).
+/// Résistance de l'eau par m³ immergé, dans le repère horizontal du cap (x avant, y vertical monde, z travers).
 #[derive(Debug, Clone, Copy, PartialEq, Reflect)]
 pub struct Resistance {
     /// Terme linéaire (N par m/s et par m³).
@@ -40,8 +40,9 @@ impl Default for Resistance {
     fn default() -> Self {
         Self {
             // Avant : coque fine (≈ 250 N à 1 m/s pour 20 m³ immergés) ; travers : quille ; vertical : tangage et
-            // pilonnement amortis à ~30 % du critique pour un voilier de 20 t.
-            lineaire: Vec3::new(5.0, 2700.0, 300.0),
+            // pilonnement amortis à environ deux tiers du critique pour un voilier de 20 t :
+            // la coque traverse une crête sans emmagasiner un rebond de ressort.
+            lineaire: Vec3::new(5.0, 6000.0, 300.0),
             quadratique: Vec3::new(12.5, 400.0, 300.0),
             angulaire: 0.15,
             // Quille de ~4 m² pour 20 m³ immergés : ½ ρ A 2π ≈ 13 kN par (m/s)², soit ~650 par m³ ; un peu plus
@@ -318,6 +319,13 @@ pub fn pas_simulation(
     let dt = if dt.is_finite() { dt.clamp(0.0, 0.1) } else { 0.0 };
     let rot = t.rotation;
     let inv = rot.inverse();
+    // Le pilonnement doit freiner verticalement, même lorsque la coque tangue ou gîte.
+    // Dans le repère incliné, ce frein très fort devenait une poussée horizontale parasite.
+    let direction = (rot * Vec3::X).xz().normalize_or(Vec2::X);
+    let avant_eau = Vec3::new(direction.x, 0.0, direction.y);
+    let travers_eau = Vec3::new(-direction.y, 0.0, direction.x);
+    let repere_eau = |v: Vec3| Vec3::new(v.dot(avant_eau), v.y, v.dot(travers_eau));
+    let force_eau = |v: Vec3| avant_eau * v.x + Vec3::Y * v.y + travers_eau * v.z;
     let com = t.translation + rot * navire.centre_masse;
     let mut force = Vec3::NEG_Y * navire.masse_kg * G;
     let mut couple = Vec3::ZERO;
@@ -361,7 +369,7 @@ pub fn pas_simulation(
     };
     let eau_locale = |lx: f32, lz: f32| lue.hauteur(lx, lz);
     let (mut immerge, total) = (0.0, navire.carene.volume().max(1e-6));
-    let derive_navire = inv * m.vitesse;
+    let derive_navire = repere_eau(m.vitesse);
     for col in &navire.carene.colonnes {
         let Some(milieu) = col.tranches.get(col.tranches.len() / 2) else {
             continue;
@@ -374,12 +382,12 @@ pub fn pas_simulation(
                 continue;
             }
             immerge += v;
-            let vl = inv * vitesse_point(c);
+            let vl = repere_eau(vitesse_point(c));
             let mut fl = -v * (res.lineaire * vl + res.quadratique * vl * vl.abs());
             // Quille : sur la dérive du navire (vitesse du centre de masse), pas sur celle de la tranche, sinon elle
             // freinerait aussi la giration (l'avant et l'arrière glissent en sens contraires quand on tourne).
             fl.z -= v * res.quille * derive_navire.x.abs() * derive_navire.z;
-            let f = Vec3::Y * RHO_EAU * G * v + rot * fl;
+            let f = Vec3::Y * RHO_EAU * G * v + force_eau(fl);
             force += f;
             couple += (c - com).cross(f);
         }
@@ -390,7 +398,7 @@ pub fn pas_simulation(
     {
         let g = navire.gouvernail;
         let p = t.translation + rot * g.position;
-        let u = (inv * vitesse_point(p)).x;
+        let u = vitesse_point(p).dot(avant_eau);
         let angle = (barre.barre.clamp(-1.0, 1.0) * BARRE_MAX_DEG).to_radians();
         let q = 0.5 * RHO_EAU * g.surface_m2 * s * u * u.abs();
         let fl = Vec3::new(
@@ -398,7 +406,7 @@ pub fn pas_simulation(
             0.0,
             -q * 1.2 * bevy::math::ops::sin(2.0 * angle),
         );
-        let f = rot * fl * part.clamp(0.0, 1.0).sqrt();
+        let f = force_eau(fl) * part.clamp(0.0, 1.0).sqrt();
         force += f;
         couple += (p - com).cross(f);
     }
@@ -499,6 +507,70 @@ mod tests {
             force: Vec3::ZERO,
         };
         Navire::nouveau(carene, 40_000.0, Some(Vec3::new(0.0, 0.6, 0.0)), vec![voile])
+    }
+
+    /// Un voilier lancé rencontre une crête isolée, sans propulsion pendant l'impact.
+    /// La résistance peut lui retirer de l'énergie, pas le relancer en arrière.
+    #[test]
+    fn traverse_une_crete_sans_effet_de_recul() {
+        fn passage(amplitude: f32, cap: f32) -> (f32, f32, f32) {
+            let mut n = voilier();
+            let y = -n.carene.flottaison_au_repos(n.masse_kg, RHO_EAU);
+            let rotation = Quat::from_rotation_y(cap);
+            let avant = rotation * Vec3::X;
+            let mut t = Transform::from_xyz(0.0, y, 0.0).with_rotation(rotation);
+            let mut m = Mouvement {
+                vitesse: avant * 4.0,
+                ..default()
+            };
+            let r = ReglagesNavigation::default();
+            let b = Barre {
+                voilure: 0.0,
+                ..default()
+            };
+            let dt = 1.0 / 120.0;
+            let (mut minimum, mut vertical) = (4.0_f32, 0.0_f32);
+            for i in 0..1440 {
+                let secondes = i as f32 * dt;
+                pas_simulation(
+                    &mut n,
+                    &mut t,
+                    &mut m,
+                    &b,
+                    &|x, z| {
+                        let u = (x * avant.x + z * avant.z + 4.0 * secondes - 18.0) / 5.0;
+                        amplitude * ops::exp(-u * u)
+                    },
+                    &|_| Vec3::ZERO,
+                    &r,
+                    dt,
+                );
+                minimum = minimum.min(m.vitesse.dot(avant));
+                vertical = vertical.max(m.vitesse.y.abs());
+            }
+            (minimum, m.vitesse.dot(avant), vertical)
+        }
+        let calme = passage(0.0, 0.0);
+        let vague = passage(3.0, 0.0);
+        eprintln!(
+            "Crête 3 m : vitesse min {:.3}, finale {:.3}, verticale max {:.3} m/s ; calme finale {:.3}",
+            vague.0, vague.1, vague.2, calme.1
+        );
+        assert!(vague.0 > 0.0, "recul après la vague : {vague:?}");
+        assert!(
+            vague.1 > calme.1 * 0.6,
+            "élan perdu dans une seule crête : {vague:?} vs {calme:?}"
+        );
+        assert!(
+            vague.1 < 4.05,
+            "la crête de face crée une propulsion parasite : {vague:?}"
+        );
+        assert!(vague.2 < 2.2, "la coque ressort en bondissant : {vague:?}");
+        let autre_cap = passage(3.0, 0.9);
+        assert!(
+            (autre_cap.1 - vague.1).abs() < 0.002 && (autre_cap.2 - vague.2).abs() < 0.002,
+            "la réaction dépend des axes du monde : {vague:?} vs {autre_cap:?}"
+        );
     }
 
     fn simuler(

@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use mcf_geo::{ClasseRoute, NatureBande, P2};
+use mcf_geo::P2;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 use crate::carte::Carte;
@@ -42,10 +42,6 @@ fn chemin(poly: &[P2], ferme: bool) -> Option<tiny_skia::Path> {
         pb.close();
     }
     pb.finish()
-}
-
-fn rang(c: ClasseRoute) -> usize {
-    ClasseRoute::TOUTES.iter().position(|x| *x == c).unwrap_or(0)
 }
 
 /// Rend une zone de la carte. `coin` : coin `(x, z)` minimal (nord-ouest), image orientée nord en haut.
@@ -117,61 +113,22 @@ pub fn rendre(
     for z in quartiers.zones.values() {
         remplir(&mut pix, &z.polygone, z.famille.couleur_plan(), alpha_q);
     }
-    // 4. Routes : emprises (contour sombre), puis chaussées, des plus modestes aux plus larges.
-    let mut ordre: Vec<_> = d.geo.troncons.iter().collect();
-    ordre.sort_by_key(|(_, g)| rang(g.classe));
-    let classe_noeud = |id: &crate::ids::Id| {
-        reseau
-            .troncons
-            .values()
-            .filter(|t| t.de == *id || t.vers == *id)
-            .map(|t| t.classe)
-            .max_by_key(|c| rang(*c))
-            .unwrap_or(ClasseRoute::Rue)
-    };
-    let bord = [96, 96, 96];
-    let trottoir = if style == StylePlan::Complet {
-        [226, 222, 214]
-    } else {
-        [240, 238, 232]
-    };
-    for (_, g) in &ordre {
-        for b in &g.bandes {
-            let mut poly = b.gauche.clone();
-            poly.extend(b.droite.iter().rev());
-            trait_(&mut pix, &poly, true, bord, 0.8, m_par_px * 1.2);
-        }
+    // 4. Même dessin vectoriel que le terrain ; regroupement pour éviter les coutures internes.
+    let dessin = crate::routes_peintes::DessinRoutes::construire(&reseau, &d.geo, &profils);
+    let mut couches = std::collections::BTreeMap::<_, PathBuilder>::new();
+    for triangle in &dessin.triangles {
+        let pb = couches
+            .entry((triangle.priorite, triangle.surface, triangle.couleur_plan))
+            .or_default();
+        let [a, b, c] = triangle.points;
+        pb.move_to(a[0] as f32, a[1] as f32);
+        pb.line_to(b[0] as f32, b[1] as f32);
+        pb.line_to(c[0] as f32, c[1] as f32);
+        pb.close();
     }
-    for n in d.geo.noeuds.values() {
-        if !n.carrefour.emprise.is_empty() {
-            trait_(&mut pix, &n.carrefour.emprise, true, bord, 0.8, m_par_px * 1.2);
-        }
-    }
-    for (_, g) in &ordre {
-        for b in &g.bandes {
-            let mut poly = b.gauche.clone();
-            poly.extend(b.droite.iter().rev());
-            let c = match b.nature {
-                NatureBande::Chaussee => profils.get(g.classe).couleur_plan,
-                NatureBande::TerrePlein => mcf_geo::COULEUR_TERRE_PLEIN,
-                NatureBande::CoteGauche | NatureBande::CoteDroit => trottoir,
-            };
-            remplir(&mut pix, &poly, c, 1.0);
-        }
-    }
-    for (id, n) in &d.geo.noeuds {
-        if n.carrefour.emprise.is_empty() {
-            continue;
-        }
-        remplir(&mut pix, &n.carrefour.emprise, trottoir, 1.0);
-        remplir(
-            &mut pix,
-            &n.carrefour.chaussee,
-            profils.get(classe_noeud(id)).couleur_plan,
-            1.0,
-        );
-        if !n.ilot.is_empty() {
-            remplir(&mut pix, &n.ilot, [170, 214, 150], 1.0);
+    for ((_, _, c), pb) in couches {
+        if let Some(p) = pb.finish() {
+            pix.fill_path(&p, &couleur(c, 1.0), FillRule::Winding, t, None);
         }
     }
     // 5. Réseau électrique : un trait fin, par-dessus les routes.
@@ -332,6 +289,7 @@ mod tests {
     use super::*;
     use crate::gabarits::{Densite, Famille};
     use crate::manifeste::Manifeste;
+    use mcf_geo::ClasseRoute;
 
     #[test]
     fn le_plan_montre_routes_quartiers_et_bati() {

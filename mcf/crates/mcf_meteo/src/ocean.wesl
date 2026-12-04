@@ -50,6 +50,9 @@ struct ExtensionOcean {
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var echantillonneur: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var derivees_fft: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var carte_rivage: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var carte_sillages: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(108) var filtre_sillages: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(109) var<uniform> zone_sillages: vec4<f32>;
 // Coques étanches (`coques.rs`) : [nombre], puis par coque 3 lignes monde → coque et [x min, y min, x max, y max].
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var<storage, read> coques: array<vec4<f32>>;
 // Demi-largeurs des profils : NX × NY par coque, par paquets de 4.
@@ -614,7 +617,15 @@ fn fragment(
     // Écume : crêtes qui se replient (jacobien FFT, et compression de la houle), en motif de dentelle.
     let motif = bruit_valeur(monde.xz * 0.8 + ocean.temps * 0.05) * 0.6 + bruit_valeur(monde.xz * 3.1) * 0.4;
     let ecume_houle = saturate((g.crete - 0.45) * 2.5) * smoothstep(4.0, 12.0, ocean.vent);
-    let ecume = saturate(max(max(ecume_fft * mix(0.5, 1.2, motif), ecume_houle * smoothstep(0.35, 0.75, motif)), ecume_bord) * ocean.ecume);
+    let uv_sillage = (monde.xz-zone_sillages.xy)*zone_sillages.z;
+    var ecume_sillage = 0.0;
+    if (zone_sillages.w>0.0 && all(uv_sillage>=vec2<f32>(0.0)) && all(uv_sillage<=vec2<f32>(1.0))) {
+        let bord_sillage = smoothstep(0.0,0.04,uv_sillage.x)*smoothstep(0.0,0.04,uv_sillage.y)
+            *smoothstep(0.0,0.04,1.0-uv_sillage.x)*smoothstep(0.0,0.04,1.0-uv_sillage.y);
+        ecume_sillage = textureSampleLevel(carte_sillages,filtre_sillages,uv_sillage,0.0).r
+            *mix(0.6,1.0,smoothstep(0.25,0.7,motif))*bord_sillage;
+    }
+    let ecume = saturate(max(max(max(ecume_fft * mix(0.5, 1.2, motif), ecume_houle * smoothstep(0.35, 0.75, motif)), ecume_bord),ecume_sillage) * ocean.ecume);
     if (ecume > 0.0) {
         pbr_input.material.base_color = vec4<f32>(
             // Les creux de la masse d'écume du rouleau sont un peu plus sombres : c'est ce qui lui donne du volume.

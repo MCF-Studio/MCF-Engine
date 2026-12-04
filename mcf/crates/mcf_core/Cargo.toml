@@ -7,10 +7,16 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Synthèse audio optionnelle, absente des serveurs dédiés.
+son = ["bevy/bevy_audio"]
+
 [dependencies]
 # Pas de rendu ici : le serveur dédié dépend de ce crate.
 bevy = { workspace = true, features = ["std"] }
 mcf_map.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

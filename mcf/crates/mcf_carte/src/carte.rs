@@ -956,9 +956,15 @@ impl Carte {
         let profils = &self.manifeste.profils;
         let geo = geometrie::calculer(&self.reseau, profils);
         let altitudes = relief::altitudes_reseau(&self.reseau, &geo, &self.relief, profils);
-        let mut terrain = relief::terrain_final(&self.relief, &geo, &altitudes, profils);
+        // Les routes dessinent leur revêtement ; seul le relief sculpté porte leurs pentes.
+        let mut terrain = self.relief.clone();
         let rivieres = self.profils_rivieres();
-        paysage::creuser_rivieres(&mut terrain, rivieres.values().map(|(r, p)| (r, p)), None);
+        paysage::creuser_rivieres(
+            &mut terrain,
+            &self.relief,
+            rivieres.values().map(|(r, p)| (r, p)),
+            None,
+        );
         let grottes = self.geo_grottes();
         let ilots = ilots::calculer(&self.reseau, &geo, profils);
         let version = self.version_terrain + 1;
@@ -983,7 +989,7 @@ impl Carte {
         let profils = &self.manifeste.profils;
         let reseau_change = d.revisions.reseau != self.revisions.reseau;
         let geo = if reseau_change {
-            geometrie::calculer(&self.reseau, profils)
+            geometrie::calculer_depuis(&self.reseau, profils, Some(&d.geo))
         } else {
             d.geo.clone()
         };
@@ -1001,51 +1007,9 @@ impl Carte {
                 relief_touche: rect_relief,
             }),
         );
-        // Blocs à refaire : autour de chaque tronçon ou carrefour dont la géométrie ou les altitudes ont changé (dans
-        // son ancien et son nouvel état), et sous le relief retouché.
+        // Une retouche du réseau n'invalide aucun bloc de terrain. Seuls le relief sculpté et le paysage comptent.
         let mut blocs = BTreeSet::new();
         let terrain_src = &self.relief;
-        let autour_troncon = |g: &geometrie::GeoTroncon, blocs: &mut BTreeSet<(usize, usize)>| {
-            let portee = relief::portee_terrassement(profils, g.classe, terrain_src.resolution);
-            for s in g.axe.windows(2) {
-                let [a, b] = relief::englobant(s);
-                blocs.extend(
-                    terrain_src
-                        .blocs_rectangle([a[0] - portee, a[1] - portee], [b[0] + portee, b[1] + portee]),
-                );
-            }
-        };
-        let ids: BTreeSet<Id> = d
-            .geo
-            .troncons
-            .keys()
-            .chain(geo.troncons.keys())
-            .copied()
-            .collect();
-        for id in ids {
-            let (avant, apres) = (d.geo.troncons.get(&id), geo.troncons.get(&id));
-            let meme = avant == apres && d.altitudes.troncons.get(&id) == altitudes.troncons.get(&id);
-            if meme {
-                continue;
-            }
-            for g in [avant, apres].into_iter().flatten() {
-                autour_troncon(g, &mut blocs);
-            }
-        }
-        let ids: BTreeSet<Id> = d.geo.noeuds.keys().chain(geo.noeuds.keys()).copied().collect();
-        for id in ids {
-            let (avant, apres) = (d.geo.noeuds.get(&id), geo.noeuds.get(&id));
-            if avant == apres && d.altitudes.noeuds.get(&id) == altitudes.noeuds.get(&id) {
-                continue;
-            }
-            for n in [avant, apres].into_iter().flatten() {
-                if !n.carrefour.emprise.is_empty() {
-                    let [a, b] = relief::englobant(&n.carrefour.emprise);
-                    let m = relief::portee_carrefour(terrain_src.resolution);
-                    blocs.extend(terrain_src.blocs_rectangle([a[0] - m, a[1] - m], [b[0] + m, b[1] + m]));
-                }
-            }
-        }
         if let Some([a, b]) = rect_relief {
             blocs.extend(terrain_src.blocs_rectangle(a, b));
         }
@@ -1087,8 +1051,16 @@ impl Carte {
             }
         }
         let mut terrain = d.terrain;
-        relief::terrain_final_partiel(&self.relief, &geo, &altitudes, profils, &mut terrain, &blocs);
-        paysage::creuser_rivieres(&mut terrain, rivieres.values().map(|(r, p)| (r, p)), Some(&blocs));
+        for &bloc in &blocs {
+            let zone = self.relief.zone_bloc_terrain(bloc);
+            terrain.coller(zone, &self.relief.copier(zone));
+        }
+        paysage::creuser_rivieres(
+            &mut terrain,
+            &self.relief,
+            rivieres.values().map(|(r, p)| (r, p)),
+            Some(&blocs),
+        );
         let ilots = if reseau_change {
             ilots::calculer(&self.reseau, &geo, profils)
         } else {
@@ -1205,6 +1177,8 @@ impl Carte {
             r.cascades.push(paysage::Cascade {
                 distance_m: d,
                 hauteur_m,
+                fin_m: None,
+                niveau_amont_m: None,
             });
             Ok(d)
         })
@@ -2221,7 +2195,14 @@ mod tests {
             Ok(())
         })
         .expect("déplacement");
-        verifier(&mut c, "nœud déplacé", true);
+        verifier(&mut c, "nœud déplacé", false);
+        assert!(
+            c.derive()
+                .maj_terrain
+                .blocs
+                .as_ref()
+                .is_some_and(|b| b.is_empty())
+        );
         c.pinceau(Pinceau::Lever, [0.0, 0.0], 30.0, 6.0, 0.0);
         verifier(&mut c, "coup de pinceau sur un carrefour", true);
         c.pinceau(Pinceau::Abaisser, [300.0, 300.0], 20.0, 4.0, 0.0);
@@ -2231,14 +2212,14 @@ mod tests {
         c.annuler();
         verifier(&mut c, "trait annulé", true);
         c.annuler();
-        verifier(&mut c, "déplacement annulé", true);
+        verifier(&mut c, "déplacement annulé", false);
         c.refaire();
-        verifier(&mut c, "déplacement refait", true);
+        verifier(&mut c, "déplacement refait", false);
         c.tracer_route(ClasseRoute::Route, &[[-300.0, 250.0], [250.0, 180.0]], 2.0)
             .expect("route");
-        verifier(&mut c, "route tracée", true);
+        verifier(&mut c, "route tracée", false);
         c.annuler();
-        verifier(&mut c, "route annulée", true);
+        verifier(&mut c, "route annulée", false);
         // Paysage : la rivière creuse le terrain final (pas le relief source), croise une rue (pont), une cascade
         // et une grotte refont seulement leurs blocs.
         let source_avant = c.relief.h.clone();
@@ -2251,7 +2232,15 @@ mod tests {
         let (i, eau) = (p.axe.len() / 3, p.eau[p.axe.len() / 3]);
         let q = p.axe[i];
         let fond = c.derive().terrain.hauteur(q);
-        assert!(fond <= eau - 1.9, "lit creusé : fond {fond}, eau {eau}");
+        let minimum = c.relief.hauteur(q) - 2.0 - paysage::BERGE_M;
+        assert!(
+            fond >= minimum - 0.1,
+            "creusement borné : fond {fond}, minimum {minimum}"
+        );
+        assert!(
+            fond <= (eau - 2.0).max(minimum) + 0.15,
+            "lit ajusté sans éventrer le relief"
+        );
         c.poser_cascade(riv, q, 5.0, 3.0).expect("cascade");
         verifier(&mut c, "cascade posée", true);
         assert!(!c.derive().rivieres[&riv].1.cascades.is_empty());
@@ -2371,12 +2360,14 @@ mod tests {
     #[test]
     fn la_route_suit_le_relief() {
         let mut c = quartier();
-        c.pinceau(Pinceau::Lever, [0.0, 50.0], 80.0, 10.0, 0.0);
+        c.pinceau(Pinceau::Lever, [-30.0, 50.0], 80.0, 10.0, 0.0);
         c.fin_trait();
+        let source = c.relief.h.clone();
         let d = c.derive();
-        // Le terrain final est plat en travers de la rue verticale x = 0.
+        // La rue verticale x = 0 conserve la pente transversale sculptée.
         let (a, b) = (d.terrain.hauteur([-5.0, 50.0]), d.terrain.hauteur([5.0, 50.0]));
-        assert!((a - b).abs() < 0.05);
+        assert!((a - b).abs() > 0.05);
+        assert_eq!(d.terrain.h, source);
     }
 
     #[test]

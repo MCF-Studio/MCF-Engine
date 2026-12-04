@@ -39,6 +39,8 @@ pub struct NavireAuto {
     /// Mots qui désignent le pont (début du premier mot du nom) : l'eau embarquée y court (voir
     /// [`crate::eau_pont`]). Vide : pas d'eau sur le pont.
     pub mots_pont: Vec<String>,
+    /// Surfaces de marche (ponts, château arrière et escaliers), dans le repère du navire.
+    pub mots_passages: Vec<String>,
 }
 
 impl Default for NavireAuto {
@@ -73,6 +75,19 @@ impl Default for NavireAuto {
                 .to_vec(),
             indicateur_vent: crate::pavillon::IndicateurVent::default(),
             mots_pont: ["pont", "deck"].map(String::from).to_vec(),
+            mots_passages: [
+                "pont",
+                "deck",
+                "escalier",
+                "stair",
+                "chateau",
+                "château",
+                "gaillard",
+                "dunette",
+                "cabine_arriere",
+            ]
+            .map(String::from)
+            .to_vec(),
         }
     }
 }
@@ -530,6 +545,28 @@ pub(crate) fn construire(
             .filter(|(n, _)| debute(n, &auto.mots_pont))
             .flat_map(|(_, p)| p.triangles.iter().copied())
             .collect();
+        let marche: Vec<_> = pieces
+            .iter()
+            .filter(|(n, _)| debute(n, &auto.mots_passages))
+            .flat_map(|(_, p)| p.triangles.iter().copied())
+            .collect();
+        let obstacles: Vec<_> = pieces
+            .iter()
+            .filter(|(n, _)| {
+                !debute(n, &auto.mots_voiles)
+                    && !debute(n, &auto.mots_pavillons)
+                    && !n.contains("cord")
+                    && !n.contains("hauban")
+                    && !n.contains("vergue")
+                    && !n.contains("bome")
+                    && !n.contains("corne")
+            })
+            .flat_map(|(_, p)| p.triangles.iter().copied())
+            .collect();
+        if let Some(pont) = crate::pont::PontPraticable::depuis_triangles(&marche, &obstacles) {
+            info!("Pont praticable : poste arrière {:?}", pont.poste_arriere());
+            commandes.entity(racine).insert(pont);
+        }
         if let Some(g) = crate::eau_pont::GrillePont::depuis_triangles(&triangles_pont, &triangles_coque) {
             let entites = pieces
                 .iter()

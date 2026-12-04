@@ -30,6 +30,30 @@
 | 10 | **Transition du jeu** Godot → MCF Engine | ⬜ |
 
 Documents de référence :
+- **Marche à bord (2026-12-04)** : depuis la navigation, P place le personnage sur le château arrière du
+  voilier ; marche / course animées dans le repère du navire, entraînement par ses mouvements, escaliers,
+  obstacles et maintien au bord. P / Échap reprend le poste. Index géométrique construit une fois ;
+  outils de carte neutralisés à bord. Tests de pont / escalier, 36 tests navire et 92 tests éditeur réussis,
+  clippy propre ; contrôle visuel du personnage sur le pont arrière en mer agitée.
+- **Ambiance du bateau (2026-12-04)** : mixage abaissé, clapot discontinu et petites gouttes espacées,
+  impacts distincts, vent et craquements atténués. Régression audio : fond discret à l'arrêt, impact audible,
+  toile serrée silencieuse ; 7 tests `mcf_core` réussis. Son de la voiture conservé.
+- **Passage des vagues (2026-12-04)** : suppression du couplage parasite entre freinage vertical et déplacement
+  horizontal, amortissement du rebond dans les crêtes ; 33 tests navire réussis. Cas de régression et limites :
+  [`mcf/docs/correctif-navigation-vagues-2026-12-04.md`](mcf/docs/correctif-navigation-vagues-2026-12-04.md).
+- **Navigation, effets d'eau et audio (2026-12-04)** : manette pour les voiliers, sillage intégré à l'océan,
+  gerbes d'étrave, gouttes et sons du véhicule piloté. Bruit de toile nul à voiles serrées ; fond marin réservé
+  explicitement au sol. 141 tests réussis, clippy sans avertissement ; essais graphiques des deux navires et
+  du post-traitement des gouttes. Essai sur une manette physique encore à faire. Détails et limites :
+  [`mcf/docs/navire.md`](mcf/docs/navire.md), [`mcf/docs/vehicule.md`](mcf/docs/vehicule.md).
+- [`mcf/docs/audit-optimisation-2026-12-04.md`](mcf/docs/audit-optimisation-2026-12-04.md) : audit initial
+  de la nouvelle architecture grands mondes ; lot 0 partiel, mesures représentatives encore à réaliser.
+- **Mesure CPU du terrain (2026-12-04)** : comparateur `bench/terrain.ps1` et feature éditeur
+  `mesures`, sans fenêtre ni écriture de carte. Référence figée, égalité complète des maillages contrôlée,
+  essais alternés sur le terrain réel. Candidat : ne pas fabriquer le Plan pour les tuiles fines exclusivement
+  3D : **28 à 31 % de temps CPU en moins**, trois passages sur douze tuiles réelles, maillages identiques.
+  Chemin activé ; 85 tests éditeur et clippy réussis. Ce n’est pas un gain de FPS mesuré ni une validation A/B.
+  Protocole, bruts et limites : [`mcf/docs/optimisation-terrain-2026-12-04.md`](mcf/docs/optimisation-terrain-2026-12-04.md).
 - [`mcf/docs/rendu-lod-objets.md`](mcf/docs/rendu-lod-objets.md) : comment Bevy gère objets, culling, LOD,
   scènes ; budgets mid poly.
 - [`mcf/docs/bancs-essai.md`](mcf/docs/bancs-essai.md) : protocole et seuils des deux tests décisifs.
@@ -138,6 +162,41 @@ Critère de fin : les deux rapports sont écrits dans `bancs-essai.md` (bruts + 
 ---
 
 ## Phase 3 — Éditeur MCF (la vraie interface)
+
+**Marquages proches (2026-12-04)** : filtrage analytique calculé perpendiculairement à chaque bord de route,
+au lieu de la plus grande dimension du pixel projeté au sol. Reproduction des rives floues et des pointes sur
+les pointillés à angle rasant, puis comparaison avant/après à caméra et distances identiques : corrigé sur
+la scène de contrôle. Plan également affiché et vérifié ; shaders validés sur GPU, build et clippy éditeur
+`dev,remote` réussis. Coût GPU non mesuré, aucune promesse de gain FPS. Détail et protocole :
+[`mcf/docs/correctif-marquages-proches-2026-12-04.md`](mcf/docs/correctif-marquages-proches-2026-12-04.md).
+
+**Temps d’utilisation (2026-12-04)** : ressource `mcf_core::utilisation::TempsUtilisation`, cumuls locaux
+séparés Éditeur / Jeu, session courante, menu commun du moteur et consultation `--temps` sans fenêtre.
+Écritures périodiques sur worker borné, verrou interprocessus, remplacement atomique et sauvegarde à la fermeture
+normale ; serveur et benchmarks exclus. Le client principal et `scene_test` comptent le temps de jeu ; les aperçus
+restent du temps d’éditeur. Tests du noyau et clippy noyau/éditeur/client tous targets réussis, format vérifié.
+Menu vérifié à l’écran dans un profil de test séparé ; fermeture normale puis `--temps` : 40 secondes
+conservées, jeu à zéro. Exécutables de développement et autonome reconstruits ; installation locale mise à jour
+(`G:\MCF-Engine-exe\mcf\crates\mcf_editor\MCF Engine.exe`), ancienne version conservée en sauvegarde.
+Les sessions déjà ouvertes doivent être redémarrées après enregistrement du travail.
+Libellés précisés ensuite : **Total d’utilisation**, **Éditeur (cumul)**, **Jeu (cumul)** et **Cette session**.
+Reprise vérifiée à l’écran dans le profil isolé : total 4 min 46 s pour une session de 2 min 16 s.
+
+**Pose en ligne (2026-12-04)** : bouton « Tracer une ligne… » dans la fiche des objets de décor ; segment
+par glisser ou deux clics, aperçu des boîtes, validation explicite, une annulation pour toute la rangée.
+Mesure des maillages de collision avec leurs transformations, repli visuel annoncé si absents ; axe automatique
+ou X/Z, inversion du côté, objets jointifs ou espace libre réglable en mètres. Taille des modèles conservée,
+reste en fin de trait annoncé, 500 objets au plus par rangée, format de décor existant. Tests : noyau et éditeur
+verts, contrôles clippy ciblés sans avertissement ; essai visuel d'une clôture de ferme (4 m), quatre éléments
+jointifs, annuler/refaire de la rangée vérifiés. Espacement saisi de 2 m vérifié à l'écran et sur les positions
+de trois clôtures de 4 m (pas de 6 m). Exécutable installé mis à jour, ancienne version conservée ; redémarrage
+nécessaire pour une session déjà ouverte. Détail : spec §6.6 et `mcf/README.md`.
+
+**Installation Windows (2026-12-04)** : bâtiments remplacés par des blocs à courte distance dans
+`G:\MCF-Engine-exe` : jonctions sur les sous-dossiers de `assets/batiments` refusées par le contrôle de confinement.
+Installation corrigée avec une jonction sur le dossier complet, catalogue compris ; contrôle de sécurité conservé.
+Reproduction puis vérification visuelle sur la supérette et la maison toulousaine surélevée dans une session séparée,
+sans enregistrer la carte du jeu. Consigne d'installation ajoutée à `mcf/README.md`.
 
 **Voirie (2026-12-03)** : correction des coupures de chaussée sur le relief par maillage adaptatif vertical
 (tolérance 2 cm) et des carrefours par sections de coupe partagées ; repli borné pour les contours non simples.
@@ -270,6 +329,34 @@ terrain selon la couverture). Coût mesuré (RTX 3070, écran plein de peinture)
 l'herbe (médianes). Reste : brancher `Peinture::adherence` dans le sol réel des véhicules (étape 2 de
 `mcf_vehicule`) et les sons de pas.
 
+**Routes peintes (2026-12-04)** : tracés et courbes conservés, chaussées / carrefours / lignes dessinés dans le
+matériau du terrain, suppression des maillages routiers et du terrassement automatique. Revêtement par tronçon,
+marquages activables, rives et séparations de 12 cm, retouches au pinceau par-dessus ; trottoirs et bordures en
+objets. Index spatial par tuile, contours vectoriels indépendants des 50 cm du pinceau. Tests : relief identique
+après tracé / déplacement / annulation, continuité courbes / carrefours, ancien réseau lu et options conservées
+après scission. Les performances de ce dessin routier restent à mesurer sur une carte reconstruite ; les
+mesures historiques de peinture ci-dessus ne constituent pas une mesure de cette évolution.
+
+**Longues routes (2026-12-04)** : verrouillage sauvegardé / annulable (poignées et aides désactivées, axe conservé
+en cache), options de portée 3D / terrain détaillé / dessin routier avec fondu et sauvegarde locale. L'index
+rejette les tuiles et cellules que le triangle ne touche pas : sur une diagonale de 32 km, **187 tuiles contre
+3969** par simple rectangle englobant (`mesurer_routes_peintes`). Les distances aux trois bords sont normalisées
+une fois côté CPU au lieu de trois racines carrées / divisions par triangle et fragment. Ce comptage ne constitue
+pas une mesure du gain de FPS sur la carte de production.
+
+**Enseignes et paysage (2026-12-04)** : enseigne par instance de bâtiment (texte / couleurs / original),
+extensible par les noms de matériaux déclarés dans le catalogue. Rivières : creusement limité au lit et alerte
+de contre-pente ; cascades posées : réglages A/B en distance et altitude. Promenade : seuil des tunnels
+franchissable sans collision avec le terrain au-dessus, sans téléporter sous terre un personnage sur le toit.
+Fonds marins : sable / roche, lumière filtrée et caustiques, brume / bloom, herbiers et poissons décoratifs locaux
+désactivables. Contrôles : aller-retour disque / annulation des enseignes, borne de creusement sur une colline,
+cascade A/B et lecture historique, entrée de tunnel / maintien sur le toit, distribution marine reproductible.
+Enseigne, rétablissement / annulation, déplacement A/B avec une seule annulation et ambiance marine vérifiés
+à l'écran sur une carte dédiée (exécutable installé contrôlé) ; coût GPU
+marin à mesurer. Validation automatisée : **318 tests réussis, 1 ignoré** (carte, éditeur et météo, rendu actif),
+Clippy sur toutes leurs cibles sans avertissement. La collision latérale des souterrains reste une limite de
+la v1 (`docs/SPEC_PAYSAGE.md`).
+
 Critères de fin :
 - une personne qui n'a jamais vu l'outil pose, déplace et enregistre 20 objets en moins de 10 minutes avec la
   seule aide intégrée (test fait avec un vrai contributeur) ;
@@ -285,7 +372,7 @@ Bevy n'a **pas de terrain**.
 - Heightmap en tuiles, LOD par **clipmap** (GPU), sculpture dans l'éditeur (monter, creuser, lisser, aplatir).
 - Peinture du sol : splatmap (jusqu'à 16 matériaux Poly Haven), mélange par hauteur, triplanar sur les pentes.
 - Collision dérivée de la heightmap : **le serveur charge la collision, pas les visuels**.
-- Routes sur spline : tracé en quelques clics, terrain déformé sous la route, carrefours, marquages.
+- Routes sur spline : tracé en quelques clics, revêtement peint sans déformer le terrain, carrefours, marquages.
 - Végétation : herbe en instancing GPU avec densité peinte, arbres en instances + imposteurs.
 
 Critère de fin : l'île actuelle (heightmap exportée de Terrain3D) rechargée à la même échelle, mêmes routes,

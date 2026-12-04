@@ -185,10 +185,40 @@ fn main() -> AppExit {
     // Options `--…` (pilotage par l'IA) n'importe où ; le premier autre argument est le chemin à ouvrir.
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let option = |o: &str| args.iter().any(|a| a == o);
+    if option("--temps") {
+        return match mcf_core::utilisation::afficher_totaux() {
+            Ok(()) => AppExit::Success,
+            Err(e) => {
+                eprintln!("Compteur indisponible : {e}");
+                AppExit::error()
+            }
+        };
+    }
     let chemin = args
         .iter()
         .find(|a| !a.to_string_lossy().starts_with("--"))
         .map(PathBuf::from);
+    if option("--mesurer-terrain") {
+        #[cfg(feature = "mesures")]
+        {
+            let resultat = chemin
+                .as_deref()
+                .ok_or_else(|| "Dossier de carte attendu".to_owned())
+                .and_then(conception::mesure_terrain::mesurer);
+            return match resultat {
+                Ok(()) => AppExit::Success,
+                Err(e) => {
+                    eprintln!("Mesure impossible : {e}");
+                    AppExit::error()
+                }
+            };
+        }
+        #[cfg(not(feature = "mesures"))]
+        {
+            eprintln!("Construire l’éditeur avec --features mesures --profile bench-release.");
+            return AppExit::error();
+        }
+    }
     let distant =
         (option("--remote") || option("--remote-lecture-seule")).then_some(conception::OptionsDistant {
             lecture_seule: option("--remote-lecture-seule"),
@@ -244,6 +274,7 @@ fn editeur_calque() -> AppExit {
         }))
         .add_plugins((
             McfCorePlugin,
+            mcf_core::utilisation::TempsUtilisationPlugin(mcf_core::utilisation::Usage::Editeur),
             EguiPlugin::default(),
             polices::PolicesPlugin,
             icone::IconePlugin,

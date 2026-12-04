@@ -18,17 +18,19 @@ use mcf_carte::{
     gabarits::Famille,
     relief::{self, Relief},
 };
-use mcf_geo::{Cote, Maillage, NatureBande, P2, Revetement, polygone};
+use mcf_geo::{Maillage, P2, polygone};
 
 use super::{COUCHE_3D, COUCHE_PLAN, Edition, Projet, textures::Surfaces};
+
+#[cfg(any(test, feature = "mesures"))]
+#[path = "../../../../bench/reference_maillage_terrain.rs"]
+pub(super) mod reference_maillage_terrain;
 
 /// Parties de la scène reconstruites indépendamment.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Partie {
     /// Terrain final.
     Terrain,
-    /// Routes et carrefours.
-    Routes,
     /// Bâti.
     Bati,
     /// Teintes des quartiers (Plan seulement).
@@ -169,15 +171,6 @@ impl Tampon {
     }
 }
 
-/// Maillages 3D des routes, un lot par matériau texturé.
-#[derive(Default)]
-struct Voirie {
-    asphalte: Tampon,
-    terre: Tampon,
-    trottoir: Tampon,
-    herbe: Tampon,
-}
-
 fn materiaux(materials: &mut Assets<StandardMaterial>) -> Materiaux {
     Materiaux {
         plan: materials.add(StandardMaterial {
@@ -194,7 +187,7 @@ fn materiaux(materials: &mut Assets<StandardMaterial>) -> Materiaux {
     }
 }
 
-/// Case du découpage des routes et du bâti (`MORCEAU_BATI_M`), pour ne refaire que ce qui a changé.
+/// Case du découpage du bâti (`MORCEAU_BATI_M`), pour ne refaire que ce qui a changé.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Case(i64, i64);
 
@@ -276,30 +269,11 @@ fn reconstruire(
     let debut = Instant::now();
     let eau = projet.carte.manifeste.niveau_eau_m;
     let (coin, fin) = projet.carte.manifeste.bornes();
-    let profils = projet.carte.manifeste.profils;
     let alt_max = projet.carte.manifeste.altitude_max_m as f32;
     let projet_alt_min = projet.carte.manifeste.altitude_min_m as f32;
     let manifeste_change = change(|x| x.manifeste);
-    let rang = |c: mcf_geo::ClasseRoute| {
-        mcf_geo::ClasseRoute::TOUTES
-            .iter()
-            .position(|x| *x == c)
-            .unwrap_or(0)
-    };
-    // Classe la plus haute qui arrive à chaque nœud (couleur du carrefour), en un passage sur les tronçons.
-    let mut classe_noeud: HashMap<mcf_carte::Id, mcf_geo::ClasseRoute> = HashMap::new();
-    if terrain {
-        for t in projet.carte.reseau.troncons.values() {
-            for n in [t.de, t.vers] {
-                let c = classe_noeud.entry(n).or_insert(t.classe);
-                if rang(t.classe) > rang(*c) {
-                    *c = t.classe;
-                }
-            }
-        }
-    }
     let quartiers = (geometrie || change(|x| x.quartiers)).then(|| projet.carte.quartiers.clone());
-    // Terrain, routes et bâti : seulement autour de ce que la carte a recalculé (blocs de terrain), sauf première
+    // Terrain et bâti : seulement autour de ce que la carte a recalculé (blocs de terrain), sauf première
     // construction ou changement du manifeste.
     projet.carte.derive();
     let refaits = projet.carte.rectangles_terrain(affiche.terrain_vu);
@@ -350,11 +324,6 @@ fn reconstruire(
                 (None, z) => !z.rien(),
             },
             Partie::Fond => manifeste_change,
-            Partie::Routes => match (case, &sol) {
-                (_, ARefaire::Tout) => true,
-                (Some(c), z) => z.touche(&rect_case(*c)),
-                (None, z) => !z.rien(),
-            },
             Partie::Bati => case.is_none_or(|c| bati_a_refaire.contains(c)) && !bati_a_refaire.is_empty(),
             Partie::Quartiers => geometrie || change(|x| x.quartiers),
         };
@@ -368,11 +337,10 @@ fn reconstruire(
                        mat: Handle<StandardMaterial>,
                        couche: usize|
      -> Entity {
-        // Plan : routes et bâti passent au-dessus des calques de référence (altitude max + 10 à + 18 m) et du voile
+        // Plan : le bâti passe au-dessus des calques de référence (altitude max + 10 à + 18 m) et du voile
         // des quartiers (+ 20 m), sinon un calque opaque les cache. En vue verticale l'altitude ne sert qu'à l'ordre
         // d'affichage : le relief est écrasé (× 0,001, quelques mètres) et posé au-dessus.
         let transform = match (couche, partie) {
-            (COUCHE_PLAN, Partie::Routes) => plan_au_dessus(alt_max + 30.0),
             (COUCHE_PLAN, Partie::Bati) => plan_au_dessus(alt_max + 34.0),
             _ => Transform::IDENTITY,
         };
@@ -484,111 +452,6 @@ fn reconstruire(
         );
     }
     // Plan d'eau de la 3D : l'océan de `mcf_meteo` (module `meteo`), qui suit `niveau_eau_m`.
-
-    if !sol.rien() {
-        // Routes par case : chaque tronçon va dans la case du centre de son axe, chaque carrefour dans celle de son
-        // nœud. Une case est refaite entière dès qu'elle touche une zone recalculée.
-        let mut cases: HashMap<Case, (Tampon, Voirie)> = HashMap::new();
-        let blanc = [1.0, 1.0, 1.0, 1.0];
-        let trottoir_plan = lin([226, 222, 214], 1.0);
-        for (id, g) in &d.geo.troncons {
-            let [a, b] = relief::englobant(&g.axe);
-            let case = case_de([(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]);
-            if !sol.touche(&rect_case(case)) {
-                continue;
-            }
-            let profil = profils.get(g.classe);
-            let Some(long) = d.altitudes.troncons.get(id) else {
-                continue;
-            };
-            let (plan, voirie) = cases.entry(case).or_default();
-            let (bandes, altitudes) = long.bandes_adaptees(g, profil);
-            for b in &bandes {
-                // Le terre-plein central est un muret béton posé sur la chaussée : plus haut que les autres bandes.
-                let surelevation = if b.nature == NatureBande::TerrePlein {
-                    0.30
-                } else {
-                    0.10
-                };
-                let mut m = mcf_geo::maillage_bande(b, &altitudes, surelevation);
-                // Dévers au départ des carrefours inclinés (voir `relief::Devers`).
-                if !long.devers.is_empty() {
-                    for v in &mut m.positions {
-                        v[1] += long.devers([v[0], v[2]]);
-                    }
-                }
-                let cp = match b.nature {
-                    NatureBande::Chaussee => lin(profil.couleur_plan, 1.0),
-                    NatureBande::TerrePlein => lin(mcf_geo::COULEUR_TERRE_PLEIN, 1.0),
-                    _ => trottoir_plan,
-                };
-                let lot = match (b.nature, profil.revetement, profil.cote) {
-                    (NatureBande::TerrePlein, ..) => &mut voirie.trottoir,
-                    (NatureBande::Chaussee, Revetement::Revetu, _) => &mut voirie.asphalte,
-                    (NatureBande::Chaussee, Revetement::Terre, _) => &mut voirie.terre,
-                    (_, _, Cote::Trottoir) => &mut voirie.trottoir,
-                    _ => &mut voirie.terre,
-                };
-                plan.ajouter(&m, cp);
-                lot.ajouter(&m, blanc);
-            }
-        }
-        for (id, n) in &d.geo.noeuds {
-            let case = case_de(n.position);
-            if !sol.touche(&rect_case(case)) {
-                continue;
-            }
-            // Plan incliné du carrefour (il épouse la pente du terrain, bornée).
-            let Some(&plan_c) = d.altitudes.plans.get(id) else {
-                continue;
-            };
-            let classe = classe_noeud.get(id).copied().unwrap_or(mcf_geo::ClasseRoute::Rue);
-            let profil = profils.get(classe);
-            let (plan, voirie) = cases.entry(case).or_default();
-            if !n.carrefour.emprise.is_empty() {
-                let m = mcf_geo::maillage_polygone(&n.carrefour.emprise, |p| plan_c.altitude(p) + 0.10);
-                plan.ajouter(&m, trottoir_plan);
-                voirie.trottoir.ajouter(&m, blanc);
-            }
-            if !n.carrefour.chaussee.is_empty() {
-                let m = mcf_geo::maillage_polygone(&n.carrefour.chaussee, |p| plan_c.altitude(p) + 0.12);
-                plan.ajouter(&m, lin(profil.couleur_plan, 1.0));
-                match profil.revetement {
-                    Revetement::Revetu => voirie.asphalte.ajouter(&m, blanc),
-                    Revetement::Terre => voirie.terre.ajouter(&m, blanc),
-                }
-            }
-            if !n.ilot.is_empty() {
-                let m = mcf_geo::maillage_polygone(&n.ilot, |p| plan_c.altitude(p) + 0.25);
-                plan.ajouter(&m, lin([170, 214, 150], 1.0));
-                voirie.herbe.ajouter(&m, blanc);
-            }
-        }
-        for (case, (plan, voirie)) in cases {
-            if !plan.vide() {
-                let e = ajouter(
-                    &mut commands,
-                    Partie::Routes,
-                    plan.maillage(),
-                    mats.plan.clone(),
-                    COUCHE_PLAN,
-                );
-                commands.entity(e).insert(case);
-            }
-            for (lot, mat) in [
-                (voirie.asphalte, &surfaces.asphalte),
-                (voirie.terre, &surfaces.terre),
-                (voirie.trottoir, &surfaces.trottoir),
-                (voirie.herbe, &surfaces.herbe),
-            ] {
-                if !lot.vide() {
-                    let (mesh, transform) = recentrer(lot.maillage());
-                    let e = ajouter(&mut commands, Partie::Routes, mesh, mat.clone(), COUCHE_3D);
-                    commands.entity(e).insert((case, transform));
-                }
-            }
-        }
-    }
 
     if !bati_a_refaire.is_empty() {
         // Bâti découpé en cases de `MORCEAU_BATI_M` : le moteur écarte celles hors du champ, la 3D ne dessine pas
@@ -770,10 +633,32 @@ pub fn maillage_morceau(
     eau: Option<f64>,
     grottes: &[&mcf_carte::paysage::GeoGrotte],
 ) -> (Mesh, Mesh) {
+    let (plan, trois_d) = construire_morceau::<true>(t, xs, zs, eau, grottes);
+    (plan.expect("le Plan est demandé"), trois_d)
+}
+
+/// Maillage d'une tuile fine exclusivement 3D, sans couleurs ni buffers du Plan.
+pub fn maillage_morceau_3d(
+    t: &Relief,
+    xs: &[usize],
+    zs: &[usize],
+    eau: Option<f64>,
+    grottes: &[&mcf_carte::paysage::GeoGrotte],
+) -> Mesh {
+    construire_morceau::<false>(t, xs, zs, eau, grottes).1
+}
+
+fn construire_morceau<const PLAN: bool>(
+    t: &Relief,
+    xs: &[usize],
+    zs: &[usize],
+    eau: Option<f64>,
+    grottes: &[&mcf_carte::paysage::GeoGrotte],
+) -> (Option<Mesh>, Mesh) {
     let (nx, nz) = (xs.len(), zs.len());
     let mut pos = Vec::with_capacity(nx * nz);
     let mut nor = Vec::with_capacity(nx * nz);
-    let mut col_plan = Vec::with_capacity(nx * nz);
+    let mut col_plan = Vec::with_capacity(if PLAN { nx * nz } else { 0 });
     let mut col_3d = Vec::with_capacity(nx * nz);
     let mut uv = Vec::with_capacity(nx * nz);
     let mut tan = Vec::with_capacity(nx * nz);
@@ -784,7 +669,9 @@ pub fn maillage_morceau(
             let n = t.normale(p);
             pos.push([p[0] as f32, h as f32, p[1] as f32]);
             nor.push(n.map(|c| c as f32));
-            col_plan.push(lin_f(relief::couleur_plan(h, n, eau)));
+            if PLAN {
+                col_plan.push(lin_f(relief::couleur_plan(h, n, eau)));
+            }
             col_3d.push(lin_f(teinte_terrain(h, n, eau)));
             uv.push([p[0] as f32, p[1] as f32]);
             tan.push(tangente_sol(Vec3::new(n[0] as f32, n[1] as f32, n[2] as f32)));
@@ -811,8 +698,15 @@ pub fn maillage_morceau(
                 .is_some_and(|r| se_touchent(&r, &rect))
         })
         .collect();
+    let plan = PLAN.then(|| {
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos.clone())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor.clone())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col_plan)
+            .with_inserted_indices(Indices::U32(idx.clone()))
+    });
     let idx_3d: Vec<u32> = if proches.is_empty() {
-        idx.clone()
+        idx
     } else {
         idx.as_chunks::<3>()
             .0
@@ -833,18 +727,15 @@ pub fn maillage_morceau(
             .copied()
             .collect()
     };
-    let fabriquer = |col: Vec<[f32; 4]>, idx: Vec<u32>| {
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos.clone())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor.clone())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
-            .with_inserted_indices(Indices::U32(idx))
-    };
     // Le Plan n'a pas de texture : UV et tangentes seulement pour la 3D.
-    let trois_d = fabriquer(col_3d, idx_3d)
+    let trois_d = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col_3d)
+        .with_inserted_indices(Indices::U32(idx_3d))
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
         .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tan);
-    (fabriquer(col_plan, idx), trois_d)
+    (plan, trois_d)
 }
 
 /// Teinte 3D du terrain (multiplie la texture d'herbe) : plus sèche en altitude, minérale dans les pentes fortes,
@@ -940,6 +831,48 @@ fn bloc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_optimise_identique_a_la_reference_avec_eau_bords_et_grotte() {
+        let t = Relief {
+            nx: 7,
+            nz: 6,
+            resolution: 4.0,
+            origine: [1000.0, -1000.0],
+            h: (0..42)
+                .map(|i| (i % 7) as f32 * 0.4 + (i / 7) as f32 * 0.2)
+                .collect(),
+        };
+        let grotte = mcf_carte::paysage::GeoGrotte {
+            axe: vec![[1000.0, -992.0], [1024.0, -992.0]],
+            sols: vec![0.0, 0.0],
+            demi_largeur: 3.0,
+            hauteur: 10.0,
+            ..default()
+        };
+        for (xs, zs) in [
+            (vec![0, 1, 2, 3, 4, 5, 6], vec![0, 1, 2, 3, 4, 5]),
+            (vec![0, 2, 6], vec![0, 3, 5]),
+        ] {
+            for eau in [None, Some(1.0)] {
+                for grottes in [vec![], vec![&grotte]] {
+                    let reference = reference_maillage_terrain::maillage_morceau(&t, &xs, &zs, eau, &grottes);
+                    let double = maillage_morceau(&t, &xs, &zs, eau, &grottes);
+                    let seul = maillage_morceau_3d(&t, &xs, &zs, eau, &grottes);
+                    assert!(reference.0 == double.0, "Plan différent");
+                    assert!(reference.1 == double.1, "3D double différente");
+                    assert!(reference.1 == seul, "3D seule différente");
+                    if !grottes.is_empty() {
+                        assert!(
+                            seul.indices().expect("triangles").len()
+                                < reference.0.indices().expect("Plan").len(),
+                            "le percement est conservé"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     /// `w · (n × t)` doit pointer vers les `v` croissants, sinon les cartes de normales sont inversées.
     fn bitangente(n: Vec3, t: [f32; 4]) -> Vec3 {

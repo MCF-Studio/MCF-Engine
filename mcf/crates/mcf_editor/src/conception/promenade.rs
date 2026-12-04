@@ -59,6 +59,7 @@ impl Plugin for PromenadePlugin {
             Update,
             (basculer, couper_murs, mesurer_decor, marcher)
                 .chain()
+                .after(super::navires::CommandesNavigation)
                 .in_set(crate::moteur::CARTE),
         );
     }
@@ -85,6 +86,9 @@ impl Allure {
 /// État de la promenade.
 #[derive(Resource, Default)]
 pub struct Promenade {
+    /// Support mobile et position des pieds dans son repère.
+    support: Option<Entity>,
+    pied_local: Vec3,
     /// Modèle en cours de chargement ou chargé.
     gltf: Option<Handle<Gltf>>,
     /// Graphe d'animation et nœuds des trois clips.
@@ -490,7 +494,7 @@ fn couper_murs(
     meshes: Res<Assets<Mesh>>,
     mut promenade: ResMut<Promenade>,
 ) {
-    if !promenade.active || promenade.sans_collisions {
+    if !promenade.active || promenade.sans_collisions || promenade.support.is_some() {
         return;
     }
     let p = &mut *promenade;
@@ -542,7 +546,7 @@ fn mesurer_decor(
     meshes: Res<Assets<Mesh>>,
     mut promenade: ResMut<Promenade>,
 ) {
-    if !promenade.active || promenade.sans_collisions {
+    if !promenade.active || promenade.sans_collisions || promenade.support.is_some() {
         return;
     }
     let p = &mut *promenade;
@@ -602,20 +606,47 @@ fn basculer(
     mut edition: ResMut<Edition>,
     mut projet: ResMut<Projet>,
     mut orbite: ResMut<Orbite>,
+    navigation: Res<super::navires::Navigation>,
+    bateaux: Query<(&mcf_navire::pont::PontPraticable, &Transform), With<super::navires::Bateau>>,
+    manettes: Query<&Gamepad>,
+    fenetres: Query<&Window>,
 ) {
+    let manette = manettes.iter().next();
+    if promenade.support.is_some()
+        && (!edition.navigation || promenade.support.is_some_and(|e| bateaux.get(e).is_err()))
+    {
+        edition.promenade = false;
+    }
     if !zone.clavier_ui
+        && fenetres.iter().any(|f| f.focused)
         && (touches.just_pressed(KeyCode::KeyP)
-            || (edition.promenade && touches.just_pressed(KeyCode::Escape)))
+            || (edition.promenade && touches.just_pressed(KeyCode::Escape))
+            || (edition.navigation && manette.is_some_and(|m| m.just_pressed(GamepadButton::West)))
+            || (promenade.support.is_some() && manette.is_some_and(|m| m.just_pressed(GamepadButton::East))))
     {
         edition.promenade = !edition.promenade;
     }
     // Entrée en promenade.
     if edition.promenade && !promenade.active {
-        if edition.navigation || edition.conduite {
+        if edition.conduite {
             edition.promenade = false;
             projet.echec("Promenade : quittez d'abord la navigation (N) ou la conduite (V).");
             return;
         }
+        let embarquement = if edition.navigation {
+            let Some(e) = navigation.navire_pilote() else {
+                edition.promenade = false;
+                return;
+            };
+            let Ok((pont, t)) = bateaux.get(e) else {
+                edition.promenade = false;
+                projet.info("Pont en cours de chargement : réessayez P une fois le navire prêt.");
+                return;
+            };
+            Some((e, pont.poste_arriere(), *t))
+        } else {
+            None
+        };
         if !chemin_modele().is_file() {
             edition.promenade = false;
             projet.echec(format!(
@@ -628,6 +659,7 @@ fn basculer(
         promenade.active = true;
         promenade.gltf.get_or_insert_with(|| assets.load(MODELE));
         let depart = super::depart::prendre(&mut edition, &orbite);
+        promenade.support = embarquement.map(|(e, ..)| e);
         promenade.position = depart.position;
         orbite.lacet = depart.cap;
         let sol = projet.carte.derive().terrain.hauteur(depart.position) as f32;
@@ -635,22 +667,32 @@ fn basculer(
         // Le modèle regarde vers +Z : même convention que dans `marcher`.
         let avant = depart.avant();
         promenade.cap = bevy::math::ops::atan2(avant.x, avant.y);
+        if let Some((_, local, t)) = embarquement {
+            promenade.pied_local = local;
+            let monde = t.transform_point(local);
+            promenade.position = [f64::from(monde.x), f64::from(monde.z)];
+            promenade.cap = std::f32::consts::FRAC_PI_2;
+            orbite.cible = monde;
+            let avant = t.rotation * Vec3::X;
+            orbite.lacet = bevy::math::ops::atan2(-avant.x, -avant.z);
+        }
         promenade.camera_avant = Some((orbite.distance, orbite.tangage, orbite.elevation));
         orbite.distance = 5.0;
         orbite.tangage = 0.3;
         orbite.elevation = REGARD;
         edition.disposition = Disposition::Perspective;
-        projet.info(
-            "Promenade : ZQSD pour marcher, Maj pour courir, clic droit pour tourner la caméra, P ou Échap pour sortir.",
-        );
+        projet.info(if promenade.support.is_some() {"Sur le pont : ZQSD / stick gauche pour marcher, Maj pour courir, P / Échap pour reprendre le poste arrière. Le navire poursuit sa route."} else {"Promenade : ZQSD pour marcher, Maj pour courir, clic droit pour tourner la caméra, P ou Échap pour sortir."});
     }
     // Sortie.
     if !edition.promenade && promenade.active {
         promenade.active = false;
         if let Some(e) = promenade.marcheur.take() {
-            commands.entity(e).despawn();
+            commands.entity(e).try_despawn();
         }
-        if let Some((d, t, e)) = promenade.camera_avant.take() {
+        let etait_embarque = promenade.support.take().is_some();
+        if let Some((d, t, e)) = promenade.camera_avant.take()
+            && (!etait_embarque || edition.navigation)
+        {
             orbite.distance = d;
             orbite.tangage = t;
             orbite.elevation = e;
@@ -703,6 +745,12 @@ fn basculer(
             .add_child(modele)
             .id();
         promenade.marcheur = Some(e);
+        if let Some(navire) = promenade.support {
+            commands
+                .entity(e)
+                .insert(ChildOf(navire))
+                .remove::<mcf_meteo::LaisseTraces>();
+        }
         promenade.allure = Allure::Arret;
     }
 }
@@ -747,6 +795,12 @@ fn marcher(
     enfants: Query<&Children>,
     mut lecteurs: Query<(&mut AnimationPlayer, &mut AnimationTransitions)>,
     mut plan: Gizmos<GizmosPlan>,
+    bateaux: Query<
+        (&mcf_navire::pont::PontPraticable, &Transform),
+        (With<super::navires::Bateau>, Without<Marcheur>),
+    >,
+    manettes: Query<&Gamepad>,
+    fenetres: Query<&Window>,
 ) {
     if !promenade.active {
         return;
@@ -756,7 +810,8 @@ fn marcher(
     let avant = Vec2::new(-s, -c);
     let droite = Vec2::new(c, -s);
     let mut d = Vec2::ZERO;
-    if !zone.clavier_ui {
+    let commandes_actives = !zone.clavier_ui && fenetres.iter().any(|f| f.focused);
+    if commandes_actives {
         for (k, v) in [
             (KeyCode::KeyW, avant),
             (KeyCode::KeyS, -avant),
@@ -767,8 +822,21 @@ fn marcher(
                 d += v;
             }
         }
+        if promenade.support.is_some()
+            && let Some(m) = manettes.iter().next()
+        {
+            let stick = m.left_stick();
+            if stick.length() > 0.12 {
+                d += droite * stick.x + avant * stick.y;
+            }
+            let camera = m.right_stick();
+            if camera.length() > 0.12 {
+                orbite.lacet -= camera.x * 1.8 * temps.delta_secs();
+                orbite.tangage = (orbite.tangage - camera.y * 1.3 * temps.delta_secs()).clamp(0.05, 1.55);
+            }
+        }
     }
-    if !zone.clavier_ui && touches.just_pressed(KeyCode::KeyC) {
+    if commandes_actives && promenade.support.is_none() && touches.just_pressed(KeyCode::KeyC) {
         promenade.sans_collisions = !promenade.sans_collisions;
         projet.info(if promenade.sans_collisions {
             "Promenade : physique des bâtiments coupée (C pour la remettre)."
@@ -776,13 +844,37 @@ fn marcher(
             "Promenade : physique des bâtiments active, on ne traverse plus les murs (C pour la couper)."
         });
     }
-    let court = touches.pressed(KeyCode::ShiftLeft) || touches.pressed(KeyCode::ShiftRight);
-    let allure = match (d.length_squared() > 0.0, court) {
+    let court = commandes_actives
+        && (touches.pressed(KeyCode::ShiftLeft)
+            || touches.pressed(KeyCode::ShiftRight)
+            || (promenade.support.is_some()
+                && manettes
+                    .iter()
+                    .next()
+                    .is_some_and(|m| m.pressed(GamepadButton::LeftThumb))));
+    let mut allure = match (d.length_squared() > 0.0, court) {
         (false, _) => Allure::Arret,
         (true, false) => Allure::Marche,
         (true, true) => Allure::Course,
     };
-    if allure != Allure::Arret {
+    let embarque = promenade.support.and_then(|e| bateaux.get(e).ok());
+    if let Some((pont, t)) = embarque {
+        if allure != Allure::Arret {
+            let local = t.rotation.inverse() * Vec3::new(d.x, 0.0, d.y);
+            let direction = local.xz().normalize_or_zero();
+            let vitesse = if court { COURSE } else { MARCHE };
+            let avant = promenade.pied_local;
+            promenade.pied_local = pont.deplacer(avant, direction * vitesse * temps.delta_secs().min(0.1));
+            if promenade.pied_local.distance_squared(avant) < 1e-8 {
+                allure = Allure::Arret;
+            } else {
+                let voulu = bevy::math::ops::atan2(direction.x, direction.y);
+                let ecart = (voulu - promenade.cap + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+                    - std::f32::consts::PI;
+                promenade.cap += ecart * (temps.delta_secs() * 12.0).min(1.0);
+            }
+        }
+    } else if allure != Allure::Arret {
         let d = d.normalize();
         let v = if allure == Allure::Course { COURSE } else { MARCHE };
         let dt = temps.delta_secs().min(0.1);
@@ -830,8 +922,13 @@ fn marcher(
         promenade.cap += ecart * (dt * 12.0).min(1.0);
     }
     let p = promenade.position;
-    let h = hauteur_pieds(&mut projet.carte, p, f64::from(orbite.cible.y)) as f32;
-    let pied = Vec3::new(p[0] as f32, h, p[1] as f32);
+    let pied = if let Some((_, t)) = embarque {
+        t.transform_point(promenade.pied_local)
+    } else {
+        let h = hauteur_pieds(&mut projet.carte, p, f64::from(orbite.cible.y)) as f32;
+        Vec3::new(p[0] as f32, h, p[1] as f32)
+    };
+    promenade.position = [f64::from(pied.x), f64::from(pied.z)];
     // Caméra : la cible suit le personnage (la caméra 3D remet sa hauteur au sol, `elevation` = hauteur du regard).
     orbite.cible = pied;
     orbite.elevation = REGARD;
@@ -847,7 +944,11 @@ fn marcher(
         return;
     };
     if let Ok(mut t) = racines.get_mut(racine) {
-        t.translation = pied;
+        t.translation = if embarque.is_some() {
+            promenade.pied_local
+        } else {
+            pied
+        };
         t.rotation = Quat::from_rotation_y(promenade.cap);
     }
     // Clip selon l'allure (fondu 0,2 s).
@@ -868,15 +969,12 @@ fn marcher(
 /// Demi-pointure : les pieds se posent sur le point le plus haut du sol dans ce rayon (m), pour qu'aucun ne
 /// s'enfonce dans une bosse du terrain.
 const DEMI_PIED_M: f64 = 0.12;
-/// Surélévation de la chaussée et des trottoirs au-dessus du terrain terrassé (maillages de `scene`, 10 à 12 cm).
-const DESSUS_VOIRIE_M: f64 = 0.11;
 
 /// Altitude où poser les pieds : le sol **affiché** (triangles du maillage, pas l'interpolation bilinéaire qui
-/// passait jusqu'à plusieurs centimètres sous la surface vue), au plus haut sous les deux pieds, plus la chaussée
-/// sur une route ou un carrefour (sinon les pieds s'enfonçaient de 10 cm dans l'asphalte). Dans une grotte ou un
-/// tunnel, le sol de l'ouvrage s'il est plus proche de l'altitude précédente `y` que le terrain au-dessus.
+/// passait jusqu'à plusieurs centimètres sous la surface vue), au plus haut sous les deux pieds, ou le sol
+/// dans le volume praticable d'une grotte ou d'un tunnel. Une ouverture n'a plus de collision de terrain ;
+/// au-dessus d'un tunnel couvert, le personnage garde le terrain, sans être téléporté sous terre.
 fn hauteur_pieds(carte: &mut mcf_carte::Carte, p: P2, y: f64) -> f64 {
-    let profils = carte.manifeste.profils;
     let d = carte.derive();
     let t = &d.terrain;
     let mut h = t.hauteur_maillage(p);
@@ -886,17 +984,18 @@ fn hauteur_pieds(carte: &mut mcf_carte::Carte, p: P2, y: f64) -> f64 {
     let mut sous_terre: Option<f64> = None;
     for g in d.grottes.values() {
         if let Some(s) = g.sol(p)
-            && s < h - 0.5
-            && (y - s).abs() < (y - sous_terre.unwrap_or(h)).abs()
+            && let Some((ecart, _)) = g.proche(p)
+            && g.voute(ecart) >= 1.8
+            && y >= s - 0.6
+            && y + 1.65 <= s + g.voute(ecart) + 0.15
+            && (g.perce(p, h, 0.25) || y < h - 0.5)
+            && sous_terre.is_none_or(|ancien| (y - s).abs() < (y - ancien).abs())
         {
             sous_terre = Some(s);
         }
     }
     if let Some(s) = sous_terre {
         return s;
-    }
-    if d.geo.sur_emprise(p, &profils) {
-        h += DESSUS_VOIRIE_M;
     }
     h
 }
@@ -905,6 +1004,37 @@ fn hauteur_pieds(carte: &mut mcf_carte::Carte, p: P2, y: f64) -> f64 {
 mod tests {
     use super::*;
     use mcf_carte::{Batiment, Carte, Famille, Manifeste, Origine, batiments::empreinte_rectangle};
+
+    #[test]
+    fn entree_du_tunnel_franchissable_sans_aspirer_le_personnage_sur_le_toit() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("tunnel", 256.0)).expect("carte");
+        for z in 0..c.relief.nz {
+            for x in 0..c.relief.nx {
+                let p = c.relief.position(x, z);
+                c.relief.h[z * c.relief.nx + x] = ((p[0] + 15.0) * 0.3).max(0.0) as f32;
+            }
+        }
+        let id = c
+            .creuser_grotte(
+                &[[-20.0, 0.0], [30.0, 0.0]],
+                mcf_carte::paysage::GenreSouterrain::Tunnel,
+                (6.0, 4.0),
+                None,
+            )
+            .expect("tunnel");
+        c.modifier("Sol du tunnel", |tx| {
+            tx.paysage().grottes.get_mut(&id).expect("grotte").sols = vec![0.0, 0.0];
+            Ok(())
+        })
+        .expect("sol");
+        let mut y = 0.0;
+        for x in -24..=5 {
+            y = hauteur_pieds(&mut c, [f64::from(x), 0.0], y);
+            assert!(y.abs() < 0.01, "terrain fantôme à x={x} : {y}");
+        }
+        let toit = c.derive().terrain.hauteur_maillage([15.0, 0.0]);
+        assert!(hauteur_pieds(&mut c, [15.0, 0.0], toit) >= toit - 0.1);
+    }
 
     /// Carte avec un bloc de 10 × 10 m centré en (0, 0), tourné de `cap` degrés.
     fn carte(cap: f64) -> Carte {

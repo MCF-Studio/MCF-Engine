@@ -181,10 +181,18 @@ fn touches(
     }
 }
 
-/// Pluie, neige et océan : seulement dans la vue 3D (sinon la vue Plan, orthographique, les dessinerait aussi).
+/// Pluie, neige, océan et embruns : seulement dans la vue 3D.
+#[allow(clippy::type_complexity)]
 fn couche_3d(
     mut commands: Commands,
-    nouveaux: Query<Entity, Or<(Added<SurfaceOcean>, Added<MeshMaterial3d<MateriauPrecipitations>>)>>,
+    nouveaux: Query<
+        Entity,
+        Or<(
+            Added<SurfaceOcean>,
+            Added<MeshMaterial3d<MateriauPrecipitations>>,
+            Added<MeshMaterial3d<mcf_meteo::embruns::MateriauEmbruns>>,
+        )>,
+    >,
 ) {
     for e in &nouveaux {
         commands.entity(e).insert(RenderLayers::layer(COUCHE_3D));
@@ -250,7 +258,15 @@ fn preparer_materiaux(
             warn!("matériau de surface absent : pas de version météo");
             continue;
         };
-        let m = meteo.add(materiau_meteo(base.clone(), porosite, flaques, &carte));
+        let mut materiau = materiau_meteo(base.clone(), porosite, flaques, &carte);
+        // Le fond marin est une propriété du sol, jamais déduite de l'altitude d'un objet.
+        materiau.extension.marin.w = f32::from(
+            h == &surfaces.herbe
+                || h == &surfaces.terre
+                || h == &surfaces.asphalte
+                || h == &surfaces.trottoir,
+        );
+        let m = meteo.add(materiau);
         table.0.insert(h.id(), m);
     }
 }

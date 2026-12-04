@@ -71,12 +71,21 @@ pub fn declarer_source(app: &mut App) {
 
 pub struct NaviresPlugin;
 
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct CommandesNavigation;
+
 impl Plugin for NaviresPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((McfNavirePlugin, McfNavireRenduPlugin))
             .configure_sets(FixedUpdate, SimulationNavires.in_set(crate::moteur::CARTE))
             .init_resource::<Navigation>()
-            .add_systems(Update, (basculer, piloter).chain().in_set(crate::moteur::CARTE));
+            .add_systems(
+                Update,
+                (basculer, piloter)
+                    .chain()
+                    .in_set(CommandesNavigation)
+                    .in_set(crate::moteur::CARTE),
+            );
     }
 }
 
@@ -97,6 +106,15 @@ pub struct Navigation {
     camera_avant: Option<(f32, f32, f32)>,
     /// Mode expert : le joueur règle lui-même les voiles (sinon l'équipage les règle).
     expert: bool,
+}
+
+impl Navigation {
+    /// Navire piloté, seulement pendant la navigation.
+    pub(super) fn navire_pilote(&self) -> Option<Entity> {
+        self.active
+            .then(|| self.bateaux.get(self.pilote).copied())
+            .flatten()
+    }
 }
 
 /// Vitesse de manœuvre des voiles en mode expert (degrés par seconde), celle de l'équipage.
@@ -165,6 +183,8 @@ fn chercher_eau(carte: &mut Carte, niveau: f64, depart: P2, rayon_max: f64) -> O
 fn basculer(
     mut commands: Commands,
     touches: Res<ButtonInput<KeyCode>>,
+    manettes: Query<&Gamepad>,
+    fenetres: Query<&Window>,
     zone: Res<ZoneVues>,
     assets: Res<AssetServer>,
     mut nav: ResMut<Navigation>,
@@ -173,9 +193,16 @@ fn basculer(
     mut orbite: ResMut<Orbite>,
     mut bateaux: Query<(&GlobalTransform, &mut Barre), With<Bateau>>,
 ) {
-    if !zone.clavier_ui
+    if fenetres.iter().any(|f| f.focused)
+        && !zone.clavier_ui
         && (touches.just_pressed(KeyCode::KeyN)
-            || (edition.navigation && touches.just_pressed(KeyCode::Escape)))
+            || (edition.navigation
+                && !edition.promenade
+                && (touches.just_pressed(KeyCode::Escape)
+                    || manettes
+                        .iter()
+                        .next()
+                        .is_some_and(|m| mcf_navire::entree::CommandesManette::lire(m).quitter))))
     {
         edition.navigation = !edition.navigation;
     }
@@ -286,8 +313,12 @@ fn basculer(
 }
 
 /// Barre et toile du navire piloté ; la caméra le suit.
+#[allow(clippy::too_many_arguments)]
 fn piloter(
     touches: Res<ButtonInput<KeyCode>>,
+    manettes: Query<&Gamepad>,
+    fenetres: Query<&Window>,
+    edition: Res<Edition>,
     temps: Res<Time>,
     zone: Res<ZoneVues>,
     mut nav: ResMut<Navigation>,
@@ -299,9 +330,24 @@ fn piloter(
     if !nav.active || nav.bateaux.is_empty() {
         return;
     }
+    if edition.promenade {
+        if let Ok((_, mut barre)) = bateaux.get_mut(nav.bateaux[nav.pilote]) {
+            barre.barre = 0.0;
+        }
+        return;
+    }
+    // Sans focus, la barre revient au centre et aucun axe de manette ne reste actif.
+    let commandes_actives = !zone.clavier_ui && fenetres.iter().any(|f| f.focused);
     let dt = temps.delta_secs();
+    let manette = manettes
+        .iter()
+        .next()
+        .map(mcf_navire::entree::CommandesManette::lire)
+        .unwrap_or_default();
     // M : touche physique M en QWERTY, Semicolon (marquée M) en AZERTY.
-    if !zone.clavier_ui && (touches.just_pressed(KeyCode::KeyM) || touches.just_pressed(KeyCode::Semicolon)) {
+    if commandes_actives
+        && (touches.just_pressed(KeyCode::KeyM) || touches.just_pressed(KeyCode::Semicolon) || manette.expert)
+    {
         nav.expert = !nav.expert;
         projet.info(if nav.expert {
             "Navigation experte : A / E bordent / choquent les voiles (touches AZERTY), le tableau montre ce que              le réglage donne."
@@ -309,7 +355,7 @@ fn piloter(
             "Navigation simple : l'équipage règle les voiles tout seul."
         });
     }
-    if !zone.clavier_ui && touches.just_pressed(KeyCode::Tab) {
+    if commandes_actives && (touches.just_pressed(KeyCode::Tab) || manette.suivant) {
         let pilote = nav.pilote;
         if let Ok((_, mut b)) = bateaux.get_mut(nav.bateaux[pilote]) {
             b.barre = 0.0;
@@ -319,8 +365,8 @@ fn piloter(
     let Ok((t, mut b)) = bateaux.get_mut(nav.bateaux[nav.pilote]) else {
         return;
     };
-    if !zone.clavier_ui {
-        let mut voulu = 0.0;
+    if commandes_actives {
+        let mut voulu = manette.barre;
         if touches.pressed(KeyCode::KeyA) {
             voulu -= 1.0;
         }
@@ -328,20 +374,27 @@ fn piloter(
             voulu += 1.0;
         }
         // La barre se manœuvre (≈ 1,5 s de butée à butée), elle ne saute pas ; relâchée, elle revient au centre.
-        b.barre += (voulu - b.barre).clamp(-1.4 * dt, 1.4 * dt);
+        b.barre += (voulu.clamp(-1.0, 1.0) - b.barre).clamp(-1.4 * dt, 1.4 * dt);
+        b.voilure = (b.voilure + manette.toile * 0.35 * dt).clamp(0.0, 1.0);
+        orbite.lacet -= manette.camera.x * 1.8 * dt;
+        orbite.tangage = (orbite.tangage - manette.camera.y * 1.3 * dt).clamp(0.05, 1.55);
         if touches.pressed(KeyCode::KeyW) {
             b.voilure = (b.voilure + 0.35 * dt).min(1.0);
         }
         if touches.pressed(KeyCode::KeyS) {
             b.voilure = (b.voilure - 0.35 * dt).max(0.0);
         }
+    } else {
+        b.barre += (-b.barre).clamp(-1.4 * dt, 1.4 * dt);
     }
     b.reglage_auto = !nav.expert;
     // Mode expert : border (A, touche physique Q) ramène les voiles vers l'axe, choquer (E) les ouvre du côté sous
     // le vent ; au virement, le côté change avec le vent.
-    if nav.expert && !zone.clavier_ui {
-        let sens =
-            touches.pressed(KeyCode::KeyE) as i32 as f32 - touches.pressed(KeyCode::KeyQ) as i32 as f32;
+    if nav.expert && commandes_actives {
+        let sens = (touches.pressed(KeyCode::KeyE) as i32 as f32
+            - touches.pressed(KeyCode::KeyQ) as i32 as f32
+            + manette.reglage)
+            .clamp(-1.0, 1.0);
         if sens != 0.0
             && let Ok((mut navire, Some(etat))) = navires.get_mut(nav.bateaux[nav.pilote])
         {
@@ -427,7 +480,9 @@ fn nom_allure(a: Allure) -> &'static str {
 /// Tableau de bord du navire piloté.
 pub fn tableau(
     mut contexts: EguiContexts,
+    mut volume: ResMut<mcf_core::son_mobilite::VolumeMobilite>,
     nav: Res<Navigation>,
+    edition: Res<Edition>,
     zone: Res<ZoneVues>,
     bateaux: Query<(
         &Bateau,
@@ -446,7 +501,12 @@ pub fn tableau(
     };
     let ctx = contexts.ctx_mut()?;
     egui::Window::new("⛵ Navigation")
-        .default_pos(egui::pos2(zone.rect.min.x + 12.0, zone.rect.max.y - 230.0))
+        .default_pos(egui::pos2(
+            zone.rect.min.x + 12.0,
+            (zone.rect.max.y - 520.0).max(zone.rect.min.y + 12.0),
+        ))
+        .max_height((zone.rect.height() - 24.0).max(160.0))
+        .vscroll(true)
         .resizable(false)
         .collapsible(true)
         .show(ctx, |ui| {
@@ -457,6 +517,11 @@ pub fn tableau(
                 } else {
                     "· mode simple (M)"
                 });
+            });
+            ui.label(if edition.promenade {
+                "À pied sur le pont · P / Échap : reprendre le poste"
+            } else {
+                "P : quitter le poste arrière et marcher sur le pont"
             });
             match etat {
                 Some(e) => {
@@ -515,6 +580,9 @@ pub fn tableau(
                 ui.small("A border · E choquer (vert : bien réglée)");
             }
             ui.small("Rouge : vent apparent (celui des voiles) · bleu : vent réel");
+            ui.add(egui::Slider::new(&mut volume.0, 0.0..=1.0).text("Volume du véhicule"));
+            ui.small("Manette : stick gauche barre · RT / LT toile · stick droit caméra");
+            ui.small("A navire suivant · Y simple / expert · LB / RB border / choquer · B sortir");
             ui.small(
                 "Q / D barre · Z / S toile · M simple / expert · Tab navire suivant · N ou Échap : sortir",
             );

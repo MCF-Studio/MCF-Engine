@@ -756,6 +756,7 @@ mod tests {
     #[test]
     fn batiments_modelises_aller_retour_et_migration_v1() {
         let fiche = crate::catalogue::Fiche {
+            materiaux_enseigne: Vec::new(),
             id: "superette".into(),
             nom: "Supérette".into(),
             famille: Famille::Commerce,
@@ -783,6 +784,43 @@ mod tests {
         assert_eq!(b.decalage_y_m, -1.5);
         assert_eq!(b.modele.as_ref().map(|m| m.tangage_deg), Some(4.0));
         assert_eq!(c.batiments[&id].modele.as_ref().map(|m| m.cap_deg), Some(75.0));
+        c.modifier("Choisir l'enseigne", |tx| {
+            tx.batiment(id)
+                .and_then(|b| b.modele.as_mut())
+                .expect("modèle")
+                .enseigne = Some(batiments::Enseigne {
+                texte: "MCF MARCHÉ".into(),
+                ..Default::default()
+            });
+            Ok(())
+        })
+        .expect("enseigne");
+        let avec_enseigne = c.batiments[&id].clone();
+        c.annuler();
+        assert!(
+            c.batiments[&id]
+                .modele
+                .as_ref()
+                .expect("modèle")
+                .enseigne
+                .is_none()
+        );
+        c.refaire();
+        assert_eq!(c.batiments[&id], avec_enseigne);
+        assert!(
+            c.modifier("Enseigne invalide", |tx| {
+                tx.batiment(id)
+                    .and_then(|b| b.modele.as_mut())
+                    .expect("modèle")
+                    .enseigne
+                    .as_mut()
+                    .expect("enseigne")
+                    .texte = "nom\ninvalide".into();
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(c.batiments[&id], avec_enseigne);
         let d = dossier_test("modeles");
         c.enregistrer(Some(&d)).expect("enregistrer");
         assert_eq!(Carte::ouvrir(&d).expect("ouvrir").batiments, c.batiments);

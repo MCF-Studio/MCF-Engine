@@ -41,6 +41,8 @@ pub mod eclaboussures;
 #[cfg(feature = "rendu")]
 pub mod embruns;
 pub mod etat;
+#[cfg(feature = "rendu")]
+pub mod gouttes;
 pub mod houle;
 #[cfg(feature = "rendu")]
 pub mod materiau_meteo;
@@ -57,6 +59,8 @@ pub mod orage;
 #[cfg(feature = "rendu")]
 pub mod precipitations;
 pub mod rivage;
+#[cfg(feature = "rendu")]
+pub mod sillages;
 pub mod son;
 pub mod surfaces;
 #[cfg(feature = "rendu")]

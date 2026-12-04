@@ -125,6 +125,16 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "Murs et barrières en ligne",
+        &[
+            ("Bibliothèque → Tracer une ligne…", "choisir le modèle à répéter"),
+            ("Glisser · ou deux clics", "définir le début et la fin du segment"),
+            ("Entrée", "poser toute la ligne en une seule annulation"),
+            ("R", "inverser le côté des éléments"),
+            ("Échap", "abandonner le trait, puis quitter l'outil"),
+        ],
+    ),
+    (
         "Promenade (P)",
         &[
             ("Z Q S D", "marcher (Maj : courir)"),
@@ -137,6 +147,7 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Q / D", "barre"),
             ("Z / S", "envoyer / réduire la toile"),
+            ("P", "marcher depuis le pont arrière / reprendre le poste"),
             ("Tab", "changer de navire"),
             ("M", "navigation simple / experte"),
             ("A / E", "border / choquer les voiles (experte)"),

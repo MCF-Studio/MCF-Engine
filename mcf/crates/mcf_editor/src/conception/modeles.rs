@@ -87,7 +87,14 @@ pub(super) fn charger(dossier: &Path) -> Catalogue {
         CatalogueBatiments::lire(&texte)
     };
     match lire() {
-        Ok(c) => {
+        Ok(mut c) => {
+            // Ancien catalogue livré : l'enseigne existe déjà dans le GLB de la supérette. Adaptation en
+            // mémoire pour garder le catalogue lisible par l'éditeur précédent pendant la mise à jour.
+            for f in &mut c.fiches {
+                if f.id == "superette" && f.materiaux_enseigne.is_empty() {
+                    f.materiaux_enseigne.push("M_SignSuperette_Lit".into());
+                }
+            }
             let racine = dossier.canonicalize().ok();
             let disponibles = c
                 .fiches
@@ -224,6 +231,10 @@ fn synchroniser(
                 if let Ok(mut tr) = transforms.get_mut(*e) {
                     *tr = t;
                 }
+                commands.entity(*e).insert(super::enseignes::EnseigneModele {
+                    materiaux: fiche.materiaux_enseigne.clone(),
+                    choix: m.enseigne.clone(),
+                });
             }
             autre => {
                 if let Some((e, _)) = autre {
@@ -234,6 +245,10 @@ fn synchroniser(
                 let e = commands
                     .spawn((
                         ModeleBatiment,
+                        super::enseignes::EnseigneModele {
+                            materiaux: fiche.materiaux_enseigne.clone(),
+                            choix: m.enseigne.clone(),
+                        },
                         WorldAssetRoot(scene),
                         // Mouillé, neige sur le dessus, givre : matériaux du modèle convertis par mcf_meteo.
                         mcf_meteo::ObjetMeteo,

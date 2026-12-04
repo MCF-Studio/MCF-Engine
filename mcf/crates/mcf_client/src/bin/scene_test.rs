@@ -39,6 +39,9 @@ fn main() -> AppExit {
                     ..default()
                 }),
         )
+        .add_plugins(mcf_core::utilisation::TempsUtilisationPlugin(
+            mcf_core::utilisation::Usage::Jeu,
+        ))
         .insert_resource(GlobalAmbientLight {
             color: Color::srgb(0.75, 0.82, 1.0),
             brightness: 600.0,

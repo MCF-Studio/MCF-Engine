@@ -58,7 +58,24 @@ Le bouton **Masquer/Afficher** retire temporairement l'objet de la scène 3D, du
 
 Caméra 3D : `WASD` pour se déplacer, `Shift` pour accélérer et clic droit maintenu pour regarder autour. Plan 2D : flèches pour le panoramique, `Q`/`E` ou la molette au-dessus du plan pour le zoom. La conception de carte 2D ↔ 3D est spécifiée dans [`../docs/SPEC_CONCEPTION_CARTE_2D_3D.md`](../docs/SPEC_CONCEPTION_CARTE_2D_3D.md).
 
-Les routes ont 7 classes (`sentier`, `chemin_terre`, `route`, `ruelle`, `rue`, `avenue`, `voie_rapide`) dont le profil (chaussée, trottoirs ou accotements) vient de `mcf_geo` : le plan 2D et la 3D affichent exactement les mêmes bandes, continues dans les virages. Elles peuvent être sélectionnées directement sur leur ruban, en 2D comme en 3D.
+Les routes se tracent par points et courbes, avec les classes et largeurs de `mcf_geo`. Leur revêtement est
+dessiné directement dans le matériau du terrain, en Plan comme en 3D, sans maillage superposé ni terrassement.
+L'inspecteur propose **Revêtement peint** (classe ou matériau choisi) et **Marquages au sol** (rives continues,
+séparations discontinues de 12 cm). Ces traits vectoriels gardent leur précision indépendamment de la grille de
+peinture manuelle de 50 cm. Le pinceau peut retoucher le résultat. Les trottoirs et bordures se placent comme
+objets. Les routes restent sélectionnables sur leur chaussée ; leur tracé s'enregistre et s'annule normalement.
+
+Dans l'inspecteur, **🔒 Verrouiller la route** conserve le dessin mais retire les poignées et aides d'édition.
+Le déplacement et la suppression sont refusés jusqu'au déverrouillage ; l'état est sauvegardé et annulable.
+Les axes verrouillés inchangés sont réutilisés lors des autres modifications du réseau. Les nouveaux raccords
+restent calculés pour permettre de tracer une rue qui rejoint une route verrouillée.
+
+**Options d’affichage** règle la distance maximale de la 3D, la portée du terrain détaillé et celle du dessin
+des routes / marquages. Le Plan reste complet. Les routes s'effacent progressivement avant leur limite, puis
+leur dessin n'est plus évalué. **Enregistrer ces options** conserve les réglages locaux au prochain lancement.
+Le banc `cargo run -p mcf_carte --example mesurer_routes_peintes` compare l'ancien index par rectangle et les
+intersections réelles d'une diagonale de 32 km ; un dossier neuf facultatif génère une carte de 8 km avec 300
+points de forme pour les contrôles visuels.
 
 Dans l’inspecteur d’une route, **+ Point final** et **− Point final** modifient le tracé (au minimum deux points), régénèrent les rubans 2D/3D, puis sont sauvegardés dans le `.mcfmap` lors de l’enregistrement explicite.
 | `cargo editor -- --scenes [dossier]` | Ouvre le moteur sur l'onglet Scènes. Gestionnaire de scènes (projet `mcf/jeu` par défaut) : liste, hiérarchie (glisser pour reparenter), inspecteur, `➕ Ajouter` (modèles de la bibliothèque, lumières, caméra, apparition, zone, prefab), `Ctrl+S`, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+D`, `Suppr`, `Ctrl+P` aperçu. Spec : `docs/SPEC_GESTIONNAIRE_SCENES.md` |
@@ -92,7 +109,90 @@ d'ensemble comme en ville ; chargement de la scène ≈ 10 s.
 Prérequis : Rust ≥ 1.97.1 (MSVC sous Windows). Linux : `libasound2-dev libudev-dev libwayland-dev
 libxkbcommon-dev`.
 
-## Profils
+### Poser des murs et barrières en ligne
+
+Dans la bibliothèque, choisir un objet de décor puis **📏 Tracer une ligne…**. Tirer un segment dans le Plan
+ou la 3D (ou cliquer son début puis sa fin), examiner l'aperçu des boîtes, puis **Entrée** ou **Valider la ligne**.
+Les objets sont alignés dans le sens du trait et jointifs selon la boîte englobante de leurs maillages de collision,
+transformations et origine du modèle comprises. Sans maillage de collision, le panneau annonce le repli sur
+l'encombrement visuel. L'axe le plus long est choisi automatiquement ; X/Z permettent de le corriger et **R**
+inverse le côté du mur. Les éléments gardent leur taille : le reste en fin de trait est affiché et laissé libre.
+Le choix **Jointifs** colle les boîtes ; **Espacés** permet de saisir l'espace libre entre deux boîtes en mètres
+(de 0 à 1 000 m). L'aperçu et le nombre d'éléments se recalculent immédiatement.
+Au plus 500 objets par ligne ; **Ctrl+Z** annule toute la ligne, **Échap** abandonne le trait puis quitte l'outil.
+
+### Enseignes et paysage
+
+Sélectionner une supérette dans **Bâti / Ajuster** : l'inspecteur propose **Enseigne du commerce**, des modèles,
+un texte et deux couleurs. **Appliquer l’enseigne** modifie cette instance ; le bouton de rétablissement rend
+sa texture d'origine. Ces changements s'enregistrent avec la carte et s'annulent. Pour un futur bâtiment, sa fiche
+de catalogue déclare les noms glTF des matériaux concernés dans `materiaux_enseigne` ; aucun chemin libre
+n'est accepté. Sans déclaration, le modèle conserve son apparence d'origine.
+
+L'inspecteur d'une rivière signale les passages sous un relief montant : le creusement est limité à la profondeur
+du lit. Les cascades posées ont un panneau **Cascade · A / B** pour déplacer le haut et le pied le long du tracé,
+ajuster leurs altitudes ou les caler sur le terrain. En promenade, les entrées de souterrains sont franchissables
+sans recaler les pieds et la caméra sur le terrain situé au-dessus. La collision des parois reste celle de la v1,
+sans obstacle latéral.
+
+Sous la mer : sol sableux / rocheux, lumière filtrée, caustiques animées, brume et bloom modéré. Des herbiers et
+poissons décoratifs apparaissent à proximité ; **Options d’affichage / Vie marine** permet de les désactiver.
+Ils sont dérivés de la graine et du relief, sans ajout d'objets dans la carte.
+Le banc `cargo run -p mcf_carte --example validation_editeur_paysage -- <dossier neuf>` prépare une carte de
+contrôle avec deux enseignes, une colline traversée par une rivière, une cascade A/B, un tunnel et des fonds marins.
+
+### Installation locale et bâtiments affichés en blocs
+
+Le catalogue des bâtiments vérifie que chaque modèle reste sous la racine canonique de
+`assets/batiments`. Pour partager les assets entre le dépôt et une installation Windows, créer une jonction
+sur **tout le dossier `batiments`**, catalogue compris, comme pour `bibliotheque`. Des jonctions sur ses seuls
+sous-dossiers font sortir les modèles de cette racine : ils sont refusés et remplacés par des blocs, même de près.
+Une copie complète du dossier convient aussi. Relancer l'éditeur après correction : la disponibilité est lue au démarrage.
+
+## Temps d’utilisation et temps de jeu
+
+Dans la barre supérieure du moteur, **Temps d’utilisation** affiche le **Total d’utilisation** (éditeur
+et jeu additionnés), les cumuls **Éditeur** et **Jeu**, ainsi que la durée de la session en cours.
+Les cumuls survivent aux fermetures ; la session repart de zéro à chaque lancement.
+Le client principal affiche aussi son temps de jeu.
+Consultation sans ouvrir de fenêtre : `cargo editor -- --temps` ou
+`cargo run -p mcf_client --bin mcf_client -- --temps`, depuis `mcf/`.
+
+Le compteur commence avec cette fonctionnalité : il ne reconstitue pas les anciennes sessions.
+Il mesure le temps pendant lequel l’application reste ouverte, arrière-plan compris, et non le temps
+de saisie active. Les aperçus et promenades dans l’éditeur restent du temps **Éditeur** ; le client
+et `scene_test` comptent comme **Jeu**. Serveur dédié, benchmarks et génération de vignettes exclus.
+Chaque instance ouverte ajoute sa propre durée ; les sessions simultanées sont additionnées.
+
+Les cumuls sont locaux au compte utilisateur, indépendants du projet :
+`%LOCALAPPDATA%\MCF-Engine\utilisation.json` sous Windows,
+`$XDG_DATA_HOME/MCF-Engine/utilisation.json` ou `~/.local/share/MCF-Engine/utilisation.json` sous Linux.
+Sauvegarde toutes les 30 secondes sur un worker, file bornée, puis à la fermeture normale ; après
+un arrêt brutal, la partie non sauvegardée peut être perdue. Précision à la seconde entière.
+Un verrou interprocessus et un remplacement atomique évitent d’écraser les ajouts d’une autre instance.
+Un fichier invalide est conservé et l’erreur signalée dans le menu. Les autres instances sont prises
+en compte à la prochaine sauvegarde ; `--temps` lit le dernier état enregistré.
+
+Côté Rust : `mcf_core::utilisation::TempsUtilisationPlugin(Usage::Editeur)` installe la ressource
+`TempsUtilisation` (choisir `Usage::Jeu` dans le client) ; `session()`, `totaux()` et `erreur()`
+permettent sa consultation.
+Ce plugin est explicite et ne s’installe pas automatiquement avec `McfCorePlugin`.
+
+## Mesurer les maillages du terrain sans fenêtre
+
+Depuis `mcf/`, `./bench/terrain.ps1 -Carte <dossier>` construit le profil `bench-release` et effectue
+trois passages en lecture seule. La feature de développement `mesures` ajoute la commande
+`--mesurer-terrain <dossier>` à l’éditeur ; elle n’ouvre aucune fenêtre et ne compte pas comme une session.
+Le comparateur conserve une référence du code antérieur, vérifie l’égalité des maillages Plan/3D,
+puis mesure construction et recentrage avec et sans création du Plan. Centre, bords, routes et grottes
+de la carte fournissent les tuiles d’essai ; les trois variantes passent dans un ordre alterné.
+
+CSV, empreintes et configuration sont conservés dans `bench/results/terrain-<date>/` (non versionné).
+Le script rejette une campagne dont le terrain ou les fichiers principaux ont changé entre les passages.
+Les médianes de ce calcul CPU ne mesurent ni le FPS, ni les transferts GPU, ni l’activation ECS.
+La référence et le comparateur sont absents des builds ordinaires.
+
+## Profils de compilation
 
 - `dev` : notre code en `opt-level = 1`, Bevy et les dépendances en `3` (compilation rapide, jeu fluide).
 - `release` : LTO « thin », 1 unité de compilation.

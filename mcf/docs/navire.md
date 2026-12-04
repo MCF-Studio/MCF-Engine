@@ -41,6 +41,26 @@ et `Mouvement` (vitesses, pour le réseau).
 
 ## Eau et coque
 
+- **Passage des vagues (2026-12-04)** : résistance calculée dans le plan horizontal du cap et sur la verticale
+  du monde. Le freinage vertical de l'ancien repère incliné se transformait en force horizontale quand la
+  coque tanguait. Amortissement vertical porté de 2 700 à 6 000 N·s/m par m³ immergé pour limiter le rebond.
+  Aucun verrouillage de vitesse ni correction artificielle de position. Régression : coque de 14 m / 40 t,
+  lancée à 4 m/s, sans voiles, crête de face de 3 m, simulation de 12 s à 120 Hz : vitesse finale
+  **4,416 → 3,166 m/s**, vitesse verticale maximale **4,325 → 1,498 m/s** (eau calme : finale 3,276 m/s).
+  Le passage est vérifié sous deux caps, avec les tests de flottaison, gîte, dérive et gouvernail. Ces chiffres
+  décrivent un cas de régression synthétique, pas une validation hydrodynamique complète des modèles.
+
+- **Sillage (2026-12-04)** : écume peinte dans une texture locale R8 de 512² (pas de 50 cm), lue par le
+  matériau de l'océan. L'ancien ruban relevé de 25 cm ne suivait que Gerstner : la mer FFT le traversait.
+  L'écume suit maintenant la surface rendue, sans seconde nappe ni conflit de profondeur. Traces limitées
+  à 14 s et 512 par navire ; rasterisation plafonnée à un million de cellules par image.
+- **Étrave** : `rendu::ImpactEtrave` signale une entrée rapide dans une vague, calculée depuis
+  `Navire::eau_lue` (aucun sondage FFT ajouté). Dix bouffées par impact, délai minimal de 280 ms.
+  Les embruns externes fonctionnent avec `CameraMeteo` ; `EmbrunsVagues` ajoute les émissions du rivage.
+- **Objectif mouillé** : composant optionnel `mcf_meteo::gouttes::GouttesObjectif` sur la caméra 3D.
+  Une ou deux gouttes par choc fort à moins de 18 m, face à la gerbe et près du pont ; huit au maximum,
+  glissement puis disparition en 2 à 4 s. Réfraction de l'image, aucun passage de rendu lorsque tout est sec.
+
 - **L'eau n'entre jamais dans la coque** (`mcf_meteo::coques`) : `NavireAuto` pose un `CoqueEtanche` (profil de la
   coque mesuré sur ses triangles, 48 stations × 24 hauteurs, section exacte à chaque hauteur). Le shader de l'océan
   rejette la surface dans ce volume, et au-dessus du pavois dans l'emprise du pont : une vague plus haute que le
@@ -61,7 +81,7 @@ et `Mouvement` (vitesses, pour le réseau).
   voisines, 6 cm de décollement ; pas de sabord là où la coque ne couvre pas sa largeur) ; la lame qui passe le
   pavois tombe vers le pont. Rubans translucides, écume qui défile dans les UV (le matériau ne change jamais :
   le modifier à chaque image l'empêche d'être dessiné). Embruns `mcf_meteo` : gerbe au pavois, éclaboussure au
-  pied des filets (`Embruns::ajouter` ; il faut une caméra `EmbrunsVagues`). Le débordement (pont → mer par
+  pied des filets (`Embruns::ajouter` ; caméra `CameraMeteo` ou `EmbrunsVagues`). Le débordement (pont → mer par
   le pavois) n'est pas dessiné : il n'arrive que pont noyé, état à corriger par la physique.
   Essai : `MCF_PRESET=clair MCF_EAU_PONT=0.15 MCF_SUIVI=4.71,0.12,13` (de profil, au ras de l'eau). Vu d'en haut,
   les filets sont cachés sous la préceinte : le pont n'est qu'à 0,65 m de l'eau.
@@ -92,18 +112,76 @@ et `Mouvement` (vitesses, pour le réseau).
 - Dans l'éditeur (onglet Carte, ⛵ Naviguer / N) : M bascule simple / experte, A / E bordent / choquent (AZERTY),
   rose des vents (vent apparent rouge, réel bleu) dans le tableau.
 
+## Marcher à bord en mer
+
+En navigation, **P** ou le bouton « Marcher sur le pont » place le personnage au poste virtuel du pont arrière.
+ZQSD déplace le personnage par rapport à la caméra, Maj fait courir ; clic droit et molette règlent la vue.
+P ou Échap reprend la conduite du navire ; N quitte la navigation. Manette : X entre / sort de la promenade,
+B reprend le poste, stick gauche marche, stick droit caméra et clic du stick gauche course.
+
+Le bateau continue sa simulation et garde sa toile ; la barre revient au centre lorsque le joueur quitte le
+poste. Le personnage est enfant du navire, sa position est conservée dans son repère : translation, gîte et
+tangage l'entraînent sans recalculer les pieds sur le terrain ni sur la surface de la mer.
+
+`mcf_navire::pont::PontPraticable` construit une fois un index spatial borné depuis les vrais triangles du
+modèle. `NavireAuto::mots_passages` reconnaît les ponts, le château arrière et les escaliers, séparément des
+surfaces qui portent l'eau embarquée. Les pas sont sous-divisés, les obstacles arrêtent le corps et les
+bords gardent le personnage à bord. Attente, marche et course reprennent les animations de la promenade.
+Ce mode ne comprend pas encore de saut depuis le bord ni de nage.
+Les outils de cartographie sont désactivés à bord : un clic de promenade n'ajoute pas de route sous la mer.
+Validation : 36 tests navire, dont bord, obstacle, marches et trajet du château arrière au pont principal ;
+92 tests éditeur et contrôle visuel de l'appui dans la houle. Le trajet d'escalier automatisé est synthétique ;
+le point de départ réel est mesuré depuis le nœud `Chateau_Arriere` (3,05 m dans le repère du voilier pirate).
+
+### Manette à la barre
+
+Entrer dans la navigation avec le bouton « Naviguer » ou N, puis utiliser la première manette connectée :
+
+| Commande | Action |
+| --- | --- |
+| Stick gauche horizontal | Barre (zone morte, progression douce) |
+| RT / LT | Établir / réduire la toile, proportionnellement à la gâchette |
+| Stick droit | Tourner la caméra |
+| A / Y / B (position Xbox) | Navire suivant / simple ou expert / quitter la navigation |
+| LB / RB | Border / choquer en mode expert |
+
+Les commandes clavier restent disponibles. Hors focus ou pendant la saisie dans l'interface, aucune
+commande de navigation n'est appliquée et la barre revient au centre. Les gâchettes manœuvrent les voiles :
+les deux modèles actuels sont des voiliers. Adaptateur réutilisable : `mcf_navire::entree::CommandesManette`.
+Lecture analogique et boutons vérifiés par tests ; essai avec une manette physique encore à faire.
+
 ## Démo
 
 `cargo run -p mcf_navire --example demo_navire --release` — Q/D barre, Z/S toile, 1-5 météo, clic droit caméra.
 
+## Son dans l'éditeur
+
+En navigation, eau contre la coque, vent, toile qui faseye, craquements liés aux mouvements et chocs d'étrave.
+Le mixage du bateau est abaissé : fond de vent discret, passages de clapot espacés, petites gouttes et impacts
+ponctuels. Le bruit d'eau ne forme plus un souffle continu ; le synthétiseur de la voiture reste inchangé.
+Le bruit de toile est pondéré par la surface des voiles et la part réellement établie : nul lorsque les
+voiles sont serrées, transition lissée quand on établit ou réduit la toile. Les matériaux de coque ne reçoivent
+jamais les textures ni les caustiques du fond marin ; ce traitement exige un indicateur réservé au sol.
+Synthèse procédurale initiale, sans enregistrements ; ces modèles sont des voiliers, sans moteur.
+Volume commun voiture / bateau dans les tableaux de bord ; silence progressif hors focus, en pause ou
+à la sortie de navigation. Une voix à 48 kHz, blocs de 10 ms, paramètres lissés, limiteur doux.
+Le synthétiseur réutilisable vit dans `mcf_core::son_mobilite`, feature `son`, absente du serveur dédié.
+
 ## Mesures (2026-11-30, voilier pirate, captures)
+
+Validation du lot du 2026-12-04 : 6 tests `mcf_core` (dont extinction du bruit de toile serrée), 10 tests
+`mcf_meteo`, 33 tests `mcf_navire` et 92 tests éditeur réussis ; clippy sur toutes les cibles sans avertissement.
+Essais graphiques pirate / goélette en tempête, sillage et objectif mouillé : captures dans `mcf/target/`.
+Le post-traitement des gouttes passe explicitement après le tonemapping pour éviter une concurrence entre
+les textures source et destination. Coque contrôlée dans l'éditeur après exclusion du traitement de fond marin.
+Les vitesses de rendu affichées dans ces captures ne sont pas un banc avant / après.
 
 Construit : 105 m³, 37,9 t, 3 voiles / 117 m². Nuageux (vent 7 m/s), largue : 5,3 nd, gîte 3°. Tempête (vent
 15 m/s au mât), vent de travers : 11,6 nd, gîte 15°. 10 tests de physique.
 
 ## Pas encore fait
 
-Ombres des voiles (déformées seulement dans la passe principale), embruns d'étrave, collisions entre navires et
+Ombres des voiles (déformées seulement dans la passe principale), collisions entre navires et
 avec la côte, sillage plus blanc contre le soleil, cuisson du bois procédural du `.blend` en textures, la
 goélette.
 

@@ -253,6 +253,7 @@ impl Plugin for MoteurPlugin {
             EguiPlugin::default(),
             crate::polices::PolicesPlugin,
             crate::icone::IconePlugin,
+            mcf_core::utilisation::TempsUtilisationPlugin(mcf_core::utilisation::Usage::Editeur),
             NoyauMoteurPlugin { module: self.module },
         ));
         // Dès la construction : l'onglet ouvert au lancement crée ses caméras avant `Startup` (`OnEnter` de l'état
@@ -305,6 +306,7 @@ fn onglets(
     etat: Res<State<Module>>,
     mut suivant: ResMut<NextState<Module>>,
     mut style_pose: Local<bool>,
+    temps: Res<mcf_core::utilisation::TempsUtilisation>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     if !*style_pose {
@@ -339,6 +341,32 @@ fn onglets(
                         suivant.set(m);
                     }
                 }
+                ui.separator();
+                ui.menu_button("Temps d’utilisation", |ui| {
+                    use mcf_core::utilisation::duree_lisible;
+                    let totaux = temps.totaux();
+                    ui.label(format!(
+                        "Total d’utilisation : {}",
+                        duree_lisible(totaux.editeur_secondes.saturating_add(totaux.jeu_secondes))
+                    ));
+                    ui.label(format!(
+                        "Éditeur (cumul) : {}",
+                        duree_lisible(totaux.editeur_secondes)
+                    ));
+                    ui.label(format!("Jeu (cumul) : {}", duree_lisible(totaux.jeu_secondes)));
+                    ui.separator();
+                    ui.label(format!(
+                        "Cette session : {}",
+                        duree_lisible(temps.session().as_secs())
+                    ));
+                    ui.small("Temps d’ouverture, arrière-plan compris. Aperçus inclus dans l’éditeur.");
+                    if let Some(erreur) = temps.erreur() {
+                        ui.colored_label(
+                            egui::Color32::YELLOW,
+                            format!("Sauvegarde indisponible : {erreur}"),
+                        );
+                    }
+                });
             });
         });
     let reste = racine.available_rect_before_wrap();

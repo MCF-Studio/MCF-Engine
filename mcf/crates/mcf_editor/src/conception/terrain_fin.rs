@@ -65,11 +65,23 @@ impl Plugin for TerrainFinPlugin {
 fn suivre(
     mut commands: Commands,
     mut projet: ResMut<Projet>,
+    affichage: Res<super::affichage::Affichage>,
+    mut portees: Query<(&super::sol_peint::EmpriseTerrain, &mut VisibilityRange)>,
     orbite: Res<Orbite>,
     surfaces: Res<Surfaces>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut tuiles: ResMut<Tuiles>,
 ) {
+    for (_, mut p) in &mut portees {
+        let fondu = (affichage.detail_m * 0.15).min(FONDU_M);
+        if p.start_margin.end > 0.0 {
+            if p.start_margin.end != affichage.detail_m {
+                p.start_margin = (affichage.detail_m - fondu)..affichage.detail_m;
+            }
+        } else if p.end_margin.end != affichage.detail_m {
+            p.end_margin = (affichage.detail_m - fondu)..affichage.detail_m;
+        }
+    }
     let r: Revisions = projet.carte.revisions;
     let eau = projet.carte.manifeste.niveau_eau_m;
     projet.carte.derive();
@@ -140,7 +152,7 @@ fn suivre(
         Vec2::new(dx, dz).length()
     };
     // Retirer les tuiles éloignées.
-    let loin = PORTEE_FIN_M + 600.0;
+    let loin = affichage.detail_m + 600.0;
     tuiles.faites.retain(|&(i, j), e| {
         let garder = distance(i, j) < loin;
         if !garder {
@@ -148,11 +160,11 @@ fn suivre(
         }
         garder
     });
-    if hauteur > PORTEE_FIN_M {
+    if hauteur > affichage.detail_m {
         return;
     }
     // Fabriquer les tuiles manquantes, les plus proches d'abord.
-    let pres = PORTEE_FIN_M + 200.0;
+    let pres = affichage.detail_m + 200.0;
     let rayon = (pres / cote_m).ceil() as i64 + 1;
     let (ci, cj) = (
         ((oeil.x - t.origine[0] as f32) / cote_m).floor() as i64,
@@ -191,7 +203,7 @@ fn fabriquer(
     let (x0, z0) = (i * TUILE, j * TUILE);
     let xs: Vec<usize> = (x0..=(x0 + TUILE).min(t.nx - 1)).collect();
     let zs: Vec<usize> = (z0..=(z0 + TUILE).min(t.nz - 1)).collect();
-    let (_, trois_d) = super::scene::maillage_morceau(t, &xs, &zs, eau, &grottes);
+    let trois_d = super::scene::maillage_morceau_3d(t, &xs, &zs, eau, &grottes);
     let (mesh, transform) = super::scene::recentrer(trois_d);
     commands
         .spawn((

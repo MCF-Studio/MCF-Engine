@@ -136,6 +136,13 @@ pub struct ExtensionOcean {
     /// Demi-largeurs des profils des coques, `NX × NY` par coque, par paquets de 4.
     #[storage(106, read_only)]
     pub largeurs: Handle<ShaderBuffer>,
+    /// Densité d'écume des navires, directement lue par la mer.
+    #[texture(107)]
+    #[sampler(108)]
+    pub sillages: Handle<Image>,
+    /// Origine XZ, inverse de la taille et activation de la carte des sillages.
+    #[uniform(109)]
+    pub zone_sillages: Vec4,
 }
 
 impl MaterialExtension for ExtensionOcean {
@@ -199,6 +206,8 @@ impl Plugin for McfOceanPlugin {
         embedded_asset!(app, "ocean.wesl");
         crate::charger_bruit_wesl(app);
         crate::embruns::construire(app);
+        crate::sillages::construire(app);
+        app.add_plugins(crate::gouttes::McfGouttesPlugin);
         app.add_plugins((MaterialPlugin::<MateriauOcean>::default(), McfOceanFftPlugin))
             .register_type::<ReglagesOcean>()
             .init_resource::<ReglagesOcean>()
@@ -208,6 +217,7 @@ impl Plugin for McfOceanPlugin {
                 Update,
                 (mettre_a_jour_rivage, mettre_a_jour_ocean)
                     .chain()
+                    .after(crate::sillages::SystemeSillages::Emettre)
                     .after(MiseAJourMeteo),
             )
             // Après la propagation des transformations : la coque est à sa place de cette image.
@@ -242,7 +252,9 @@ fn creer_ocean(
     textures: Res<TexturesOcean>,
     mut images: ResMut<Assets<Image>>,
     mut tampons: ResMut<Assets<ShaderBuffer>>,
+    mut sillages: ResMut<crate::sillages::SillagesEau>,
 ) {
+    crate::sillages::creer_image(&mut sillages, &mut images);
     let coques = TamponsCoques {
         coques: tampons.add(ShaderBuffer::from(vec![[0.0_f32; 4]; TAILLE_COQUES])),
         largeurs: tampons.add(ShaderBuffer::from(vec![[0.0_f32; 4]; TAILLE_LARGEURS])),
@@ -257,6 +269,8 @@ fn creer_ocean(
         perceptual_roughness: 0.05,
         // F0 de l'eau ≈ 0,02 (réflectance 0,5 = F0 0,04).
         reflectance: 0.35,
+        double_sided: true,
+        cull_mode: None,
         ..default()
     };
     commandes.spawn((
@@ -272,6 +286,8 @@ fn creer_ocean(
                 rivage,
                 coques: coques.coques,
                 largeurs: coques.largeurs,
+                sillages: sillages.image.clone(),
+                zone_sillages: Vec4::ZERO,
             },
         })),
         Transform::IDENTITY,
@@ -416,11 +432,13 @@ fn mettre_a_jour_ocean(
     rivage: Res<ParametresRivage>,
     surfaces: Query<&MeshMaterial3d<MateriauOcean>, With<SurfaceOcean>>,
     mut materiaux: ResMut<Assets<MateriauOcean>>,
+    sillages: Res<crate::sillages::SillagesEau>,
 ) {
     let u = calculer_uniformes(&ocean, &etat, &reglages, &fft, &carte, &rivage);
     for m in &surfaces {
         if let Some(mut mat) = materiaux.get_mut(&m.0) {
             mat.extension.uniformes = u;
+            mat.extension.zone_sillages = sillages.zone;
         }
     }
 }

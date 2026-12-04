@@ -323,6 +323,12 @@ pub fn enregistrer(projet: &mut Projet, edition: &Edition) {
 
 /// Supprime la sélection (une seule étape d'historique).
 pub fn supprimer(projet: &mut Projet, edition: &mut Edition) {
+    if let Selection::Troncon(id) = edition.selection
+        && projet.carte.reseau.troncons.get(&id).is_some_and(|t| t.verrou)
+    {
+        projet.echec("Déverrouillez la route avant de la supprimer.");
+        return;
+    }
     let sel = std::mem::take(&mut edition.selection);
     let r = match &sel {
         Selection::Rien => return,
@@ -484,6 +490,15 @@ fn souris(
     // Vue où le glisser en cours a commencé (`Some(None)` : hors des vues).
     mut vue_glisse: Local<Option<Option<Vue>>>,
 ) {
+    // À bord, les clics règlent la promenade, pas le document de carte sous la mer.
+    if edition.promenade && edition.navigation {
+        projet.carte.fin_trait();
+        edition.curseur = None;
+        edition.vue_curseur = None;
+        edition.glisse = None;
+        edition.plan_pinceau = None;
+        return;
+    }
     let ctrl = touches.pressed(KeyCode::ControlLeft) || touches.pressed(KeyCode::ControlRight);
     let alt = touches.pressed(KeyCode::AltLeft) || touches.pressed(KeyCode::AltRight);
     let curseur = window.cursor_position();
@@ -816,6 +831,8 @@ fn souris(
                 }
             }
         }
+        // Le tracé, son aperçu et sa validation sont gérés ensemble par `pose_ligne`.
+        Outil::PoserLigne(_) => {}
         Outil::Lotir => {
             if appui {
                 // Un clic sur un bâtiment le sélectionne (pour le déplacer) au lieu de tout relotir.
@@ -907,7 +924,9 @@ fn selectionner(
         }
     }
     // 1. Poignées et tracé du tronçon sélectionné.
-    if let Selection::Troncon(id) = edition.selection {
+    if let Selection::Troncon(id) = edition.selection
+        && projet.carte.reseau.troncons.get(&id).is_some_and(|t| !t.verrou)
+    {
         let controle = projet
             .carte
             .reseau
@@ -1179,23 +1198,29 @@ pub fn dessiner_pentes(
     if cache.as_ref().is_none_or(|(r, _)| *r != revisions) {
         // `bypass_change_detection` : lire les dérivés ne modifie pas le projet.
         let carte = &mut projet.bypass_change_detection().carte;
+        let profils = carte.manifeste.profils;
+        let verrouilles: std::collections::HashSet<_> = carte
+            .reseau
+            .troncons
+            .iter()
+            .filter(|(_, t)| t.verrou)
+            .map(|(id, _)| *id)
+            .collect();
         let d = carte.derive();
         let mut traits = Vec::new();
         for (id, g) in &d.geo.troncons {
-            let Some(p) = d.altitudes.troncons.get(id) else {
+            if verrouilles.contains(id) {
                 continue;
-            };
-            for [a, b] in &p.trop_raide {
-                let n = ((b - a) / 2.0).ceil().max(1.0) as usize;
-                let pts: Vec<Vec3> = (0..=n)
-                    .filter_map(|k| {
-                        let s = a + (b - a) * k as f64 / n as f64;
-                        let q = mcf_geo::point_a(&g.axe, s)?;
-                        Some(Vec3::new(q[0] as f32, (p.altitude(s) + 0.7) as f32, q[1] as f32))
-                    })
-                    .collect();
-                if pts.len() >= 2 {
-                    traits.push(pts);
+            }
+            let limite = profils.get(g.classe).pente_max;
+            for seg in g.axe.windows(2) {
+                let h0 = d.terrain.hauteur(seg[0]);
+                let h1 = d.terrain.hauteur(seg[1]);
+                if (h1 - h0).abs() / mcf_geo::distance(seg[0], seg[1]).max(1e-6) > limite {
+                    traits.push(vec![
+                        Vec3::new(seg[0][0] as f32, h0 as f32 + 0.15, seg[0][1] as f32),
+                        Vec3::new(seg[1][0] as f32, h1 as f32 + 0.15, seg[1][1] as f32),
+                    ]);
                 }
             }
         }
@@ -1297,6 +1322,9 @@ fn inserer_point(projet: &mut Projet, id: Id, controle: &[P2], p: P2) {
             .troncons
             .get_mut(&id)
             .ok_or_else(|| "tronçon introuvable".to_string())?;
+        if t.verrou {
+            return Err("Route verrouillée".into());
+        }
         let rayon = mcf_carte::reseau::rayon_defaut(t.classe);
         t.points.insert(k, p);
         t.rayons.insert(k.min(t.rayons.len()), rayon);
@@ -1319,6 +1347,9 @@ fn supprimer_point(projet: &mut Projet, id: Id, index: usize, nombre: usize) {
             .troncons
             .get_mut(&id)
             .ok_or_else(|| "tronçon introuvable".to_string())?;
+        if t.verrou {
+            return Err("Route verrouillée".into());
+        }
         if index - 1 < t.points.len() {
             t.points.remove(index - 1);
             t.rayons.remove(index - 1);
@@ -1509,7 +1540,7 @@ fn clavier(
     mut edition: ResMut<Edition>,
 ) {
     // En conduite, le clavier est au véhicule (1 à 3 clignotants, R remettre sur les roues…), pas aux outils.
-    if zone.clavier_ui || edition.conduite {
+    if zone.clavier_ui || edition.conduite || (edition.promenade && edition.navigation) {
         return;
     }
     let ctrl = touches.pressed(KeyCode::ControlLeft) || touches.pressed(KeyCode::ControlRight);
@@ -1601,6 +1632,10 @@ fn clavier(
 
 /// R : tourne de `deg` le bâtiment en cours de pose, sinon les bâtiments sélectionnés (autour de leur centre).
 pub fn tourner_90(projet: &mut Projet, edition: &mut Edition, deg: f64) {
+    // R règle le côté de la rangée dans `pose_ligne`, sans tourner la sélection précédente.
+    if matches!(edition.outil, Outil::PoserLigne(_)) {
+        return;
+    }
     if matches!(edition.outil, Outil::Poser(_) | Outil::PoserObjet(_)) {
         edition.cap_pose = mcf_carte::batiments::normaliser_cap(edition.cap_pose + deg);
         projet.info(format!("Cap de pose : {:.0}°.", edition.cap_pose));
@@ -1638,6 +1673,7 @@ pub fn tourner_90(projet: &mut Projet, edition: &mut Edition, deg: f64) {
 
 /// Annule (et oublie une sélection qui ne correspondrait plus à rien).
 pub fn annuler(projet: &mut Projet, edition: &mut Edition) {
+    edition.enseigne_saisie = None;
     edition.points.clear();
     match projet.carte.annuler() {
         Some(l) => projet.info(format!("Annulé : {l}.")),
@@ -1648,6 +1684,7 @@ pub fn annuler(projet: &mut Projet, edition: &mut Edition) {
 
 /// Refait.
 pub fn refaire(projet: &mut Projet, edition: &mut Edition) {
+    edition.enseigne_saisie = None;
     match projet.carte.refaire() {
         Some(l) => projet.info(format!("Refait : {l}.")),
         None => projet.info("Rien à refaire."),
@@ -1828,6 +1865,7 @@ fn dessiner(
             .reseau
             .troncons
             .get(id)
+            .filter(|t| !t.verrou)
             .and_then(|t| carte.reseau.controle(t)),
         _ => None,
     };
@@ -2010,7 +2048,9 @@ fn dessiner(
             }
         }
         Selection::Troncon(id) => {
-            if let Some(g) = d.geo.troncons.get(id) {
+            if controle_sel.is_some()
+                && let Some(g) = d.geo.troncons.get(id)
+            {
                 dessus.linestrip(drape(terrain, &g.axe, false, 0.6), jaune);
             }
             if let Some((mut pts, _)) = controle_sel {

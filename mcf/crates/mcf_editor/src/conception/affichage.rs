@@ -1,0 +1,100 @@
+//! Options locales de portée d'affichage, indépendantes du contenu de la carte.
+
+use bevy::prelude::*;
+use bevy_egui::egui;
+
+#[derive(Resource, Clone)]
+pub struct Affichage {
+    pub distance_m: f32,
+    pub detail_m: f32,
+    pub routes_m: f32,
+    pub vie_marine: bool,
+    pub ouvert: bool,
+    message: String,
+}
+
+impl Default for Affichage {
+    fn default() -> Self {
+        Self {
+            distance_m: 40_000.0,
+            detail_m: 1000.0,
+            routes_m: 2000.0,
+            vie_marine: true,
+            ouvert: false,
+            message: String::new(),
+        }
+    }
+}
+
+impl Affichage {
+    fn chemin() -> Option<std::path::PathBuf> {
+        std::env::var_os("LOCALAPPDATA").map(|p| {
+            std::path::PathBuf::from(p)
+                .join("MCF-Engine")
+                .join("affichage.txt")
+        })
+    }
+
+    fn lire(texte: &str) -> Option<Self> {
+        let v: Vec<f32> = texte
+            .split_whitespace()
+            .map(str::parse)
+            .collect::<Result<_, _>>()
+            .ok()?;
+        if !(3..=4).contains(&v.len()) || !v.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        Some(Self {
+            distance_m: v[0].clamp(300.0, 40_000.0),
+            detail_m: v[1].clamp(100.0, 1500.0),
+            routes_m: v[2].clamp(100.0, 8000.0),
+            vie_marine: v.get(3).is_none_or(|v| *v >= 0.5),
+            ..default()
+        })
+    }
+
+    pub fn charger() -> Self {
+        Self::chemin()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .filter(|s| s.len() <= 128)
+            .and_then(|s| Self::lire(&s))
+            .unwrap_or_default()
+    }
+
+    pub fn panneau(&mut self, ctx: &egui::Context) {
+        if !self.ouvert {
+            return;
+        }
+        let mut ouvert = self.ouvert;
+        egui::Window::new("Options d’affichage").open(&mut ouvert).resizable(false).show(ctx, |ui| {
+            ui.label("Portées depuis la caméra 3D, en mètres. Le Plan reste complet.");
+            ui.add(egui::Slider::new(&mut self.distance_m, 300.0..=40_000.0).logarithmic(true).text("Distance d’affichage 3D"));
+            ui.add(egui::Slider::new(&mut self.detail_m, 100.0..=1500.0).text("Terrain détaillé"));
+            ui.add(egui::Slider::new(&mut self.routes_m, 100.0..=8000.0).logarithmic(true).text("Routes et marquages"));
+            ui.label("Au-delà de leur portée, les routes s’effacent progressivement et leur dessin n’est plus évalué.");
+            ui.checkbox(&mut self.vie_marine, "Vie marine : herbiers et poissons");
+            if ui.button("Enregistrer ces options").clicked() {
+                let r = Self::chemin().ok_or("Dossier des options indisponible".to_string()).and_then(|p| {
+                    std::fs::create_dir_all(p.parent().expect("dossier")).map_err(|e| e.to_string())?;
+                    std::fs::write(p, format!("{} {} {} {}\n", self.distance_m, self.detail_m, self.routes_m, u8::from(self.vie_marine))).map_err(|e| e.to_string())
+                });
+                self.message = r.map_or_else(|e| e, |()| "Options enregistrées pour les prochains lancements.".into());
+            }
+            ui.label(&self.message);
+        });
+        self.ouvert = ouvert;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_bornees_et_valeurs_invalides_refusees() {
+        assert!(Affichage::lire("NaN 100 200").is_none());
+        assert!(Affichage::lire("100 200").is_none());
+        let a = Affichage::lire("100000 -20 9000").expect("options");
+        assert_eq!((a.distance_m, a.detail_m, a.routes_m), (40000.0, 100.0, 8000.0));
+    }
+}

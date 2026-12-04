@@ -445,7 +445,10 @@ fn mettre_a_jour_embruns(
     mer: Option<Res<MerDuVent>>,
     carte: Res<CarteRivage>,
     parametres: Res<ParametresRivage>,
-    cameras: Query<&GlobalTransform, With<EmbrunsVagues>>,
+    cameras: Query<
+        (&GlobalTransform, Has<EmbrunsVagues>),
+        Or<(With<EmbrunsVagues>, With<crate::CameraMeteo>)>,
+    >,
     lumieres: Query<&DirectionalLight>,
     porteur: Option<Res<PorteurEmbruns>>,
     mut embruns: ResMut<Embruns>,
@@ -458,12 +461,14 @@ fn mettre_a_jour_embruns(
     };
     let dt = temps.delta_secs();
     let vent = meteo.vent();
-    let camera = cameras.iter().next().map(GlobalTransform::translation);
+    let camera = cameras.iter().next().map(|(t, vagues)| (t.translation(), vagues));
     match camera {
-        Some(c) if reglages.active => {
-            let bord = params_bord(&meteo, &parametres);
+        Some((c, vagues)) if reglages.active => {
             embruns.avancer(dt, vent, ocean.niveau);
-            embruns.semer(c.xz(), dt, &ocean, mer.as_deref(), &carte, &bord, vent, &reglages);
+            if vagues {
+                let bord = params_bord(&meteo, &parametres);
+                embruns.semer(c.xz(), dt, &ocean, mer.as_deref(), &carte, &bord, vent, &reglages);
+            }
         }
         _ => embruns.vider(),
     }

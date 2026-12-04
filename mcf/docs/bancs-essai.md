@@ -119,6 +119,25 @@ en ville dense, et meilleur que la solution réseau actuelle du jeu sous Godot s
 
 ## Résultats
 
+### 2026-12-04 — calibrage exploratoire de l’audit, hors tests A / B
+
+Trois passages en `bench-release`, 100 000 objets synthétiques, 20 modèles, huit matériaux, 200 lampes
+sans ombres, zone de 2 km, 1920 × 1080 réel, sans VSync, 40 s après 5 s de chauffe. Ryzen 7 3700X,
+16 Go, RTX 3060 Ti ; commit `e4ba6ebb2`, contexte complet et bruts dans
+`bench/results/audit-20261204-173659/` (non versionné).
+
+| Passage | FPS moyen | FPS 1 % low | Image p99 (ms) | Pire image (ms) | GPU moyen (ms) |
+|---|---:|---:|---:|---:|---:|
+| 1 | 113,9 | 41,2 | 23,593 | 26,333 | 3,892 |
+| 2 | 133,8 | 39,4 | 24,605 | 27,128 | 3,627 |
+| 3 | 145,3 | 34,8 | 25,586 | 48,159 | 3,808 |
+
+Zéro image sans focus/masquée. D’autres sessions installées du moteur étaient ouvertes ; CPU système
+moyen 59–63 %, aucune compilation pendant les mesures. **Pas une baseline sur machine au repos,
+pas un avant/après, aucune validation des tests A/B ni de la cible 32 km / 80 joueurs.**
+Rapport détaillé, dépendances, limites et suite :
+[`audit-optimisation-2026-12-04.md`](audit-optimisation-2026-12-04.md).
+
 Les tests A et B n'ont pas encore été mesurés. Chaque campagne ajoute ici : date, commit, matériel, tableau brut,
 conclusion.
 

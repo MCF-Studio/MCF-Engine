@@ -5,9 +5,12 @@
 //! mêmes maillages, seul le style change (couche de rendu « plan » à aplats, couche « 3D » éclairée). egui ne dessine
 //! aucune géométrie de carte : seulement les panneaux.
 
+mod affichage;
 pub mod bibliotheque;
 mod camera;
 mod conduite;
+mod enseignes;
+mod fonds_marins;
 
 pub use conduite::declarer_source as declarer_source_vehicule;
 mod copier;
@@ -18,19 +21,24 @@ mod distant;
 mod fichiers;
 mod gizmo;
 mod marqueurs;
+#[cfg(feature = "mesures")]
+pub(crate) mod mesure_terrain;
 mod meteo;
 mod modeles;
 pub mod navires;
 mod notifications;
 mod outils;
 mod paysage;
+mod pose_ligne;
 mod promenade;
 mod raccourcis;
 mod references;
 mod releve;
+mod routes_peintes;
 mod scene;
 mod semblables;
 mod sol_peint;
+mod sons;
 mod terrain_fin;
 mod textures;
 mod ui;
@@ -231,6 +239,8 @@ pub enum Outil {
     Poser(usize),
     /// Poser l'objet de la bibliothèque à cette place (décor : clic pour poser, R : tourner de 90°).
     PoserObjet(mcf_carte::bibliotheque::Place),
+    /// Aligner des objets sur un segment, puis valider la rangée entière.
+    PoserLigne(mcf_carte::bibliotheque::Place),
     /// Poser un marqueur (clic).
     Marqueur,
     /// Tracer une rivière de la source vers l'embouchure (clics, Entrée pour finir).
@@ -394,6 +404,8 @@ pub struct Edition {
     pub plan_pinceau: Option<f64>,
     /// Nom de voie en cours de saisie (tronçon, texte).
     pub nom_saisi: Option<(Id, String)>,
+    /// Enseigne en cours de saisie ; appliquée d'un seul geste.
+    pub enseigne_saisie: Option<(Id, mcf_carte::batiments::Enseigne)>,
     /// Calque de référence actif (réglages, outils Déplacer / Caler).
     pub reference_active: Option<Id>,
     /// Réglages du calque actif en cours de saisie : affichés en direct, écrits dans la carte (une étape
@@ -499,6 +511,7 @@ impl Default for Edition {
             duree_scene_ms: 0.0,
             plan_pinceau: None,
             nom_saisi: None,
+            enseigne_saisie: None,
             reference_active: None,
             reference_saisie: None,
             chemin_image: String::new(),
@@ -618,6 +631,8 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         erreur,
     })
     .insert_resource(edition)
+    .insert_resource(affichage::Affichage::charger())
+    .init_resource::<enseignes::Variantes>()
     .init_resource::<ZoneVues>()
     .init_resource::<fichiers::Dialogue>()
     .init_resource::<notifications::Notifications>()
@@ -638,11 +653,14 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         paysage::PaysagePlugin,
         marqueurs::MarqueursPlugin,
     ))
+    .add_plugins(sons::SonsPlugin)
     .add_plugins((
         sol_peint::SolPeintPlugin,
+        fonds_marins::FondsMarinsPlugin,
         conduite::ConduitePlugin,
         depart::DepartPlugin,
         semblables::SemblablesPlugin,
+        pose_ligne::PoseLignePlugin,
     ))
     .add_systems(
         OnEnter(crate::moteur::Module::Carte),
@@ -653,6 +671,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         (
             paysage::noms,
             ui::interface,
+            enseignes::personnaliser,
             meteo::fenetre,
             navires::tableau,
             conduite::tableau,

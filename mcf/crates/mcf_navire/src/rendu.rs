@@ -12,7 +12,7 @@ use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat};
 use bevy::shader::ShaderRef;
-use mcf_meteo::{MateriauMeteo, Ocean};
+use mcf_meteo::MateriauMeteo;
 
 use crate::physique::{Mouvement, Navire};
 use crate::voile::TypeVoile;
@@ -108,21 +108,148 @@ struct Trace {
 #[derive(Component, Debug, Default)]
 pub struct Sillage {
     traces: VecDeque<Trace>,
-    maillage: Option<(Entity, Handle<Mesh>)>,
+    immersion_etrave: Option<f32>,
+    repos_etrave: f32,
 }
 
-/// Hauteur du sillage au-dessus de la houle (m) : la mer du vent (FFT) ajoute des vagues de quelques dizaines de cm
-/// que la houle seule (seule assez rapide pour chaque sommet) ne connaît pas ; plus bas, elles le recouvrent.
-const HAUTEUR_SILLAGE_M: f32 = 0.25;
+/// Choc d'une vague contre l'étrave, réutilisable pour l'audio et la caméra.
+#[derive(Message, Debug, Clone, Copy)]
+pub struct ImpactEtrave {
+    /// Navire concerné.
+    pub navire: Entity,
+    /// Position de la gerbe à la surface de l'eau.
+    pub position: Vec3,
+    /// Direction de l'étrave dans le monde.
+    pub avant: Vec3,
+    /// Vitesse du navire au moment du choc.
+    pub vitesse: Vec3,
+    /// Intensité normalisée.
+    pub force: f32,
+}
+
+fn force_impact(immersion: f32, precedente: f32, dt: f32) -> f32 {
+    if !immersion.is_finite() || !precedente.is_finite() || !dt.is_finite() || dt <= 0.0 {
+        return 0.0;
+    }
+    let entree = (immersion - precedente) / dt;
+    if immersion > -0.15 && immersion < 1.8 && entree > 0.8 {
+        ((entree - 0.6) / 4.0).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+#[cfg(test)]
+mod tests_impacts {
+    use super::force_impact;
+    #[test]
+    fn gerbe_sur_entree_rapide_seulement() {
+        assert_eq!(force_impact(0.0, 0.0, 0.01), 0.0);
+        assert_eq!(force_impact(0.0, 0.1, 0.01), 0.0);
+        assert_eq!(force_impact(-2.0, -2.1, 0.01), 0.0);
+        assert_eq!(force_impact(3.0, 2.8, 0.01), 0.0);
+        assert_eq!(force_impact(f32::NAN, 0.0, 0.01), 0.0);
+        let doux = force_impact(0.02, 0.0, 0.02);
+        let fort = force_impact(0.1, 0.0, 0.02);
+        assert!(doux > 0.0 && fort > doux && fort <= 1.0);
+    }
+}
+
+fn detecter_impacts(
+    temps: Res<Time<Fixed>>,
+    mut navires: Query<(Entity, &Navire, &Transform, &Mouvement, &mut Sillage)>,
+    mut impacts: MessageWriter<ImpactEtrave>,
+) {
+    let dt = temps.delta_secs().max(0.001);
+    for (entite, n, t, m, mut s) in &mut navires {
+        s.repos_etrave = (s.repos_etrave - dt).max(0.0);
+        let Some(eau) = &n.eau_lue else { continue };
+        // La grille déjà lue par la physique inclut la mer FFT : aucun sondage supplémentaire.
+        let x = n.carene.max.x * 0.9;
+        let p = t.transform_point(Vec3::new(
+            x,
+            n.carene.min.y + (n.carene.max.y - n.carene.min.y) * 0.55,
+            0.0,
+        ));
+        let h = eau.hauteur(x, 0.0);
+        let immersion = h - p.y;
+        let precedent = s.immersion_etrave.replace(immersion);
+        let Some(precedent) = precedent else { continue };
+        let force = force_impact(immersion, precedent, dt);
+        if force > 0.0 && s.repos_etrave == 0.0 {
+            impacts.write(ImpactEtrave {
+                navire: entite,
+                position: Vec3::new(p.x, h + 0.05, p.z),
+                avant: t.rotation * Vec3::X,
+                vitesse: m.vitesse,
+                force,
+            });
+            s.repos_etrave = 0.28;
+        }
+    }
+}
+
+fn projeter_etrave(
+    mut impacts: MessageReader<ImpactEtrave>,
+    mut embruns: Option<ResMut<mcf_meteo::embruns::Embruns>>,
+    cameras: Query<&GlobalTransform, With<mcf_meteo::CameraMeteo>>,
+) {
+    let Some(embruns) = embruns.as_deref_mut() else {
+        return;
+    };
+    for i in impacts.read() {
+        if !cameras
+            .iter()
+            .any(|c| c.translation().distance_squared(i.position) < (180.0 * 180.0))
+        {
+            continue;
+        }
+        let lateral = Vec3::new(-i.avant.z, 0.0, i.avant.x).normalize_or_zero();
+        for k in 0..10 {
+            let cote = if k % 2 == 0 { -1.0 } else { 1.0 };
+            let g = k as f32 / 10.0;
+            embruns.ajouter(mcf_meteo::embruns::Bouffee {
+                position: i.position + lateral * cote * (0.25 + g * 0.6),
+                vitesse: i.vitesse * 0.35
+                    + lateral * cote * (1.0 + i.force * 3.0)
+                    + Vec3::Y * (1.8 + i.force * 3.5 + g),
+                age: 0.0,
+                vie: 0.6 + g * 0.35,
+                taille: 0.18 + i.force * 0.24,
+                force: (0.3 + i.force * 0.7).clamp(0.0, 1.0),
+                graine: g,
+            });
+        }
+    }
+}
+
+fn mouiller_objectif(
+    mut impacts: MessageReader<ImpactEtrave>,
+    mut cameras: Query<(&GlobalTransform, &mut mcf_meteo::gouttes::GouttesObjectif)>,
+) {
+    for i in impacts.read() {
+        for (c, mut gouttes) in &mut cameras {
+            let vers = i.position - c.translation();
+            // Seulement près du pont, face à la gerbe ; une vue aérienne reste sèche.
+            if vers.length_squared() < (18.0 * 18.0)
+                && vers.y > -6.0
+                && c.forward().dot(vers.normalize_or_zero()) > 0.35
+                && i.force > 0.2
+            {
+                gouttes.ajouter(i.position.x + i.position.z * 0.31, i.force);
+                if i.force > 0.65 {
+                    gouttes.ajouter(i.position.x * 0.77 + 3.0, i.force * 0.7);
+                }
+            }
+        }
+    }
+}
+
 /// Vitesse (m/s) à partir de laquelle le sillage est franc : 1,5 m/s ≈ 3 nœuds.
 const VITESSE_SILLAGE_FRANC: f32 = 1.5;
 
 /// Durée de vie d'une trace de sillage (s).
 const VIE_SILLAGE_S: f32 = 14.0;
-
-/// Matériau d'écume partagé.
-#[derive(Resource)]
-struct MateriauEcume(Handle<StandardMaterial>);
 
 /// Rendu des navires. Nécessite [`crate::McfNavirePlugin`], [`mcf_meteo::McfMeteoPlugin`] et, pour le sillage sur la
 /// houle, [`mcf_meteo::McfOceanPlugin`].
@@ -132,6 +259,9 @@ impl Plugin for McfNavireRenduPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "voile.wesl");
         app.add_plugins(MaterialPlugin::<MateriauVoile>::default())
+            .add_message::<ImpactEtrave>()
+            .add_systems(FixedUpdate, detecter_impacts.after(crate::SimulationNavires))
+            .add_systems(Update, (projeter_etrave, mouiller_objectif))
             .add_systems(Startup, creer_ecume)
             .init_resource::<crate::pavillon::ReglagesPavillon>()
             .register_type::<crate::pavillon::ReglagesPavillon>()
@@ -140,7 +270,7 @@ impl Plugin for McfNavireRenduPlugin {
                 (
                     crate::auto::construire,
                     voiles,
-                    sillage,
+                    sillage.in_set(mcf_meteo::sillages::SystemeSillages::Emettre),
                     crate::pavillon::animer,
                     crate::pavillon::orienter_girouettes,
                     preparer_pont_mouille,
@@ -154,11 +284,7 @@ impl Plugin for McfNavireRenduPlugin {
 }
 
 /// Texture d'écume : bruit de valeur fractal seuillé en filaments, répétable.
-fn creer_ecume(
-    mut commandes: Commands,
-    mut images: ResMut<Assets<Image>>,
-    mut materiaux: ResMut<Assets<StandardMaterial>>,
-) {
+fn creer_ecume(mut commandes: Commands, mut images: ResMut<Assets<Image>>) {
     const N: usize = 128;
     let hache = |x: i32, y: i32, o: u32| {
         let mut h = (x.rem_euclid(N as i32) as u32).wrapping_mul(0x9E37_79B9)
@@ -208,17 +334,7 @@ fn creer_ecume(
         ..ImageSamplerDescriptor::linear()
     });
     let texture = images.add(image);
-    commandes.insert_resource(TextureEcume(texture.clone()));
-    commandes.insert_resource(MateriauEcume(materiaux.add(StandardMaterial {
-        base_color: Color::srgba(0.95, 0.97, 1.0, 1.0),
-        base_color_texture: Some(texture),
-        alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 0.75,
-        reflectance: 0.3,
-        double_sided: true,
-        cull_mode: None,
-        ..default()
-    })));
+    commandes.insert_resource(TextureEcume(texture));
 }
 
 /// Voiles : matériau de tissu à la première image, puis uniformes (gonflement, faseyement, ris) et rotation des
@@ -328,136 +444,90 @@ fn voiles(
     }
 }
 
-/// Sillage : une trace à chaque demi-mètre parcouru, maillage refait chaque image sur la houle.
-#[allow(clippy::too_many_arguments)]
+/// Sillage en coordonnées monde, peint sur la vraie surface de l'océan (houle et FFT comprises).
 fn sillage(
-    mut commandes: Commands,
     temps: Res<Time>,
-    ocean: Option<Res<Ocean>>,
-    ecume: Option<Res<MateriauEcume>>,
-    mut maillages: ResMut<Assets<Mesh>>,
-    mut navires: Query<(&Navire, &GlobalTransform, &Mouvement, &mut Sillage)>,
+    carte: Option<ResMut<mcf_meteo::sillages::SillagesEau>>,
+    mut navires: Query<(
+        &Navire,
+        &GlobalTransform,
+        &Mouvement,
+        &mut Sillage,
+        Option<&InheritedVisibility>,
+    )>,
 ) {
-    let Some(ecume) = ecume else { return };
+    let Some(mut carte) = carte else { return };
     let dt = temps.delta_secs();
-    let eau = |x: f32, z: f32| ocean.as_ref().map_or(0.0, |o| o.hauteur(x, z));
-    for (navire, gt, m, mut s) in &mut navires {
+    for (navire, gt, m, mut s, visibilite) in &mut navires {
+        if visibilite.is_some_and(|v| !v.get()) {
+            continue;
+        }
         let c = &navire.carene;
         let largeur = c.max.z - c.min.z;
         let poupe = gt.transform_point(Vec3::new(c.min.x, 0.0, 0.0));
         let etrave = gt.transform_point(Vec3::new(c.max.x * 0.85, 0.0, 0.0));
-        let vitesse = Vec2::new(m.vitesse.x, m.vitesse.z).length();
+        let vitesse = m.vitesse.xz().length();
         let avant = gt.affine().transform_vector3(Vec3::X);
-        let direction = Vec2::new(avant.x, avant.z).normalize_or(Vec2::X);
+        let direction = avant.xz().normalize_or(Vec2::X);
         for t in &mut s.traces {
             t.age += dt;
         }
         while s.traces.front().is_some_and(|t| t.age > VIE_SILLAGE_S) {
             s.traces.pop_front();
         }
-        let p = Vec2::new(poupe.x, poupe.z);
-        if s.traces.back().is_none_or(|t| t.poupe.distance(p) > 0.5) && vitesse > 0.3 {
+        let p = poupe.xz();
+        // Une téléportation ne doit pas tracer une bande à travers toute la mer.
+        if s.traces.back().is_some_and(|t| t.poupe.distance(p) > 60.0) {
+            s.traces.clear();
+        }
+        if vitesse > 0.3 && s.traces.back().is_none_or(|t| t.poupe.distance(p) > 0.5) {
             s.traces.push_back(Trace {
                 poupe: p,
-                etrave: Vec2::new(etrave.x, etrave.z),
+                etrave: etrave.xz(),
                 direction,
                 vitesse,
                 age: 0.0,
             });
         }
-        // Maillage : sillage central derrière la poupe, deux bras de Kelvin depuis l'étrave (~19,5°).
-        let (mut pos, mut uv, mut col, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::<u32>::new());
-        let mut bande = |points: &[(Vec2, f32, f32)], pos: &mut Vec<[f32; 3]>| {
-            // (centre, demi-largeur, opacité) ; la bande suit la direction entre les points.
-            if points.len() < 2 {
-                return;
-            }
-            let base = pos.len() as u32;
-            for (i, (q, w, a)) in points.iter().enumerate() {
-                let suivant = points[(i + 1).min(points.len() - 1)].0;
-                let precedent = points[i.saturating_sub(1)].0;
-                let d = (suivant - precedent).normalize_or(Vec2::X);
-                let l = Vec2::new(-d.y, d.x) * *w;
-                for (k, cote) in [(0.0, -1.0), (1.0, 1.0)] {
-                    let x = *q + l * cote;
-                    pos.push([x.x, eau(x.x, x.y) + HAUTEUR_SILLAGE_M, x.y]);
-                    uv.push([x.x / 6.0, x.y / 6.0]);
-                    col.push([1.0, 1.0, 1.0, *a * (0.6 + 0.4 * k)]);
-                }
-            }
-            for i in 0..points.len() as u32 - 1 {
-                let a = base + i * 2;
-                idx.extend_from_slice(&[a, a + 2, a + 1, a + 1, a + 2, a + 3]);
-            }
-        };
+        while s.traces.len() > 512 {
+            s.traces.pop_front();
+        }
         let opacite = |t: &Trace| {
-            let vie = 1.0 - t.age / VIE_SILLAGE_S;
+            let vie = (1.0 - t.age / VIE_SILLAGE_S).clamp(0.0, 1.0);
             (t.vitesse / VITESSE_SILLAGE_FRANC).clamp(0.0, 1.0) * vie * vie
         };
-        let mut centre: Vec<(Vec2, f32, f32)> = s
+        let centre = s
             .traces
             .iter()
             .map(|t| (t.poupe, largeur * (0.3 + 0.12 * t.age), opacite(t)))
-            .collect();
-        centre.push((
-            p,
-            largeur * 0.3,
-            (vitesse / VITESSE_SILLAGE_FRANC).clamp(0.0, 1.0),
-        ));
-        bande(&centre, &mut pos);
+            .chain(std::iter::once((
+                p,
+                largeur * 0.3,
+                (vitesse / VITESSE_SILLAGE_FRANC).clamp(0.0, 1.0),
+            )));
+        let mut precedent = None;
+        for point in centre {
+            if let Some(p) = precedent {
+                carte.bande(p, point);
+            }
+            precedent = Some(point);
+        }
         for cote in [-1.0, 1.0] {
-            let bras: Vec<(Vec2, f32, f32)> = s
-                .traces
-                .iter()
-                .map(|t| {
-                    let lateral = Vec2::new(-t.direction.y, t.direction.x) * cote;
-                    let ecart = largeur * 0.5 + t.age * t.vitesse * 0.35;
-                    (t.etrave + lateral * ecart, 0.5 + 0.12 * t.age, opacite(t) * 0.8)
-                })
-                .collect();
-            bande(&bras, &mut pos);
-        }
-        // Rien à dessiner (navire arrêté depuis longtemps) : sillage masqué, pas de maillage vide.
-        if idx.is_empty() {
-            if let Some((e, _)) = &s.maillage {
-                commandes.entity(*e).insert(Visibility::Hidden);
-            }
-            continue;
-        }
-        if let Some((e, _)) = &s.maillage {
-            commandes.entity(*e).insert(Visibility::Inherited);
-        }
-        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-        let n = pos.len();
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n]);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
-        mesh.insert_indices(Indices::U32(idx));
-        match &s.maillage {
-            Some((_, h)) => {
-                if let Some(mut m) = maillages.get_mut(h) {
-                    *m = mesh;
+            let bras = s.traces.iter().map(|t| {
+                let lateral = Vec2::new(-t.direction.y, t.direction.x) * cote;
+                let ecart = largeur * 0.5 + t.age * t.vitesse * 0.35;
+                (t.etrave + lateral * ecart, 0.5 + 0.12 * t.age, opacite(t) * 0.8)
+            });
+            let mut precedent = None;
+            for point in bras {
+                if let Some(p) = precedent {
+                    carte.bande(p, point);
                 }
-            }
-            None => {
-                let h = maillages.add(mesh);
-                let e = commandes
-                    .spawn((
-                        Name::new("Sillage"),
-                        Mesh3d(h.clone()),
-                        MeshMaterial3d(ecume.0.clone()),
-                        Transform::IDENTITY,
-                        NotShadowCaster,
-                        bevy::camera::visibility::NoFrustumCulling,
-                    ))
-                    .id();
-                s.maillage = Some((e, h));
+                precedent = Some(point);
             }
         }
     }
 }
-
 /// Nappe d'eau embarquée d'un navire (enfant du navire, repère du navire).
 #[derive(Component)]
 pub struct NappePont {

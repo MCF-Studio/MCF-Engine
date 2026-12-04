@@ -17,6 +17,8 @@ pub const ANNEAU_M: f64 = 8.0;
 /// Géométrie d'un tronçon.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GeoTroncon {
+    /// Entrées exactes du calcul de l'axe, pour réutiliser une route verrouillée sans arrondir ses points à nouveau.
+    controle: (Vec<P2>, Vec<f64>),
     /// Classe.
     pub classe: ClasseRoute,
     /// Axe complet discrétisé (de nœud à nœud).
@@ -109,15 +111,30 @@ fn direction(a: P2, b: P2) -> P2 {
 
 /// Calcule toute la géométrie du réseau.
 pub fn calculer(reseau: &Reseau, profils: &TableProfils) -> GeoReseau {
+    calculer_depuis(reseau, profils, None)
+}
+
+/// Conserve les axes verrouillés inchangés. Les raccords restent recalculés pour accepter les nouvelles rues.
+pub fn calculer_depuis(reseau: &Reseau, profils: &TableProfils, precedent: Option<&GeoReseau>) -> GeoReseau {
     let mut geo = GeoReseau::default();
     for (id, t) in &reseau.troncons {
-        let Some(axe) = reseau.axe(*id) else { continue };
+        let Some(controle) = reseau.controle(t) else {
+            continue;
+        };
+        let ancien = precedent
+            .and_then(|g| g.troncons.get(id))
+            .filter(|g| t.verrou && g.controle == controle);
+        let axe = ancien.map_or_else(
+            || mcf_geo::discretiser(&controle.0, &controle.1, mcf_geo::ECART_CORDE_M),
+            |g| g.axe.clone(),
+        );
         if axe.len() < 2 {
             continue;
         }
         geo.troncons.insert(
             *id,
             GeoTroncon {
+                controle,
                 classe: t.classe,
                 longueur: mcf_geo::longueur(&axe),
                 axe,

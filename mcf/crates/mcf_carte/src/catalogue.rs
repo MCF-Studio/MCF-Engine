@@ -29,6 +29,9 @@ const NIVEAU_M: f64 = 3.0;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fiche {
+    /// Matériaux glTF à remplacer par l'enseigne choisie (vide : aucune enseigne).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub materiaux_enseigne: Vec<String>,
     /// Identifiant sûr (référencé par les bâtiments posés).
     pub id: String,
     /// Nom affiché.
@@ -50,6 +53,14 @@ pub struct Fiche {
 impl Fiche {
     /// Vérifie la fiche.
     pub fn valider(&self) -> Result<(), String> {
+        if self.materiaux_enseigne.len() > 8
+            || self
+                .materiaux_enseigne
+                .iter()
+                .any(|n| n.trim().is_empty() || n.len() > 100 || n.chars().any(char::is_control))
+        {
+            return Err("Noms de matériaux d'enseigne invalides.".into());
+        }
         if !nom_sur(&self.id) {
             return Err(format!("identifiant non sûr : {:?}", self.id));
         }
@@ -103,6 +114,7 @@ impl Fiche {
             verrou: false,
             affectation: None,
             modele: Some(ModelePose {
+                enseigne: None,
                 fiche: self.id.clone(),
                 cap_deg,
                 tangage_deg: 0.0,
@@ -182,6 +194,7 @@ mod tests {
 
     fn maison() -> Fiche {
         Fiche {
+            materiaux_enseigne: Vec::new(),
             id: "maison_a".into(),
             nom: "Maison A".into(),
             famille: Famille::Residentiel,

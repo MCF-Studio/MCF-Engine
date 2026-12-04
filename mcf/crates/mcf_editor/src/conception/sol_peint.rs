@@ -7,7 +7,9 @@
 //!   de 0,5 m, 2 Mio pour une tuile de 512 m) et ses propres matériaux : en 3D le matériau météo du terrain avec la
 //!   peinture active (l'eau et la neige se posent ensuite sur le revêtement), dans le Plan un aplat de couleur par
 //!   revêtement. Les morceaux sans peinture gardent les matériaux partagés : aucun coût hors des zones peintes.
-//! - Seules les tuiles dont un bloc de peinture a changé sont refaites (versions de `Peinture`).
+//! - Les routes sont des couvertures vectorielles indexées par tuile, lues par les mêmes matériaux. Une tuile
+//!   routière sans peinture manuelle utilise un masque vide de 1 × 1. Les changements de peinture n'invalident
+//!   que les tuiles touchées ; ceux du réseau reprennent les anciennes et nouvelles tuiles routières.
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,6 +23,7 @@ use bevy::{
         AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, TextureViewDescriptor,
         TextureViewDimension,
     },
+    render::storage::ShaderBuffer,
     shader::ShaderRef,
 };
 use mcf_carte::peinture::{self, NB_SURFACES, Surface};
@@ -70,6 +73,12 @@ pub struct ExtensionPlanPeint {
     /// Carte de peinture (comme `ExtensionMeteo::carte_peinture`).
     #[texture(101, filterable = false)]
     pub carte_peinture: Handle<Image>,
+    /// Même dessin et mêmes coordonnées que le matériau 3D.
+    #[storage(111, read_only)]
+    pub routes: Handle<ShaderBuffer>,
+    /// Origine XZ, pas spatial et nombre de cellules par côté.
+    #[uniform(112)]
+    pub routes_zone: Vec4,
 }
 
 impl MaterialExtension for ExtensionPlanPeint {
@@ -100,6 +109,8 @@ struct TuileSol {
     placement: Vec4,
     /// Génération (croît à chaque changement d'image).
     generation: u64,
+    routes: Handle<ShaderBuffer>,
+    routes_zone: Vec4,
 }
 
 #[derive(Resource, Default)]
@@ -108,6 +119,10 @@ struct TuilesSol {
     /// Version de la peinture affichée, révision du manifeste et résolution du terrain.
     vu: Option<(u64, u64, u64)>,
     generation: u64,
+    routes_vues: Option<(u64, u64, u64)>,
+    routes_tuiles: HashSet<(usize, usize)>,
+    dessin: mcf_carte::routes_peintes::DessinRoutes,
+    index_routes: std::collections::BTreeMap<(usize, usize), Vec<usize>>,
 }
 
 /// Ce qu'un morceau de terrain affiche : son matériau d'origine et la génération de peinture posée.
@@ -132,7 +147,13 @@ impl Plugin for SolPeintPlugin {
             )
             .add_systems(
                 Update,
-                (assembler, tuiles, poser_materiaux, rafraichir_bases)
+                (
+                    assembler,
+                    tuiles,
+                    poser_materiaux,
+                    rafraichir_bases,
+                    portee_routes,
+                )
                     .chain()
                     .in_set(crate::moteur::CARTE),
             );
@@ -296,20 +317,23 @@ fn tuiles_du_bloc(projet: &mut Projet, k: (usize, usize)) -> Vec<(usize, usize)>
         .collect()
 }
 
-/// Refait les images des tuiles dont la peinture a changé.
+/// Refait uniquement les tuiles touchées par la peinture ou le dessin routier.
 fn tuiles(
     mut projet: ResMut<Projet>,
     mut etat: ResMut<TuilesSol>,
     mut images: ResMut<Assets<Image>>,
+    mut tampons: ResMut<Assets<ShaderBuffer>>,
     mut mats_3d: ResMut<Assets<MateriauMeteo>>,
     mut mats_plan: ResMut<Assets<MateriauPlanPeint>>,
 ) {
     let version = projet.carte.peinture.version();
     let manifeste = projet.carte.revisions.manifeste;
     let resolution = projet.carte.derive().terrain.resolution.to_bits();
-    let a_refaire: HashSet<(usize, usize)> = match etat.vu {
+    let revision_routes = (projet.carte.revisions.reseau, manifeste, resolution);
+    let routes_change = etat.routes_vues != Some(revision_routes);
+    let mut a_refaire: HashSet<(usize, usize)> = match etat.vu {
         Some((v, m, r)) if m == manifeste && r == resolution => {
-            if v == version {
+            if v == version && !routes_change {
                 return;
             }
             let blocs: Vec<_> = projet.carte.peinture.blocs_changes_depuis(v).collect();
@@ -318,68 +342,139 @@ fn tuiles(
                 .flat_map(|b| tuiles_du_bloc(&mut projet, b))
                 .collect()
         }
-        // Première fois ou nouvelle carte : tout est refait.
         _ => {
-            etat.tuiles.clear();
+            let anciens: Vec<_> = etat.tuiles.keys().copied().collect();
             let blocs: Vec<_> = projet.carte.peinture.blocs().map(|(k, _)| *k).collect();
-            blocs
+            anciens
                 .into_iter()
-                .flat_map(|b| tuiles_du_bloc(&mut projet, b))
+                .chain(blocs.into_iter().flat_map(|b| tuiles_du_bloc(&mut projet, b)))
                 .collect()
         }
     };
+    let terrain = &projet.carte.derive().terrain;
+    let origine = terrain.origine;
+    let cote = TUILE as f64 * terrain.resolution;
+    let dimensions = ((terrain.nx - 1).div_ceil(TUILE), (terrain.nz - 1).div_ceil(TUILE));
+    if routes_change {
+        a_refaire.extend(etat.routes_tuiles.iter().copied());
+        let geo = projet.carte.derive().geo.clone();
+        etat.dessin = mcf_carte::routes_peintes::DessinRoutes::construire(
+            &projet.carte.reseau,
+            &geo,
+            &projet.carte.manifeste.profils,
+        );
+        etat.index_routes = etat
+            .dessin
+            .tuiles(origine, cote, dimensions)
+            .into_iter()
+            .map(|((x, z), ids)| ((x * TUILE, z * TUILE), ids))
+            .collect();
+        etat.routes_tuiles = etat.index_routes.keys().copied().collect();
+        a_refaire.extend(etat.routes_tuiles.iter().copied());
+        etat.routes_vues = Some(revision_routes);
+    }
     etat.vu = Some((version, manifeste, resolution));
-    let texels_par_m = (1.0 / peinture::RESOLUTION_M) as f32;
     for k in a_refaire {
-        let (premier, l, h) = texels_tuile(&mut projet, k);
+        let (premier, mut l, mut h) = texels_tuile(&mut projet, k);
         let mut texels = vec![[0u8; 2]; l * h];
         projet.carte.peinture.remplir(premier, l, h, &mut texels);
-        if texels.iter().all(|t| t[1] == 0) {
+        let peint = texels.iter().any(|t| t[1] != 0);
+        let ids = etat.index_routes.get(&k);
+        if !peint && ids.is_none() {
             etat.tuiles.remove(&k);
             continue;
         }
+        let coin = peinture::position_texel(&projet.carte.manifeste, premier);
+        let placement = if peint {
+            Vec4::new(
+                coin[0] as f32,
+                coin[1] as f32,
+                (1.0 / peinture::RESOLUTION_M) as f32,
+                1.0,
+            )
+        } else {
+            l = 1;
+            h = 1;
+            texels = vec![[0, 0]];
+            Vec4::ZERO
+        };
+        let coin_routes = [
+            origine[0] + k.0 as f64 / TUILE as f64 * cote,
+            origine[1] + k.1 as f64 / TUILE as f64 * cote,
+        ];
+        let (routes, routes_zone) = if !routes_change && etat.tuiles.contains_key(&k) {
+            let t = &etat.tuiles[&k];
+            (t.routes.clone(), t.routes_zone)
+        } else if let Some(ids) = ids {
+            match super::routes_peintes::tampon(&etat.dessin, ids, coin_routes, cote) {
+                Ok(data) => (
+                    tampons.add(ShaderBuffer::from(data)),
+                    Vec4::new(
+                        coin_routes[0] as f32,
+                        coin_routes[1] as f32,
+                        (cote / super::routes_peintes::CELLULES as f64) as f32,
+                        super::routes_peintes::CELLULES as f32,
+                    ),
+                ),
+                Err(e) => {
+                    projet.echec(e);
+                    (Handle::default(), Vec4::ZERO)
+                }
+            }
+        } else {
+            (Handle::default(), Vec4::ZERO)
+        };
         etat.generation += 1;
         let generation = etat.generation;
-        let coin = peinture::position_texel(&projet.carte.manifeste, premier);
-        let placement = Vec4::new(coin[0] as f32, coin[1] as f32, texels_par_m, 1.0);
         let donnees = texels.as_flattened().to_vec();
-        match etat.tuiles.get_mut(&k) {
-            Some(t) if t.placement == placement => {
-                if let Some(mut image) = images.get_mut(&t.image) {
-                    image.data = Some(donnees);
-                }
-                // L'image a changé : les matériaux qui la lisent refont leur groupe de liaison.
-                if let Some(m) = &t.mat_3d {
-                    let _ = mats_3d.get_mut(m);
-                }
-                if let Some(m) = &t.mat_plan {
-                    let _ = mats_plan.get_mut(m);
-                }
-                t.generation = generation;
+        let compatible = etat
+            .tuiles
+            .get(&k)
+            .and_then(|t| images.get(&t.image))
+            .is_some_and(|im| im.width() == l as u32 && im.height() == h as u32);
+        if compatible {
+            let t = etat.tuiles.get_mut(&k).expect("tuile présente");
+            if let Some(mut im) = images.get_mut(&t.image) {
+                im.data = Some(donnees);
             }
-            _ => {
-                let image = images.add(Image::new(
-                    Extent3d {
-                        width: l as u32,
-                        height: h as u32,
-                        depth_or_array_layers: 1,
-                    },
-                    TextureDimension::D2,
-                    donnees,
-                    TextureFormat::Rg8Unorm,
-                    RenderAssetUsages::default(),
-                ));
-                etat.tuiles.insert(
-                    k,
-                    TuileSol {
-                        image,
-                        mat_3d: None,
-                        mat_plan: None,
-                        placement,
-                        generation,
-                    },
-                );
+            t.placement = placement;
+            t.routes = routes;
+            t.routes_zone = routes_zone;
+            t.generation = generation;
+            if let Some(mut m) = t.mat_3d.as_ref().and_then(|h| mats_3d.get_mut(h)) {
+                m.extension.sol = uniformes_sol(placement);
+                m.extension.routes = t.routes.clone();
+                m.extension.routes_zone = routes_zone;
             }
+            if let Some(mut m) = t.mat_plan.as_ref().and_then(|h| mats_plan.get_mut(h)) {
+                m.extension.uniformes = uniformes_plan(placement);
+                m.extension.routes = t.routes.clone();
+                m.extension.routes_zone = routes_zone;
+            }
+        } else {
+            let image = images.add(Image::new(
+                Extent3d {
+                    width: l as u32,
+                    height: h as u32,
+                    depth_or_array_layers: 1,
+                },
+                TextureDimension::D2,
+                donnees,
+                TextureFormat::Rg8Unorm,
+                RenderAssetUsages::default(),
+            ));
+            etat.tuiles.insert(
+                k,
+                TuileSol {
+                    image,
+                    mat_3d: None,
+                    mat_plan: None,
+                    placement,
+                    generation,
+                    routes,
+                    routes_zone,
+                },
+            );
         }
     }
 }
@@ -476,6 +571,8 @@ fn poser_materiaux(
                                 extension: ExtensionPlanPeint {
                                     uniformes: uniformes_plan(t.placement),
                                     carte_peinture: t.image.clone(),
+                                    routes: t.routes.clone(),
+                                    routes_zone: t.routes_zone,
                                 },
                             });
                             t.mat_plan = Some(m.clone());
@@ -524,6 +621,8 @@ fn poser_materiaux(
                     m.extension.sol_normale = Some(normale.clone());
                     m.extension.sol_arm = Some(arm.clone());
                     m.extension.sol = uniformes_sol(t.placement);
+                    m.extension.routes = t.routes.clone();
+                    m.extension.routes_zone = t.routes_zone;
                     let h = mats_3d.add(m);
                     t.mat_3d = Some(h.clone());
                     h
@@ -581,6 +680,35 @@ fn rafraichir_bases(
             && let Some(mut m) = mats_3d.get_mut(h)
         {
             m.base = standard.clone();
+        }
+    }
+}
+
+/// Mise à jour des seules portées modifiées ; le dessin et les tampons ne sont pas reconstruits.
+fn portee_routes(
+    affichage: Res<super::affichage::Affichage>,
+    projet: Res<Projet>,
+    mut materiaux: ResMut<Assets<MateriauMeteo>>,
+) {
+    let marin = Vec4::new(
+        projet.carte.manifeste.niveau_eau_m.unwrap_or(-100_000.0) as f32,
+        f32::from(projet.carte.manifeste.niveau_eau_m.is_some()),
+        0.5,
+        0.0,
+    );
+    let modifies: Vec<_> = materiaux
+        .iter()
+        .filter(|(_, m)| {
+            (m.extension.routes_zone.w > 0.0 && m.extension.distance_routes != affichage.routes_m)
+                || m.extension.marin != marin.with_w(m.extension.marin.w)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for id in modifies {
+        if let Some(mut m) = materiaux.get_mut(id) {
+            m.extension.distance_routes = affichage.routes_m;
+            // Conserve l'autorisation propre au matériau : aucun fond marin sur une coque.
+            m.extension.marin = marin.with_w(m.extension.marin.w);
         }
     }
 }

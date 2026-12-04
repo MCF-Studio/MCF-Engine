@@ -33,7 +33,8 @@ pub const RAYON_MIN_M: f64 = 0.25;
 pub const MAX_OCTETS_BLOC: u64 = 256 * 1024;
 
 /// Revêtement peint. Les codes sont écrits dans les fichiers : ne jamais les changer ni les réutiliser.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum Surface {
     /// Bitume (parkings, cours, voies sans tracé).
