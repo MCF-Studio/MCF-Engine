@@ -404,7 +404,7 @@ fn fragment(
     // 0. Peinture du sol (dérivées prises ici, hors de toute branche).
     let dx_sol = dpdx(p);
     let dy_sol = dpdy(p);
-    let route = lire_routes(p.xz, max(length(dx_sol.xz),length(dy_sol.xz)), distance(p,view.world_position), distance_routes);
+    let route = lire_routes(p.xz, dx_sol.xz, dy_sol.xz, distance(p,view.world_position), distance_routes);
     if (route.part > 0.0 && route.surface > 0u && route.surface <= 8u) {
         let couche = i32(route.surface) - 1;
         let revetement = couche_sol(couche,p,dx_sol,dy_sol,normalize(pbr_input.world_normal));

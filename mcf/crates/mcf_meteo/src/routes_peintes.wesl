@@ -10,7 +10,7 @@ struct RouteLue {
     couleur_plan: vec3<f32>,
 };
 
-fn lire_routes(position: vec2<f32>, pixel: f32, distance_vue: f32, portee: f32) -> RouteLue {
+fn lire_routes(position: vec2<f32>, pixel_dx: vec2<f32>, pixel_dy: vec2<f32>, distance_vue: f32, portee: f32) -> RouteLue {
     var r: RouteLue;
     if (routes_zone.w < 1.0 || (portee > 0.0 && distance_vue >= portee)) { return r; }
     let p = position - routes_zone.xy;
@@ -22,7 +22,6 @@ fn lire_routes(position: vec2<f32>, pixel: f32, distance_vue: f32, portee: f32) 
     let nombre = u32(entete.y);
     let listes = u32(routes[0].x);
     let triangles = u32(routes[0].y);
-    let aa = clamp(pixel * 0.75, 0.002, 0.5);
     var priorite = -1.0;
     for (var k = 0u; k < nombre; k++) {
         let index = debut + k;
@@ -32,10 +31,17 @@ fn lire_routes(position: vec2<f32>, pixel: f32, distance_vue: f32, portee: f32) 
         let c = routes[triangles + id * 4u + 2u];
         let distances = vec3<f32>(dot(a.xy,p)+a.z, dot(b.xy,p)+b.z, dot(c.xy,p)+c.z);
         let contours = u32(c.w);
+        // Empreinte du pixel perpendiculaire à chaque bord : sa longueur dans la direction
+        // de la route ne doit pas diluer une ligne étroite vue à angle rasant.
+        // Les dérivées sont fournies par le fragment, hors des branches et de cette boucle.
+        // La borne haute conserve la marge de 50 cm prévue par l’index spatial.
+        let dx = vec3<f32>(dot(a.xy,pixel_dx),dot(b.xy,pixel_dx),dot(c.xy,pixel_dx));
+        let dy = vec3<f32>(dot(a.xy,pixel_dy),dot(b.xy,pixel_dy),dot(c.xy,pixel_dy));
+        let aa = clamp((abs(dx)+abs(dy))*0.5,vec3<f32>(0.001),vec3<f32>(0.5));
         var couverture = 1.0;
         for (var e = 0u; e < 3u; e++) {
             if ((contours & (1u << e)) != 0u) {
-                couverture = min(couverture, smoothstep(-aa,aa,distances[e]));
+                couverture = min(couverture, smoothstep(-aa[e],aa[e],distances[e]));
             } else if (distances[e] < -0.0001) {
                 couverture = 0.0;
             }

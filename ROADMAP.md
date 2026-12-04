@@ -141,13 +141,24 @@ Critère de fin : les deux rapports sont écrits dans `bancs-essai.md` (bruts + 
 
 ## Phase 3 — Éditeur MCF (la vraie interface)
 
+**Marquages proches (2026-12-04)** : filtrage analytique calculé perpendiculairement à chaque bord de route,
+au lieu de la plus grande dimension du pixel projeté au sol. Reproduction des rives floues et des pointes sur
+les pointillés à angle rasant, puis comparaison avant/après à caméra et distances identiques : corrigé sur
+la scène de contrôle. Plan également affiché et vérifié ; shaders validés sur GPU, build et clippy éditeur
+`dev,remote` réussis. Coût GPU non mesuré, aucune promesse de gain FPS. Détail et protocole :
+[`mcf/docs/correctif-marquages-proches-2026-12-04.md`](mcf/docs/correctif-marquages-proches-2026-12-04.md).
+
 **Temps d’utilisation (2026-12-04)** : ressource `mcf_core::utilisation::TempsUtilisation`, cumuls locaux
 séparés Éditeur / Jeu, session courante, menu commun du moteur et consultation `--temps` sans fenêtre.
 Écritures périodiques sur worker borné, verrou interprocessus, remplacement atomique et sauvegarde à la fermeture
 normale ; serveur et benchmarks exclus. Le client principal et `scene_test` comptent le temps de jeu ; les aperçus
 restent du temps d’éditeur. Tests du noyau et clippy noyau/éditeur/client tous targets réussis, format vérifié.
 Menu vérifié à l’écran dans un profil de test séparé ; fermeture normale puis `--temps` : 40 secondes
-conservées, jeu à zéro. Exécutable de développement reconstruit ; exécutable installé non remplacé par ce changement.
+conservées, jeu à zéro. Exécutables de développement et autonome reconstruits ; installation locale mise à jour
+(`G:\MCF-Engine-exe\mcf\crates\mcf_editor\MCF Engine.exe`), ancienne version conservée en sauvegarde.
+Les sessions déjà ouvertes doivent être redémarrées après enregistrement du travail.
+Libellés précisés ensuite : **Total d’utilisation**, **Éditeur (cumul)**, **Jeu (cumul)** et **Cette session**.
+Reprise vérifiée à l’écran dans le profil isolé : total 4 min 46 s pour une session de 2 min 16 s.
 
 **Pose en ligne (2026-12-04)** : bouton « Tracer une ligne… » dans la fiche des objets de décor ; segment
 par glisser ou deux clics, aperçu des boîtes, validation explicite, une annulation pour toute la rangée.
