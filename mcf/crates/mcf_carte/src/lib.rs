@@ -18,6 +18,7 @@ pub mod grille;
 pub mod ids;
 pub mod ilots;
 pub mod io;
+pub mod ligne_objets;
 pub mod lotissement;
 pub mod manifeste;
 pub mod pack_marqueurs;

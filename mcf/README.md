@@ -92,6 +92,26 @@ d'ensemble comme en ville ; chargement de la scène ≈ 10 s.
 Prérequis : Rust ≥ 1.97.1 (MSVC sous Windows). Linux : `libasound2-dev libudev-dev libwayland-dev
 libxkbcommon-dev`.
 
+### Poser des murs et barrières en ligne
+
+Dans la bibliothèque, choisir un objet de décor puis **📏 Tracer une ligne…**. Tirer un segment dans le Plan
+ou la 3D (ou cliquer son début puis sa fin), examiner l'aperçu des boîtes, puis **Entrée** ou **Valider la ligne**.
+Les objets sont alignés dans le sens du trait et jointifs selon la boîte englobante de leurs maillages de collision,
+transformations et origine du modèle comprises. Sans maillage de collision, le panneau annonce le repli sur
+l'encombrement visuel. L'axe le plus long est choisi automatiquement ; X/Z permettent de le corriger et **R**
+inverse le côté du mur. Les éléments gardent leur taille : le reste en fin de trait est affiché et laissé libre.
+Le choix **Jointifs** colle les boîtes ; **Espacés** permet de saisir l'espace libre entre deux boîtes en mètres
+(de 0 à 1 000 m). L'aperçu et le nombre d'éléments se recalculent immédiatement.
+Au plus 500 objets par ligne ; **Ctrl+Z** annule toute la ligne, **Échap** abandonne le trait puis quitte l'outil.
+
+### Installation locale et bâtiments affichés en blocs
+
+Le catalogue des bâtiments vérifie que chaque modèle reste sous la racine canonique de
+`assets/batiments`. Pour partager les assets entre le dépôt et une installation Windows, créer une jonction
+sur **tout le dossier `batiments`**, catalogue compris, comme pour `bibliotheque`. Des jonctions sur ses seuls
+sous-dossiers font sortir les modèles de cette racine : ils sont refusés et remplacés par des blocs, même de près.
+Une copie complète du dossier convient aussi. Relancer l'éditeur après correction : la disponibilité est lue au démarrage.
+
 ## Profils
 
 - `dev` : notre code en `opt-level = 1`, Bevy et les dépendances en `3` (compilation rapide, jeu fluide).

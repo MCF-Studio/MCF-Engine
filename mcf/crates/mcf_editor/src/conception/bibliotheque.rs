@@ -680,6 +680,17 @@ fn fiche(
     if bouton.clicked() {
         armer(p, b, etat, edition, fiches);
     }
+    if batiment.is_none()
+        && ui.add_enabled(present, egui::Button::new("📏 Tracer une ligne…"))
+            .on_hover_text("Murs, barrières : éléments jointifs ou espacés selon leur boîte de collision, orientés dans le sens du trait.")
+            .clicked()
+    {
+        edition.aller_a(super::Etape::Bati);
+        edition.selection = super::Selection::Rien;
+        edition.outil = super::Outil::PoserLigne(p);
+        // `pose_ligne` ferme la fenêtre à l'image suivante, sans mémoriser un état replié à sa réouverture.
+        etat.replier = false;
+    }
     if ui.small_button("📋 Copier l'identifiant").clicked() {
         ui.ctx().copy_text(o.id.clone());
     }

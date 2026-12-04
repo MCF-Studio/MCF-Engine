@@ -816,6 +816,8 @@ fn souris(
                 }
             }
         }
+        // Le tracé, son aperçu et sa validation sont gérés ensemble par `pose_ligne`.
+        Outil::PoserLigne(_) => {}
         Outil::Lotir => {
             if appui {
                 // Un clic sur un bâtiment le sélectionne (pour le déplacer) au lieu de tout relotir.
@@ -1601,6 +1603,10 @@ fn clavier(
 
 /// R : tourne de `deg` le bâtiment en cours de pose, sinon les bâtiments sélectionnés (autour de leur centre).
 pub fn tourner_90(projet: &mut Projet, edition: &mut Edition, deg: f64) {
+    // R règle le côté de la rangée dans `pose_ligne`, sans tourner la sélection précédente.
+    if matches!(edition.outil, Outil::PoserLigne(_)) {
+        return;
+    }
     if matches!(edition.outil, Outil::Poser(_) | Outil::PoserObjet(_)) {
         edition.cap_pose = mcf_carte::batiments::normaliser_cap(edition.cap_pose + deg);
         projet.info(format!("Cap de pose : {:.0}°.", edition.cap_pose));

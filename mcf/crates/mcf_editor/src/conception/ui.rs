@@ -1399,7 +1399,7 @@ fn pose(
                 f.nom, f.largeur_m, f.profondeur_m, f.hauteur_m
             )
         }),
-        Outil::PoserObjet(place) => biblio
+        Outil::PoserObjet(place) | Outil::PoserLigne(place) => biblio
             .biblio
             .as_ref()
             .and_then(|b| b.objet(place))
@@ -1409,6 +1409,10 @@ fn pose(
     match en_main {
         Some(nom) => {
             ui.label(egui::RichText::new(format!("En main : {nom}")).strong());
+            if matches!(edition.outil, Outil::PoserLigne(_)) {
+                ui.label("Tracez un segment, puis validez dans le panneau « Pose en ligne ».");
+                return;
+            }
             ui.horizontal(|ui| {
                 ui.add(
                     egui::DragValue::new(&mut edition.cap_pose)

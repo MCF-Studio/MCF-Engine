@@ -24,6 +24,7 @@ pub mod navires;
 mod notifications;
 mod outils;
 mod paysage;
+mod pose_ligne;
 mod promenade;
 mod raccourcis;
 mod references;
@@ -231,6 +232,8 @@ pub enum Outil {
     Poser(usize),
     /// Poser l'objet de la bibliothèque à cette place (décor : clic pour poser, R : tourner de 90°).
     PoserObjet(mcf_carte::bibliotheque::Place),
+    /// Aligner des objets sur un segment, puis valider la rangée entière.
+    PoserLigne(mcf_carte::bibliotheque::Place),
     /// Poser un marqueur (clic).
     Marqueur,
     /// Tracer une rivière de la source vers l'embouchure (clics, Entrée pour finir).
@@ -643,6 +646,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         conduite::ConduitePlugin,
         depart::DepartPlugin,
         semblables::SemblablesPlugin,
+        pose_ligne::PoseLignePlugin,
     ))
     .add_systems(
         OnEnter(crate::moteur::Module::Carte),

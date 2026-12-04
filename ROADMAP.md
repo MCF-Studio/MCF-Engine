@@ -139,6 +139,22 @@ Critère de fin : les deux rapports sont écrits dans `bancs-essai.md` (bruts + 
 
 ## Phase 3 — Éditeur MCF (la vraie interface)
 
+**Pose en ligne (2026-12-04)** : bouton « Tracer une ligne… » dans la fiche des objets de décor ; segment
+par glisser ou deux clics, aperçu des boîtes, validation explicite, une annulation pour toute la rangée.
+Mesure des maillages de collision avec leurs transformations, repli visuel annoncé si absents ; axe automatique
+ou X/Z, inversion du côté, objets jointifs ou espace libre réglable en mètres. Taille des modèles conservée,
+reste en fin de trait annoncé, 500 objets au plus par rangée, format de décor existant. Tests : noyau et éditeur
+verts, contrôles clippy ciblés sans avertissement ; essai visuel d'une clôture de ferme (4 m), quatre éléments
+jointifs, annuler/refaire de la rangée vérifiés. Espacement saisi de 2 m vérifié à l'écran et sur les positions
+de trois clôtures de 4 m (pas de 6 m). Exécutable installé mis à jour, ancienne version conservée ; redémarrage
+nécessaire pour une session déjà ouverte. Détail : spec §6.6 et `mcf/README.md`.
+
+**Installation Windows (2026-12-04)** : bâtiments remplacés par des blocs à courte distance dans
+`G:\MCF-Engine-exe` : jonctions sur les sous-dossiers de `assets/batiments` refusées par le contrôle de confinement.
+Installation corrigée avec une jonction sur le dossier complet, catalogue compris ; contrôle de sécurité conservé.
+Reproduction puis vérification visuelle sur la supérette et la maison toulousaine surélevée dans une session séparée,
+sans enregistrer la carte du jeu. Consigne d'installation ajoutée à `mcf/README.md`.
+
 **Voirie (2026-12-03)** : correction des coupures de chaussée sur le relief par maillage adaptatif vertical
 (tolérance 2 cm) et des carrefours par sections de coupe partagées ; repli borné pour les contours non simples.
 122 tests du noyau réussis, contrôle clippy noyau/éditeur réussi. Mesures `bench-release` sur les 3 566 tronçons

@@ -226,6 +226,25 @@ comme un bloc ; le modèle s'y pose (sol au centre de l'empreinte, comme un bloc
   lotissement. Les `.mcfmap` (bornés à ± 5 km, 20 000 objets) ne couvrent pas une carte de 32 km : d'où ce format.
 - **Plus tard** : catalogue commun avec le jeu (`mcf_map::Catalog`), kits de façade, portes animées.
 
+### 6.6 Murs et barrières en ligne
+
+Depuis la fiche d'un objet de décor de la bibliothèque, **Tracer une ligne…** arme un segment dans le Plan ou
+la 3D : glisser du début à la fin, ou poser ses deux extrémités par clics. L'aperçu représente les boîtes de chaque
+élément ; **Entrée** ou **Valider la ligne** applique toute la rangée en une seule transaction annulable.
+
+La boîte est mesurée sur les maillages de collision du modèle chargé (`-col`, `-convcol`, préfixe `collision`),
+avec les transformations des nœuds. Sans collision, le panneau annonce le repli sur la boîte des maillages visuels.
+Le plus long axe horizontal est aligné dans le sens du trait ; X/Z permettent de le corriger, R inverse le côté.
+Le centre et le bas de la boîte compensent une origine de modèle décentrée : les boîtes sont jointives et leurs
+bases reposent au sol à la position de chaque objet. Les modèles restent entiers et à leur taille initiale ; le
+reste en fin de segment est affiché et laissé libre. Pas de courbes ni de raccord automatique d'angles en v1.
+Le choix **Jointifs / Espacés** conserve un espace libre réglable entre les boîtes (0 à 1 000 m, 0 en mode jointif),
+sans ajouter d'espace après le dernier élément ni modifier la taille des objets.
+
+Le résultat est du décor ordinaire (`ObjetDecor`), modifiable et sauvegardé comme les objets posés à la main,
+sans nouveau format de carte. Limite de 500 éléments par ligne avant allocation ; validation atomique de la
+rangée entière (coordonnées, hauteurs, identifiants). Échap abandonne le trait puis quitte l'outil.
+
 ## 7. Édition croisée 2D ↔ 3D
 
 Comme il n'y a qu'un document et qu'un historique, cela découle directement de la fusion :
