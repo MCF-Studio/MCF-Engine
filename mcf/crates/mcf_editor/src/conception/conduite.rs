@@ -326,6 +326,7 @@ fn suivre(
 /// Tableau de bord du véhicule conduit.
 pub fn tableau(
     mut contexts: EguiContexts,
+    mut volume: ResMut<mcf_core::son_mobilite::VolumeMobilite>,
     conduite: Res<Conduite>,
     zone: Res<ZoneVues>,
     voitures: Query<(&VehiculeSimule, &Preferences), With<VoitureEssai>>,
@@ -346,6 +347,7 @@ pub fn tableau(
         .collapsible(true)
         .show(ctx, |ui| {
             ui.strong(&v.0.fiche.nom);
+            ui.add(egui::Slider::new(&mut volume.0, 0.0..=1.0).text("Volume du véhicule"));
             ui.label(
                 egui::RichText::new(format!("{:.0} km/h", v.0.vitesse_avant() * 3.6))
                     .size(22.0)

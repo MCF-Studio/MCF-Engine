@@ -6,6 +6,8 @@ use bevy::prelude::*;
 pub use mcf_map;
 
 pub mod coords;
+#[cfg(feature = "son")]
+pub mod son_mobilite;
 pub mod utilisation;
 
 /// Identifiant unique et stable d'un élément posé (le `uid` du `.mcfmap`). Réimporter un calque met à jour les

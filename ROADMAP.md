@@ -33,8 +33,11 @@ Documents de référence :
 - **Passage des vagues (2026-12-04)** : suppression du couplage parasite entre freinage vertical et déplacement
   horizontal, amortissement du rebond dans les crêtes ; 33 tests navire réussis. Cas de régression et limites :
   [`mcf/docs/correctif-navigation-vagues-2026-12-04.md`](mcf/docs/correctif-navigation-vagues-2026-12-04.md).
-- **En validation — navigation, effets d'eau et audio** : manette pour les voiliers, sillage intégré à l'océan,
-  gerbes d'étrave, gouttes et sons du véhicule piloté ; détails dans les documents navire et véhicule.
+- **Navigation, effets d'eau et audio (2026-12-04)** : manette pour les voiliers, sillage intégré à l'océan,
+  gerbes d'étrave, gouttes et sons du véhicule piloté. Bruit de toile nul à voiles serrées ; fond marin réservé
+  explicitement au sol. 141 tests réussis, clippy sans avertissement ; essais graphiques des deux navires et
+  du post-traitement des gouttes. Essai sur une manette physique encore à faire. Détails et limites :
+  [`mcf/docs/navire.md`](mcf/docs/navire.md), [`mcf/docs/vehicule.md`](mcf/docs/vehicule.md).
 - [`mcf/docs/audit-optimisation-2026-12-04.md`](mcf/docs/audit-optimisation-2026-12-04.md) : audit initial
   de la nouvelle architecture grands mondes ; lot 0 partiel, mesures représentatives encore à réaliser.
 - **Mesure CPU du terrain (2026-12-04)** : comparateur `bench/terrain.ps1` et feature éditeur

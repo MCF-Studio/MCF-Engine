@@ -623,7 +623,7 @@ fn fragment(
     }
 
     // Fond marin : sable / roche selon la pente, perte des rouges avec la profondeur et caustiques mouvantes.
-    if (marin.y > 0.5 && p.y < marin.x) {
+    if (marin.y > 0.5 && marin.w > 0.5 && p.y < marin.x) {
         let profondeur = max(marin.x - p.y, 0.0);
         let transmission = exp(-profondeur * vec3<f32>(0.065, 0.022, 0.014));
         let terrain = meteo.reception_flaques > 0.5 && meteo.reception_givre < 0.5;

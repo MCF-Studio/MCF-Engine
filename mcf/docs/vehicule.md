@@ -1,5 +1,10 @@
 # Véhicules terrestres (`mcf_vehicule`) — spec
 
+Son dans l'éditeur (2026-12-04) : première synthèse procédurale du moteur, régime lu dans la transmission,
+charge liée à l'accélérateur et bruit de roulement lié à la vitesse. Volume dans le tableau de conduite,
+partagé avec les voiliers. Fondu hors focus, en pause et à la sortie du mode conduite. Une seule voix
+pour le véhicule piloté ; bibliothèque de sons enregistrés et spatialisation des autres véhicules à prévoir.
+
 Demande d'Aroun (2026-12-02) : monter vite dans un véhicule et conduire ; « la conduite, il ne faut pas la louper » ;
 physique **dans le moteur**, pas dans le jeu ; camions pour le public d'Euro Truck Simulator 2 ; boîte auto **ou**
 manuelle au choix du joueur. Décision moteur : ROADMAP, phase 7.

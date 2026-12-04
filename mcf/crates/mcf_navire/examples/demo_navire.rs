@@ -12,6 +12,7 @@
 //! `MCF_PRESET=tempete|clair|pluie|neige` au départ ; `MCF_CAPTURE=fichier.png` (+ `MCF_IMAGES=n`) : capture puis
 //! quitte ; `MCF_BARRE=-1..1` : barre tenue (essais sans clavier) ; `MCF_NAVIRE=goelette` : piloter la goélette
 //! au départ ; `MCF_VUE=haut|pont` : vue plongeante, ou de près sur le bord (eau embarquée) ;
+//! `MCF_GOUTTES=1` : goutte de contrôle toutes les deux secondes, pour vérifier la réfraction de l'objectif ;
 //! `MCF_SUIVI=lacet,tangage,distance` : vue libre ; `MCF_EAU_PONT=0.15` : 15 cm d'eau sur le pont au départ
 //! (essai de la vidange) ; `MCF_MESURE=secondes` : écrit les paramètres construits de chaque navire puis, chaque
 //! seconde, gîte, dérive, vitesse et vent, et quitte (réglage de la navigation sur les vrais modèles).
@@ -63,9 +64,24 @@ fn main() {
                 couper_pour_mesure,
                 remplir_le_pont,
                 mesurer,
+                verifier_gouttes,
             ),
         )
         .run();
+}
+
+fn verifier_gouttes(
+    temps: Res<Time>,
+    mut prochain: Local<f32>,
+    mut cameras: Query<&mut mcf_meteo::gouttes::GouttesObjectif>,
+) {
+    if std::env::var("MCF_GOUTTES").as_deref() != Ok("1") || temps.elapsed_secs() < *prochain {
+        return;
+    }
+    *prochain = temps.elapsed_secs() + 2.0;
+    for mut g in &mut cameras {
+        g.ajouter(temps.elapsed_secs(), 0.8);
+    }
 }
 
 /// `MCF_MESURE=secondes` : relevé chiffré des navires (paramètres une fois, puis l'état chaque seconde), puis quitte.
@@ -185,6 +201,7 @@ fn scene(
     commandes.spawn((
         Camera3d::default(),
         CameraMeteo,
+        mcf_meteo::gouttes::GouttesObjectif::default(),
         // Embruns des vagues de bord et des navires (gerbe au pavois, pied des filets).
         mcf_meteo::EmbrunsVagues,
         Transform::from_xyz(-30.0, 10.0, 25.0).looking_at(Vec3::ZERO, Vec3::Y),

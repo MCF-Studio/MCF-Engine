@@ -700,14 +700,15 @@ fn portee_routes(
         .iter()
         .filter(|(_, m)| {
             (m.extension.routes_zone.w > 0.0 && m.extension.distance_routes != affichage.routes_m)
-                || m.extension.marin != marin
+                || m.extension.marin != marin.with_w(m.extension.marin.w)
         })
         .map(|(id, _)| id)
         .collect();
     for id in modifies {
         if let Some(mut m) = materiaux.get_mut(id) {
             m.extension.distance_routes = affichage.routes_m;
-            m.extension.marin = marin;
+            // Conserve l'autorisation propre au matériau : aucun fond marin sur une coque.
+            m.extension.marin = marin.with_w(m.extension.marin.w);
         }
     }
 }

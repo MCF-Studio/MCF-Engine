@@ -127,7 +127,8 @@ pub struct ExtensionMeteo {
     /// Portée du dessin routier depuis la caméra 3D (0 : sans limite).
     #[uniform(113)]
     pub distance_routes: f32,
-    /// Niveau de la mer, activation du sol marin, intensité des reflets, réservé.
+    /// Niveau de la mer, présence de mer, intensité des reflets, autorisation explicite du fond marin.
+    /// `w = 1` sur le terrain ; reste à 0 sur les bateaux, bâtiments et autres objets.
     #[uniform(114)]
     pub marin: Vec4,
 }

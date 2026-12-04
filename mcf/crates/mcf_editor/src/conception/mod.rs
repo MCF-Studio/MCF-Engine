@@ -38,6 +38,7 @@ mod routes_peintes;
 mod scene;
 mod semblables;
 mod sol_peint;
+mod sons;
 mod terrain_fin;
 mod textures;
 mod ui;
@@ -652,6 +653,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         paysage::PaysagePlugin,
         marqueurs::MarqueursPlugin,
     ))
+    .add_plugins(sons::SonsPlugin)
     .add_plugins((
         sol_peint::SolPeintPlugin,
         fonds_marins::FondsMarinsPlugin,
