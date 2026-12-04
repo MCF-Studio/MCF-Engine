@@ -9,7 +9,7 @@ publish.workspace = true
 
 [features]
 # Synthèse audio optionnelle, absente des serveurs dédiés.
-son = ["bevy/bevy_audio"]
+son = ["bevy/bevy_audio", "bevy/bevy_asset"]
 
 [dependencies]
 # Pas de rendu ici : le serveur dédié dépend de ce crate.

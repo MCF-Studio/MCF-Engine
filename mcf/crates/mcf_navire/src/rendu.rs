@@ -496,15 +496,19 @@ fn sillage(
             let vie = (1.0 - t.age / VIE_SILLAGE_S).clamp(0.0, 1.0);
             (t.vitesse / VITESSE_SILLAGE_FRANC).clamp(0.0, 1.0) * vie * vie
         };
-        let centre = s
-            .traces
-            .iter()
-            .map(|t| (t.poupe, largeur * (0.3 + 0.12 * t.age), opacite(t)))
-            .chain(std::iter::once((
-                p,
-                largeur * 0.3,
-                (vitesse / VITESSE_SILLAGE_FRANC).clamp(0.0, 1.0),
-            )));
+        // Du plus récent au plus ancien : si le budget de la carte est atteint, c'est la vieille écume,
+        // la moins visible, qui saute, jamais celle juste derrière la poupe.
+        let centre = std::iter::once((
+            p,
+            largeur * 0.3,
+            (vitesse / VITESSE_SILLAGE_FRANC).clamp(0.0, 1.0),
+        ))
+        .chain(
+            s.traces
+                .iter()
+                .rev()
+                .map(|t| (t.poupe, largeur * (0.3 + 0.12 * t.age), opacite(t))),
+        );
         let mut precedent = None;
         for point in centre {
             if let Some(p) = precedent {
@@ -513,7 +517,7 @@ fn sillage(
             precedent = Some(point);
         }
         for cote in [-1.0, 1.0] {
-            let bras = s.traces.iter().map(|t| {
+            let bras = s.traces.iter().rev().map(|t| {
                 let lateral = Vec2::new(-t.direction.y, t.direction.x) * cote;
                 let ecart = largeur * 0.5 + t.age * t.vitesse * 0.35;
                 (t.etrave + lateral * ecart, 0.5 + 0.12 * t.age, opacite(t) * 0.8)
