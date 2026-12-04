@@ -21,6 +21,8 @@ mod distant;
 mod fichiers;
 mod gizmo;
 mod marqueurs;
+#[cfg(feature = "mesures")]
+pub(crate) mod mesure_terrain;
 mod meteo;
 mod modeles;
 pub mod navires;

@@ -178,6 +178,20 @@ Côté Rust : `mcf_core::utilisation::TempsUtilisationPlugin(Usage::Editeur)` in
 permettent sa consultation.
 Ce plugin est explicite et ne s’installe pas automatiquement avec `McfCorePlugin`.
 
+## Mesurer les maillages du terrain sans fenêtre
+
+Depuis `mcf/`, `./bench/terrain.ps1 -Carte <dossier>` construit le profil `bench-release` et effectue
+trois passages en lecture seule. La feature de développement `mesures` ajoute la commande
+`--mesurer-terrain <dossier>` à l’éditeur ; elle n’ouvre aucune fenêtre et ne compte pas comme une session.
+Le comparateur conserve une référence du code antérieur, vérifie l’égalité des maillages Plan/3D,
+puis mesure construction et recentrage avec et sans création du Plan. Centre, bords, routes et grottes
+de la carte fournissent les tuiles d’essai ; les trois variantes passent dans un ordre alterné.
+
+CSV, empreintes et configuration sont conservés dans `bench/results/terrain-<date>/` (non versionné).
+Le script rejette une campagne dont le terrain ou les fichiers principaux ont changé entre les passages.
+Les médianes de ce calcul CPU ne mesurent ni le FPS, ni les transferts GPU, ni l’activation ECS.
+La référence et le comparateur sont absents des builds ordinaires.
+
 ## Profils de compilation
 
 - `dev` : notre code en `opt-level = 1`, Bevy et les dépendances en `3` (compilation rapide, jeu fluide).

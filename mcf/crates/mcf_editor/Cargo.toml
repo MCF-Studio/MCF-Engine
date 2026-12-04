@@ -8,6 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [features]
+# Outils de mesure CPU sans fenêtre ; références avant/après absentes des builds ordinaires.
+mesures = []
 # Développement : Bevy en bibliothèque dynamique (recompilation bien plus rapide) + rechargement des assets.
 dev = ["bevy/dynamic_linking", "bevy/file_watcher"]
 # Pilotage par l'IA (pont MCP `mcf_mcp`, spec docs/SPEC_MCP_LSP_MOTEUR.md) : outil de développement, jamais dans un

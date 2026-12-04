@@ -22,6 +22,10 @@ use mcf_geo::{Maillage, P2, polygone};
 
 use super::{COUCHE_3D, COUCHE_PLAN, Edition, Projet, textures::Surfaces};
 
+#[cfg(any(test, feature = "mesures"))]
+#[path = "../../../../bench/reference_maillage_terrain.rs"]
+pub(super) mod reference_maillage_terrain;
+
 /// Parties de la scène reconstruites indépendamment.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Partie {
@@ -629,10 +633,33 @@ pub fn maillage_morceau(
     eau: Option<f64>,
     grottes: &[&mcf_carte::paysage::GeoGrotte],
 ) -> (Mesh, Mesh) {
+    let (plan, trois_d) = construire_morceau::<true>(t, xs, zs, eau, grottes);
+    (plan.expect("le Plan est demandé"), trois_d)
+}
+
+/// Maillage d'une tuile fine exclusivement 3D, sans couleurs ni buffers du Plan.
+#[cfg(any(test, feature = "mesures"))]
+pub fn maillage_morceau_3d(
+    t: &Relief,
+    xs: &[usize],
+    zs: &[usize],
+    eau: Option<f64>,
+    grottes: &[&mcf_carte::paysage::GeoGrotte],
+) -> Mesh {
+    construire_morceau::<false>(t, xs, zs, eau, grottes).1
+}
+
+fn construire_morceau<const PLAN: bool>(
+    t: &Relief,
+    xs: &[usize],
+    zs: &[usize],
+    eau: Option<f64>,
+    grottes: &[&mcf_carte::paysage::GeoGrotte],
+) -> (Option<Mesh>, Mesh) {
     let (nx, nz) = (xs.len(), zs.len());
     let mut pos = Vec::with_capacity(nx * nz);
     let mut nor = Vec::with_capacity(nx * nz);
-    let mut col_plan = Vec::with_capacity(nx * nz);
+    let mut col_plan = Vec::with_capacity(if PLAN { nx * nz } else { 0 });
     let mut col_3d = Vec::with_capacity(nx * nz);
     let mut uv = Vec::with_capacity(nx * nz);
     let mut tan = Vec::with_capacity(nx * nz);
@@ -643,7 +670,9 @@ pub fn maillage_morceau(
             let n = t.normale(p);
             pos.push([p[0] as f32, h as f32, p[1] as f32]);
             nor.push(n.map(|c| c as f32));
-            col_plan.push(lin_f(relief::couleur_plan(h, n, eau)));
+            if PLAN {
+                col_plan.push(lin_f(relief::couleur_plan(h, n, eau)));
+            }
             col_3d.push(lin_f(teinte_terrain(h, n, eau)));
             uv.push([p[0] as f32, p[1] as f32]);
             tan.push(tangente_sol(Vec3::new(n[0] as f32, n[1] as f32, n[2] as f32)));
@@ -670,8 +699,15 @@ pub fn maillage_morceau(
                 .is_some_and(|r| se_touchent(&r, &rect))
         })
         .collect();
+    let plan = PLAN.then(|| {
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos.clone())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor.clone())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col_plan)
+            .with_inserted_indices(Indices::U32(idx.clone()))
+    });
     let idx_3d: Vec<u32> = if proches.is_empty() {
-        idx.clone()
+        idx
     } else {
         idx.as_chunks::<3>()
             .0
@@ -692,18 +728,15 @@ pub fn maillage_morceau(
             .copied()
             .collect()
     };
-    let fabriquer = |col: Vec<[f32; 4]>, idx: Vec<u32>| {
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos.clone())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor.clone())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
-            .with_inserted_indices(Indices::U32(idx))
-    };
     // Le Plan n'a pas de texture : UV et tangentes seulement pour la 3D.
-    let trois_d = fabriquer(col_3d, idx_3d)
+    let trois_d = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col_3d)
+        .with_inserted_indices(Indices::U32(idx_3d))
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
         .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tan);
-    (fabriquer(col_plan, idx), trois_d)
+    (plan, trois_d)
 }
 
 /// Teinte 3D du terrain (multiplie la texture d'herbe) : plus sèche en altitude, minérale dans les pentes fortes,
@@ -799,6 +832,48 @@ fn bloc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_optimise_identique_a_la_reference_avec_eau_bords_et_grotte() {
+        let t = Relief {
+            nx: 7,
+            nz: 6,
+            resolution: 4.0,
+            origine: [1000.0, -1000.0],
+            h: (0..42)
+                .map(|i| (i % 7) as f32 * 0.4 + (i / 7) as f32 * 0.2)
+                .collect(),
+        };
+        let grotte = mcf_carte::paysage::GeoGrotte {
+            axe: vec![[1000.0, -992.0], [1024.0, -992.0]],
+            sols: vec![0.0, 0.0],
+            demi_largeur: 3.0,
+            hauteur: 10.0,
+            ..default()
+        };
+        for (xs, zs) in [
+            (vec![0, 1, 2, 3, 4, 5, 6], vec![0, 1, 2, 3, 4, 5]),
+            (vec![0, 2, 6], vec![0, 3, 5]),
+        ] {
+            for eau in [None, Some(1.0)] {
+                for grottes in [vec![], vec![&grotte]] {
+                    let reference = reference_maillage_terrain::maillage_morceau(&t, &xs, &zs, eau, &grottes);
+                    let double = maillage_morceau(&t, &xs, &zs, eau, &grottes);
+                    let seul = maillage_morceau_3d(&t, &xs, &zs, eau, &grottes);
+                    assert!(reference.0 == double.0, "Plan différent");
+                    assert!(reference.1 == double.1, "3D double différente");
+                    assert!(reference.1 == seul, "3D seule différente");
+                    if !grottes.is_empty() {
+                        assert!(
+                            seul.indices().expect("triangles").len()
+                                < reference.0.indices().expect("Plan").len(),
+                            "le percement est conservé"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     /// `w · (n × t)` doit pointer vers les `v` croissants, sinon les cartes de normales sont inversées.
     fn bitangente(n: Vec3, t: [f32; 4]) -> Vec3 {
