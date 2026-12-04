@@ -147,6 +147,7 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Q / D", "barre"),
             ("Z / S", "envoyer / réduire la toile"),
+            ("P", "marcher depuis le pont arrière / reprendre le poste"),
             ("Tab", "changer de navire"),
             ("M", "navigation simple / experte"),
             ("A / E", "border / choquer les voiles (experte)"),

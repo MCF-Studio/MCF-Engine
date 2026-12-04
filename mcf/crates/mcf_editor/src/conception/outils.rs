@@ -490,6 +490,15 @@ fn souris(
     // Vue où le glisser en cours a commencé (`Some(None)` : hors des vues).
     mut vue_glisse: Local<Option<Option<Vue>>>,
 ) {
+    // À bord, les clics règlent la promenade, pas le document de carte sous la mer.
+    if edition.promenade && edition.navigation {
+        projet.carte.fin_trait();
+        edition.curseur = None;
+        edition.vue_curseur = None;
+        edition.glisse = None;
+        edition.plan_pinceau = None;
+        return;
+    }
     let ctrl = touches.pressed(KeyCode::ControlLeft) || touches.pressed(KeyCode::ControlRight);
     let alt = touches.pressed(KeyCode::AltLeft) || touches.pressed(KeyCode::AltRight);
     let curseur = window.cursor_position();
@@ -1531,7 +1540,7 @@ fn clavier(
     mut edition: ResMut<Edition>,
 ) {
     // En conduite, le clavier est au véhicule (1 à 3 clignotants, R remettre sur les roues…), pas aux outils.
-    if zone.clavier_ui || edition.conduite {
+    if zone.clavier_ui || edition.conduite || (edition.promenade && edition.navigation) {
         return;
     }
     let ctrl = touches.pressed(KeyCode::ControlLeft) || touches.pressed(KeyCode::ControlRight);

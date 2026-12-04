@@ -112,7 +112,28 @@ et `Mouvement` (vitesses, pour le réseau).
 - Dans l'éditeur (onglet Carte, ⛵ Naviguer / N) : M bascule simple / experte, A / E bordent / choquent (AZERTY),
   rose des vents (vent apparent rouge, réel bleu) dans le tableau.
 
-## Manette dans l'éditeur (2026-12-04)
+## Marcher à bord en mer
+
+En navigation, **P** ou le bouton « Marcher sur le pont » place le personnage au poste virtuel du pont arrière.
+ZQSD déplace le personnage par rapport à la caméra, Maj fait courir ; clic droit et molette règlent la vue.
+P ou Échap reprend la conduite du navire ; N quitte la navigation. Manette : X entre / sort de la promenade,
+B reprend le poste, stick gauche marche, stick droit caméra et clic du stick gauche course.
+
+Le bateau continue sa simulation et garde sa toile ; la barre revient au centre lorsque le joueur quitte le
+poste. Le personnage est enfant du navire, sa position est conservée dans son repère : translation, gîte et
+tangage l'entraînent sans recalculer les pieds sur le terrain ni sur la surface de la mer.
+
+`mcf_navire::pont::PontPraticable` construit une fois un index spatial borné depuis les vrais triangles du
+modèle. `NavireAuto::mots_passages` reconnaît les ponts, le château arrière et les escaliers, séparément des
+surfaces qui portent l'eau embarquée. Les pas sont sous-divisés, les obstacles arrêtent le corps et les
+bords gardent le personnage à bord. Attente, marche et course reprennent les animations de la promenade.
+Ce mode ne comprend pas encore de saut depuis le bord ni de nage.
+Les outils de cartographie sont désactivés à bord : un clic de promenade n'ajoute pas de route sous la mer.
+Validation : 36 tests navire, dont bord, obstacle, marches et trajet du château arrière au pont principal ;
+92 tests éditeur et contrôle visuel de l'appui dans la houle. Le trajet d'escalier automatisé est synthétique ;
+le point de départ réel est mesuré depuis le nœud `Chateau_Arriere` (3,05 m dans le repère du voilier pirate).
+
+### Manette à la barre
 
 Entrer dans la navigation avec le bouton « Naviguer » ou N, puis utiliser la première manette connectée :
 
@@ -136,6 +157,8 @@ Lecture analogique et boutons vérifiés par tests ; essai avec une manette phys
 ## Son dans l'éditeur
 
 En navigation, eau contre la coque, vent, toile qui faseye, craquements liés aux mouvements et chocs d'étrave.
+Le mixage du bateau est abaissé : fond de vent discret, passages de clapot espacés, petites gouttes et impacts
+ponctuels. Le bruit d'eau ne forme plus un souffle continu ; le synthétiseur de la voiture reste inchangé.
 Le bruit de toile est pondéré par la surface des voiles et la part réellement établie : nul lorsque les
 voiles sont serrées, transition lissée quand on établit ou réduit la toile. Les matériaux de coque ne reçoivent
 jamais les textures ni les caustiques du fond marin ; ce traitement exige un indicateur réservé au sol.

@@ -71,12 +71,21 @@ pub fn declarer_source(app: &mut App) {
 
 pub struct NaviresPlugin;
 
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct CommandesNavigation;
+
 impl Plugin for NaviresPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((McfNavirePlugin, McfNavireRenduPlugin))
             .configure_sets(FixedUpdate, SimulationNavires.in_set(crate::moteur::CARTE))
             .init_resource::<Navigation>()
-            .add_systems(Update, (basculer, piloter).chain().in_set(crate::moteur::CARTE));
+            .add_systems(
+                Update,
+                (basculer, piloter)
+                    .chain()
+                    .in_set(CommandesNavigation)
+                    .in_set(crate::moteur::CARTE),
+            );
     }
 }
 
@@ -188,6 +197,7 @@ fn basculer(
         && !zone.clavier_ui
         && (touches.just_pressed(KeyCode::KeyN)
             || (edition.navigation
+                && !edition.promenade
                 && (touches.just_pressed(KeyCode::Escape)
                     || manettes
                         .iter()
@@ -308,6 +318,7 @@ fn piloter(
     touches: Res<ButtonInput<KeyCode>>,
     manettes: Query<&Gamepad>,
     fenetres: Query<&Window>,
+    edition: Res<Edition>,
     temps: Res<Time>,
     zone: Res<ZoneVues>,
     mut nav: ResMut<Navigation>,
@@ -317,6 +328,12 @@ fn piloter(
     mut projet: ResMut<Projet>,
 ) {
     if !nav.active || nav.bateaux.is_empty() {
+        return;
+    }
+    if edition.promenade {
+        if let Ok((_, mut barre)) = bateaux.get_mut(nav.bateaux[nav.pilote]) {
+            barre.barre = 0.0;
+        }
         return;
     }
     // Sans focus, la barre revient au centre et aucun axe de manette ne reste actif.
@@ -465,6 +482,7 @@ pub fn tableau(
     mut contexts: EguiContexts,
     mut volume: ResMut<mcf_core::son_mobilite::VolumeMobilite>,
     nav: Res<Navigation>,
+    edition: Res<Edition>,
     zone: Res<ZoneVues>,
     bateaux: Query<(
         &Bateau,
@@ -499,6 +517,11 @@ pub fn tableau(
                 } else {
                     "· mode simple (M)"
                 });
+            });
+            ui.label(if edition.promenade {
+                "À pied sur le pont · P / Échap : reprendre le poste"
+            } else {
+                "P : quitter le poste arrière et marcher sur le pont"
             });
             match etat {
                 Some(e) => {

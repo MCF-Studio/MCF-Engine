@@ -30,6 +30,11 @@
 | 10 | **Transition du jeu** Godot → MCF Engine | ⬜ |
 
 Documents de référence :
+- **Marche à bord (2026-12-04)** : depuis la navigation, P place le personnage sur le château arrière du
+  voilier ; marche / course animées dans le repère du navire, entraînement par ses mouvements, escaliers,
+  obstacles et maintien au bord. P / Échap reprend le poste. Index géométrique construit une fois ;
+  outils de carte neutralisés à bord. Tests de pont / escalier, 36 tests navire et 92 tests éditeur réussis,
+  clippy propre ; contrôle visuel du personnage sur le pont arrière en mer agitée.
 - **Ambiance du bateau (2026-12-04)** : mixage abaissé, clapot discontinu et petites gouttes espacées,
   impacts distincts, vent et craquements atténués. Régression audio : fond discret à l'arrêt, impact audible,
   toile serrée silencieuse ; 7 tests `mcf_core` réussis. Son de la voiture conservé.

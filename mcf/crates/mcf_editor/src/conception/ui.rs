@@ -186,7 +186,7 @@ pub fn interface(
             aimant(ui, &mut edition.aimant);
             ui.separator();
             if ui
-                .selectable_label(edition.promenade, "🚶 Se promener (P)")
+                .selectable_label(edition.promenade, if edition.navigation {"🚶 Marcher sur le pont (P)"} else {"🚶 Se promener (P)"})
                 .on_hover_text(
                     "Un personnage du jeu (1,65 m) marche là où regarde la caméra 3D : ZQSD, Maj pour courir.                      Pour juger l'échelle des rues et des bâtiments.",
                 )
