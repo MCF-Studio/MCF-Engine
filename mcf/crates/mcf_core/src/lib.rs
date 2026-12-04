@@ -6,6 +6,7 @@ use bevy::prelude::*;
 pub use mcf_map;
 
 pub mod coords;
+pub mod utilisation;
 
 /// Identifiant unique et stable d'un élément posé (le `uid` du `.mcfmap`). Réimporter un calque met à jour les
 /// mêmes entités au lieu d'en créer d'autres.

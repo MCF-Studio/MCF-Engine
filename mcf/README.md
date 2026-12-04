@@ -149,7 +149,34 @@ sur **tout le dossier `batiments`**, catalogue compris, comme pour `bibliotheque
 sous-dossiers font sortir les modèles de cette racine : ils sont refusés et remplacés par des blocs, même de près.
 Une copie complète du dossier convient aussi. Relancer l'éditeur après correction : la disponibilité est lue au démarrage.
 
-## Profils
+## Temps d’utilisation et temps de jeu
+
+Dans la barre supérieure du moteur, **Temps d’utilisation** affiche les cumuls **Éditeur** et **Jeu**,
+ainsi que la durée de la session en cours. Le client principal affiche aussi son temps de jeu.
+Consultation sans ouvrir de fenêtre : `cargo editor -- --temps` ou
+`cargo run -p mcf_client --bin mcf_client -- --temps`, depuis `mcf/`.
+
+Le compteur commence avec cette fonctionnalité : il ne reconstitue pas les anciennes sessions.
+Il mesure le temps pendant lequel l’application reste ouverte, arrière-plan compris, et non le temps
+de saisie active. Les aperçus et promenades dans l’éditeur restent du temps **Éditeur** ; le client
+et `scene_test` comptent comme **Jeu**. Serveur dédié, benchmarks et génération de vignettes exclus.
+Chaque instance ouverte ajoute sa propre durée ; les sessions simultanées sont additionnées.
+
+Les cumuls sont locaux au compte utilisateur, indépendants du projet :
+`%LOCALAPPDATA%\MCF-Engine\utilisation.json` sous Windows,
+`$XDG_DATA_HOME/MCF-Engine/utilisation.json` ou `~/.local/share/MCF-Engine/utilisation.json` sous Linux.
+Sauvegarde toutes les 30 secondes sur un worker, file bornée, puis à la fermeture normale ; après
+un arrêt brutal, la partie non sauvegardée peut être perdue. Précision à la seconde entière.
+Un verrou interprocessus et un remplacement atomique évitent d’écraser les ajouts d’une autre instance.
+Un fichier invalide est conservé et l’erreur signalée dans le menu. Les autres instances sont prises
+en compte à la prochaine sauvegarde ; `--temps` lit le dernier état enregistré.
+
+Côté Rust : `mcf_core::utilisation::TempsUtilisationPlugin(Usage::Editeur)` installe la ressource
+`TempsUtilisation` (choisir `Usage::Jeu` dans le client) ; `session()`, `totaux()` et `erreur()`
+permettent sa consultation.
+Ce plugin est explicite et ne s’installe pas automatiquement avec `McfCorePlugin`.
+
+## Profils de compilation
 
 - `dev` : notre code en `opt-level = 1`, Bevy et les dépendances en `3` (compilation rapide, jeu fluide).
 - `release` : LTO « thin », 1 unité de compilation.

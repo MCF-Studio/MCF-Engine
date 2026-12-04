@@ -11,6 +11,8 @@ publish.workspace = true
 # Pas de rendu ici : le serveur dédié dépend de ce crate.
 bevy = { workspace = true, features = ["std"] }
 mcf_map.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

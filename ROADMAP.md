@@ -30,6 +30,8 @@
 | 10 | **Transition du jeu** Godot → MCF Engine | ⬜ |
 
 Documents de référence :
+- [`mcf/docs/audit-optimisation-2026-12-04.md`](mcf/docs/audit-optimisation-2026-12-04.md) : audit initial
+  de la nouvelle architecture grands mondes ; lot 0 partiel, mesures représentatives encore à réaliser.
 - [`mcf/docs/rendu-lod-objets.md`](mcf/docs/rendu-lod-objets.md) : comment Bevy gère objets, culling, LOD,
   scènes ; budgets mid poly.
 - [`mcf/docs/bancs-essai.md`](mcf/docs/bancs-essai.md) : protocole et seuils des deux tests décisifs.
@@ -138,6 +140,13 @@ Critère de fin : les deux rapports sont écrits dans `bancs-essai.md` (bruts + 
 ---
 
 ## Phase 3 — Éditeur MCF (la vraie interface)
+
+**Temps d’utilisation (2026-12-04)** : ressource `mcf_core::utilisation::TempsUtilisation`, cumuls locaux
+séparés Éditeur / Jeu, session courante, menu commun du moteur et consultation `--temps` sans fenêtre.
+Écritures périodiques sur worker borné, verrou interprocessus, remplacement atomique et sauvegarde à la fermeture
+normale ; serveur et benchmarks exclus. Le client principal et `scene_test` comptent le temps de jeu ; les aperçus
+restent du temps d’éditeur. Tests du noyau et clippy noyau/éditeur/client tous targets réussis, format vérifié.
+Menu compilé, pas encore vérifié visuellement ; exécutable installé non remplacé par ce changement.
 
 **Pose en ligne (2026-12-04)** : bouton « Tracer une ligne… » dans la fiche des objets de décor ; segment
 par glisser ou deux clics, aperçu des boîtes, validation explicite, une annulation pour toute la rangée.
