@@ -75,6 +75,16 @@ pub struct Troncon {
     /// Nom de la voie (affiché sur le plan).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nom: Option<String>,
+    /// Revêtement peint ; absent : celui de la classe (bitume ou terre).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<crate::peinture::Surface>,
+    /// Dessiner les lignes de rive et de séparation sur les chaussées revêtues.
+    #[serde(default = "marquages_defaut")]
+    pub marquages: bool,
+}
+
+fn marquages_defaut() -> bool {
+    true
 }
 
 /// Ligne électrique : un tracé dessiné sur le plan et en 3D, rien d'autre. Aucun pylône, aucun terrassement, aucun
@@ -246,6 +256,8 @@ impl Reseau {
             points: avant.iter().map(|&i| t.points[i]).collect(),
             rayons: avant.iter().map(|&i| rayon(i)).collect(),
             nom: t.nom.clone(),
+            surface: t.surface,
+            marquages: t.marquages,
         };
         let b = Troncon {
             classe: t.classe,
@@ -254,6 +266,8 @@ impl Reseau {
             points: apres.iter().map(|&i| t.points[i]).collect(),
             rayons: apres.iter().map(|&i| rayon(i)).collect(),
             nom: t.nom,
+            surface: t.surface,
+            marquages: t.marquages,
         };
         self.troncons.insert(tid, a);
         self.troncons.insert(Id::nouveau(), b);
@@ -383,6 +397,8 @@ impl Reseau {
                             rayons: vec![rayon; forme.len()],
                             points: std::mem::take(&mut forme),
                             nom: None,
+                            surface: None,
+                            marquages: true,
                         },
                     );
                     crees.push(id);
@@ -574,6 +590,8 @@ impl Reseau {
                 continue;
             };
             u.nom.clone_from(&t.nom);
+            u.surface = t.surface;
+            u.marquages = t.marquages;
             for (i, p) in u.points.iter().enumerate() {
                 if let Some(k) = t.points.iter().position(|q| distance(*q, *p) < 1e-9) {
                     u.rayons[i] = t.rayons.get(k).copied().unwrap_or(0.0);
@@ -742,7 +760,10 @@ mod tests {
             )
             .expect("2");
         assert_eq!(v.len(), 1);
-        r.troncons.get_mut(&v[0]).expect("V").nom = Some("Chemin".into());
+        let t = r.troncons.get_mut(&v[0]).expect("V");
+        t.nom = Some("Chemin".into());
+        t.surface = Some(crate::peinture::Surface::Paves);
+        t.marquages = false;
         // On tire la pointe du V sous la première route : deux croisements.
         assert!(r.deplacer_point(v[0], 0, [0.0, -40.0], &m()));
         let crees = r.couper_croisements(v[0], &m()).expect("coupe");
@@ -757,6 +778,10 @@ mod tests {
                 .iter()
                 .all(|c| r.troncons[c].nom.as_deref() == Some("Chemin"))
         );
+        assert!(crees.iter().all(|c| {
+            let t = &r.troncons[c];
+            t.surface == Some(crate::peinture::Surface::Paves) && !t.marquages
+        }));
         let milieu = crees
             .iter()
             .find(|c| !r.troncons[*c].points.is_empty())

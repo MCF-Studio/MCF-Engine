@@ -1181,23 +1181,19 @@ pub fn dessiner_pentes(
     if cache.as_ref().is_none_or(|(r, _)| *r != revisions) {
         // `bypass_change_detection` : lire les dérivés ne modifie pas le projet.
         let carte = &mut projet.bypass_change_detection().carte;
+        let profils = carte.manifeste.profils;
         let d = carte.derive();
         let mut traits = Vec::new();
-        for (id, g) in &d.geo.troncons {
-            let Some(p) = d.altitudes.troncons.get(id) else {
-                continue;
-            };
-            for [a, b] in &p.trop_raide {
-                let n = ((b - a) / 2.0).ceil().max(1.0) as usize;
-                let pts: Vec<Vec3> = (0..=n)
-                    .filter_map(|k| {
-                        let s = a + (b - a) * k as f64 / n as f64;
-                        let q = mcf_geo::point_a(&g.axe, s)?;
-                        Some(Vec3::new(q[0] as f32, (p.altitude(s) + 0.7) as f32, q[1] as f32))
-                    })
-                    .collect();
-                if pts.len() >= 2 {
-                    traits.push(pts);
+        for g in d.geo.troncons.values() {
+            let limite = profils.get(g.classe).pente_max;
+            for seg in g.axe.windows(2) {
+                let h0 = d.terrain.hauteur(seg[0]);
+                let h1 = d.terrain.hauteur(seg[1]);
+                if (h1 - h0).abs() / mcf_geo::distance(seg[0], seg[1]).max(1e-6) > limite {
+                    traits.push(vec![
+                        Vec3::new(seg[0][0] as f32, h0 as f32 + 0.15, seg[0][1] as f32),
+                        Vec3::new(seg[1][0] as f32, h1 as f32 + 0.15, seg[1][1] as f32),
+                    ]);
                 }
             }
         }

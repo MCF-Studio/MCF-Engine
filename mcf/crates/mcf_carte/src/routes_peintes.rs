@@ -1,0 +1,318 @@
+//! Dessin vectoriel dérivé des routes : aplats et lignes, sans altitude, terrassement ni objet de rendu.
+//! Les triangles sont des données de couverture du matériau du terrain, jamais des maillages superposés.
+
+use crate::{geometrie::GeoReseau, peinture::Surface, reseau::Reseau};
+use mcf_geo::{Bande, ClasseRoute, P2, ProfilRoute, Revetement, TableProfils};
+
+/// Code de la peinture blanche des marquages (les revêtements gardent les codes de `peinture`).
+pub const BLANC: u8 = 9;
+/// Largeur des lignes (m). Indépendante de la grille de peinture manuelle.
+pub const LARGEUR_LIGNE_M: f64 = 0.12;
+
+/// Un triangle de dessin dans le plan horizontal.
+#[derive(Debug, Clone)]
+pub struct TriangleRoute {
+    /// Sommets dans le sens positif du plan XZ.
+    pub points: [P2; 3],
+    /// Code du matériau ; 0 laisse voir le terrain (îlot, terre-plein).
+    pub surface: u8,
+    /// Priorité : fond routier, carrefour, îlot, puis marquages.
+    pub priorite: u32,
+    /// Arêtes qui sont de véritables contours : bits 0 (AB), 1 (BC), 2 (CA).
+    /// Les arêtes de triangulation internes ne doivent pas créer de joint au rendu.
+    pub contours: u8,
+    /// Couleur du plan stylisé, en sRGB.
+    pub couleur_plan: [u8; 3],
+}
+
+impl TriangleRoute {
+    /// Rectangle englobant.
+    pub fn bornes(&self) -> [P2; 2] {
+        let mut a = [f64::INFINITY; 2];
+        let mut b = [f64::NEG_INFINITY; 2];
+        for p in self.points {
+            for k in 0..2 {
+                a[k] = a[k].min(p[k]);
+                b[k] = b[k].max(p[k]);
+            }
+        }
+        [a, b]
+    }
+
+    /// Couverture pleine (utilisée aussi par les contrôles hors rendu).
+    pub fn contient(&self, p: P2) -> bool {
+        (0..3).all(|i| croix(self.points[i], self.points[(i + 1) % 3], p) >= -1e-8)
+    }
+}
+
+fn croix(a: P2, b: P2, p: P2) -> f64 {
+    (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+}
+
+/// Dessin d'une version du réseau, recalculable depuis les données de carte.
+#[derive(Debug, Default)]
+pub struct DessinRoutes {
+    /// Triangles de couverture et de marquage.
+    pub triangles: Vec<TriangleRoute>,
+}
+
+impl DessinRoutes {
+    fn triangle(
+        &mut self,
+        mut p: [P2; 3],
+        surface: u8,
+        priorite: u32,
+        mut contours: u8,
+        couleur_plan: [u8; 3],
+    ) {
+        let aire = croix(p[0], p[1], p[2]);
+        if aire.abs() < 1e-10 {
+            return;
+        }
+        if aire < 0.0 {
+            p.swap(1, 2);
+            contours = ((contours & 1) << 2) | (contours & 2) | ((contours & 4) >> 2);
+        }
+        self.triangles.push(TriangleRoute {
+            points: p,
+            surface,
+            priorite,
+            contours,
+            couleur_plan,
+        });
+    }
+
+    fn bande(&mut self, b: &Bande, surface: u8, priorite: u32, couleur: [u8; 3]) {
+        let n = b.gauche.len().saturating_sub(1);
+        for (i, [a, b, c, d]) in b.quads().enumerate() {
+            self.triangle([a, b, c], surface, priorite, 2 | u8::from(i == 0), couleur);
+            self.triangle(
+                [a, c, d],
+                surface,
+                priorite,
+                4 | (u8::from(i + 1 == n) << 1),
+                couleur,
+            );
+        }
+    }
+
+    fn polygone(&mut self, poly: &[P2], surface: u8, priorite: u32, couleur: [u8; 3]) {
+        let n = poly.len();
+        for t in mcf_geo::polygone::trianguler(poly) {
+            let mut contours = 0;
+            for k in 0..3 {
+                let a = t[k];
+                let b = t[(k + 1) % 3];
+                if (a + 1) % n == b || (b + 1) % n == a {
+                    contours |= 1 << k;
+                }
+            }
+            self.triangle(t.map(|i| poly[i]), surface, priorite, contours, couleur);
+        }
+    }
+
+    fn tracer_ligne(&mut self, axe: &[P2], decalage: f64) {
+        let axe = mcf_geo::decaler(axe, decalage);
+        let profil = ProfilRoute {
+            chaussee_m: LARGEUR_LIGNE_M,
+            cote_m: 0.0,
+            cote: mcf_geo::Cote::Aucun,
+            revetement: Revetement::Revetu,
+            pente_max: 1.0,
+            couleur_plan: [235; 3],
+            terre_plein_m: 0.0,
+        };
+        // Profil technique de dessin de ligne, pas un profil de route validé (largeur < 0,5 m).
+        if let Some(b) = mcf_geo::bandes(&axe, &profil).first() {
+            self.bande(b, BLANC, 100, [235; 3]);
+        }
+    }
+
+    /// Produit les chaussées, raccords de carrefours et lignes, indépendamment du relief.
+    pub fn construire(reseau: &Reseau, geo: &GeoReseau, profils: &TableProfils) -> Self {
+        let mut d = Self::default();
+        let mut noeuds = std::collections::BTreeMap::<_, (ClasseRoute, Surface)>::new();
+        for (id, g) in &geo.troncons {
+            let Some(t) = reseau.troncons.get(id) else {
+                continue;
+            };
+            let profil = profils.get(g.classe);
+            let surface = t.surface.unwrap_or(if profil.revetement == Revetement::Terre {
+                Surface::Terre
+            } else {
+                Surface::Bitume
+            });
+            for id in [t.de, t.vers] {
+                let entree = noeuds.entry(id).or_insert((g.classe, surface));
+                if g.classe > entree.0 {
+                    *entree = (g.classe, surface);
+                }
+            }
+            let rang = ClasseRoute::TOUTES
+                .iter()
+                .position(|c| *c == g.classe)
+                .unwrap_or(0) as u32;
+            if let Some(b) = g.bandes.first() {
+                d.bande(b, surface.code(), 10 + rang, profil.couleur_plan);
+            }
+            for b in &g.bandes {
+                if b.nature == mcf_geo::NatureBande::TerrePlein {
+                    d.bande(b, 0, 60, [118, 150, 104]);
+                }
+            }
+            if !t.marquages
+                || !matches!(surface, Surface::Bitume | Surface::Beton | Surface::Paves)
+                || profil.chaussee_m < 4.0
+            {
+                continue;
+            }
+            let demi = profil.chaussee_m * 0.5;
+            for offset in [-demi + 0.20, demi - 0.20] {
+                d.tracer_ligne(&g.axe_rogne, offset);
+            }
+            let terre_plein = profil.terre_plein_m * 0.5;
+            if terre_plein > 0.0 {
+                for o in [-terre_plein - 0.2, terre_plein + 0.2] {
+                    d.tracer_ligne(&g.axe_rogne, o);
+                }
+            }
+            let offsets: Vec<f64> = if profil.chaussee_m >= 11.0 {
+                vec![-(demi + terre_plein) * 0.5, (demi + terre_plein) * 0.5]
+            } else if terre_plein == 0.0 && profil.chaussee_m >= 5.0 {
+                vec![0.0]
+            } else {
+                Vec::new()
+            };
+            let longueur = mcf_geo::longueur(&g.axe_rogne);
+            // Traits de 3 m, cycle de 12 m ; la phase suit l'abscisse de l'axe complet.
+            let mut s = -(g.recul_debut % 12.0);
+            while s < longueur {
+                let a = s.max(0.0);
+                let b = (s + 3.0).min(longueur);
+                if b > a {
+                    let axe = mcf_geo::rogner(&g.axe_rogne, a, longueur - b);
+                    for &o in &offsets {
+                        d.tracer_ligne(&axe, o);
+                    }
+                }
+                s += 12.0;
+            }
+        }
+        for (nid, n) in &geo.noeuds {
+            if let Some(&(classe, surface)) = noeuds.get(nid) {
+                let profil = profils.get(classe);
+                d.polygone(&n.carrefour.chaussee, surface.code(), 40, profil.couleur_plan);
+                d.polygone(&n.ilot, 0, 70, [118, 150, 104]);
+            }
+        }
+        d
+    }
+
+    /// Répartit les triangles dans les tuiles du terrain, sans créer de tuiles hors carte.
+    pub fn tuiles(
+        &self,
+        origine: P2,
+        cote: f64,
+        dimensions: (usize, usize),
+    ) -> std::collections::BTreeMap<(usize, usize), Vec<usize>> {
+        let mut r = std::collections::BTreeMap::<_, Vec<_>>::new();
+        for (id, t) in self.triangles.iter().enumerate() {
+            let [a, b] = t.bornes();
+            let index = |v: f64, k: usize, n: usize| {
+                (((v - origine[k]) / cote).floor().max(0.0) as usize).min(n.saturating_sub(1))
+            };
+            for z in index(a[1] - 0.5, 1, dimensions.1)..=index(b[1] + 0.5, 1, dimensions.1) {
+                for x in index(a[0] - 0.5, 0, dimensions.0)..=index(b[0] + 0.5, 0, dimensions.0) {
+                    r.entry((x, z)).or_default().push(id);
+                }
+            }
+        }
+        r
+    }
+
+    /// Surface dominante au point, utile pour vérifier le dessin sans carte graphique.
+    pub fn surface(&self, p: P2) -> Option<u8> {
+        self.triangles
+            .iter()
+            .filter(|t| t.contient(p))
+            .max_by_key(|t| t.priorite)
+            .map(|t| t.surface)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Carte, Manifeste};
+
+    #[test]
+    fn routes_sans_modification_du_relief_et_marquages_fins() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("test", 256.0)).expect("carte");
+        c.pinceau(crate::relief::Pinceau::Lever, [0.0, 0.0], 40.0, 12.0, 0.0);
+        c.fin_trait();
+        let source = c.relief.h.clone();
+        let avant = c.derive().terrain.h.clone();
+        let version = c.version_terrain();
+        c.tracer_route(ClasseRoute::Route, &[[-70.0, 0.0], [70.0, 0.0]], 0.0)
+            .expect("route");
+        assert_eq!(c.derive().terrain.h, avant);
+        assert_eq!(c.relief.h, source);
+        assert_eq!(c.version_terrain(), version);
+        let g = c.derive().geo.clone();
+        let d = DessinRoutes::construire(&c.reseau, &g, &c.manifeste.profils);
+        let rive = c.manifeste.profils.route.chaussee_m * 0.5 - 0.2;
+        assert_eq!(d.surface([0.0, rive]), Some(BLANC));
+        assert_eq!(d.surface([0.0, rive - 0.09]), Some(Surface::Bitume.code()));
+        assert_eq!(d.surface([0.0, 5.0]), None);
+        c.annuler();
+        assert_eq!(c.derive().terrain.h, avant);
+    }
+
+    #[test]
+    fn revetement_annulable_et_anciens_troncons_lus() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("test", 256.0)).expect("carte");
+        let id = c
+            .tracer_route(ClasseRoute::Route, &[[-70.0, 0.0], [70.0, 0.0]], 0.0)
+            .expect("route")[0];
+        let mut ancien = serde_json::to_value(&c.reseau).expect("JSON");
+        for t in ancien["troncons"].as_object_mut().expect("tronçons").values_mut() {
+            t.as_object_mut().expect("tronçon").remove("surface");
+            t.as_object_mut().expect("tronçon").remove("marquages");
+        }
+        let ancien: Reseau = serde_json::from_value(ancien).expect("ancien réseau");
+        assert!(ancien.troncons[&id].surface.is_none() && ancien.troncons[&id].marquages);
+        c.modifier("Revêtement", |tx| {
+            let t = tx.reseau().troncons.get_mut(&id).expect("route");
+            t.surface = Some(Surface::Gravier);
+            t.marquages = false;
+            Ok(())
+        })
+        .expect("revêtement");
+        let g = c.derive().geo.clone();
+        let d = DessinRoutes::construire(&c.reseau, &g, &c.manifeste.profils);
+        assert_eq!(d.surface([0.0, 0.0]), Some(Surface::Gravier.code()));
+        assert!(d.triangles.iter().all(|t| t.surface != BLANC));
+        let relu: Reseau =
+            serde_json::from_str(&serde_json::to_string(&c.reseau).expect("JSON")).expect("réseau relu");
+        assert_eq!(relu, c.reseau);
+        c.annuler();
+        assert!(c.reseau.troncons[&id].surface.is_none() && c.reseau.troncons[&id].marquages);
+    }
+
+    #[test]
+    fn carrefour_rempli_et_courbe_continue() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("test", 512.0)).expect("carte");
+        c.tracer_route(ClasseRoute::Rue, &[[-80.0, 0.0], [0.0, 0.0], [60.0, 60.0]], 0.0)
+            .expect("courbe");
+        c.tracer_route(ClasseRoute::Rue, &[[0.0, -80.0], [0.0, 70.0]], 2.0)
+            .expect("croisement");
+        let g = c.derive().geo.clone();
+        let d = DessinRoutes::construire(&c.reseau, &g, &c.manifeste.profils);
+        assert!(d.surface([0.0, 0.0]).is_some());
+        for t in g.troncons.values() {
+            for p in &t.axe_rogne {
+                assert!(d.surface(*p).is_some(), "trou à {p:?}");
+            }
+        }
+    }
+}

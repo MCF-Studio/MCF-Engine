@@ -1,5 +1,5 @@
 //! Projet de carte MCF (ADR-0001, `docs/SPEC_CONCEPTION_CARTE_2D_3D.md`) : sources (manifeste, relief, réseau,
-//! quartiers, bâti, calques d'objets), dérivés (géométrie, îlots, terrain terrassé), historique, fichiers validés
+//! quartiers, bâti, calques d'objets), dérivés (géométrie, îlots, dessin routier, terrain), historique, fichiers validés
 //! et exports. Sans Bevy : l'éditeur, le serveur et les outils en ligne de commande partagent ce crate.
 
 pub mod batiments;
@@ -30,6 +30,7 @@ pub mod releve;
 pub mod relief;
 pub mod relief_image;
 pub mod reseau;
+pub mod routes_peintes;
 
 pub use batiments::{Batiment, ModelePose, Origine, Transformation};
 pub use bibliotheque::Bibliotheque;

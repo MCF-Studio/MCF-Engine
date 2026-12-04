@@ -286,6 +286,14 @@ terrain selon la couverture). Coût mesuré (RTX 3070, écran plein de peinture)
 l'herbe (médianes). Reste : brancher `Peinture::adherence` dans le sol réel des véhicules (étape 2 de
 `mcf_vehicule`) et les sons de pas.
 
+**Routes peintes (2026-12-04)** : tracés et courbes conservés, chaussées / carrefours / lignes dessinés dans le
+matériau du terrain, suppression des maillages routiers et du terrassement automatique. Revêtement par tronçon,
+marquages activables, rives et séparations de 12 cm, retouches au pinceau par-dessus ; trottoirs et bordures en
+objets. Index spatial par tuile, contours vectoriels indépendants des 50 cm du pinceau. Tests : relief identique
+après tracé / déplacement / annulation, continuité courbes / carrefours, ancien réseau lu et options conservées
+après scission. Les performances de ce dessin routier restent à mesurer sur une carte reconstruite ; les
+mesures historiques de peinture ci-dessus ne constituent pas une mesure de cette évolution.
+
 Critères de fin :
 - une personne qui n'a jamais vu l'outil pose, déplace et enregistre 20 objets en moins de 10 minutes avec la
   seule aide intégrée (test fait avec un vrai contributeur) ;

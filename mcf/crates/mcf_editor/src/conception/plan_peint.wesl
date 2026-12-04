@@ -1,3 +1,4 @@
+import mcf_meteo::routes_peintes::lire_routes;
 // Plan de l'éditeur : terrain en aplat (couleurs de sommet, sans éclairage) recouvert par la peinture du sol, une couleur
 // par revêtement (`sol_peint.rs`). Même lecture de la carte de peinture que le matériau météo de la 3D, sans bruit :
 // le Plan reste net.
@@ -33,6 +34,12 @@ fn fragment(
     @builtin(front_facing) is_front: bool,
 ) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+    let p = pbr_input.world_position.xz;
+    let route = lire_routes(p,max(length(dpdx(p)),length(dpdy(p))));
+    if (route.part > 0.0 && route.surface > 0u) {
+        pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb,route.couleur_plan,route.part),pbr_input.material.base_color.a);
+    }
+    pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb,vec3<f32>(0.82),route.blanc),pbr_input.material.base_color.a);
     if (plan.peinture.w > 0.5) {
         let f = (pbr_input.world_position.xz - plan.peinture.xy) * plan.peinture.z - 0.5;
         let i0 = vec2<i32>(floor(f));

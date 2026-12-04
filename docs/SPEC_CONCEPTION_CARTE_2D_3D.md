@@ -117,31 +117,34 @@ virages arrondis par les rayons), et l'éditeur **génère** ce qui se voit à p
 
 | Ce qu'on voit | Comment c'est produit |
 |---|---|
-| Chaussée, trottoirs, bordures | maillage **généré** le long du tracé, collé au terrain terrassé, avec bords nets et bordure de 15 cm |
-| Marquages (lignes, passages piétons, flèches) | décalques générés depuis la classe et les carrefours, sans modèle |
+| Chaussée | couverture vectorielle lue directement par le matériau du terrain ; aucun maillage routier |
+| Marquages | lignes de rive et séparations discontinues de 12 cm, dans le même matériau ; autres marquages à compléter |
+| Trottoirs, bordures | objets de la bibliothèque, placés manuellement ou en ligne |
 | Chemins de terre, sentiers | **peints dans le matériau du terrain** (bords fondus, naturels) ; pas de maillage |
 | Carrefours, ronds-points | polygones calculés, même procédé que la chaussée |
 
-Pourquoi ne pas tout peindre dans le terrain ? Le terrain a une résolution de 1 m : une route asphaltée peinte
-aurait des bords flous, pas de bordure en relief et des lignes blanches illisibles. La règle est donc la suivante :
-**tracé dessiné → géométrie générée** pour le revêtu, **peinture au sol** pour la terre. Dans les deux cas, la
-donnée source est uniquement le tracé et sa classe : modifier un virage régénère tout.
+Depuis la décision du 4 décembre 2026, tous les revêtements sont dessinés dans le matériau du terrain.
+La grille de peinture manuelle reste à 50 cm ; les routes et leurs lignes sont vectorielles, avec des contours
+calculés en mètres et un anticrénelage selon la distance. Une grille spatiale par tuile limite la recherche des
+formes voisines sans limiter leur précision. Les textures PBR sont les mêmes que celles du pinceau.
+Le tracé, la classe, le revêtement facultatif et l'activation des marquages sont enregistrés dans le réseau ;
+modifier un virage redessine le matériau. Les anciens tronçons sans ces options prennent le revêtement de leur
+classe et activent les marquages. La peinture manuelle passe ensuite pour permettre les retouches.
 
 ### 4.4 Routes et relief
-Le profil en long d'un tronçon suit le terrain sculpté (lissé sur ±8 m contre le bruit de la grille), plat à
-l'altitude du carrefour jusqu'au bout de chaque bras. La pente maximale n'est pas imposée : si elle est
-dépassée, la portion est signalée en rouge sur le plan. Sous l'emprise, le terrain final est **terrassé** : plat en
-travers, raccordé par des talus à 1 pour 2. Les ponts et tunnels sont réservés pour plus tard : un tronçon pourra
-porter un drapeau `ouvrage`.
+Tracer, déplacer, changer ou supprimer une route ne modifie aucun échantillon du relief et ne terrasse rien.
+Le dessin suit exactement les triangles du terrain, y compris dans les courbes et les carrefours. Les pentes
+excessives restent signalées d'après le terrain réel. Le nivellement appartient aux outils de relief et à
+l'auteur de la carte. Les ponts et tunnels nécessiteront des ouvrages distincts.
 
 ## 5. Relief
 
 - **Source** : tuiles de heightmap 16 bits de 256 m, à **1 m par pixel** (257 × 257 avec bord partagé). La plage
   d'altitude est déclarée dans le manifeste, par exemple −64 à +448 m, soit une précision de 7,8 mm. Pour 5 km, cela
   fait 20 × 20 tuiles.
-- **Terrain final = dérivé**, calculé comme *source + terrassements des routes + plateformes de bâtiments*. On peut
-  donc retracer une route sans détruire le relief sculpté dessous (invariant 3 de l'architecture). Le recalcul est
-  **local** : il se limite aux tuiles touchées.
+- **Terrain final = dérivé** du relief source et du paysage (lits de rivières, entrées de grottes).
+  Les routes n'y ajoutent aucun terrassement. Le recalcul reste **local**, limité aux blocs réellement sculptés
+  ou touchés par le paysage.
 - **Lecture en vue Plan** : teintes hypsométriques, courbes de niveau (5 m, maîtresses à 25 m), estompage. Le tout
   est calculé dans le shader du maillage de terrain, sans image séparée.
 - **Eau** : un niveau de mer ou de lac global en v1, et des zones `eau`. Les rivières suivront la spec de l'eau

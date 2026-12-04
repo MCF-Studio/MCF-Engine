@@ -58,7 +58,12 @@ Le bouton **Masquer/Afficher** retire temporairement l'objet de la scène 3D, du
 
 Caméra 3D : `WASD` pour se déplacer, `Shift` pour accélérer et clic droit maintenu pour regarder autour. Plan 2D : flèches pour le panoramique, `Q`/`E` ou la molette au-dessus du plan pour le zoom. La conception de carte 2D ↔ 3D est spécifiée dans [`../docs/SPEC_CONCEPTION_CARTE_2D_3D.md`](../docs/SPEC_CONCEPTION_CARTE_2D_3D.md).
 
-Les routes ont 7 classes (`sentier`, `chemin_terre`, `route`, `ruelle`, `rue`, `avenue`, `voie_rapide`) dont le profil (chaussée, trottoirs ou accotements) vient de `mcf_geo` : le plan 2D et la 3D affichent exactement les mêmes bandes, continues dans les virages. Elles peuvent être sélectionnées directement sur leur ruban, en 2D comme en 3D.
+Les routes se tracent par points et courbes, avec les classes et largeurs de `mcf_geo`. Leur revêtement est
+dessiné directement dans le matériau du terrain, en Plan comme en 3D, sans maillage superposé ni terrassement.
+L'inspecteur propose **Revêtement peint** (classe ou matériau choisi) et **Marquages au sol** (rives continues,
+séparations discontinues de 12 cm). Ces traits vectoriels gardent leur précision indépendamment de la grille de
+peinture manuelle de 50 cm. Le pinceau peut retoucher le résultat. Les trottoirs et bordures se placent comme
+objets. Les routes restent sélectionnables sur leur chaussée ; leur tracé s'enregistre et s'annule normalement.
 
 Dans l’inspecteur d’une route, **+ Point final** et **− Point final** modifient le tracé (au minimum deux points), régénèrent les rubans 2D/3D, puis sont sauvegardés dans le `.mcfmap` lors de l’enregistrement explicite.
 | `cargo editor -- --scenes [dossier]` | Ouvre le moteur sur l'onglet Scènes. Gestionnaire de scènes (projet `mcf/jeu` par défaut) : liste, hiérarchie (glisser pour reparenter), inspecteur, `➕ Ajouter` (modèles de la bibliothèque, lumières, caméra, apparition, zone, prefab), `Ctrl+S`, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+D`, `Suppr`, `Ctrl+P` aperçu. Spec : `docs/SPEC_GESTIONNAIRE_SCENES.md` |

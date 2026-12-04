@@ -1636,6 +1636,35 @@ fn inspecteur(
                     });
                 projet.resultat(r, |()| "Classe changée : profil et carrefours recalculés.".into());
             }
+            let mut surface = t.surface;
+            let mut marquages = t.marquages;
+            egui::ComboBox::from_label("Revêtement peint")
+                .selected_text(surface.map_or("Selon la classe", mcf_carte::peinture::Surface::nom))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut surface, None, "Selon la classe");
+                    for v in mcf_carte::peinture::Surface::TOUTES {
+                        ui.selectable_value(&mut surface, Some(v), v.nom());
+                    }
+                });
+            ui.checkbox(&mut marquages, "Marquages au sol");
+            ui.label(
+                egui::RichText::new(
+                    "Le tracé ne modifie pas le relief. Trottoirs et bordures : objets de la bibliothèque.",
+                )
+                .weak(),
+            );
+            if surface != t.surface || marquages != t.marquages {
+                let r = projet
+                    .carte
+                    .modifier("Revêtement et marquages de la route", |tx| {
+                        if let Some(t) = tx.reseau().troncons.get_mut(&id) {
+                            t.surface = surface;
+                            t.marquages = marquages;
+                        }
+                        Ok(())
+                    });
+                projet.resultat(r, |()| "Dessin de la route mis à jour.".into());
+            }
             // Le texte saisi vit dans l'état d'édition (sinon il serait remplacé à chaque image).
             if edition.nom_saisi.as_ref().is_none_or(|(i, _)| *i != id) {
                 edition.nom_saisi = Some((id, t.nom.clone().unwrap_or_default()));

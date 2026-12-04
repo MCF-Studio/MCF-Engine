@@ -18,7 +18,7 @@ use mcf_carte::{
     gabarits::Famille,
     relief::{self, Relief},
 };
-use mcf_geo::{Cote, Maillage, NatureBande, P2, Revetement, polygone};
+use mcf_geo::{Maillage, P2, polygone};
 
 use super::{COUCHE_3D, COUCHE_PLAN, Edition, Projet, textures::Surfaces};
 
@@ -27,8 +27,6 @@ use super::{COUCHE_3D, COUCHE_PLAN, Edition, Projet, textures::Surfaces};
 pub enum Partie {
     /// Terrain final.
     Terrain,
-    /// Routes et carrefours.
-    Routes,
     /// Bâti.
     Bati,
     /// Teintes des quartiers (Plan seulement).
@@ -169,15 +167,6 @@ impl Tampon {
     }
 }
 
-/// Maillages 3D des routes, un lot par matériau texturé.
-#[derive(Default)]
-struct Voirie {
-    asphalte: Tampon,
-    terre: Tampon,
-    trottoir: Tampon,
-    herbe: Tampon,
-}
-
 fn materiaux(materials: &mut Assets<StandardMaterial>) -> Materiaux {
     Materiaux {
         plan: materials.add(StandardMaterial {
@@ -194,7 +183,7 @@ fn materiaux(materials: &mut Assets<StandardMaterial>) -> Materiaux {
     }
 }
 
-/// Case du découpage des routes et du bâti (`MORCEAU_BATI_M`), pour ne refaire que ce qui a changé.
+/// Case du découpage du bâti (`MORCEAU_BATI_M`), pour ne refaire que ce qui a changé.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Case(i64, i64);
 
@@ -276,30 +265,11 @@ fn reconstruire(
     let debut = Instant::now();
     let eau = projet.carte.manifeste.niveau_eau_m;
     let (coin, fin) = projet.carte.manifeste.bornes();
-    let profils = projet.carte.manifeste.profils;
     let alt_max = projet.carte.manifeste.altitude_max_m as f32;
     let projet_alt_min = projet.carte.manifeste.altitude_min_m as f32;
     let manifeste_change = change(|x| x.manifeste);
-    let rang = |c: mcf_geo::ClasseRoute| {
-        mcf_geo::ClasseRoute::TOUTES
-            .iter()
-            .position(|x| *x == c)
-            .unwrap_or(0)
-    };
-    // Classe la plus haute qui arrive à chaque nœud (couleur du carrefour), en un passage sur les tronçons.
-    let mut classe_noeud: HashMap<mcf_carte::Id, mcf_geo::ClasseRoute> = HashMap::new();
-    if terrain {
-        for t in projet.carte.reseau.troncons.values() {
-            for n in [t.de, t.vers] {
-                let c = classe_noeud.entry(n).or_insert(t.classe);
-                if rang(t.classe) > rang(*c) {
-                    *c = t.classe;
-                }
-            }
-        }
-    }
     let quartiers = (geometrie || change(|x| x.quartiers)).then(|| projet.carte.quartiers.clone());
-    // Terrain, routes et bâti : seulement autour de ce que la carte a recalculé (blocs de terrain), sauf première
+    // Terrain et bâti : seulement autour de ce que la carte a recalculé (blocs de terrain), sauf première
     // construction ou changement du manifeste.
     projet.carte.derive();
     let refaits = projet.carte.rectangles_terrain(affiche.terrain_vu);
@@ -350,11 +320,6 @@ fn reconstruire(
                 (None, z) => !z.rien(),
             },
             Partie::Fond => manifeste_change,
-            Partie::Routes => match (case, &sol) {
-                (_, ARefaire::Tout) => true,
-                (Some(c), z) => z.touche(&rect_case(*c)),
-                (None, z) => !z.rien(),
-            },
             Partie::Bati => case.is_none_or(|c| bati_a_refaire.contains(c)) && !bati_a_refaire.is_empty(),
             Partie::Quartiers => geometrie || change(|x| x.quartiers),
         };
@@ -368,11 +333,10 @@ fn reconstruire(
                        mat: Handle<StandardMaterial>,
                        couche: usize|
      -> Entity {
-        // Plan : routes et bâti passent au-dessus des calques de référence (altitude max + 10 à + 18 m) et du voile
+        // Plan : le bâti passe au-dessus des calques de référence (altitude max + 10 à + 18 m) et du voile
         // des quartiers (+ 20 m), sinon un calque opaque les cache. En vue verticale l'altitude ne sert qu'à l'ordre
         // d'affichage : le relief est écrasé (× 0,001, quelques mètres) et posé au-dessus.
         let transform = match (couche, partie) {
-            (COUCHE_PLAN, Partie::Routes) => plan_au_dessus(alt_max + 30.0),
             (COUCHE_PLAN, Partie::Bati) => plan_au_dessus(alt_max + 34.0),
             _ => Transform::IDENTITY,
         };
@@ -484,111 +448,6 @@ fn reconstruire(
         );
     }
     // Plan d'eau de la 3D : l'océan de `mcf_meteo` (module `meteo`), qui suit `niveau_eau_m`.
-
-    if !sol.rien() {
-        // Routes par case : chaque tronçon va dans la case du centre de son axe, chaque carrefour dans celle de son
-        // nœud. Une case est refaite entière dès qu'elle touche une zone recalculée.
-        let mut cases: HashMap<Case, (Tampon, Voirie)> = HashMap::new();
-        let blanc = [1.0, 1.0, 1.0, 1.0];
-        let trottoir_plan = lin([226, 222, 214], 1.0);
-        for (id, g) in &d.geo.troncons {
-            let [a, b] = relief::englobant(&g.axe);
-            let case = case_de([(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]);
-            if !sol.touche(&rect_case(case)) {
-                continue;
-            }
-            let profil = profils.get(g.classe);
-            let Some(long) = d.altitudes.troncons.get(id) else {
-                continue;
-            };
-            let (plan, voirie) = cases.entry(case).or_default();
-            let (bandes, altitudes) = long.bandes_adaptees(g, profil);
-            for b in &bandes {
-                // Le terre-plein central est un muret béton posé sur la chaussée : plus haut que les autres bandes.
-                let surelevation = if b.nature == NatureBande::TerrePlein {
-                    0.30
-                } else {
-                    0.10
-                };
-                let mut m = mcf_geo::maillage_bande(b, &altitudes, surelevation);
-                // Dévers au départ des carrefours inclinés (voir `relief::Devers`).
-                if !long.devers.is_empty() {
-                    for v in &mut m.positions {
-                        v[1] += long.devers([v[0], v[2]]);
-                    }
-                }
-                let cp = match b.nature {
-                    NatureBande::Chaussee => lin(profil.couleur_plan, 1.0),
-                    NatureBande::TerrePlein => lin(mcf_geo::COULEUR_TERRE_PLEIN, 1.0),
-                    _ => trottoir_plan,
-                };
-                let lot = match (b.nature, profil.revetement, profil.cote) {
-                    (NatureBande::TerrePlein, ..) => &mut voirie.trottoir,
-                    (NatureBande::Chaussee, Revetement::Revetu, _) => &mut voirie.asphalte,
-                    (NatureBande::Chaussee, Revetement::Terre, _) => &mut voirie.terre,
-                    (_, _, Cote::Trottoir) => &mut voirie.trottoir,
-                    _ => &mut voirie.terre,
-                };
-                plan.ajouter(&m, cp);
-                lot.ajouter(&m, blanc);
-            }
-        }
-        for (id, n) in &d.geo.noeuds {
-            let case = case_de(n.position);
-            if !sol.touche(&rect_case(case)) {
-                continue;
-            }
-            // Plan incliné du carrefour (il épouse la pente du terrain, bornée).
-            let Some(&plan_c) = d.altitudes.plans.get(id) else {
-                continue;
-            };
-            let classe = classe_noeud.get(id).copied().unwrap_or(mcf_geo::ClasseRoute::Rue);
-            let profil = profils.get(classe);
-            let (plan, voirie) = cases.entry(case).or_default();
-            if !n.carrefour.emprise.is_empty() {
-                let m = mcf_geo::maillage_polygone(&n.carrefour.emprise, |p| plan_c.altitude(p) + 0.10);
-                plan.ajouter(&m, trottoir_plan);
-                voirie.trottoir.ajouter(&m, blanc);
-            }
-            if !n.carrefour.chaussee.is_empty() {
-                let m = mcf_geo::maillage_polygone(&n.carrefour.chaussee, |p| plan_c.altitude(p) + 0.12);
-                plan.ajouter(&m, lin(profil.couleur_plan, 1.0));
-                match profil.revetement {
-                    Revetement::Revetu => voirie.asphalte.ajouter(&m, blanc),
-                    Revetement::Terre => voirie.terre.ajouter(&m, blanc),
-                }
-            }
-            if !n.ilot.is_empty() {
-                let m = mcf_geo::maillage_polygone(&n.ilot, |p| plan_c.altitude(p) + 0.25);
-                plan.ajouter(&m, lin([170, 214, 150], 1.0));
-                voirie.herbe.ajouter(&m, blanc);
-            }
-        }
-        for (case, (plan, voirie)) in cases {
-            if !plan.vide() {
-                let e = ajouter(
-                    &mut commands,
-                    Partie::Routes,
-                    plan.maillage(),
-                    mats.plan.clone(),
-                    COUCHE_PLAN,
-                );
-                commands.entity(e).insert(case);
-            }
-            for (lot, mat) in [
-                (voirie.asphalte, &surfaces.asphalte),
-                (voirie.terre, &surfaces.terre),
-                (voirie.trottoir, &surfaces.trottoir),
-                (voirie.herbe, &surfaces.herbe),
-            ] {
-                if !lot.vide() {
-                    let (mesh, transform) = recentrer(lot.maillage());
-                    let e = ajouter(&mut commands, Partie::Routes, mesh, mat.clone(), COUCHE_3D);
-                    commands.entity(e).insert((case, transform));
-                }
-            }
-        }
-    }
 
     if !bati_a_refaire.is_empty() {
         // Bâti découpé en cases de `MORCEAU_BATI_M` : le moteur écarte celles hors du champ, la 3D ne dessine pas

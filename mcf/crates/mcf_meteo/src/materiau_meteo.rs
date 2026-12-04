@@ -11,6 +11,7 @@ use bevy::asset::{AssetPath, embedded_asset, embedded_path};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
 use crate::MiseAJourMeteo;
@@ -117,6 +118,12 @@ pub struct ExtensionMeteo {
     /// Placement de la peinture et réglages des couches.
     #[uniform(110)]
     pub sol: UniformesSol,
+    /// Dessin vectoriel des routes du morceau ; tampon vide partagé pour les autres objets.
+    #[storage(111, read_only)]
+    pub routes: Handle<ShaderBuffer>,
+    /// Origine XZ, côté d'une cellule et nombre de cellules par côté (0 : désactivé).
+    #[uniform(112)]
+    pub routes_zone: Vec4,
 }
 
 /// Couches de revêtement au plus.
@@ -320,6 +327,14 @@ pub struct McfMateriauMeteoPlugin;
 impl Plugin for McfMateriauMeteoPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "materiau_meteo.wesl");
+        bevy::shader::load_shader_library!(app, "routes_peintes.wesl");
+        app.world_mut()
+            .resource_mut::<Assets<ShaderBuffer>>()
+            .insert(
+                Handle::<ShaderBuffer>::default().id(),
+                ShaderBuffer::from(vec![Vec4::ZERO]),
+            )
+            .expect("identifiant réservé au tampon de routes vide");
         app.add_plugins(MaterialPlugin::<MateriauMeteo>::default())
             .register_type::<ExtensionMeteo>()
             .init_resource::<ConversionsObjets>()

@@ -1,3 +1,4 @@
+import mcf_meteo::routes_peintes::lire_routes;
 // Surfaces mouillées, flaques et neige, par-dessus le StandardMaterial de Bevy. Porté de `WetSurface.hlsli` de
 // SkyForge (d'après Lagarde, « Water drop », 2013) :
 //  1. L'eau remplit les pores : l'albédo s'assombrit, d'autant plus que le matériau est poreux.
@@ -401,6 +402,23 @@ fn fragment(
     // 0. Peinture du sol (dérivées prises ici, hors de toute branche).
     let dx_sol = dpdx(p);
     let dy_sol = dpdy(p);
+    let route = lire_routes(p.xz, max(length(dx_sol.xz),length(dy_sol.xz)));
+    if (route.part > 0.0 && route.surface > 0u && route.surface <= 8u) {
+        let couche = i32(route.surface) - 1;
+        let revetement = couche_sol(couche,p,dx_sol,dy_sol,normalize(pbr_input.world_normal));
+        let a = route.part;
+        pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb,revetement.couleur,a),pbr_input.material.base_color.a);
+        pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness,revetement.arm.g,a);
+        pbr_input.material.metallic = mix(pbr_input.material.metallic,revetement.arm.b,a);
+        pbr_input.diffuse_occlusion = mix(pbr_input.diffuse_occlusion,vec3<f32>(revetement.arm.r),a);
+        pbr_input.N = normalize(mix(pbr_input.N,revetement.normale,a));
+        porosite = mix(porosite,sol.couches[couche].y,a);
+    }
+    if (route.blanc > 0.0) {
+        pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb,vec3<f32>(0.82),route.blanc),pbr_input.material.base_color.a);
+        pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness,0.65,route.blanc);
+    }
+    // La peinture manuelle vient après le dessin routier : les retouches restent possibles.
     if (sol.peinture.w > 0.5) {
         let peint = sol_peint(p, dx_sol, dy_sol, normalize(pbr_input.world_normal));
         if (peint.part > 0.0) {
