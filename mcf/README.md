@@ -151,8 +151,10 @@ Une copie complète du dossier convient aussi. Relancer l'éditeur après correc
 
 ## Temps d’utilisation et temps de jeu
 
-Dans la barre supérieure du moteur, **Temps d’utilisation** affiche les cumuls **Éditeur** et **Jeu**,
-ainsi que la durée de la session en cours. Le client principal affiche aussi son temps de jeu.
+Dans la barre supérieure du moteur, **Temps d’utilisation** affiche le **Total d’utilisation** (éditeur
+et jeu additionnés), les cumuls **Éditeur** et **Jeu**, ainsi que la durée de la session en cours.
+Les cumuls survivent aux fermetures ; la session repart de zéro à chaque lancement.
+Le client principal affiche aussi son temps de jeu.
 Consultation sans ouvrir de fenêtre : `cargo editor -- --temps` ou
 `cargo run -p mcf_client --bin mcf_client -- --temps`, depuis `mcf/`.
 

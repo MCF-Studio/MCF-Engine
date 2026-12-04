@@ -345,8 +345,15 @@ fn onglets(
                 ui.menu_button("Temps d’utilisation", |ui| {
                     use mcf_core::utilisation::duree_lisible;
                     let totaux = temps.totaux();
-                    ui.label(format!("Éditeur : {}", duree_lisible(totaux.editeur_secondes)));
-                    ui.label(format!("Jeu : {}", duree_lisible(totaux.jeu_secondes)));
+                    ui.label(format!(
+                        "Total d’utilisation : {}",
+                        duree_lisible(totaux.editeur_secondes.saturating_add(totaux.jeu_secondes))
+                    ));
+                    ui.label(format!(
+                        "Éditeur (cumul) : {}",
+                        duree_lisible(totaux.editeur_secondes)
+                    ));
+                    ui.label(format!("Jeu (cumul) : {}", duree_lisible(totaux.jeu_secondes)));
                     ui.separator();
                     ui.label(format!(
                         "Cette session : {}",
