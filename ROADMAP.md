@@ -146,7 +146,8 @@ séparés Éditeur / Jeu, session courante, menu commun du moteur et consultatio
 Écritures périodiques sur worker borné, verrou interprocessus, remplacement atomique et sauvegarde à la fermeture
 normale ; serveur et benchmarks exclus. Le client principal et `scene_test` comptent le temps de jeu ; les aperçus
 restent du temps d’éditeur. Tests du noyau et clippy noyau/éditeur/client tous targets réussis, format vérifié.
-Menu compilé, pas encore vérifié visuellement ; exécutable installé non remplacé par ce changement.
+Menu vérifié à l’écran dans un profil de test séparé ; fermeture normale puis `--temps` : 40 secondes
+conservées, jeu à zéro. Exécutable de développement reconstruit ; exécutable installé non remplacé par ce changement.
 
 **Pose en ligne (2026-12-04)** : bouton « Tracer une ligne… » dans la fiche des objets de décor ; segment
 par glisser ou deux clics, aperçu des boîtes, validation explicite, une annulation pour toute la rangée.
