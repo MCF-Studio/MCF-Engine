@@ -131,7 +131,7 @@ fn modele_present(dossier: &Path, racine: Option<&Path>, fichier: &str) -> bool 
 
 /// Modèles instanciés : bâtiment → (entité, fiche).
 #[derive(Resource, Default)]
-struct Instances(HashMap<Id, (Entity, String)>);
+pub(super) struct Instances(pub(super) HashMap<Id, (Entity, String)>);
 
 /// Racine d'un modèle de bâtiment.
 #[derive(Component)]

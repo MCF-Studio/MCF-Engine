@@ -8,12 +8,13 @@ use mcf_vehicule::{Commandes, PiloteLocal, Vehicule, VehiculeSimule};
 
 use super::{Edition, camera::Orbite, conduite::Conduite, navires::Navigation};
 
-/// Part « meuble » d'un sol pour le bruit des pneus : gravillons et terre crissent sous la roue, l'herbe moins ;
+/// Part « meuble » d'un sol pour le bruit des pneus : gravillons et terre crissent sous la roue, l'herbe à peine
+/// (terrain nu partout hors route : 0,6 s'entendait sans cesse, retour d'Aroun 2026-12-05) ;
 /// les sols durs (asphalte, béton, pavés, dalles, bois, métal) ne font que le crissement en glissade.
 fn part_meuble(n: NatureSol) -> f32 {
     match n {
         NatureSol::Gravier | NatureSol::Terre | NatureSol::Sable | NatureSol::Boue => 1.0,
-        NatureSol::Herbe => 0.6,
+        NatureSol::Herbe => 0.25,
         _ => 0.0,
     }
 }
