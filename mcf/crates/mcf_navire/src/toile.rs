@@ -484,7 +484,7 @@ pub fn position_precalculee(p: &ParamsToile, s: &SommetToile, pre: &PrecalculPos
         if pre.faseyement > 1e-3 {
             let bat = sin_moins(sp[2], ph[2]) * (0.7 + 0.3 * sin_plus(sp[3], ph[3]));
             vivant += creux_local
-                * 0.28
+                * 0.45
                 * pre.faseyement
                 * (0.35 + 0.65 * bord_bat)
                 * (1.0 + 0.5 * pre.tempete)

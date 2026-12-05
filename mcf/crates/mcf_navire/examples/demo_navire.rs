@@ -115,6 +115,7 @@ fn mesurer(
         &Barre,
     )>,
     cout: Res<CoutToiles>,
+    toiles: Query<(&mcf_navire::rendu::VoileRendu, &mcf_navire::toile::EtatToile)>,
     mut decrits: Local<bool>,
     mut prochain: Local<f32>,
     mut sortie: MessageWriter<AppExit>,
@@ -160,6 +161,25 @@ fn mesurer(
         "MESURE t={t:5.1} voiles : {:.1} us par maillage, {:.1} us en tout ({} maillages animes)",
         cout.par_voile_us, cout.total_us, cout.voiles
     );
+    // Toile de chaque voile : simulation (faseyement, côté, réglage) et état animé (plein, faseyement lissé).
+    for (r, etat) in &toiles {
+        if let Ok((b, n, ..)) = navires.get(r.navire)
+            && let Some(v) = n.voiles.get(r.index)
+        {
+            println!(
+                "MESURE t={t:5.1} {} {} : sim fasey {:.2} cote {:+.0} reglage {:+.0} deg ; toile deploiement {:.2} plein {:.2} fasey {:.2} claque {:.2}",
+                b.0,
+                v.nom,
+                v.faseyement,
+                v.cote,
+                v.reglage_deg,
+                etat.deploiement,
+                etat.plein,
+                etat.faseyement,
+                etat.claque
+            );
+        }
+    }
     for (b, _, e, tr, m, barre) in &navires {
         let l = tr.rotation.inverse() * m.vitesse;
         let derive = bevy::math::ops::atan2(l.z, l.x.abs().max(0.1)).to_degrees();
