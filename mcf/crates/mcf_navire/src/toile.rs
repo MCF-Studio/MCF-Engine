@@ -90,7 +90,9 @@ fn profil_analytique(type_voile: TypeVoile, u: f32, v: f32) -> f32 {
         }
         // Creux maximal vers 40 % de la corde depuis le guindant.
         TypeVoile::Longitudinale => {
-            ops::sin(PI * ops::powf(u.max(0.0), 0.7)) * ops::sin(PI * (0.06 + 0.82 * v))
+            ops::sin(PI * ops::powf(u.max(0.0), 0.7))
+                * ops::sin(PI * (0.06 + 0.82 * v))
+                * lisse(0.0, 0.15, 1.0 - v)
         }
     }
 }
@@ -136,6 +138,11 @@ pub fn analyser(type_voile: TypeVoile, points: &[Vec3]) -> Option<(ParamsToile, 
                 haut = haut.max(q.y);
             }
         }
+        // Voile carrée : la vergue est droite, la tête de chaque colonne est sur elle (même aux chutes, plus
+        // étroites en haut).
+        if carree {
+            haut = max.y;
+        }
         // Voile carrée : de −Z vers +Z ; longitudinale : du guindant (le plus en avant) vers la chute.
         let (debut, fin) = if carree { (a, b) } else { (b, a) };
         if !carree {
@@ -180,6 +187,48 @@ pub fn analyser(type_voile: TypeVoile, points: &[Vec3]) -> Option<(ParamsToile, 
             profil: creux,
         });
     }
+    // Voile longitudinale : `v` se mesure le long du guindant, depuis la bordure (ligne amure → point d'écoute).
+    // Amenée, la toile descend le long de son étai ou de son mât jusqu'à sa bordure ou sa bôme.
+    let sens_v = if carree {
+        Vec3::NEG_Y
+    } else {
+        let d = tete - amure;
+        let l = d.length();
+        if d.is_finite() && l > 1e-3 && d.y / l > 0.3 {
+            d / l
+        } else {
+            Vec3::Y
+        }
+    };
+    if !carree {
+        let mi_hauteur = amure.y + 0.5 * (tete.y - amure.y);
+        let horizontale = |q: Vec3| Vec2::new(q.x - amure.x, q.z - amure.z).length();
+        let ecoute = points
+            .iter()
+            .copied()
+            .filter(|q| q.y <= mi_hauteur)
+            // Le plus loin de l'amure ; à égalité, le plus bas.
+            .max_by(|a, b| {
+                horizontale(*a)
+                    .total_cmp(&horizontale(*b))
+                    .then(b.y.total_cmp(&a.y))
+            })
+            .unwrap_or(amure);
+        let bordure = (ecoute - amure).normalize_or(Vec3::NEG_X);
+        let g = bordure.dot(sens_v);
+        let det = 1.0 - g * g;
+        let guindant = (tete - amure).length().max(1e-3);
+        for s in &mut sommets {
+            let d = s.plat - amure;
+            let hauteur = if det > 0.05 {
+                (d.dot(sens_v) - g * d.dot(bordure)) / det
+            } else {
+                d.y
+            };
+            s.v = (hauteur / guindant).clamp(0.0, 1.0);
+            s.longueur = guindant;
+        }
+    }
     // La vergue tient la tête d'une voile carrée droite.
     if carree {
         for s in &mut sommets {
@@ -208,17 +257,6 @@ pub fn analyser(type_voile: TypeVoile, points: &[Vec3]) -> Option<(ParamsToile, 
             s.profil / creux
         };
     }
-    let sens_v = if carree {
-        Vec3::NEG_Y
-    } else {
-        let d = tete - amure;
-        let l = d.length();
-        if d.is_finite() && l > 1e-3 && d.y / l > 0.3 {
-            d / l
-        } else {
-            Vec3::Y
-        }
-    };
     let longueur_max = sommets.iter().map(|s| s.longueur).fold(0.0, f32::max);
     Some((
         ParamsToile {
@@ -250,20 +288,125 @@ pub struct PoseToile {
     pub phases: [f32; 5],
 }
 
+/// Grandeurs d'une pose communes à tous les sommets d'une voile, calculées une fois par image.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PrecalculPose {
+    l: f32,
+    plein: f32,
+    tempete: f32,
+    faseyement: f32,
+    claque: f32,
+    cote: f32,
+    /// Creux à l'échelle de la toile établie (l^0,7).
+    echelle_creux: f32,
+    /// Gain du creux (plein et respiration).
+    gain: f32,
+    /// Part de vie de la toile (rien quand elle est ferlée).
+    vie: f32,
+    /// (sin, cos) de φ0, 2φ0 + 0, φ1, φ4, φ2, φ3 (voir [`Spatial`]).
+    phases: [(f32, f32); 6],
+}
+
+impl PrecalculPose {
+    /// Précalcul d'une pose.
+    pub fn de(pose: &PoseToile) -> Self {
+        let l = if pose.deploiement.is_finite() {
+            pose.deploiement.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let fini = |x: f32, a: f32, b: f32, defaut: f32| {
+            if x.is_finite() { x.clamp(a, b) } else { defaut }
+        };
+        let plein = fini(pose.plein, 0.0, 1.0, 0.0);
+        let tempete = fini(pose.tempete, 0.0, 1.0, 0.0);
+        let ph = pose.phases.map(|x| if x.is_finite() { x } else { 0.0 });
+        // Le creux respire avec les rafales.
+        let respiration = (0.05 + 0.05 * tempete) * plein * ops::sin(ph[4]);
+        Self {
+            l,
+            plein,
+            tempete,
+            faseyement: fini(pose.faseyement, 0.0, 1.0, 0.0),
+            claque: fini(pose.claque, 0.0, 1.5, 0.0),
+            cote: fini(pose.cote, -1.0, 1.0, 1.0),
+            echelle_creux: ops::powf(l, 0.7),
+            gain: (0.12 + 0.98 * plein) * (1.0 + respiration),
+            vie: lisse(0.0, 0.25, l),
+            phases: [
+                ops::sin_cos(ph[0]),
+                ops::sin_cos(2.0 * ph[0]),
+                ops::sin_cos(ph[1]),
+                ops::sin_cos(ph[4]),
+                ops::sin_cos(ph[2]),
+                ops::sin_cos(ph[3]),
+            ],
+        }
+    }
+}
+
+/// (sin, cos) des parties spatiales des ondes d'un sommet : ondulations (deux), faseyement, modulation du
+/// faseyement, claquement, balancement. Elles ne changent qu'avec le déploiement : mises en cache par voile, les
+/// sommets n'ont plus de trigonométrie à faire tant que la voilure ne bouge pas.
+pub type Spatial = [(f32, f32); 6];
+
+/// Place d'un sommet sur la toile établie : (0 à 1 depuis le bord tenu, hauteur établie en m).
+fn place(p: &ParamsToile, s: &SommetToile, l: f32) -> (f32, f32) {
+    let longueur = s.longueur.max(0.05);
+    let lh = (l * longueur).max(0.05);
+    let vh = match p.type_voile {
+        TypeVoile::Carree => {
+            let enroule = (1.0 - l) * longueur;
+            ((s.v * longueur - enroule) / (l * longueur).max(1e-3)).clamp(0.0, 1.0)
+        }
+        TypeVoile::Longitudinale => s.v,
+    };
+    (vh, lh)
+}
+
+/// Parties spatiales des ondes d'un sommet pour la toile établie `l`.
+pub fn spatial(p: &ParamsToile, s: &SommetToile, l: f32) -> Spatial {
+    let l = if l.is_finite() { l.clamp(0.0, 1.0) } else { 1.0 };
+    let largeur = s.largeur.max(0.05);
+    let (vh, lh) = place(p, s, l);
+    let (x, y) = (s.u * largeur, vh * lh);
+    let (k1, k2) = (TAU / 2.4, TAU / 3.1);
+    let kf = TAU / (0.35 * largeur).max(0.9);
+    let kc = TAU / (0.35 * lh).max(0.8);
+    [
+        ops::sin_cos(k1 * x + 0.6 * k2 * y),
+        ops::sin_cos(1.7 * k1 * x - 1.1 * k2 * y + 1.3),
+        ops::sin_cos(kf * x + 1.7 * vh),
+        ops::sin_cos(2.5 * vh),
+        ops::sin_cos(kc * y + 2.0 * s.u),
+        ops::sin_cos(0.8 * s.u),
+    ]
+}
+
+/// sin(A − φ) à partir de (sin A, cos A) et (sin φ, cos φ).
+fn sin_moins((sa, ca): (f32, f32), (sp, cp): (f32, f32)) -> f32 {
+    sa * cp - ca * sp
+}
+
+/// sin(A + φ).
+fn sin_plus((sa, ca): (f32, f32), (sp, cp): (f32, f32)) -> f32 {
+    sa * cp + ca * sp
+}
+
 /// Position d'un sommet de la toile (repère du navire, avant la rotation de la vergue ou de la bôme).
 pub fn position(p: &ParamsToile, s: &SommetToile, pose: &PoseToile) -> Vec3 {
-    let l = if pose.deploiement.is_finite() {
-        pose.deploiement.clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
+    let pre = PrecalculPose::de(pose);
+    position_precalculee(p, s, &pre, &spatial(p, s, pre.l))
+}
+
+/// [`position`] avec le précalcul de la pose et les parties spatiales du sommet (cache).
+pub fn position_precalculee(p: &ParamsToile, s: &SommetToile, pre: &PrecalculPose, sp: &Spatial) -> Vec3 {
+    let l = pre.l;
     let longueur = s.longueur.max(0.05);
     let largeur = s.largeur.max(0.05);
-    // Le long de la toile, compté en hauteur ; `ky` passe à la longueur réelle le long de `sens_v`.
-    let ky = 1.0 / p.sens_v.y.abs().max(0.3);
     let le_long = s.v * longueur;
-    // 1. Rangement : décalage le long de la toile, écart sur la normale, place sur la toile établie (0 à 1).
-    let (mut long, mut normal, vh, rangee) = match p.type_voile {
+    // 1. Rangement : décalage le long de la toile (le long de `sens_v`), écart sur la normale.
+    let (mut long, mut normal, rangee) = match p.type_voile {
         TypeVoile::Carree => {
             let enroule = (1.0 - l) * longueur;
             let r = p.rayon_rouleau * (1.0 - l).sqrt();
@@ -272,38 +415,28 @@ pub fn position(p: &ParamsToile, s: &SommetToile, pose: &PoseToile) -> Vec3 {
                 let q = enroule - le_long;
                 let rv = r * (1.0 - 0.45 * q / enroule.max(1e-3));
                 let (sn, cs) = ops::sin_cos(q / r.max(0.02));
-                (r + rv * cs - le_long, rv * sn, 0.0, true)
+                (r + rv * cs - le_long, rv * sn, true)
             } else {
                 // Toile qui pend sous le rouleau.
-                let vh = (le_long - enroule) / (l * longueur).max(1e-3);
-                (2.0 * r - enroule, 0.0, vh.clamp(0.0, 1.0), false)
+                (2.0 * r - enroule, 0.0, false)
             }
         }
         TypeVoile::Longitudinale => {
-            // Amenée : la toile descend vers sa bordure et se range en plis (le guindant reste sur l'étai ou le
-            // mât).
+            // Amenée : la toile descend le long du guindant vers sa bordure et se range en plis (le guindant
+            // reste sur l'étai ou le mât).
             let le = l.max(0.05);
-            let plis = (longueur / 0.5).clamp(6.0, 24.0).round();
-            let amplitude = 0.5 * longueur / plis * (1.0 - l).sqrt() * lisse(0.0, 0.1, s.u);
-            (
-                le_long * (le - 1.0),
-                amplitude * ops::sin(s.v * plis * PI),
-                s.v,
-                false,
-            )
+            let pli = if l < 1.0 {
+                let plis = (longueur / 0.5).clamp(6.0, 24.0).round();
+                0.5 * longueur / plis * (1.0 - l).sqrt() * lisse(0.0, 0.1, s.u) * ops::sin(s.v * plis * PI)
+            } else {
+                0.0
+            };
+            (le_long * (le - 1.0), pli, false)
         }
     };
     if !rangee {
-        let lh = (l * longueur).max(0.05);
-        let (x, y) = (s.u * largeur, vh * lh);
-        let ph = &pose.phases;
-        let plein = pose.plein.clamp(0.0, 1.0);
-        let tempete = pose.tempete.clamp(0.0, 1.0);
-        let fasey = pose.faseyement.clamp(0.0, 1.0);
-        // 2. Creux : celui du modèle, à l'échelle du vent (un peu de forme même sans vent), du côté sous le vent,
-        // qui respire avec les rafales.
-        let respiration = (0.05 + 0.05 * tempete) * plein * ops::sin(ph[4]);
-        let gain = (0.12 + 0.98 * plein) * (1.0 + respiration);
+        let (vh, lh) = place(p, s, l);
+        // 2. Creux : celui du modèle, à l'échelle du vent (un peu de forme même sans vent), du côté sous le vent.
         // Bords tenus (vergue, guindant, points d'écoute) ; bords libres plus vivants que le centre.
         let (tenue, bord, bord_bat, tete) = match p.type_voile {
             TypeVoile::Carree => {
@@ -326,7 +459,8 @@ pub fn position(p: &ParamsToile, s: &SommetToile, pose: &PoseToile) -> Vec3 {
                     * lisse(0.0, 0.12, 1.0 - vh)
                     * (0.3 + 0.7 * lisse(0.0, 0.1, vh));
                 // Bord d'attaque : la toile juste derrière le guindant se soulève la première.
-                let attaque = ops::exp(-((s.u - 0.15) / 0.1) * ((s.u - 0.15) / 0.1));
+                let a = (1.0 - ((s.u - 0.15) / 0.2) * ((s.u - 0.15) / 0.2)).max(0.0);
+                let attaque = a * a;
                 let chute = s.u * s.u * s.u.sqrt();
                 (
                     tenue,
@@ -336,29 +470,33 @@ pub fn position(p: &ParamsToile, s: &SommetToile, pose: &PoseToile) -> Vec3 {
                 )
             }
         };
-        let cote = if pose.cote.is_finite() {
-            pose.cote.clamp(-1.0, 1.0)
-        } else {
-            1.0
-        };
-        let ventre = p.creux * ops::powf(l, 0.7) * s.profil * gain * cote * tete;
-        // 3. Vie de la toile : ondulations, faseyement, claquement, balancement d'une toile molle.
+        let ventre = p.creux * pre.echelle_creux * s.profil * pre.gain * pre.cote * tete;
+        // 3. Vie de la toile : ondulations, faseyement, claquement, balancement d'une toile molle. Les termes
+        // éteints ne coûtent rien.
         let creux_local = p.creux.min(0.18 * largeur.min(lh));
-        let (k1, k2) = (TAU / 2.4, TAU / 3.1);
-        let ondes = ops::sin(k1 * x + 0.6 * k2 * y - ph[0])
-            + 0.45 * ops::sin(1.7 * k1 * x - 1.1 * k2 * y - 2.0 * ph[0] + 1.3);
-        let a_ondes = creux_local * (0.02 + 0.05 * tempete) * (0.35 + 0.65 * bord) * (0.3 + 0.7 * plein);
-        let kf = TAU / (0.55 * largeur).max(1.2);
-        let bat = ops::sin(kf * x - ph[1] + 1.7 * vh) * (0.7 + 0.3 * ops::sin(ph[4] + 2.5 * vh));
-        let a_bat = creux_local * 0.5 * fasey * (0.35 + 0.65 * bord_bat) * (1.0 + 0.5 * tempete);
-        let kc = TAU / (0.5 * lh).max(1.0);
-        let claque = ops::sin(kc * y + 2.0 * s.u - ph[2]);
-        let a_claque = creux_local * 0.7 * pose.claque.clamp(0.0, 1.5);
-        let a_balance = 0.035 * lh * (1.0 - plein) * vh * vh;
-        let balance = ops::sin(ph[3] + 0.8 * s.u);
-        let vivant = (a_ondes * ondes + a_bat * bat + a_claque * claque + a_balance * balance)
-            * tenue
-            * lisse(0.0, 0.25, l);
+        let ph = &pre.phases;
+        let ondes = sin_moins(sp[0], ph[0]) + 0.45 * sin_moins(sp[1], ph[1]);
+        let mut vivant = creux_local
+            * (0.02 + 0.05 * pre.tempete)
+            * (0.35 + 0.65 * bord)
+            * (0.3 + 0.7 * pre.plein)
+            * ondes;
+        if pre.faseyement > 1e-3 {
+            let bat = sin_moins(sp[2], ph[2]) * (0.7 + 0.3 * sin_plus(sp[3], ph[3]));
+            vivant += creux_local
+                * 0.28
+                * pre.faseyement
+                * (0.35 + 0.65 * bord_bat)
+                * (1.0 + 0.5 * pre.tempete)
+                * bat;
+        }
+        if pre.claque > 1e-3 {
+            vivant += creux_local * 0.3 * pre.claque * sin_moins(sp[4], ph[4]);
+        }
+        if pre.plein < 0.999 {
+            vivant += 0.035 * lh * (1.0 - pre.plein) * vh * vh * sin_plus(sp[5], ph[5]);
+        }
+        let vivant = vivant * tenue * pre.vie;
         let borne = 0.3 * largeur.min(lh);
         let vivant = if vivant.is_finite() {
             vivant.clamp(-borne, borne)
@@ -374,7 +512,7 @@ pub fn position(p: &ParamsToile, s: &SommetToile, pose: &PoseToile) -> Vec3 {
         }
         normal += vivant;
     }
-    s.plat + p.sens_v * (long * ky) + s.normale * normal
+    s.plat + p.sens_v * long + s.normale * normal
 }
 
 /// Normales lissées (pondérées par l'aire des triangles) des `positions`, écrites dans `sortie`.
@@ -578,6 +716,9 @@ pub struct ToileVoile {
     pub triangles: Vec<[u32; 3]>,
     positions: Vec<Vec3>,
     normales: Vec<Vec3>,
+    /// Parties spatiales des ondes, valables pour la toile établie `l_spatial`.
+    spatial: Vec<Spatial>,
+    l_spatial: f32,
     /// La voile ferlée est déjà écrite : rien ne bouge tant qu'elle reste ferlée.
     figee: bool,
 }
@@ -600,6 +741,8 @@ impl ToileVoile {
             triangles,
             positions: vec![Vec3::ZERO; n],
             normales: vec![Vec3::Y; n],
+            spatial: vec![[(0.0, 1.0); 6]; n],
+            l_spatial: f32::NAN,
             figee: false,
         }
     }
@@ -662,10 +805,24 @@ pub(crate) fn deformer_toiles(
         if ferlee && toile.figee {
             continue;
         }
-        let pose = etat.pose(avance);
+        let pre = PrecalculPose::de(&etat.pose(avance));
         let t = &mut *toile;
-        for (sortie, s) in t.positions.iter_mut().zip(&t.sommets) {
-            *sortie = t.vers_maillage.transform_point3(position(&t.params, s, &pose));
+        // Voilure immobile : les parties spatiales des ondes sont recalculées une fois puis relues.
+        let mut cache = (pre.l - t.l_spatial).abs() < 1e-5;
+        if !cache && etat.vitesse == 0.0 {
+            for (c, s) in t.spatial.iter_mut().zip(&t.sommets) {
+                *c = spatial(&t.params, s, pre.l);
+            }
+            t.l_spatial = pre.l;
+            cache = true;
+        }
+        for ((sortie, s), c) in t.positions.iter_mut().zip(&t.sommets).zip(&t.spatial) {
+            let local = if cache {
+                position_precalculee(&t.params, s, &pre, c)
+            } else {
+                position_precalculee(&t.params, s, &pre, &spatial(&t.params, s, pre.l))
+            };
+            *sortie = t.vers_maillage.transform_point3(local);
         }
         normales(&t.triangles, &t.positions, &mut t.normales);
         let Some(mut mesh) = maillages.get_mut(&t.maillage) else {
@@ -858,6 +1015,41 @@ mod tests {
             let r = position(&p, s, &amenee);
             assert!(r.y <= 2.0 + 0.05 * 8.0 + 1e-3, "{r}");
         }
+    }
+
+    #[test]
+    fn amene_un_foc_descend_le_long_de_son_etai() {
+        // Foc triangulaire : amure (0, 2), tête (−4, 10) (étai incliné), point d'écoute (−5, 2).
+        let (amure, tete, ecoute) = (
+            Vec3::new(0.0, 2.0, 0.0),
+            Vec3::new(-4.0, 10.0, 0.0),
+            Vec3::new(-5.0, 2.0, 0.0),
+        );
+        let mut points = Vec::new();
+        for i in 0..=8 {
+            for j in 0..=(8 - i) {
+                let (a, b) = (i as f32 / 8.0, j as f32 / 8.0);
+                points.push(amure + a * (tete - amure) + b * (ecoute - amure));
+            }
+        }
+        let (p, s) = analyser(TypeVoile::Longitudinale, &points).expect("foc");
+        assert!(
+            (p.sens_v - (tete - amure).normalize()).length() < 1e-3,
+            "{:?}",
+            p.sens_v
+        );
+        let amene = PoseToile {
+            deploiement: 0.0,
+            cote: 1.0,
+            ..default()
+        };
+        for (q, s) in points.iter().zip(&s) {
+            let r = position(&p, s, &amene);
+            assert!(r.y <= 2.0 + 0.05 * 8.0 + 1e-3, "{q} → {r}");
+        }
+        // Établi : la tête reste en tête.
+        let haut = s.iter().max_by(|a, b| a.v.total_cmp(&b.v)).expect("tête");
+        assert!(position(&p, haut, &pleine()).distance(tete) < 0.05);
     }
 
     fn entree(type_voile: TypeVoile, voilure: f32) -> EntreeToile {
