@@ -69,6 +69,8 @@ pub struct Cordage {
     points: [Vec3; SEGMENTS + 1],
     positions: Vec<Vec3>,
     normales: Vec<Vec3>,
+    /// Dernière forme écrite (coin, attache, mou, écart) : rien n'est réécrit tant qu'elle ne change pas.
+    derniere: [f32; 8],
 }
 
 impl Cordage {
@@ -94,6 +96,7 @@ impl Cordage {
             points: [Vec3::ZERO; SEGMENTS + 1],
             positions: vec![Vec3::ZERO; n],
             normales: vec![Vec3::Y; n],
+            derniere: [f32::NAN; 8],
         }
     }
 }
@@ -105,6 +108,8 @@ pub struct CoutCordages {
     pub total_us: f32,
     /// Cordages tendus à la dernière image.
     pub cordages: u32,
+    /// Cordages réécrits à la dernière image (un cordage immobile ne coûte que la lecture de ses deux bouts).
+    pub reecrits: u32,
 }
 
 fn lisse(a: f32, b: f32, x: f32) -> f32 {
@@ -376,7 +381,7 @@ pub(crate) fn tendre_cordages(
     mut cout: ResMut<CoutCordages>,
 ) {
     let debut = Instant::now();
-    let mut tendus = 0u32;
+    let (mut tendus, mut reecrits) = (0u32, 0u32);
     for mut c in &mut cordages {
         let Ok(gt_navire) = navires.get(c.navire) else {
             continue;
@@ -408,7 +413,13 @@ pub(crate) fn tendre_cordages(
             GenreCordage::Ecoute => RAYON_ECOUTE,
             GenreCordage::Bras => RAYON_BRAS,
         };
+        tendus += 1;
+        let forme = [a.x, a.y, a.z, b.x, b.y, b.z, mou, lateral];
+        if forme.iter().zip(&c.derniere).all(|(x, y)| (x - y).abs() < 1e-4) {
+            continue;
+        }
         let c = &mut *c;
+        c.derniere = forme;
         courbe(a, b, mou, c.sol, lateral, &mut c.points);
         tube(&c.points, rayon, &mut c.positions, &mut c.normales);
         let Some(mut mesh) = maillages.get_mut(&c.maillage) else {
@@ -430,7 +441,7 @@ pub(crate) fn tendre_cordages(
                 *d = s.to_array();
             }
         }
-        tendus += 1;
+        reecrits += 1;
     }
     let total = debut.elapsed().as_secs_f32() * 1e6;
     if tendus > 0 {
@@ -438,6 +449,7 @@ pub(crate) fn tendre_cordages(
         cout.total_us += (total - cout.total_us) * k;
     }
     cout.cordages = tendus;
+    cout.reecrits = reecrits;
 }
 
 /// Composants d'une entité de cordage (hors [`Cordage`]) : maillage, matériau, pas d'ombre (2 cm), jamais écarté

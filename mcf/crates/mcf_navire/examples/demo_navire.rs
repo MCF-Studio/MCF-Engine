@@ -176,8 +176,8 @@ fn mesurer(
         cout.par_voile_us, cout.total_us, cout.voiles
     );
     println!(
-        "MESURE t={t:5.1} cordages : {:.1} us en tout ({} ecoutes et bras)",
-        cout_cordages.total_us, cout_cordages.cordages
+        "MESURE t={t:5.1} cordages : {:.1} us en tout ({} ecoutes et bras, {} reecrits)",
+        cout_cordages.total_us, cout_cordages.cordages, cout_cordages.reecrits
     );
     // Toile de chaque voile : simulation (faseyement, côté, réglage) et état animé (plein, faseyement lissé).
     for (r, etat) in &toiles {
