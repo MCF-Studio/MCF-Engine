@@ -30,6 +30,8 @@
 | 10 | **Transition du jeu** Godot → MCF Engine | ⬜ |
 
 Documents de référence :
+- **Ambiance (décision d'Aroun, 2026-12-05)** : lumière, particules, feu et ville de nuit sont de premier rang
+  (« l'ambiance va compter énormément »). Spec, scènes de recette et étapes : [`mcf/docs/ambiance.md`](mcf/docs/ambiance.md).
 - **Marche à bord (2026-12-04)** : depuis la navigation, P place le personnage sur le château arrière du
   voilier ; marche / course animées dans le repère du navire, entraînement par ses mouvements, escaliers,
   obstacles et maintien au bord. P / Échap reprend le poste. Index géométrique construit une fois ;
