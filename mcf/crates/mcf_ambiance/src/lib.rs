@@ -7,6 +7,7 @@
 //! Règle du chantier : pas de matériau modifié à chaque image, pas d'allocation par image. Ici, seules l'intensité
 //! et la couleur d'une lumière changent.
 
+use bevy::math::ops;
 use bevy::prelude::*;
 
 /// Amplitude maximale du vacillement (part de l'intensité de base) : au-delà, la lumière clignote au lieu de
@@ -76,7 +77,7 @@ pub fn bruit_vacillement(t: f64, vitesse: f32, graine: u32) -> f32 {
         let phase = (tirage >> 11) as f64 / (1u64 << 53) as f64 * core::f64::consts::TAU;
         // Angle réduit modulo 2π en f64 avant le passage en f32 : pas de perte de précision après des heures.
         let angle = (core::f64::consts::TAU * frequence * vitesse * t + phase) % core::f64::consts::TAU;
-        somme += poids * (angle as f32).sin();
+        somme += poids * ops::sin(angle as f32);
     }
     somme.clamp(-1.0, 1.0)
 }

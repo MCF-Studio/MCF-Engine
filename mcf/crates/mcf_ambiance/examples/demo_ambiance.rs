@@ -22,6 +22,7 @@
 
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::math::ops;
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -282,7 +283,7 @@ fn scene_feu_de_camp(
         commandes.spawn((
             Mesh3d(pierre.clone()),
             MeshMaterial3d(mat_pierre.clone()),
-            Transform::from_xyz(0.62 * angle.cos(), 0.06, 0.62 * angle.sin()).with_scale(Vec3::new(
+            Transform::from_xyz(0.62 * ops::cos(angle), 0.06, 0.62 * ops::sin(angle)).with_scale(Vec3::new(
                 1.0 + 0.4 * tirage(i, 1),
                 0.6,
                 1.0 + 0.3 * tirage(i, 2),
@@ -353,7 +354,7 @@ fn scene_feu_de_camp(
                 perceptual_roughness: 0.8,
                 ..default()
             })),
-            Transform::from_xyz(2.1 * angle.cos(), hauteur, 2.1 * angle.sin())
+            Transform::from_xyz(2.1 * ops::cos(angle), hauteur, 2.1 * ops::sin(angle))
                 .with_scale(Vec3::new(1.0, echelle, 1.0)),
         ));
     }
@@ -376,7 +377,7 @@ fn scene_feu_de_camp(
     for i in 0..18 {
         let angle = tirage(i, 3) * core::f32::consts::TAU;
         let distance = 7.0 + 12.0 * tirage(i, 4);
-        let (x, z) = (distance * angle.cos(), distance * angle.sin());
+        let (x, z) = (distance * ops::cos(angle), distance * ops::sin(angle));
         let taille = 0.8 + 0.5 * tirage(i, 5);
         commandes
             .spawn((
