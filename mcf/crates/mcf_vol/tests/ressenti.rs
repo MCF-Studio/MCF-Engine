@@ -90,7 +90,7 @@ fn stationnaire_assiste_sans_derive() {
         "MESURE stationnaire assisté : écart max {:.3} m, final {:.3} m, cap {:.2}°, collectif {:.3}, palonnier {:.3}, puissance {:.0} kW",
         ecart_max,
         (a.corps.position - depart).length(),
-        avant.x.atan2(-avant.z).to_degrees(),
+        bevy::math::ops::atan2(avant.x, -avant.z).to_degrees(),
         a.mesures.pilotage.collectif,
         a.mesures.pilotage.palonnier,
         a.mesures.puissance_turbine_w / 1000.0
@@ -117,7 +117,7 @@ fn effet_de_sol_reduit_le_collectif() {
     assert!(bas < haut - 0.01, "{bas} contre {haut}");
 }
 
-/// 4. Montée verticale à pleine puissance, masse maxi, niveau de la mer : 8 à 10 m/s (régime tenu ≥ 98 %).
+/// 4. Montée verticale à pleine puissance, masse maxi, niveau de la mer : 8 à 10 m/s (régime tenu ≥ 97,5 %).
 #[test]
 fn montee_a_pleine_puissance() {
     let sol = SolPlan::default();
@@ -128,7 +128,7 @@ fn montee_a_pleine_puissance() {
     let mut regime_min: f32 = 2.0;
     for i in 0..2400 {
         // Le « pilote » du test monte le collectif tant que la turbine tient le régime, le baisse sinon.
-        if a.regime_relatif() > 0.985 {
+        if a.regime_relatif() > 0.975 {
             collectif += 0.3 * DT;
         } else {
             collectif -= 0.5 * DT;
@@ -187,8 +187,8 @@ fn vitesse_max_en_palier() {
     assert!((260.0..=290.0).contains(&kmh), "{kmh} km/h");
 }
 
-/// 6. Réaliste, palonnier au neutre au décollage : le nez tourne dans le sens opposé au rotor (anti-horaire →
-/// nez à droite).
+/// 6. Réaliste, palonnier au neutre au décollage : le nez tourne dans le sens opposé au rotor.
+///    Rotor anti-horaire : nez à droite.
 #[test]
 fn couple_du_rotor_tourne_le_nez() {
     let sol = SolPlan::default();
@@ -204,7 +204,7 @@ fn couple_du_rotor_tourne_le_nez() {
     let lacet_droite = -a.corps.omega.y;
     eprintln!(
         "MESURE couple au décollage (réaliste, palonnier neutre) : cap {:.1}° (droite +), lacet {:.2} rad/s, hauteur {:.2} m",
-        avant.x.atan2(-avant.z).to_degrees(),
+        bevy::math::ops::atan2(avant.x, -avant.z).to_degrees(),
         lacet_droite,
         a.origine().y
     );

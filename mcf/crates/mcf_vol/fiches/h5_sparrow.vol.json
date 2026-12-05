@@ -29,13 +29,13 @@
     "pas_amplitude_deg": 14.0
   },
   "turbine": {
-    "puissance_max_kw": 320.0,
-    "rendement": 0.92,
+    "puissance_max_kw": 340.0,
+    "rendement": 0.94,
     "gain_gouverneur": 3.0,
     "demarrage_s": 20.0
   },
   "fuselage": {
-    "surfaces_m2": [5.0, 7.0, 0.75],
+    "surfaces_m2": [5.0, 7.0, 0.70],
     "centre_lateral_m": [0.0, 1.4, 1.6],
     "centre_vertical_m": [0.0, 1.3, 1.2]
   },
