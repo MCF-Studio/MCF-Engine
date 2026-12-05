@@ -429,8 +429,10 @@ fn conduire(args: Res<Args>, mut voitures: Query<(&VehiculeSimule, &mut Commande
                 c.rapport = Some(1);
             }
             Scenario::Capot | Scenario::Mesure => {
+                // Frein à main, pas la pédale : en boîte auto, rester sur le frein à l'arrêt passe la marche arrière.
                 c.accelerateur = 0.0;
-                c.frein = 1.0;
+                c.frein = 0.0;
+                c.frein_a_main = 1.0;
             }
             _ => {
                 // Régulateur de vitesse proportionnel.
@@ -471,8 +473,8 @@ fn camera(
     let o = v.0.origine();
     let [_, h, l] = v.0.fiche.dimensions_m;
     let (oeil, vise) = match args.scenario {
-        // Trois quarts arrière, bas : la fumée des roues avant monte devant le mur.
-        Scenario::Burn | Scenario::Mesure => (Vec3::new(7.5, 2.2, 6.5), Vec3::new(0.0, 1.0, -0.5)),
+        // Trois quarts avant, au vent (le vent souffle vers +X +Z) : la fumée part derrière la voiture.
+        Scenario::Burn | Scenario::Mesure => (Vec3::new(-7.0, 2.0, -5.5), Vec3::new(0.0, 0.9, 0.8)),
         // Devant, de trois quarts, au ras du capot : l'air chaud se voit contre le mur à damier.
         Scenario::Capot => (
             Vec3::new(-1.6, h * 0.95, -0.5 * l - 2.6),
