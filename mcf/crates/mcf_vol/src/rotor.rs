@@ -96,7 +96,8 @@ pub fn calculer(e: &EntreeRotor) -> SortieRotor {
         vi -= f / derivee.max(1.0);
     }
     let t = poussee_de(vi);
-    let p_induite = KAPPA * t * (e.v_axe + vi);
+    // Travail de montée T · v_axe, plus la puissance induite majorée par κ (pertes du rotor réel).
+    let p_induite = t * (e.v_axe + KAPPA * vi);
     let p_profil = q * vt * e.solidite * CD0 / 8.0 * (1.0 + 4.65 * mu * mu);
     SortieRotor {
         poussee: t * e.facteur_sol,

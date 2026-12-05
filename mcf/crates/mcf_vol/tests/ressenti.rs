@@ -29,7 +29,7 @@ fn arret() -> CommandesVol {
 /// 1. Posé au repos, plat et pente de 8° : immobile 10 s (après 3 s de mise en appui), aucune vibration.
 #[test]
 fn pose_immobile_sur_le_plat_et_en_pente() {
-    let pente = 8.0_f32.to_radians().tan();
+    let pente = bevy::math::ops::tan(8.0_f32.to_radians());
     for (nom, sol) in [
         ("plat", Box::new(SolPlan::default()) as Box<dyn mcf_vehicule::Sol>),
         (
