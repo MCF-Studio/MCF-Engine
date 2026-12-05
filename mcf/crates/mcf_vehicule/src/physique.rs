@@ -135,6 +135,104 @@ pub struct Roue {
     pub glissement: f32,
 }
 
+/// Écart toléré sur la longueur de la rotation d'un [`EtatDynamique`] (quaternion unitaire).
+const TOLERANCE_ROTATION: f32 = 1e-3;
+
+/// Ce qui change pendant la simulation pour une roue (le reste, attache, essieu, côté, vient de la fiche).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct EtatRoue {
+    /// Vitesse de rotation (rad/s).
+    pub omega: f32,
+    /// Angle de rotation cumulé (rad).
+    pub angle: f32,
+    /// Braquage (rad).
+    pub braquage: f32,
+    /// Compression de la suspension (m).
+    pub compression: f32,
+    /// La roue touche le sol.
+    pub contact: bool,
+    /// Charge sur la roue (N).
+    pub charge: f32,
+    /// Glissement normalisé du pneu.
+    pub glissement: f32,
+}
+
+impl EtatRoue {
+    fn de(r: &Roue) -> Self {
+        Self {
+            omega: r.omega,
+            angle: r.angle,
+            braquage: r.braquage,
+            compression: r.compression,
+            contact: r.contact,
+            charge: r.charge,
+            glissement: r.glissement,
+        }
+    }
+
+    fn est_valide(&self) -> bool {
+        [
+            self.omega,
+            self.angle,
+            self.braquage,
+            self.compression,
+            self.charge,
+            self.glissement,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+    }
+
+    fn appliquer(&self, r: &mut Roue) {
+        r.omega = self.omega;
+        r.angle = self.angle;
+        r.braquage = self.braquage;
+        r.compression = self.compression;
+        r.contact = self.contact;
+        r.charge = self.charge;
+        r.glissement = self.glissement;
+    }
+}
+
+/// Instantané complet de l'état dynamique d'un [`Vehicule`] ([`Vehicule::etat_dynamique`],
+/// [`Vehicule::restaurer`]). Il ne contient pas la fiche : le véhicule qui le reçoit doit avoir la même.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EtatDynamique {
+    /// Centre de gravité (monde).
+    pub centre: Vec3,
+    /// Orientation (unitaire).
+    pub rotation: Quat,
+    /// Vitesse du centre de gravité (m/s).
+    pub vitesse: Vec3,
+    /// Vitesse angulaire (rad/s, monde).
+    pub vitesse_angulaire: Vec3,
+    /// Une entrée par roue, dans l'ordre de [`Vehicule::roues`].
+    pub roues: Vec<EtatRoue>,
+    /// Transmission complète, états internes compris (attente du changement de sens, délai entre passages).
+    pub transmission: Transmission,
+    /// Facteur de gaz de l'antipatinage, [0, 1].
+    pub antipatinage: f32,
+}
+
+/// Pourquoi [`Vehicule::restaurer`] refuse un état.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum EtatInvalide {
+    #[error("état de {recu} roues pour un véhicule de {attendu} roues")]
+    /// Le nombre de roues de l'état diffère de celui du véhicule (autre fiche).
+    NombreDeRoues {
+        /// Roues du véhicule.
+        attendu: usize,
+        /// Roues de l'état reçu.
+        recu: usize,
+    },
+    /// Valeur non finie ou hors de son domaine (nom du champ).
+    #[error("valeur non valide : {0}")]
+    NonFini(&'static str),
+    /// Rapport hors de la boîte, durée négative ou régime non fini.
+    #[error("transmission hors des rapports de la boîte ou valeur non finie")]
+    Transmission,
+}
+
 /// Un véhicule simulé.
 #[derive(Debug, Clone)]
 pub struct Vehicule {
@@ -247,6 +345,60 @@ impl Vehicule {
     /// Vitesse vers l'avant (m/s, négative en marche arrière).
     pub fn vitesse_avant(&self) -> f32 {
         self.vitesse.dot(self.avant())
+    }
+
+    /// Instantané complet de l'état qui change pendant la simulation (pour la réconciliation réseau : le client
+    /// remet l'état du serveur, puis rejoue ses entrées). `restaurer(etat_dynamique())` puis `avancer` donne le
+    /// même résultat, au bit près, que le véhicule d'origine.
+    pub fn etat_dynamique(&self) -> EtatDynamique {
+        EtatDynamique {
+            centre: self.centre,
+            rotation: self.rotation,
+            vitesse: self.vitesse,
+            vitesse_angulaire: self.vitesse_angulaire,
+            roues: self.roues.iter().map(EtatRoue::de).collect(),
+            transmission: self.transmission.clone(),
+            antipatinage: self.antipatinage,
+        }
+    }
+
+    /// Remet un état pris par [`Vehicule::etat_dynamique`] sur un véhicule de la même fiche. L'état peut venir du
+    /// réseau : il est validé en entier (nombre de roues, valeurs finies, rotation unitaire, rapports de la boîte)
+    /// avant toute écriture. Refusé = véhicule inchangé.
+    pub fn restaurer(&mut self, etat: &EtatDynamique) -> Result<(), EtatInvalide> {
+        if etat.roues.len() != self.roues.len() {
+            return Err(EtatInvalide::NombreDeRoues {
+                attendu: self.roues.len(),
+                recu: etat.roues.len(),
+            });
+        }
+        let vecteurs_finis =
+            etat.centre.is_finite() && etat.vitesse.is_finite() && etat.vitesse_angulaire.is_finite();
+        if !vecteurs_finis {
+            return Err(EtatInvalide::NonFini("centre, vitesse ou vitesse angulaire"));
+        }
+        if !(etat.rotation.is_finite() && (etat.rotation.length() - 1.0).abs() <= TOLERANCE_ROTATION) {
+            return Err(EtatInvalide::NonFini("rotation (finie et unitaire)"));
+        }
+        if !etat.roues.iter().all(EtatRoue::est_valide) {
+            return Err(EtatInvalide::NonFini("roue"));
+        }
+        if !(etat.antipatinage.is_finite() && (0.0..=1.0).contains(&etat.antipatinage)) {
+            return Err(EtatInvalide::NonFini("antipatinage (dans [0, 1])"));
+        }
+        if !etat.transmission.est_valide(&self.fiche.boite) {
+            return Err(EtatInvalide::Transmission);
+        }
+        self.centre = etat.centre;
+        self.rotation = etat.rotation;
+        self.vitesse = etat.vitesse;
+        self.vitesse_angulaire = etat.vitesse_angulaire;
+        for (roue, e) in self.roues.iter_mut().zip(&etat.roues) {
+            e.appliquer(roue);
+        }
+        self.transmission = etat.transmission.clone();
+        self.antipatinage = etat.antipatinage;
+        Ok(())
     }
 
     /// Centre de la roue `i` dans le repère du véhicule (suspension comprise), pour le rendu.

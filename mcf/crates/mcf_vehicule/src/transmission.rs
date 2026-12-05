@@ -108,6 +108,17 @@ impl Transmission {
         self.omega_moteur / TR_MIN
     }
 
+    /// Vrai si l'état est possible pour `boite` : rapports entre −1 et le dernier, durées finies et positives,
+    /// régime fini. Sert à valider un état reçu du réseau ([`crate::Vehicule::restaurer`]).
+    pub fn est_valide(&self, boite: &Boite) -> bool {
+        let n = i32::try_from(boite.rapports.len()).unwrap_or(i32::MAX);
+        let rapports = (-1..=n).contains(&self.rapport) && (-1..=n).contains(&self.rapport_vise);
+        let durees = [self.passage_s, self.attente_sens, self.depuis_passage]
+            .iter()
+            .all(|d| d.is_finite() && *d >= 0.0);
+        rapports && durees && self.omega_moteur.is_finite()
+    }
+
     /// Démultiplication totale, moteur → roues (signée : négative en marche arrière, 0 au point mort ou pendant
     /// un passage).
     pub fn demultiplication(&self, boite: &Boite) -> f32 {

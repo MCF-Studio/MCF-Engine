@@ -24,7 +24,7 @@ use bevy::prelude::*;
 
 pub use feux::{Clignotant, Feux, Phares, RoleFeu};
 pub use fiche::{ErreurFiche, Fiche};
-pub use physique::{Aides, Commandes, Preferences, Roue, Vehicule};
+pub use physique::{Aides, Commandes, EtatDynamique, EtatInvalide, EtatRoue, Preferences, Roue, Vehicule};
 pub use sol::{Contact, Sol, SolHauteur, SolPlan};
 pub use transmission::{ModeBoite, Transmission};
 
@@ -65,6 +65,12 @@ impl Default for SolVehicules {
     }
 }
 
+/// Véhicule avancé par le jeu lui-même, pas par le plugin : par exemple un pas de [`Vehicule::avancer`] par entrée
+/// réseau (serveur), ou le rejeu de la prédiction (client). Le plugin ne l'intègre pas et ne recopie pas son
+/// `Transform` (le jeu le fait), mais il tient toujours ses feux.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PiloteExterne;
+
 /// Systèmes de la simulation des véhicules (`FixedUpdate`).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SimulationVehicules;
@@ -83,11 +89,14 @@ impl Plugin for McfVehiculePlugin {
     }
 }
 
-/// Avance chaque véhicule d'un pas fixe et recopie son `Transform`.
+/// Avance chaque véhicule d'un pas fixe et recopie son `Transform` (sauf les véhicules [`PiloteExterne`]).
 fn simuler(
     temps: Res<Time>,
     sol: Res<SolVehicules>,
-    mut vehicules: Query<(&mut VehiculeSimule, &Commandes, &Preferences, &mut Transform)>,
+    mut vehicules: Query<
+        (&mut VehiculeSimule, &Commandes, &Preferences, &mut Transform),
+        Without<PiloteExterne>,
+    >,
 ) {
     let dt = temps.delta_secs();
     for (mut v, commandes, preferences, mut transform) in &mut vehicules {
