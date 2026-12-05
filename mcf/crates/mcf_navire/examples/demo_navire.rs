@@ -14,6 +14,8 @@
 //! au départ ; `MCF_VUE=haut|pont` : vue plongeante, ou de près sur le bord (eau embarquée) ;
 //! `MCF_GOUTTES=1` : goutte de contrôle toutes les deux secondes, pour vérifier la réfraction de l'objectif ;
 //! `MCF_SUIVI=lacet,tangage,distance` : vue libre ; `MCF_NUAGES=0` : sans les nuages volumétriques ;
+//! `MCF_GPU=1` : temps GPU moyen de chaque passe de rendu (diagnostics de Bevy), écrit à la capture ou toutes les
+//! 10 s (coût des nuages, des gouttes, des éclairs) ;
 //! `MCF_EAU_PONT=0.15` : 15 cm d'eau sur le pont au départ (essai de la vidange) ; `MCF_MESURE=secondes` : écrit les paramètres construits de chaque navire puis, chaque
 //! seconde, gîte, dérive, vitesse et vent, et quitte (réglage de la navigation sur les vrais modèles).
 
@@ -33,42 +35,101 @@ use mcf_meteo::{
 use mcf_navire::{Barre, EtatNavigation, McfNavirePlugin, McfNavireRenduPlugin, Navire, NavireAuto};
 
 fn main() {
-    App::new()
-        .add_plugins((
-            DefaultPlugins.set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: "MCF Engine — navire".into(),
-                    resolution: (1600, 900).into(),
-                    ..default()
-                }),
+    let hors_ecran = std::env::var("MCF_HORS_ECRAN").as_deref() == Ok("1");
+    let mut app = App::new();
+    app.add_plugins((
+        DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "MCF Engine — navire".into(),
+                resolution: (1600, 900).into(),
+                // `MCF_HORS_ECRAN=1` : fenêtre hors de l'écran et sans le focus (essais pendant qu'Aroun travaille).
+                position: if hors_ecran {
+                    bevy::window::WindowPosition::At(IVec2::new(-12_000, -12_000))
+                } else {
+                    bevy::window::WindowPosition::Automatic
+                },
+                focused: !hors_ecran,
                 ..default()
             }),
-            McfMeteoPlugin,
-            McfPrecipitationsPlugin,
-            McfMateriauMeteoPlugin,
-            McfOceanPlugin,
-            McfNuagesPlugin,
-            McfNavirePlugin,
-            McfNavireRenduPlugin,
-            bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
-        ))
-        .add_systems(Startup, scene)
-        .add_systems(
-            Update,
-            (
-                changer_navire,
-                commandes_navire,
-                meteo,
-                camera,
-                tableau,
-                capture,
-                couper_pour_mesure,
-                remplir_le_pont,
-                mesurer,
-                verifier_gouttes,
-            ),
-        )
-        .run();
+            ..default()
+        }),
+        McfMeteoPlugin,
+        McfPrecipitationsPlugin,
+        McfMateriauMeteoPlugin,
+        McfOceanPlugin,
+        McfNuagesPlugin,
+        McfNavirePlugin,
+        McfNavireRenduPlugin,
+        bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
+    ))
+    .add_systems(Startup, scene)
+    .add_systems(
+        Update,
+        (
+            changer_navire,
+            commandes_navire,
+            meteo,
+            camera,
+            tableau,
+            capture,
+            couper_pour_mesure,
+            remplir_le_pont,
+            mesurer,
+            verifier_gouttes,
+            mesurer_gpu,
+        ),
+    );
+    // Après le rendu (le plugin des diagnostics s'accroche au monde du rendu).
+    if std::env::var("MCF_GPU").as_deref() == Ok("1") {
+        app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+    }
+    app.run();
+}
+
+/// `MCF_GPU=1` : moyenne du temps GPU de chaque passe de premier niveau (`render/<passe>/elapsed_gpu`), après
+/// 120 images de chauffe ; écrite à l'image de capture (`MCF_IMAGES`) ou toutes les 600 images.
+fn mesurer_gpu(
+    store: Res<bevy::diagnostic::DiagnosticsStore>,
+    mut images: Local<u32>,
+    mut sommes: Local<Vec<(String, f64, u32)>>,
+) {
+    if std::env::var("MCF_GPU").as_deref() != Ok("1") {
+        return;
+    }
+    *images += 1;
+    if *images < 120 {
+        return;
+    }
+    for d in store.iter() {
+        let chemin = d.path().as_str();
+        let Some(passe) = chemin
+            .strip_prefix("render/")
+            .and_then(|r| r.strip_suffix("/elapsed_gpu"))
+            .filter(|p| !p.is_empty() && !p.contains('/'))
+        else {
+            continue;
+        };
+        let Some(v) = d.value().filter(|v| v.is_finite()) else {
+            continue;
+        };
+        match sommes.iter_mut().find(|(n, ..)| n == passe) {
+            Some(e) => {
+                e.1 += v;
+                e.2 += 1;
+            }
+            None => sommes.push((passe.to_owned(), v, 1)),
+        }
+    }
+    let capture: Option<u32> = std::env::var("MCF_IMAGES").ok().and_then(|v| v.parse().ok());
+    if capture.map_or(*images % 600 == 0, |n| *images == n) {
+        let mut total = 0.0;
+        for (n, s, c) in sommes.iter() {
+            let m = s / f64::from((*c).max(1));
+            total += m;
+            println!("GPU {n:32} {m:7.3} ms ({c} images)");
+        }
+        println!("GPU total des passes {total:.3} ms");
+    }
 }
 
 fn verifier_gouttes(
