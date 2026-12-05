@@ -550,24 +550,31 @@ fn couper(
     for h in &gltf.nodes {
         enfants.extend(noeuds.get(h)?.children.iter().map(|c| c.id()));
     }
-    let mut pile: Vec<(Handle<GltfNode>, bevy::math::Affine3A)> = gltf
+    // (nœud, transformation du parent, nom du parent s'il est une porte animable : extras de mouvement lisibles).
+    let mut pile: Vec<(Handle<GltfNode>, bevy::math::Affine3A, Option<String>)> = gltf
         .nodes
         .iter()
         .filter(|h| !enfants.contains(&h.id()))
-        .map(|h| (h.clone(), bevy::math::Affine3A::IDENTITY))
+        .map(|h| (h.clone(), bevy::math::Affine3A::IDENTITY, None))
         .collect();
     let mut coupe = Coupe::default();
     // Aire des faces horizontales tournées vers le haut, par tranche de 5 cm : la plus grande est la dalle.
     let mut aires: HashMap<i32, f32> = HashMap::new();
-    while let Some((h, parent)) = pile.pop() {
+    while let Some((h, parent, porte_parente)) = pile.pop() {
         let n = noeuds.get(&h)?;
         let m = parent * n.transform.compute_affine();
+        // Un ouvrant sans porte animable au-dessus (pas d'extras de mouvement : 11 immeubles du catalogue au
+        // 2026-12-05) reste traversable, comme avant : une collision qu'aucun geste visible ne peut ouvrir
+        // enfermerait le personnage dehors.
+        let ouvrant_mort = ouvrant(&n.name) && porte_parente.is_none();
         if n.name.contains("-col")
+            && !ouvrant_mort
             && let Some(gm) = &n.mesh
         {
             let porte = ouvrant(&n.name).then(|| {
-                let nom = n.name.split("-col").next().unwrap_or(&n.name).to_owned();
-                coupe.portes.push((nom, Vec::new()));
+                coupe
+                    .portes
+                    .push((porte_parente.clone().unwrap_or_default(), Vec::new()));
                 coupe.portes.len() - 1
             });
             for prim in &gmeshes.get(gm)?.primitives {
@@ -603,7 +610,13 @@ fn couper(
                 }
             }
         }
-        pile.extend(n.children.iter().map(|c| (c.clone(), m)));
+        let animable = n
+            .extras
+            .as_ref()
+            .and_then(|x| mouvement(&x.value))
+            .is_some()
+            .then(|| n.name.clone());
+        pile.extend(n.children.iter().map(|c| (c.clone(), m, animable.clone())));
     }
     coupe.portes.retain(|(_, s)| !s.is_empty());
     coupe.plancher = aires
