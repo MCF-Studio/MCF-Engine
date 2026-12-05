@@ -204,12 +204,23 @@ pub fn interface(
                 edition.navigation = !edition.navigation;
             }
             if ui
-                .selectable_label(edition.conduite, "🚗 Conduire (V)")
+                .selectable_label(edition.conduite && !edition.vol, "🚗 Conduire (V)")
                 .on_hover_text(
                     "Pose le véhicule de test (Aurex S9-R, ou MCF_MODELE) là où regarde la caméra 3D : Z / S gaz et                      frein, Q / D direction, manette acceptée. Pas encore de collisions avec les bâtiments.",
                 )
                 .clicked()
             {
+                edition.vol = false;
+                edition.conduite = !edition.conduite;
+            }
+            if ui
+                .selectable_label(edition.conduite && edition.vol, "🚁 Piloter (Maj+V)")
+                .on_hover_text(
+                    "Pose l'hélicoptère de test (Aurex H-5, ou MCF_MODELE_VOL) là où regarde la caméra 3D, rotor                      lancé : Maj / Ctrl collectif, Z / S tangage, Q / D roulis, A / E palonnier, manette acceptée.                      Pas encore de collisions avec les bâtiments.",
+                )
+                .clicked()
+            {
+                edition.vol = !edition.conduite;
                 edition.conduite = !edition.conduite;
             }
             ui.separator();

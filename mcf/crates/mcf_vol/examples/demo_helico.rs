@@ -1,31 +1,35 @@
-//! Démo du vol en hélicoptère : Aurex H-5 Sparrow en blocs (sans modèle), physique de `mcf_vol`.
+//! Démo du vol en hélicoptère : Aurex H-5 Sparrow, physique de `mcf_vol`, en blocs ou avec son modèle.
 //!
-//! `cargo run -p mcf_vol --features rendu --example demo_helico --release`
+//! `cargo run -p mcf_vol --features rendu --example demo_helico --release [-- --modele aurex_h5_sparrow.glb]`
 //!
-//! Clavier (positions physiques ; lettres d'un clavier AZERTY) :
-//! - Maj / Ctrl : collectif (assisté : monter / descendre ; sinon le collectif garde sa position) ;
-//! - Z / S : tangage (nez en bas / en haut) ; Q / D : roulis ; A / E : palonnier (nez à gauche / à droite) ;
-//! - Tab : niveau d'aide (assisté → intermédiaire → réaliste) ; T : turbine ; R : retour au point de départ.
+//! Commandes : celles de `mcf_vol::entree` (clavier ou manette : Maj / Ctrl collectif, Z / S tangage, Q / D
+//! roulis, A / E palonnier, Tab aide, T turbine, L phare, K feux) ; R : retour au point de départ.
 //!
-//! `--auto` : vol automatique (décollage, stationnaire, palier, virage). `--capture fichier.png --a 12` : capture
-//! à 12 s puis quitte. `MCF_HORS_ECRAN=1` : fenêtre hors de l'écran, sans prendre le focus.
+//! `--modele fichier.glb` : modèle de l'appareil (rotors nets / flous et feux par `mcf_vol::rendu`), fiche
+//! `<modèle>.vol.json` voisine si elle existe, sinon celle du H-5. `--auto` : vol automatique (décollage,
+//! stationnaire, palier, virage). `--capture fichier.png --a 12` : capture à 12 s puis quitte.
+//! `MCF_HORS_ECRAN=1` : fenêtre hors de l'écran, sans prendre le focus.
 
 use std::sync::Arc;
 
 use bevy::asset::RenderAssetUsages;
+use bevy::asset::io::{AssetSourceBuilder, file::FileAssetReader};
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::window::WindowResolution;
-use mcf_vol::{AppareilVol, CommandesVol, FicheVol, McfVolPlugin, NiveauAide};
+use mcf_vol::entree::{McfVolEntreesPlugin, PiloteLocalVol};
+use mcf_vol::rendu::{AppareilAuto, McfVolRenduPlugin};
+use mcf_vol::{AppareilVol, CommandesVol, FeuxVol, FicheVol, McfVolPlugin, NiveauAide};
 
 #[derive(Resource, Clone, Debug, Default)]
 struct Args {
     auto: bool,
     capture: Option<String>,
     a: f32,
+    modele: Option<std::path::PathBuf>,
 }
 
 impl Args {
@@ -36,6 +40,7 @@ impl Args {
             match x.as_str() {
                 "--auto" => a.auto = true,
                 "--capture" => a.capture = Some(it.next().ok_or("valeur manquante après --capture")?),
+                "--modele" => a.modele = Some(it.next().ok_or("valeur manquante après --modele")?.into()),
                 "--a" => {
                     a.a = it
                         .next()
@@ -72,31 +77,54 @@ fn main() {
         }
     };
     let hors_ecran = std::env::var_os("MCF_HORS_ECRAN").is_some();
-    App::new()
-        .add_plugins((
-            DefaultPlugins.set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: "MCF Engine — vol en hélicoptère (H-5 Sparrow en blocs)".into(),
-                    resolution: WindowResolution::new(1600, 900).with_scale_factor_override(1.0),
-                    position: if hors_ecran {
-                        WindowPosition::At(IVec2::new(-4000, 0))
-                    } else {
-                        WindowPosition::Automatic
-                    },
-                    focused: !hors_ecran,
-                    ..default()
-                }),
+    let fiche = match &args.modele {
+        Some(m) => match mcf_vol::fiche::fiche_du_modele(m) {
+            Ok(f) => f.unwrap_or_else(FicheVol::h5_sparrow),
+            Err(e) => {
+                eprintln!("fiche de {} : {e}", m.display());
+                std::process::exit(2);
+            }
+        },
+        None => FicheVol::h5_sparrow(),
+    };
+    let mut app = App::new();
+    // Source `modele://` (dossier du modèle), avant `AssetPlugin`.
+    if let Some(m) = &args.modele {
+        let dossier = m
+            .parent()
+            .map_or_else(|| std::path::PathBuf::from("."), std::path::PathBuf::from);
+        let dossier = std::path::absolute(&dossier).unwrap_or(dossier);
+        app.register_asset_source(
+            "modele",
+            AssetSourceBuilder::new(move || Box::new(FileAssetReader::new(dossier.clone()))),
+        );
+    }
+    app.add_plugins((
+        DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "MCF Engine — vol en hélicoptère (H-5 Sparrow en blocs)".into(),
+                resolution: WindowResolution::new(1600, 900).with_scale_factor_override(1.0),
+                position: if hors_ecran {
+                    WindowPosition::At(IVec2::new(-4000, 0))
+                } else {
+                    WindowPosition::Automatic
+                },
+                focused: !hors_ecran,
                 ..default()
             }),
-            McfVolPlugin,
-        ))
-        .insert_resource(Time::<Fixed>::from_hz(120.0))
-        .insert_resource(ClearColor(Color::srgb(0.53, 0.70, 0.88)))
-        .insert_resource(FicheDemo(Arc::new(FicheVol::h5_sparrow())))
-        .insert_resource(args)
-        .add_systems(Startup, scene)
-        .add_systems(Update, (piloter, tourner_rotors, camera, texte, capture))
-        .run();
+            ..default()
+        }),
+        McfVolPlugin,
+        McfVolRenduPlugin,
+        McfVolEntreesPlugin,
+    ))
+    .insert_resource(Time::<Fixed>::from_hz(120.0))
+    .insert_resource(ClearColor(Color::srgb(0.53, 0.70, 0.88)))
+    .insert_resource(FicheDemo(Arc::new(fiche)))
+    .insert_resource(args)
+    .add_systems(Startup, scene)
+    .add_systems(Update, (piloter, tourner_rotors, camera, texte, capture))
+    .run();
 }
 
 fn scene(
@@ -105,6 +133,8 @@ fn scene(
     mut materiaux: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     fiche: Res<FicheDemo>,
+    args: Res<Args>,
+    assets: Res<AssetServer>,
 ) {
     commandes.spawn((
         DirectionalLight {
@@ -161,8 +191,30 @@ fn scene(
             }
         }
     }
-    // Hélicoptère en blocs (repère du modèle : patins à y = 0, avant = −Z).
     let f = &fiche.0;
+    // Hélicoptère avec son modèle : rotors et feux construits par `mcf_vol::rendu`.
+    if let Some(m) = &args.modele {
+        let fichier = m
+            .file_name()
+            .map(|f| f.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let e = commandes
+            .spawn((
+                AppareilVol::nouveau(Arc::clone(f), Vec3::ZERO, Quat::IDENTITY, false),
+                AppareilAuto,
+                WorldAssetRoot(
+                    assets.load(GltfAssetLabel::Scene(0).from_asset(format!("modele://{fichier}"))),
+                ),
+                Visibility::default(),
+            ))
+            .id();
+        if !args.auto {
+            commandes.entity(e).insert(PiloteLocalVol);
+        }
+        texte_hud(&mut commandes);
+        return;
+    }
+    // Hélicoptère en blocs (repère du modèle : patins à y = 0, avant = −Z).
     let caisse = materiaux.add(StandardMaterial {
         base_color: Color::srgb(0.85, 0.82, 0.2),
         perceptual_roughness: 0.4,
@@ -182,6 +234,7 @@ fn scene(
         .spawn((
             AppareilVol::nouveau(Arc::clone(f), Vec3::ZERO, Quat::IDENTITY, false),
             Visibility::default(),
+            PiloteLocalVol,
         ))
         .with_children(|h| {
             h.spawn((
@@ -239,6 +292,10 @@ fn scene(
                 rotor.spawn((Mesh3d(pale), MeshMaterial3d(sombre.clone()), Transform::default()));
             });
         });
+    texte_hud(&mut commandes);
+}
+
+fn texte_hud(commandes: &mut Commands) {
     commandes.spawn((
         Texte,
         Text::new(""),
@@ -256,21 +313,28 @@ fn scene(
     ));
 }
 
-/// Clavier ou vol automatique → commandes.
+/// Vol automatique → commandes ; R : retour au point de départ (le reste du clavier : `mcf_vol::entree`).
 fn piloter(
+    mut commandes: Commands,
     temps: Res<Time>,
     args: Res<Args>,
     touches: Res<ButtonInput<KeyCode>>,
     fiche: Res<FicheDemo>,
-    mut appareils: Query<(&mut AppareilVol, &mut CommandesVol, &mut NiveauAide)>,
+    mut appareils: Query<(
+        Entity,
+        &mut AppareilVol,
+        &mut CommandesVol,
+        &mut NiveauAide,
+        &mut FeuxVol,
+    )>,
 ) {
-    let Ok((mut a, mut c, mut niveau)) = appareils.single_mut() else {
+    let Ok((e, mut a, mut c, mut niveau, mut feux)) = appareils.single_mut() else {
         return;
     };
-    let dt = temps.delta_secs();
     if args.auto {
         let t = temps.elapsed_secs();
         c.turbine = true;
+        feux.phare = t > 2.0;
         // Rotor lancé dès le départ en vol automatique (la mise en route dure 20 s).
         if t < 0.5 {
             a.0.omega_rotor = a.0.fiche.omega_nominal();
@@ -289,34 +353,11 @@ fn piloter(
         c.palonnier = palonnier;
         return;
     }
-    if touches.just_pressed(KeyCode::Tab) {
-        *niveau = niveau.suivant();
-    }
-    if touches.just_pressed(KeyCode::KeyT) {
-        c.turbine = !c.turbine;
-    }
     if touches.just_pressed(KeyCode::KeyR) {
         a.0 = mcf_vol::Appareil::nouveau(Arc::clone(&fiche.0), Vec3::ZERO, Quat::IDENTITY, false);
         *c = CommandesVol::default();
-        return;
+        commandes.entity(e).insert(PiloteLocalVol);
     }
-    let axe =
-        |plus: KeyCode, moins: KeyCode| (touches.pressed(plus) as i32 - touches.pressed(moins) as i32) as f32;
-    let monte = axe(KeyCode::ShiftLeft, KeyCode::ControlLeft);
-    if *niveau == NiveauAide::Assiste {
-        c.collectif = 0.5 + 0.5 * monte;
-    } else {
-        c.collectif = (c.collectif + 0.4 * monte * dt).clamp(0.0, 1.0);
-    }
-    // Manche et palonnier : rampe de 0,25 s vers la position des touches (pas de saut au clavier).
-    let rampe = (4.0 * dt).min(1.0);
-    let cible = Vec2::new(
-        axe(KeyCode::KeyD, KeyCode::KeyA),
-        axe(KeyCode::KeyW, KeyCode::KeyS),
-    );
-    let (cyclique, palonnier) = (c.cyclique, c.palonnier);
-    c.cyclique = cyclique + (cible - cyclique) * rampe;
-    c.palonnier = palonnier + (axe(KeyCode::KeyE, KeyCode::KeyQ) - palonnier) * rampe;
 }
 
 fn tourner_rotors(
@@ -364,7 +405,7 @@ fn texte(
     let m = &a.mesures;
     texte.0 = format!(
         "aide {} | hauteur {:.1} m | {:.0} km/h | vario {:+.1} m/s | rotor {:.0} % | turbine {:.0} % {} | collectif {:.2} | contacts {}\n\
-         Maj/Ctrl collectif, Z/S tangage, Q/D roulis, A/E palonnier, Tab aide, T turbine, R depart",
+         Maj/Ctrl collectif, Z/S tangage, Q/D roulis, A/E palonnier, Tab aide, T turbine, L phare, K feux, R depart",
         match *niveau {
             NiveauAide::Assiste => "assiste",
             NiveauAide::Intermediaire => "intermediaire",
