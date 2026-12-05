@@ -246,6 +246,8 @@ fn main() -> AppExit {
     conception::navires::declarer_source(&mut app);
     // Et la source `vehicule://` du véhicule conduit dans la Carte.
     conception::declarer_source_vehicule(&mut app);
+    // Et la source `aeronef://` de l'hélicoptère piloté dans la Carte.
+    conception::declarer_source_aeronef(&mut app);
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
             title: format!("MCF Engine — {}", module.nom()),

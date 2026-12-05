@@ -119,11 +119,11 @@ entre deux mondes.
 
 ## 9. Étapes (une PR par étape, chacune testée et montrée)
 
-1. **Spec validée** (ce document). ← ici
-2. **Noyau + hélicoptère** : `corps`, `atmosphere`, `rotor`, `fuselage`, `moteur` (gouverneur), `patins`, `aides`,
+1. **Spec validée** (ce document). Fusionnée (#75).
+2. **Noyau + hélicoptère** (fusionné, #102) : `corps`, `atmosphere`, `rotor`, `fuselage`, `moteur` (gouverneur), `patins`, `aides`,
    `fiche` (`h5_sparrow.vol.json` de départ). Tests du § 8. Démo `demo_helico` en blocs (sans modèle), feature
    `rendu` optionnelle, CI sans `rendu`.
-3. **Modèle et éditeur** : le `.glb` du H-5 (convention § 8) : rotors qui tournent, net / flou selon le régime,
+3. **Modèle et éditeur** (← ici) : le `.glb` du H-5 (convention § 8) : rotors qui tournent, net / flou selon le régime,
    feux de navigation et anticollision. Mode « Piloter » dans l'éditeur, comme la conduite (V), caméra de
    poursuite, tableau de bord (altitude, vitesse air, vario, régime, couple).
 4. **Réalisme** : anneau tourbillonnaire complet, autorotation et panne de turbine, panne de rotor de queue, vent

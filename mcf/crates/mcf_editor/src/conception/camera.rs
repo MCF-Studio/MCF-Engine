@@ -552,7 +552,8 @@ fn raccourcis_vues(touches: Res<ButtonInput<KeyCode>>, zone: Res<ZoneVues>, mut 
         }
     }
     // En navigation, Tab passe d'un navire à l'autre (module `navires`).
-    if edition.navigation || !touches.just_pressed(KeyCode::Tab) {
+    // En pilotage, Tab change le niveau d'aide (module `pilotage`).
+    if edition.navigation || edition.vol || !touches.just_pressed(KeyCode::Tab) {
         return;
     }
     let maj = touches.pressed(KeyCode::ShiftLeft) || touches.pressed(KeyCode::ShiftRight);

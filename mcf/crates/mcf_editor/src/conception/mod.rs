@@ -13,6 +13,7 @@ mod enseignes;
 mod fonds_marins;
 
 pub use conduite::declarer_source as declarer_source_vehicule;
+pub use pilotage::declarer_source as declarer_source_aeronef;
 mod copier;
 mod decor;
 mod depart;
@@ -29,6 +30,7 @@ pub mod navires;
 mod notifications;
 mod outils;
 mod paysage;
+mod pilotage;
 mod pose_ligne;
 mod promenade;
 mod raccourcis;
@@ -402,8 +404,10 @@ pub struct Edition {
     pub promenade: bool,
     /// Navigation en cours (navire piloté, voir `navires`).
     pub navigation: bool,
-    /// Conduite en cours (véhicule piloté, voir `conduite`).
+    /// Conduite en cours (véhicule piloté, voir `conduite`), ou pilotage si `vol`.
     pub conduite: bool,
+    /// La conduite en cours est un vol en hélicoptère (voir `pilotage`).
+    pub vol: bool,
     /// Point de la carte sous la souris (m) et son altitude.
     pub curseur: Option<(P2, f64)>,
     /// Vue où se trouve ce point.
@@ -524,6 +528,7 @@ impl Default for Edition {
             promenade: false,
             navigation: false,
             conduite: false,
+            vol: false,
             curseur: None,
             vue_curseur: None,
             depart: None,
@@ -683,6 +688,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         sol_peint::SolPeintPlugin,
         fonds_marins::FondsMarinsPlugin,
         conduite::ConduitePlugin,
+        pilotage::PilotagePlugin,
         depart::DepartPlugin,
         semblables::SemblablesPlugin,
         pose_ligne::PoseLignePlugin,
@@ -700,6 +706,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
             meteo::fenetre,
             navires::tableau,
             conduite::tableau,
+            pilotage::tableau,
             depart::menu,
             outils::dessiner_rectangle,
             notifications::afficher,

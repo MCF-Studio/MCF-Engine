@@ -42,6 +42,7 @@ mcf_scene = { workspace = true, features = ["rendu"] }
 # Interfaces du jeu (format, projet, rendu bevy_ui) : éditeur d'interfaces `--interfaces`.
 mcf_ui = { workspace = true, features = ["rendu"] }
 mcf_vehicule = { workspace = true, features = ["rendu"] }
+mcf_vol = { workspace = true, features = ["rendu"] }
 # Captures du pilotage, même version que mcf_carte.
 png = { version = "0.18", optional = true }
 rfd.workspace = true
