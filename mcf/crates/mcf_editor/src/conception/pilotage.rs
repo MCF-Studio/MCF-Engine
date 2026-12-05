@@ -130,7 +130,7 @@ fn basculer(
 ) {
     // Entrée.
     if edition.conduite && edition.vol && !pilotage.active {
-        let mut refuser = |edition: &mut Edition, projet: &mut Projet, message: String| {
+        let refuser = |edition: &mut Edition, projet: &mut Projet, message: String| {
             edition.conduite = false;
             edition.vol = false;
             projet.echec(message);
