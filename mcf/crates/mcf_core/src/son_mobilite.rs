@@ -240,6 +240,75 @@ impl Plugin for McfSonMobilitePlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Niveaux efficaces d'une voiture après 1 s de mise en route : (total, aigus au-dessus de ~2 kHz, part liée à
+    /// la vitesse). La part liée à la vitesse est l'écart avec le même rendu à l'arrêt (même bruit, même graine).
+    fn niveaux_voiture(e: EntreesMobilite) -> (f32, f32, f32) {
+        let arret = EntreesMobilite { vitesse: 0.0, ..e };
+        let (mut a, mut b) = (SynthMobilite::default(), SynthMobilite::default());
+        let (mut ta, mut tb) = ([0.0; 960], [0.0; 960]);
+        for _ in 0..50 {
+            a.rendre(e, &mut ta);
+            b.rendre(arret, &mut tb);
+        }
+        let (mut total, mut aigu, mut ecart, mut bas) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f32);
+        let n = 100;
+        for _ in 0..n {
+            a.rendre(e, &mut ta);
+            b.rendre(arret, &mut tb);
+            for (x, y) in ta.iter().step_by(2).zip(tb.iter().step_by(2)) {
+                // Passe-haut d'ordre 1 à ~2 kHz : x − passe-bas(x).
+                bas += (x - bas) * 0.23;
+                total += f64::from(x * x);
+                aigu += f64::from((x - bas) * (x - bas));
+                ecart += f64::from((x - y) * (x - y));
+            }
+        }
+        let m = f64::from(n * 480);
+        let rms = |s: f64| ops::sqrt((s / m) as f32);
+        (rms(total), rms(aigu), rms(ecart))
+    }
+
+    /// Mesure brute, affichée par `cargo test -p mcf_core --lib mesure_ -- --nocapture`.
+    #[test]
+    fn mesure_niveaux_voiture() {
+        let base = EntreesMobilite {
+            type_son: 1,
+            volume: 0.5,
+            ..default()
+        };
+        for (nom, e) in [
+            (
+                "arrêt, ralenti",
+                EntreesMobilite {
+                    regime: 850.0,
+                    ..base
+                },
+            ),
+            (
+                "50 km/h, 2 200 tr/min, gaz 0,2",
+                EntreesMobilite {
+                    regime: 2200.0,
+                    charge: 0.2,
+                    vitesse: 50.0 / 3.6,
+                    ..base
+                },
+            ),
+            (
+                "130 km/h, 3 000 tr/min, gaz 0,4",
+                EntreesMobilite {
+                    regime: 3000.0,
+                    charge: 0.4,
+                    vitesse: 130.0 / 3.6,
+                    ..base
+                },
+            ),
+        ] {
+            let (total, aigu, vitesse) = niveaux_voiture(e);
+            println!("MESURE {nom} : total {total:.4}, aigus > 2 kHz {aigu:.4}, part liée à la vitesse {vitesse:.4}");
+        }
+    }
+
     #[test]
     fn bateau_discret_et_choc_distinct_du_fond() {
         let mut s = SynthMobilite::default();
