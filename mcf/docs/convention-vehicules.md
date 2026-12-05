@@ -82,3 +82,39 @@ le type de véhicule.
 - [ ] Collision `-col` simplifiée et fermée (facultatif).
 - [ ] Faces invisibles supprimées, normales correctes, pas de faces en double.
 - [ ] Dimensions réelles notées et transmises avec le fichier.
+
+## 8. Hélicoptère (décision Engine, 2026-12-05)
+
+Les sections 1 à 7 s'appliquent. Les règles ci-dessous remplacent ou ajoutent ce qui est propre à l'hélicoptère.
+
+**Repère, origine** : Y en haut, avant vers −Z, mètres. **Origine au sol, à la verticale du moyeu du rotor
+principal** (le centre de masse est sous le rotor). Patins posés à y = 0.
+
+**Objets** (noms français ; un objet = un maillage) :
+
+| Nom | Contenu |
+|---|---|
+| `Carrosserie` | Coque, poutre de queue, carénages fixes : un seul maillage. |
+| `Vitrage` | Verrières et vitres (matériau transparent à part). |
+| `Habitacle`, `TableauDeBord` | Intérieur, séparés pour le LOD et les matériaux. |
+| `Patins` | Train d'atterrissage à patins (ou `TRAIN_*` si train rentrant). |
+| `PORTE_<G\|D>_<n>` | Porte, origine sur la charnière, axe de la charnière le long de l'axe local Y. Porte coulissante : origine sur la position fermée, glissement vers +Z local. |
+| `ROTOR_PRINCIPAL` | Moyeu + pales nettes. Origine au centre du moyeu, axe de rotation = Y. |
+| `ROTOR_QUEUE` | Moyeu + pales nettes. Origine au centre du moyeu, axe de rotation = X. |
+| `ROTOR_PRINCIPAL_FLOU`, `ROTOR_QUEUE_FLOU` | Disques de flou (matériau transparent). Le moteur affiche soit le net, soit le flou, selon le régime. |
+| `<nom>-col` | Collision simplifiée et fermée (section 3). |
+
+Le sens de rotation n'est pas dans le modèle : il est dans `<modele>.vehicule.json`. Les pales sont modélisées
+au pas nul, régulièrement réparties.
+
+**Feux** (maillages séparés, enfants de `Carrosserie`, un matériau chacun, comme la section 4) :
+`FEU_NAV_G` (rouge, gauche), `FEU_NAV_D` (vert, droite), `FEU_NAV_AR` (blanc, queue), `FEU_ANTICOLLISION`
+(rouge, tournant), `FEU_STROBE_G` / `FEU_STROBE_D` (blancs, facultatifs), `PHARE_ATTERRISSAGE`.
+
+**Sockets** (section 5) : `SOCK_SIEGE_CONDUCTEUR` (pilote), `SOCK_SIEGE_<n>`, `SOCK_PORTE_<G|D>_<n>`,
+`SOCK_MANCHE` (main droite du pilote), `SOCK_COLLECTIF` (main gauche), `SOCK_CAMERA_COCKPIT`,
+`SOCK_LUMIERE_ATTERRISSAGE` (spot, −Z du socket vers le sol, en avant).
+
+**LOD** : un seul `.glb`. Le LOD0 porte les noms ci-dessus. Les LOD faits main portent le suffixe `_LOD1` à
+`_LOD4` sur le même nom (`Carrosserie_LOD1`) : voir `rendu-lod-objets.md`. Cibles : LOD1 ≈ 50 %, LOD2 ≈ 20 %,
+LOD3 ≈ 6 %, LOD4 ≈ 1,5 % (silhouette vue de loin dans le ciel). Pas de rotor flou ni d'intérieur après LOD2.
