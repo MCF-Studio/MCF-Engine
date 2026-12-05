@@ -50,8 +50,6 @@ pub struct SynthMobilite {
     phase_coque: f32,
     phase_toile: f32,
     phase_clapot: f32,
-    phase_goutte: f32,
-    goutte: f32,
     toile: f32,
     alea: u32,
     grave: f32,
@@ -70,8 +68,6 @@ impl Default for SynthMobilite {
             phase_coque: 0.0,
             phase_toile: 0.0,
             phase_clapot: 0.0,
-            phase_goutte: 0.0,
-            goutte: 0.0,
             toile: 0.0,
             alea: 0x1678ab01,
             grave: 0.0,
@@ -125,18 +121,10 @@ impl SynthMobilite {
                 (self.phase_clapot + (0.43 + vitesse.min(12.0) * 0.035) / FREQUENCE as f32).fract();
             let passage = (ops::sin(self.phase_clapot * std::f32::consts::TAU) - 0.25).max(0.0);
             let passage = passage * passage;
-            if self.alea as f32 / (u32::MAX as f32) < (0.7 + vitesse.min(12.0) * 0.18) / FREQUENCE as f32 {
-                self.goutte = 0.12 + (vitesse / 100.0).min(0.08);
-                self.phase_goutte = 0.0;
-            }
-            self.goutte *= 0.9991;
-            self.phase_goutte = (self.phase_goutte
-                + (230.0 + 450.0 * (1.0 - self.goutte * 5.0).max(0.0)) / FREQUENCE as f32)
-                .fract();
-            let goutte = ops::sin(self.phase_goutte * std::f32::consts::TAU) * self.goutte;
+            // Pas de « gouttes » tonales : une sinusoïde qui glisse vers l'aigu sonnait comme une bulle qui
+            // éclate (retour d'Aroun, 2026-12-05). L'eau reste un bruit filtré, sans note.
             let eau = (self.doux - self.grave) * passage * (0.1 + (vitesse / 45.0).min(0.25))
-                + self.grave * (0.008 + (vent / 2000.0).min(0.02))
-                + goutte;
+                + self.grave * (0.008 + (vent / 2000.0).min(0.02));
             let craquement = ops::sin(self.phase_coque * std::f32::consts::TAU)
                 * self.grave.abs()
                 * roulis.min(0.6)

@@ -54,11 +54,34 @@ impl Affichage {
     }
 
     pub fn charger() -> Self {
+        use std::io::Read;
+        // Lecture bornée : un fichier de plus de 128 octets est refusé sans être lu en entier.
         Self::chemin()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .filter(|s| s.len() <= 128)
+            .and_then(|p| std::fs::File::open(p).ok())
+            .and_then(|f| {
+                let mut s = String::new();
+                f.take(129).read_to_string(&mut s).ok()?;
+                (s.len() <= 128).then_some(s)
+            })
             .and_then(|s| Self::lire(&s))
             .unwrap_or_default()
+    }
+
+    /// Écriture atomique : fichier temporaire voisin, puis renommage (jamais de fichier à moitié écrit).
+    fn enregistrer(&self) -> Result<(), String> {
+        let p = Self::chemin().ok_or("Dossier des options indisponible")?;
+        let dossier = p.parent().ok_or("Dossier des options indisponible")?;
+        std::fs::create_dir_all(dossier).map_err(|e| e.to_string())?;
+        let temporaire = p.with_extension("txt.tmp");
+        let texte = format!(
+            "{} {} {} {}\n",
+            self.distance_m,
+            self.detail_m,
+            self.routes_m,
+            u8::from(self.vie_marine)
+        );
+        std::fs::write(&temporaire, texte).map_err(|e| e.to_string())?;
+        std::fs::rename(&temporaire, &p).map_err(|e| e.to_string())
     }
 
     pub fn panneau(&mut self, ctx: &egui::Context) {
@@ -74,10 +97,7 @@ impl Affichage {
             ui.label("Au-delà de leur portée, les routes s’effacent progressivement et leur dessin n’est plus évalué.");
             ui.checkbox(&mut self.vie_marine, "Vie marine : herbiers et poissons");
             if ui.button("Enregistrer ces options").clicked() {
-                let r = Self::chemin().ok_or("Dossier des options indisponible".to_string()).and_then(|p| {
-                    std::fs::create_dir_all(p.parent().expect("dossier")).map_err(|e| e.to_string())?;
-                    std::fs::write(p, format!("{} {} {} {}\n", self.distance_m, self.detail_m, self.routes_m, u8::from(self.vie_marine))).map_err(|e| e.to_string())
-                });
+                let r = self.enregistrer();
                 self.message = r.map_or_else(|e| e, |()| "Options enregistrées pour les prochains lancements.".into());
             }
             ui.label(&self.message);

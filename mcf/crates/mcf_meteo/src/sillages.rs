@@ -1,5 +1,8 @@
 //! Écume des navires peinte sur l'océan lui-même, sans surface superposée.
 //! Une grille locale bornée est envoyée au GPU sans recréer sa texture.
+//! Les texels sont partagés (`Arc`) : l'extraction vers le rendu ne copie rien quand la carte ne change pas.
+
+use std::sync::Arc;
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -22,8 +25,8 @@ use bevy::{
 pub const COTE: usize = 512;
 /// Pas de la grille locale (m) : assez fin pour les bras de Kelvin proches.
 pub const PAS_M: f32 = 0.5;
-/// Budget maximal de cellules évaluées dans une image.
-const CELLULES_MAX: usize = 1_000_000;
+/// Budget maximal de cellules évaluées dans une image (un voilier à 4 m/s en prend environ 70 000).
+const CELLULES_MAX: usize = 300_000;
 
 /// Préparation puis émission des sillages, avant les uniformes de l'océan.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -40,7 +43,7 @@ pub enum SystemeSillages {
 pub struct SillagesEau {
     pub(crate) image: Handle<Image>,
     pub(crate) zone: Vec4,
-    pixels: Vec<u8>,
+    pixels: Arc<Vec<u8>>,
     non_vide: bool,
     modifie: bool,
     cellules: usize,
@@ -51,7 +54,7 @@ impl Default for SillagesEau {
         Self {
             image: Handle::default(),
             zone: Vec4::ZERO,
-            pixels: vec![0; COTE * COTE],
+            pixels: Arc::new(vec![0; COTE * COTE]),
             non_vide: false,
             modifie: false,
             cellules: 0,
@@ -63,7 +66,11 @@ impl SillagesEau {
     fn commencer(&mut self, centre: Option<Vec2>) {
         self.modifie = self.non_vide;
         if self.non_vide {
-            self.pixels.fill(0);
+            // Le rendu garde peut-être la carte de l'image précédente : en prendre une neuve plutôt que la copier.
+            match Arc::get_mut(&mut self.pixels) {
+                Some(pixels) => pixels.fill(0),
+                None => self.pixels = Arc::new(vec![0; COTE * COTE]),
+            }
         }
         self.non_vide = false;
         self.cellules = 0;
@@ -99,6 +106,7 @@ impl SillagesEau {
         }
         let d = b.0 - a.0;
         let denom = d.length_squared().max(1e-6);
+        let pixels = Arc::make_mut(&mut self.pixels);
         for z in min.y as usize..=max.y as usize {
             for x in min.x as usize..=max.x as usize {
                 if self.cellules >= CELLULES_MAX {
@@ -113,7 +121,7 @@ impl SillagesEau {
                 let alpha = (255.0 * force * u * u * (3.0 - 2.0 * u)) as u8;
                 if alpha > 0 {
                     let k = z * COTE + x;
-                    self.pixels[k] = self.pixels[k].max(alpha);
+                    pixels[k] = pixels[k].max(alpha);
                     self.non_vide = true;
                     self.modifie = true;
                 }
