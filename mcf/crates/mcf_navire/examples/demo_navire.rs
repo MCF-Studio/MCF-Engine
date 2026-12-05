@@ -23,6 +23,9 @@
 //! `MCF_SUITE=prefixe` + `MCF_SUITE_T=debut,pas,nombre` : suite de captures `prefixe_00.png`… puis quitte ;
 //! `MCF_SUIVI_REL=1` : lacet de `MCF_SUIVI` compté depuis l'avant du navire ; `MCF_TABLEAU=0` : sans le tableau ; `MCF_HORS_ECRAN=1` : fenêtre hors de l'écran, sans le focus ;
 //! `MCF_SANS=voiles` : toile figée (mesure de son coût).
+//!
+//! Vitrine : `MCF_TAILLE=1920x1080` : taille de la fenêtre ; `MCF_SOLEIL=hauteur,azimut` : soleil (degrés ; azimut
+//! compté depuis +X vers +Z) ; `MCF_VENT=m/s` : vitesse du vent du préréglage (mer formée par beau temps).
 
 use bevy::camera::Exposure;
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -43,12 +46,21 @@ use mcf_navire::{Barre, EtatNavigation, McfNavirePlugin, McfNavireRenduPlugin, N
 fn main() {
     // `MCF_HORS_ECRAN=1` : fenêtre hors de l'écran et sans le focus (captures pendant qu'Aroun travaille).
     let hors_ecran = std::env::var("MCF_HORS_ECRAN").as_deref() == Ok("1");
+    // `MCF_TAILLE=1920x1080` : taille de la fenêtre (captures vitrine).
+    let taille = std::env::var("MCF_TAILLE")
+        .ok()
+        .and_then(|t| {
+            let (l, h) = t.split_once('x')?;
+            Some((l.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?))
+        })
+        .filter(|(l, h)| (320..=7680).contains(l) && (240..=4320).contains(h))
+        .unwrap_or((1600, 900));
     App::new()
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "MCF Engine — navire".into(),
-                    resolution: (1600, 900).into(),
+                    resolution: taille.into(),
                     position: if hors_ecran {
                         WindowPosition::At(IVec2::new(-6000, 40))
                     } else {
@@ -224,6 +236,24 @@ struct Suivi {
     distance: f32,
 }
 
+/// Direction du soleil : `MCF_SOLEIL=hauteur,azimut` (degrés), sinon la direction habituelle.
+fn soleil() -> Transform {
+    let direction = std::env::var("MCF_SOLEIL")
+        .ok()
+        .and_then(|v| {
+            let (h, a) = v.split_once(',')?;
+            Some((h.trim().parse::<f32>().ok()?, a.trim().parse::<f32>().ok()?))
+        })
+        .filter(|(h, a)| h.is_finite() && a.is_finite())
+        .map_or(Vec3::new(1.0, 0.45, -0.6), |(h, a)| {
+            let (h, a) = (h.clamp(1.0, 89.0).to_radians(), a.to_radians());
+            let (sh, ch) = bevy::math::ops::sin_cos(h);
+            let (sa, ca) = bevy::math::ops::sin_cos(a);
+            Vec3::new(ch * ca, sh, ch * sa)
+        });
+    Transform::from_translation(direction).looking_at(Vec3::ZERO, Vec3::Y)
+}
+
 fn scene(
     mut commandes: Commands,
     assets: Res<AssetServer>,
@@ -242,7 +272,7 @@ fn scene(
             ..default()
         }
         .build(),
-        Transform::from_xyz(1.0, 0.45, -0.6).looking_at(Vec3::ZERO, Vec3::Y),
+        soleil(),
     ));
     let mut camera = commandes.spawn((
         Camera3d::default(),
@@ -364,10 +394,18 @@ fn scene(
     let force = std::env::var("MCF_FORCE_TEMPETE")
         .ok()
         .and_then(|f| f.parse::<f32>().ok());
-    let cible = match (preset, force) {
+    let mut cible = match (preset, force) {
         (PresetMeteo::Tempete, Some(f)) => mcf_meteo::EtatMeteo::tempete(f),
         _ => preset.etat(),
     };
+    // `MCF_VENT=m/s` : vent du préréglage (mer formée sous un ciel clair).
+    if let Some(v) = std::env::var("MCF_VENT")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|v| v.is_finite())
+    {
+        cible.vent_vitesse = v.clamp(0.0, 40.0);
+    }
     demandes.write(ChangerMeteo { cible, duree_s: 0.0 });
 }
 
