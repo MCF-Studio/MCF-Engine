@@ -42,9 +42,12 @@ public static class McfClavier {
 }
 
 function Test-TitreSession([string]$titre, [string]$nom) {
-    # Titre de Claude Code : « <indicateur> <nom> ». Comparer la fin, sans l'indicateur d'activité.
+    # Titre de Claude Code : « <indicateur> <nom> », l'indicateur étant UN caractère non alphanumérique (◐, ✳, ?…).
+    # Comparaison EXACTE du nom : « ancien tool character » ne correspond pas à « tool character ».
     $t = $titre.Trim()
-    return ($t -eq $nom) -or $t.EndsWith(" $nom")
+    if ($t -ceq $nom) { return $true }
+    if ($t.Length -ne $nom.Length + 2 -or -not $t.EndsWith(" $nom", [StringComparison]::Ordinal)) { return $false }
+    return -not [char]::IsLetterOrDigit($t[0])
 }
 
 function Get-Volets([IntPtr]$fenetre) {
