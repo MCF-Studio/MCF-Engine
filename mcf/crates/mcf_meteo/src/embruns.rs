@@ -13,6 +13,9 @@
 //!
 //! Par temps calme les vagues de bord sont trop petites : pas d'embruns. Il faut la caméra marquée
 //! [`EmbrunsVagues`] et une carte du rivage ([`crate::rivage::CarteRivage`]).
+//!
+//! Au large, par vent de tempête (plus de 14 m/s), le vent arrache aussi le sommet des crêtes de la houle (moutons,
+//! « spindrift ») : voir [`Embruns::semer_large_en`]. Ces embruns-là n'ont pas besoin du rivage.
 
 use bevy::asset::{RenderAssetUsages, embedded_asset, embedded_path};
 use bevy::camera::visibility::NoFrustumCulling;
@@ -28,8 +31,12 @@ use bevy::shader::ShaderRef;
 use crate::MiseAJourMeteo;
 use crate::etat::EtatMeteo;
 use crate::houle::Ocean;
+use crate::houle::deplacement;
 use crate::mer_du_vent::MerDuVent;
-use crate::rivage::{CarteRivage, ParametresRivage, ParamsBord, deplacement_total, params_bord, vagues_bord};
+use crate::mer_du_vent::monahan;
+use crate::rivage::{
+    CarteRivage, ParametresRivage, ParamsBord, amplitude_houle, deplacement_total, params_bord, vagues_bord,
+};
 
 /// Nombre maximal de bouffées vivantes.
 pub const MAX_EMBRUNS: usize = 2048;
@@ -94,6 +101,17 @@ pub struct Bouffee {
 /// Force des embruns selon l'amplitude des vagues de bord : nulle sous 30 cm, pleine à partir de 1 m.
 pub fn force_selon_amplitude(amplitude: f32) -> f32 {
     let t = ((amplitude - 0.3) / 0.7).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Force des embruns du large selon le vent (m/s à 10 m) : nulle sous 14 m/s (Beaufort 7), pleine à 28 m/s
+/// (Beaufort 11).
+pub fn force_embruns_large(vent: f32) -> f32 {
+    let t = if vent.is_finite() {
+        ((vent - 14.0) / 14.0).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     t * t * (3.0 - 2.0 * t)
 }
 
@@ -239,6 +257,68 @@ impl Embruns {
         nes
     }
 
+    /// Embruns du large en `p` : par vent de tempête, le vent arrache le sommet des crêtes de la houle. Une crête
+    /// est un point où la houle de Gerstner dépasse la moitié de son amplitude crête ; la part des essais qui y
+    /// sèment suit la couverture des moutons de Monahan. Rien en eau peu profonde (moins de 8 m : les vagues de
+    /// bord ont leurs propres embruns). Renvoie le nombre de bouffées nées.
+    #[allow(clippy::too_many_arguments)]
+    pub fn semer_large_en(
+        &mut self,
+        p: Vec2,
+        ocean: &Ocean,
+        mer: Option<&MerDuVent>,
+        carte: &CarteRivage,
+        bord: &ParamsBord,
+        vent: Vec3,
+        reglages: &ReglagesEmbruns,
+    ) -> u32 {
+        let u = vent.length();
+        let force = force_embruns_large(u);
+        if force <= 0.0 || self.bouffees.len() >= MAX_EMBRUNS {
+            return 0;
+        }
+        // Tirage d'abord : le test de la crête n'est fait que pour une part des essais.
+        if self.hasard() > (monahan(u) * 2.0).min(1.0) {
+            return 0;
+        }
+        if carte
+            .echantillonner(p)
+            .is_some_and(|e| ocean.niveau - e.fond < 8.0)
+        {
+            return 0;
+        }
+        let amplitude = amplitude_houle(ocean);
+        if amplitude <= 0.1 || deplacement(ocean.vagues(), p, ocean.temps()).y < 0.5 * amplitude {
+            return 0;
+        }
+        let d = deplacement_total(ocean, mer, carte, bord, p);
+        let origine = Vec3::new(p.x + d.x, ocean.niveau + d.y, p.y + d.z);
+        if !origine.is_finite() {
+            return 0;
+        }
+        let nombre = 2 + (self.hasard() * 3.0) as u32;
+        let mut nes = 0;
+        for _ in 0..nombre {
+            if self.bouffees.len() >= MAX_EMBRUNS {
+                break;
+            }
+            let (a, b, c, g) = (self.hasard(), self.hasard(), self.hasard(), self.hasard());
+            let travers = Vec3::new(-vent.z, 0.0, vent.x).normalize_or_zero() * (a * 2.0 - 1.0) * 1.2;
+            self.bouffees.push(Bouffee {
+                position: origine + travers * 0.5 + Vec3::Y * 0.1,
+                // Le vent emporte la gerbe : elle part à une bonne part de sa vitesse, un peu vers le haut.
+                vitesse: vent * (0.35 + 0.3 * b) + travers + Vec3::Y * (1.0 + 2.0 * c) * (0.5 + 0.5 * force),
+                age: 0.0,
+                vie: 0.7 + 0.9 * g,
+                taille: reglages.taille.max(0.01) * (1.0 + 1.5 * force) * (0.7 + 0.6 * a),
+                force: (0.45 + 0.45 * force).clamp(0.0, 1.0),
+                graine: g,
+            });
+            nes += 1;
+        }
+        nes
+    }
+
     /// Tire des points au hasard dans le disque de rayon `reglages.rayon` autour de `centre` et y sème.
     #[allow(clippy::too_many_arguments)]
     pub fn semer(
@@ -273,8 +353,11 @@ impl Embruns {
                 && e.distance.abs() < 80.0
             {
                 p += e.normale * (-(1.0 + 13.0 * self.hasard()) - e.distance);
+                self.semer_en(p, ocean, mer, carte, bord, vent, reglages);
+            } else if self.semer_en(p, ocean, mer, carte, bord, vent, reglages) == 0 {
+                // Loin du rivage : embruns du large, par vent de tempête seulement.
+                self.semer_large_en(p, ocean, mer, carte, bord, vent, reglages);
             }
-            self.semer_en(p, ocean, mer, carte, bord, vent, reglages);
         }
     }
 }
