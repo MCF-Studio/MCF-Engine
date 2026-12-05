@@ -1,0 +1,53 @@
+{
+  "nom": "Aurex H-5 Sparrow",
+  "masse_kg": 1100.0,
+  "masse_max_kg": 1360.0,
+  "inertie_kg_m2": [2200.0, 1900.0, 800.0],
+  "centre_gravite_m": [0.0, 1.15, 0.05],
+  "rotor": {
+    "centre_m": [0.0, 2.64, 0.0],
+    "rayon_m": 4.025,
+    "pales": 5,
+    "corde_m": 0.171,
+    "regime_tr_min": 492.0,
+    "sens": "anti_horaire",
+    "pas_min_deg": -1.0,
+    "pas_max_deg": 16.0,
+    "cyclique_max_deg": 10.0,
+    "retard_cyclique_s": 0.08,
+    "raideur_moyeu_n_m_rad": 25000.0,
+    "inertie_kg_m2": 400.0,
+    "amortissement_n_m_s_rad": [3500.0, 600.0, 2500.0]
+  },
+  "rotor_queue": {
+    "centre_m": [0.16, 1.95, 4.81],
+    "rayon_m": 0.7,
+    "pales": 2,
+    "corde_m": 0.11,
+    "rapport_regime": 5.96,
+    "pas_neutre_deg": 6.0,
+    "pas_amplitude_deg": 14.0
+  },
+  "turbine": {
+    "puissance_max_kw": 320.0,
+    "rendement": 0.92,
+    "gain_gouverneur": 3.0,
+    "demarrage_s": 20.0
+  },
+  "fuselage": {
+    "surfaces_m2": [5.0, 7.0, 0.75],
+    "centre_lateral_m": [0.0, 1.4, 1.6],
+    "centre_vertical_m": [0.0, 1.3, 1.2]
+  },
+  "patins": {
+    "points_m": [[-0.95, 0.0, -1.3], [0.95, 0.0, -1.3], [-0.95, 0.0, 0.55], [0.95, 0.0, 0.55]],
+    "raideur_n_m": 60000.0,
+    "amortissement_n_s_m": 6000.0,
+    "frottement": 0.6
+  },
+  "aides": {
+    "assiette_max_deg": 25.0,
+    "vz_max_m_s": 7.0,
+    "lacet_max_deg_s": 50.0
+  }
+}
