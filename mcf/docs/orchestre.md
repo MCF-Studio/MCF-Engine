@@ -4,11 +4,11 @@
 Règles d'équipe : skill `mcf-equipe`. Méthode du chef : skill `mcf-chef-orchestre`.
 Règle d'exclusion : un seul agent par zone.
 
-Dernière mise à jour : 2026-12-05 vers 5 h 40 (Engine). Feu vert d'Aroun : intégration de Codex (Engine) et Character Studio à faire avancer vite (tool character, autonome sur ses essais visuels).
+Dernière mise à jour : 2026-12-05 vers 10 h (Engine). Feu vert d'Aroun : intégration de Codex (Engine) et Character Studio à faire avancer vite (tool character, autonome sur ses essais visuels).
 
 Relais des passations : `mcf/tools/orchestre/relais.ps1` (processus caché, journal `I:\Aa_MCF_Studio\orchestre\relais\relais.log`). Une session écrit son prompt de reprise dans `I:\Aa_MCF_Studio\orchestre\relais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
 
-Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les sessions absentes (reprise de leur conversation) et le relais (skill `mcf-orchestre-terminaux`). Dernière relance : 2026-12-05 vers 7 h (plantage des terminaux à 6 h 45 sur manque de mémoire : 1 Go libre sur 16 ; 5 sessions relancées, blender comprise, rien de coupé).
+Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les sessions absentes (reprise de leur conversation) et le relais (skill `mcf-orchestre-terminaux`). Dernière relance : 2026-12-05 vers 9 h 50 (Game, tool character, app-rtl ; blender laissé en congé ; rien de coupé). Avec `powershell -File`, `-Sauf A,B` arrive comme un seul nom : appeler le script par `&` pour exclure plusieurs sessions.
 
 ## Sessions
 
@@ -42,7 +42,7 @@ Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les s
 | G-6 | Game | `docs/` du jeu | PR #27 du jeu (empilée sur #25) | en revue ; besoins E-5 : PR #28 du jeu (Q-E1 à Q-E15 pour Engine) | réponse d'Aroun à Q1 (forme du monde) inscrite, docs dépassées corrigées, liste des noms venus d'autres jeux | #25 attend Aroun (R1-R6) ; capture d'Arma 3 à sortir de git |
 | G-7 | Game | `carte/` : île nord-est | plan papier `docs/20_ILE_NORD_EST_PLAN.md` (PR #27 du jeu) | plan en revue ; tracé après E-8 | île remodelée (contour, routes, quartiers), 2-3 clins d'œil à GTA IV seulement, aucun calque | G-1 décidé |
 | G-9 | Game | VPS : surveillance (c7) | site main | **fait** (timer actif, alerte Discord testée) | — | — |
-| G-10 | Game | VPS : copie des sauvegardes chez Aroun, mode tiré (C-2026-12-05-G4) | site PR #58 fusionnée | **en pause** (Aroun, 2026-12-05 : la clé viendra quand elle viendra, Game n'en parle plus) ; presque fait : copie quotidienne 9 h 30 OK ; reste le déchiffrement d'essai | copie du jour sur I:, SHA vérifiés, déchiffrement d'essai, surveillance sans alerte | clé age chez Joaquine (ticket #59 du site) |
+| G-10 | Game | VPS : copie des sauvegardes chez Aroun, mode tiré (C-2026-12-05-G4) | site PR #58 fusionnée | **repris** (C-2026-12-05-G9, décision d'Aroun vers 10 h : l'ancienne clé X25519 n'est pas sur le PC, on en fait une nouvelle) : nouvelle paire sur le PC, destinataire changé sur le VPS (ancien retiré), sauvegarde immédiate, anciennes copies gardées ; aucune action sur la base ni les membres du site | copie du jour sur I:, SHA vérifiés, déchiffrement d'essai (pg_restore --list), surveillance sans alerte | — |
 | G-11 | Game | Discord du jeu : présentation puis avancement au fil des étapes (C-2026-12-05-G7, demande d'Aroun) | webhook hors git (`I:\Aa_MCF_Studio\orchestre\secrets\`) | **en cours, permanent** : message 1 envoyé (id 1578618248738381864, texte et image vus par Aroun) | un message par étape terminée, image vue par Aroun avant l'envoi | — |
 | G-12 | Game | C-2026-12-05-G8 (Aroun) : `aurex_s9r.glb` sorti de git, Q-A1 à Q-A5 du doc 22 vers le doc 13, plan de l'île nord-est (doc 20), docs dépassées | une PR par point | à faire | PR ouvertes, compte rendu | — |
 | E-10 | Engine | Dépôt d'assets hors git (demande d'Aroun 2026-12-05) : point de téléchargement des assets lourds (GLB, textures, .blend) pour l'équipe et, plus tard, pour qui télécharge le moteur | — | à faire : spec d'abord (`mcf/docs/depot-assets.md`) | spec validée : stockage objet chiffré (R2 / S3), manifeste versionné + SHA-256, URL signées courtes, accès par rôle, outil `assets pull` ; licences des assets tiers vérifiées avant toute diffusion publique | coût du stockage : accord d'Aroun |
