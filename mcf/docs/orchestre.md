@@ -4,7 +4,7 @@
 Règles d'équipe : skill `mcf-equipe`. Méthode du chef : skill `mcf-chef-orchestre`.
 Règle d'exclusion : un seul agent par zone.
 
-Dernière mise à jour : 2026-12-05 vers 10 h (Engine). Feu vert d'Aroun : intégration de Codex (Engine) et Character Studio à faire avancer vite (tool character, autonome sur ses essais visuels).
+Dernière mise à jour : 2026-12-05 vers 11 h 20 (Engine). Feu vert d'Aroun : intégration de Codex (Engine) et Character Studio à faire avancer vite (tool character, autonome sur ses essais visuels).
 
 Relais des passations : `mcf/tools/orchestre/relais.ps1` (processus caché, journal `I:\Aa_MCF_Studio\orchestre\relais\relais.log`). Une session écrit son prompt de reprise dans `I:\Aa_MCF_Studio\orchestre\relais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
 
@@ -19,6 +19,7 @@ Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les s
 | tool character | `I:\Aa_MCF_Studio\MCF Character Studio`, `I:\Aa_MCF_Studio\MCF-Tissu` | `feat/squelette-mixamo` (2026-12-05), `main` |
 | app-rtl | `I:\Aa_MCF_Studio\MCF-app-RTL` | `main` (local, pas de distant) — rejoint l'équipe le 2026-12-05 |
 | blender | (Blender, assets) | **en congé** (Aroun, 2026-12-05 vers 9 h ; consigne C-2026-12-05-B3) — rejoint l'équipe le 2026-12-05 ; décisions : Engine, gameplay : Game |
+| carte | `G:\MCF-Remember-this-life` (dossier `carte/` seulement ; ne change pas de branche, ne commite pas : Engine décide) | rejointe le 2026-12-05 vers 11 h 15 (demande d'Aroun) ; relief d'abord, pose d'objets ensuite |
 | Codex (externe) | `G:\MCF-Engine` | `codex/*` — processus encore ouverts le 2026-12-04 au soir |
 
 ## Chantiers
@@ -34,6 +35,7 @@ Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les s
 | E-2 | Engine | `mcf_monde` (nouvelle crate) + `mcf_carte` (terrain en `Arc`, clés JSON en double refusées, `correspondances.json`) | `monde/etape-1`, PR #72 | étape 1 **en revue** (tests 122 + 11, clippy propre ; monde de la carte du jeu en 68 ms) ; puis étape 2 (murs, collisions) | étape 1 : sol, `nature_sol`, Id stables (unicité, correspondances) | CI ; essai de la conduite sur l'exe refait |
 | E-8 | Engine | `mcf_carte` : outil pont (tablier, piles, raccord aux routes) | — | à faire | pont de 2 km sur le détroit de l'île nord-est, praticable en voiture | après E-2 étape 1 |
 | E-9 | Engine | ambiance : lumière, particules, feu, ville de nuit (`mcf/docs/ambiance.md`, décision d'Aroun 2026-12-05 : priorité de premier rang) | — | à faire (A1 : `demo_ambiance` + mesure GPU par passe) | scènes S1 feu de camp et S2 rue de nuit sous la pluie validées par Aroun, coût GPU mesuré par effet | choix du système de particules (A2, par mesure) |
+| C-1 | carte | `carte/relief/` : redonner du volume (massifs, cols, collines, vallées, plaines) ; carte aplanie par l'ancien système de routes (C-2026-12-05-C1) | — (copie dans `I:\Aa_MCF_Studio\orchestre\carte\`) | en cours : mesure de l'état puis plan avec images, validé par Aroun avant toute écriture sur l'original | part de surface plate avant / après, pente max par route (≤ 10 %, ≤ 12 % en col), côtes inchangées, captures avant / après | aucune pose d'objet ; île nord-est exclue (G-7) |
 | G-1 | Game | `carte/` du jeu | non commité | **décidé** (Aroun, 2026-12-05) | suppression des 1 315 bâtiments VOULUE : on refait la carte, l'ancien bâti ne servait plus | Game commite la suppression (skill mcf-carte, sauvegarde avant) |
 | G-2 | Game | `assets/vehicles_plan/Aurex/Aurex_SM690R/` | non commité | en revue | validation artistique d'Aroun, puis livraison (`mcf-livraison-asset`) | — |
 | G-3 | Game | carte déménagée | `carte/demenagement`, PR #17 du jeu | fait | PR fusionnée | — |
