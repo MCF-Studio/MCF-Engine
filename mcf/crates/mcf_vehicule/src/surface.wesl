@@ -88,10 +88,10 @@ fn fragment(
             let rayures = smoothstep(0.55, 0.8, bruit3(local * 140.0));
             rugosite = clamp(rugosite + usure * (0.22 + rayures * 0.12), 0.0, 1.0);
             // Rouille : points et bords en bas de caisse, jamais une plaque (essai 1 : la moitié du bas couverte).
-            let seuil_rouille = 1.0 - usure * (0.04 + bas * 0.26);
-            let rouille = smoothstep(seuil_rouille - 0.03, seuil_rouille + 0.03, n);
-            // Albédo linéaire d'oxyde de fer : brun sombre (essai 1 : orange trop vif).
-            let teinte = mix(vec3<f32>(0.16, 0.06, 0.025), vec3<f32>(0.26, 0.11, 0.04), bruit3(local * 30.0));
+            let seuil_rouille = 1.0 - usure * (0.06 + bas * 0.32);
+            let rouille = smoothstep(seuil_rouille - 0.04, seuil_rouille + 0.04, n);
+            // Albédo linéaire d'oxyde de fer : brun sombre (essai 1 : orange trop vif ; essai 2 : invisible).
+            let teinte = mix(vec3<f32>(0.20, 0.08, 0.03), vec3<f32>(0.32, 0.14, 0.05), bruit3(local * 30.0));
             couleur = mix(couleur, teinte, rouille);
             rugosite = mix(rugosite, 0.92, rouille);
             metal = mix(metal, 0.0, rouille);
@@ -105,9 +105,9 @@ fn fragment(
             let tache = smoothstep(seuil - 0.25, seuil + 0.08, n);
             // Film de poussière : léger partout, un peu plus sur les faces du dessus.
             let film = salete * (0.18 + dessus * 0.17);
-            // Albédos linéaires : boue sombre, poussière sèche plus claire (essai 1 : 0,30 à 0,42, gris presque blanc).
-            let boue = mix(vec3<f32>(0.10, 0.08, 0.055), vec3<f32>(0.17, 0.13, 0.09), bruit3(local * 18.0));
-            let poussiere = vec3<f32>(0.24, 0.21, 0.17);
+            // Albédos linéaires : boue sombre, poussière sèche plus claire (essai 1 : 0,30 à 0,42, gris presque blanc ; essai 2 : 0,10 à 0,17, illisible).
+            let boue = mix(vec3<f32>(0.14, 0.11, 0.075), vec3<f32>(0.22, 0.17, 0.12), bruit3(local * 18.0));
+            let poussiere = vec3<f32>(0.30, 0.26, 0.20);
             let depot = mix(poussiere, boue, smoothstep(0.0, 0.6, tache));
             let part = clamp(max(tache * 0.9, film), 0.0, 1.0);
             couleur = mix(couleur, depot, part);
