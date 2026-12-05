@@ -66,7 +66,7 @@ pub const AIR_HABITACLE: f32 = 0.3;
 /// Gain maximal du crissement des pneus.
 pub const CRISSEMENT_MAX: f32 = 0.1;
 /// Gain maximal du roulement sur sol meuble.
-pub const GRAVIER_MAX: f32 = 0.5;
+pub const GRAVIER_MAX: f32 = 0.35;
 
 /// Pas de Hermite entre `a` et `b`, borné à [0, 1] ; 0 pour une entrée non finie.
 fn lisse(a: f32, b: f32, x: f32) -> f32 {
