@@ -9,13 +9,13 @@
 //! - Tab : passer d'un navire à l'autre (barre, toile, caméra et tableau suivent) ;
 //! - clic droit + souris : tourner autour du navire ; molette : distance.
 //!
-//! `MCF_PRESET=tempete|clair|pluie|neige` au départ ; `MCF_CAPTURE=fichier.png` (+ `MCF_IMAGES=n`) : capture puis
+//! `MCF_PRESET=tempete|clair|pluie|neige` au départ (`MCF_FORCE_TEMPETE=0..1` : force de la tempête) ; `MCF_CAPTURE=fichier.png` (+ `MCF_IMAGES=n`) : capture puis
 //! quitte ; `MCF_BARRE=-1..1` : barre tenue (essais sans clavier) ; `MCF_NAVIRE=goelette` : piloter la goélette
 //! au départ ; `MCF_VUE=haut|pont` : vue plongeante, ou de près sur le bord (eau embarquée) ;
 //! `MCF_GOUTTES=1` : goutte de contrôle toutes les deux secondes, pour vérifier la réfraction de l'objectif ;
 //! `MCF_SUIVI=lacet,tangage,distance` : vue libre ; `MCF_NUAGES=0` : sans les nuages volumétriques ;
 //! `MCF_EAU_PONT=0.15` : 15 cm d'eau sur le pont au départ (essai de la vidange) ; `MCF_MESURE=secondes` : écrit les paramètres construits de chaque navire puis, chaque
-//! seconde, gîte, dérive, vitesse et vent, et quitte (réglage de la navigation sur les vrais modèles).
+//! demi-seconde, gîte, dérive, vitesse, vent, hauteur et vitesse verticale, et quitte (réglage de la navigation sur les vrais modèles).
 
 use bevy::camera::Exposure;
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -136,13 +136,13 @@ fn mesurer(
     if t < *prochain {
         return;
     }
-    *prochain += 1.0;
+    *prochain += 0.5;
     for (b, _, e, tr, m, barre) in &navires {
         let l = tr.rotation.inverse() * m.vitesse;
         let derive = bevy::math::ops::atan2(l.z, l.x.abs().max(0.1)).to_degrees();
         let tangage = bevy::math::ops::asin((tr.rotation * Vec3::X).y.clamp(-1.0, 1.0)).to_degrees();
         println!(
-            "MESURE t={t:5.1} {} : gîte {:+6.1}°, tangage {:+5.1}°, dérive {:+6.1}°, {:5.1} nd, vent réel {:4.1} m/s à {:3.0}°              ({}), immersion {:.2}, toile {:.2}",
+            "MESURE t={t:5.1} {} : gîte {:+6.1}°, tangage {:+5.1}°, dérive {:+6.1}°, {:5.1} nd, vent réel {:4.1} m/s à {:3.0}°              ({}), immersion {:.2}, toile {:.2}, y {:+6.2} m, vy {:+5.2} m/s",
             b.0,
             e.gite_deg,
             tangage,
@@ -153,6 +153,8 @@ fn mesurer(
             e.allure.nom(),
             e.immersion,
             barre.voilure,
+            tr.translation.y,
+            m.vitesse.y,
         );
     }
     if t > duree {
@@ -294,10 +296,14 @@ fn scene(
         Ok("neige") => PresetMeteo::Neige,
         _ => PresetMeteo::Nuageux,
     };
-    demandes.write(ChangerMeteo {
-        cible: preset.etat(),
-        duree_s: 0.0,
-    });
+    let force = std::env::var("MCF_FORCE_TEMPETE")
+        .ok()
+        .and_then(|f| f.parse::<f32>().ok());
+    let cible = match (preset, force) {
+        (PresetMeteo::Tempete, Some(f)) => mcf_meteo::EtatMeteo::tempete(f),
+        _ => preset.etat(),
+    };
+    demandes.write(ChangerMeteo { cible, duree_s: 0.0 });
 }
 
 /// Tab : le navire suivant devient le navire piloté.
