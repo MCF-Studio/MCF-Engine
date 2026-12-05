@@ -23,9 +23,9 @@ use mcf_geo::{Maillage, P2, polygone};
 #[cfg(any(test, feature = "mesures"))]
 pub use mcf_monde::rendu::maillage_morceau_3d;
 pub use mcf_monde::rendu::recentrer;
-use mcf_monde::rendu::{self as monde_rendu, lin_f, tangente, tangente_sol};
 #[cfg(any(test, feature = "mesures"))]
 use mcf_monde::rendu::teinte_terrain;
+use mcf_monde::rendu::{self as monde_rendu, lin_f, tangente, tangente_sol};
 
 use super::{COUCHE_3D, COUCHE_PLAN, Edition, Projet, textures::Surfaces};
 

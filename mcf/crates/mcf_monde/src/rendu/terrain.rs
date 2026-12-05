@@ -493,7 +493,11 @@ mod tests {
         app.world_mut().resource_mut::<TerrainRendu>().pause_grossier = true;
         app.world_mut().resource_mut::<TerrainRendu>().signaler(None);
         app.update();
-        assert_eq!(compter::<TuileFine>(&mut app), 1, "« tout » retire puis refait la tuile proche");
+        assert_eq!(
+            compter::<TuileFine>(&mut app),
+            1,
+            "« tout » retire puis refait la tuile proche"
+        );
         app.world_mut().resource_mut::<TerrainRendu>().pause_grossier = false;
         app.update();
         assert_eq!(compter::<MorceauGrossier>(&mut app), 9);

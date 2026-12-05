@@ -42,12 +42,7 @@ impl Plugin for TerrainFinPlugin {
         app.add_plugins(McfTerrainPlugin::<Projet>::default())
             .init_resource::<Suivi>()
             .configure_sets(Update, TerrainSet.in_set(crate::moteur::CARTE))
-            .add_systems(
-                Update,
-                alimenter
-                    .in_set(crate::moteur::CARTE)
-                    .before(TerrainSet),
-            );
+            .add_systems(Update, alimenter.in_set(crate::moteur::CARTE).before(TerrainSet));
     }
 }
 

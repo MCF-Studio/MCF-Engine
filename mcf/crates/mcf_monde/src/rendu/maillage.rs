@@ -158,7 +158,13 @@ pub fn maillage_morceau(
 }
 
 /// Maillage 3D seul d'un morceau (terrain grossier, tuile fine), sans couleurs ni tampons du Plan.
-pub fn maillage_morceau_3d(t: &Relief, xs: &[usize], zs: &[usize], eau: Option<f64>, grottes: &[&GeoGrotte]) -> Mesh {
+pub fn maillage_morceau_3d(
+    t: &Relief,
+    xs: &[usize],
+    zs: &[usize],
+    eau: Option<f64>,
+    grottes: &[&GeoGrotte],
+) -> Mesh {
     construire::<false, true>(t, xs, zs, eau, grottes, |_, _| [0.0; 4])
         .1
         .expect("la 3D est demandée")
@@ -225,7 +231,11 @@ fn construire<const PLAN: bool, const TROIS_D: bool>(
         let (p, n, i) = if TROIS_D {
             (pos.clone(), nor.clone(), idx.clone())
         } else {
-            (std::mem::take(&mut pos), std::mem::take(&mut nor), std::mem::take(&mut idx))
+            (
+                std::mem::take(&mut pos),
+                std::mem::take(&mut nor),
+                std::mem::take(&mut idx),
+            )
         };
         m.with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, p)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, n)
@@ -324,7 +334,10 @@ mod tests {
         // 299 intervalles en X : 128 + 128 + 43 ; 129 en Z : 128 + 1.
         assert_eq!(m.len(), 3 * 2);
         assert_eq!(m.iter().map(|d| d.x0).max(), Some(256));
-        assert!(m.iter().all(|d| *d.xs.last().unwrap_or(&0) == (d.x0 + TUILE).min(299)));
+        assert!(
+            m.iter()
+                .all(|d| *d.xs.last().unwrap_or(&0) == (d.x0 + TUILE).min(299))
+        );
     }
 
     /// `w · (n × t)` doit pointer vers les `v` croissants, sinon les cartes de normales sont inversées.
