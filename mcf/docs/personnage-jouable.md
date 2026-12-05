@@ -51,3 +51,21 @@ Conclusion : ce n'est pas un réglage. Il faut un vrai contrôleur 3D, partagé 
 - Le serveur décide : position finale du personnage, état des portes, entrée dans un véhicule. Le client prédit.
 - Menaces : téléportation par un client (vitesse et collisions vérifiées au serveur) ; porte verrouillée forcée
   (état serveur seulement) ; extras de glTF piégés (angles et courses bornés, valeurs finies, sinon porte ignorée).
+
+## Décisions d'Engine — réponses aux questions de Game (doc 21 du jeu, § 7), 2026-12-05
+
+| Question | Décision |
+|---|---|
+| Q-E1 `SOCK_PORTE_*` | Le socket est **sur la caisse** : face extérieure de la porte, à hauteur de poignée (5 cm sous la surface au plus). Le moteur calcule le point d'arrêt du piéton : socket décalé vers l'extérieur (axe latéral du véhicule) jusqu'à une capsule libre, plus 5 cm, posé au sol. Pas de second socket. L'Aurex (socket dans la caisse, B-10) est à corriger côté asset (chantier G-2). |
+| Q-E2 porte → siège | Champ explicite de la fiche `.vehicule.json` : `"portes": { "G_1": ["CONDUCTEUR"], "D_1": ["SIEGE_1"] }`. Validé : chaque porte et chaque siège cité existe, sinon fiche refusée. Champ absent : règle par défaut (G_1 → conducteur, D_1 → SIEGE_1, puis par numéro et par côté) et avertissement dans l'éditeur. |
+| Q-E3 pas rejouable | **Oui, exigence.** `pas(état, commande, &décor, dt) -> état` est une fonction pure : elle lit le décor (requêtes de forme : lancer de capsule, recouvrement) et n'avance aucun monde physique. Les corps dynamiques comptent par leur forme à l'instant lu. Si `avian3d` est retenu, on prend ses requêtes spatiales, pas son solveur, pour le personnage. |
+| Q-E4 interface | **Oui.** E-6 livre une crate `mcf_personnage` avec cette forme. `rtl_noyau::marche` devient une couche mince ; le jeu garde `Commande`. |
+| Q-E5 pente | Paramètre `pente_max_deg` de la config du contrôleur, borné à 30-60°. Défaut **45°** (réalisme, jeu RTL). Le paintball peut régler 50°. |
+| Q-E6 trous du sol | **Repris par le moteur.** Les trous (ADR-008 du jeu) deviennent une donnée de `mcf_monde` (E-2 étape 2), lue par le contrôleur. Le jeu garde son `MondeCollision` jusqu'à la livraison d'E-6, puis le retire. |
+| Q-E7 lecture au serveur | Le serveur **ne lit pas les GLB** pour les collisions. Les collisions sont précalculées hors ligne (`mcf_monde`) dans un format binaire borné (formes simples + maillages `-col`), listées dans un manifeste avec SHA-256. Bornes du précalcul (outil, fichiers non fiables) : 64 Mo par GLB, 1 M de triangles de collision, valeurs finies, extensions inconnues refusées. |
+| Q-E8 décor par zone | `mcf_monde` charge au serveur les tuiles de collision autour de chaque joueur : rayon 400 m + 4 s × vitesse (véhicules rapides), union des joueurs, compteur de références, hystérésis 10 %. |
+| Q-E9 vantail contre joueur | Le vantail **s'arrête** au contact et reprend quand la place est libre. Il ne pousse jamais un joueur et ne passe jamais à travers (anti-blocage et anti-nuisance). |
+| Q-E10 véhicule et réseau | Véhicule du conducteur local : **prédit** par le client (même code, réconcilié par l'instantané complet `EtatDynamique`, PR #79). Véhicules des autres : interpolés. Entre la demande d'entrée et la réponse : le client joue la marche jusqu'au point d'arrêt et le début du clip ; aucune commande de conduite n'est envoyée avant la confirmation. Refus : clip interrompu, retour au piéton près de la porte. |
+| Q-E11 sortie | **Clip « Exiting Car » fourni** (Mixamo, avec les clips du jeu, par tool character). Clip joué à l'envers refusé : défaut visible (appuis et transfert de poids faux). |
+| Q-E12 accroupi | **Oui**, dans l'interface v1 : hauteur de capsule variable (1,8 → 1,2 m). Retour debout refusé sous un plafond bas. Code après le critère de base d'E-6. |
+| Q-E13 bâtiment d'essai | **Fourni par le jeu** (asset du jeu, porte qualité `blender-asset-modeling`) : un étage, un escalier, deux portes dont une verrouillable. Engine garde des boîtes de remplacement pour ses tests unitaires. |
