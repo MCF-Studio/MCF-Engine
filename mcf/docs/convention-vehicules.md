@@ -104,7 +104,7 @@ principal** (le centre de masse est sous le rotor). Patins posés à y = 0.
 | `ROTOR_PRINCIPAL_FLOU`, `ROTOR_QUEUE_FLOU` | Disques de flou (matériau transparent). Le moteur affiche soit le net, soit le flou, selon le régime. |
 | `<nom>-col` | Collision simplifiée et fermée (section 3). |
 
-Le sens de rotation n'est pas dans le modèle : il est dans `<modele>.vehicule.json`. Les pales sont modélisées
+Le sens de rotation n'est pas dans le modèle : il est dans la fiche de vol `<modele>.vol.json` (spec `vol.md`). Les pales sont modélisées
 au pas nul, régulièrement réparties.
 
 **Feux** (maillages séparés, enfants de `Carrosserie`, un matériau chacun, comme la section 4) :
