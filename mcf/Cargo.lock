@@ -5723,6 +5723,7 @@ dependencies = [
  "bevy_egui",
  "egui_dock",
  "getrandom 0.3.4",
+ "mcf_ambiance",
  "mcf_carte",
  "mcf_core",
  "mcf_geo",
@@ -5863,6 +5864,8 @@ name = "mcf_vehicule"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "mcf_ambiance",
+ "mcf_bench",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
