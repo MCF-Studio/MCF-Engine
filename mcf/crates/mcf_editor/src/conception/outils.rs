@@ -2483,7 +2483,12 @@ mod tests {
     fn camera_essai() -> Camera {
         let mut cam = Camera::default();
         cam.computed.clip_from_view =
-            Mat4::perspective_infinite_reverse_rh(std::f32::consts::FRAC_PI_4, 1600.0 / 900.0, 0.5);
+            bevy::camera::CameraProjection::get_clip_from_view(&PerspectiveProjection {
+                fov: std::f32::consts::FRAC_PI_4,
+                aspect_ratio: 1600.0 / 900.0,
+                near: 0.5,
+                ..default()
+            });
         cam.computed.target_info = Some(bevy::camera::RenderTargetInfo {
             physical_size: UVec2::new(1600, 900),
             scale_factor: 1.0,
