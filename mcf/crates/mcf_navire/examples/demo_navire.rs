@@ -13,8 +13,8 @@
 //! quitte ; `MCF_BARRE=-1..1` : barre tenue (essais sans clavier) ; `MCF_NAVIRE=goelette` : piloter la goélette
 //! au départ ; `MCF_VUE=haut|pont` : vue plongeante, ou de près sur le bord (eau embarquée) ;
 //! `MCF_GOUTTES=1` : goutte de contrôle toutes les deux secondes, pour vérifier la réfraction de l'objectif ;
-//! `MCF_SUIVI=lacet,tangage,distance` : vue libre ; `MCF_EAU_PONT=0.15` : 15 cm d'eau sur le pont au départ
-//! (essai de la vidange) ; `MCF_MESURE=secondes` : écrit les paramètres construits de chaque navire puis, chaque
+//! `MCF_SUIVI=lacet,tangage,distance` : vue libre ; `MCF_NUAGES=0` : sans les nuages volumétriques ;
+//! `MCF_EAU_PONT=0.15` : 15 cm d'eau sur le pont au départ (essai de la vidange) ; `MCF_MESURE=secondes` : écrit les paramètres construits de chaque navire puis, chaque
 //! seconde, gîte, dérive, vitesse et vent, et quitte (réglage de la navigation sur les vrais modèles).
 
 use bevy::camera::Exposure;
@@ -27,8 +27,8 @@ use bevy::pbr::AtmosphereSettings;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use mcf_meteo::{
-    CameraMeteo, ChangerMeteo, McfMateriauMeteoPlugin, McfMeteoPlugin, McfOceanPlugin,
-    McfPrecipitationsPlugin, PresetMeteo,
+    CameraMeteo, ChangerMeteo, McfMateriauMeteoPlugin, McfMeteoPlugin, McfNuagesPlugin, McfOceanPlugin,
+    McfPrecipitationsPlugin, NuagesVolumetriques, PresetMeteo,
 };
 use mcf_navire::{Barre, EtatNavigation, McfNavirePlugin, McfNavireRenduPlugin, Navire, NavireAuto};
 
@@ -47,6 +47,7 @@ fn main() {
             McfPrecipitationsPlugin,
             McfMateriauMeteoPlugin,
             McfOceanPlugin,
+            McfNuagesPlugin,
             McfNavirePlugin,
             McfNavireRenduPlugin,
             bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
@@ -198,7 +199,7 @@ fn scene(
         .build(),
         Transform::from_xyz(1.0, 0.45, -0.6).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    commandes.spawn((
+    let mut camera = commandes.spawn((
         Camera3d::default(),
         CameraMeteo,
         mcf_meteo::gouttes::GouttesObjectif::default(),
@@ -240,6 +241,10 @@ fn scene(
             },
         },
     ));
+    // Nuages volumétriques, comme dans l'éditeur (halo autour des mâts à juger ici) ; `MCF_NUAGES=0` : sans.
+    if std::env::var("MCF_NUAGES").as_deref() != Ok("0") {
+        camera.insert(NuagesVolumetriques::default());
+    }
     // Deux navires côte à côte, cap à l'est (+X). Chacun se construit depuis son modèle (`NavireAuto`).
     let goelette_d_abord = std::env::var("MCF_NAVIRE").as_deref() == Ok("goelette");
     for (nom, fichier, position, pilote) in [

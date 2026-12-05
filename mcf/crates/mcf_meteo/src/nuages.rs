@@ -368,6 +368,7 @@ impl Plugin for McfNuagesPlugin {
         bevy::asset::embedded_asset!(app, "nuages_marche.wesl");
         bevy::asset::embedded_asset!(app, "nuages_composition.wesl");
         bevy::asset::embedded_asset!(app, "nuages_reconstruction.wesl");
+        bevy::asset::embedded_asset!(app, "nuages_agrandissement.wesl");
         app.register_type::<NuagesVolumetriques>()
             .register_type::<ReglagesNuages>()
             .register_type::<DeriveNuages>()
@@ -458,6 +459,7 @@ pub(crate) struct RessourcesNuages {
     variantes: bevy::platform::collections::HashMap<u32, VarianteNuages>,
     shader_marche: Handle<Shader>,
     shader_composition: Handle<Shader>,
+    shader_agrandissement: Handle<Shader>,
     sommet_plein_ecran: VertexState,
     pub(crate) forme: TextureView,
     detail: TextureView,
@@ -468,42 +470,44 @@ pub(crate) struct RessourcesNuages {
     pub(crate) cuit: AtomicBool,
 }
 
-/// Pipelines qui dépendent du MSAA de la vue : la marche lit la profondeur (multi-échantillonnée ou non) et la
-/// composition dessine dans la cible de la passe transparente (même nombre d'échantillons).
+/// Pipelines qui dépendent du MSAA de la vue : la marche et l'agrandissement lisent la profondeur
+/// (multi-échantillonnée ou non) et la composition dessine dans la cible de la passe transparente (même nombre
+/// d'échantillons).
 #[derive(Clone)]
 struct VarianteNuages {
     disposition_marche: BindGroupLayoutDescriptor,
     marche: CachedComputePipelineId,
     marche_ciel: CachedComputePipelineId,
+    disposition_agrandissement: BindGroupLayoutDescriptor,
+    agrandissement: CachedComputePipelineId,
     composition: CachedRenderPipelineId,
 }
 
 impl RessourcesNuages {
     fn variante(&mut self, cache: &PipelineCache, echantillons: u32) -> &VarianteNuages {
         let disposition_composition = self.disposition_composition.clone();
-        let (shader_marche, shader_composition, sommet) = (
-            self.shader_marche.clone(),
-            self.shader_composition.clone(),
-            self.sommet_plein_ecran.clone(),
-        );
-        self.variantes.entry(echantillons).or_insert_with(|| {
-            creer_variante(
-                cache,
-                echantillons,
-                shader_marche,
-                shader_composition,
-                sommet,
-                disposition_composition,
-            )
-        })
+        let shaders = ShadersVariante {
+            marche: self.shader_marche.clone(),
+            composition: self.shader_composition.clone(),
+            agrandissement: self.shader_agrandissement.clone(),
+        };
+        let sommet = self.sommet_plein_ecran.clone();
+        self.variantes
+            .entry(echantillons)
+            .or_insert_with(|| creer_variante(cache, echantillons, shaders, sommet, disposition_composition))
     }
+}
+
+struct ShadersVariante {
+    marche: Handle<Shader>,
+    composition: Handle<Shader>,
+    agrandissement: Handle<Shader>,
 }
 
 fn creer_variante(
     cache: &PipelineCache,
     echantillons: u32,
-    shader_marche: Handle<Shader>,
-    shader_composition: Handle<Shader>,
+    shaders: ShadersVariante,
     sommet: VertexState,
     disposition_composition: BindGroupLayoutDescriptor,
 ) -> VarianteNuages {
@@ -546,7 +550,7 @@ fn creer_variante(
         cache.queue_compute_pipeline(ComputePipelineDescriptor {
             label: Some(Cow::Borrowed(entree)),
             layout: vec![disposition_marche.clone()],
-            shader: shader_marche.clone(),
+            shader: shaders.marche.clone(),
             shader_defs: definitions.clone(),
             entry_point: Some(Cow::Borrowed(entree)),
             ..default()
@@ -554,6 +558,30 @@ fn creer_variante(
     };
     let marche = calcul("marcher");
     let marche_ciel = calcul("marcher_ciel");
+    let disposition_agrandissement = BindGroupLayoutDescriptor::new(
+        if multi {
+            "nuages_agrandissement_msaa"
+        } else {
+            "nuages_agrandissement"
+        },
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            (
+                uniform_buffer::<ViewUniform>(true),
+                texture_2d(filtrable),
+                profondeur,
+                texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+            ),
+        ),
+    );
+    let agrandissement = cache.queue_compute_pipeline(ComputePipelineDescriptor {
+        label: Some(Cow::Borrowed("nuages_agrandissement")),
+        layout: vec![disposition_agrandissement.clone()],
+        shader: shaders.agrandissement,
+        shader_defs: definitions.clone(),
+        entry_point: Some(Cow::Borrowed("agrandir")),
+        ..default()
+    });
     // Composition : couleur = nuages + transmittance × image (prémultiplié, la transmittance est dans alpha) ;
     // l'alpha de l'image est conservé.
     let melange = BlendState {
@@ -590,7 +618,7 @@ fn creer_variante(
             ..default()
         },
         fragment: Some(FragmentState {
-            shader: shader_composition,
+            shader: shaders.composition,
             targets: vec![Some(ColorTargetState {
                 format: TextureFormat::Rgba16Float,
                 blend: Some(melange),
@@ -604,6 +632,8 @@ fn creer_variante(
         disposition_marche,
         marche,
         marche_ciel,
+        disposition_agrandissement,
+        agrandissement,
         composition,
     }
 }
@@ -619,8 +649,10 @@ pub(crate) struct TexturesNuages {
     distance: CachedTexture,
     /// Image précédente reconstruite (lue).
     historique: TextureView,
-    /// Image reconstruite à cette image (écrite, puis composée).
+    /// Image reconstruite à cette image (écrite, puis agrandie).
     sortie: TextureView,
+    /// Nuages agrandis à la taille de la vue, guidés par la profondeur (composés tels quels).
+    pleine: CachedTexture,
     /// Nuages du cube de ciel (tableau de 6 couches), gardés d'une image à l'autre.
     pub(crate) ciel: TextureView,
     /// Le cube de ciel est à marcher et composer à cette image.
@@ -632,9 +664,11 @@ pub(crate) struct TexturesNuages {
 pub(crate) struct GroupesNuages {
     marche: BindGroup,
     reconstruction: BindGroup,
+    agrandissement: BindGroup,
     composition: BindGroup,
     taille_frais: UVec2,
     taille_cible: UVec2,
+    taille_pleine: UVec2,
     echantillons: u32,
 }
 
@@ -717,6 +751,7 @@ fn creer_ressources(
     let marche = load_embedded_asset!(serveur.as_ref(), "nuages_marche.wesl");
     let composition = load_embedded_asset!(serveur.as_ref(), "nuages_composition.wesl");
     let reconstruction = load_embedded_asset!(serveur.as_ref(), "nuages_reconstruction.wesl");
+    let agrandissement = load_embedded_asset!(serveur.as_ref(), "nuages_agrandissement.wesl");
     let calcul = |disposition: &BindGroupLayoutDescriptor, shader: &Handle<Shader>, entree: &'static str| {
         cache.queue_compute_pipeline(ComputePipelineDescriptor {
             label: Some(Cow::Borrowed(entree)),
@@ -757,6 +792,7 @@ fn creer_ressources(
         variantes: default(),
         shader_marche: marche,
         shader_composition: composition,
+        shader_agrandissement: agrandissement,
         sommet_plein_ecran: plein_ecran.to_vertex_state(),
         reconstruction: calcul(&disposition_reconstruction, &reconstruction, "reconstruire"),
         disposition_reconstruction,
@@ -882,6 +918,13 @@ fn preparer_textures(
             face_ciel: historique.image % 6,
             ..default()
         };
+        let pleine = texture_nuages(
+            &mut cache_textures,
+            &peripherique,
+            "nuages_pleine_resolution",
+            taille_vue.max(UVec2::ONE),
+            TextureFormat::Rgba16Float,
+        );
         let lecture = historique.courante;
         let ecriture = 1 - lecture;
         commandes.entity(entite).insert(TexturesNuages {
@@ -889,6 +932,7 @@ fn preparer_textures(
             distance,
             historique: historique.textures[lecture].clone(),
             sortie: historique.textures[ecriture].clone(),
+            pleine,
             ciel: historique.ciel.clone(),
             ciel_actif: nuages.ciel && ciel_atmosphere.is_some(),
             params,
@@ -1031,18 +1075,34 @@ pub(crate) fn preparer_groupes(
                 &textures.sortie,
             )),
         );
+        let agrandissement = peripherique.create_bind_group(
+            "nuages_agrandissement",
+            &cache.get_bind_group_layout(&variante.disposition_agrandissement),
+            &BindGroupEntries::sequential((
+                liaison_vue.clone(),
+                &textures.sortie,
+                vue_profondeur,
+                &textures.pleine.default_view,
+            )),
+        );
         let composition = peripherique.create_bind_group(
             "nuages_composition",
             &disposition_composition,
-            &BindGroupEntries::sequential((&textures.sortie, &ressources.echantillonneur_nuages)),
+            &BindGroupEntries::sequential((
+                &textures.pleine.default_view,
+                &ressources.echantillonneur_nuages,
+            )),
         );
         let taille = textures.frais.texture.size();
+        let taille_pleine = textures.pleine.texture.size();
         commandes.entity(entite).insert(GroupesNuages {
             marche,
             reconstruction,
+            agrandissement,
             composition,
             taille_frais: UVec2::new(taille.width, taille.height),
             taille_cible: textures.params.taille_cible,
+            taille_pleine: UVec2::new(taille_pleine.width, taille_pleine.height),
             echantillons: msaa.samples(),
         });
     }
@@ -1071,7 +1131,10 @@ fn mettre_en_file(
     }
     for (entite, entite_principale, vue, msaa) in &vues {
         let variante = ressources.variante(&cache, msaa.samples()).clone();
-        if cache.get_compute_pipeline(variante.marche).is_none() {
+        // Sans agrandissement prêt, la texture composée serait vide (noire et opaque).
+        if cache.get_compute_pipeline(variante.marche).is_none()
+            || cache.get_compute_pipeline(variante.agrandissement).is_none()
+        {
             continue;
         }
         let Some(phase) = phases.get_mut(&vue.retained_view_entity) else {
@@ -1174,9 +1237,10 @@ pub(crate) fn marcher(
     let Some(variante) = ressources.variantes.get(&groupes.echantillons) else {
         return;
     };
-    let (Some(pipeline), Some(pipeline_reconstruction)) = (
+    let (Some(pipeline), Some(pipeline_reconstruction), Some(pipeline_agrandissement)) = (
         cache.get_compute_pipeline(variante.marche),
         cache.get_compute_pipeline(ressources.reconstruction),
+        cache.get_compute_pipeline(variante.agrandissement),
     ) else {
         return;
     };
@@ -1203,6 +1267,15 @@ pub(crate) fn marcher(
     passe.dispatch_workgroups(
         groupes.taille_cible.x.div_ceil(8),
         groupes.taille_cible.y.div_ceil(8),
+        1,
+    );
+    span.end(&mut passe);
+    let span = diagnostics.pass_span(&mut passe, "nuages_agrandissement");
+    passe.set_pipeline(pipeline_agrandissement);
+    passe.set_bind_group(0, &groupes.agrandissement, &[decalage_vue.offset]);
+    passe.dispatch_workgroups(
+        groupes.taille_pleine.x.div_ceil(8),
+        groupes.taille_pleine.y.div_ceil(8),
         1,
     );
     span.end(&mut passe);
