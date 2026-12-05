@@ -7,9 +7,8 @@ Règle d'exclusion : un seul agent par zone.
 Dernière mise à jour : 2026-12-05 vers 0 h. Feu vert d'Aroun : intégration de Codex (Engine) et Character Studio à faire avancer vite (tool character, autonome sur ses essais visuels).
 
 Relais des passations : `mcf/tools/orchestre/relais.ps1` (processus caché, journal `I:\Aa_MCF_Studio\orchestre\relais\relais.log`). Une session écrit son prompt de reprise dans `I:\Aa_MCF_Studio\orchestre\relais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
-elais
-elais.log`). Une session écrit son prompt de reprise dans `I:\Aa_MCF_Studio\orchestre
-elais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
+
+Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les sessions absentes (reprise de leur conversation) et le relais (skill `mcf-orchestre-terminaux`). Dernière relance : 2026-12-05 à 2 h 10.
 
 ## Sessions
 
