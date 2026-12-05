@@ -7,11 +7,14 @@
 //! - W / S (Z / S) : établir / réduire la toile ;
 //! - 1 à 5 : Clair, Nuageux, Pluie, Tempête, Neige (transition de 8 s) ;
 //! - Tab : passer d'un navire à l'autre (barre, toile, caméra et tableau suivent) ;
-//! - clic droit + souris : tourner autour du navire ; molette : distance.
+//! - clic droit + souris : tourner autour du navire ; molette : distance ;
+//! - V : vue basse au ras de l'eau (caméra posée sur la mer, par le travers du navire), V de nouveau : vue de suivi.
 //!
 //! `MCF_PRESET=tempete|clair|pluie|neige` au départ (`MCF_FORCE_TEMPETE=0..1` : force de la tempête) ; `MCF_CAPTURE=fichier.png` (+ `MCF_IMAGES=n`) : capture puis
 //! quitte ; `MCF_BARRE=-1..1` : barre tenue (essais sans clavier) ; `MCF_NAVIRE=goelette` : piloter la goélette
-//! au départ ; `MCF_VUE=haut|pont` : vue plongeante, ou de près sur le bord (eau embarquée) ;
+//! au départ ; `MCF_VUE=haut|pont|basse` : vue plongeante, de près sur le bord (eau embarquée), ou au ras de l'eau ;
+//! `MCF_SERIE=n,pas` (avec `MCF_CAPTURE`) : n captures espacées de `pas` secondes (`fichier_00.png`…), avec la
+//! hauteur de l'eau sous le navire et sous la caméra écrite à chaque capture ;
 //! `MCF_GOUTTES=1` : goutte de contrôle toutes les deux secondes, pour vérifier la réfraction de l'objectif ;
 //! `MCF_SUIVI=lacet,tangage,distance` : vue libre ; `MCF_NUAGES=0` : sans les nuages volumétriques ;
 //! `MCF_EAU_PONT=0.15` : 15 cm d'eau sur le pont au départ (essai de la vidange) ; `MCF_MESURE=secondes` : écrit les paramètres construits de chaque navire puis, chaque
@@ -26,9 +29,11 @@ use bevy::light::{Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfig
 use bevy::pbr::AtmosphereSettings;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use mcf_meteo::rivage::{hauteur_eau, params_bord};
 use mcf_meteo::{
-    CameraMeteo, ChangerMeteo, McfMateriauMeteoPlugin, McfMeteoPlugin, McfNuagesPlugin, McfOceanPlugin,
-    McfPrecipitationsPlugin, NuagesVolumetriques, PresetMeteo,
+    CameraMeteo, CarteRivage, ChangerMeteo, EtatMeteo, McfMateriauMeteoPlugin, McfMeteoPlugin,
+    McfNuagesPlugin, McfOceanPlugin, McfPrecipitationsPlugin, MerDuVent, NuagesVolumetriques, Ocean,
+    ParametresRivage, PresetMeteo,
 };
 use mcf_navire::{Barre, EtatNavigation, McfNavirePlugin, McfNavireRenduPlugin, Navire, NavireAuto};
 
@@ -173,6 +178,22 @@ struct Pilote;
 #[derive(Component)]
 struct Tableau;
 
+/// Vue basse : caméra posée sur la mer à [`DISTANCE_VUE_BASSE`] par le travers du navire, à [`HAUTEUR_OEIL`]
+/// au-dessus de l'eau (elle monte et descend avec la mer, comme filmée d'une bouée), regard à l'horizontale :
+/// les crêtes plus hautes que l'œil cachent le navire et l'horizon.
+#[derive(Component, Default)]
+struct VueBasse {
+    actif: bool,
+    /// Position (plan XZ) de la caméra ; replacée quand le navire s'éloigne de plus de [`DISTANCE_MAX_VUE_BASSE`].
+    ancre: Option<Vec2>,
+    /// Hauteur lissée de l'eau sous la caméra (m).
+    eau: Option<f32>,
+}
+
+const DISTANCE_VUE_BASSE: f32 = 70.0;
+const DISTANCE_MAX_VUE_BASSE: f32 = 200.0;
+const HAUTEUR_OEIL: f32 = 2.0;
+
 /// Caméra qui suit le navire.
 #[derive(Component)]
 struct Suivi {
@@ -208,6 +229,10 @@ fn scene(
         // Embruns des vagues de bord et des navires (gerbe au pavois, pied des filets).
         mcf_meteo::EmbrunsVagues,
         Transform::from_xyz(-30.0, 10.0, 25.0).looking_at(Vec3::ZERO, Vec3::Y),
+        VueBasse {
+            actif: std::env::var("MCF_VUE").as_deref() == Ok("basse"),
+            ..default()
+        },
         AtmosphereSettings::default(),
         Exposure::SUNLIGHT,
         Tonemapping::AcesFitted,
@@ -374,20 +399,82 @@ fn meteo(clavier: Res<ButtonInput<KeyCode>>, mut demandes: MessageWriter<Changer
     }
 }
 
+/// Hauteur de l'eau (houle, mer du vent et rivage) comme la voit la flottaison, `None` sans océan.
+#[derive(bevy::ecs::system::SystemParam)]
+struct Eau<'w> {
+    ocean: Option<Res<'w, Ocean>>,
+    meteo: Option<Res<'w, EtatMeteo>>,
+    mer: Option<Res<'w, MerDuVent>>,
+    rivage: Option<Res<'w, CarteRivage>>,
+    parametres_rivage: Option<Res<'w, ParametresRivage>>,
+}
+
+impl Eau<'_> {
+    fn hauteur(&self, xz: Vec2) -> Option<f32> {
+        let ocean = self.ocean.as_deref()?;
+        Some(match (&self.meteo, &self.rivage, &self.parametres_rivage) {
+            (Some(m), Some(c), Some(p)) => {
+                hauteur_eau(ocean, self.mer.as_deref(), c, &params_bord(m, p), xz.x, xz.y)
+            }
+            _ => ocean.hauteur(xz.x, xz.y),
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn camera(
     souris: Res<ButtonInput<MouseButton>>,
+    clavier: Res<ButtonInput<KeyCode>>,
     mouvement: Res<AccumulatedMouseMotion>,
     molette: Res<AccumulatedMouseScroll>,
     temps: Res<Time>,
+    eau: Eau,
     navires: Query<&GlobalTransform, With<Pilote>>,
-    mut cameras: Query<(&mut Transform, &mut Suivi)>,
+    mut cameras: Query<(&mut Transform, &mut Suivi, &mut VueBasse)>,
 ) {
     let Ok(navire) = navires.single() else {
         return;
     };
-    let Ok((mut t, mut s)) = cameras.single_mut() else {
+    let Ok((mut t, mut s, mut basse)) = cameras.single_mut() else {
         return;
     };
+    if clavier.just_pressed(KeyCode::KeyV) {
+        basse.actif = !basse.actif;
+        basse.ancre = None;
+        basse.eau = None;
+    }
+    let dt = temps.delta_secs();
+    if basse.actif {
+        let p = navire.translation();
+        let xz = Vec2::new(p.x, p.z);
+        let ancre = match basse.ancre {
+            Some(a) if a.distance(xz) <= DISTANCE_MAX_VUE_BASSE => a,
+            _ => {
+                // Par le travers, un peu sur l'avant : le navire vient vers la caméra puis passe devant elle.
+                let droite = navire.right();
+                let avant = navire.forward();
+                let cote =
+                    Vec2::new(droite.x + 0.6 * avant.x, droite.z + 0.6 * avant.z).normalize_or(Vec2::X);
+                xz + cote * DISTANCE_VUE_BASSE
+            }
+        };
+        basse.ancre = Some(ancre);
+        let eau_ici = eau.hauteur(ancre).unwrap_or(0.0);
+        // Lissage court (≈ 0,3 s) : la caméra suit la mer sans trembler sur les rides.
+        let lisse = match basse.eau {
+            Some(e) => e + (eau_ici - e) * (dt * 3.0).min(1.0),
+            None => eau_ici,
+        };
+        basse.eau = Some(lisse);
+        let oeil = Vec3::new(ancre.x, lisse + HAUTEUR_OEIL, ancre.y);
+        t.translation = oeil;
+        // Regard à l'horizontale vers le navire (légèrement relevé pour garder la mâture dans l'image).
+        let vise = Vec3::new(p.x, oeil.y + 3.0, p.z);
+        if vise.distance_squared(oeil) > 1.0 {
+            t.look_at(vise, Vec3::Y);
+        }
+        return;
+    }
     if souris.pressed(MouseButton::Right) {
         s.lacet -= mouvement.delta.x * 0.005;
         s.tangage = (s.tangage + mouvement.delta.y * 0.004).clamp(0.03, 1.3);
@@ -398,7 +485,7 @@ fn camera(
     let (st, ct) = bevy::math::ops::sin_cos(s.tangage);
     let voulu = cible + Vec3::new(cl * ct, st, sl * ct) * s.distance;
     // Suivi souple : la caméra ne tremble pas avec la houle.
-    let k = (temps.delta_secs() * 4.0).min(1.0);
+    let k = (dt * 4.0).min(1.0);
     t.translation = t.translation.lerp(voulu, k);
     t.look_at(cible, Vec3::Y);
 }
@@ -465,7 +552,7 @@ fn tableau(
     let gonflees = n.voiles.iter().map(|v| v.gonflement).sum::<f32>() / n.voiles.len().max(1) as f32;
     texte.0 = format!(
         // La police par défaut n'a pas les accents : texte sans caractères spéciaux.
-        "{} - {:.1} noeuds - {}\nVent {:.0} nd ({:.0} m/s) a {:.0} deg du cap - gite {:+.0} deg\nToile {:.0} % - voiles pleines a {:.0} % - barre {:+.0} deg\nHoule : vent {:.0} m/s, fetch {:.0} km\n{:.0} images/s ({:.1} ms)\nEau sur le pont : {:.2} m3 (max {:.2})\n\nQ/D barre - Z/S toile - 1-5 meteo - Tab : navire - clic droit : camera",
+        "{} - {:.1} noeuds - {}\nVent {:.0} nd ({:.0} m/s) a {:.0} deg du cap - gite {:+.0} deg\nToile {:.0} % - voiles pleines a {:.0} % - barre {:+.0} deg\nHoule : vent {:.0} m/s, fetch {:.0} km\n{:.0} images/s ({:.1} ms)\nEau sur le pont : {:.2} m3 (max {:.2})\n\nQ/D barre - Z/S toile - 1-5 meteo - Tab : navire - clic droit : camera - V : vue basse",
         bateau.0,
         e.vitesse_noeuds,
         e.allure.nom(),
@@ -485,7 +572,19 @@ fn tableau(
     );
 }
 
-fn capture(mut commandes: Commands, mut images: Local<u32>, mut sortie: MessageWriter<AppExit>) {
+/// `MCF_CAPTURE=fichier.png` : capture à l'image `MCF_IMAGES` (600 par défaut) puis quitte ; avec
+/// `MCF_SERIE=n,pas`, n captures espacées de `pas` secondes (`fichier_00.png`…), chacune avec une ligne
+/// `SERIE` (hauteur de l'eau sous le navire et sous la caméra, hauteur de la caméra).
+fn capture(
+    mut commandes: Commands,
+    mut images: Local<u32>,
+    mut serie: Local<(u32, f32)>,
+    temps: Res<Time>,
+    eau: Eau,
+    navires: Query<&GlobalTransform, With<Pilote>>,
+    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    mut sortie: MessageWriter<AppExit>,
+) {
     let Ok(chemin) = std::env::var("MCF_CAPTURE") else {
         return;
     };
@@ -493,15 +592,56 @@ fn capture(mut commandes: Commands, mut images: Local<u32>, mut sortie: MessageW
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(600);
+    let reglage_serie: Option<(u32, f32)> = std::env::var("MCF_SERIE").ok().and_then(|v| {
+        let (a, b) = v.split_once(',')?;
+        Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+    });
     *images += 1;
-    if *images == n {
-        commandes
-            .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(chemin));
+    let Some((nombre, pas)) = reglage_serie else {
+        if *images == n {
+            commandes
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(chemin));
+        }
+        if *images == n + 20 {
+            sortie.write(AppExit::Success);
+        }
+        return;
+    };
+    if *images < n {
+        return;
     }
-    if *images == n + 20 {
-        sortie.write(AppExit::Success);
+    let (fait, attente) = &mut *serie;
+    if *fait >= nombre {
+        *attente += temps.delta_secs();
+        if *attente > 1.0 {
+            sortie.write(AppExit::Success);
+        }
+        return;
     }
+    *attente -= temps.delta_secs();
+    if *attente > 0.0 {
+        return;
+    }
+    *attente += pas.max(0.05);
+    let base = chemin.strip_suffix(".png").unwrap_or(&chemin);
+    let fichier = format!("{base}_{:02}.png", *fait);
+    let lire = |p: Vec3| eau.hauteur(Vec2::new(p.x, p.z)).unwrap_or(f32::NAN);
+    if let (Ok(navire), Ok(cam)) = (navires.single(), cameras.single()) {
+        let (pn, pc) = (navire.translation(), cam.translation());
+        println!(
+            "SERIE {fichier} t {:.1} s : eau sous le navire {:+.2} m, sous la caméra {:+.2} m, caméra à {:+.2} m, navire à {:.0} m",
+            temps.elapsed_secs(),
+            lire(pn),
+            lire(pc),
+            pc.y,
+            pn.distance(pc)
+        );
+    }
+    commandes
+        .spawn(Screenshot::primary_window())
+        .observe(save_to_disk(fichier));
+    *fait += 1;
 }
 
 /// Essai de la vidange : `MCF_EAU_PONT=0.15` met 15 cm d'eau sur tout le pont à la construction du navire.
