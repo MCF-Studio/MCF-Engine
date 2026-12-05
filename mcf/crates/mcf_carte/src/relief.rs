@@ -334,6 +334,9 @@ pub struct ProfilLong {
     /// Portions plus raides que la pente maximale de la classe : intervalles `[début, fin]` d'abscisses (m), à
     /// signaler (la pente n'est pas imposée, voir `profil_troncon`).
     pub trop_raide: Vec<[f64; 2]>,
+    /// Portions au-dessus de l'eau, en pont provisoire (voir [`DEGAGEMENT_PONT_M`]) : intervalles `[début, fin]`
+    /// d'abscisses (m), d'une rive à l'autre. Le terrain n'y est pas terrassé.
+    pub ponts: Vec<[f64; 2]>,
     /// Dévers au départ des carrefours inclinés (0 à 2), voir [`ProfilLong::devers`].
     pub devers: Vec<Devers>,
 }
@@ -494,7 +497,7 @@ pub const PENTE_MAX_CARREFOUR: f64 = 0.08;
 
 /// Plan d'un nœud : moyenne et pente (moindres carrés) du relief sur une grille de 5 × 5 points couvrant
 /// l'emprise du carrefour (6 m de rayon au moins), pente bornée à [`PENTE_MAX_CARREFOUR`].
-fn plan_noeud(n: &crate::geometrie::GeoNoeud, relief: &Relief) -> PlanCarrefour {
+fn plan_noeud(n: &crate::geometrie::GeoNoeud, relief: &Relief, eau: Option<f64>) -> PlanCarrefour {
     let c = n.position;
     let r = n
         .carrefour
@@ -520,11 +523,18 @@ fn plan_noeud(n: &crate::geometrie::GeoNoeud, relief: &Relief) -> PlanCarrefour 
         let k = PENTE_MAX_CARREFOUR / norme;
         pente = [pente[0] * k, pente[1] * k];
     }
-    PlanCarrefour {
-        centre: c,
-        h: somme / 25.0,
-        pente,
+    let h = somme / 25.0;
+    // Carrefour dans l'eau (bout d'un pont) : plat, à la hauteur du tablier.
+    if let Some(e) = eau
+        && h < e + SEUIL_EAU_M
+    {
+        return PlanCarrefour {
+            centre: c,
+            h: e + DEGAGEMENT_PONT_M,
+            pente: [0.0, 0.0],
+        };
     }
+    PlanCarrefour { centre: c, h, pente }
 }
 
 /// Altitudes du réseau : nœuds et profils en long.
@@ -555,13 +565,16 @@ pub struct Reprise<'a> {
 
 /// Calcule les altitudes du réseau sur le relief source : le terrain lissé, ramené aux nœuds aux deux bouts, puis
 /// borné par la pente maximale de la classe.
+///
+/// `eau` : niveau de la mer (m), `None` sans mer. Au-dessus de l'eau, la route passe en pont provisoire.
 pub fn altitudes_reseau(
     reseau: &crate::reseau::Reseau,
     geo: &GeoReseau,
     relief: &Relief,
     profils: &TableProfils,
+    eau: Option<f64>,
 ) -> AltitudesReseau {
-    altitudes_reseau_depuis(reseau, geo, relief, profils, None)
+    altitudes_reseau_depuis(reseau, geo, relief, profils, eau, None)
 }
 
 /// Comme [`altitudes_reseau`], en reprenant tel quel le profil d'un tronçon dont la géométrie, les altitudes des deux
@@ -571,11 +584,13 @@ pub fn altitudes_reseau_depuis(
     geo: &GeoReseau,
     relief: &Relief,
     profils: &TableProfils,
+    eau: Option<f64>,
     reprise: Option<&Reprise<'_>>,
 ) -> AltitudesReseau {
+    // La reprise suppose le même niveau d'eau : un changement du manifeste refait tout (`Carte::derive`).
     let mut alt = AltitudesReseau::default();
     for (id, n) in &geo.noeuds {
-        let plan = plan_noeud(n, relief);
+        let plan = plan_noeud(n, relief, eau);
         alt.noeuds.insert(*id, plan.h);
         alt.plans.insert(*id, plan);
     }
@@ -599,7 +614,7 @@ pub fn altitudes_reseau_depuis(
                 });
             meme.then(|| ancien.clone())
         });
-        let profil = repris.unwrap_or_else(|| profil_troncon(g, ha, hb, relief, profils));
+        let profil = repris.unwrap_or_else(|| profil_troncon(g, ha, hb, relief, profils, eau));
         alt.troncons.insert(*id, profil);
         alt.extremites.insert(*id, (ha, hb));
     }
@@ -630,12 +645,15 @@ fn profil_troncon(
     hb: Option<PlanCarrefour>,
     relief: &Relief,
     profils: &TableProfils,
+    eau: Option<f64>,
 ) -> ProfilLong {
     let n = ((g.longueur / PAS_PROFIL_M).ceil() as usize).max(1);
     let pas = g.longueur / n as f64;
     let mut h: Vec<f64> = (0..=n)
         .map(|i| relief.hauteur(mcf_geo::point_a(&g.axe, i as f64 * pas).unwrap_or(g.axe[0])))
         .collect();
+    let pente_max = profils.get(g.classe).pente_max;
+    let ponts = eau.map_or_else(Vec::new, |e| poser_ponts(&mut h, pas, e, pente_max));
     // Échantillons tenus : plat du carrefour de départ jusqu'à un pas après son recul (l'altitude au bout de la
     // chaussée interpole deux échantillons tenus : exactement celle du carrefour), de même à l'arrivée.
     let (fin_plat_a, debut_plat_b) = (g.recul_debut + pas, g.longueur - g.recul_fin - pas);
@@ -711,7 +729,6 @@ fn profil_troncon(
     }
     // Portions plus raides que la classe ne le permet, pente mesurée sur [`BASE_PENTE_M`] (pas sur un seul pas : le
     // bruit de la maille du relief), en intervalles d'abscisses fusionnés.
-    let pente_max = profils.get(g.classe).pente_max;
     let k = ((BASE_PENTE_M / pas).round() as usize).clamp(1, n);
     let mut trop_raide: Vec<[f64; 2]> = Vec::new();
     for i in 0..=n - k {
@@ -751,8 +768,52 @@ fn profil_troncon(
         pas,
         h,
         trop_raide,
+        ponts,
         devers,
     }
+}
+
+/// Hauteur du tablier d'un pont provisoire au-dessus de la mer (m). Provisoire : l'outil pont (E-8) posera le vrai
+/// tablier, ses piles et son gabarit de navigation.
+pub const DEGAGEMENT_PONT_M: f64 = 4.0;
+/// Un échantillon du relief à moins de ce seuil au-dessus de la mer compte comme de l'eau (m).
+pub const SEUIL_EAU_M: f64 = 0.5;
+
+/// Remplace, dans le profil brut `h` (relief sous l'axe, pas `pas`), chaque passage sur l'eau par un pont
+/// provisoire : rampe depuis chaque rive à 90 % de `pente_max`, plat à `eau + DEGAGEMENT_PONT_M`, jamais sous la
+/// droite entre les deux rives. Un bout sans rive (carrefour dans l'eau) part de la hauteur du tablier. Rend les
+/// intervalles d'abscisses `[rive, rive]`.
+fn poser_ponts(h: &mut [f64], pas: f64, eau: f64, pente_max: f64) -> Vec<[f64; 2]> {
+    let n = h.len();
+    let haut = eau + DEGAGEMENT_PONT_M;
+    let pente = (pente_max * 0.9).max(0.01);
+    let mut ponts = Vec::new();
+    let mut i = 0;
+    while i < n {
+        if h[i] >= eau + SEUIL_EAU_M {
+            i += 1;
+            continue;
+        }
+        let debut = i;
+        while i < n && h[i] < eau + SEUIL_EAU_M {
+            i += 1;
+        }
+        // Rives : derniers échantillons secs avant et après (ou le bout du tronçon).
+        let ia = debut.saturating_sub(1);
+        let ib = i.min(n - 1);
+        let ha = if debut > 0 { h[ia] } else { haut };
+        let hb = if i < n { h[ib] } else { haut };
+        let (da, db) = (ia as f64 * pas, ib as f64 * pas);
+        for (j, hj) in h.iter_mut().enumerate().take(i).skip(debut) {
+            let d = j as f64 * pas;
+            let t = if db > da { (d - da) / (db - da) } else { 0.0 };
+            let droite = ha + (hb - ha) * t;
+            let rampes = haut.min(ha + pente * (d - da)).min(hb + pente * (db - d));
+            *hj = droite.max(rampes);
+        }
+        ponts.push([da, db]);
+    }
+    ponts
 }
 
 /// Longueur du raccord entre le plateau d'un carrefour et le profil du terrain (m), voir `profil_troncon`.
@@ -1021,6 +1082,11 @@ fn morceaux<'a>(
                     seg[0][0] + (seg[1][0] - seg[0][0]) * t1,
                     seg[0][1] + (seg[1][1] - seg[0][1]) * t1,
                 ];
+                let (da, db) = (abscisse + l * t0, abscisse + l * t1);
+                // Sous un pont provisoire : pas de terrassement (sinon une digue se bâtit dans la mer).
+                if profil.ponts.iter().any(|p| da >= p[0] && db <= p[1]) {
+                    continue;
+                }
                 let c = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
                 v.push(Morceau {
                     source: s,
@@ -1028,8 +1094,8 @@ fn morceaux<'a>(
                     forme: Forme::Route {
                         a,
                         b,
-                        da: abscisse + l * t0,
-                        db: abscisse + l * t1,
+                        da,
+                        db,
                         w,
                         portee,
                         profil,
@@ -1489,7 +1555,7 @@ mod tests {
                     src.h[i] = (12. + amplitude * (-0.5 * (p[0] / 60.).powi(2)).exp()) as f32;
                 }
             }
-            let alt = altitudes_reseau(&reseau, &geo, &src, &m.profils);
+            let alt = altitudes_reseau(&reseau, &geo, &src, &m.profils, None);
             let long = &alt.troncons[&ids[0]];
             let (bandes, h) = long.bandes_adaptees(g, m.profils.get(g.classe));
             let b = bandes
@@ -1541,7 +1607,7 @@ mod tests {
         .expect("virage");
         let geo = crate::geometrie::calculer(&r, &m.profils);
         let src = Relief::plat(&m, 12.);
-        let alt = altitudes_reseau(&r, &geo, &src, &m.profils);
+        let alt = altitudes_reseau(&r, &geo, &src, &m.profils, None);
         for (id, g) in &geo.troncons {
             let (b, h) = alt.troncons[id].bandes_adaptees(g, m.profils.get(g.classe));
             assert_eq!(
@@ -1585,7 +1651,7 @@ mod tests {
         res.tracer(ClasseRoute::Avenue, &[[-100.0, 0.0], [100.0, 0.0]], 2.0, &m)
             .expect("route");
         let geo = geometrie::calculer(&res, &m.profils);
-        let alt = altitudes_reseau(&res, &geo, &src, &m.profils);
+        let alt = altitudes_reseau(&res, &geo, &src, &m.profils, None);
         let profil = alt.troncons.values().next().expect("profil");
         // La route suit le relief (20 %) : la pente de l'avenue (6 %) n'est pas imposée, elle est signalée.
         for (i, h) in profil.h.iter().enumerate() {
@@ -1625,7 +1691,7 @@ mod tests {
         res.tracer(ClasseRoute::Rue, &[[0.0, -100.0], [0.0, 100.0]], 2.0, &m)
             .expect("rue en travers");
         let geo = geometrie::calculer(&res, &m.profils);
-        let alt = altitudes_reseau(&res, &geo, &src, &m.profils);
+        let alt = altitudes_reseau(&res, &geo, &src, &m.profils, None);
         let fin = terrain_final(&src, &geo, &alt, &m.profils);
         // Chaque bras : profil continu (pas plus de 2 m par pas de 2 m, même au bout du plateau) et terrain sous la
         // chaussée.
@@ -1698,6 +1764,45 @@ mod tests {
     /// terrain. La rue qui descend la pente le laisse intact ; celle qui la longe n'aplanit que sa largeur (pas de
     /// dévers) ; le carrefour suit la pente au lieu d'imposer un plateau.
     #[test]
+    fn route_sur_l_eau_en_pont_provisoire_sans_digue() {
+        let m = m();
+        let mut src = Relief::plat(&m, 8.0);
+        // Chenal de 80 m, fond à −3 m, mer à 5 m.
+        for iz in 0..src.nz {
+            for ix in 0..src.nx {
+                let p = src.position(ix, iz);
+                if p[0].abs() < 40.0 {
+                    let i = src.index(ix, iz);
+                    src.h[i] = -3.0;
+                }
+            }
+        }
+        let mut res = Reseau::default();
+        res.tracer(ClasseRoute::Rue, &[[-150.0, 0.0], [150.0, 0.0]], 2.0, &m)
+            .expect("rue sur le chenal");
+        let geo = geometrie::calculer(&res, &m.profils);
+        let alt = altitudes_reseau(&res, &geo, &src, &m.profils, Some(5.0));
+        let profil = alt.troncons.values().next().expect("profil");
+        assert_eq!(profil.ponts.len(), 1, "{:?}", profil.ponts);
+        let [a, b] = profil.ponts[0];
+        let milieu = profil.altitude((a + b) * 0.5);
+        assert!(milieu > 5.0 + DEGAGEMENT_PONT_M - 0.3, "tablier à {milieu} m");
+        // Sans eau, la route descend au fond du chenal (ancien comportement).
+        let sans = altitudes_reseau(&res, &geo, &src, &m.profils, None);
+        let p0 = sans.troncons.values().next().expect("profil");
+        assert!(p0.ponts.is_empty() && p0.altitude((a + b) * 0.5) < 0.0);
+        // Pas de digue : le fond du chenal reste au fond sous le pont.
+        let fin = terrain_final(&src, &geo, &alt, &m.profils);
+        let i = src.index_proche([0.0, 0.0]);
+        assert!(
+            (fin.h[i] - (-3.0)).abs() < 0.01,
+            "fond sous le pont : {}",
+            fin.h[i]
+        );
+        assert!(profil.trop_raide.is_empty(), "{:?}", profil.trop_raide);
+    }
+
+    #[test]
     fn route_sur_pente_douce_sans_bouger_le_terrain() {
         let m = m();
         let mut src = Relief::plat(&m, 0.0);
@@ -1715,7 +1820,7 @@ mod tests {
         res.tracer(ClasseRoute::Rue, &[[0.0, -100.0], [0.0, 100.0]], 2.0, &m)
             .expect("rue le long de la pente");
         let geo = geometrie::calculer(&res, &m.profils);
-        let alt = altitudes_reseau(&res, &geo, &src, &m.profils);
+        let alt = altitudes_reseau(&res, &geo, &src, &m.profils, None);
         let fin = terrain_final(&src, &geo, &alt, &m.profils);
         // Le plan du carrefour a la pente du terrain.
         let plan = alt
@@ -1800,7 +1905,7 @@ mod tests {
         res.tracer(ClasseRoute::Avenue, &[[37.0, -300.0], [37.0, 300.0]], 2.0, &m)
             .expect("avenue");
         let geo = geometrie::calculer(&res, &m.profils);
-        let alt = altitudes_reseau(&res, &geo, &src, &m.profils);
+        let alt = altitudes_reseau(&res, &geo, &src, &m.profils, None);
         let mut carrefours = 0;
         for (id, g) in &geo.troncons {
             let (p, t) = (&alt.troncons[id], &res.troncons[id]);
@@ -1843,7 +1948,7 @@ mod tests {
         res.tracer(ClasseRoute::Route, &[[-240.0, 0.0], [240.0, 0.0]], 2.0, &m)
             .expect("route");
         let geo = geometrie::calculer(&res, &m.profils);
-        let alt = altitudes_reseau(&res, &geo, &src, &m.profils);
+        let alt = altitudes_reseau(&res, &geo, &src, &m.profils, None);
         let fin = terrain_final(&src, &geo, &alt, &m.profils);
         let mut pire: f64 = 0.0;
         for x in (-200..=200).step_by(4) {
