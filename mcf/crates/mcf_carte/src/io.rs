@@ -247,15 +247,41 @@ fn decoder_tuile(octets: Vec<u8>, m: &Manifeste, r: &mut Relief, tx: usize, tz: 
     Ok(())
 }
 
-/// `references.json` (facultatif : absent dans les projets antérieurs) et ses images, validés.
-fn lire_references(dossier: &Path, m: &Manifeste) -> Result<(References, BTreeMap<Id, ImageRgba>), String> {
+/// Calques lus : placements des calques présents, leurs images, et calques dont l'image manque.
+type CalquesLus = (
+    References,
+    BTreeMap<Id, ImageRgba>,
+    BTreeMap<Id, references::Reference>,
+);
+
+/// `references.json` (facultatif : absent dans les projets antérieurs) et ses images, validés. Une image **absente**
+/// (calque hors git, par exemple sur un serveur ou en CI) n'est pas une erreur : le calque est mis à part
+/// (`Carte::references_absentes`, à signaler par l'appelant). Une image présente mais illisible, trop grosse ou de
+/// mauvaise taille reste une erreur.
+fn lire_references(dossier: &Path, m: &Manifeste) -> Result<CalquesLus, String> {
     let chemin = dossier.join("references.json");
     if !chemin.exists() {
-        return Ok((References::default(), BTreeMap::new()));
+        return Ok((References::default(), BTreeMap::new(), BTreeMap::new()));
     }
-    let refs: References = lire_json(&chemin, MAX_REFERENCES_JSON)?;
+    let mut refs: References = lire_json(&chemin, MAX_REFERENCES_JSON)?;
     refs.valider(m).map_err(|e| erreur(&chemin, e))?;
     let d = dossier.join("references");
+    let manquantes: Vec<Id> = refs
+        .references
+        .keys()
+        .copied()
+        .filter(|id| {
+            let f = d.join(references::nom_fichier(*id));
+            matches!(fs::symlink_metadata(&f), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        })
+        .collect();
+    let absentes: BTreeMap<Id, references::Reference> = manquantes
+        .into_iter()
+        .filter_map(|id| refs.references.remove(&id).map(|r| (id, r)))
+        .collect();
+    if refs.references.is_empty() {
+        return Ok((refs, BTreeMap::new(), absentes));
+    }
     verifier_pas_lien(&d)?;
     let mut images = BTreeMap::new();
     for (id, r) in &refs.references {
@@ -267,7 +293,7 @@ fn lire_references(dossier: &Path, m: &Manifeste) -> Result<(References, BTreeMa
         }
         images.insert(*id, image);
     }
-    Ok((refs, images))
+    Ok((refs, images, absentes))
 }
 
 /// Dossier `peinture/` (facultatif) : noms `p_X_Z.png` stricts, liens refusés, blocs validés et dans la carte.
@@ -321,7 +347,16 @@ impl Carte {
             }
             a_garder.insert(nom);
         }
-        ecrire_json(&cible.join("references.json"), &self.references)?;
+        // Les calques dont l'image manque restent dans le fichier (voir `Carte::references_absentes`).
+        if self.references_absentes.is_empty() {
+            ecrire_json(&cible.join("references.json"), &self.references)?;
+        } else {
+            let mut tout = self.references.clone();
+            for (id, r) in &self.references_absentes {
+                tout.references.entry(*id).or_insert_with(|| r.clone());
+            }
+            ecrire_json(&cible.join("references.json"), &tout)?;
+        }
         // Seuls nos propres fichiers `r_<16 hex>.png` sont supprimés.
         for entree in fs::read_dir(&d).map_err(|e| erreur(&d, e))?.flatten() {
             let nom = entree.file_name().to_string_lossy().into_owned();
@@ -407,7 +442,8 @@ impl Carte {
         } else {
             crate::paysage::Paysage::default()
         };
-        let references = lire_references(dossier, &manifeste)?;
+        let (refs, images_refs, references_absentes) = lire_references(dossier, &manifeste)?;
+        let references = (refs, images_refs);
         let mut tous = BTreeMap::new();
         let dossier_bat = dossier.join("batiments");
         if dossier_bat.exists() {
@@ -504,6 +540,7 @@ impl Carte {
             calques,
         );
         carte.decor = tout_decor;
+        carte.references_absentes = references_absentes;
         carte.paysage = paysage;
         carte.peinture = peinture;
         carte.valider()?;
@@ -1002,6 +1039,48 @@ mod tests {
             rgba: std::sync::Arc::new((0..l * h * 4).map(|i| (i % 251) as u8).collect()),
         };
         references::encoder_png(&image).expect("png")
+    }
+
+    #[test]
+    fn calque_a_image_absente_ignore_mais_garde() {
+        // Les images de calques restent hors git : une carte clonée (serveur, CI) a references.json sans les PNG.
+        let mut c = Carte::nouvelle(Manifeste::nouveau("absent", 512.0)).expect("carte");
+        let garde = c.importer_reference("Garde", &png_rgba(8, 8)).expect("import");
+        let perdu = c.importer_reference("Perdu", &png_rgba(10, 6)).expect("import");
+        let d = dossier_test("calque_absent");
+        c.enregistrer(Some(&d)).expect("enregistrer");
+        let png = d.join("references").join(references::nom_fichier(perdu));
+        let octets = fs::read(&png).expect("lire");
+        fs::remove_file(&png).expect("retirer");
+        let mut lue = Carte::ouvrir(&d).expect("une image absente n'empêche pas d'ouvrir");
+        assert_eq!(
+            lue.references.references.keys().copied().collect::<Vec<_>>(),
+            vec![garde]
+        );
+        assert_eq!(
+            lue.references_absentes.keys().copied().collect::<Vec<_>>(),
+            vec![perdu]
+        );
+        // Enregistrer ne perd pas le calage du calque absent.
+        lue.modifier_reference(garde, "Opacité", |r| {
+            r.opacite = 0.3;
+            Ok(())
+        })
+        .expect("modifier");
+        lue.enregistrer(None).expect("enregistrer");
+        fs::write(&png, octets).expect("remettre");
+        let revenue = Carte::ouvrir(&d).expect("ouvrir");
+        assert_eq!(revenue.references.references.len(), 2);
+        assert!(revenue.references_absentes.is_empty());
+        assert_eq!(
+            revenue.references.references[&perdu],
+            c.references.references[&perdu]
+        );
+        assert_eq!(revenue.references.references[&garde].opacite, 0.3);
+        // Une image présente mais abîmée reste refusée.
+        fs::write(&png, b"pas un png").expect("abimer");
+        assert!(Carte::ouvrir(&d).is_err());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

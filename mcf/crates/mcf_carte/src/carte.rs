@@ -188,6 +188,10 @@ pub struct Carte {
     /// Pixels des calques de référence, par identifiant. Annuler un import retire seulement le calque (l'image reste
     /// en mémoire pour « refaire ») ; les coups de pinceau sur un calque (`peindre_reference`) sont dans l'historique.
     pub images_references: BTreeMap<Id, ImageRgba>,
+    /// Calques de `references.json` dont l'image manque sur le disque (les images de calques restent hors git) :
+    /// ignorés à l'ouverture avec un avertissement, mais réécrits tels quels dans `references.json` à
+    /// l'enregistrement (le calage n'est pas perdu quand l'image revient).
+    pub references_absentes: BTreeMap<Id, crate::references::Reference>,
     /// Version des pixels de chaque calque peint (l'éditeur ne renvoie au GPU que les images qui ont changé).
     pub versions_images: BTreeMap<Id, u64>,
     /// Bâti.
@@ -377,6 +381,7 @@ impl Carte {
             paysage: Paysage::default(),
             images_references: BTreeMap::new(),
             versions_images: BTreeMap::new(),
+            references_absentes: BTreeMap::new(),
             batiments: BTreeMap::new(),
             decor: BTreeMap::new(),
             calques: BTreeMap::new(),
@@ -428,6 +433,7 @@ impl Carte {
             paysage: Paysage::default(),
             images_references,
             versions_images: BTreeMap::new(),
+            references_absentes: BTreeMap::new(),
             batiments,
             decor: BTreeMap::new(),
             relief,
