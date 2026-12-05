@@ -65,9 +65,13 @@ pub(crate) fn se_touchent(a: &[P2; 2], b: &[P2; 2]) -> bool {
 /// Un morceau du terrain grossier : premier échantillon `(x0, z0)` et échantillons affichés sur chaque axe.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecoupeMorceau {
+    /// Premier échantillon du morceau sur l'axe X.
     pub x0: usize,
+    /// Premier échantillon du morceau sur l'axe Z.
     pub z0: usize,
+    /// Indices (dans le relief) des échantillons affichés sur l'axe X : sous-échantillonnage, dernier compris.
     pub xs: Vec<usize>,
+    /// Indices des échantillons affichés sur l'axe Z.
     pub zs: Vec<usize>,
 }
 

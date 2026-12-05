@@ -59,6 +59,7 @@ pub struct VueTerrain<'a> {
 /// Source du terrain affiché : une ressource de l'hôte. `None` quand rien n'est prêt (pas de carte, dérivés en
 /// cours) : le rendu attend et garde les zones à refaire.
 pub trait SourceTerrain: Resource {
+    /// Terrain à afficher, ou `None` s'il n'est pas prêt.
     fn terrain(&self) -> Option<VueTerrain<'_>>;
 }
 
