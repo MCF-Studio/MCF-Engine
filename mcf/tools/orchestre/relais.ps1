@@ -74,6 +74,9 @@ function Write-JournalUneFois([string]$cle, [string]$texte) {
 }
 
 while ($true) {
+  # Une erreur (fenêtre fermée pendant la lecture UI Automation, fichier pris) ne doit jamais arrêter le relais :
+  # elle est notée au journal et la boucle continue (relais trouvé mort le 2026-12-05 après 2 h 48, sans trace).
+  try {
     Get-ChildItem -LiteralPath $Relais -Filter '*.prompt.md' -ErrorAction SilentlyContinue | ForEach-Object {
         $fichier = $_
         $nom = $fichier.Name.Substring(0, $fichier.Name.Length - '.prompt.md'.Length)
@@ -116,5 +119,8 @@ while ($true) {
         }
         $signales.Remove($nom); $signales.Remove("$nom-volet")
     }
+  } catch {
+    Write-JournalUneFois "erreur:$($_.Exception.Message)" "Erreur (relais toujours en marche) : $($_.Exception.Message) ligne $($_.InvocationInfo.ScriptLineNumber)"
+  }
     Start-Sleep -Seconds $Periode
 }
