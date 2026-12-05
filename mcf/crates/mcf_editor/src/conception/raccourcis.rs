@@ -40,7 +40,14 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
                 "Plan : clic droit / molette maintenus",
                 "déplacer la vue (aussi les flèches)",
             ),
-            ("3D : clic droit maintenu", "tourner autour de la cible"),
+            (
+                "3D : clic droit maintenu",
+                "regarder autour (la caméra tourne sur place)",
+            ),
+            (
+                "3D : Alt + clic droit maintenu",
+                "tourner autour du point sous la souris",
+            ),
             (
                 "Clic droit sans bouger",
                 "jouer d'ici, ou sélectionner les mêmes (à l'écran, dans un rayon)",
@@ -49,11 +56,14 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
                 "P · V · N",
                 "se promener · conduire · naviguer depuis le point sous la souris",
             ),
-            ("3D : clic molette maintenu", "déplacer la vue"),
-            ("3D : molette", "rapprocher / éloigner"),
+            ("3D : clic molette maintenu", "glisser la vue"),
+            (
+                "3D : molette",
+                "avancer vers le point sous la souris (jusqu'à 30 cm) / reculer",
+            ),
             (
                 "3D : Z Q S D",
-                "avancer, reculer, aller à gauche / à droite (Maj : plus vite)",
+                "se déplacer, vitesse selon la hauteur au-dessus du sol (Maj : ×4, Alt : ×¼)",
             ),
             ("3D : A / E", "monter / descendre"),
         ],
