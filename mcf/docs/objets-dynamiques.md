@@ -44,7 +44,9 @@ glTF binaire, mètres, Y haut, avant −Z. En plus des règles de `rendu-lod-obj
 ```
 
 `materiau` ∈ `metal`, `bois`, `plastique`, `verre`, `beton`, `vegetal` (son et particules du choc).
-`seuil_rupture_ns` (N·s) seulement pour `cassable`. Bornes : masse 1 à 5 000 kg, seuil 100 à 200 000 N·s,
+`seuil_rupture_ns` (N·s) seulement pour `cassable`. `morceaux` : facultatif pour toutes les classes (absent = `[]`) ;
+non vide seulement pour `cassable` (une fiche `fixe` ou `mobile` avec des morceaux est refusée). Décision d'Engine,
+2026-12-05, question de Game (catalogue `docs/DECOR_DYNAMIQUE.md` du jeu). Bornes : masse 1 à 5 000 kg, seuil 100 à 200 000 N·s,
 réapparition 30 à 7 200 s, dégâts 0 à 1.
 
 ## 3. Moteur
