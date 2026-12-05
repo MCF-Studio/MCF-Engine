@@ -14,7 +14,7 @@
 //!
 //! Options : `--tonemap tony|agx|aces` (comparaison, brique 1), `--ev <ev100>` (exposition fixe), `--mesure`
 //! (parcours caméra lent puis `passes.csv` dans `mcf/bench/results/<date>_ambiance_<scène>_<tonemap>/`), `--duree`,
-//! `--largeur`, `--hauteur`. Capture : `MCF_CAPTURE=<chemin.png>` (après `MCF_IMAGES` images, 600 par défaut), puis
+//! `--largeur`, `--hauteur`, `--lampes point|spot` (lampadaires de S2), `--clustering cpu|gpu` (tri des lumières). Capture : `MCF_CAPTURE=<chemin.png>` (après `MCF_IMAGES` images, 600 par défaut), puis
 //! la démo se ferme.
 //!
 //! Ce qui manque encore (étapes suivantes) : particules, vraies flammes, fumée, braises (A2-A3) ; sol mouillé avec
@@ -45,6 +45,10 @@ struct Args {
     tonemap: Tonemapping,
     nom_tonemap: String,
     ev100: Option<f32>,
+    /// Lampadaires de S2 en lumières ponctuelles au lieu de spots (diagnostic, comparaison de coût).
+    lampes_ponctuelles: bool,
+    /// Tri des lumières sur le CPU au lieu du GPU (diagnostic des spots, Bevy 0.20).
+    clustering_cpu: bool,
     mesure: bool,
     duree: f32,
     largeur: u32,
@@ -58,6 +62,8 @@ impl Args {
             tonemap: Tonemapping::TonyMcMapface,
             nom_tonemap: "tony".to_owned(),
             ev100: None,
+            lampes_ponctuelles: false,
+            clustering_cpu: false,
             mesure: false,
             duree: 30.0,
             largeur: 1920,
@@ -85,6 +91,20 @@ impl Args {
                     a.nom_tonemap = v;
                 }
                 "--ev" => a.ev100 = Some(nombre::<f32>(&valeur("--ev")?)?.clamp(-6.0, 20.0)),
+                "--lampes" => {
+                    a.lampes_ponctuelles = match valeur("--lampes")?.as_str() {
+                        "point" => true,
+                        "spot" => false,
+                        autre => return Err(format!("--lampes : point ou spot, pas {autre}")),
+                    }
+                }
+                "--clustering" => {
+                    a.clustering_cpu = match valeur("--clustering")?.as_str() {
+                        "cpu" => true,
+                        "gpu" => false,
+                        autre => return Err(format!("--clustering : cpu ou gpu, pas {autre}")),
+                    }
+                }
                 "--mesure" => a.mesure = true,
                 "--duree" => a.duree = nombre::<f32>(&valeur("--duree")?)?.clamp(10.0, 3600.0),
                 "--largeur" => a.largeur = nombre::<u32>(&valeur("--largeur")?)?.clamp(320, 7680),
@@ -106,7 +126,8 @@ impl Args {
     fn ev100(&self) -> f32 {
         self.ev100.unwrap_or(match self.scene {
             Scene::S1 => 4.5,
-            Scene::S2 => 5.5,
+            // Rue éclairée de nuit : EV 4 (avec 5,5, la chaussée sous un lampadaire de 20 lux restait noire).
+            Scene::S2 => 4.0,
         })
     }
 }
@@ -162,6 +183,7 @@ fn main() -> AppExit {
         app.add_plugins(BenchPlugin(reglages));
     }
     let scene = args.scene;
+    let cpu = args.clustering_cpu;
     app.insert_resource(args)
         .add_systems(Startup, camera)
         .add_systems(Update, capture);
@@ -169,6 +191,9 @@ fn main() -> AppExit {
         Scene::S1 => app.add_systems(Startup, scene_feu_de_camp),
         Scene::S2 => app.add_systems(Startup, scene_rue_de_nuit),
     };
+    if cpu {
+        app.add_systems(Startup, clustering_cpu);
+    }
     app.run()
 }
 
@@ -225,8 +250,10 @@ fn camera(mut commandes: Commands, args: Res<Args>) {
         }
         Scene::S2 => {
             camera.insert((
+                // Piège Bevy : la couleur du brouillard se mélange APRÈS l'exposition (valeur d'affichage, pas physique).
+                // À 0,03, le brouillard était plus clair que la chaussée sous un lampadaire et noyait les flaques.
                 DistanceFog {
-                    color: Color::srgb(0.030, 0.034, 0.045),
+                    color: Color::srgb(0.005, 0.0055, 0.007),
                     falloff: FogFalloff::Exponential { density: 0.018 },
                     ..default()
                 },
@@ -412,6 +439,7 @@ fn scene_rue_de_nuit(
     mut maillages: ResMut<Assets<Mesh>>,
     mut materiaux: ResMut<Assets<StandardMaterial>>,
     mut meteo: MessageWriter<ChangerMeteo>,
+    args: Res<Args>,
 ) {
     commandes.insert_resource(ClearColor(Color::srgb(0.012, 0.013, 0.020)));
     // Halo de la ville sous les nuages (pas la valeur de jour de Bevy) : faible, un peu orangé.
@@ -441,7 +469,9 @@ fn scene_rue_de_nuit(
         Name::new("Chaussée"),
         Mesh3d(maillages.add(Plane3d::default().mesh().size(2.0 * DEMI_CHAUSSEE, LONGUEUR))),
         MeshMaterial3d(materiaux.add(StandardMaterial {
-            base_color: Color::srgb(0.045, 0.045, 0.05),
+            // Asphalte mouillé : ≈ 5 % de réflexion diffuse (sRGB 0,22). L'ancien 0,045 sRGB (0,35 % en linéaire)
+            // rendait la chaussée noire sous les lampadaires.
+            base_color: Color::srgb(0.22, 0.22, 0.23),
             perceptual_roughness: 0.18,
             ..default()
         })),
@@ -574,19 +604,35 @@ fn scene_rue_de_nuit(
             Transform::from_xyz(x + vers_route * 0.9, 6.95, z),
             bevy::light::NotShadowCaster,
         ));
+        let position = Vec3::new(x + vers_route * 0.9, 6.85, z);
+        if args.lampes_ponctuelles {
+            commandes.spawn((
+                Name::new(format!("Lampadaire {idx}")),
+                PointLight {
+                    intensity: 12_000.0,
+                    range: 32.0,
+                    radius: 0.2,
+                    color: Color::srgb(1.0, 0.85, 0.66),
+                    shadow_maps_enabled: rang < 4,
+                    ..default()
+                },
+                Transform::from_translation(position),
+            ));
+            continue;
+        }
         commandes.spawn((
             Name::new(format!("Lampadaire {idx}")),
             SpotLight {
-                intensity: 12_000.0,
+                intensity: lumens_spot(12_000.0, 1.0),
                 range: 32.0,
                 radius: 0.2,
                 color: Color::srgb(1.0, 0.85, 0.66),
-                outer_angle: 1.15,
-                inner_angle: 0.55,
+                outer_angle: 1.0,
+                inner_angle: 0.35,
                 shadow_maps_enabled: rang < 4,
                 ..default()
             },
-            Transform::from_xyz(x + vers_route * 0.9, 6.85, z)
+            Transform::from_translation(position)
                 .looking_at(Vec3::new(x + vers_route * 3.0, 0.0, z), Vec3::X),
         ));
     }
@@ -640,7 +686,7 @@ fn scene_rue_de_nuit(
         ));
         commandes.spawn((
             SpotLight {
-                intensity: 6_000.0,
+                intensity: lumens_spot(1_500.0, 0.45),
                 range: 45.0,
                 color: Color::srgb(1.0, 0.97, 0.92),
                 outer_angle: 0.45,
@@ -675,4 +721,25 @@ fn capture(mut commandes: Commands, mut images: Local<u32>, mut sortie: MessageW
     if *images == n + 20 {
         sortie.write(AppExit::Success);
     }
+}
+
+/// Coupe le tri des lumières sur le GPU (`GlobalClusterSettings::gpu_clustering = None`, prévu par Bevy).
+fn clustering_cpu(reglages: Option<ResMut<bevy::light::cluster::GlobalClusterSettings>>) {
+    match reglages {
+        Some(mut r) => {
+            r.gpu_clustering = None;
+            info!("tri des lumières : CPU (--clustering cpu)");
+        }
+        None => warn!("GlobalClusterSettings absent : --clustering cpu sans effet"),
+    }
+}
+
+/// Intensité Bevy d'un spot qui envoie `flux` lumens DANS son cône de demi-angle `angle_ext` (rad).
+///
+/// Piège Bevy (`SpotLight::intensity`) : la valeur est le flux d'une source qui éclairerait dans toutes les
+/// directions ; le cône n'en reçoit que la part 2π(1 − cos θ) / 4π. Sans cette conversion, un lampadaire de
+/// 12 000 lm rend 4 à 7 fois moins de lumière au sol (constat A1, rue S2 noire sous les lampadaires).
+fn lumens_spot(flux: f32, angle_ext: f32) -> f32 {
+    let part_du_cone = (1.0 - ops::cos(angle_ext.clamp(0.01, std::f32::consts::FRAC_PI_2))) * 0.5;
+    flux / part_du_cone
 }
