@@ -4,7 +4,7 @@
 Règles d'équipe : skill `mcf-equipe`. Méthode du chef : skill `mcf-chef-orchestre`.
 Règle d'exclusion : un seul agent par zone.
 
-Dernière mise à jour : 2026-12-05 vers 5 h 00 (Engine). Feu vert d'Aroun : intégration de Codex (Engine) et Character Studio à faire avancer vite (tool character, autonome sur ses essais visuels).
+Dernière mise à jour : 2026-12-05 vers 6 h 00 (Engine). Feu vert d'Aroun : intégration de Codex (Engine) et Character Studio à faire avancer vite (tool character, autonome sur ses essais visuels).
 
 Relais des passations : `mcf/tools/orchestre/relais.ps1` (processus caché, journal `I:\Aa_MCF_Studio\orchestre\relais\relais.log`). Une session écrit son prompt de reprise dans `I:\Aa_MCF_Studio\orchestre\relais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
 
@@ -18,6 +18,7 @@ Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les s
 | Game | `G:\MCF-Remember-this-life` | relancée par le relais le 2026-12-04 à 23 h 55 (onglet `session-mcf.ps1`) |
 | tool character | `I:\Aa_MCF_Studio\MCF Character Studio`, `I:\Aa_MCF_Studio\MCF-Tissu` | `feat/character-morphology`, `main` |
 | app-rtl | `I:\Aa_MCF_Studio\MCF-app-RTL` | `main` (local, pas de distant) — rejoint l'équipe le 2026-12-05 |
+| blender | (Blender, assets) | hélicoptère — rejoint l'équipe le 2026-12-05 ; décisions : Engine, gameplay : Game |
 | Codex (externe) | `G:\MCF-Engine` | `codex/*` — processus encore ouverts le 2026-12-04 au soir |
 
 ## Chantiers
@@ -42,9 +43,12 @@ Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les s
 | G-7 | Game | `carte/` : île nord-est | plan papier `docs/20_ILE_NORD_EST_PLAN.md` (PR #27 du jeu) | plan en revue ; tracé après E-8 | île remodelée (contour, routes, quartiers), 2-3 clins d'œil à GTA IV seulement, aucun calque | G-1 décidé |
 | G-9 | Game | VPS : surveillance (c7) | site main | **fait** (timer actif, alerte Discord testée) | — | — |
 | G-10 | Game | VPS : copie des sauvegardes chez Aroun, mode tiré (C-2026-12-05-G4) | site PR #58 fusionnée | en attente (Joaquine dort, Game travaille sur autre chose) ; presque fait : copie quotidienne 9 h 30 OK ; reste le déchiffrement d'essai | copie du jour sur I:, SHA vérifiés, déchiffrement d'essai, surveillance sans alerte | clé age chez Joaquine (ticket #59 du site) |
+| G-11 | Game | Discord du jeu : présentation puis avancement au fil des étapes (C-2026-12-05-G7, demande d'Aroun) | webhook hors git (`I:\Aa_MCF_Studio\orchestre\secrets\`) | **en cours, permanent** : message 1 envoyé (id 1578618248738381864, texte et image vus par Aroun) | un message par étape terminée, image vue par Aroun avant l'envoi | — |
 | G-8 | Game | `docs/` du jeu | PR #26 du jeu fusionnée | **fait** (52 types, 5 fiches, règles R1-R6 à valider par Aroun) ; ancien critère : | catalogue du décor classé (fixe / cassable / mobile) + règles RP (réapparition, dégâts, amendes, métier de réparation) dans les décisions ouvertes | — |
 | T-1 | tool character | casquette, tissu, couture | — | **gelé** (Aroun, 2026-12-05) | — | — |
-| T-A | tool character | Studio : squelette Mixamo 52 os + clips Mixamo du jeu | C-2026-12-05-T2, `feat/squelette-mixamo` (local) | en cours : A3 à A6 ✅, T3 ✅ ; A6b (UV, matériaux, pose de repos gardés, consigne T4) en cours, puis A7 ; push : attend l'accord DIRECT d'Aroun dans le volet tool character | 5 clips joués dans le Studio et Blender, planche de poses | — |
+| T-A | tool character | Studio : squelette Mixamo 52 os + clips Mixamo du jeu | C-2026-12-05-T2, `feat/squelette-mixamo` (local) | A3 à A7 ✅ (A6b 0b7196d, semelles T4 1dc2689 : écart semelle / source 0,0 mm sur 5 clips ; genou d'idle_crouching 4,4 cm sous le sol, à noter), T3 ✅ ; puis T-5 ; push : attend l'accord DIRECT d'Aroun dans le volet tool character | 5 clips joués dans le Studio et Blender, planche de poses | — |
+| T-5 | tool character | Studio : corrections de la relecture de la PR #1 (import GLB sans garde contre les cycles, drapé non borné, validation glTF, front) — C-2026-12-05-T5 | `fix/relecture-pr1` depuis main b2b9623 ; push : la permission de la session tool character le refuse, il faut l'accord direct d'Aroun dans ce volet | à faire (après A6b, avant A7) | PR ouverte, tests Rust + vitest + vue-tsc verts, sortie brute dans la PR | — |
+| T-0 | Engine | Studio : PR #1 `feat/character-morphology` (21 588 lignes) | PR #1 du Studio | **fait** (relue par zone, fusionnée le 2026-12-05, merge b2b9623 ; tests sur dc48f5f : 105 + 48 Rust, 39 vitest, vue-tsc 0) | — | dépendance `path` vers MCF-Tissu : aucun clone propre ne compile (décision à prendre) |
 | T-B | tool character | Studio : tenue de base (t-shirt, pantalon, chaussures), skinnée seulement | C-2026-12-05-T2 | à faire (priorité 3) | aucune peau visible en idle, marche, course | T-A |
 | T-C | tool character | Studio : génération de personnages (base MPFB, homme et femme, visage, peau, cheveux, « Surprends-moi ») | C-2026-12-05-T2 | à faire (priorité 2) | 10 personnages crédibles et différents à la suite, captures au niveau de `perso_civil_h` | — |
 | T-D | tool character | Studio : export sans interface + livraison | C-2026-12-05-T1 | à faire | .glb + manifeste livrés (`mcf-livraison-asset`) | T-A, T-B |
