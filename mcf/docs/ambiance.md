@@ -63,5 +63,8 @@ après, validée par Aroun, et coût GPU mesuré par effet.
 | A1 | `demo_ambiance` : S1 et S2 en blocs simples ; mesure GPU par passe (requêtes d'horodatage) | captures de départ + tableau de coûts bruts |
 | A2 | Choix du système de particules (essai comparé sur S1) | décision écrite ici, chiffres, `cargo deny` |
 | A3 | Feu complet (flammes, braises, fumée, lumière, son) | S1 validée par Aroun |
-| A4 | Ville de nuit + sol mouillé | S2 validée par Aroun |
+| A4 | Ville de nuit + sol mouillé ; gouttes éclairées par les lumières locales (constat A1 : les gouttes ne voient que la lumière directionnelle, donc pluie invisible la nuit en ville ; à faire : lampadaires et phares lus dans `precipitations.wesl` par les clusters de Bevy, diffusion vers l'avant plus forte en contre-jour) | S2 validée par Aroun |
 | A5 | Coucher de soleil, intérieurs, niveaux de qualité | S3 et S4 validées, coûts par niveau |
+
+
+**Pièges vus en A1 (2026-12-05)** : (1) `GlobalAmbientLight` vaut 80 cd/m² par défaut (plein jour) : toute scène de nuit doit la fixer (ciel de nuit ≈ 0,4, halo de ville ≈ 1). (2) La couleur de `DistanceFog` se mélange **après** l'exposition (`apply_fog` dans `pbr_functions.wesl`) : c'est une valeur d'affichage ; de nuit, elle doit rester sous ≈ 0,01, sinon elle noie les flaques de lumière. (3) Les albédos se donnent en linéaire : un sRGB de 0,045 = 0,35 %, plus noir que le charbon (asphalte mouillé ≈ 5 %, sRGB ≈ 0,22). (4) `SpotLight::intensity` est le flux d'une source qui éclairerait partout : le cône n'en reçoit que (1 − cos θ) / 2. Un lampadaire de 12 000 lm dans un cône de 1 rad se déclare ≈ 52 000 (fonction `lumens_spot` de la démo). Diagnostic fait : spots × 10 = chaussée éclairée ; tri des lumières CPU ou GPU, ombres, angle : sans effet.
