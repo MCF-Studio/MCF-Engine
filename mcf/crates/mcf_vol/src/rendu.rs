@@ -356,10 +356,10 @@ mod tests {
     fn eclats_de_l_anticollision() {
         let feux = FeuxVol::default();
         let allumes = (0..1000)
-            .filter(|i| RoleFeuVol::Anticollision.allume(&feux, *i as f32 * 0.01))
+            .filter(|i| RoleFeuVol::Anticollision.allume(&feux, (*i as f32 + 0.5) * 0.01))
             .count();
-        // 10 s, 10 éclats de 0,12 s.
-        assert!((115..=125).contains(&allumes), "{allumes}");
+        // 10 s échantillonnées au milieu de chaque centième : 10 éclats de 0,12 s.
+        assert_eq!(allumes, 120);
         let eteints = FeuxVol {
             anticollision: false,
             ..feux
