@@ -162,13 +162,15 @@ impl Transformation {
         }
     }
 
-    /// Rien ne bouge (à 5 cm et un centième de degré près).
+    /// Rien ne bouge (à un micromètre et un millionième de degré près). Ce n'est pas un seuil de geste : un
+    /// déplacement d'un demi-millimètre est une vraie transformation (l'ancien seuil de 5 cm, 5 mm en hauteur et
+    /// 0,01°, l'annulait dans l'éditeur). Le tremblement d'un clic se filtre à l'écran, en pixels, par l'appelant.
     pub fn est_nulle(&self) -> bool {
-        self.delta[0].hypot(self.delta[1]) < 0.05
-            && self.dy_m.abs() < 0.005
+        self.delta[0].hypot(self.delta[1]) < 1e-6
+            && self.dy_m.abs() < 1e-6
             && [self.cap_deg, self.tangage_deg, self.roulis_deg]
                 .iter()
-                .all(|a| a.abs() < 0.01)
+                .all(|a| a.abs() < 1e-6)
     }
 
     /// Ne touche que l'inclinaison (sans effet sur un bloc).
@@ -301,4 +303,31 @@ pub fn par_cellule(
             .insert(*id, b.clone());
     }
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un demi-millimètre (ou un millième de degré) est une vraie transformation : seul le « rien du tout » est nul.
+    #[test]
+    fn transformation_nulle_au_micrometre() {
+        assert!(Transformation::default().est_nulle());
+        assert!(Transformation::rotation(0.0, [15_987.3, -15_432.1]).est_nulle());
+        for t in [
+            Transformation::deplacement([0.0005, 0.0]),
+            Transformation::deplacement([0.0, -0.001]),
+            Transformation {
+                dy_m: 0.001,
+                ..Transformation::default()
+            },
+            Transformation::rotation(0.001, [0.0, 0.0]),
+            Transformation {
+                roulis_deg: -0.001,
+                ..Transformation::default()
+            },
+        ] {
+            assert!(!t.est_nulle(), "{t:?}");
+        }
+    }
 }
