@@ -5,13 +5,18 @@
 
 use std::path::PathBuf;
 
-use bevy::{camera::visibility::RenderLayers, prelude::*, window::PrimaryWindow};
+use bevy::{
+    camera::visibility::RenderLayers,
+    math::{DVec3, Vec3A},
+    prelude::*,
+    window::PrimaryWindow,
+};
 use mcf_carte::{Carte, Id, relief::Pinceau};
 use mcf_geo::{P2, polygone};
 
 use super::{
-    COUCHE_3D, COUCHE_PLAN, CibleGlisse, Disposition, Edition, Etape, Glisse, Outil, Projet, Selection,
-    ZoneVues,
+    COUCHE_3D, COUCHE_PLAN, CibleGlisse, Disposition, Edition, Etape, FACTEUR_FIN, Glisse, Outil, Projet,
+    SEUIL_GLISSER_PX, Selection, ZoneVues,
     camera::{Vue, vue_sous},
 };
 
@@ -115,6 +120,23 @@ fn regler_gizmos(mut store: ResMut<GizmoConfigStore>) {
     c.line.width = 2.5;
 }
 
+/// Rayon du curseur (origine, direction) en double précision, sans l'arrondi f32 des grandes coordonnées.
+///
+/// `Camera::viewport_to_world` rend une origine en f32 : vers 16 km du centre (bord d'une carte de 32 km), deux f32
+/// voisins sont à ~1 mm, et l'origine du rayon saute d'un cran à l'autre quand le curseur bouge (le point visé
+/// reste collé à une grille millimétrique). Le rayon est donc calculé relatif à la caméra (petits nombres, précis),
+/// puis la position de la caméra est ajoutée en f64. Cette position reste un f32, mais elle ne change pas pendant un
+/// glisser : l'écart entre deux points visés est exact au micromètre.
+pub fn rayon_precis(camera: &Camera, gt: &GlobalTransform, curseur: Vec2) -> Option<(DVec3, DVec3)> {
+    let mut a = gt.affine();
+    let position = Vec3::from(a.translation);
+    a.translation = Vec3A::ZERO;
+    let r = camera
+        .viewport_to_world(&GlobalTransform::from(Mat4::from(a)), curseur)
+        .ok()?;
+    Some((position.as_dvec3() + r.origin.as_dvec3(), r.direction.as_dvec3()))
+}
+
 /// Point de la carte visé par le curseur dans une vue, et son altitude (terrain final).
 fn viser(
     vue: Vue,
@@ -123,11 +145,11 @@ fn viser(
     curseur: Vec2,
     carte: &mut Carte,
 ) -> Option<(P2, f64)> {
-    let rayon = camera.viewport_to_world(gt, curseur).ok()?;
+    let (o, d) = rayon_precis(camera, gt, curseur)?;
     let manifeste_contient = |p: P2, c: &Carte| c.manifeste.contient(p);
     match vue {
         Vue::Plan => {
-            let p = [f64::from(rayon.origin.x), f64::from(rayon.origin.z)];
+            let p = [o.x, o.z];
             if !manifeste_contient(p, carte) {
                 return None;
             }
@@ -137,8 +159,6 @@ fn viser(
         Vue::Perspective => {
             let manifeste = carte.manifeste.clone();
             let terrain = &carte.derive().terrain;
-            let o = rayon.origin.as_dvec3();
-            let d = rayon.direction.as_dvec3();
             let dessous = |t: f64| {
                 let q = o + d * t;
                 q.y <= terrain.hauteur([q.x, q.z])
@@ -489,6 +509,8 @@ fn souris(
     biblio: Res<super::bibliotheque::Catalogue>,
     // Vue où le glisser en cours a commencé (`Some(None)` : hors des vues).
     mut vue_glisse: Local<Option<Option<Vue>>>,
+    // Glisser en cours : curseur à l'écran et point visé au sol à l'image précédente, tels quels (mouvement fin).
+    mut brut: Local<(Option<Vec2>, Option<P2>)>,
 ) {
     // À bord, les clics règlent la promenade, pas le document de carte sous la mer.
     if edition.promenade && edition.navigation {
@@ -501,6 +523,7 @@ fn souris(
     }
     let ctrl = touches.pressed(KeyCode::ControlLeft) || touches.pressed(KeyCode::ControlRight);
     let alt = touches.pressed(KeyCode::AltLeft) || touches.pressed(KeyCode::AltRight);
+    let maj = touches.pressed(KeyCode::ShiftLeft) || touches.pressed(KeyCode::ShiftRight);
     let curseur = window.cursor_position();
     let vue = curseur.and_then(|c| vue_sous(c, &zone, edition.disposition));
     let camera = vue.and_then(|v| cameras.iter().find(|(x, ..)| **x == v));
@@ -516,15 +539,14 @@ fn souris(
             edition.plan_pinceau = edition.curseur.map(|(_, h)| h)
         }
         (true, Some(y), Some(c), Some((Vue::Perspective, cam, gt))) => {
-            if let Ok(r) = cam.viewport_to_world(gt, c) {
-                let (o, d) = (r.origin.as_dvec3(), r.direction.as_dvec3());
-                if d.y.abs() > 1e-6 {
-                    let q = o + d * ((y - o.y) / d.y);
-                    let p = [q.x, q.z];
-                    if projet.carte.manifeste.contient(p) {
-                        let h = projet.carte.derive().terrain.hauteur(p);
-                        edition.curseur = Some((p, h));
-                    }
+            if let Some((o, d)) = rayon_precis(cam, gt, c)
+                && d.y.abs() > 1e-6
+            {
+                let q = o + d * ((y - o.y) / d.y);
+                let p = [q.x, q.z];
+                if projet.carte.manifeste.contient(p) {
+                    let h = projet.carte.derive().terrain.hauteur(p);
+                    edition.curseur = Some((p, h));
                 }
             }
         }
@@ -559,23 +581,15 @@ fn souris(
         // Le point ne suit le curseur que dans la vue où le glisser a commencé : passé dans l'autre vue, la même
         // position d'écran vise un autre point (et la caméra 3D qui bouge le déplacerait tout seul).
         let origine = *vue_glisse.get_or_insert(vue);
-        if vue.is_some()
-            && vue == origine
-            && let Some(c) = curseur
-        {
-            g.ecran[1] = c;
-            edition.glisse = Some(g);
-        }
-        if vue.is_some()
-            && vue == origine
-            && let Some((p, _)) = edition.curseur
-        {
-            g.actuel = p;
+        if vue.is_some() && vue == origine {
+            let point = edition.curseur.map(|(p, _)| p);
+            suivre_curseur(&mut g, &mut brut, curseur, point, maj);
             edition.glisse = Some(g);
         }
         return;
     }
     *vue_glisse = None;
+    *brut = (None, None);
 
     let Some((p, h)) = edition.curseur else {
         return;
@@ -592,7 +606,6 @@ fn souris(
         projet.info(format!("Caméra 3D sur ({:.0} ; {:.0}).", p[0], p[1]));
     }
     let appui = boutons.just_pressed(MouseButton::Left);
-    let maj = touches.pressed(KeyCode::ShiftLeft) || touches.pressed(KeyCode::ShiftRight);
     // Bâtiment visé au clic : en 3D, le rayon touche d'abord les murs et les toits, pas le sol derrière.
     let bat = if appui {
         batiment_sous_curseur(&mut projet.carte, p, h, vue, camera, curseur)
@@ -611,12 +624,7 @@ fn souris(
         && let Some(saisie) =
             super::gizmo::poignee_sous(*v, cam, gt, c, &mut projet, &edition.selection.clone())
     {
-        edition.glisse = Some(Glisse {
-            depart: p,
-            actuel: p,
-            ecran: [c, c],
-            cible: CibleGlisse::Gizmo(saisie),
-        });
+        edition.glisse = Some(Glisse::nouveau(p, c, CibleGlisse::Gizmo(saisie)));
         return;
     }
     // Maj+clic : sélectionner depuis n'importe quel outil.
@@ -737,12 +745,11 @@ fn souris(
             if appui {
                 match edition.reference_active {
                     Some(id) => {
-                        edition.glisse = Some(Glisse {
-                            depart: p,
-                            actuel: p,
-                            ecran: [Vec2::ZERO; 2],
-                            cible: CibleGlisse::Reference(id),
-                        });
+                        edition.glisse = Some(Glisse::nouveau(
+                            p,
+                            curseur.unwrap_or_default(),
+                            CibleGlisse::Reference(id),
+                        ));
                     }
                     None => projet.echec("Choisissez d'abord un calque de référence (étape 1)."),
                 }
@@ -866,6 +873,8 @@ fn selectionner(
     viseur: Option<(&Camera, &GlobalTransform, Vec2)>,
     ctrl: bool,
 ) {
+    // Curseur à l'écran au départ d'un glisser (seuil de mouvement, `Glisse::bouge`).
+    let px = viseur.map_or(Vec2::ZERO, |(.., c)| c);
     // 0. Sommets et bords de la zone libre sélectionnée.
     if let Selection::Quartier(id) = edition.selection
         && let Some(z) = projet.carte.quartiers.zones.get(&id)
@@ -883,12 +892,11 @@ fn selectionner(
         let n = poly.len();
         match (sommet, ctrl) {
             (Some(index), false) => {
-                edition.glisse = Some(Glisse {
-                    depart: poly[index],
-                    actuel: poly[index],
-                    ecran: [Vec2::ZERO; 2],
-                    cible: CibleGlisse::SommetZone { zone: id, index },
-                });
+                edition.glisse = Some(Glisse::nouveau(
+                    poly[index],
+                    px,
+                    CibleGlisse::SommetZone { zone: id, index },
+                ));
                 return;
             }
             (Some(index), true) => {
@@ -948,16 +956,15 @@ fn selectionner(
                 return;
             }
             (Some((index, q)), false) => {
-                edition.glisse = Some(Glisse {
-                    depart: *q,
-                    actuel: *q,
-                    ecran: [Vec2::ZERO; 2],
-                    cible: CibleGlisse::Poignee {
+                edition.glisse = Some(Glisse::nouveau(
+                    *q,
+                    px,
+                    CibleGlisse::Poignee {
                         troncon: id,
                         index,
                         nombre: controle.len(),
                     },
-                });
+                ));
                 return;
             }
             (None, true) => {
@@ -994,12 +1001,11 @@ fn selectionner(
             cam.world_to_viewport(gt, w).is_ok_and(|s| s.distance(c) <= 10.0)
         });
         if let Some(index) = proche {
-            edition.glisse = Some(Glisse {
-                depart: pts[index],
-                actuel: pts[index],
-                ecran: [Vec2::ZERO; 2],
-                cible: CibleGlisse::PointPaysage { id, grotte, index },
-            });
+            edition.glisse = Some(Glisse::nouveau(
+                pts[index],
+                px,
+                CibleGlisse::PointPaysage { id, grotte, index },
+            ));
             return;
         }
     }
@@ -1007,12 +1013,7 @@ fn selectionner(
     let marge_marqueur = marge_ecran_m(projet, p, viseur).max(0.8) * 1.6;
     if let Some(id) = projet.carte.paysage.marqueur_en(p, marge_marqueur) {
         edition.selection = Selection::Marqueur(id);
-        edition.glisse = Some(Glisse {
-            depart: p,
-            actuel: p,
-            ecran: [Vec2::ZERO; 2],
-            cible: CibleGlisse::Marqueur(id),
-        });
+        edition.glisse = Some(Glisse::nouveau(p, px, CibleGlisse::Marqueur(id)));
         suivre_selection(edition);
         return;
     }
@@ -1040,12 +1041,7 @@ fn selectionner(
                 ids = vec![id];
             }
             edition.selection = Selection::Objets(ids);
-            edition.glisse = Some(Glisse {
-                depart: p,
-                actuel: p,
-                ecran: [Vec2::ZERO; 2],
-                cible: CibleGlisse::Objets,
-            });
+            edition.glisse = Some(Glisse::nouveau(p, px, CibleGlisse::Objets));
         }
         suivre_selection(edition);
         return;
@@ -1072,12 +1068,7 @@ fn selectionner(
                 ids = vec![id];
             }
             edition.selection = Selection::Batiments(ids);
-            edition.glisse = Some(Glisse {
-                depart: p,
-                actuel: p,
-                ecran: [Vec2::ZERO; 2],
-                cible: CibleGlisse::Batiments,
-            });
+            edition.glisse = Some(Glisse::nouveau(p, px, CibleGlisse::Batiments));
         }
         suivre_selection(edition);
         return;
@@ -1085,12 +1076,7 @@ fn selectionner(
     // Rien de petit sous le curseur : un glisser tire un rectangle de sélection, un clic simple (relâché sans
     // bouger, voir `fin_rectangle`) choisit la ligne, la route ou le quartier.
     if let Some((_, _, c)) = viseur {
-        edition.glisse = Some(Glisse {
-            depart: p,
-            actuel: p,
-            ecran: [c, c],
-            cible: CibleGlisse::Rectangle { ajouter: ctrl },
-        });
+        edition.glisse = Some(Glisse::nouveau(p, c, CibleGlisse::Rectangle { ajouter: ctrl }));
         return;
     }
     selectionner_au_sol(projet, edition, p, viseur);
@@ -1359,10 +1345,48 @@ fn supprimer_point(projet: &mut Projet, id: Id, index: usize, nombre: usize) {
     projet.resultat(r, |()| "Point retiré.".into());
 }
 
+/// Fait avancer un glisser d'une image : `curseur` à l'écran (pixels) et `point` visé au sol (m), s'ils sont
+/// connus ; `brut` garde leurs valeurs de l'image précédente.
+///
+/// Le point et le curseur du geste avancent de l'écart depuis l'image précédente : sans Maj, ils suivent exactement
+/// le curseur ; Maj tenu (`fin`, mouvement fin), [`FACTEUR_FIN`] fois cet écart. Appuyer ou lâcher Maj en plein
+/// geste ne fait donc pas sauter l'objet. Le rectangle de sélection suit toujours le curseur.
+fn suivre_curseur(
+    g: &mut Glisse,
+    brut: &mut (Option<Vec2>, Option<P2>),
+    curseur: Option<Vec2>,
+    point: Option<P2>,
+    fin: bool,
+) {
+    let rectangle = matches!(g.cible, CibleGlisse::Rectangle { .. });
+    let k = if fin && !rectangle { FACTEUR_FIN } else { 1.0 };
+    if let Some(c) = curseur {
+        let avant = brut.0.unwrap_or(g.ecran[1]);
+        g.ecran[1] = if rectangle {
+            c
+        } else {
+            g.ecran[1] + (c - avant) * k as f32
+        };
+        g.bouge |= c.distance(g.ecran[0]) >= SEUIL_GLISSER_PX;
+        brut.0 = Some(c);
+    }
+    if let Some(p) = point {
+        let avant = brut.1.unwrap_or(g.actuel);
+        g.actuel = [
+            g.actuel[0] + (p[0] - avant[0]) * k,
+            g.actuel[1] + (p[1] - avant[1]) * k,
+        ];
+        brut.1 = Some(p);
+    }
+}
+
 fn appliquer_glisse(projet: &mut Projet, edition: &Edition, g: Glisse, alt: bool) {
     let delta = [g.actuel[0] - g.depart[0], g.actuel[1] - g.depart[1]];
-    // Les gestes du gizmo qui ne suivent pas le sol (hauteur, inclinaison) ont leur propre seuil.
-    if delta[0].hypot(delta[1]) < 0.05 && !matches!(g.cible, CibleGlisse::Gizmo(_)) {
+    // Un appui sans mouvement (le curseur n'a jamais quitté le rayon de `SEUIL_GLISSER_PX`) est un clic : rien ne
+    // bouge. Au-delà, le déplacement compte tel quel, au millimètre près. (L'ancien seuil de 5 cm au sol renvoyait
+    // l'objet à sa place après tout petit déplacement.) Les gestes du gizmo qui ne suivent pas le sol (hauteur,
+    // inclinaison) ne déplacent pas `actuel`.
+    if !g.bouge || (delta == [0.0, 0.0] && !matches!(g.cible, CibleGlisse::Gizmo(_))) {
         return;
     }
     match g.cible {
@@ -2237,5 +2261,296 @@ fn dessiner(
     for q in &edition.points {
         let c = Vec3::new(q[0] as f32, (terrain.hauteur(*q) + 0.5) as f32, q[1] as f32);
         dessus.circle(horizontal(c), 1.2, jaune);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conception::gizmo::{Aimant, Poignee, Saisie};
+    use bevy::math::DVec2;
+
+    fn projet(taille_m: f64) -> Projet {
+        Projet {
+            carte: Carte::nouvelle(mcf_carte::Manifeste::nouveau("t", taille_m)).expect("carte"),
+            message: String::new(),
+            erreur: false,
+            nouvelles: Vec::new(),
+        }
+    }
+
+    fn fleche_x(pivot: P2) -> CibleGlisse {
+        CibleGlisse::Gizmo(Saisie {
+            poignee: Poignee::AxeX,
+            pivot,
+            px_par_m_y: Vec2::ZERO,
+            centre_px: Vec2::ZERO,
+            signe: 1.0,
+        })
+    }
+
+    /// Geste relâché après un glisser (le curseur a quitté le seuil) de `dx` mètres sur X depuis `depart`.
+    fn glisser(p: &mut Projet, e: &Edition, depart: P2, dx: f64, cible: CibleGlisse) {
+        let g = Glisse {
+            actuel: [depart[0] + dx, depart[1]],
+            bouge: true,
+            ..Glisse::nouveau(depart, Vec2::ZERO, cible)
+        };
+        appliquer_glisse(p, e, g, false);
+    }
+
+    fn dossier(nom: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mcf_editeur_mm_{nom}_{}", Id::nouveau()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    /// Retour d'Aroun : sans aimant, un objet déplacé d'un demi-millimètre revenait à sa place (seuil de 5 cm au
+    /// relâchement). Aimant coupé, +1 mm puis +0,5 mm sur X, par le glisser de l'objet puis par la flèche X du
+    /// gizmo, au bord d'une carte de 32 km (là où les f32 n'ont plus que ~1 mm de pas) et près de l'origine :
+    /// les déplacements restent après enregistrement et relecture de la carte.
+    #[test]
+    fn deplacement_au_millimetre_garde_apres_sauvegarde() {
+        for (nom, taille, x, z) in [
+            ("bord", 32_000.0, 15_987.3, -15_432.1),
+            ("origine", 512.0, 1.3, -2.1),
+        ] {
+            let mut p = projet(taille);
+            let id = p.carte.poser_objet("banc", [x, z], 0.0).expect("poser");
+            p.carte
+                .transformer_objets(
+                    &[id],
+                    &mcf_carte::Transformation {
+                        dy_m: 42.0,
+                        ..Default::default()
+                    },
+                )
+                .expect("hauteur");
+            let e = Edition {
+                selection: Selection::Objets(vec![id]),
+                aimant: Aimant {
+                    actif: false,
+                    ..Aimant::default()
+                },
+                ..Edition::default()
+            };
+            let mut attendu = x;
+            for cible in [CibleGlisse::Objets, fleche_x([x, z])] {
+                for dx in [0.001, 0.0005] {
+                    let depart = p.carte.decor[&id].position;
+                    glisser(&mut p, &e, depart, dx, cible);
+                    attendu += dx;
+                    let ecart = (p.carte.decor[&id].position[0] - attendu).abs();
+                    assert!(
+                        ecart <= 1e-7,
+                        "{nom} : {dx} m sur X perdu au relâchement (écart {ecart} m)"
+                    );
+                }
+            }
+            let d = dossier(nom);
+            p.carte.enregistrer(Some(&d)).expect("enregistrer");
+            let relu = Carte::ouvrir(&d).expect("ouvrir").decor[&id].clone();
+            let _ = std::fs::remove_dir_all(&d);
+            let ecart_x = (relu.position[0] - attendu).abs();
+            eprintln!(
+                "{nom} : x relu {:.6} m, attendu {attendu:.6} m, écart {:.6} mm",
+                relu.position[0],
+                ecart_x * 1e3
+            );
+            assert!(ecart_x <= 1e-4, "{nom} : écart {ecart_x} m après relecture");
+            assert!(
+                (relu.position[0] - x - 0.003).abs() <= 1e-4,
+                "{nom} : 3 mm en tout"
+            );
+            assert!((relu.position[1] - z).abs() <= 1e-9, "{nom} : Z inchangé");
+            assert_eq!(relu.decalage_y_m, 42.0, "{nom} : hauteur inchangée");
+        }
+    }
+
+    /// Un appui sans mouvement (curseur resté dans le seuil de départ) ne déplace rien, même si le point visé au
+    /// sol a un peu bougé ; aimant en marche, les crans restent ceux d'avant (non-régression).
+    #[test]
+    fn clic_sans_effet_et_crans_de_l_aimant_inchanges() {
+        let mut p = projet(512.0);
+        let id = p.carte.poser_objet("banc", [1.3, -2.1], 0.0).expect("poser");
+        let mut e = Edition {
+            selection: Selection::Objets(vec![id]),
+            aimant: Aimant {
+                actif: false,
+                ..Aimant::default()
+            },
+            ..Edition::default()
+        };
+        for cible in [CibleGlisse::Objets, fleche_x([1.3, -2.1])] {
+            let g = Glisse {
+                actuel: [1.35, -2.1],
+                ..Glisse::nouveau([1.3, -2.1], Vec2::ZERO, cible)
+            };
+            appliquer_glisse(&mut p, &e, g, false);
+            assert_eq!(p.carte.decor[&id].position, [1.3, -2.1], "clic : rien ne bouge");
+        }
+        // Aimant en marche (pas de 10 cm) : 1 mm est absorbé, 12 cm donnent 10 cm, Alt libère.
+        e.aimant = Aimant::default();
+        for cible in [CibleGlisse::Objets, fleche_x([1.3, -2.1])] {
+            let avant = p.carte.decor[&id].position[0];
+            glisser(&mut p, &e, [1.3, -2.1], 0.001, cible);
+            assert_eq!(
+                p.carte.decor[&id].position[0], avant,
+                "cran de 10 cm : 1 mm absorbé"
+            );
+            glisser(&mut p, &e, [1.3, -2.1], 0.12, cible);
+            let d = p.carte.decor[&id].position[0] - avant;
+            assert!((d - 0.1).abs() < 1e-9, "cran de 10 cm : {d}");
+        }
+        let avant = p.carte.decor[&id].position[0];
+        let g = Glisse {
+            actuel: [1.3005, -2.1],
+            bouge: true,
+            ..Glisse::nouveau([1.3, -2.1], Vec2::ZERO, CibleGlisse::Objets)
+        };
+        appliquer_glisse(&mut p, &e, g, true);
+        assert!(
+            (p.carte.decor[&id].position[0] - avant - 0.0005).abs() < 1e-9,
+            "Alt : libre"
+        );
+    }
+
+    /// Le seuil de départ se mesure à l'écran ; Maj donne un mouvement dix fois plus fin, sans saut quand on
+    /// l'appuie en plein geste ; sans Maj, le point suit exactement le curseur.
+    #[test]
+    fn seuil_a_l_ecran_et_mouvement_fin() {
+        let depart = [15_987.3, -15_432.1];
+        let mut g = Glisse::nouveau(depart, Vec2::new(500.0, 400.0), CibleGlisse::Objets);
+        let mut brut = (None, None);
+        // 3 px : encore un clic.
+        suivre_curseur(
+            &mut g,
+            &mut brut,
+            Some(Vec2::new(503.0, 400.0)),
+            Some([depart[0] + 0.015, depart[1]]),
+            false,
+        );
+        assert!(!g.bouge);
+        assert_eq!(
+            g.actuel,
+            [depart[0] + 0.015, depart[1]],
+            "sans Maj : le point suit le curseur"
+        );
+        // 5 px : glisser.
+        suivre_curseur(
+            &mut g,
+            &mut brut,
+            Some(Vec2::new(505.0, 400.0)),
+            Some([depart[0] + 0.025, depart[1]]),
+            false,
+        );
+        assert!(g.bouge);
+        // Maj appuyé : 10 mm de plus au sol n'en donnent qu'un, à partir de là où l'on était (pas de saut).
+        suivre_curseur(
+            &mut g,
+            &mut brut,
+            Some(Vec2::new(507.0, 400.0)),
+            Some([depart[0] + 0.035, depart[1]]),
+            true,
+        );
+        assert!(
+            (g.actuel[0] - (depart[0] + 0.026)).abs() < 1e-9,
+            "{}",
+            g.actuel[0] - depart[0]
+        );
+        assert!((g.ecran[1].x - 505.2).abs() < 1e-3, "{}", g.ecran[1].x);
+        // Maj lâché : on repart au même pas que le curseur.
+        suivre_curseur(
+            &mut g,
+            &mut brut,
+            Some(Vec2::new(509.0, 400.0)),
+            Some([depart[0] + 0.045, depart[1]]),
+            false,
+        );
+        assert!((g.actuel[0] - (depart[0] + 0.036)).abs() < 1e-9);
+        // Le rectangle de sélection suit toujours le curseur.
+        let mut r = Glisse::nouveau(
+            depart,
+            Vec2::new(10.0, 10.0),
+            CibleGlisse::Rectangle { ajouter: false },
+        );
+        let mut brut = (None, None);
+        suivre_curseur(&mut r, &mut brut, Some(Vec2::new(40.0, 30.0)), None, true);
+        assert_eq!(r.ecran[1], Vec2::new(40.0, 30.0));
+    }
+
+    /// Caméra 3D d'essai (45°, 1600 × 900, comme l'éditeur) à la distance minimale de l'orbite (5 m) d'une cible.
+    fn camera_essai() -> Camera {
+        let mut cam = Camera::default();
+        cam.computed.clip_from_view =
+            bevy::camera::CameraProjection::get_clip_from_view(&PerspectiveProjection {
+                fov: std::f32::consts::FRAC_PI_4,
+                aspect_ratio: 1600.0 / 900.0,
+                near: 0.5,
+                ..default()
+            });
+        cam.computed.target_info = Some(bevy::camera::RenderTargetInfo {
+            physical_size: UVec2::new(1600, 900),
+            scale_factor: 1.0,
+        });
+        cam
+    }
+
+    /// Point visé au sol (relatif à `cible`) par le curseur en `(x, 450)`, avec le rayon précis ou celui de Bevy.
+    fn vise(cam: &Camera, cible: Vec3, x: f32, precis: bool) -> DVec2 {
+        let (s, c) = bevy::math::ops::sin_cos(0.75);
+        let gt = GlobalTransform::from(
+            Transform::from_translation(cible + Vec3::new(0.0, s, c) * 5.0).looking_at(cible, Vec3::Y),
+        );
+        let curseur = Vec2::new(x, 450.0);
+        let (o, d) = if precis {
+            rayon_precis(cam, &gt, curseur).expect("rayon")
+        } else {
+            let r = cam.viewport_to_world(&gt, curseur).expect("rayon");
+            (r.origin.as_dvec3(), r.direction.as_dvec3())
+        };
+        let q = o + d * ((f64::from(cible.y) - o.y) / d.y);
+        DVec2::new(q.x, q.z) - cible.as_dvec3().xz()
+    }
+
+    /// Au bord d'une carte de 32 km, le rayon de `Camera::viewport_to_world` (origine f32) colle le point visé à
+    /// une grille d'environ 1 mm ; `rayon_precis` garde exact l'écart parcouru (comparé au même geste près de
+    /// l'origine).
+    #[test]
+    fn rayon_precis_au_bord_de_la_carte() {
+        let cam = camera_essai();
+        let (pres, loin) = (Vec3::new(1.3, 0.0, -2.1), Vec3::new(15_987.3, 42.0, -15_432.1));
+        let mesurer = |precis: bool| {
+            // On compare des écarts au premier point (ce que mesure un glisser) : la position de la caméra, f32,
+            // décale tout le rayon d'une constante qui ne compte pas.
+            let (r0, v0) = (vise(&cam, pres, 800.0, true), vise(&cam, loin, 800.0, precis));
+            let (mut pire, mut immobile, mut prec) = (0.0f64, 0, None);
+            for k in 0..=400 {
+                let x = 800.0 + k as f32 * 0.025;
+                let reference = vise(&cam, pres, x, true) - r0;
+                let v = vise(&cam, loin, x, precis) - v0;
+                pire = pire.max((v - reference).length());
+                if prec == Some(v) {
+                    immobile += 1;
+                }
+                prec = Some(v);
+            }
+            (pire, immobile)
+        };
+        let (pire_bevy, immobile_bevy) = mesurer(false);
+        let (pire, immobile) = mesurer(true);
+        let px = vise(&cam, pres, 801.0, true).x - vise(&cam, pres, 800.0, true).x;
+        eprintln!(
+            "1 px = {:.3} mm au sol à 5 m ; bord de carte, 400 pas de 0,025 px : Bevy écart max {:.3} mm, \
+             {immobile_bevy} pas immobiles ; rayon précis écart max {:.6} mm, {immobile} pas immobiles",
+            px * 1e3,
+            pire_bevy * 1e3,
+            pire * 1e3
+        );
+        assert!(pire < 1e-5, "rayon précis : écart {pire} m");
+        assert_eq!(
+            immobile, 0,
+            "rayon précis : le point suit chaque déplacement du curseur"
+        );
     }
 }

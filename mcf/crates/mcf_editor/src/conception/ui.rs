@@ -68,7 +68,7 @@ fn aimant(ui: &mut egui::Ui, a: &mut super::gizmo::Aimant) {
         .on_hover_text(
             "Accroche les déplacements, hauteurs et rotations des bâtiments et objets à des crans réguliers. \
              Coupé : tout est libre, au millimètre près. Alt tenu pendant un geste : libre aussi. Un pas à 0 laisse \
-             cet axe libre.",
+             cet axe libre. Maj tenu pendant un glisser : mouvement fin (dix fois plus lent, pour le millimètre).",
         )
         .clicked()
     {
@@ -1461,7 +1461,8 @@ fn etape_bati(
              Ctrl+clic : sélection multiple. Glisser depuis un endroit vide : rectangle de sélection (Ctrl : \
              ajouter).",
             "Gizmo : flèche rouge = axe X, bleue = axe Z, carré = libre, anneau vert = tourner (crans de 5°, Alt : \
-             libre). R / Maj+R : tourner de 90°. G : afficher / masquer le gizmo (aussi sur les objets de décor).",
+             libre ; Maj : mouvement fin). R / Maj+R : tourner de 90°. G : afficher / masquer le gizmo (aussi sur les \
+             objets de décor).",
             "Suppr : supprimer. Verrou, position, cap et niveaux dans l'inspecteur.",
         ],
     );

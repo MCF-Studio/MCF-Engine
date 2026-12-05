@@ -86,6 +86,11 @@ pub struct Navire {
     /// Hauteurs d'eau lues sous la coque au dernier pas (sortie) : l'eau embarquée ([`crate::eau_pont`]) les
     /// réutilise au lieu de relire la mer, qui coûte cher.
     pub eau_lue: Option<EauSousCoque>,
+    /// Eau lue à l'image précédente et durée de l'image (s), posée par le plugin avant les sous-pas : la vitesse
+    /// verticale de la surface en est déduite, et l'amortissement vertical de la carène porte sur la vitesse de la
+    /// coque **par rapport à l'eau**. Sans elle (`None`), l'eau est supposée immobile : dans les creux d'une
+    /// tempête (surface qui monte à 2 m/s), la coque, freinée à ~1 m/s, se faisait recouvrir par la vague.
+    pub eau_precedente: Option<(EauSousCoque, f32)>,
 }
 
 /// Hauteurs d'eau (monde) lues sur une grille `gx × gz` sous la coque, aux points `(x, 0, z)` du repère du navire.
@@ -101,6 +106,8 @@ pub struct EauSousCoque {
     pub etendue: Vec2,
     /// Hauteurs, `i * gz + k`.
     pub hauteurs: Vec<f32>,
+    /// Position et orientation du navire à la lecture (pour relire la même eau en un point du monde).
+    pub repere: Transform,
 }
 
 impl EauSousCoque {
@@ -116,7 +123,17 @@ impl EauSousCoque {
         let b = g(i0, k0 + 1) + (g(i0 + 1, k0 + 1) - g(i0, k0 + 1)) * tx;
         a + (b - a) * tz
     }
+
+    /// Hauteur de l'eau sous le point du monde `p` (même grille, repère du navire au moment de la lecture).
+    pub fn hauteur_monde(&self, p: Vec3) -> f32 {
+        let l = self.repere.rotation.inverse() * (p - self.repere.translation);
+        self.hauteur(l.x, l.z)
+    }
 }
+
+/// Vitesse verticale maximale retenue pour la surface de l'eau (m/s) : au-delà, c'est un saut (météo changée d'un
+/// coup, navire déplacé), pas une vague.
+const VITESSE_EAU_MAX: f32 = 8.0;
 
 impl Navire {
     /// Navire d'après sa carène et sa masse. `centre_masse` : `None` = centroïde de la carène, abaissé de 40 % de
@@ -153,6 +170,7 @@ impl Navire {
             resistance: Resistance::default(),
             charges: Vec::new(),
             eau_lue: None,
+            eau_precedente: None,
         }
     }
 }
@@ -366,8 +384,16 @@ pub fn pas_simulation(
         min: Vec2::new(cmin.x, cmin.z),
         etendue: Vec2::new(etendue.x, etendue.z),
         hauteurs: grille,
+        repere: *t,
     };
     let eau_locale = |lx: f32, lz: f32| lue.hauteur(lx, lz);
+    // Vitesse verticale de la surface sous un point du monde : même point, eau de l'image précédente.
+    let vitesse_eau = |p: Vec3, h: f32| match &navire.eau_precedente {
+        Some((avant, duree)) if *duree > 1e-4 && *duree <= 0.25 => {
+            ((h - avant.hauteur_monde(p)) / duree).clamp(-VITESSE_EAU_MAX, VITESSE_EAU_MAX)
+        }
+        _ => 0.0,
+    };
     let (mut immerge, total) = (0.0, navire.carene.volume().max(1e-6));
     let derive_navire = repere_eau(m.vitesse);
     for col in &navire.carene.colonnes {
@@ -375,6 +401,7 @@ pub fn pas_simulation(
             continue;
         };
         let h = eau_locale(milieu.centre.x, milieu.centre.z);
+        let w_eau = vitesse_eau(t.translation + rot * milieu.centre, h);
         for tr in &col.tranches {
             let c = t.translation + rot * tr.centre;
             let v = tr.volume * immersion(h - c.y, tr.hauteur);
@@ -382,7 +409,7 @@ pub fn pas_simulation(
                 continue;
             }
             immerge += v;
-            let vl = repere_eau(vitesse_point(c));
+            let vl = repere_eau(vitesse_point(c)) - Vec3::Y * w_eau;
             let mut fl = -v * (res.lineaire * vl + res.quadratique * vl * vl.abs());
             // Quille : sur la dérive du navire (vitesse du centre de masse), pas sur celle de la tranche, sinon elle
             // freinerait aussi la giration (l'avant et l'arrière glissent en sens contraires quand on tourne).

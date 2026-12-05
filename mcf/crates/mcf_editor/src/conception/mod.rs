@@ -321,6 +321,15 @@ pub enum CibleGlisse {
     },
 }
 
+/// Distance à l'écran (pixels) dont le curseur doit s'éloigner de son point de départ pour qu'un appui devienne un
+/// glisser. En deçà, c'est un clic (tremblement de la main) : rien ne bouge, quelle que soit la distance au sol
+/// que ces pixels représentent. Au-delà, le geste compte au millimètre près (plus de zone morte en mètres).
+pub const SEUIL_GLISSER_PX: f32 = 4.0;
+
+/// Mouvement fin (Maj tenu pendant un glisser) : le point suit le curseur dix fois moins vite. Sans lui, un pixel
+/// vaut environ 5 mm au sol à la distance minimale de la caméra 3D, et 2 cm au zoom maximal du Plan.
+pub const FACTEUR_FIN: f64 = 0.1;
+
 /// Un geste de glisser en cours : rien n'est écrit dans la carte avant le relâchement (une seule annulation).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Glisse {
@@ -333,6 +342,22 @@ pub struct Glisse {
     pub ecran: [Vec2; 2],
     /// Cible.
     pub cible: CibleGlisse,
+    /// Le curseur s'est éloigné d'au moins [`SEUIL_GLISSER_PX`] de son point de départ à l'écran. Tant que c'est
+    /// faux, le geste est un clic : l'aperçu et le relâchement ne changent rien.
+    pub bouge: bool,
+}
+
+impl Glisse {
+    /// Geste qui commence en `depart` (m), curseur en `px` à l'écran.
+    pub fn nouveau(depart: P2, px: Vec2, cible: CibleGlisse) -> Self {
+        Self {
+            depart,
+            actuel: depart,
+            ecran: [px, px],
+            cible,
+            bouge: false,
+        }
+    }
 }
 
 /// Disposition des vues.
