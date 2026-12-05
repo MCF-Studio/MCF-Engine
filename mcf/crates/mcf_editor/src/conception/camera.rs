@@ -2,8 +2,16 @@
 //! même scène ; seules leurs couches de rendu diffèrent (style plan / style 3D).
 //!
 //! Plan : molette = zoom vers le curseur, clic droit ou molette maintenus = déplacer, flèches.
-//! 3D : clic droit maintenu = tourner, clic molette = déplacer, molette = rapprocher, ZQSD / WASD (touches
-//! physiques) = avancer la cible, A / E (AZERTY ; Q / E en QWERTY) = monter / descendre.
+//!
+//! 3D en édition : caméra libre inspirée de l'éditeur Eden d'Arma 3 ([`naviguer_libre`]). Clic droit maintenu =
+//! regarder autour (la caméra tourne sur place) ; Alt + clic droit = tourner autour du point sous la souris ;
+//! molette = avancer vers le point sous la souris (jusqu'à 30 cm) ; clic molette = glisser ; ZQSD / WASD (touches
+//! physiques) = se déplacer, A / E (AZERTY ; Q / E en QWERTY) = monter / descendre. La vitesse suit la hauteur
+//! au-dessus du sol (lente près d'une étagère, rapide au-dessus de la carte), Maj = ×4, Alt = ×¼ ; la caméra garde
+//! sa hauteur au-dessus du sol en se déplaçant et ne passe jamais sous le terrain.
+//!
+//! 3D en conduite, promenade et navigation : orbite autour du véhicule, du personnage ou du navire (clic droit =
+//! tourner, molette = distance) ; le clavier est au mode.
 
 use bevy::{
     camera::{Exposure, Hdr, Viewport, visibility::RenderLayers},
@@ -293,6 +301,65 @@ fn naviguer_plan(
     }
 }
 
+/// Direction de la cible vers l'œil (unitaire) pour un lacet et un tangage.
+pub fn direction(lacet: f32, tangage: f32) -> Vec3 {
+    let (s, c) = ops::sin_cos(lacet);
+    let (ts, tc) = ops::sin_cos(tangage);
+    Vec3::new(s * tc, ts, c * tc)
+}
+
+/// Position de l'œil de la caméra 3D.
+pub fn oeil(o: &Orbite) -> Vec3 {
+    o.cible + Vec3::Y * o.elevation + direction(o.lacet, o.tangage) * o.distance
+}
+
+/// Tangage de la caméra libre : de presque à l'horizontale vers le haut (−75°) à la verticale vers le bas.
+const TANGAGE_LIBRE: (f32, f32) = (-1.3, 1.55);
+/// Distance minimale entre l'œil et le point visé à la molette (m) : poser un petit objet sur une étagère.
+const APPROCHE_MIN_M: f32 = 0.3;
+/// Hauteur minimale de l'œil au-dessus du terrain (m).
+const GARDE_SOL_M: f32 = 0.15;
+/// Rotation par pixel de souris (rad).
+const ROTATION_PAR_PX: f32 = 0.004;
+
+/// Réglages de vitesse de la caméra libre selon les touches tenues : Maj = ×4, Alt = ×¼.
+pub fn facteur_vitesse(maj: bool, alt: bool) -> f32 {
+    match (maj, alt) {
+        (true, false) => 4.0,
+        (false, true) => 0.25,
+        _ => 1.0,
+    }
+}
+
+/// Échelle de vitesse de la caméra libre (m/s à facteur 1) : la hauteur de l'œil au-dessus du sol, au moins 2 m
+/// (on avance d'environ sa hauteur par seconde, comme dans Eden).
+pub fn echelle_vitesse(hauteur_sol: f32) -> f32 {
+    hauteur_sol.clamp(2.0, 4_000.0)
+}
+
+/// Nouvel œil après `crans` de molette vers `cible` : la distance est multipliée par 0,8 par cran (divisée en
+/// reculant), jamais sous [`APPROCHE_MIN_M`].
+pub fn approcher(oeil: Vec3, cible: Vec3, crans: f32) -> Vec3 {
+    let v = oeil - cible;
+    let d = v.length();
+    if d < 1e-4 {
+        return oeil;
+    }
+    let nd = (d * ops::powf(0.8, crans)).clamp(APPROCHE_MIN_M, 20_000.0);
+    cible + v / d * nd
+}
+
+/// Distance de l'œil au sol le long de la vue (plan horizontal à la hauteur du sol sous l'œil), pour la cible de
+/// l'orbite ; 50 m si l'on regarde à l'horizontale ou vers le haut.
+pub fn distance_visee(hauteur_sol: f32, tangage: f32) -> f32 {
+    let ts = ops::sin(tangage);
+    if ts < 0.02 {
+        return 50.0;
+    }
+    (hauteur_sol.max(0.0) / ts).clamp(0.5, 20_000.0)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn naviguer_3d(
     window: Single<&Window, With<PrimaryWindow>>,
     boutons: Res<ButtonInput<MouseButton>>,
@@ -304,11 +371,29 @@ fn naviguer_3d(
     edition: Res<Edition>,
     mut projet: ResMut<Projet>,
     mut orbite: ResMut<Orbite>,
-    // Point visé (x, z) à l'image précédente et temps restant de suivi du sol (s).
-    mut suivi: Local<(Option<Vec2>, f32)>,
+    // Pivot de la rotation Alt + clic droit (point sous la souris à l'appui).
+    mut pivot: Local<Option<Vec3>>,
 ) {
     let curseur = window.cursor_position();
     let survole = curseur.is_some_and(|c| vue_sous(c, &zone, edition.disposition) == Some(Vue::Perspective));
+    let mode = edition.promenade || edition.navigation || edition.conduite;
+    if !mode {
+        naviguer_libre(
+            survole,
+            &boutons,
+            &touches,
+            &mouvement,
+            &scroll,
+            temps.delta_secs(),
+            &zone,
+            &edition,
+            &mut projet,
+            &mut orbite,
+            &mut pivot,
+        );
+        return;
+    }
+    *pivot = None;
     if survole {
         let m = molette(&scroll);
         if m != 0.0 {
@@ -326,20 +411,94 @@ fn naviguer_3d(
             orbite.cible += (-droite * mouvement.delta.x + avant * mouvement.delta.y) * k;
         }
     }
-    let actif_3d = edition.disposition != Disposition::Plan;
-    // En promenade, ZQSD fait marcher le personnage (module `promenade`), la caméra le suit ; en navigation, ZQSD
-    // mène le navire (module `navires`).
-    // Ctrl tenu : raccourcis (Ctrl+S, Ctrl+D…), la caméra ne bouge pas.
+}
+
+/// Caméra libre de l'édition (façon Eden) : l'œil bouge, la cible de l'orbite est recalculée devant lui.
+#[allow(clippy::too_many_arguments)]
+fn naviguer_libre(
+    survole: bool,
+    boutons: &ButtonInput<MouseButton>,
+    touches: &ButtonInput<KeyCode>,
+    mouvement: &AccumulatedMouseMotion,
+    scroll: &AccumulatedMouseScroll,
+    dt: f32,
+    zone: &ZoneVues,
+    edition: &Edition,
+    projet: &mut Projet,
+    orbite: &mut Orbite,
+    pivot: &mut Option<Vec3>,
+) {
+    let carte = &mut projet.carte;
+    let mut sol = |p: Vec3| -> f32 {
+        let q = [f64::from(p.x), f64::from(p.z)];
+        if carte.manifeste.contient(q) {
+            carte.derive().terrain.hauteur(q) as f32
+        } else {
+            0.0
+        }
+    };
+    let alt = touches.pressed(KeyCode::AltLeft) || touches.pressed(KeyCode::AltRight);
+    let maj = touches.pressed(KeyCode::ShiftLeft) || touches.pressed(KeyCode::ShiftRight);
     let ctrl = touches.pressed(KeyCode::ControlLeft) || touches.pressed(KeyCode::ControlRight);
-    if actif_3d && !zone.clavier_ui && !edition.promenade && !edition.navigation && !edition.conduite && !ctrl
-    {
-        let (s, c) = ops::sin_cos(orbite.lacet);
-        let droite = Vec3::new(c, 0.0, -s);
-        let avant = Vec3::new(-s, 0.0, -c);
+    let mut o = oeil(orbite);
+    let (mut lacet, mut tangage) = (
+        orbite.lacet,
+        orbite.tangage.clamp(TANGAGE_LIBRE.0, TANGAGE_LIBRE.1),
+    );
+    let echelle = echelle_vitesse(o.y - sol(o));
+    let facteur = facteur_vitesse(maj, alt);
+    // Point sous la souris dans la vue 3D (terrain), s'il y en a un.
+    let vise = edition
+        .curseur
+        .filter(|_| edition.vue_curseur == Some(Vue::Perspective))
+        .map(|(p, h)| Vec3::new(p[0] as f32, h as f32, p[1] as f32));
+    let avant_h = Vec3::new(-ops::sin(lacet), 0.0, -ops::cos(lacet));
+    let droite = Vec3::new(ops::cos(lacet), 0.0, -ops::sin(lacet));
+    let mut bouge = false;
+    if survole {
+        let m = molette(scroll);
+        if m != 0.0 {
+            o = match vise {
+                Some(t) => approcher(o, t, m),
+                None => o - direction(lacet, tangage) * echelle * 0.3 * m,
+            };
+            bouge = true;
+        }
+        if boutons.just_pressed(MouseButton::Right) {
+            *pivot = if alt {
+                vise.or(Some(o - direction(lacet, tangage) * orbite.distance))
+            } else {
+                None
+            };
+        }
+        if boutons.pressed(MouseButton::Right) {
+            let d_lacet = -mouvement.delta.x * ROTATION_PAR_PX;
+            let t = (tangage + mouvement.delta.y * ROTATION_PAR_PX).clamp(TANGAGE_LIBRE.0, TANGAGE_LIBRE.1);
+            let d_tangage = t - tangage;
+            if let Some(p) = *pivot {
+                // Rotation rigide de la caméra autour du pivot : le point reste au même endroit de l'image.
+                let axe_droite = Vec3::new(ops::cos(lacet), 0.0, -ops::sin(lacet));
+                let r = Quat::from_rotation_y(d_lacet) * Quat::from_axis_angle(axe_droite, -d_tangage);
+                o = p + r * (o - p);
+            }
+            lacet += d_lacet;
+            tangage = t;
+        }
+        if boutons.pressed(MouseButton::Middle) {
+            let k = echelle * 0.002;
+            o += (-droite * mouvement.delta.x + avant_h * mouvement.delta.y) * k;
+            bouge = true;
+        }
+    }
+    if !boutons.pressed(MouseButton::Right) {
+        *pivot = None;
+    }
+    // Ctrl tenu : raccourcis (Ctrl+S, Ctrl+D…), la caméra ne bouge pas au clavier.
+    if edition.disposition != Disposition::Plan && !zone.clavier_ui && !ctrl {
         let mut d = Vec3::ZERO;
         for (k, v) in [
-            (KeyCode::KeyW, avant),
-            (KeyCode::KeyS, -avant),
+            (KeyCode::KeyW, avant_h),
+            (KeyCode::KeyS, -avant_h),
             (KeyCode::KeyA, -droite),
             (KeyCode::KeyD, droite),
         ] {
@@ -347,46 +506,34 @@ fn naviguer_3d(
                 d += v;
             }
         }
-        let vite = if touches.pressed(KeyCode::ShiftLeft) {
-            3.0
-        } else {
-            1.0
-        };
-        let dist = orbite.distance;
-        orbite.cible += d * dist * 0.8 * vite * temps.delta_secs();
+        if d != Vec3::ZERO {
+            // Garde la hauteur au-dessus du sol en se déplaçant (on suit le relief).
+            let avant = sol(o);
+            o += d.normalize() * echelle * facteur * dt;
+            o.y += sol(o) - avant;
+            bouge = true;
+        }
         // A / E (touches physiques Q / E en QWERTY) : monter / descendre.
-        let mut v = 0.0;
-        if touches.pressed(KeyCode::KeyQ) {
-            v += 1.0;
+        let v = touches.pressed(KeyCode::KeyQ) as i32 - touches.pressed(KeyCode::KeyE) as i32;
+        if v != 0 {
+            o.y += v as f32 * echelle * 0.8 * facteur * dt;
+            bouge = true;
         }
-        if touches.pressed(KeyCode::KeyE) {
-            v -= 1.0;
-        }
-        orbite.elevation =
-            (orbite.elevation + v * dist.max(20.0) * 0.6 * vite * temps.delta_secs()).clamp(-200.0, 3_000.0);
     }
-    // La cible suit le sol quand on déplace la caméra (et une seconde après), pas quand le sol bouge sous elle :
-    // en sculptant à l'endroit visé, la caméra s'enfonçait avec le creux (tout semblait monter autour) ou montait
-    // avec la bosse (rien ne semblait changer).
-    let xz = orbite.cible.xz();
-    if suivi.0.is_none_or(|a| a.distance(xz) > 1e-3) {
-        suivi.1 = 1.0;
+    o.x = o.x.clamp(-40_000.0, 40_000.0);
+    o.z = o.z.clamp(-40_000.0, 40_000.0);
+    let s = sol(o);
+    o.y = o.y.clamp(s + GARDE_SOL_M, 12_000.0);
+    // Rien n'a bougé : l'orbite reste telle quelle (un autre module ou le pont distant a pu la régler).
+    if !bouge && lacet == orbite.lacet && tangage == orbite.tangage && o == oeil(orbite) {
+        return;
     }
-    suivi.0 = Some(xz);
-    let sculpte = matches!(edition.outil, super::Outil::Pinceau(_)) && boutons.pressed(MouseButton::Left);
-    let p = [f64::from(orbite.cible.x), f64::from(orbite.cible.z)];
-    // En navigation, la cible est le navire, sur l'eau : pas sur le fond ; en conduite, c'est le véhicule.
-    if suivi.1 > 0.0
-        && !sculpte
-        && !edition.navigation
-        && !edition.conduite
-        && !edition.promenade
-        && projet.carte.manifeste.contient(p)
-    {
-        let h = projet.carte.derive().terrain.hauteur(p) as f32;
-        orbite.cible.y += (h - orbite.cible.y) * (temps.delta_secs() * 6.0).min(1.0);
-    }
-    suivi.1 -= temps.delta_secs();
+    let d = distance_visee(o.y - s, tangage);
+    orbite.lacet = lacet;
+    orbite.tangage = tangage;
+    orbite.elevation = 0.0;
+    orbite.distance = d;
+    orbite.cible = o - direction(lacet, tangage) * d;
 }
 
 fn raccourcis_vues(touches: Res<ButtonInput<KeyCode>>, zone: Res<ZoneVues>, mut edition: ResMut<Edition>) {
@@ -452,12 +599,71 @@ fn appliquer(
                 if let Projection::Perspective(p) = &mut *projection {
                     p.far = affichage.distance_m;
                 }
-                let (s, c) = ops::sin_cos(orbite.lacet);
-                let (ts, tc) = ops::sin_cos(orbite.tangage);
-                let dir = Vec3::new(s * tc, ts, c * tc);
                 let cible = orbite.cible + Vec3::Y * orbite.elevation;
-                *t = Transform::from_translation(cible + dir * orbite.distance).looking_at(cible, Vec3::Y);
+                *t = Transform::from_translation(oeil(&orbite)).looking_at(cible, Vec3::Y);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_libre {
+    use super::*;
+
+    #[test]
+    fn molette_vers_le_point_vise_sans_le_traverser() {
+        let cible = Vec3::new(10.0, 1.0, 0.0);
+        let o = approcher(Vec3::new(10.0, 1.0, 10.0), cible, 1.0);
+        assert!((o.distance(cible) - 8.0).abs() < 1e-4);
+        // Cent crans : on s'arrête à 30 cm, toujours du même côté.
+        let o = approcher(Vec3::new(10.0, 1.0, 10.0), cible, 100.0);
+        assert!((o.distance(cible) - APPROCHE_MIN_M).abs() < 1e-4 && o.z > 0.0);
+        // En reculant, la distance grandit.
+        assert!(approcher(Vec3::new(10.0, 1.0, 10.0), cible, -1.0).distance(cible) > 12.0);
+    }
+
+    #[test]
+    fn vitesse_selon_la_hauteur() {
+        assert_eq!(echelle_vitesse(0.5), 2.0);
+        assert_eq!(echelle_vitesse(300.0), 300.0);
+        assert_eq!(facteur_vitesse(true, false), 4.0);
+        assert_eq!(facteur_vitesse(false, true), 0.25);
+        assert_eq!(facteur_vitesse(true, true), 1.0);
+    }
+
+    #[test]
+    fn cible_au_sol_devant_l_oeil() {
+        // 10 m au-dessus du sol, vue à 30° vers le bas : le sol visé est à 20 m.
+        assert!((distance_visee(10.0, std::f32::consts::FRAC_PI_6) - 20.0).abs() < 1e-3);
+        assert_eq!(distance_visee(10.0, -0.3), 50.0);
+        let o = Orbite {
+            cible: Vec3::ZERO,
+            distance: 20.0,
+            lacet: 0.4,
+            tangage: std::f32::consts::FRAC_PI_6,
+            elevation: 0.0,
+        };
+        assert!((oeil(&o).y - 10.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn rotation_autour_du_pivot_garde_le_point_a_l_ecran() {
+        // Le pivot doit rester au même endroit dans le repère de la caméra après la rotation rigide.
+        let (lacet, tangage) = (0.7_f32, 0.5_f32);
+        let o = Vec3::new(3.0, 8.0, 12.0);
+        let p = Vec3::new(1.0, 0.0, 2.0);
+        let repere = |l: f32, t: f32, oeil: Vec3| {
+            Transform::from_translation(oeil)
+                .looking_at(oeil - direction(l, t), Vec3::Y)
+                .to_matrix()
+                .inverse()
+        };
+        let avant = repere(lacet, tangage, o).transform_point3(p);
+        let (dl, dt) = (0.3_f32, -0.2_f32);
+        let axe = Vec3::new(ops::cos(lacet), 0.0, -ops::sin(lacet));
+        let r = Quat::from_rotation_y(dl) * Quat::from_axis_angle(axe, -dt);
+        let o2 = p + r * (o - p);
+        let apres = repere(lacet + dl, tangage + dt, o2).transform_point3(p);
+        assert!(avant.distance(apres) < 1e-3, "{avant} {apres}");
     }
 }
