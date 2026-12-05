@@ -5872,6 +5872,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcf_vol"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "mcf_vehicule",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
