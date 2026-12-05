@@ -7,9 +7,8 @@ Règle d'exclusion : un seul agent par zone.
 Dernière mise à jour : 2026-12-05 vers 0 h. Feu vert d'Aroun : intégration de Codex (Engine) et Character Studio à faire avancer vite (tool character, autonome sur ses essais visuels).
 
 Relais des passations : `mcf/tools/orchestre/relais.ps1` (processus caché, journal `I:\Aa_MCF_Studio\orchestre\relais\relais.log`). Une session écrit son prompt de reprise dans `I:\Aa_MCF_Studio\orchestre\relais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
-elais
-elais.log`). Une session écrit son prompt de reprise dans `I:\Aa_MCF_Studio\orchestre
-elais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
+
+Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les sessions absentes (reprise de leur conversation) et le relais (skill `mcf-orchestre-terminaux`). Dernière relance : 2026-12-05 à 2 h 10.
 
 ## Sessions
 
@@ -18,6 +17,7 @@ elais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
 | Engine | `G:\MCF-Engine` | `codex/editeur-enseignes-paysage-marin` (branche de Codex, à intégrer) |
 | Game | `G:\MCF-Remember-this-life` | relancée par le relais le 2026-12-04 à 23 h 55 (onglet `session-mcf.ps1`) |
 | tool character | `I:\Aa_MCF_Studio\MCF Character Studio`, `I:\Aa_MCF_Studio\MCF-Tissu` | `feat/character-morphology`, `main` |
+| app-rtl | `I:\Aa_MCF_Studio\MCF-app-RTL` | `main` (local, pas de distant) — rejoint l'équipe le 2026-12-05 |
 | Codex (externe) | `G:\MCF-Engine` | `codex/*` — processus encore ouverts le 2026-12-04 au soir |
 
 ## Chantiers
@@ -25,25 +25,29 @@ elais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
 | Id | Session | Zone | Branche / PR | État | Critère de fin | Blocage |
 |---|---|---|---|---|---|---|
 | E-1 | Engine | `mcf/` (éditeur, navire, météo, core, carte) | PR #61 à #64 | **fait** (fusionnées le 2026-12-05) | CI verte, relecture sans bloquant | — |
-| E-3 | Engine | suite de Codex : sillage (copie par image, budget), options d'affichage, son « bulle » du bateau retiré | `moteur/suite-codex` | en cours | CI verte, exe refait en release | — |
+| E-3 | Engine | suite de Codex : sillage (copie par image, budget), options d'affichage, son « bulle » du bateau retiré | PR #65 fusionnée | exe en cours | CI verte, exe refait en release | — |
 | E-4 | Engine | routes visibles au-delà de 2 km (vue d'hélico / d'avion) | — | à faire | routes lisibles à 5 km et plus sans coût notable | — |
 | E-5 | Engine | décor dynamique et destructible (`mcf/docs/objets-dynamiques.md`) | — | à faire | démo : voiture contre lampadaire, poubelle, banc, abri bus ; le véhicule ne s'arrête pas net | évaluer avian3d |
 | E-6 | Engine | personnage jouable : contrôleur 3D (planchers, étages), portes, monter / descendre, caméras 3e / 1re personne (`mcf/docs/personnage-jouable.md`) | — | à faire (après E-3) | entrer, monter à l'étage, ouvrir une porte, conduire et ressortir, sans traverser de sol | base physique partagée avec E-5 |
 | E-7 | Engine | nuages : halo autour des objets au premier plan (mât, voiles) — composition en demi résolution sans tenir compte de la profondeur | — | à faire | plus de liseré autour d'un mât sur fond de nuages (capture avant / après) | — |
-| E-2 | Engine | `mcf_monde` (nouvelle crate) | — | en attente | API validée par Game | réponse de Game sur `mcf/docs/mcf-monde.md` |
-| G-1 | Game | `carte/` du jeu | non commité | **question à Aroun** | décision sur 1 315 fichiers `carte/batiments` supprimés | voulu ou non ? |
+| E-2 | Engine | `mcf_monde` (nouvelle crate) | — | **prêt** (API validée par Game 2026-12-05) | étape 1 : sol, `nature_sol`, Id stables (unicité, correspondances) | après E-7 et l'exe |
+| G-1 | Game | `carte/` du jeu | non commité | **décidé** (Aroun, 2026-12-05) | suppression des 1 315 bâtiments VOULUE : on refait la carte, l'ancien bâti ne servait plus | Game commite la suppression (skill mcf-carte, sauvegarde avant) |
 | G-2 | Game | `assets/vehicles_plan/Aurex/Aurex_SM690R/` | non commité | en revue | validation artistique d'Aroun, puis livraison (`mcf-livraison-asset`) | — |
 | G-3 | Game | carte déménagée | `carte/demenagement`, PR #17 du jeu | fait | PR fusionnée | — |
 | G-4 | Game | `docs/` du jeu | PR #18 du jeu | fait | `docs/SUIVI_PROJET.md`, PR fusionnée | — |
 | G-5 | Game | `docs/17_JALON_2_PROPOSITION.md` | — | à faire | IP du VPS retirée du dépôt (lignes 7 et 144) | feu vert d'Aroun |
 | G-6 | Game | `docs/` du jeu | à venir | en cours | réponse d'Aroun à Q1 (forme du monde) inscrite, docs dépassées corrigées, liste des noms venus d'autres jeux | — |
-| G-7 | à attribuer | `carte/` : île nord-est | — | à faire | île remodelée (contour, routes, quartiers), 2-3 clins d'œil à GTA IV seulement, aucun calque | décision sur le bâti supprimé (G-1) |
+| G-7 | à attribuer | `carte/` : île nord-est | — | à faire | île remodelée (contour, routes, quartiers), 2-3 clins d'œil à GTA IV seulement, aucun calque | G-1 décidé |
 | G-8 | Game | `docs/` du jeu | — | à faire | catalogue du décor classé (fixe / cassable / mobile) + règles RP (réapparition, dégâts, amendes, métier de réparation) dans les décisions ouvertes | — |
 | T-1 | tool character | casquette, tissu, couture | — | **gelé** (Aroun, 2026-12-05) | — | — |
 | T-A | tool character | Studio : squelette Mixamo 52 os + clips Mixamo du jeu | consigne C-2026-12-05-T2 | en cours (priorité 1) | 5 clips joués dans le Studio et Blender, planche de poses | — |
 | T-B | tool character | Studio : tenue de base (t-shirt, pantalon, chaussures), skinnée seulement | C-2026-12-05-T2 | à faire (priorité 3) | aucune peau visible en idle, marche, course | T-A |
 | T-C | tool character | Studio : génération de personnages (base MPFB, homme et femme, visage, peau, cheveux, « Surprends-moi ») | C-2026-12-05-T2 | à faire (priorité 2) | 10 personnages crédibles et différents à la suite, captures au niveau de `perso_civil_h` | — |
 | T-D | tool character | Studio : export sans interface + livraison | C-2026-12-05-T1 | à faire | .glb + manifeste livrés (`mcf-livraison-asset`) | T-A, T-B |
+| R-1 | app-rtl | M0 : essai des plugins (diagnostic.rs, EssaiPlugins.vue) non compilé | non commité | en cours | `cargo test -p rtl_compagnon`, `types:gen` sans écart, commit | créneau de build (après l'exe) |
+| R-2 | app-rtl | M0 : APK debug sur téléphone, démarrage à froid, tableau des plugins | — | à faire | APK qui démarre chez Aroun, mesures notées | R-1, téléphone d'Aroun |
+| R-3 | app-rtl | A-17 : vérificateur TLS de la plateforme sur Android | — | décidé (Engine) | `rustls-platform-verifier` initialisé (JNI), test contre un certificat invalide = refus | avant l'environnement `test` |
+| R-4 | Aroun | A-14 dépôt distant + CI ; projet Firebase (push) | — | question à Aroun | — | — |
 
 ## Demandes d'Aroun non attribuées
 

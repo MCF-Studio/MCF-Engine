@@ -1,0 +1,177 @@
+# `mcf_monde` : charger un projet de carte pour le jeu (proposition d'API)
+
+État : **proposition** (2026-12-03), à valider avec la session Remember This Life avant d'écrire le code.
+
+## But
+
+Une seule façon de passer d'un **projet de carte** (dossier ouvert par `mcf_carte::Carte::ouvrir`, aujourd'hui
+`G:\MCF-Remember-this-life\carte`) à un **monde jouable** : terrain, routes, bâti, décor, eau. L'éditeur, le client
+et le serveur dédié s'en servent tous les trois. Aujourd'hui cette construction est enfermée dans l'éditeur
+(`conception/scene.rs`, `terrain_fin.rs`, `modeles.rs`, `decor.rs`, `meteo::FenetreFond`, murs de `promenade.rs`).
+
+Deux niveaux :
+- **sans rendu** (par défaut, sans Bevy rendu) : hauteur du sol, eau, emprises et collisions, requêtes spatiales.
+  C'est ce que charge le serveur dédié (autorité physique), et ce dont ont besoin les tests.
+- **feature `rendu`** : maillages, matériaux, modèles glTF, découpage en blocs, LOD. Le streaming par distance vient
+  plus tard (phase des bancs d'essai grosse carte) mais l'API le prévoit dès maintenant (blocs).
+
+## Ce qui ne bouge pas
+
+- `mcf_carte` reste le **modèle de données et l'édition** (validation, historique, dérivés). `mcf_monde` ne modifie
+  jamais une carte : il **lit** une `Carte` (ou un dossier) et produit un monde. Lecture seule de bout en bout.
+- Repère du moteur : Y en haut, avant = −Z, mètres ; nord = −Z.
+
+## API sans rendu (proposition)
+
+```rust
+/// Monde chargé depuis un projet de carte. Immuable une fois construit (partageable entre threads).
+pub struct Monde { /* privé */ }
+
+impl Monde {
+    /// Ouvre un dossier de projet (validation stricte de `mcf_carte`) et construit le monde.
+    pub fn ouvrir(dossier: &Path, options: &Options) -> Result<Monde, ErreurMonde>;
+    /// Construit depuis une carte déjà ouverte (l'éditeur : pas de relecture du disque).
+    pub fn depuis_carte(carte: &mut Carte, options: &Options) -> Result<Monde, ErreurMonde>;
+
+    // --- Informations
+    pub fn bornes(&self) -> [P2; 2];
+    pub fn niveau_eau(&self) -> Option<f64>;
+    pub fn revision(&self) -> u64;                 // change à chaque reconstruction
+
+    // --- Sol (terrain final, routes nivelées comprises, interpolé comme le maillage affiché)
+    pub fn hauteur(&self, p: P2) -> f64;
+    pub fn normale(&self, p: P2) -> Vec3;
+    pub fn nature_sol(&self, p: P2) -> NatureSol;  // route, trottoir, herbe, terre, sable… (pneus, pas, sons)
+    pub fn eau_en(&self, p: P2) -> Option<Eau>;    // mer / rivière : niveau, profondeur
+    /// Premier point du monde (sol, bâti, décor solide) touché par un rayon, à `t_max` m au plus.
+    pub fn rayon(&self, o: DVec3, d: DVec3, t_max: f64) -> Option<Impact>;
+
+    // --- Collisions (serveur et client identiques)
+    /// Murs (segments 2D + hauteurs) dans un rectangle : coupe des maillages `-col` des bâtiments modélisés,
+    /// empreinte des blocs, emprise du décor solide. Même source que la promenade de l'éditeur aujourd'hui.
+    pub fn murs_dans(&self, zone: Aabb2) -> impl Iterator<Item = &Mur>;
+    /// Volumes de collision 3D d'un bloc (pour la physique des véhicules : trait `mcf_vehicule::Sol` + obstacles).
+    pub fn collisions_bloc(&self, bloc: BlocId) -> &Collisions;
+
+    // --- Requêtes de jeu
+    pub fn batiment_en(&self, p: P2) -> Option<Id>;
+    pub fn batiments_dans(&self, zone: Aabb2) -> impl Iterator<Item = &BatimentMonde>;
+    pub fn routes_dans(&self, zone: Aabb2) -> impl Iterator<Item = &TronconMonde>; // axe, largeur, classe, nom
+    pub fn marqueurs(&self) -> &[Marqueur];        // points d'apparition, garages… (pack de marqueurs)
+
+    // --- Blocs (base du streaming)
+    pub fn bloc_de(&self, p: P2) -> BlocId;        // grille fixe, côté `relief::BLOC_TERRAIN`
+    pub fn blocs_dans(&self, zone: Aabb2) -> impl Iterator<Item = BlocId>;
+}
+
+pub struct Options {
+    /// Charger les collisions des modèles glTF (lit les `.glb` du bâti et du décor ; inutile pour un outil 2D).
+    pub collisions_modeles: bool,
+    /// Dossier racine des modèles (bibliothèque du jeu), lu en lecture seule, chemins confinés à ce dossier.
+    pub racine_modeles: PathBuf,
+    /// Plafonds (taille de fichier, triangles par modèle, nombre d'objets) : refus explicite au-delà.
+    pub limites: Limites,
+}
+```
+
+`Sol` de `mcf_vehicule` sera implémenté pour `Monde` (la conduite de l'éditeur arrête de copier des fenêtres de
+terrain).
+
+## API rendu (feature `rendu`, Bevy)
+
+```rust
+pub struct McfMondePlugin;                 // systèmes de construction et de mise à jour
+
+#[derive(Resource)]
+pub struct MondeCharge(pub Arc<Monde>);    // le monde affiché
+
+#[derive(Component)]
+pub struct BlocMonde(pub BlocId);          // entité racine d'un bloc (terrain, routes, bâti, décor)
+
+pub struct ReglagesRendu {
+    pub distance_vue: f32,                 // au-delà : bloc retiré (streaming, plus tard)
+    pub lod: ReglagesLod,                  // budgets de `rendu-lod-objets.md`
+    pub couches: RenderLayers,             // l'éditeur passe la couche 3D ; le jeu la couche par défaut
+}
+
+/// Événement : un bloc a été (re)construit — l'éditeur s'en sert pour ses surcouches.
+#[derive(Message)]
+pub struct BlocConstruit(pub BlocId);
+```
+
+L'éditeur garde ce qui lui est propre (Plan stylisé, gizmos, voile des quartiers, surbrillance des sélections) et
+demande à `mcf_monde` la 3D « réaliste ». Le jeu n'a que la 3D.
+
+## Modèle de permissions (qui voit quoi)
+
+- `mcf_monde` **lit** un dossier de carte et une racine de modèles ; il n'écrit rien, n'ouvre aucune connexion.
+- **Serveur dédié** : charge le monde complet sans rendu ; il est la seule autorité sur les collisions et positions.
+- **Client** : charge le même monde (même révision, vérifiée par hachage du projet à la connexion) pour l'affichage
+  et la prédiction ; il ne décide de rien.
+- **Éditeur** : seul à modifier la carte, via `mcf_carte` ; reconstruit le monde à partir de la carte en mémoire.
+- Pas de données de joueur dans le monde : bâtiments possédés, inventaires, etc. sont côté serveur de jeu, hors
+  `mcf_monde`.
+
+## Menaces et mesures
+
+| Menace | Mesure |
+| --- | --- |
+| Carte ou modèle piégé (fichier énorme, JSON profond, glb malformé) | validation de `mcf_carte` reprise telle quelle ; plafonds `Limites` (taille, triangles, objets) ; refus explicite, jamais de panique |
+| Chemin qui sort du dossier (`../`, lien symbolique) | chemins relatifs uniquement, confinés à `racine_modeles` / au dossier de carte, liens refusés (`verifier_pas_lien`) |
+| Code exécuté depuis une carte | aucun : données seulement (règle du projet) |
+| Client et serveur avec deux cartes différentes (triche, désync) | hachage du projet chargé, comparé à la connexion ; refus si différent |
+| Serveur à genoux au chargement (32 km) | construction par blocs, budget mesuré au banc d'essai, chargement paresseux des collisions par bloc |
+
+## Isolation entre projets
+
+Un `Monde` = un projet de carte. Aucun état global : deux mondes peuvent coexister (éditeur avec deux cartes,
+serveur qui en héberge plusieurs plus tard) ; aucun cache partagé entre mondes sauf les modèles glTF, en lecture
+seule et indexés par chemin confiné + hachage du contenu.
+
+## Étapes (une PR chacune, tests à chaque étape)
+
+1. Crate `mcf_monde` sans rendu : `Monde::depuis_carte`, `hauteur`, `normale`, `eau_en`, `nature_sol`, `bloc_de` ;
+   **identifiants stables** (§ « Identifiants stables » : unicité vérifiée au chargement, table de correspondance
+   lue) ; tests contre `carte_de_test`. Implémentation de `mcf_vehicule::Sol`. La conduite de l'éditeur passe par elle.
+2. Murs et collisions (code repris de `promenade.rs`, coupe des `-col`) ; la promenade passe par `mcf_monde`.
+   Volumes souterrains et étages : `sol_sous`, `rayon` et `murs_dans` les incluent. Zones typées.
+3. Feature `rendu` : terrain + routes par blocs (repris de `scene.rs` / `terrain_fin.rs`) ; l'éditeur l'utilise
+   pour sa 3D, captures avant / après identiques.
+4. Bâti et décor (repris de `modeles.rs`, `decor.rs`) ; décor dynamique (`objets_dynamiques`, fiches `.objet.json`).
+5. `mcf_server` charge un monde sans rendu ; mesure du temps et de la mémoire sur la carte de 32 km (résultats bruts).
+
+## Réponses de Remember This Life (2026-12-05) et décisions Engine
+
+API sans rendu acceptée par Game. Compléments décidés :
+
+### Identifiants stables (étape 1, bloquant pour le jeu)
+
+Le serveur de jeu attache des données persistantes aux `Id` (biens achetables, état du décor cassable, points de
+récolte). État actuel : les `Id` de `mcf_carte` sont déjà aléatoires sur 64 bits, écrits dans les fichiers et
+conservés quand on déplace ou modifie un élément. Règles ajoutées :
+1. **Un élément édité garde son `Id`** (déplacement, rotation, changement de modèle, passage d'un bloc à un autre).
+   Test de non-régression dans `mcf_carte` pour chaque opération de l'éditeur.
+2. **Unicité vérifiée au chargement** : deux éléments de même `Id` (fusion de deux branches Git) = erreur de
+   validation explicite, jamais un remplacement silencieux.
+3. **Régénération** (bâti procédural, réseau refait, import OSM) : les générateurs réutilisent l'`Id` de l'ancien
+   élément qu'ils remplacent (même emprise à plus de 50 %) ; sinon ils écrivent la paire `ancien → nouveau` (ou
+   `ancien → supprimé`) dans `carte/correspondances.json` (append-only, horodaté). `Monde` expose
+   `correspondance(id) -> Correspondance` ; le serveur de jeu migre ses données au chargement d'une révision.
+4. `Monde::empreinte_contenu()` : hachage du projet (déjà prévu pour la connexion).
+
+### Autres compléments
+
+- **Décor dynamique** : `objets_dynamiques_dans(aabb)` : instances `cassable` / `mobile`, `Id` stable, fiche
+  `.objet.json` validée (bornes de `objets-dynamiques.md`). Le `Monde` reste immuable ; l'état « cassé » est une
+  couche du serveur de jeu.
+- **Quartiers** : `quartier_en(p) -> Option<QuartierMonde>` (Id, famille, densité, nom). Adresses : plus tard.
+- **Souterrains et étages (ADR-008 du jeu)** : `sol_sous(p, y_max) -> Option<f64>` ; `rayon` et `murs_dans`
+  incluent les volumes souterrains et les planchers des bâtiments (étape 2).
+- **`nature_sol`** : enum `#[non_exhaustive]`, code `u8` stable (réseau, sauvegardes), jamais réutilisé :
+  `Asphalte=1, Beton=2, Paves=3, Gravier=4, Terre=5, Herbe=6, Sable=7, Boue=8, Bois=9, Metal=10, EauPeuProfonde=11`
+  (0 = inconnu). Neige : plus tard, avec la météo.
+- **Marqueurs** : type (chaîne bornée), `Id` stable, lacet, propriétés clé / valeur bornées (32 au plus, 64 octets
+  par clé, 256 par valeur).
+- **Zones typées** (étape 2) : polygone, type, `Id` stable, propriétés bornées ; `zone_en(p)`, `zones_dans(aabb)` ;
+  base : champ `zones` de `quartiers.json`. Polygones validés (fermés, sans auto-intersection, ≤ 4 096 sommets).
+- PNJ : rien. Distribution de la carte au client : sujet du launcher.

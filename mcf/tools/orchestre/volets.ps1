@@ -42,9 +42,12 @@ public static class McfClavier {
 }
 
 function Test-TitreSession([string]$titre, [string]$nom) {
-    # Titre de Claude Code : « <indicateur> <nom> ». Comparer la fin, sans l'indicateur d'activité.
+    # Titre de Claude Code : « <indicateur> <nom> », l'indicateur étant UN caractère non alphanumérique (◐, ✳, ?…).
+    # Comparaison EXACTE du nom : « ancien tool character » ne correspond pas à « tool character ».
     $t = $titre.Trim()
-    return ($t -eq $nom) -or $t.EndsWith(" $nom")
+    if ($t -ceq $nom) { return $true }
+    if ($t.Length -ne $nom.Length + 2 -or -not $t.EndsWith(" $nom", [StringComparison]::Ordinal)) { return $false }
+    return -not [char]::IsLetterOrDigit($t[0])
 }
 
 function Get-Volets([IntPtr]$fenetre) {
@@ -53,24 +56,27 @@ function Get-Volets([IntPtr]$fenetre) {
     return @($w.FindAll([Windows.Automation.TreeScope]::Descendants, $cond))
 }
 
-# Renvoie @{ Fenetre; Volet } du volet dont le titre est la session $nom, ou $null. Pour une fenêtre à plusieurs
-# volets, le titre ne montre que le volet actif : chaque volet reçoit le focus un instant, puis le focus revient.
-function Find-VoletSession([string]$nom) {
+# Renvoie TOUS les volets dont le titre est la session $nom (liste de @{ Fenetre; Volet; Actif }). Pour une fenêtre
+# à plusieurs volets, le titre ne montre que le volet actif : chaque volet reçoit le focus un instant, puis le focus
+# revient au volet actif d'origine. L'appelant ne tape que s'il y a exactement un volet (deux volets du même nom =
+# ambiguïté : ne rien taper).
+function Find-VoletsSession([string]$nom) {
+    $trouves = @()
     foreach ($f in [McfClavier]::Terminaux()) {
         $volets = Get-Volets $f
         if ($volets.Count -le 1) {
-            if ($volets.Count -eq 1 -and (Test-TitreSession ([McfClavier]::Titre($f)) $nom)) { return @{ Fenetre = $f; Volet = $volets[0] } }
+            if ($volets.Count -eq 1 -and (Test-TitreSession ([McfClavier]::Titre($f)) $nom)) { $trouves += @{ Fenetre = $f; Volet = $volets[0] } }
             continue
         }
         $actif = $volets | Where-Object { $_.Current.HasKeyboardFocus } | Select-Object -First 1
         foreach ($v in $volets) {
             try { $v.SetFocus() } catch { continue }
             Start-Sleep -Milliseconds 200
-            if (Test-TitreSession ([McfClavier]::Titre($f)) $nom) { return @{ Fenetre = $f; Volet = $v; Actif = $actif } }
+            if (Test-TitreSession ([McfClavier]::Titre($f)) $nom) { $trouves += @{ Fenetre = $f; Volet = $v; Actif = $actif } }
         }
         if ($actif) { try { $actif.SetFocus() } catch { } }
     }
-    return $null
+    return ,$trouves
 }
 
 # Volet revenu à l'invite PowerShell dans le dossier $dossier (claude n'y tourne plus).

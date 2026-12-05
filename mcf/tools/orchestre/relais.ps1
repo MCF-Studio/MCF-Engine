@@ -74,6 +74,9 @@ function Write-JournalUneFois([string]$cle, [string]$texte) {
 }
 
 while ($true) {
+  # Une erreur (fenêtre fermée pendant la lecture UI Automation, fichier pris) ne doit jamais arrêter le relais :
+  # elle est notée au journal et la boucle continue (relais trouvé mort le 2026-12-05 après 2 h 48, sans trace).
+  try {
     Get-ChildItem -LiteralPath $Relais -Filter '*.prompt.md' -ErrorAction SilentlyContinue | ForEach-Object {
         $fichier = $_
         $nom = $fichier.Name.Substring(0, $fichier.Name.Length - '.prompt.md'.Length)
@@ -86,12 +89,17 @@ while ($true) {
             # Session vivante : attendre qu'elle soit inactive, puis taper /clear et le prompt dans SON volet.
             $depuis = ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [int64]$s.statusUpdatedAt) / 1000
             if ($s.status -ne 'idle' -or $depuis -lt $AttenteIdle) { return }
-            $cible = Find-VoletSession $s.name
-            if (-not $cible -and $s.name -ne $nom) { $cible = Find-VoletSession $nom }
-            if (-not $cible) {
+            $cibles = Find-VoletsSession $s.name
+            if ($cibles.Count -eq 0 -and $s.name -ne $nom) { $cibles = Find-VoletsSession $nom }
+            if ($cibles.Count -eq 0) {
                 Write-JournalUneFois "$nom-volet" "$nom : volet introuvable (titre du terminal différent du nom). Taper « /rename $nom » dans son terminal. Prompt en attente."
                 return
             }
+            if ($cibles.Count -gt 1) {
+                Write-JournalUneFois "$nom-volet" "$nom : $($cibles.Count) volets portent ce nom. Fermer l'ancien ou le renommer. Prompt en attente."
+                return
+            }
+            $cible = $cibles[0]
             $archive = Get-ArchivePrompt $fichier $nom
             Send-DansVolet $cible @('/clear', "Prompt de reprise de la session précédente : lire le fichier $archive et l'exécuter tel quel.")
             Write-Journal "$nom : /clear et prompt de reprise tapés dans son volet ($archive)"
@@ -111,5 +119,8 @@ while ($true) {
         }
         $signales.Remove($nom); $signales.Remove("$nom-volet")
     }
+  } catch {
+    Write-JournalUneFois "erreur:$($_.Exception.Message)" "Erreur (relais toujours en marche) : $($_.Exception.Message) ligne $($_.InvocationInfo.ScriptLineNumber)"
+  }
     Start-Sleep -Seconds $Periode
 }
