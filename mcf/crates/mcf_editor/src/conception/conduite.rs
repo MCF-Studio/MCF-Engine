@@ -307,18 +307,99 @@ fn suivre(
     orbite.lacet += ecart * (temps.delta_secs() * 3.0).min(1.0);
 }
 
+/// Roues motrices d'un véhicule à deux essieux (essieu 0 = avant).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Entrainement {
+    Traction,
+    Propulsion,
+    /// Part du couple sur l'essieu avant, ]0, 1[.
+    QuatreRoues(f32),
+}
+
+/// Part avant proposée au passage en 4 roues motrices (celle de la démo : 40 / 60).
+const PART_AVANT_4RM: f32 = 0.4;
+
+impl Entrainement {
+    /// Entraînement de la fiche, `None` si elle n'a pas exactement deux essieux.
+    fn de(fiche: &Fiche) -> Option<Self> {
+        let [avant, arriere] = fiche.essieux.as_slice() else {
+            return None;
+        };
+        Some(match (avant.moteur, arriere.moteur) {
+            (true, false) => Self::Traction,
+            (false, true) => Self::Propulsion,
+            _ => Self::QuatreRoues(fiche.part_couple(0)),
+        })
+    }
+
+    fn parts(self) -> [f32; 2] {
+        match self {
+            Self::Traction => [1.0, 0.0],
+            Self::Propulsion => [0.0, 1.0],
+            Self::QuatreRoues(avant) => [avant, 1.0 - avant],
+        }
+    }
+}
+
+/// Choix des roues motrices (traction, propulsion, 4 roues motrices et répartition). Renvoie les parts du couple
+/// par essieu quand l'utilisateur change le choix.
+fn choisir_entrainement(ui: &mut egui::Ui, fiche: &Fiche) -> Option<[f32; 2]> {
+    let Some(actuel) = Entrainement::de(fiche) else {
+        ui.weak(format!(
+            "Roues motrices : réglées par la fiche ({} essieux)",
+            fiche.essieux.len()
+        ));
+        return None;
+    };
+    let mut voulu = actuel;
+    ui.horizontal(|ui| {
+        ui.label("Roues motrices :");
+        if ui
+            .selectable_label(actuel == Entrainement::Traction, "Traction")
+            .clicked()
+        {
+            voulu = Entrainement::Traction;
+        }
+        if ui
+            .selectable_label(actuel == Entrainement::Propulsion, "Propulsion")
+            .clicked()
+        {
+            voulu = Entrainement::Propulsion;
+        }
+        let quatre = matches!(actuel, Entrainement::QuatreRoues(_));
+        if ui.selectable_label(quatre, "4 roues motrices").clicked() && !quatre {
+            voulu = Entrainement::QuatreRoues(PART_AVANT_4RM);
+        }
+    });
+    if let Entrainement::QuatreRoues(avant) = actuel {
+        let mut pourcent = (avant * 100.0).round();
+        let curseur = ui.add(
+            egui::Slider::new(&mut pourcent, 10.0..=90.0)
+                .step_by(5.0)
+                .suffix(" % à l'avant")
+                .text("Répartition"),
+        );
+        if curseur.changed() {
+            voulu = Entrainement::QuatreRoues(pourcent / 100.0);
+        }
+    }
+    (voulu != actuel).then(|| voulu.parts())
+}
+
 /// Tableau de bord du véhicule conduit.
 pub fn tableau(
     mut contexts: EguiContexts,
     mut volume: ResMut<mcf_core::son_mobilite::VolumeMobilite>,
     conduite: Res<Conduite>,
     zone: Res<ZoneVues>,
-    voitures: Query<(&VehiculeSimule, &Preferences), With<VoitureEssai>>,
+    mut voitures: Query<(&mut VehiculeSimule, &Preferences), With<VoitureEssai>>,
+    mut erreur: Local<Option<String>>,
 ) -> Result {
-    let Some(Ok((v, prefs))) = conduite.voiture.map(|e| voitures.get(e)) else {
+    let Some(Ok((mut v, prefs))) = conduite.voiture.map(|e| voitures.get_mut(e)) else {
+        *erreur = None;
         return Ok(());
     };
-    let t = &v.0.transmission;
+    let t = v.0.transmission.clone();
     let rapport = match t.rapport_vise {
         -1 => "R".to_owned(),
         0 => "N".to_owned(),
@@ -347,6 +428,13 @@ pub fn tableau(
                 t.tr_min(),
                 if prefs.aides.abs { "oui" } else { "non" },
             ));
+            // Le choix vaut pour cette conduite : la suivante repart de la fiche du modèle.
+            if let Some(parts) = choisir_entrainement(ui, &v.0.fiche) {
+                *erreur = v.0.regler_transmission(&parts).err().map(|e| e.to_string());
+            }
+            if let Some(e) = erreur.as_deref() {
+                ui.colored_label(egui::Color32::from_rgb(230, 90, 80), format!("Refusé : {e}"));
+            }
             ui.label(
                 egui::RichText::new(
                     "Z / S gaz, frein · Q / D direction · Espace frein à main · B boîte · A / E rapports · L phares · \
@@ -357,4 +445,29 @@ pub fn tableau(
             );
         });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn berline() -> Vehicule {
+        let fiche = Fiche::lire(BERLINE.as_bytes()).expect("la berline de référence est valide");
+        Vehicule::nouveau(Arc::new(fiche), Vec3::ZERO, Quat::IDENTITY)
+    }
+
+    #[test]
+    fn traction_propulsion_et_quatre_roues_a_chaud() {
+        let mut v = berline();
+        assert_eq!(Entrainement::de(&v.fiche), Some(Entrainement::Traction));
+        for voulu in [
+            Entrainement::Propulsion,
+            Entrainement::QuatreRoues(0.4),
+            Entrainement::QuatreRoues(0.25),
+            Entrainement::Traction,
+        ] {
+            v.regler_transmission(&voulu.parts()).expect("fiche valide");
+            assert_eq!(Entrainement::de(&v.fiche), Some(voulu));
+        }
+    }
 }
