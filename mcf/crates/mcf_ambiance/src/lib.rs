@@ -1,11 +1,15 @@
 //! Ambiance MCF (chantier E-9, `mcf/docs/ambiance.md`) : lumière, particules, feu, ville de nuit.
 //!
+//! Étape A2 (provisoire) : particules maison ([`particules`]) et air chaud ([`particules::chaleur`]).
+//!
 //! Étape A1 : la lumière d'un feu qui vacille ([`LumiereVacillante`]), déterministe (même graine = même
 //! vacillement sur toutes les machines, rejouable pour une mesure). Les particules, les flammes et la ville de
 //! nuit viennent aux étapes A2 à A5.
 //!
 //! Règle du chantier : pas de matériau modifié à chaque image, pas d'allocation par image. Ici, seules l'intensité
 //! et la couleur d'une lumière changent.
+
+pub mod particules;
 
 use bevy::math::ops;
 use bevy::prelude::*;

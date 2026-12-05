@@ -9,8 +9,8 @@ publish.workspace = true
 
 [features]
 default = ["rendu"]
-# Lumières de la scène. Le serveur dédié s'en passe : `default-features = false` (aucune lumière, aucun rendu).
-rendu = ["bevy/bevy_light"]
+# Lumières, particules et air chaud (rendu 3D). Le serveur dédié s'en passe : `default-features = false` (aucune lumière, aucun rendu).
+rendu = ["bevy/bevy_light", "bevy/3d_bevy_render"]
 
 [dependencies]
 # `bevy_color` : la couleur d'une flamme reste une donnée lisible sans rendu (aucun GPU).
