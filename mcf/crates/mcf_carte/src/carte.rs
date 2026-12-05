@@ -969,7 +969,13 @@ impl Carte {
     fn derive_complet(&self) -> Derive {
         let profils = &self.manifeste.profils;
         let geo = geometrie::calculer(&self.reseau, profils);
-        let altitudes = relief::altitudes_reseau(&self.reseau, &geo, &self.relief, profils);
+        let altitudes = relief::altitudes_reseau(
+            &self.reseau,
+            &geo,
+            &self.relief,
+            profils,
+            self.manifeste.niveau_eau_m,
+        );
         // Les routes dessinent leur revêtement ; seul le relief sculpté porte leurs pentes.
         let mut terrain = self.relief.clone();
         let rivieres = self.profils_rivieres();
@@ -1015,6 +1021,7 @@ impl Carte {
             &geo,
             &self.relief,
             profils,
+            self.manifeste.niveau_eau_m,
             Some(&relief::Reprise {
                 geo: &d.geo,
                 altitudes: &d.altitudes,
