@@ -91,6 +91,7 @@ fn main() {
             McfVolPlugin,
         ))
         .insert_resource(Time::<Fixed>::from_hz(120.0))
+        .insert_resource(ClearColor(Color::srgb(0.53, 0.70, 0.88)))
         .insert_resource(FicheDemo(Arc::new(FicheVol::h5_sparrow())))
         .insert_resource(args)
         .add_systems(Startup, scene)
@@ -363,8 +364,12 @@ fn texte(
     let m = &a.mesures;
     texte.0 = format!(
         "aide {} | hauteur {:.1} m | {:.0} km/h | vario {:+.1} m/s | rotor {:.0} % | turbine {:.0} % {} | collectif {:.2} | contacts {}\n\
-         Maj/Ctrl collectif, Z/S tangage, Q/D roulis, A/E palonnier, Tab aide, T turbine, R départ",
-        niveau.nom(),
+         Maj/Ctrl collectif, Z/S tangage, Q/D roulis, A/E palonnier, Tab aide, T turbine, R depart",
+        match *niveau {
+            NiveauAide::Assiste => "assiste",
+            NiveauAide::Intermediaire => "intermediaire",
+            NiveauAide::Realiste => "realiste",
+        },
         a.origine().y,
         Vec3::new(v.x, 0.0, v.z).length() * 3.6,
         v.y,
