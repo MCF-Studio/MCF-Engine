@@ -1,0 +1,25 @@
+[package]
+name = "mcf_monde"
+description = "Monde jouable construit depuis un projet de carte : sol, nature du sol, eau, blocs, identifiants stables (lecture seule)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["vehicule"]
+# Sol de la physique des véhicules (`mcf_vehicule::Sol`) : tire Bevy sans rendu (math, ECS). Un outil 2D s'en passe
+# avec `default-features = false`.
+vehicule = ["dep:mcf_vehicule", "dep:bevy"]
+
+[dependencies]
+mcf_carte.workspace = true
+mcf_geo.workspace = true
+thiserror.workspace = true
+# Déjà dans l'arbre de dépendances : aucune nouvelle crate.
+bevy = { workspace = true, optional = true, features = ["std"] }
+mcf_vehicule = { workspace = true, optional = true }
+
+[lints]
+workspace = true

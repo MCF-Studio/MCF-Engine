@@ -1,6 +1,7 @@
 # `mcf_monde` : charger un projet de carte pour le jeu (proposition d'API)
 
-État : **proposition** (2026-12-03), à valider avec la session Remember This Life avant d'écrire le code.
+État : API validée par Remember This Life (2026-12-05). **Étape 1 faite** (2026-12-05, crate `mcf/crates/mcf_monde`) :
+voir « Étape 1 : ce qui est fait » en fin de document. Prochaine : étape 2 (murs et collisions).
 
 ## But
 
@@ -175,3 +176,50 @@ conservés quand on déplace ou modifie un élément. Règles ajoutées :
 - **Zones typées** (étape 2) : polygone, type, `Id` stable, propriétés bornées ; `zone_en(p)`, `zones_dans(aabb)` ;
   base : champ `zones` de `quartiers.json`. Polygones validés (fermés, sans auto-intersection, ≤ 4 096 sommets).
 - PNJ : rien. Distribution de la carte au client : sujet du launcher.
+
+## Étape 1 : ce qui est fait (2026-12-05)
+
+API réelle (écarts avec la proposition ci-dessus en gras) :
+
+- `Monde::ouvrir(dossier, &Options)`, `Monde::depuis_carte(&mut Carte, &Options)`. `Options` est vide pour l'instant
+  (`#[non_exhaustive]`, `Default`) : collisions des modèles, racine et plafonds arrivent à l'étape 2.
+- `hauteur(p)` : sol **affiché** (triangles de `Relief::hauteur_maillage`) ; hors carte, bord prolongé.
+  `normale(p) -> [f64; 3]` (**pas de `Vec3`** : la crate n'exige pas Bevy) : normale du triangle sous `p`.
+- `eau_en(p) -> Option<Eau>` : mer (niveau de la carte) et rivières (profil de l'eau, largeur du plan d'eau) ; la
+  surface la plus haute l'emporte ; `Eau { genre: Mer | Riviere(Id), niveau, profondeur }`.
+- `nature_sol(p) -> NatureSol`, dans l'ordre du rendu (`materiau_meteo.wesl`) : peinture manuelle (couverture
+  ≥ 0,5), puis revêtement des routes (sans les marquages), puis terrain nu = **herbe** (seul matériau affiché hors
+  revêtement aujourd'hui). Eau ≤ 0,5 m : `EauPeuProfonde` ; plus profond : nature du fond. Hors carte : `Inconnu`.
+  **Codes ajoutés** : `Dalles = 12`, `PierreQuai = 13` (revêtements peints de `mcf_carte`), codes 0 à 11 inchangés.
+- `adherence(p, mouillage)` : route ou herbe, mêlée à la peinture selon sa couverture (comme le rendu).
+- `bloc_de(p) -> Option<BlocId>` (**`None` hors carte**, au lieu d'un bloc borné), `blocs_dans(a, b)`,
+  `rectangle_bloc(b)` ; bloc = `BLOC_TERRAIN` échantillons (128 m sur la carte du jeu).
+- Identifiants : `genre_id(id)`, `nb_ids()`, `correspondance(id) -> Present | Remplace { par, genre } | Supprime |
+  Inconnu`. Un élément présent l'emporte sur une ancienne entrée de la table (annulation dans l'éditeur) ; un
+  remplaçant final absent de la carte donne `Supprime`.
+- Feature `vehicule` (par défaut) : `SolMonde { monde: Arc<Monde>, mouillage }` implémente `mcf_vehicule::Sol`
+  (marche à pas de demi-maille puis dichotomie : un rayon qui traverse une butte n'est pas manqué).
+- La conduite de l'éditeur passe par `SolMonde` (plus de fenêtre de terrain recopiée). Effet visible : adhérence de
+  l'herbe 0,55 au lieu de 1,0 partout.
+
+Changements dans `mcf_carte` :
+- `Derive::terrain` devient `Arc<Relief>` : le monde partage le terrain final sans copie (256 Mo sur la carte de
+  32 km au pas de 4 m) ; une retouche suivante le recopie une fois si un monde vit encore (copie à l'écriture).
+- `Carte::derive_a_jour()` : lecture des dérivés sans recalcul.
+- Lecture JSON : **clé en double refusée** dans tout objet (règle 2, fusion Git mal résolue), avant la lecture typée.
+- `correspondances.json` : format `mcfcorrespondances` v1 (`correspondances.rs`), facultatif, validé (en-tête,
+  ≤ 200 000 entrées, ≤ 16 Mo, horodatage, un seul remplacement par ancien `Id`, pas de boucle). Les générateurs ne
+  l'écrivent pas encore (règle 3 : à faire avec le prochain générateur touché).
+- Unicité **entre collections** (nœud, tronçon, ligne électrique, quartier, zone, contour, référence, marqueur,
+  rivière, grotte, bâtiment, décor) et `Id` nul refusés à la construction du monde, pas à l'ouverture de la carte
+  (l'éditeur ouvre toujours une carte ancienne).
+
+Pas fait à l'étape 1 : `empreinte_contenu()` (hachage du projet, avec le serveur à l'étape 5), tests de la règle 1
+pour chaque opération de l'éditeur, index des rivières (parcours linéaire, peu de rivières aujourd'hui), objets des
+calques `.mcfmap`.
+
+Mesures brutes (carte du jeu, 32 × 32 km, pas de 4 m, profil dev `opt-level = 1`, Ryzen 7 3700X) :
+`Carte::ouvrir` 128 s (existant de `mcf_carte`, 15 625 tuiles PNG : à mesurer en release, étape 5) ; dérivés
+233 ms ; `Monde::depuis_carte` 68 ms ; 340 identifiants, aucun en double ; 4 176 triangles de route ;
+160 000 requêtes hauteur + nature en 42 ms (0,27 µs par point). Commande : test ignoré `carte_du_jeu`
+(`MCF_CARTE_JEU=<dossier>`).

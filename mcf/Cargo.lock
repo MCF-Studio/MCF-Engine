@@ -5718,6 +5718,7 @@ dependencies = [
  "mcf_core",
  "mcf_geo",
  "mcf_meteo",
+ "mcf_monde",
  "mcf_navire",
  "mcf_scene",
  "mcf_ui",
@@ -5778,6 +5779,17 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "mcf_bench",
+]
+
+[[package]]
+name = "mcf_monde"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "mcf_carte",
+ "mcf_geo",
+ "mcf_vehicule",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

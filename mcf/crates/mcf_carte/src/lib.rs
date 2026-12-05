@@ -9,6 +9,7 @@ pub mod carte_de_test;
 pub mod catalogue;
 pub mod contours;
 pub mod conversion;
+pub mod correspondances;
 pub mod decor;
 pub mod export;
 pub mod gabarits;

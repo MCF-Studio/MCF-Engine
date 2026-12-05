@@ -416,37 +416,20 @@ const DEMI_FENETRE_FOND_M: f32 = 1000.0;
 const RECENTRAGE_FOND_M: f32 = 600.0;
 
 /// Copie d'une fenêtre carrée du terrain final (fonction pure, partagée avec une tâche de fond ou la physique) :
-/// bilinéaire, bornée à la fenêtre. Sert au rivage (`SourceFond`) et au sol des véhicules (`conduite`).
+/// bilinéaire, bornée à la fenêtre. Sert au rivage (`SourceFond`). Le sol des véhicules vient de `mcf_monde`.
 pub(super) struct FenetreFond {
     origine: Vec2,
     pas: f32,
     n: usize,
     h: Vec<f32>,
-    /// Interpolation du maillage affiché (triangles de `Relief::hauteur_maillage`, fenêtre calée sur la grille du
-    /// relief) au lieu de la bilinéaire : pour ce qui doit toucher le sol affiché (roues).
-    maillage: bool,
 }
 
 impl FenetreFond {
     /// Copie le terrain autour de `centre` sur `demi` mètres de part et d'autre, au pas du relief.
     pub(super) fn copier(terrain: &mcf_carte::relief::Relief, centre: Vec2, demi: f32) -> Self {
-        Self::copier_mode(terrain, centre, demi, false)
-    }
-
-    /// Comme [`Self::copier`], mais calée sur la grille du relief et interpolée comme le maillage affiché.
-    pub(super) fn copier_maillage(terrain: &mcf_carte::relief::Relief, centre: Vec2, demi: f32) -> Self {
-        Self::copier_mode(terrain, centre, demi, true)
-    }
-
-    fn copier_mode(terrain: &mcf_carte::relief::Relief, centre: Vec2, demi: f32, maillage: bool) -> Self {
         let pas = (terrain.resolution as f32).max(1.0);
         let n = ((2.0 * demi / pas) as usize + 1).clamp(2, 2048);
-        let mut origine = centre - Vec2::splat(demi);
-        if maillage {
-            // Calée sur la grille : les échantillons copiés sont ceux du relief, les triangles aussi.
-            let o = Vec2::new(terrain.origine[0] as f32, terrain.origine[1] as f32);
-            origine = o + ((origine - o) / pas).floor() * pas;
-        }
+        let origine = centre - Vec2::splat(demi);
         let mut h = Vec::with_capacity(n * n);
         for k in 0..n {
             for i in 0..n {
@@ -454,19 +437,7 @@ impl FenetreFond {
                 h.push(terrain.hauteur([f64::from(p.x), f64::from(p.y)]) as f32);
             }
         }
-        Self {
-            origine,
-            pas,
-            n,
-            h,
-            maillage,
-        }
-    }
-
-    /// Contient `p` à `marge` mètres du bord près ?
-    pub(super) fn couvre(&self, p: Vec2, marge: f32) -> bool {
-        let fin = self.origine + Vec2::splat((self.n - 1) as f32 * self.pas);
-        p.cmpge(self.origine + marge).all() && p.cmple(fin - marge).all()
+        Self { origine, pas, n, h }
     }
 
     pub(super) fn hauteur(&self, x: f32, z: f32) -> f32 {
@@ -475,16 +446,6 @@ impl FenetreFond {
         let (i, k) = ((f.x as usize).min(self.n - 2), (f.y as usize).min(self.n - 2));
         let (tx, tz) = (f.x - i as f32, f.y - k as f32);
         let g = |a: usize, b: usize| self.h[b * self.n + a];
-        if self.maillage {
-            // Mêmes triangles que `Relief::hauteur_maillage` (diagonale de (i + 1, k) à (i, k + 1)).
-            return if tx + tz <= 1.0 {
-                g(i, k) + (g(i + 1, k) - g(i, k)) * tx + (g(i, k + 1) - g(i, k)) * tz
-            } else {
-                g(i + 1, k + 1)
-                    + (g(i, k + 1) - g(i + 1, k + 1)) * (1.0 - tx)
-                    + (g(i + 1, k) - g(i + 1, k + 1)) * (1.0 - tz)
-            };
-        }
         let a = g(i, k) + (g(i + 1, k) - g(i, k)) * tx;
         let b = g(i, k + 1) + (g(i + 1, k + 1) - g(i, k + 1)) * tx;
         a + (b - a) * tz

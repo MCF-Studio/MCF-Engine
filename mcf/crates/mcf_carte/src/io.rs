@@ -88,7 +88,86 @@ fn lire_borne(chemin: &Path, max: u64) -> Result<Vec<u8>, String> {
 
 fn lire_json<T: DeserializeOwned>(chemin: &Path, max: u64) -> Result<T, String> {
     let octets = lire_borne(chemin, max)?;
+    // serde_json garde la dernière valeur d'une clé répétée : une fusion Git mal résolue (deux éléments de même
+    // identifiant dans un objet) remplacerait un élément en silence. Refus explicite avant la lecture typée.
+    serde_json::from_slice::<SansCleEnDouble>(&octets)
+        .map_err(|e| erreur(chemin, format!("JSON refusé : {e}")))?;
     serde_json::from_slice(&octets).map_err(|e| erreur(chemin, format!("JSON refusé : {e}")))
+}
+
+/// Parcours d'un document JSON qui refuse un objet où une clé apparaît deux fois. La profondeur reste bornée par
+/// la limite de récursion de serde_json (128).
+struct SansCleEnDouble;
+
+impl<'de> serde::Deserialize<'de> for SansCleEnDouble {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(VisiteurSansDouble)
+    }
+}
+
+struct VisiteurSansDouble;
+
+impl<'de> serde::de::Visitor<'de> for VisiteurSansDouble {
+    type Value = SansCleEnDouble;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("une valeur JSON")
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(SansCleEnDouble)
+    }
+    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(SansCleEnDouble)
+    }
+    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(SansCleEnDouble)
+    }
+    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(SansCleEnDouble)
+    }
+    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(SansCleEnDouble)
+    }
+    fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+        Ok(SansCleEnDouble)
+    }
+    fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+        Ok(SansCleEnDouble)
+    }
+    fn visit_some<D: serde::Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+        serde::Deserialize::deserialize(d)
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut s: A) -> Result<Self::Value, A::Error> {
+        while s.next_element::<SansCleEnDouble>()?.is_some() {}
+        Ok(SansCleEnDouble)
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Self::Value, A::Error> {
+        let mut vues = std::collections::HashSet::new();
+        while let Some(cle) = m.next_key::<String>()? {
+            m.next_value::<SansCleEnDouble>()?;
+            if !vues.insert(cle) {
+                return Err(serde::de::Error::custom("clé en double dans un objet"));
+            }
+        }
+        Ok(SansCleEnDouble)
+    }
+}
+
+/// Table des correspondances d'identifiants (`correspondances.json`, facultative : absente = vide). Voir
+/// [`crate::correspondances`].
+pub fn lire_correspondances(dossier: &Path) -> Result<crate::correspondances::Correspondances, String> {
+    let chemin = dossier.join(crate::correspondances::FICHIER);
+    match fs::symlink_metadata(&chemin) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(crate::correspondances::Correspondances::default());
+        }
+        Err(e) => return Err(erreur(&chemin, e)),
+        Ok(_) => {}
+    }
+    let c: crate::correspondances::Correspondances = lire_json(&chemin, crate::correspondances::MAX_OCTETS)?;
+    c.valider().map_err(|e| erreur(&chemin, e))?;
+    Ok(c)
 }
 
 fn ecrire_json<T: Serialize>(chemin: &Path, v: &T) -> Result<(), String> {
@@ -618,6 +697,44 @@ mod tests {
         )
         .expect("écrire");
         assert!(Carte::ouvrir(&d).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Deux éléments de même identifiant dans un objet JSON (fusion Git mal résolue) : refus, jamais un
+    /// remplacement silencieux. Les correspondances absentes donnent une table vide ; présentes, elles sont validées.
+    #[test]
+    fn cle_en_double_refusee_et_correspondances() {
+        let d = dossier_test("doublon");
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 512.0)).expect("carte");
+        let m = c
+            .poser_marqueur("Départ", ("carte_spawn", [60, 200, 90]), [10.0, -20.0])
+            .expect("marqueur");
+        c.enregistrer(Some(&d)).expect("enregistrer");
+        assert!(Carte::ouvrir(&d).is_ok());
+        let chemin = d.join("paysage.json");
+        let texte = fs::read_to_string(&chemin).expect("lire");
+        let debut = texte.find(&format!("\"{m}\"")).expect("clé du marqueur");
+        let fin = debut + texte[debut..].find('}').expect("fin du marqueur") + 1;
+        let double = format!("{},{}{}", &texte[..fin], &texte[debut..fin], &texte[fin..]);
+        fs::write(&chemin, double).expect("écrire");
+        let e = Carte::ouvrir(&d).expect_err("doublon refusé");
+        assert!(e.contains("clé en double"), "{e}");
+        fs::write(&chemin, texte).expect("écrire");
+
+        assert!(lire_correspondances(&d).expect("absent").entrees.is_empty());
+        let fichier = d.join(crate::correspondances::FICHIER);
+        fs::write(
+            &fichier,
+            r#"{"format":"mcfcorrespondances","version":1,"entrees":[{"ancien":"0000000000000001","nouveau":"0000000000000002","date":"2026-12-05T10:00:00Z"}]}"#,
+        )
+        .expect("écrire");
+        assert_eq!(lire_correspondances(&d).expect("lu").entrees.len(), 1);
+        fs::write(
+            &fichier,
+            r#"{"format":"mcfcorrespondances","version":1,"entrees":[{"ancien":"0000000000000001","nouveau":"0000000000000001","date":"2026-12-05T10:00:00Z"}]}"#,
+        )
+        .expect("écrire");
+        assert!(lire_correspondances(&d).is_err());
         let _ = fs::remove_dir_all(&d);
     }
 

@@ -393,6 +393,9 @@ Industrialiser ce que la phase 2 a prototypé (détail dans `rendu-lod-objets.md
   mémoire.
 - **Occlusion culling** activé là où il est mesuré utile (ville, intérieurs) ; portails pour les intérieurs.
 - Budgets affichés dans l'éditeur, alerte si un calque les dépasse.
+- **`mcf_monde`** (`mcf/docs/mcf-monde.md`) : une seule construction carte → monde pour l'éditeur, le client et le
+  serveur. Étape 1 faite le 2026-12-05 (sol, nature du sol, eau, blocs, identifiants stables, sol des véhicules ;
+  la conduite de l'éditeur l'utilise). Étapes 2 à 5 : collisions, rendu par blocs, bâti et décor, serveur.
 
 ---
 
