@@ -30,6 +30,7 @@ use std::time::Duration;
 use bevy::{
     asset::io::{AssetSourceBuilder, file::FileAssetReader},
     math::ops,
+    pbr::ScreenSpaceTransmission,
     prelude::*,
 };
 use bevy_egui::{EguiContexts, egui};
@@ -84,7 +85,7 @@ impl Plugin for ConduitePlugin {
         .init_resource::<Conduite>()
         .add_systems(
             Update,
-            (basculer, reglages, suivre, vent)
+            (basculer, reglages, suivre, vent, transmission)
                 .chain()
                 .in_set(crate::moteur::CARTE),
         );
@@ -173,6 +174,19 @@ pub fn surface_effets(nature: NatureSol, mouillage: f32) -> SurfaceEffets {
         NatureSol::EauPeuProfonde => SurfaceEffets::Eau { quantite: 1.0 },
         _ if mouillage > 0.2 => SurfaceEffets::Eau { quantite: mouillage },
         _ => SurfaceEffets::Dure,
+    }
+}
+
+/// La vue 3D reçoit la texture de transmission d'écran (l'air chaud au-dessus du capot la relit). Coût nul tant
+/// qu'aucun matériau transmissif n'est visible (Bevy ne copie l'image que s'il y en a un).
+fn transmission(
+    mut commands: Commands,
+    cameras: Query<(Entity, &super::camera::Vue), (With<Camera3d>, Without<ScreenSpaceTransmission>)>,
+) {
+    for (e, vue) in &cameras {
+        if *vue == super::camera::Vue::Perspective {
+            commands.entity(e).insert(ScreenSpaceTransmission::default());
+        }
     }
 }
 

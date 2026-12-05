@@ -6,6 +6,9 @@
 //! quad couvre l'écran, plus une copie de l'image opaque par Bevy quand au moins un quad est visible. Le quad est
 //! masqué (`Visibility::Hidden`) quand l'intensité est nulle : ni copie, ni coût.
 //!
+//! La caméra doit porter `ScreenSpaceTransmission` (Bevy 0.20 ne la met pas par défaut) : sans elle, le quad ne
+//! dessine rien.
+//!
 //! Pas de matériau modifié à chaque image : l'intensité passe par le [`MeshTag`] de l'entité (0 à 1 000) et le temps
 //! par les globales de Bevy.
 

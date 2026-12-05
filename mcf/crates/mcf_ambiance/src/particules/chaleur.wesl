@@ -3,7 +3,9 @@
 // Sommets : position = coin du quad unité (±0,5), uv = coin (−1..1). Taille : échelle du Transform.
 // Intensité : MeshTag de l'entité (0 à 1 000).
 
-import bevy_pbr::render::mesh_view_bindings::{view, globals, view_transmission_texture, view_transmission_sampler};
+// La texture de transmission n'existe que si la caméra a `ScreenSpaceTransmission` : sans elle, rien n'est dessiné.
+import bevy_pbr::render::mesh_view_bindings as vb;
+import bevy_pbr::render::mesh_view_bindings::{view, globals};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag};
 
 struct Sommet {
@@ -75,15 +77,22 @@ fn fragment(i: VersFragment) -> @location(0) vec4<f32> {
         + 0.5 * vec2<f32>(bruit(p * 7.0 + 5.0) - 0.5, bruit(p * 7.0 + vec2<f32>(2.7, 9.3)) - 0.5);
     // Décalage apparent : au plus 1 cm d'air, converti en pixels, borné à 12 px.
     let ecart_px = clamp(n * 2.0 * 0.01 * i.intensite * masque * i.px_par_m, vec2<f32>(-12.0), vec2<f32>(12.0));
-    // `clip.xy` : pixels de la cible entière (viewport compris), comme la texture de transmission.
-    let taille = vec2<f32>(textureDimensions(view_transmission_texture));
-    let fond = textureSampleLevel(
-        view_transmission_texture,
-        view_transmission_sampler,
-        (i.clip.xy + ecart_px) / taille,
-        0.0,
-    );
     // Fondu sur les bords : sans décalage, l'image relue est l'image d'origine (aucune couture).
     let a = masque * saturate(i.intensite * 3.0);
-    return vec4<f32>(fond.rgb * a, a);
+    var sortie = vec4<f32>(0.0);
+    @if(VIEW_TRANSMISSION_TEXTURE) {
+        // `clip.xy` : pixels de la cible entière (viewport compris), comme la texture de transmission.
+        let taille = vec2<f32>(textureDimensions(vb::view_transmission_texture));
+        let fond = textureSampleLevel(
+            vb::view_transmission_texture,
+            vb::view_transmission_sampler,
+            (i.clip.xy + ecart_px) / taille,
+            0.0,
+        );
+        sortie = vec4<f32>(fond.rgb * a, a);
+    }
+    if (sortie.a <= 0.0) {
+        discard;
+    }
+    return sortie;
 }

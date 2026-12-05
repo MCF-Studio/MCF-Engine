@@ -4,7 +4,8 @@
 //!
 //! Terrain plat : asphalte à l'ouest (x < 0), terre à l'est (x ≥ 0). Conduite automatique, caméra fixée au véhicule.
 //! Scénarios (`--scenario`) :
-//! - `burn` : burn à l'arrêt sur l'asphalte (frein à main sur l'arrière, traction pied au plancher, aides coupées) ;
+//! - `burn` : burn sur l'asphalte, pied au plancher en 1re, aides coupées ; la caisse est tenue sur place (comme
+//!   sur un banc : la démo annule son déplacement après chaque pas), les roues motrices patinent ;
 //! - `capot` : moteur à 125 °C au ralenti, vue sur le capot devant un mur à damier (`--sans-chaleur` : sans l'air
 //!   chaud, pour comparer) ;
 //! - `terre30`, `terre70` : ligne droite sur la terre à 30 ou 70 km/h ;
@@ -27,7 +28,7 @@ use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::atmosphere::ScatteringMedium;
 use bevy::light::light_consts::lux;
 use bevy::light::{Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfigBuilder};
-use bevy::pbr::AtmosphereSettings;
+use bevy::pbr::{AtmosphereSettings, ScreenSpaceTransmission};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -38,8 +39,8 @@ use mcf_bench::{BenchPlugin, BenchSettings};
 use mcf_vehicule::fiche::BERLINE;
 use mcf_vehicule::{
     Commandes, EffetsVehicule, Fiche, McfVehiculeEffetsPlugin, McfVehiculePlugin, McfVehiculeRenduPlugin,
-    ModeBoite, Preferences, RoueVisuelle, SolEffets, SolPlan, SolVehicules, SurfaceEffets, VehiculeAuto,
-    VehiculeSimule,
+    ModeBoite, Preferences, RoueVisuelle, SimulationVehicules, SolEffets, SolPlan, SolVehicules,
+    SurfaceEffets, VehiculeAuto, VehiculeSimule,
 };
 
 /// Modèle par défaut (hors du dépôt moteur : chargé par son chemin, jamais copié).
@@ -229,6 +230,7 @@ fn main() {
         .insert_resource(args)
         .add_systems(Startup, scene)
         .add_systems(Update, (conduire, camera, entretenir, texte, capture))
+        .add_systems(FixedUpdate, tenir_sur_place.after(SimulationVehicules))
         .run();
 }
 
@@ -267,6 +269,8 @@ fn scene(
         AtmosphereEnvironmentMapLight::default(),
         // Profondeur disponible : particules douces.
         DepthPrepass,
+        // Texture de transmission d'écran : l'air chaud la relit.
+        ScreenSpaceTransmission::default(),
     ));
     // Sol : asphalte (x < 0) et terre (x ≥ 0), 400 m de long.
     let plan = maillages.add(Plane3d::default().mesh().size(200.0, 400.0));
@@ -321,7 +325,11 @@ fn scene(
         }
     }
     let preferences = Preferences {
-        boite: ModeBoite::Auto,
+        boite: if args.scenario == Scenario::Burn {
+            ModeBoite::Manuelle
+        } else {
+            ModeBoite::Auto
+        },
         aides: mcf_vehicule::Aides {
             abs: args.scenario != Scenario::Burn,
             antipatinage: args.scenario != Scenario::Burn,
@@ -416,8 +424,9 @@ fn conduire(args: Res<Args>, mut voitures: Query<(&VehiculeSimule, &mut Commande
         match args.scenario {
             Scenario::Burn => {
                 c.accelerateur = 1.0;
-                c.frein_a_main = 1.0;
+                c.frein_a_main = 0.0;
                 c.frein = 0.0;
+                c.rapport = Some(1);
             }
             Scenario::Capot | Scenario::Mesure => {
                 c.accelerateur = 0.0;
@@ -431,6 +440,22 @@ fn conduire(args: Res<Args>, mut voitures: Query<(&VehiculeSimule, &mut Commande
                 c.direction = 0.0;
             }
         }
+    }
+}
+
+/// Burn : la caisse reste sur place (déplacement horizontal annulé après chaque pas), les roues tournent.
+fn tenir_sur_place(args: Res<Args>, mut voitures: Query<&mut VehiculeSimule, With<Pilote>>) {
+    if args.scenario != Scenario::Burn {
+        return;
+    }
+    let (depart, _) = args.depart();
+    for mut v in &mut voitures {
+        let o = v.0.origine();
+        let ecart = Vec3::new(depart.x - o.x, 0.0, depart.z - o.z);
+        v.0.centre += ecart;
+        v.0.vitesse.x = 0.0;
+        v.0.vitesse.z = 0.0;
+        v.0.vitesse_angulaire.y = 0.0;
     }
 }
 
@@ -504,7 +529,7 @@ fn texte(
     };
     let t = effets.map_or(0.0, |e| e.temperature_c);
     let ligne = format!(
-        "{:.0} km/h · {:.0} tr/min · moteur {:.0} °C · particules {} / {} · simulation {:.3} ms · maillage {:.3} ms",
+        "{:.0} km/h | {:.0} tr/min | moteur {:.0} C | particules {} / {} | simulation {:.3} ms | maillage {:.3} ms",
         v.0.vitesse_avant() * 3.6,
         v.0.transmission.tr_min(),
         t,
