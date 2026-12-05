@@ -354,10 +354,16 @@ fn choisir_entrainement(ui: &mut egui::Ui, fiche: &Fiche) -> Option<[f32; 2]> {
     let mut voulu = actuel;
     ui.horizontal(|ui| {
         ui.label("Roues motrices :");
-        if ui.selectable_label(actuel == Entrainement::Traction, "Traction").clicked() {
+        if ui
+            .selectable_label(actuel == Entrainement::Traction, "Traction")
+            .clicked()
+        {
             voulu = Entrainement::Traction;
         }
-        if ui.selectable_label(actuel == Entrainement::Propulsion, "Propulsion").clicked() {
+        if ui
+            .selectable_label(actuel == Entrainement::Propulsion, "Propulsion")
+            .clicked()
+        {
             voulu = Entrainement::Propulsion;
         }
         let quatre = matches!(actuel, Entrainement::QuatreRoues(_));
