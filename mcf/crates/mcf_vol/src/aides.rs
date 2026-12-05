@@ -49,6 +49,8 @@ pub struct EtatAides {
     pub integrale_vz: f32,
     /// Intégrale de l'écart de vitesse de lacet (rad).
     pub integrale_lacet: f32,
+    /// Intégrale de l'écart de vitesse angulaire (roulis, tangage), niveau intermédiaire (rad).
+    pub integrale_taux: Vec2,
 }
 
 /// Assiette lue dans l'orientation : (tangage, roulis) en radians ; tangage > 0 = nez en haut, roulis > 0 =
@@ -65,7 +67,9 @@ pub fn assiette(rotation: Quat) -> (f32, f32) {
 /// Repère horizontal du cap : (avant, droite), unitaires et horizontaux.
 pub fn repere_cap(rotation: Quat) -> (Vec3, Vec3) {
     let avant = rotation * Vec3::NEG_Z;
-    let avant = Vec3::new(avant.x, 0.0, avant.z).try_normalize().unwrap_or(Vec3::NEG_Z);
+    let avant = Vec3::new(avant.x, 0.0, avant.z)
+        .try_normalize()
+        .unwrap_or(Vec3::NEG_Z);
     (avant, avant.cross(Vec3::Y))
 }
 

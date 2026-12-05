@@ -30,10 +30,7 @@ struct Args {
 
 impl Args {
     fn lire() -> Result<Self, String> {
-        let mut a = Self {
-            a: 12.0,
-            ..default()
-        };
+        let mut a = Self { a: 12.0, ..default() };
         let mut it = std::env::args().skip(1);
         while let Some(x) = it.next() {
             match x.as_str() {
@@ -302,9 +299,8 @@ fn piloter(
         *c = CommandesVol::default();
         return;
     }
-    let axe = |plus: KeyCode, moins: KeyCode| {
-        (touches.pressed(plus) as i32 - touches.pressed(moins) as i32) as f32
-    };
+    let axe =
+        |plus: KeyCode, moins: KeyCode| (touches.pressed(plus) as i32 - touches.pressed(moins) as i32) as f32;
     let monte = axe(KeyCode::ShiftLeft, KeyCode::ControlLeft);
     if *niveau == NiveauAide::Assiste {
         c.collectif = 0.5 + 0.5 * monte;
@@ -313,7 +309,10 @@ fn piloter(
     }
     // Manche et palonnier : rampe de 0,25 s vers la position des touches (pas de saut au clavier).
     let rampe = (4.0 * dt).min(1.0);
-    let cible = Vec2::new(axe(KeyCode::KeyD, KeyCode::KeyA), axe(KeyCode::KeyW, KeyCode::KeyS));
+    let cible = Vec2::new(
+        axe(KeyCode::KeyD, KeyCode::KeyA),
+        axe(KeyCode::KeyW, KeyCode::KeyS),
+    );
     c.cyclique += (cible - c.cyclique) * rampe;
     c.palonnier += (axe(KeyCode::KeyE, KeyCode::KeyQ) - c.palonnier) * rampe;
 }
@@ -409,7 +408,11 @@ fn damier() -> Image {
     let mut octets = Vec::with_capacity(n * n * 4);
     for y in 0..n {
         for x in 0..n {
-            let v = if ((x * 2 / n) + (y * 2 / n)) % 2 == 0 { 120 } else { 95 };
+            let v = if ((x * 2 / n) + (y * 2 / n)) % 2 == 0 {
+                120
+            } else {
+                95
+            };
             octets.extend_from_slice(&[v, v + 12, v - 10, 255]);
         }
     }

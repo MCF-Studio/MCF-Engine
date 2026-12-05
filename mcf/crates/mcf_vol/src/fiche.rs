@@ -248,7 +248,11 @@ impl FicheVol {
         borne("rotor.rayon_m", r.rayon_m, 0.5..=20.0)?;
         borne("rotor.pales", r.pales as f32, 2.0..=8.0)?;
         borne("rotor.corde_m", r.corde_m, 0.02..=2.0)?;
-        borne("rotor.solidite", solidite(r.pales, r.corde_m, r.rayon_m), 0.02..=0.2)?;
+        borne(
+            "rotor.solidite",
+            solidite(r.pales, r.corde_m, r.rayon_m),
+            0.02..=0.2,
+        )?;
         borne("rotor.regime_tr_min", r.regime_tr_min, 50.0..=2_000.0)?;
         borne("rotor.pas_min_deg", r.pas_min_deg, -10.0..=10.0)?;
         borne("rotor.pas_max_deg", r.pas_max_deg, (r.pas_min_deg + 1.0)..=25.0)?;
@@ -267,7 +271,11 @@ impl FicheVol {
         borne("rotor_queue.rayon_m", q.rayon_m, 0.1..=5.0)?;
         borne("rotor_queue.pales", q.pales as f32, 2.0..=8.0)?;
         borne("rotor_queue.corde_m", q.corde_m, 0.02..=1.0)?;
-        borne("rotor_queue.solidite", solidite(q.pales, q.corde_m, q.rayon_m), 0.02..=0.3)?;
+        borne(
+            "rotor_queue.solidite",
+            solidite(q.pales, q.corde_m, q.rayon_m),
+            0.02..=0.3,
+        )?;
         borne("rotor_queue.rapport_regime", q.rapport_regime, 1.0..=10.0)?;
         borne("rotor_queue.pas_neutre_deg", q.pas_neutre_deg, -20.0..=25.0)?;
         borne("rotor_queue.pas_amplitude_deg", q.pas_amplitude_deg, 1.0..=25.0)?;
@@ -362,8 +370,7 @@ mod tests {
 
     #[test]
     fn refus_champ_inconnu_nan_taille_et_incoherences() {
-        let base: serde_json::Value =
-            serde_json::from_str(H5_SPARROW).expect("fiche du H-5 en JSON");
+        let base: serde_json::Value = serde_json::from_str(H5_SPARROW).expect("fiche du H-5 en JSON");
         let essai = |modif: &dyn Fn(&mut serde_json::Value)| {
             let mut v = base.clone();
             modif(&mut v);
@@ -384,7 +391,10 @@ mod tests {
         ));
         assert!(matches!(
             essai(&|v| v["masse_max_kg"] = 500.0.into()),
-            Err(ErreurFiche::Invalide { champ: "masse_max_kg", .. })
+            Err(ErreurFiche::Invalide {
+                champ: "masse_max_kg",
+                ..
+            })
         ));
         assert!(matches!(
             essai(&|v| v["rotor"]["pas_max_deg"] = (-1.0).into()),
@@ -392,7 +402,10 @@ mod tests {
         ));
         assert!(matches!(
             essai(&|v| v["patins"]["points_m"] = serde_json::json!([[0, 0, 0]])),
-            Err(ErreurFiche::Invalide { champ: "patins.points_m", .. })
+            Err(ErreurFiche::Invalide {
+                champ: "patins.points_m",
+                ..
+            })
         ));
         assert!(matches!(
             essai(&|v| v["rotor"]["regime_tr_min"] = 2000.0.into()),

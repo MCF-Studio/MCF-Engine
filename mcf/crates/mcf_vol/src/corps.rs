@@ -100,7 +100,7 @@ mod tests {
         assert!((c.vitesse.y + 9.81).abs() < 1e-3);
         assert!((c.position.y + 4.905).abs() < 0.02);
         let avant = c.rotation * Vec3::NEG_Z;
-        assert!((avant.x + 1.0_f32.sin()).abs() < 1e-3, "{avant}");
+        assert!((avant.x + bevy::math::ops::sin(1.0)).abs() < 1e-3, "{avant}");
     }
 
     #[test]

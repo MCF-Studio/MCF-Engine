@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use bevy::math::ops::FloatPow;
 use bevy::math::{Quat, Vec2, Vec3};
 use bevy::prelude::Component;
 use mcf_vehicule::Sol;
@@ -255,7 +256,7 @@ impl Appareil {
             ..base
         });
         efforts.ajouter_corps(rot, moyeu, axe * principal.poussee);
-        let raideur = f.rotor.raideur_moyeu_n_m_rad * (self.omega_rotor / omega_nom).powi(2);
+        let raideur = f.rotor.raideur_moyeu_n_m_rad * (self.omega_rotor / omega_nom).squared();
         efforts.moment += Vec3::new(-raideur * self.disque.y, 0.0, -raideur * self.disque.x);
         efforts.moment += Vec3::Y * (-s * principal.puissance / omega_eff);
 
@@ -388,14 +389,15 @@ impl Appareil {
         if niveau == NiveauAide::Intermediaire {
             self.aides.ancre = None;
             self.aides.altitude_tenue = None;
-            let k = 0.8;
+            // Vitesses angulaires demandées (roulis droite, tangage nez en haut), PI : l'intégrale reprend les
+            // moments constants (rotor de queue, centrage), sinon l'appareil roule lentement et se retourne.
+            let e = Vec2::new(cmd.cyclique.x * 1.5 - w_roulis, -cmd.cyclique.y - w_tangage);
+            self.aides.integrale_taux =
+                (self.aides.integrale_taux + e * h).clamp(Vec2::splat(-1.0), Vec2::splat(1.0));
+            let u = 0.8 * e + 1.2 * self.aides.integrale_taux;
             return Pilotage {
                 collectif: cmd.collectif,
-                cyclique: Vec2::new(
-                    k * (cmd.cyclique.x * 1.5 - w_roulis),
-                    -k * (-cmd.cyclique.y * 1.0 - w_tangage),
-                )
-                .clamp(Vec2::splat(-1.0), Vec2::splat(1.0)),
+                cyclique: Vec2::new(u.x, -u.y).clamp(Vec2::splat(-1.0), Vec2::splat(1.0)),
                 palonnier,
             };
         }
@@ -426,7 +428,9 @@ impl Appareil {
             let vh = Vec2::new(v.dot(droite), v.dot(avant));
             self.aides.integrale_h =
                 (self.aides.integrale_h + e * h).clamp(Vec2::splat(-20.0), Vec2::splat(20.0));
-            let acc = 0.25 * e - 0.9 * vh + 0.03 * self.aides.integrale_h;
+            // Anticipation : la poussée du rotor de queue pousse la cellule de côté (droite si anti-horaire).
+            let queue = s * self.mesures.queue.poussee / self.masse;
+            let acc = 0.5 * e - 1.2 * vh + 0.1 * self.aides.integrale_h - Vec2::new(queue, 0.0);
             let max = 0.25;
             ((-acc.y / G).clamp(-max, max), (acc.x / G).clamp(-max, max))
         };

@@ -178,9 +178,11 @@ fn vitesse_max_en_palier() {
     }
     let kmh = v_moy * 3.6;
     eprintln!(
-        "MESURE vitesse max en palier : {kmh:.0} km/h (moyenne des 10 dernières s), manche {manche:.2}, altitude {:.0} m, régime {:.3}",
+        "MESURE vitesse max en palier : {kmh:.0} km/h (moyenne des 10 dernières s), manche {manche:.2}, altitude {:.0} m, régime {:.3}, turbine {:.0} kW, collectif {:.3}",
         a.corps.position.y,
-        a.regime_relatif()
+        a.regime_relatif(),
+        a.mesures.puissance_turbine_w / 1000.0,
+        a.mesures.pilotage.collectif
     );
     assert!((260.0..=290.0).contains(&kmh), "{kmh} km/h");
 }
