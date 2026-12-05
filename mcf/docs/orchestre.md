@@ -18,6 +18,7 @@ elais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
 | Engine | `G:\MCF-Engine` | `codex/editeur-enseignes-paysage-marin` (branche de Codex, à intégrer) |
 | Game | `G:\MCF-Remember-this-life` | relancée par le relais le 2026-12-04 à 23 h 55 (onglet `session-mcf.ps1`) |
 | tool character | `I:\Aa_MCF_Studio\MCF Character Studio`, `I:\Aa_MCF_Studio\MCF-Tissu` | `feat/character-morphology`, `main` |
+| app-rtl | `I:\Aa_MCF_Studio\MCF-app-RTL` | `main` (local, pas de distant) — rejoint l'équipe le 2026-12-05 |
 | Codex (externe) | `G:\MCF-Engine` | `codex/*` — processus encore ouverts le 2026-12-04 au soir |
 
 ## Chantiers
@@ -25,7 +26,7 @@ elais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
 | Id | Session | Zone | Branche / PR | État | Critère de fin | Blocage |
 |---|---|---|---|---|---|---|
 | E-1 | Engine | `mcf/` (éditeur, navire, météo, core, carte) | PR #61 à #64 | **fait** (fusionnées le 2026-12-05) | CI verte, relecture sans bloquant | — |
-| E-3 | Engine | suite de Codex : sillage (copie par image, budget), options d'affichage, son « bulle » du bateau retiré | `moteur/suite-codex` | en cours | CI verte, exe refait en release | — |
+| E-3 | Engine | suite de Codex : sillage (copie par image, budget), options d'affichage, son « bulle » du bateau retiré | PR #65 fusionnée | exe en cours | CI verte, exe refait en release | — |
 | E-4 | Engine | routes visibles au-delà de 2 km (vue d'hélico / d'avion) | — | à faire | routes lisibles à 5 km et plus sans coût notable | — |
 | E-5 | Engine | décor dynamique et destructible (`mcf/docs/objets-dynamiques.md`) | — | à faire | démo : voiture contre lampadaire, poubelle, banc, abri bus ; le véhicule ne s'arrête pas net | évaluer avian3d |
 | E-6 | Engine | personnage jouable : contrôleur 3D (planchers, étages), portes, monter / descendre, caméras 3e / 1re personne (`mcf/docs/personnage-jouable.md`) | — | à faire (après E-3) | entrer, monter à l'étage, ouvrir une porte, conduire et ressortir, sans traverser de sol | base physique partagée avec E-5 |
@@ -44,6 +45,10 @@ elais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
 | T-B | tool character | Studio : tenue de base (t-shirt, pantalon, chaussures), skinnée seulement | C-2026-12-05-T2 | à faire (priorité 3) | aucune peau visible en idle, marche, course | T-A |
 | T-C | tool character | Studio : génération de personnages (base MPFB, homme et femme, visage, peau, cheveux, « Surprends-moi ») | C-2026-12-05-T2 | à faire (priorité 2) | 10 personnages crédibles et différents à la suite, captures au niveau de `perso_civil_h` | — |
 | T-D | tool character | Studio : export sans interface + livraison | C-2026-12-05-T1 | à faire | .glb + manifeste livrés (`mcf-livraison-asset`) | T-A, T-B |
+| R-1 | app-rtl | M0 : essai des plugins (diagnostic.rs, EssaiPlugins.vue) non compilé | non commité | en cours | `cargo test -p rtl_compagnon`, `types:gen` sans écart, commit | créneau de build (après l'exe) |
+| R-2 | app-rtl | M0 : APK debug sur téléphone, démarrage à froid, tableau des plugins | — | à faire | APK qui démarre chez Aroun, mesures notées | R-1, téléphone d'Aroun |
+| R-3 | app-rtl | A-17 : vérificateur TLS de la plateforme sur Android | — | décidé (Engine) | `rustls-platform-verifier` initialisé (JNI), test contre un certificat invalide = refus | avant l'environnement `test` |
+| R-4 | Aroun | A-14 dépôt distant + CI ; projet Firebase (push) | — | question à Aroun | — | — |
 
 ## Demandes d'Aroun non attribuées
 
