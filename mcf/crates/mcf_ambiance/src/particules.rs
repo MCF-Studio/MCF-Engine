@@ -15,7 +15,6 @@
 //!   simple : luminance du ciel et du soleil calculée sur le CPU (lumière directionnelle la plus forte et lumière
 //!   ambiante globale), assombrie vers le bas de chaque bouffée.
 
-use bevy::math::ops;
 use bevy::prelude::*;
 
 /// Plafond global de particules vivantes (toutes sources).
@@ -330,6 +329,7 @@ pub fn luminance(eclairement: f32, ambiante: f32) -> f32 {
 }
 
 /// Facteur de distance pour le tri : tiré à part pour être testé.
+#[cfg_attr(not(feature = "rendu"), allow(dead_code))]
 fn profondeur(camera: Vec3, avant: Vec3, p: Vec3) -> f32 {
     (p - camera).dot(avant)
 }
@@ -793,6 +793,5 @@ mod tests {
         assert_eq!(lisse(0.0, 1.0, 2.0), 1.0);
         assert_eq!(lisse(0.0, 1.0, f32::NAN), 0.0);
         assert!((lisse(0.0, 1.0, 0.5) - 0.5).abs() < 1e-6);
-        let _ = ops::sin(0.0);
     }
 }
