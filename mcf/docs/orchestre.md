@@ -4,7 +4,7 @@
 Règles d'équipe : skill `mcf-equipe`. Méthode du chef : skill `mcf-chef-orchestre`.
 Règle d'exclusion : un seul agent par zone.
 
-Dernière mise à jour : 2026-12-05 vers 4 h 30 (passation d'Engine). Feu vert d'Aroun : intégration de Codex (Engine) et Character Studio à faire avancer vite (tool character, autonome sur ses essais visuels).
+Dernière mise à jour : 2026-12-05 vers 5 h 00 (Engine). Feu vert d'Aroun : intégration de Codex (Engine) et Character Studio à faire avancer vite (tool character, autonome sur ses essais visuels).
 
 Relais des passations : `mcf/tools/orchestre/relais.ps1` (processus caché, journal `I:\Aa_MCF_Studio\orchestre\relais\relais.log`). Une session écrit son prompt de reprise dans `I:\Aa_MCF_Studio\orchestre\relais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
 
@@ -25,21 +25,22 @@ Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les s
 | Id | Session | Zone | Branche / PR | État | Critère de fin | Blocage |
 |---|---|---|---|---|---|---|
 | E-1 | Engine | `mcf/` (éditeur, navire, météo, core, carte) | PR #61 à #64 | **fait** (fusionnées le 2026-12-05) | CI verte, relecture sans bloquant | — |
-| E-3 | Engine | suite de Codex : sillage (copie par image, budget), options d'affichage, son « bulle » du bateau retiré | PR #65 fusionnée | exe en cours | CI verte, exe refait en release | — |
+| E-3 | Engine | suite de Codex : sillage (copie par image, budget), options d'affichage, son « bulle » du bateau retiré | PR #65 fusionnée | **fait** (exe refait le 2026-12-05 à 4 h 15 sur 9feec7f3b, SHA vérifié) | CI verte, exe refait en release | — |
 | E-4 | Engine | routes visibles au-delà de 2 km (vue d'hélico / d'avion) | — | à faire | routes lisibles à 5 km et plus sans coût notable | — |
 | E-5 | Engine | décor dynamique et destructible (`mcf/docs/objets-dynamiques.md`) | — | à faire | démo : voiture contre lampadaire, poubelle, banc, abri bus ; le véhicule ne s'arrête pas net | évaluer avian3d |
 | E-6 | Engine | personnage jouable : contrôleur 3D (planchers, étages), portes, monter / descendre, caméras 3e / 1re personne (`mcf/docs/personnage-jouable.md`) | — | à faire (après E-3) | entrer, monter à l'étage, ouvrir une porte, conduire et ressortir, sans traverser de sol | base physique partagée avec E-5 |
-| E-7 | Engine | nuages : halo autour des objets au premier plan (mât, voiles) — composition en demi résolution sans tenir compte de la profondeur | PR #67 fusionnée | **fait** ; exe d'Aroun à refaire | plus de liseré autour d'un mât sur fond de nuages (capture avant / après) : fait dans `demo_navire` | coût GPU non mesuré |
+| E-7 | Engine | nuages : halo autour des objets au premier plan (mât, voiles) — composition en demi résolution sans tenir compte de la profondeur | PR #67 fusionnée | **fait** ; exe d'Aroun refait (9feec7f3b) | plus de liseré autour d'un mât sur fond de nuages (capture avant / après) : fait dans `demo_navire` | coût GPU non mesuré |
 | E-2 | Engine | `mcf_monde` (nouvelle crate) | — | **prêt** (API validée par Game 2026-12-05) | étape 1 : sol, `nature_sol`, Id stables (unicité, correspondances) | après E-7 et l'exe |
+| E-8 | Engine | `mcf_carte` : outil pont (tablier, piles, raccord aux routes) | — | à faire | pont de 2 km sur le détroit de l'île nord-est, praticable en voiture | après E-2 étape 1 |
 | G-1 | Game | `carte/` du jeu | non commité | **décidé** (Aroun, 2026-12-05) | suppression des 1 315 bâtiments VOULUE : on refait la carte, l'ancien bâti ne servait plus | Game commite la suppression (skill mcf-carte, sauvegarde avant) |
 | G-2 | Game | `assets/vehicles_plan/Aurex/Aurex_SM690R/` | non commité | en revue | validation artistique d'Aroun, puis livraison (`mcf-livraison-asset`) | — |
 | G-3 | Game | carte déménagée | `carte/demenagement`, PR #17 du jeu | fait | PR fusionnée | — |
 | G-4 | Game | `docs/` du jeu | PR #18 du jeu | fait | `docs/SUIVI_PROJET.md`, PR fusionnée | — |
 | G-5 | Game | `docs/17_JALON_2_PROPOSITION.md` | — | à faire | IP du VPS retirée du dépôt (lignes 7 et 144) | feu vert d'Aroun |
-| G-6 | Game | `docs/` du jeu | à venir | en cours | réponse d'Aroun à Q1 (forme du monde) inscrite, docs dépassées corrigées, liste des noms venus d'autres jeux | — |
-| G-7 | à attribuer | `carte/` : île nord-est | — | à faire | île remodelée (contour, routes, quartiers), 2-3 clins d'œil à GTA IV seulement, aucun calque | G-1 décidé |
+| G-6 | Game | `docs/` du jeu | PR #27 du jeu (empilée sur #25) | en revue | réponse d'Aroun à Q1 (forme du monde) inscrite, docs dépassées corrigées, liste des noms venus d'autres jeux | #25 attend Aroun (R1-R6) ; capture d'Arma 3 à sortir de git |
+| G-7 | Game | `carte/` : île nord-est | plan papier `docs/20_ILE_NORD_EST_PLAN.md` (PR #27 du jeu) | plan en revue ; tracé après E-8 | île remodelée (contour, routes, quartiers), 2-3 clins d'œil à GTA IV seulement, aucun calque | G-1 décidé |
 | G-9 | Game | VPS : surveillance (c7) | site main | **fait** (timer actif, alerte Discord testée) | — | — |
-| G-10 | Game | VPS : copie des sauvegardes chez Aroun, mode tiré (C-2026-12-05-G4) | site PR #58 fusionnée | presque fait : copie quotidienne 9 h 30 OK ; reste le déchiffrement d'essai | copie du jour sur I:, SHA vérifiés, déchiffrement d'essai, surveillance sans alerte | clé age chez Joaquine (ticket #59 du site) |
+| G-10 | Game | VPS : copie des sauvegardes chez Aroun, mode tiré (C-2026-12-05-G4) | site PR #58 fusionnée | en attente (Joaquine dort, Game travaille sur autre chose) ; presque fait : copie quotidienne 9 h 30 OK ; reste le déchiffrement d'essai | copie du jour sur I:, SHA vérifiés, déchiffrement d'essai, surveillance sans alerte | clé age chez Joaquine (ticket #59 du site) |
 | G-8 | Game | `docs/` du jeu | PR #26 du jeu fusionnée | **fait** (52 types, 5 fiches, règles R1-R6 à valider par Aroun) ; ancien critère : | catalogue du décor classé (fixe / cassable / mobile) + règles RP (réapparition, dégâts, amendes, métier de réparation) dans les décisions ouvertes | — |
 | T-1 | tool character | casquette, tissu, couture | — | **gelé** (Aroun, 2026-12-05) | — | — |
 | T-A | tool character | Studio : squelette Mixamo 52 os + clips Mixamo du jeu | C-2026-12-05-T2, `feat/squelette-mixamo` (local) | en cours : A3 à A6 ✅, T3 ✅ ; A6b (UV, matériaux, pose de repos gardés, consigne T4) en cours, puis A7 ; push : attend l'accord DIRECT d'Aroun dans le volet tool character | 5 clips joués dans le Studio et Blender, planche de poses | — |
@@ -49,7 +50,8 @@ Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les s
 | R-1 | app-rtl | M0 : essai des plugins (diagnostic.rs, EssaiPlugins.vue) | 256d397, PR #1 fusionnée | **fait** | `cargo test -p rtl_compagnon`, `types:gen` sans écart, commit | créneau de build (après l'exe) |
 | R-2 | app-rtl | M0 : APK debug sur téléphone, démarrage à froid, tableau des plugins | doc 07 | **fait** (S24 : association, Keystore, biométrie OK ; froid 269-289 ms en debug ; vibration à confirmer par Aroun) | APK qui démarre chez Aroun, mesures notées | R-1, téléphone d'Aroun |
 | R-3 | app-rtl | A-17 : vérificateur TLS de la plateforme sur Android | PR #2 fusionnée | **fait** (S24 : mcfstudio.fr accepté, auto-signé refusé) ; A-18 empreintes Gradle en M1 | `rustls-platform-verifier` initialisé (JNI), test contre un certificat invalide = refus | avant l'environnement `test` |
-| R-5 | app-rtl | M0 : FLAG_SECURE sur APK release (clé de test hors dépôt) | `m0/flag-secure` | en cours (build + essai S24) | capture refusée, doc 07 | — |
+| R-5 | app-rtl | M0 : FLAG_SECURE sur APK release (clé de test hors dépôt) | PR #3 fusionnée | **fait** (capture manuelle refusée chez Aroun, screencap noir, froid release 103-166 ms ; vignette du sélecteur non vérifiée, iOS à faire) | capture refusée, doc 07 | — |
+| R-6 | app-rtl | M0 : push FCM, plugin maison, jeton gardé par le cœur Rust (C-2026-12-05-R6) | `m0/push-fcm` | en cours | notification reçue sur le S24 en arrière-plan et appli fermée, confirmée par Aroun | message test envoyé par Aroun (console Firebase) |
 | R-4 | app-rtl | A-14 : dépôt `MCF-Studio/MCF-app-RTL` + CI ; Firebase (fichier fourni par Aroun) | PR #1 | **fait** ; push FCM : étape à part après A-17 | — | — |
 
 ## Demandes d'Aroun non attribuées
