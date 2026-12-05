@@ -178,6 +178,8 @@ fn simuler(
         _ => Vec3::ZERO,
     };
     for (mut navire, mut t, mut m, barre, mut etat) in &mut navires {
+        // L'eau de l'image précédente (même ocean, temps d'avant) : vitesse verticale de la surface.
+        navire.eau_precedente = navire.eau_lue.take().map(|e| (e, dt));
         for _ in 0..n {
             *etat = pas_simulation(
                 &mut navire,
