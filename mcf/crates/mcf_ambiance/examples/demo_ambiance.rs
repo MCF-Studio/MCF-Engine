@@ -251,11 +251,17 @@ fn scene_feu_de_camp(
     mut materiaux: ResMut<Assets<StandardMaterial>>,
 ) {
     commandes.insert_resource(ClearColor(Color::srgb(0.004, 0.006, 0.016)));
-    // Pleine lune : ≈ 0,25 lux, lumière froide, ombres longues.
+    // Ciel de nuit seulement : la valeur par défaut de Bevy (80 cd/m², plein jour) éclairait toute la scène.
+    commandes.insert_resource(GlobalAmbientLight {
+        color: Color::srgb(0.55, 0.65, 1.0),
+        brightness: 0.4,
+        ..default()
+    });
+    // Pleine lune « de jeu » : 3 lux (la vraie fait ≈ 0,25 lux, illisible à l'écran), froide, ombres longues.
     commandes.spawn((
         Name::new("Lune"),
         DirectionalLight {
-            illuminance: 0.25,
+            illuminance: 3.0,
             color: Color::srgb(0.72, 0.80, 1.0),
             shadow_maps_enabled: true,
             ..default()
@@ -408,6 +414,12 @@ fn scene_rue_de_nuit(
     mut meteo: MessageWriter<ChangerMeteo>,
 ) {
     commandes.insert_resource(ClearColor(Color::srgb(0.012, 0.013, 0.020)));
+    // Halo de la ville sous les nuages (pas la valeur de jour de Bevy) : faible, un peu orangé.
+    commandes.insert_resource(GlobalAmbientLight {
+        color: Color::srgb(1.0, 0.85, 0.7),
+        brightness: 1.0,
+        ..default()
+    });
     meteo.write(ChangerMeteo {
         cible: PresetMeteo::Pluie.etat(),
         duree_s: 0.0,
