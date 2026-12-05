@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 use crate::{AppareilVol, FeuxVol};
@@ -185,6 +186,13 @@ fn construire(
                         Visibility::Inherited
                     },
                 ));
+                // Le disque flou est presque transparent : il ne projette pas d'ombre (une ombre pleine de 10 m
+                // de diamètre au sol est fausse ; les pales nettes gardent la leur).
+                if flou {
+                    for m in std::iter::once(e).chain(enfants.iter_descendants(e)) {
+                        commandes.entity(m).insert(NotShadowCaster);
+                    }
+                }
                 continue;
             }
             if let Some(role) = RoleFeuVol::du_nom(nom) {
