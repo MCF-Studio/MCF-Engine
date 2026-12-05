@@ -10,9 +10,11 @@
 //!   chaud, pour comparer) ;
 //! - `terre30`, `terre70` : ligne droite sur la terre à 30 ou 70 km/h ;
 //! - `asphalte70` : ligne droite sur l'asphalte à 70 km/h (aucune poussière attendue) ;
+//! - `vitrine` : voiture à l'arrêt, vue de trois quarts sur le flanc et le bas de caisse (états de surface) ;
 //! - `mesure` : `--particules N` particules entretenues en permanence (coût CPU affiché toutes les 2 s ; avec
 //!   `--mesure`, coût GPU par passe écrit par `mcf_bench` dans `MCF_BENCH_OUT`).
 //!
+//! `--salete x`, `--usure x` (0 à 1) : état de surface du véhicule (E-15, `mcf/docs/etats-surface.md`).
 //! `--capture fichier.png --a 6` : capture à 6 s puis quitte. `--duree s` : durée de la mesure GPU.
 //! `MCF_HORS_ECRAN=1` : fenêtre hors de l'écran, sans prendre le focus.
 //! Modèle : `MCF_MODELE` (sinon l'Aurex S9-R de Remember This Life si présente, sinon une voiture en blocs).
@@ -40,7 +42,7 @@ use mcf_vehicule::fiche::BERLINE;
 use mcf_vehicule::{
     Commandes, EffetsVehicule, Fiche, McfVehiculeEffetsPlugin, McfVehiculePlugin, McfVehiculeRenduPlugin,
     ModeBoite, Preferences, RoueVisuelle, SimulationVehicules, SolEffets, SolPlan, SolVehicules,
-    SurfaceEffets, VehiculeAuto, VehiculeSimule,
+    EtatSurface, SurfaceEffets, VehiculeAuto, VehiculeSimule,
 };
 
 /// Modèle par défaut (hors du dépôt moteur : chargé par son chemin, jamais copié).
@@ -55,6 +57,7 @@ enum Scenario {
     Terre30,
     Terre70,
     Asphalte70,
+    Vitrine,
     Mesure,
 }
 
@@ -67,6 +70,7 @@ struct Args {
     particules: usize,
     mesure: bool,
     duree: f32,
+    surface: EtatSurface,
 }
 
 impl Args {
@@ -79,6 +83,7 @@ impl Args {
             particules: 1000,
             mesure: false,
             duree: 15.0,
+            surface: EtatSurface::default(),
         };
         let mut it = std::env::args().skip(1);
         while let Some(x) = it.next() {
@@ -91,6 +96,7 @@ impl Args {
                         "terre30" => Scenario::Terre30,
                         "terre70" => Scenario::Terre70,
                         "asphalte70" => Scenario::Asphalte70,
+                        "vitrine" => Scenario::Vitrine,
                         "mesure" => Scenario::Mesure,
                         s => return Err(format!("scénario inconnu : {s}")),
                     }
@@ -103,9 +109,14 @@ impl Args {
                 }
                 "--mesure" => a.mesure = true,
                 "--duree" => a.duree = valeur()?.parse().map_err(|e| format!("--duree : {e}"))?,
+                "--salete" => {
+                    a.surface.salete = valeur()?.parse().map_err(|e| format!("--salete : {e}"))?;
+                }
+                "--usure" => a.surface.usure = valeur()?.parse().map_err(|e| format!("--usure : {e}"))?,
                 autre => return Err(format!("argument inconnu : {autre}")),
             }
         }
+        a.surface = a.surface.bornee();
         Ok(a)
     }
 
@@ -116,6 +127,7 @@ impl Args {
             Scenario::Terre30 => "terre30",
             Scenario::Terre70 => "terre70",
             Scenario::Asphalte70 => "asphalte70",
+            Scenario::Vitrine => "vitrine",
             Scenario::Mesure => "mesure",
         }
     }
@@ -123,7 +135,7 @@ impl Args {
     /// Départ (x, z) et vitesse visée (m/s) : le véhicule regarde vers −Z.
     fn depart(&self) -> (Vec3, f32) {
         match self.scenario {
-            Scenario::Burn | Scenario::Capot => (Vec3::new(-12.0, 0.0, 0.0), 0.0),
+            Scenario::Burn | Scenario::Capot | Scenario::Vitrine => (Vec3::new(-12.0, 0.0, 0.0), 0.0),
             Scenario::Terre30 => (Vec3::new(12.0, 0.0, 150.0), 30.0 / 3.6),
             Scenario::Terre70 => (Vec3::new(12.0, 0.0, 150.0), 70.0 / 3.6),
             Scenario::Asphalte70 => (Vec3::new(-12.0, 0.0, 150.0), 70.0 / 3.6),
@@ -337,7 +349,7 @@ fn scene(
         },
         ..default()
     };
-    let mut e = commandes.spawn((v, Pilote, preferences, Visibility::default()));
+    let mut e = commandes.spawn((v, Pilote, preferences, args.surface, Visibility::default()));
     if args.scenario == Scenario::Capot {
         e.insert(EffetsVehicule::a_temperature(125.0));
     }
@@ -428,7 +440,7 @@ fn conduire(args: Res<Args>, mut voitures: Query<(&VehiculeSimule, &mut Commande
                 c.frein = 0.0;
                 c.rapport = Some(1);
             }
-            Scenario::Capot | Scenario::Mesure => {
+            Scenario::Capot | Scenario::Vitrine | Scenario::Mesure => {
                 // Frein à main, pas la pédale : en boîte auto, rester sur le frein à l'arrêt passe la marche arrière.
                 c.accelerateur = 0.0;
                 c.frein = 0.0;
@@ -480,6 +492,8 @@ fn camera(
             Vec3::new(-1.6, h * 0.95, -0.5 * l - 2.6),
             Vec3::new(0.0, h * 0.75, -0.5 * l + 0.2 * l + 0.6),
         ),
+        // Flanc gauche de trois quarts arrière, œil bas : bas de caisse, passages de roue, toit.
+        Scenario::Vitrine => (Vec3::new(-4.6, 1.3, 3.2), Vec3::new(0.0, 0.6, 0.0)),
         // Poursuite de côté et en arrière : la traînée se voit sur sa longueur.
         _ => (Vec3::new(-6.0, 2.6, 9.0), Vec3::new(0.0, 0.8, 0.0)),
     };
