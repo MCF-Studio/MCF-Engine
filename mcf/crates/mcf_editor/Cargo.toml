@@ -35,7 +35,7 @@ mcf_core = { workspace = true, features = ["son"] }
 mcf_geo.workspace = true
 mcf_meteo = { workspace = true, features = ["rendu"] }
 # Monde jouable (sol de la conduite) : même construction que le jeu et le serveur.
-mcf_monde.workspace = true
+mcf_monde = { workspace = true, features = ["rendu"] }
 mcf_navire = { workspace = true, features = ["rendu"] }
 # Scènes du jeu (format, projet, instanciation) : gestionnaire de scènes `--scenes`.
 mcf_scene = { workspace = true, features = ["rendu"] }
