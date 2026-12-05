@@ -210,6 +210,17 @@ pub fn interface(
                 )
                 .clicked()
             {
+                edition.vol = false;
+                edition.conduite = !edition.conduite;
+            }
+            if ui
+                .selectable_label(edition.conduite && edition.vol, "🚁 Piloter (Maj+V)")
+                .on_hover_text(
+                    "Pose l'hélicoptère de test (Aurex H-5, ou MCF_MODELE_VOL) là où regarde la caméra 3D, rotor                      lancé : Maj / Ctrl collectif, Z / S tangage, Q / D roulis, A / E palonnier, manette acceptée.                      Pas encore de collisions avec les bâtiments.",
+                )
+                .clicked()
+            {
+                edition.vol = !edition.conduite;
                 edition.conduite = !edition.conduite;
             }
             ui.separator();

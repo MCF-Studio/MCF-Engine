@@ -8,13 +8,19 @@
 //!   patins dans [`appareil`].
 //! - Simulation sans ECS : [`Appareil::avancer`] (sous-pas de 2 ms, rejeu identique, états non finis rattrapés).
 //! - ECS ([`McfVolPlugin`], sans rendu, aussi pour le serveur) : composants [`AppareilVol`], [`CommandesVol`],
-//!   [`NiveauAide`], intégrés en `FixedUpdate` sur le même sol que les voitures (`mcf_vehicule::SolVehicules`).
+//!   [`NiveauAide`], [`FeuxVol`], intégrés en `FixedUpdate` sur le même sol que les voitures
+//!   (`mcf_vehicule::SolVehicules`).
+//! - Feature `rendu` : [`rendu`] (rotors nets / flous, feux, depuis le modèle glTF) et [`entree`] (clavier, manette).
 
 pub mod aides;
 pub mod appareil;
 pub mod atmosphere;
 pub mod corps;
+#[cfg(feature = "rendu")]
+pub mod entree;
 pub mod fiche;
+#[cfg(feature = "rendu")]
+pub mod rendu;
 pub mod rotor;
 
 use std::sync::Arc;
@@ -28,13 +34,35 @@ pub use fiche::{ErreurFiche, FicheVol, Sens};
 
 /// Appareil simulé par le plugin.
 #[derive(Component, Debug, Clone)]
-#[require(CommandesVol, NiveauAide, Transform)]
+#[require(CommandesVol, NiveauAide, FeuxVol, Transform)]
 pub struct AppareilVol(pub Appareil);
 
 impl AppareilVol {
     /// Appareil d'une fiche, posé à `origine` avec l'orientation `rotation`.
     pub fn nouveau(fiche: Arc<FicheVol>, origine: Vec3, rotation: Quat, rotor_lance: bool) -> Self {
         Self(Appareil::nouveau(fiche, origine, rotation, rotor_lance))
+    }
+}
+
+/// Feux de l'appareil, choisis par le pilote (état du jeu, partagé en réseau plus tard ; le rendu les montre).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FeuxVol {
+    /// Feux de navigation (position).
+    pub navigation: bool,
+    /// Feu à éclats anticollision.
+    pub anticollision: bool,
+    /// Phare d'atterrissage.
+    pub phare: bool,
+}
+
+impl Default for FeuxVol {
+    /// Navigation et anticollision allumés, phare éteint (usage courant de jour comme de nuit).
+    fn default() -> Self {
+        Self {
+            navigation: true,
+            anticollision: true,
+            phare: false,
+        }
     }
 }
 

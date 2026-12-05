@@ -211,7 +211,7 @@ fn hauteur(monde: &Monde, x: f32, z: f32) -> f32 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn basculer(
+pub(super) fn basculer(
     mut commands: Commands,
     touches: Res<ButtonInput<KeyCode>>,
     zone: Res<ZoneVues>,
@@ -226,15 +226,20 @@ fn basculer(
     mut orbite: ResMut<Orbite>,
 ) {
     let ctrl = touches.pressed(KeyCode::ControlLeft) || touches.pressed(KeyCode::ControlRight);
+    let maj = touches.pressed(KeyCode::ShiftLeft) || touches.pressed(KeyCode::ShiftRight);
     if !zone.clavier_ui
         && !ctrl
         && (touches.just_pressed(KeyCode::KeyV)
             || (edition.conduite && touches.just_pressed(KeyCode::Escape)))
     {
+        // Maj + V : hélicoptère (module `pilotage`, même état `conduite`).
+        if !edition.conduite {
+            edition.vol = maj;
+        }
         edition.conduite = !edition.conduite;
     }
-    // Entrée.
-    if edition.conduite && !conduite.active {
+    // Entrée (le pilotage d'un hélicoptère est géré par `pilotage`).
+    if edition.conduite && !edition.vol && !conduite.active {
         if edition.promenade || edition.navigation {
             edition.conduite = false;
             projet.echec("Conduite : quittez d'abord la promenade (P) ou la navigation (N).");
