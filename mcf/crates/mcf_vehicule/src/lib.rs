@@ -19,6 +19,7 @@ pub mod pneu;
 #[cfg(feature = "rendu")]
 pub mod rendu;
 pub mod sol;
+pub mod surface;
 pub mod transmission;
 
 use std::sync::Arc;
@@ -29,6 +30,7 @@ pub use feux::{Clignotant, Feux, Phares, RoleFeu};
 pub use fiche::{ErreurFiche, Fiche, identifiants_des_sockets};
 pub use physique::{Aides, Commandes, EtatDynamique, EtatInvalide, EtatRoue, Preferences, Roue, Vehicule};
 pub use sol::{Contact, Sol, SolHauteur, SolPlan};
+pub use surface::EtatSurface;
 pub use transmission::{ModeBoite, Transmission};
 
 pub use effets::SurfaceEffets;

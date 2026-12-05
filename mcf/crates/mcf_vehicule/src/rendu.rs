@@ -64,6 +64,7 @@ pub struct McfVehiculeRenduPlugin;
 impl Plugin for McfVehiculeRenduPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MateriauxFeux>()
+            .add_plugins(crate::surface::McfSurfaceVehiculePlugin)
             .add_systems(Update, (construire, allumer_feux).chain())
             .add_systems(PostUpdate, placer_roues.before(TransformSystems::Propagate));
     }
