@@ -5,6 +5,11 @@
 //! autres bruits ont chacun leur loi de volume, nulle à l'arrêt : [`volume_air`] (vitesse seule, atténué dans
 //! l'habitacle), [`volume_crissement`] (glissement sur sol dur), [`volume_gravier`] (roulement sur sol meuble).
 //! Avant le 2026-12-05, un bruit d'air saturait dès 52 km/h : souffle constant en roulant (retour d'Aroun).
+//! Le 2026-12-05 au soir (2e retour d'Aroun : « un son autre que le moteur, horrible, qui sature ») : le roulement
+//! sur sol meuble était fait de grains brefs tirés au hasard (craquement de haut-parleur saturé, joué sur l'herbe,
+//! donc presque partout hors route), le crissement était une note à modulation aléatoire forte, et le limiteur
+//! final déformait le signal dès les faibles niveaux. Roulement continu, crissement plus rare et plus stable,
+//! limiteur linéaire jusqu'à [`SEUIL_LIMITEUR`].
 
 use bevy::{
     audio::{AddAudioSource, ChannelCount, Decodable, SampleRate, Source},
@@ -64,9 +69,25 @@ pub const AIR_MAX: f32 = 0.16;
 /// Part du bruit d'air conservée dans l'habitacle.
 pub const AIR_HABITACLE: f32 = 0.3;
 /// Gain maximal du crissement des pneus.
-pub const CRISSEMENT_MAX: f32 = 0.1;
+pub const CRISSEMENT_MAX: f32 = 0.06;
 /// Gain maximal du roulement sur sol meuble.
-pub const GRAVIER_MAX: f32 = 0.35;
+pub const GRAVIER_MAX: f32 = 0.1;
+/// Niveau sous lequel le limiteur final ne change rien au signal.
+pub const SEUIL_LIMITEUR: f32 = 0.5;
+
+/// Limiteur final : linéaire jusqu'à [`SEUIL_LIMITEUR`], puis courbe douce (tangente hyperbolique) vers 1, de
+/// pente continue. Une entrée non finie donne le silence.
+pub fn limiter(v: f32) -> f32 {
+    if !v.is_finite() {
+        return 0.0;
+    }
+    let a = v.abs();
+    if a <= SEUIL_LIMITEUR {
+        return v;
+    }
+    let reste = 1.0 - SEUIL_LIMITEUR;
+    (SEUIL_LIMITEUR + reste * ops::tanh((a - SEUIL_LIMITEUR) / reste)).copysign(v)
+}
 
 /// Pas de Hermite entre `a` et `b`, borné à [0, 1] ; 0 pour une entrée non finie.
 fn lisse(a: f32, b: f32, x: f32) -> f32 {
@@ -89,16 +110,17 @@ pub fn volume_air(vitesse: f32, interieur: f32) -> f32 {
     AIR_MAX * (x * x).min(1.5) * (1.0 - i * (1.0 - AIR_HABITACLE))
 }
 
-/// Gain du crissement : pneu au-delà du pic d'adhérence qui glisse vraiment (plus de 0,5 m/s), sur sol dur.
+/// Gain du crissement : pneu nettement au-delà du pic d'adhérence qui glisse vraiment (plus de 1 m/s), sur sol
+/// dur. Un virage ordinaire, au pic ou juste sous le pic, reste muet.
 pub fn volume_crissement(glissement: f32, vitesse_glissement: f32, sol_meuble: f32) -> f32 {
     CRISSEMENT_MAX
-        * lisse(0.9, 2.0, glissement)
-        * lisse(0.5, 3.0, vitesse_glissement)
+        * lisse(1.1, 2.5, glissement)
+        * lisse(1.0, 4.0, vitesse_glissement)
         * (1.0 - borne(sol_meuble, 1.0))
 }
 
 /// Gain du roulement sur sol meuble (gravillons, terre) : croît avec la vitesse jusqu'à 40 km/h et avec le
-/// patinage ; nul sur sol dur et à l'arrêt.
+/// patinage ; nul sur sol dur et à l'arrêt. Le son est un bruit continu, sans impulsions.
 pub fn volume_gravier(vitesse: f32, vitesse_glissement: f32, sol_meuble: f32) -> f32 {
     GRAVIER_MAX
         * borne(sol_meuble, 1.0)
@@ -120,7 +142,6 @@ pub struct SynthMobilite {
     air: f32,
     crisse: f32,
     gravier: f32,
-    grain: f32,
     alea: u32,
     grave: f32,
     doux: f32,
@@ -143,7 +164,6 @@ impl Default for SynthMobilite {
             air: 0.0,
             crisse: 0.0,
             gravier: 0.0,
-            grain: 0.0,
             alea: 0x1678ab01,
             grave: 0.0,
             doux: 0.0,
@@ -181,8 +201,6 @@ impl SynthMobilite {
             (0.0, 0.0, 0.0)
         };
         let glissement = borne(e.glissement, 4.0);
-        // Grains de gravillons par seconde.
-        let grains = 30.0 + vitesse.min(30.0) * 12.0 + borne(e.vitesse_glissement, 30.0) * 20.0;
         for paire in sortie.as_chunks_mut::<2>().0 {
             self.gain += (gain - self.gain) * 0.001;
             self.moteur += ((e.type_son == 1) as u8 as f32 - self.moteur) * 0.001;
@@ -209,19 +227,15 @@ impl SynthMobilite {
             self.gravier += (gravier - self.gravier) * 0.001;
             // Air : bande moyenne (≈ 140 à 900 Hz), sans aigus de souffle.
             let air = (self.doux - self.grave) * self.air;
-            // Crissement : note vers 1 kHz, montant avec le glissement, instable comme un vrai pneu.
+            // Crissement : note vers 1 kHz, montant avec le glissement ; légère instabilité lente (le grave varie
+            // peu d'un échantillon au suivant), sans modulation d'amplitude rapide (grésillement).
             self.phase_crisse = (self.phase_crisse
-                + (950.0 + glissement * 120.0 + self.grave * 900.0) / FREQUENCE as f32)
+                + (950.0 + glissement * 120.0 + self.grave * 300.0) / FREQUENCE as f32)
                 .fract();
-            let crisse = ops::sin(self.phase_crisse * std::f32::consts::TAU)
-                * (0.6 + self.doux.abs() * 2.0).min(1.0)
-                * self.crisse;
-            // Gravillons : des grains brefs (4 ms) tirés au hasard, pas un bruit continu.
-            if bruit * 0.5 + 0.5 < grains / FREQUENCE as f32 {
-                self.grain = 1.0;
-            }
-            self.grain *= 0.995;
-            let gravier = self.doux * self.grain * self.gravier;
+            let crisse = ops::sin(self.phase_crisse * std::f32::consts::TAU) * self.crisse;
+            // Roulement sur sol meuble : bruit continu grave et moyen. Des grains brefs tirés au hasard sonnaient
+            // comme un haut-parleur qui sature (retour d'Aroun, 2026-12-05).
+            let gravier = (self.doux - self.grave * 0.5) * self.gravier;
             let moteur = moteur + air + crisse + gravier;
             // Clapot discontinu : des passages d'eau espacés, sans tapis de bruit de cascade.
             self.phase_clapot =
@@ -245,8 +259,8 @@ impl SynthMobilite {
             self.choc *= 0.99988;
             let bateau = (eau + craquement + voile + self.doux * self.choc * 0.7) * 0.45;
             let v = (moteur * self.moteur + bateau * self.navire) * self.gain;
-            // Limiteur doux ; une entrée invalide ne doit jamais atteindre le périphérique.
-            let v = v / (1.0 + v.abs());
+            // Limiteur ; une entrée invalide ne doit jamais atteindre le périphérique.
+            let v = limiter(v);
             paire[0] = v;
             paire[1] = v;
         }
@@ -429,6 +443,64 @@ mod tests {
     }
 
     #[test]
+    fn limiteur_lineaire_puis_doux() {
+        for i in 0..=50 {
+            let v = i as f32 * 0.01;
+            assert_eq!(limiter(v), v, "aucune déformation sous le seuil");
+            assert_eq!(limiter(-v), -v);
+        }
+        let mut avant = limiter(SEUIL_LIMITEUR);
+        for i in 1..=2000 {
+            let v = SEUIL_LIMITEUR + i as f32 * 0.005;
+            let l = limiter(v);
+            assert!(l >= avant && l <= 1.0, "{v} : {l}");
+            // Pente continue au seuil : pas de cassure audible.
+            assert!(l - avant <= 0.005 + 1e-6);
+            avant = l;
+        }
+        assert_eq!(limiter(f32::NAN), 0.0);
+        assert_eq!(limiter(f32::INFINITY), 0.0);
+    }
+
+    /// Roulement sur la terre : bruit continu, sans impulsions (facteur de crête de la part liée au sol).
+    #[test]
+    fn roulement_sans_craquements() {
+        let e = EntreesMobilite {
+            type_son: 1,
+            regime: 2200.0,
+            charge: 0.2,
+            vitesse: 50.0 / 3.6,
+            volume: 0.5,
+            sol_meuble: 1.0,
+            ..default()
+        };
+        let dur = EntreesMobilite { sol_meuble: 0.0, ..e };
+        let (mut a, mut b) = (SynthMobilite::default(), SynthMobilite::default());
+        let (mut ta, mut tb) = ([0.0; 960], [0.0; 960]);
+        for _ in 0..50 {
+            a.rendre(e, &mut ta);
+            b.rendre(dur, &mut tb);
+        }
+        let (mut somme, mut crete) = (0.0_f64, 0.0_f32);
+        for _ in 0..200 {
+            a.rendre(e, &mut ta);
+            b.rendre(dur, &mut tb);
+            for (x, y) in ta.iter().zip(tb.iter()) {
+                let d = x - y;
+                somme += f64::from(d * d);
+                crete = crete.max(d.abs());
+            }
+        }
+        let efficace = ops::sqrt((somme / (200.0 * 960.0)) as f32);
+        println!("MESURE roulement sur la terre : efficace {efficace:.4}, crête {crete:.4}");
+        assert!(efficace > 0.002, "roulement inaudible : {efficace}");
+        assert!(
+            crete < 5.0 * efficace,
+            "impulsions : crête {crete}, efficace {efficace}"
+        );
+    }
+
+    #[test]
     fn loi_du_bruit_d_air() {
         let kmh = |v: f32| v / 3.6;
         assert_eq!(volume_air(0.0, 0.0), 0.0, "aucun souffle à l'arrêt");
@@ -468,6 +540,11 @@ mod tests {
             volume_crissement(0.5, 2.0, 0.0),
             0.0,
             "sous le pic : pas de crissement"
+        );
+        assert_eq!(
+            volume_crissement(1.05, 2.0, 0.0),
+            0.0,
+            "virage au pic : pas de crissement"
         );
         assert_eq!(
             volume_crissement(3.0, 0.2, 0.0),
