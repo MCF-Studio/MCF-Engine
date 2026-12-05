@@ -95,5 +95,24 @@ l'exigent (aucune nouvelle crate externe pour l'instant, donc pas de `cargo deny
   quad masqué (aucun coût) quand l'intensité est nulle. Intensité passée par `MeshTag` : aucun matériau modifié par
   image.
 
-Mesures : voir la PR « Véhicule : fumée, capot chaud, poussière » (chiffres bruts recopiés ci-dessous après mesure).
+- **Caméra** : l'air chaud exige `ScreenSpaceTransmission` sur la caméra (Bevy 0.20 ne la met pas par défaut). La
+  vue 3D de l'éditeur la reçoit en mode Conduite ; sans elle, le quad ne dessine rien (aucune erreur de shader).
+
+Mesures brutes (2026-12-05, `demo_effets` en release, PC d'Aroun : Ryzen 7 3700X, RTX 3060 Ti, Vulkan, 1600 × 900,
+fenêtre hors écran sans focus, donc limitée à 60 images/s ; mémoire du système à 88-96 % pendant les mesures :
+chiffres indicatifs). CPU = moyenne glissante du système, relevée toutes les 2 s ; GPU = `mcf_bench`, moyenne sur
+10 s (environ 600 images).
+
+| Cas | Simulation CPU | Maillage CPU (remplissage + tri) | Passe transparente GPU |
+|---|---|---|---|
+| 0 particule | 0,000-0,001 ms | 0,000 ms | 0,036 ms |
+| 1 000 particules | 0,006-0,007 ms | 0,033-0,039 ms | 0,56 ms (p99 1,09) |
+| 4 000 particules | 0,079-0,154 ms | 0,187-0,305 ms | 1,76 ms (p99 2,97) |
+
+Les 1 000 et 4 000 particules du banc sont des bouffées de 0,5 à 3 m près de la caméra : beaucoup de
+recouvrement, donc cas défavorable pour le GPU. Air chaud au-dessus du capot (moteur 115-117 °C) : passe
+transmissive 0,009 ms (p99 0,010) ; temps GPU total avec 2,56 ms, sans 3,21 ms (bruit plus grand que l'écart :
+coût non mesurable ici). La copie de l'image par Bevy n'est peut-être pas comptée dans la passe mesurée.
+Conclusion provisoire : le CPU reste sous 0,5 ms au plafond ; le GPU est le poste à surveiller (recouvrement).
+`bevy_hanabi` n'est pas nécessaire pour ces effets.
 
