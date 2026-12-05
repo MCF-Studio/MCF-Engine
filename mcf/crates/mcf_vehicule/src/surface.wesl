@@ -84,11 +84,14 @@ fn fragment(
         if (usure > 0.0) {
             let gris = dot(couleur, vec3<f32>(0.299, 0.587, 0.114));
             couleur = mix(couleur, vec3<f32>(gris) * 1.08 + 0.02, usure * 0.35);
-            let rayures = smoothstep(0.62, 0.7, bruit3(local * vec3<f32>(60.0, 3.0, 60.0)));
-            rugosite = clamp(rugosite + usure * (0.25 + rayures * 0.3), 0.0, 1.0);
-            let seuil_rouille = 1.0 - usure * (0.15 + bas * 0.55);
-            let rouille = smoothstep(seuil_rouille - 0.05, seuil_rouille + 0.05, n);
-            let teinte = mix(vec3<f32>(0.33, 0.14, 0.06), vec3<f32>(0.45, 0.24, 0.10), bruit3(local * 30.0));
+            // Micro-rayures : grain fin et sans direction (un motif étiré dessinait des traits verticaux).
+            let rayures = smoothstep(0.55, 0.8, bruit3(local * 140.0));
+            rugosite = clamp(rugosite + usure * (0.22 + rayures * 0.12), 0.0, 1.0);
+            // Rouille : points et bords en bas de caisse, jamais une plaque (essai 1 : la moitié du bas couverte).
+            let seuil_rouille = 1.0 - usure * (0.04 + bas * 0.26);
+            let rouille = smoothstep(seuil_rouille - 0.03, seuil_rouille + 0.03, n);
+            // Albédo linéaire d'oxyde de fer : brun sombre (essai 1 : orange trop vif).
+            let teinte = mix(vec3<f32>(0.16, 0.06, 0.025), vec3<f32>(0.26, 0.11, 0.04), bruit3(local * 30.0));
             couleur = mix(couleur, teinte, rouille);
             rugosite = mix(rugosite, 0.92, rouille);
             metal = mix(metal, 0.0, rouille);
@@ -96,13 +99,18 @@ fn fragment(
 
         // Saleté : film de poussière partout, taches de boue plus couvrantes en bas et sur les faces du dessus.
         if (salete > 0.0) {
-            let couverture = salete * (0.2 + 0.8 * bas) + salete * dessus * 0.25;
+            // Projections : montent depuis le bas de caisse, bord doux (essai 1 : taches nettes « camouflage »).
+            let couverture = salete * (0.08 + 0.85 * bas);
             let seuil = 1.0 - couverture;
-            let tache = smoothstep(seuil - 0.12, seuil + 0.04, n);
-            let film = salete * 0.3;
-            let boue = mix(vec3<f32>(0.30, 0.25, 0.19), vec3<f32>(0.42, 0.37, 0.30), bruit3(local * 18.0));
-            let part = clamp(max(tache * 0.95, film), 0.0, 1.0);
-            couleur = mix(couleur, boue, part);
+            let tache = smoothstep(seuil - 0.25, seuil + 0.08, n);
+            // Film de poussière : léger partout, un peu plus sur les faces du dessus.
+            let film = salete * (0.18 + dessus * 0.17);
+            // Albédos linéaires : boue sombre, poussière sèche plus claire (essai 1 : 0,30 à 0,42, gris presque blanc).
+            let boue = mix(vec3<f32>(0.10, 0.08, 0.055), vec3<f32>(0.17, 0.13, 0.09), bruit3(local * 18.0));
+            let poussiere = vec3<f32>(0.24, 0.21, 0.17);
+            let depot = mix(poussiere, boue, smoothstep(0.0, 0.6, tache));
+            let part = clamp(max(tache * 0.9, film), 0.0, 1.0);
+            couleur = mix(couleur, depot, part);
             rugosite = mix(rugosite, 0.95, part);
             metal = mix(metal, 0.0, part);
             // Vitres et pièces transparentes : la poussière les rend moins transparentes.
