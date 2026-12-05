@@ -74,8 +74,9 @@ pub struct Fiche {
     pub freins: Freins,
     /// Résistance de l'air.
     pub aero: Aero,
-    /// Portes d'entrée → places qu'elles desservent. Clé : identifiant de porte du socket `SOCK_PORTE_<id>`
-    /// (`G_1`, `D_2`…). Valeur : places, identifiants des sockets `SOCK_SIEGE_<id>` (`CONDUCTEUR`, `SIEGE_2`…).
+    /// Portes d'entrée → places qu'elles desservent. Clé : identifiant de porte (`SOCK_PORTE_G_1` → `G_1`).
+    /// Valeur : places (`SOCK_SIEGE_CONDUCTEUR` → `CONDUCTEUR`, `SOCK_SIEGE_2` → `SIEGE_2`). Correspondance exacte :
+    /// [`identifiants_des_sockets`].
     /// Absent : règle par défaut de [`Fiche::portes_resolues`]. Une clé en double est refusée.
     #[serde(
         default,
@@ -135,6 +136,41 @@ fn ordre_place(id: &str) -> Option<u8> {
     } else {
         numero(id, "SIEGE_")
     }
+}
+
+/// Identifiants des portes et des places tirés des noms de nœuds d'un modèle :
+/// `SOCK_PORTE_G_1` → porte `G_1` ; `SOCK_SIEGE_CONDUCTEUR` → place `CONDUCTEUR` ; `SOCK_SIEGE_2` → place
+/// `SIEGE_2`. Les autres nœuds sont ignorés. Un nœud `SOCK_PORTE_…` ou `SOCK_SIEGE_…` mal formé est une erreur
+/// (jamais ignoré en silence : la porte ou la place serait muette).
+pub fn identifiants_des_sockets<'a>(
+    noeuds: impl IntoIterator<Item = &'a str>,
+) -> Result<(Vec<String>, Vec<String>), ErreurFiche> {
+    let mut portes = Vec::new();
+    let mut places = Vec::new();
+    for nom in noeuds {
+        if let Some(id) = nom.strip_prefix("SOCK_PORTE_") {
+            if ordre_porte(id).is_none() {
+                return Err(ErreurFiche::Invalide {
+                    champ: "sockets".into(),
+                    raison: format!("{nom} : attendu SOCK_PORTE_G_<n> ou SOCK_PORTE_D_<n>"),
+                });
+            }
+            portes.push(id.to_owned());
+        } else if let Some(id) = nom.strip_prefix("SOCK_SIEGE_") {
+            let place = if id == CONDUCTEUR {
+                CONDUCTEUR.to_owned()
+            } else if numero(id, "").is_some() {
+                format!("SIEGE_{id}")
+            } else {
+                return Err(ErreurFiche::Invalide {
+                    champ: "sockets".into(),
+                    raison: format!("{nom} : attendu SOCK_SIEGE_{CONDUCTEUR} ou SOCK_SIEGE_<n>"),
+                });
+            };
+            places.push(place);
+        }
+    }
+    Ok((portes, places))
 }
 
 /// Un essieu : deux roues (gauche et droite), ou une seule roue centrale si la voie est nulle (moto).
@@ -436,9 +472,22 @@ impl Fiche {
         v.fin()
     }
 
-    /// Portes du modèle et places que chacune dessert, d'après les sockets du modèle : `portes` = identifiants des
-    /// `SOCK_PORTE_<id>`, `places` = identifiants des `SOCK_SIEGE_<id>` (sans le préfixe). Portes triées par numéro
-    /// puis gauche avant droite ; places du conducteur d'abord, puis par numéro.
+    /// Comme [`Fiche::portes_resolues`], à partir des noms de nœuds du modèle (`SOCK_PORTE_G_1`,
+    /// `SOCK_SIEGE_CONDUCTEUR`, `SOCK_SIEGE_2`… ; les autres nœuds sont ignorés).
+    pub fn portes_du_modele<'a>(
+        &self,
+        noeuds: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Vec<(String, Vec<String>)>, ErreurFiche> {
+        let (portes, places) = identifiants_des_sockets(noeuds)?;
+        let portes: Vec<&str> = portes.iter().map(String::as_str).collect();
+        let places: Vec<&str> = places.iter().map(String::as_str).collect();
+        self.portes_resolues(&portes, &places)
+    }
+
+    /// Portes du modèle et places que chacune dessert, d'après ses sockets donnés en identifiants : `portes` =
+    /// `G_1`, `D_1`… ; `places` = `CONDUCTEUR`, `SIEGE_2`… (pas les noms de nœuds : voir
+    /// [`identifiants_des_sockets`] ou [`Fiche::portes_du_modele`], qui part des noms de nœuds). Portes triées par
+    /// numéro puis gauche avant droite ; places du conducteur d'abord, puis par numéro.
     ///
     /// Avec le champ `portes` : chaque porte et chaque place citée doit exister dans les sockets, chaque socket de
     /// porte doit être cité, chaque place doit être desservie. Sans le champ (règle par défaut) : `G_1` dessert le
@@ -750,6 +799,43 @@ mod tests {
         // La fiche relue après écriture est identique (le champ survit à un aller-retour).
         let relue = Fiche::lire(serde_json::to_string(&f).expect("json").as_bytes()).expect("relue");
         assert_eq!(relue, f);
+    }
+
+    #[test]
+    fn noms_de_noeuds_de_l_aurex() {
+        // Noms réels du GLB de l'Aurex S9-R (signalé par Game : « SOCK_SIEGE_2 » sans préfixe donnait « 2 »).
+        let noeuds = [
+            "Caisse",
+            "SOCK_SIEGE_CONDUCTEUR",
+            "SOCK_PORTE_G_1",
+            "SOCK_SIEGE_2",
+            "SOCK_PORTE_D_1",
+            "Caisse-col",
+        ];
+        let (portes, places) = identifiants_des_sockets(noeuds).expect("noms valides");
+        assert_eq!(portes, ["G_1", "D_1"]);
+        assert_eq!(places, ["CONDUCTEUR", "SIEGE_2"]);
+        let f = avec_portes(r#"{ "G_1": ["CONDUCTEUR"], "D_1": ["SIEGE_2"] }"#).expect("valide");
+        let r = f.portes_du_modele(noeuds).expect("résolue");
+        assert_eq!(
+            noms(&r),
+            vec![("G_1", vec!["CONDUCTEUR"]), ("D_1", vec!["SIEGE_2"])]
+        );
+        // Sans le champ : même résultat par la règle par défaut.
+        assert_eq!(berline().portes_du_modele(noeuds).expect("résolue"), r);
+        // Nœud de socket mal formé : erreur, jamais ignoré.
+        for faux in [
+            "SOCK_PORTE_X",
+            "SOCK_PORTE_G_0",
+            "SOCK_SIEGE_PILOTE",
+            "SOCK_SIEGE_02",
+            "SOCK_SIEGE_",
+        ] {
+            assert!(
+                identifiants_des_sockets([faux]).is_err(),
+                "accepté à tort : {faux}"
+            );
+        }
     }
 
     #[test]
