@@ -9,8 +9,11 @@
 //! En mètres réels (1,83 m), pieds à l'origine, squelette Mixamo, clips sur place.
 //!
 //! Collisions : les murs d'un bâtiment modélisé sont la **coupe horizontale de ses maillages de collision** `-col`
-//! (ceux que Godot importe comme collisions dans le jeu) à [`HAUTEUR_COUPE_M`] au-dessus de son sol, portes et volets
-//! exclus (ils s'ouvrent en jeu). On longe donc le vrai mur, pas le rectangle englobant du modèle (débords de toit,
+//! (ceux que Godot importe comme collisions dans le jeu) à [`HAUTEUR_COUPE_M`] au-dessus de son sol. Une porte (ou un
+//! volet roulant, une porte coulissante) fermée bloque comme un mur ; E l'ouvre ou la ferme (la plus proche, à moins
+//! de [`PORTEE_PORTE_M`]), avec le mouvement décrit dans les `extras` de son nœud ; ouverte, elle laisse passer.
+//! Dans un bâtiment modélisé, les pieds se posent sur sa dalle (plus grande surface horizontale des `-col` près
+//! du sol du modèle), pas sur le terrain caché dessous (retour d'Aroun, 2026-12-05). On longe donc le vrai mur, pas le rectangle englobant du modèle (débords de toit,
 //! auvents, perrons). Un bloc, ou un modèle sans maillage de collision, garde son empreinte. Le personnage est un
 //! disque repoussé hors de chaque mur proche : il glisse le long d'un mur quel que soit son angle et contourne les
 //! coins.
@@ -18,7 +21,7 @@
 //! Décor (bancs, lampadaires, barrières, arbres…) : chaque modèle approché est lu une fois ; l'emprise de ses parties
 //! à hauteur du corps ([`BANDE_DECOR_M`], maillages `-col` s'il en a, sinon tout le modèle) devient un rectangle
 //! tourné et mis à l'échelle comme l'objet. Un objet plat (dalle, sol de place) n'a rien dans cette bande : on
-//! marche dessus.
+//! marche dessus. La végétation basse (`mcf_carte::bibliotheque::VEGETATION_BASSE` : herbes, buissons…) se traverse.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -57,7 +60,14 @@ impl Plugin for PromenadePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Promenade>().add_systems(
             Update,
-            (basculer, couper_murs, mesurer_decor, marcher)
+            (
+                basculer,
+                couper_murs,
+                mesurer_decor,
+                marcher,
+                ouvrir_portes,
+                animer_portes,
+            )
                 .chain()
                 .after(super::navires::CommandesNavigation)
                 .in_set(crate::moteur::CARTE),
@@ -109,8 +119,10 @@ pub struct Promenade {
     obstacles: Option<Obstacles>,
     /// Modèles des fiches chargés pour en couper les murs.
     gltf_murs: HashMap<String, Handle<Gltf>>,
-    /// Murs de chaque fiche, dans le repère du modèle (`None` : pas de maillage de collision utilisable).
-    murs: HashMap<String, Option<Arc<Vec<[P2; 2]>>>>,
+    /// Coupe de chaque fiche, dans le repère du modèle (`None` : pas de maillage de collision utilisable).
+    murs: MursFiches,
+    /// Portes ouvertes : (bâtiment, nom du nœud de la porte).
+    portes_ouvertes: std::collections::HashSet<(Id, String)>,
     /// Modèles de décor chargés pour en mesurer l'emprise.
     gltf_decor: HashMap<String, Handle<Gltf>>,
     /// Emprise de chaque modèle de décor (repère du modèle, coins min / max en `(x, z)`) ; `None` : rien à hauteur
@@ -265,8 +277,22 @@ pub const HAUTEUR_COUPE_M: f32 = 0.9;
 /// Pas maximal d'un déplacement vérifié d'un coup (m) : moins que le rayon, on ne traverse pas un mur fin.
 const PAS_MAX_M: f64 = 0.15;
 
-/// Murs connus de chaque fiche (repère du modèle).
-type MursFiches = HashMap<String, Option<Arc<Vec<[P2; 2]>>>>;
+/// Coupe connue de chaque fiche (repère du modèle).
+type MursFiches = HashMap<String, Option<Arc<Coupe>>>;
+
+/// Distance (m) sous laquelle E ouvre ou ferme une porte.
+pub const PORTEE_PORTE_M: f64 = 1.8;
+
+/// Coupe d'un modèle de bâtiment (repère du modèle).
+#[derive(Default)]
+struct Coupe {
+    /// Murs fixes.
+    murs: Vec<[P2; 2]>,
+    /// Portes : nom du nœud de la porte (celui qui bouge), segments quand elle est fermée.
+    portes: Vec<(String, Vec<[P2; 2]>)>,
+    /// Hauteur de la dalle du rez-de-chaussée au-dessus de l'origine du modèle (m).
+    plancher: f32,
+}
 
 /// Murs des bâtiments pour les collisions du personnage : empreintes indexées, segments de murs calculés à la
 /// demande pour les bâtiments approchés.
@@ -305,6 +331,7 @@ impl Obstacles {
         carte: &mcf_carte::Carte,
         catalogue: &super::modeles::Catalogue,
         murs: &MursFiches,
+        ouvertes: &std::collections::HashSet<(Id, String)>,
     ) -> &(bool, Vec<[P2; 2]>) {
         let (ids, polys) = (&self.ids, &self.polys);
         self.segments.entry(i).or_insert_with(|| {
@@ -318,9 +345,16 @@ impl Obstacles {
                     let q = t.transform_point(Vec3::new(p[0] as f32, HAUTEUR_COUPE_M, p[1] as f32));
                     [f64::from(q.x), f64::from(q.z)]
                 };
+                let fermees = coupe
+                    .portes
+                    .iter()
+                    .filter(|(nom, _)| !ouvertes.contains(&(id, nom.clone())))
+                    .flat_map(|(_, segs)| segs);
                 Some(
                     coupe
+                        .murs
                         .iter()
+                        .chain(fermees)
                         .map(|[a, b]| [monde(*a), monde(*b)])
                         .collect::<Vec<_>>(),
                 )
@@ -346,6 +380,7 @@ impl Obstacles {
         carte: &mcf_carte::Carte,
         catalogue: &super::modeles::Catalogue,
         murs: &MursFiches,
+        ouvertes: &std::collections::HashSet<(Id, String)>,
     ) -> P2 {
         let total = [voulu[0] - depart[0], voulu[1] - depart[1]];
         let pas = (total[0].hypot(total[1]) / PAS_MAX_M).ceil().max(1.0) as usize;
@@ -357,7 +392,7 @@ impl Obstacles {
         let proches = self.index.proches(&b);
         let mut actifs = Vec::with_capacity(proches.len());
         for &i in &proches {
-            let (modele, _) = *self.murs(i, carte, catalogue, murs);
+            let (modele, _) = *self.murs(i, carte, catalogue, murs, ouvertes);
             if modele || !mcf_geo::polygone::contient(&self.polys[i as usize], depart) {
                 actifs.push(i);
             }
@@ -369,7 +404,7 @@ impl Obstacles {
             for _ in 0..4 {
                 let mut bouge = false;
                 for &i in &actifs {
-                    let (_, segs) = self.murs(i, carte, catalogue, murs);
+                    let (_, segs) = self.murs(i, carte, catalogue, murs, ouvertes);
                     for [a, s] in segs {
                         let q = point_proche(p, *a, *s);
                         let (dx, dz) = (p[0] - q[0], p[1] - q[1]);
@@ -398,6 +433,74 @@ impl Obstacles {
     }
 }
 
+impl Obstacles {
+    /// Bâtiments modélisés dont l'empreinte contient `p` ou passe à moins de `marge` : (index, id, transformation du
+    /// modèle posé sur le terrain, coupe).
+    fn modeles_proches<'a>(
+        &self,
+        p: P2,
+        marge: f64,
+        carte: &mut mcf_carte::Carte,
+        catalogue: &super::modeles::Catalogue,
+        murs: &'a MursFiches,
+    ) -> Vec<(u32, Id, Transform, &'a Coupe)> {
+        let b = [[p[0] - marge, p[1] - marge], [p[0] + marge, p[1] + marge]];
+        let proches = self.index.proches(&b);
+        let terrain = Arc::clone(&carte.derive().terrain);
+        proches
+            .into_iter()
+            .filter_map(|i| {
+                let id = self.ids[i as usize];
+                let bat = carte.batiments.get(&id)?;
+                let fiche = catalogue.fiche(&bat.modele.as_ref()?.fiche)?;
+                let coupe = murs.get(&bat.modele.as_ref()?.fiche)?.as_deref()?;
+                let t = super::modeles::placement(fiche, bat, terrain.hauteur(bat.centre()))?;
+                Some((i, id, t, coupe))
+            })
+            .collect()
+    }
+
+    /// Altitude de la dalle du bâtiment modélisé sous `p`, s'il y en a un.
+    fn plancher(
+        &self,
+        p: P2,
+        carte: &mut mcf_carte::Carte,
+        catalogue: &super::modeles::Catalogue,
+        murs: &MursFiches,
+    ) -> Option<f64> {
+        self.modeles_proches(p, 0.0, carte, catalogue, murs)
+            .into_iter()
+            .find(|(i, ..)| mcf_geo::polygone::contient(&self.polys[*i as usize], p))
+            .map(|(_, _, t, c)| f64::from(t.translation.y) + f64::from(c.plancher))
+    }
+
+    /// Porte la plus proche de `p` à moins de [`PORTEE_PORTE_M`] : (index du bâtiment, id, nom du nœud).
+    fn porte_proche(
+        &self,
+        p: P2,
+        carte: &mut mcf_carte::Carte,
+        catalogue: &super::modeles::Catalogue,
+        murs: &MursFiches,
+    ) -> Option<(u32, Id, String)> {
+        let mut meilleure: Option<(f64, u32, Id, String)> = None;
+        for (i, id, t, coupe) in self.modeles_proches(p, PORTEE_PORTE_M + 4.0, carte, catalogue, murs) {
+            for (nom, segs) in &coupe.portes {
+                for [a, b] in segs {
+                    let monde = |q: P2| {
+                        let v = t.transform_point(Vec3::new(q[0] as f32, 0.0, q[1] as f32));
+                        [f64::from(v.x), f64::from(v.z)]
+                    };
+                    let d = mcf_geo::distance(p, point_proche(p, monde(*a), monde(*b)));
+                    if d < PORTEE_PORTE_M && meilleure.as_ref().is_none_or(|m| d < m.0) {
+                        meilleure = Some((d, i, id, nom.clone()));
+                    }
+                }
+            }
+        }
+        meilleure.map(|(_, i, id, nom)| (i, id, nom))
+    }
+}
+
 /// Point du segment `[a, b]` le plus proche de `p`.
 fn point_proche(p: P2, a: P2, b: P2) -> P2 {
     let d = [b[0] - a[0], b[1] - a[1]];
@@ -409,7 +512,7 @@ fn point_proche(p: P2, a: P2, b: P2) -> P2 {
     [a[0] + d[0] * t, a[1] + d[1] * t]
 }
 
-/// Pièce qui s'ouvre en jeu (porte, volet roulant) : pas un mur pour la promenade.
+/// Pièce qui s'ouvre en jeu (porte, volet roulant) : un mur seulement quand elle est fermée.
 fn ouvrant(nom: &str) -> bool {
     let n = nom.to_ascii_lowercase();
     ["door", "shutter", "porte", "volet"]
@@ -430,16 +533,19 @@ fn coupe_triangle(tri: [Vec3; 3], hauteur: f32) -> Option<[P2; 2]> {
     (pts.len() == 2 && mcf_geo::distance(pts[0], pts[1]) > 1e-4).then(|| [pts[0], pts[1]])
 }
 
-/// Coupe horizontale à `hauteur` (repère du modèle) des maillages de collision `-col` / `-colonly` d'un modèle chargé,
-/// ouvrants exclus : segments `(x, z)`. `None` si un maillage n'est pas (encore) disponible ; liste vide si le modèle
-/// n'a pas de collision utilisable.
+/// Plage de hauteurs (repère du modèle) où chercher la dalle du rez-de-chaussée (m).
+const PLAGE_PLANCHER_M: (f32, f32) = (-0.3, 0.8);
+
+/// Coupe horizontale à `hauteur` (repère du modèle) des maillages de collision `-col` / `-colonly` d'un modèle chargé :
+/// murs fixes, portes à part (rangées sous le nom de leur nœud, sans `-col`), et dalle du rez-de-chaussée. `None`
+/// si un maillage n'est pas (encore) disponible ; coupe vide si le modèle n'a pas de collision utilisable.
 fn couper(
     gltf: &Gltf,
     noeuds: &Assets<GltfNode>,
     gmeshes: &Assets<GltfMesh>,
     meshes: &Assets<Mesh>,
     hauteur: f32,
-) -> Option<Vec<[P2; 2]>> {
+) -> Option<Coupe> {
     let mut enfants = std::collections::HashSet::new();
     for h in &gltf.nodes {
         enfants.extend(noeuds.get(h)?.children.iter().map(|c| c.id()));
@@ -450,14 +556,20 @@ fn couper(
         .filter(|h| !enfants.contains(&h.id()))
         .map(|h| (h.clone(), bevy::math::Affine3A::IDENTITY))
         .collect();
-    let mut segs = Vec::new();
+    let mut coupe = Coupe::default();
+    // Aire des faces horizontales tournées vers le haut, par tranche de 5 cm : la plus grande est la dalle.
+    let mut aires: HashMap<i32, f32> = HashMap::new();
     while let Some((h, parent)) = pile.pop() {
         let n = noeuds.get(&h)?;
         let m = parent * n.transform.compute_affine();
         if n.name.contains("-col")
-            && !ouvrant(&n.name)
             && let Some(gm) = &n.mesh
         {
+            let porte = ouvrant(&n.name).then(|| {
+                let nom = n.name.split("-col").next().unwrap_or(&n.name).to_owned();
+                coupe.portes.push((nom, Vec::new()));
+                coupe.portes.len() - 1
+            });
             for prim in &gmeshes.get(gm)?.primitives {
                 let mesh = meshes.get(&prim.mesh)?;
                 let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
@@ -470,17 +582,35 @@ fn couper(
                     None => (0..pos.len()).collect(),
                 };
                 for t in idx.as_chunks::<3>().0 {
-                    if let (Some(a), Some(b), Some(c)) = (pos.get(t[0]), pos.get(t[1]), pos.get(t[2]))
-                        && let Some(s) = coupe_triangle([*a, *b, *c], hauteur)
+                    let (Some(a), Some(b), Some(c)) = (pos.get(t[0]), pos.get(t[1]), pos.get(t[2])) else {
+                        continue;
+                    };
+                    if let Some(s) = coupe_triangle([*a, *b, *c], hauteur) {
+                        match porte {
+                            Some(k) => coupe.portes[k].1.push(s),
+                            None => coupe.murs.push(s),
+                        }
+                    }
+                    let normale = (*b - *a).cross(*c - *a);
+                    let y = (a.y + b.y + c.y) / 3.0;
+                    // Normales parfois retournées (matériaux double face) : on garde les faces horizontales.
+                    if porte.is_none()
+                        && normale.y.abs() > 0.95 * normale.length()
+                        && (PLAGE_PLANCHER_M.0..=PLAGE_PLANCHER_M.1).contains(&y)
                     {
-                        segs.push(s);
+                        *aires.entry((y / 0.05).round() as i32).or_default() += normale.length() * 0.5;
                     }
                 }
             }
         }
         pile.extend(n.children.iter().map(|c| (c.clone(), m)));
     }
-    Some(segs)
+    coupe.portes.retain(|(_, s)| !s.is_empty());
+    coupe.plancher = aires
+        .into_iter()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or(0.0, |(k, _)| k as f32 * 0.05);
+    Some(coupe)
 }
 
 /// Pendant la promenade : charge les modèles des fiches et en coupe les murs, une fois par fiche.
@@ -518,16 +648,22 @@ fn couper_murs(
             continue;
         }
         let Some(g) = gltfs.get(h.id()) else { continue };
-        if let Some(segs) = couper(g, &noeuds, &gmeshes, &meshes, HAUTEUR_COUPE_M) {
-            debug!("promenade : {} segment(s) de mur pour {}", segs.len(), f.id);
-            if segs.is_empty() {
+        if let Some(coupe) = couper(g, &noeuds, &gmeshes, &meshes, HAUTEUR_COUPE_M) {
+            debug!(
+                "promenade : {} segment(s) de mur, {} porte(s), dalle à {} m pour {}",
+                coupe.murs.len(),
+                coupe.portes.len(),
+                coupe.plancher,
+                f.id
+            );
+            let vide = coupe.murs.is_empty();
+            if vide {
                 warn!(
                     "promenade : {} n'a pas de maillage de collision, son empreinte sert de mur",
                     f.id
                 );
             }
-            p.murs
-                .insert(f.id.clone(), (!segs.is_empty()).then(|| Arc::new(segs)));
+            p.murs.insert(f.id.clone(), (!vide).then(|| Arc::new(coupe)));
             p.gltf_murs.remove(&f.id);
         }
     }
@@ -560,6 +696,11 @@ fn mesurer_decor(
         .filter(|m| !p.emprises_decor.contains_key(*m))
         .collect();
     for id in voulus {
+        // Végétation basse (herbes, buissons…) : traversée, jamais un obstacle (règle commune avec le jeu).
+        if biblio.biblio.as_ref().is_some_and(|b| b.traversable(id)) {
+            p.emprises_decor.insert(id.to_owned(), None);
+            continue;
+        }
         let Some(chemin) = modeles.chemin(&biblio, id) else {
             // Modèle absent : l'objet n'est qu'une marque, il n'arrête rien.
             p.emprises_decor.insert(id.to_owned(), None);
@@ -587,6 +728,194 @@ fn mesurer_decor(
 /// Racine du personnage.
 #[derive(Component)]
 struct Marcheur;
+
+/// Mouvement d'une porte, lu dans les `extras` de son nœud (repère du nœud).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Mouvement {
+    /// Rotation autour de la charnière (origine du nœud), angle en radians.
+    Charniere { axe: Vec3, angle: f32 },
+    /// Porte coulissante : déplacement complet (m).
+    Glisse { deplacement: Vec3 },
+    /// Volet roulant : échelle finale le long de l'axe.
+    Rideau { axe: Vec3, echelle: f32 },
+}
+
+/// Porte animée : pose fermée, mouvement, ouverture actuelle et voulue (0 fermée, 1 ouverte).
+#[derive(Component)]
+struct EtatPorte {
+    fermee: Transform,
+    mouvement: Mouvement,
+    ouverture: f32,
+    voulue: f32,
+}
+
+/// Axe de Blender (`"X"`, `"Y"`, `"Z"`, Z en haut) dans le repère glTF (Y en haut, Y de Blender = −Z).
+fn axe_blender(a: &str) -> Option<Vec3> {
+    match a {
+        "X" => Some(Vec3::X),
+        "Y" => Some(Vec3::NEG_Z),
+        "Z" => Some(Vec3::Y),
+        _ => None,
+    }
+}
+
+/// Valeur brute du champ `cle` d'un objet JSON plat (`extras` d'un nœud glTF) : texte sans guillemets ou nombre.
+/// Lecture bornée, sans interpréter le reste (donnée d'un modèle, non fiable).
+fn champ<'a>(json: &'a str, cle: &str) -> Option<&'a str> {
+    if json.len() > 4096 {
+        return None;
+    }
+    let motif = format!("\"{cle}\"");
+    let reste = json[json.find(&motif)? + motif.len()..].trim_start();
+    let reste = reste.strip_prefix(':')?.trim_start();
+    if let Some(texte) = reste.strip_prefix('"') {
+        return Some(&texte[..texte.find('"')?]);
+    }
+    let fin = reste
+        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | 'e' | 'E')))
+        .unwrap_or(reste.len());
+    Some(&reste[..fin])
+}
+
+/// Mouvement d'une porte d'après les `extras` de son nœud (`hinge_axis` + `open_angle_deg`, `move_axis` +
+/// `travel_m`, `open_mode: roll` + `roll_axis` + `open_scale`). `None` si rien d'exploitable.
+fn mouvement(extras: &str) -> Option<Mouvement> {
+    let nombre = |cle: &str| champ(extras, cle)?.parse::<f32>().ok().filter(|v| v.is_finite());
+    if champ(extras, "open_mode") == Some("roll") {
+        let axe = axe_blender(champ(extras, "roll_axis")?)?;
+        let echelle = nombre("open_scale")?.clamp(0.01, 1.0);
+        return Some(Mouvement::Rideau { axe, echelle });
+    }
+    if let Some(a) = champ(extras, "hinge_axis") {
+        let angle = nombre("open_angle_deg")?.clamp(-180.0, 180.0).to_radians();
+        return Some(Mouvement::Charniere {
+            axe: axe_blender(a)?,
+            angle,
+        });
+    }
+    let axe = axe_blender(champ(extras, "move_axis")?)?;
+    let course = nombre("travel_m")?.clamp(-20.0, 20.0);
+    Some(Mouvement::Glisse {
+        deplacement: axe * course,
+    })
+}
+
+/// Entité descendante de `racine` nommée `nom` (parcours borné).
+fn descendant(racine: Entity, nom: &str, enfants: &Query<&Children>, noms: &Query<&Name>) -> Option<Entity> {
+    let mut pile = vec![racine];
+    let mut vus = 0;
+    while let Some(e) = pile.pop() {
+        vus += 1;
+        if vus > 20_000 {
+            return None;
+        }
+        if noms.get(e).is_ok_and(|n| n.as_str() == nom) {
+            return Some(e);
+        }
+        if let Ok(c) = enfants.get(e) {
+            pile.extend(c.iter());
+        }
+    }
+    None
+}
+
+/// Pendant la promenade : E ouvre ou ferme la porte la plus proche (collision et mouvement du modèle).
+#[allow(clippy::too_many_arguments)]
+fn ouvrir_portes(
+    mut commands: Commands,
+    touches: Res<ButtonInput<KeyCode>>,
+    zone: Res<ZoneVues>,
+    fenetres: Query<&Window>,
+    catalogue: Res<super::modeles::Catalogue>,
+    instances: Res<super::modeles::Instances>,
+    mut promenade: ResMut<Promenade>,
+    mut projet: ResMut<Projet>,
+    enfants: Query<&Children>,
+    noms: Query<&Name>,
+    mut noeuds: Query<(
+        &Transform,
+        Option<&bevy::gltf::GltfExtras>,
+        Option<&mut EtatPorte>,
+    )>,
+) {
+    if !promenade.active
+        || promenade.support.is_some()
+        || zone.clavier_ui
+        || !fenetres.iter().any(|f| f.focused)
+        || !touches.just_pressed(KeyCode::KeyE)
+    {
+        return;
+    }
+    let p = &mut *promenade;
+    let Some(o) = p.obstacles.as_ref() else {
+        return;
+    };
+    let Some((i, id, nom)) = o.porte_proche(p.position, &mut projet.carte, &catalogue, &p.murs) else {
+        projet.info("Promenade : aucune porte à portée (E).");
+        return;
+    };
+    let cle = (id, nom.clone());
+    let ouverte = !p.portes_ouvertes.remove(&cle);
+    if ouverte {
+        p.portes_ouvertes.insert(cle);
+    }
+    if let Some(o) = p.obstacles.as_mut() {
+        o.segments.remove(&i);
+    }
+    let Some(entite) = instances
+        .0
+        .get(&id)
+        .and_then(|(racine, _)| descendant(*racine, &nom, &enfants, &noms))
+    else {
+        return;
+    };
+    let Ok((t, extras, etat)) = noeuds.get_mut(entite) else {
+        return;
+    };
+    let voulue = if ouverte { 1.0 } else { 0.0 };
+    match etat {
+        Some(mut e) => e.voulue = voulue,
+        None => match extras.and_then(|x| mouvement(&x.value)) {
+            Some(mouvement) => {
+                commands.entity(entite).insert(EtatPorte {
+                    fermee: *t,
+                    mouvement,
+                    ouverture: 0.0,
+                    voulue,
+                });
+            }
+            None => warn!("promenade : porte {nom} sans mouvement lisible dans ses extras"),
+        },
+    }
+}
+
+/// Fait avancer les portes vers leur état voulu (environ 0,7 s pour une ouverture complète).
+fn animer_portes(temps: Res<Time>, mut portes: Query<(&mut Transform, &mut EtatPorte)>) {
+    for (mut t, mut e) in &mut portes {
+        if e.ouverture == e.voulue {
+            continue;
+        }
+        let pas = temps.delta_secs() * 1.5;
+        e.ouverture = if e.voulue > e.ouverture {
+            (e.ouverture + pas).min(e.voulue)
+        } else {
+            (e.ouverture - pas).max(e.voulue)
+        };
+        let k = e.ouverture * e.ouverture * (3.0 - 2.0 * e.ouverture);
+        let f = e.fermee;
+        *t = match e.mouvement {
+            Mouvement::Charniere { axe, angle } => {
+                f.with_rotation(f.rotation * Quat::from_axis_angle(axe, angle * k))
+            }
+            Mouvement::Glisse { deplacement } => {
+                f.with_translation(f.translation + f.rotation * (deplacement * k))
+            }
+            Mouvement::Rideau { axe, echelle } => {
+                f.with_scale(f.scale * (Vec3::ONE + axe.abs() * ((echelle - 1.0) * k)))
+            }
+        };
+    }
+}
 
 fn chemin_modele() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -896,7 +1225,14 @@ fn marcher(
                 p.obstacles = Some(Obstacles::de(&projet.carte, connus));
             }
             let apres_bati = match p.obstacles.as_mut() {
-                Some(o) => o.deplacer(depart, suivant, &projet.carte, &catalogue, &p.murs),
+                Some(o) => o.deplacer(
+                    depart,
+                    suivant,
+                    &projet.carte,
+                    &catalogue,
+                    &p.murs,
+                    &p.portes_ouvertes,
+                ),
                 None => suivant,
             };
             // Décor proche : refait quand il change, qu'une emprise arrive ou qu'on s'est éloigné.
@@ -925,8 +1261,15 @@ fn marcher(
     let pied = if let Some((_, t)) = embarque {
         t.transform_point(promenade.pied_local)
     } else {
-        let h = hauteur_pieds(&mut projet.carte, p, f64::from(orbite.cible.y)) as f32;
-        Vec3::new(p[0] as f32, h, p[1] as f32)
+        let mut h = hauteur_pieds(&mut projet.carte, p, f64::from(orbite.cible.y));
+        // Dans un bâtiment modélisé : sur sa dalle, pas sur le terrain caché dessous.
+        if !promenade.sans_collisions
+            && let Some(o) = promenade.obstacles.as_ref()
+            && let Some(dalle) = o.plancher(p, &mut projet.carte, &catalogue, &promenade.murs)
+        {
+            h = dalle;
+        }
+        Vec3::new(p[0] as f32, h as f32, p[1] as f32)
     };
     promenade.position = [f64::from(pied.x), f64::from(pied.z)];
     // Caméra : la cible suit le personnage (la caméra 3D remet sa hauteur au sol, `elevation` = hauteur du regard).
@@ -1067,7 +1410,15 @@ mod tests {
         let mut o = Obstacles::de(c, 0);
         let mut p = depart;
         for _ in 0..n {
-            p = o.deplacer(p, [p[0] + d[0] * pas, p[1] + d[1] * pas], c, &cat, &murs);
+            let ouvertes = std::collections::HashSet::new();
+            p = o.deplacer(
+                p,
+                [p[0] + d[0] * pas, p[1] + d[1] * pas],
+                c,
+                &cat,
+                &murs,
+                &ouvertes,
+            );
         }
         p
     }
@@ -1147,6 +1498,28 @@ mod tests {
         assert!((xs[0] - 0.0).abs() < 1e-6 && (xs[1] - 1.0).abs() < 1e-6, "{s:?}");
         assert!(coupe_triangle(tri, 3.0).is_none());
         assert!(ouvrant("House_A_Door_01-col") && ouvrant("Superette_Shutter_02-col"));
+        assert_eq!(
+            mouvement(r#"{"hinge_axis": "Z", "open_angle_deg": -95, "animated": true}"#),
+            Some(Mouvement::Charniere {
+                axe: Vec3::Y,
+                angle: (-95.0_f32).to_radians()
+            })
+        );
+        assert_eq!(
+            mouvement(r#"{"move_axis":"X","travel_m":4.0}"#),
+            Some(Mouvement::Glisse {
+                deplacement: Vec3::X * 4.0
+            })
+        );
+        assert_eq!(
+            mouvement(r#"{"open_mode": "roll", "roll_axis": "Z", "open_scale": 0.04}"#),
+            Some(Mouvement::Rideau {
+                axe: Vec3::Y,
+                echelle: 0.04
+            })
+        );
+        assert_eq!(mouvement(r#"{"animated": true}"#), None);
+        assert_eq!(mouvement(r#"{"hinge_axis": "W", "open_angle_deg": 90}"#), None);
         assert!(!ouvrant("House_A_Shell-col"));
     }
 }
