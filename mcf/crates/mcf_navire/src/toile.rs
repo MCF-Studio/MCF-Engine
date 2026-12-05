@@ -746,6 +746,8 @@ pub struct ToileVoile {
     l_spatial: f32,
     /// La voile ferlée est déjà écrite : rien ne bouge tant qu'elle reste ferlée.
     figee: bool,
+    /// Les positions ont été écrites au moins une fois.
+    ecrite: bool,
 }
 
 impl ToileVoile {
@@ -769,6 +771,16 @@ impl ToileVoile {
             spatial: vec![[(0.0, 1.0); 8]; n],
             l_spatial: f32::NAN,
             figee: false,
+            ecrite: false,
+        }
+    }
+
+    /// Position courante du sommet `i` (repère du maillage), une fois la toile écrite.
+    pub fn position(&self, i: usize) -> Option<Vec3> {
+        if self.ecrite {
+            self.positions.get(i).copied()
+        } else {
+            None
         }
     }
 }
@@ -868,6 +880,7 @@ pub(crate) fn deformer_toiles(
             }
         }
         t.figee = ferlee;
+        t.ecrite = true;
         animees += 1;
     }
     let total = debut.elapsed().as_secs_f32() * 1e6;

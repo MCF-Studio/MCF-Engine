@@ -22,7 +22,7 @@
 //! `MCF_CAP_VENT=deg` : cap des navires à cet angle du vent (0 = vent debout, 90 = vent de travers) ;
 //! `MCF_SUITE=prefixe` + `MCF_SUITE_T=debut,pas,nombre` : suite de captures `prefixe_00.png`… puis quitte ;
 //! `MCF_SUIVI_REL=1` : lacet de `MCF_SUIVI` compté depuis l'avant du navire ; `MCF_TABLEAU=0` : sans le tableau ; `MCF_HORS_ECRAN=1` : fenêtre hors de l'écran, sans le focus ;
-//! `MCF_SANS=voiles` : toile figée (mesure de son coût).
+//! `MCF_SANS=voiles` : toile figée (mesure de son coût) ; `MCF_SANS=cordages` : sans écoutes ni bras générés.
 //!
 //! Vitrine : `MCF_TAILLE=1920x1080` : taille de la fenêtre ; `MCF_SOLEIL=hauteur,azimut` : soleil (degrés ; azimut
 //! compté depuis +X vers +Z) ; `MCF_VENT=m/s` : vitesse du vent du préréglage (mer formée par beau temps).
@@ -40,6 +40,7 @@ use mcf_meteo::{
     CameraMeteo, ChangerMeteo, McfMateriauMeteoPlugin, McfMeteoPlugin, McfNuagesPlugin, McfOceanPlugin,
     McfPrecipitationsPlugin, NuagesVolumetriques, PresetMeteo,
 };
+use mcf_navire::ecoutes::{Cordage, CoutCordages};
 use mcf_navire::toile::{CoutToiles, ToileVoile};
 use mcf_navire::{Barre, EtatNavigation, McfNavirePlugin, McfNavireRenduPlugin, Navire, NavireAuto};
 
@@ -127,6 +128,7 @@ fn mesurer(
         &Barre,
     )>,
     cout: Res<CoutToiles>,
+    cout_cordages: Res<CoutCordages>,
     toiles: Query<(&mcf_navire::rendu::VoileRendu, &mcf_navire::toile::EtatToile)>,
     mut decrits: Local<bool>,
     mut prochain: Local<f32>,
@@ -172,6 +174,10 @@ fn mesurer(
     println!(
         "MESURE t={t:5.1} voiles : {:.1} us par maillage, {:.1} us en tout ({} maillages animes)",
         cout.par_voile_us, cout.total_us, cout.voiles
+    );
+    println!(
+        "MESURE t={t:5.1} cordages : {:.1} us en tout ({} ecoutes et bras)",
+        cout_cordages.total_us, cout_cordages.cordages
     );
     // Toile de chaque voile : simulation (faseyement, côté, réglage) et état animé (plein, faseyement lissé).
     for (r, etat) in &toiles {
@@ -524,6 +530,7 @@ fn couper_pour_mesure(
     coques: Query<Entity, Added<mcf_meteo::CoqueEtanche>>,
     pavillons: Query<Entity, Added<mcf_navire::pavillon::Pavillon>>,
     toiles: Query<Entity, Added<ToileVoile>>,
+    cordages: Query<Entity, Added<Cordage>>,
 ) {
     let sans = std::env::var("MCF_SANS").unwrap_or_default();
     if sans.contains("eau") {
@@ -534,6 +541,11 @@ fn couper_pour_mesure(
     if sans.contains("coques") {
         for e in &coques {
             commandes.entity(e).remove::<mcf_meteo::CoqueEtanche>();
+        }
+    }
+    if sans.contains("cordages") {
+        for e in &cordages {
+            commandes.entity(e).despawn();
         }
     }
     if sans.contains("voiles") {
@@ -561,6 +573,7 @@ fn tableau(
     >,
     meteo: Res<mcf_meteo::EtatMeteo>,
     cout: Res<CoutToiles>,
+    cout_cordages: Res<CoutCordages>,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
     mut textes: Query<&mut Text, With<Tableau>>,
     mut eau_max: Local<f32>,
@@ -586,7 +599,7 @@ fn tableau(
     let gonflees = n.voiles.iter().map(|v| v.gonflement).sum::<f32>() / n.voiles.len().max(1) as f32;
     texte.0 = format!(
         // La police par défaut n'a pas les accents : texte sans caractères spéciaux.
-        "{} - {:.1} noeuds - {}\nVent {:.0} nd ({:.0} m/s) a {:.0} deg du cap - gite {:+.0} deg\nToile {:.0} % - voiles pleines a {:.0} % - barre {:+.0} deg\nHoule : vent {:.0} m/s, fetch {:.0} km\n{:.0} images/s ({:.1} ms) - toile {:.0} us ({} voiles)\nEau sur le pont : {:.2} m3 (max {:.2})\n\nQ/D barre - Z/S toile - 1-5 meteo - Tab : navire - clic droit : camera",
+        "{} - {:.1} noeuds - {}\nVent {:.0} nd ({:.0} m/s) a {:.0} deg du cap - gite {:+.0} deg\nToile {:.0} % - voiles pleines a {:.0} % - barre {:+.0} deg\nHoule : vent {:.0} m/s, fetch {:.0} km\n{:.0} images/s ({:.1} ms) - toile {:.0} us ({} voiles) - cordages {:.0} us ({})\nEau sur le pont : {:.2} m3 (max {:.2})\n\nQ/D barre - Z/S toile - 1-5 meteo - Tab : navire - clic droit : camera",
         bateau.0,
         e.vitesse_noeuds,
         e.allure.nom(),
@@ -603,6 +616,8 @@ fn tableau(
         ms,
         cout.total_us,
         cout.voiles,
+        cout_cordages.total_us,
+        cout_cordages.cordages,
         volume,
         *eau_max,
     );

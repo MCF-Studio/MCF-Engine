@@ -190,7 +190,8 @@ pub(crate) fn construire(
     enfants: Query<&Children>,
     noeuds: Query<(Option<&Name>, &GlobalTransform, &Transform, Option<&ChildOf>)>,
     maillages_q: Query<&Mesh3d>,
-    standards: Query<(), With<MeshMaterial3d<StandardMaterial>>>,
+    standards: Query<&MeshMaterial3d<StandardMaterial>>,
+    materiaux_meteo: Query<&MeshMaterial3d<MateriauMeteo>>,
     meteo_mats: Option<Res<Assets<MateriauMeteo>>>,
     mut maillages: ResMut<Assets<Mesh>>,
     mut materiaux_girouette: ResMut<Assets<StandardMaterial>>,
@@ -326,6 +327,8 @@ pub(crate) fn construire(
         }
         let mut voiles = Vec::new();
         let mut rendus = Vec::new();
+        // Coins qui portent une écoute ou un bras : voile, maillage, sommet, rôle, position au repos.
+        let mut coins: Vec<(usize, Entity, u32, crate::ecoutes::GenreCordage, Vec3)> = Vec::new();
         for (cle, morceaux) in &groupes {
             let Some(v) = voile_de(cle, morceaux) else {
                 continue;
@@ -335,10 +338,24 @@ pub(crate) fn construire(
             // est copié (deux navires du même modèle ont chacun leur toile au vent).
             let points: Vec<Vec3> = morceaux.iter().flat_map(|p| p.sommets.iter().copied()).collect();
             let analyse = crate::toile::analyser(v.type_voile, &points);
+            let coins_voile = analyse
+                .as_ref()
+                .map(|(_, s)| crate::ecoutes::coins(v.type_voile, s))
+                .unwrap_or_default();
             let mut debut = 0;
             for p in morceaux {
                 let (lmin, lmax) = englobant(p.locaux.iter().copied());
                 let fin = debut + p.sommets.len();
+                for (i, genre, _) in &coins_voile {
+                    if (debut..fin).contains(i)
+                        && let Some(c) = points.get(*i)
+                        && !coins
+                            .iter()
+                            .any(|k| k.0 == index && k.3 == *genre && k.4.distance(*c) < 1e-3)
+                    {
+                        coins.push((index, p.entite, (i - debut) as u32, *genre, *c));
+                    }
+                }
                 let toile = analyse.as_ref().and_then(|(params, sommets)| {
                     let mesh = maillages.get(&maillages_q.get(p.entite).ok()?.0)?;
                     let (_, gt, _, _) = noeuds.get(p.entite).ok()?;
@@ -478,6 +495,8 @@ pub(crate) fn construire(
                     .then(|| (*e, (inverse * gt.affine()).translation.into()))
             })
             .collect();
+        // Voiles longitudinales qui pivotent autour d'un mât (les autres sont des focs, bordés sous le vent).
+        let mut pivote = vec![false; voiles.len()];
         for (e, index, lmin, lmax, type_voile, toile) in rendus {
             if let Some((params, sommets, vers_maillage, copie, triangles)) = toile {
                 let h = maillages.add(copie);
@@ -553,6 +572,11 @@ pub(crate) fn construire(
                     Some((t, *local, parent_rel))
                 })
                 .collect();
+            if corde0.is_some()
+                && let Some(p) = pivote.get_mut(index)
+            {
+                *p = true;
+            }
             commandes.entity(e).insert(VoileRendu {
                 navire: racine,
                 index,
@@ -565,6 +589,55 @@ pub(crate) fn construire(
                 pret: false,
             });
         }
+        let triangles_pont: Vec<[Vec3; 3]> = pieces
+            .iter()
+            .filter(|(n, _)| debute(n, &auto.mots_pont))
+            .flat_map(|(_, p)| p.triangles.iter().copied())
+            .collect();
+        // Écoutes et bras générés, avec le matériau des cordages du modèle (météo comprise) s'il en a.
+        let cordages_modele = pieces
+            .iter()
+            .find(|(n, _)| n.contains("cord"))
+            .map(|(_, p)| p.entite);
+        let materiau_std = cordages_modele
+            .and_then(|e| standards.get(e).ok())
+            .map(|m| m.0.clone());
+        let materiau_meteo = cordages_modele
+            .and_then(|e| materiaux_meteo.get(e).ok())
+            .map(|m| m.0.clone());
+        let materiau_std = match (materiau_std, &materiau_meteo) {
+            (Some(m), _) => Some(m),
+            (None, Some(_)) => None,
+            (None, None) => Some(materiaux_girouette.add(StandardMaterial {
+                base_color: Color::srgb(0.42, 0.33, 0.22),
+                perceptual_roughness: 0.9,
+                ..default()
+            })),
+        };
+        for c in crate::ecoutes::attaches(
+            &coins,
+            &voiles,
+            &pivote,
+            &navire.carene,
+            &triangles_pont,
+            &sommets_coque,
+        ) {
+            let h = maillages.add(crate::ecoutes::maillage_tube());
+            let mut e = commandes.spawn((
+                crate::ecoutes::rendu_cordage(h.clone()),
+                crate::ecoutes::Cordage::nouveau(c.genre, racine, c.voile, c.sommet, c.attache, c.sol, h),
+                ChildOf(racine),
+                Name::new(match c.genre {
+                    crate::ecoutes::GenreCordage::Ecoute => "Écoute générée",
+                    crate::ecoutes::GenreCordage::Bras => "Bras généré",
+                }),
+            ));
+            if let Some(m) = &materiau_std {
+                e.insert(MeshMaterial3d(m.clone()));
+            } else if let Some(m) = &materiau_meteo {
+                e.insert(MeshMaterial3d(m.clone()));
+            }
+        }
         commandes.entity(racine).insert((
             navire,
             Mouvement::default(),
@@ -575,11 +648,6 @@ pub(crate) fn construire(
         if let Some(c) = etanche {
             commandes.entity(racine).insert(c);
         }
-        let triangles_pont: Vec<[Vec3; 3]> = pieces
-            .iter()
-            .filter(|(n, _)| debute(n, &auto.mots_pont))
-            .flat_map(|(_, p)| p.triangles.iter().copied())
-            .collect();
         let marche: Vec<_> = pieces
             .iter()
             .filter(|(n, _)| debute(n, &auto.mots_passages))

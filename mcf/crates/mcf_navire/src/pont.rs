@@ -20,7 +20,8 @@ pub struct PontPraticable {
     poste: Vec3,
 }
 
-fn hauteur(t: &[Vec3; 3], p: Vec2) -> Option<f32> {
+/// Hauteur du triangle `t` à la verticale de `p` (x, z), s'il le couvre.
+pub(crate) fn hauteur(t: &[Vec3; 3], p: Vec2) -> Option<f32> {
     let a = t[0].xz();
     let u = t[1].xz() - a;
     let v = t[2].xz() - a;

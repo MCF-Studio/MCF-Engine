@@ -206,6 +206,11 @@ impl Plugin for McfNavireRenduPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<ImpactEtrave>()
             .init_resource::<crate::toile::CoutToiles>()
+            .init_resource::<crate::ecoutes::CoutCordages>()
+            .add_systems(
+                PostUpdate,
+                crate::ecoutes::tendre_cordages.after(bevy::transform::TransformSystems::Propagate),
+            )
             .add_systems(
                 FixedUpdate,
                 (detecter_impacts, crate::toile::avancer_toiles).after(crate::SimulationNavires),
