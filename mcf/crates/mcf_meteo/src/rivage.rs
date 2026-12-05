@@ -731,21 +731,36 @@ pub fn vagues_bord(p: Vec2, e: &EchantillonRivage, profondeur: f32, b: &ParamsBo
 /// Atténuation de la houle du large en eau peu profonde : la rampe de SkyForge (12 % à 0 m, 100 % à 6 m), et en
 /// plus, ajout par rapport à SkyForge, la houle ne dépasse pas la limite de déferlement de McCowan (0,39 h,
 /// marge 0,35 h) : sans cela, les creux d'une houle de tempête découvraient le fond à 10 m de profondeur.
-/// `amplitude` = amplitude crête totale de la houle (m), voir [`amplitude_houle`].
+/// `amplitude` = amplitude crête de la composante atténuée (m), voir [`amplitude_houle`] et
+/// [`amplitude_mer_du_vent`]. La houle de Gerstner et la mer du vent ont chacune la leur : une seule atténuation
+/// calculée sur la houle de tempête écrasait aussi les vagues courtes de la mer du vent, et la mer paraissait plus
+/// plate en tempête que sous la pluie par petits fonds (voir `examples/mesurer_mer.rs`).
 pub fn attenuation_houle(profondeur: f32, amplitude: f32) -> f32 {
     let rampe = 0.12 + 0.88 * (profondeur / 6.0).clamp(0.0, 1.0);
     let limite = (0.35 * profondeur.max(0.0) + 0.03) / amplitude.max(1e-3);
     rampe.min(limite).clamp(0.0, 1.0)
 }
 
-/// Amplitude crête totale de la houle utilisée pour l'atténuation : somme des amplitudes de Gerstner, ×1,5 pour
-/// les cascades FFT (qui ne sont pas calculées sur le CPU).
+/// Amplitude crête de la houle de Gerstner (m) : somme de ses amplitudes, atteinte quand les 4 vagues sont en
+/// phase.
 pub fn amplitude_houle(ocean: &Ocean) -> f32 {
-    ocean.vagues().iter().map(|v| v.amplitude).sum::<f32>() * 1.5
+    ocean.vagues().iter().map(|v| v.amplitude).sum::<f32>()
 }
 
-/// Déplacement total de la surface au repos `p` : houle (Gerstner + mer du vent, si `mer` est donnée) atténuée par
-/// la profondeur, plus les vagues de bord. Sans grille (ou hors grille), c'est la houle seule.
+/// Amplitude crête de la mer du vent (m) : 3,5 écarts types de sa hauteur (crête des plus grosses vagues
+/// courtes ; loi de Rayleigh, quelques centaines de vagues), d'après la variance portée par l'océan.
+pub fn amplitude_mer_du_vent(ocean: &Ocean) -> f32 {
+    let v = ocean.variance_mer_du_vent;
+    if v.is_finite() {
+        3.5 * v.max(0.0).sqrt()
+    } else {
+        0.0
+    }
+}
+
+/// Déplacement total de la surface au repos `p` : houle (Gerstner + mer du vent, si `mer` est donnée), chacune
+/// atténuée par la profondeur selon sa propre amplitude, plus les vagues de bord. Sans grille (ou hors grille),
+/// c'est la houle seule.
 pub fn deplacement_total(
     ocean: &Ocean,
     mer: Option<&MerDuVent>,
@@ -753,15 +768,14 @@ pub fn deplacement_total(
     b: &ParamsBord,
     p: Vec2,
 ) -> Vec3 {
-    let mut houle = deplacement(ocean.vagues(), p, ocean.temps());
-    if let Some(mer) = mer {
-        houle += mer.deplacement(p);
-    }
+    let houle = deplacement(ocean.vagues(), p, ocean.temps());
+    let vent = mer.map_or(Vec3::ZERO, |m| m.deplacement(p));
     let Some(e) = carte.echantillonner(p) else {
-        return houle;
+        return houle + vent;
     };
     let profondeur = ocean.niveau - e.fond;
     houle * attenuation_houle(profondeur, amplitude_houle(ocean))
+        + vent * attenuation_houle(profondeur, amplitude_mer_du_vent(ocean))
         + vagues_bord(p, &e, profondeur, b, ocean.temps()).deplacement
 }
 
