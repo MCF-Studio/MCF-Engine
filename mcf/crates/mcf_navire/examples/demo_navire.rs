@@ -4,7 +4,7 @@
 //!
 //! Touches (physiques, AZERTY entre parenthèses) :
 //! - A / D (Q / D) : barre à bâbord / tribord (relâcher : la barre revient au centre) ;
-//! - W / S (Z / S) : établir / réduire la toile ;
+//! - W / S (Z / S) : établir / réduire la toile (voiles ferlées : W les largue d'un coup, la toile tombe) ;
 //! - 1 à 5 : Clair, Nuageux, Pluie, Tempête, Neige (transition de 8 s) ;
 //! - Tab : passer d'un navire à l'autre (barre, toile, caméra et tableau suivent) ;
 //! - clic droit + souris : tourner autour du navire ; molette : distance.
@@ -16,6 +16,12 @@
 //! `MCF_SUIVI=lacet,tangage,distance` : vue libre ; `MCF_NUAGES=0` : sans les nuages volumétriques ;
 //! `MCF_EAU_PONT=0.15` : 15 cm d'eau sur le pont au départ (essai de la vidange) ; `MCF_MESURE=secondes` : écrit les paramètres construits de chaque navire puis, chaque
 //! seconde, gîte, dérive, vitesse et vent, et quitte (réglage de la navigation sur les vrais modèles).
+//!
+//! Voiles (essais sans clavier, temps comptés depuis la construction du navire piloté) : `MCF_VOILURE=0` : voiles
+//! ferlées au départ ; `MCF_LARGUER=s` / `MCF_FERLER=s` : larguer / ferler toutes les voiles à cet instant ;
+//! `MCF_CAP_VENT=deg` : cap des navires à cet angle du vent (0 = vent debout, 90 = vent de travers) ;
+//! `MCF_SUITE=prefixe` + `MCF_SUITE_T=debut,pas,nombre` : suite de captures `prefixe_00.png`… puis quitte ;
+//! `MCF_TABLEAU=0` : sans le tableau ; `MCF_SANS=voiles` : toile figée (mesure de son coût).
 
 use bevy::camera::Exposure;
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -30,6 +36,7 @@ use mcf_meteo::{
     CameraMeteo, ChangerMeteo, McfMateriauMeteoPlugin, McfMeteoPlugin, McfNuagesPlugin, McfOceanPlugin,
     McfPrecipitationsPlugin, NuagesVolumetriques, PresetMeteo,
 };
+use mcf_navire::toile::{CoutToiles, ToileVoile};
 use mcf_navire::{Barre, EtatNavigation, McfNavirePlugin, McfNavireRenduPlugin, Navire, NavireAuto};
 
 fn main() {
@@ -66,6 +73,8 @@ fn main() {
                 remplir_le_pont,
                 mesurer,
                 verifier_gouttes,
+                manoeuvres_voiles,
+                suite_captures,
             ),
         )
         .run();
@@ -96,6 +105,7 @@ fn mesurer(
         &mcf_navire::Mouvement,
         &Barre,
     )>,
+    cout: Res<CoutToiles>,
     mut decrits: Local<bool>,
     mut prochain: Local<f32>,
     mut sortie: MessageWriter<AppExit>,
@@ -137,6 +147,10 @@ fn mesurer(
         return;
     }
     *prochain += 1.0;
+    println!(
+        "MESURE t={t:5.1} voiles : {:.1} us par maillage, {:.1} us en tout ({} maillages animes)",
+        cout.par_voile_us, cout.total_us, cout.voiles
+    );
     for (b, _, e, tr, m, barre) in &navires {
         let l = tr.rotation.inverse() * m.vitesse;
         let derive = bevy::math::ops::atan2(l.z, l.x.abs().max(0.1)).to_degrees();
@@ -245,7 +259,28 @@ fn scene(
     if std::env::var("MCF_NUAGES").as_deref() != Ok("0") {
         camera.insert(NuagesVolumetriques::default());
     }
-    // Deux navires côte à côte, cap à l'est (+X). Chacun se construit depuis son modèle (`NavireAuto`).
+    let preset = match std::env::var("MCF_PRESET").as_deref() {
+        Ok("tempete") => PresetMeteo::Tempete,
+        Ok("clair") => PresetMeteo::Clair,
+        Ok("pluie") => PresetMeteo::Pluie,
+        Ok("neige") => PresetMeteo::Neige,
+        _ => PresetMeteo::Nuageux,
+    };
+    // `MCF_CAP_VENT=deg` : cap à cet angle d'où vient le vent (0 = vent debout) ; sinon cap à l'est (+X).
+    let cap = std::env::var("MCF_CAP_VENT")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .map_or(Quat::IDENTITY, |angle| {
+            let a = preset.etat().vent_angle_deg.to_radians();
+            // Le vent souffle vers (sin a, 0, −cos a) : il vient de l'opposé. Lacet ψ : avant = (cos ψ, 0, −sin ψ).
+            let d_ou = Vec2::new(-bevy::math::ops::sin(a), bevy::math::ops::cos(a));
+            Quat::from_rotation_y(bevy::math::ops::atan2(-d_ou.y, d_ou.x) + angle.to_radians())
+        });
+    let voilure = std::env::var("MCF_VOILURE")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .map_or(1.0, |v| v.clamp(0.0, 1.0));
+    // Deux navires côte à côte. Chacun se construit depuis son modèle (`NavireAuto`).
     let goelette_d_abord = std::env::var("MCF_NAVIRE").as_deref() == Ok("goelette");
     for (nom, fichier, position, pilote) in [
         (
@@ -265,8 +300,8 @@ fn scene(
             Bateau(nom),
             WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(fichier))),
             NavireAuto::default(),
-            Barre::default(),
-            Transform::from_translation(position),
+            Barre { voilure, ..default() },
+            Transform::from_translation(position).with_rotation(cap),
         ));
         if pilote {
             e.insert(Pilote);
@@ -287,13 +322,14 @@ fn scene(
         },
         TextShadow::default(),
     ));
-    let preset = match std::env::var("MCF_PRESET").as_deref() {
-        Ok("tempete") => PresetMeteo::Tempete,
-        Ok("clair") => PresetMeteo::Clair,
-        Ok("pluie") => PresetMeteo::Pluie,
-        Ok("neige") => PresetMeteo::Neige,
-        _ => PresetMeteo::Nuageux,
-    };
+    if std::env::var("MCF_TABLEAU").as_deref() == Ok("0") {
+        commandes.queue(|monde: &mut World| {
+            let mut q = monde.query_filtered::<&mut Visibility, With<Tableau>>();
+            for mut v in q.iter_mut(monde) {
+                *v = Visibility::Hidden;
+            }
+        });
+    }
     demandes.write(ChangerMeteo {
         cible: preset.etat(),
         duree_s: 0.0,
@@ -341,7 +377,10 @@ fn commandes_navire(
         let voulu = tenue.unwrap_or(voulu);
         // La barre se manœuvre (≈ 1,5 s de butée à butée), elle ne saute pas.
         b.barre += (voulu - b.barre).clamp(-1.4 * dt, 1.4 * dt);
-        if clavier.pressed(KeyCode::KeyW) {
+        if clavier.just_pressed(KeyCode::KeyW) && b.voilure < 0.02 {
+            // Voiles ferlées : on les largue, toute la toile tombe d'un coup.
+            b.voilure = 1.0;
+        } else if clavier.pressed(KeyCode::KeyW) {
             b.voilure = (b.voilure + 0.35 * dt).min(1.0);
         }
         if clavier.pressed(KeyCode::KeyS) {
@@ -403,6 +442,7 @@ fn couper_pour_mesure(
     eaux: Query<Entity, Added<mcf_navire::eau_pont::EauPont>>,
     coques: Query<Entity, Added<mcf_meteo::CoqueEtanche>>,
     pavillons: Query<Entity, Added<mcf_navire::pavillon::Pavillon>>,
+    toiles: Query<Entity, Added<ToileVoile>>,
 ) {
     let sans = std::env::var("MCF_SANS").unwrap_or_default();
     if sans.contains("eau") {
@@ -413,6 +453,11 @@ fn couper_pour_mesure(
     if sans.contains("coques") {
         for e in &coques {
             commandes.entity(e).remove::<mcf_meteo::CoqueEtanche>();
+        }
+    }
+    if sans.contains("voiles") {
+        for e in &toiles {
+            commandes.entity(e).remove::<ToileVoile>();
         }
     }
     if sans.contains("pavillons") {
@@ -434,6 +479,7 @@ fn tableau(
         With<Pilote>,
     >,
     meteo: Res<mcf_meteo::EtatMeteo>,
+    cout: Res<CoutToiles>,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
     mut textes: Query<&mut Text, With<Tableau>>,
     mut eau_max: Local<f32>,
@@ -459,7 +505,7 @@ fn tableau(
     let gonflees = n.voiles.iter().map(|v| v.gonflement).sum::<f32>() / n.voiles.len().max(1) as f32;
     texte.0 = format!(
         // La police par défaut n'a pas les accents : texte sans caractères spéciaux.
-        "{} - {:.1} noeuds - {}\nVent {:.0} nd ({:.0} m/s) a {:.0} deg du cap - gite {:+.0} deg\nToile {:.0} % - voiles pleines a {:.0} % - barre {:+.0} deg\nHoule : vent {:.0} m/s, fetch {:.0} km\n{:.0} images/s ({:.1} ms)\nEau sur le pont : {:.2} m3 (max {:.2})\n\nQ/D barre - Z/S toile - 1-5 meteo - Tab : navire - clic droit : camera",
+        "{} - {:.1} noeuds - {}\nVent {:.0} nd ({:.0} m/s) a {:.0} deg du cap - gite {:+.0} deg\nToile {:.0} % - voiles pleines a {:.0} % - barre {:+.0} deg\nHoule : vent {:.0} m/s, fetch {:.0} km\n{:.0} images/s ({:.1} ms) - toile {:.0} us ({} voiles)\nEau sur le pont : {:.2} m3 (max {:.2})\n\nQ/D barre - Z/S toile - 1-5 meteo - Tab : navire - clic droit : camera",
         bateau.0,
         e.vitesse_noeuds,
         e.allure.nom(),
@@ -474,6 +520,8 @@ fn tableau(
         meteo.fetch_km,
         ips,
         ms,
+        cout.total_us,
+        cout.voiles,
         volume,
         *eau_max,
     );
@@ -516,5 +564,76 @@ fn remplir_le_pont(
                 *hauteur = h.min(1.0);
             }
         }
+    }
+}
+
+/// Temps (s) depuis la construction du navire piloté, `None` avant.
+fn depuis_construction(temps: &Time, construit: &mut Option<f32>, pret: bool) -> Option<f32> {
+    if construit.is_none() && pret {
+        *construit = Some(temps.elapsed_secs());
+    }
+    construit.map(|t0| temps.elapsed_secs() - t0)
+}
+
+/// `MCF_LARGUER=s` / `MCF_FERLER=s` : larguer / ferler toutes les voiles à cet instant (essais sans clavier).
+fn manoeuvres_voiles(
+    temps: Res<Time>,
+    pilote: Query<(), (With<Pilote>, With<Navire>)>,
+    mut barres: Query<&mut Barre>,
+    mut construit: Local<Option<f32>>,
+    mut faits: Local<(bool, bool)>,
+) {
+    let Some(t) = depuis_construction(&temps, &mut construit, !pilote.is_empty()) else {
+        return;
+    };
+    let lire = |nom: &str| std::env::var(nom).ok().and_then(|v| v.parse::<f32>().ok());
+    let (larguee, ferlee) = &mut *faits;
+    for (instant, fait, voilure) in [
+        (lire("MCF_LARGUER"), larguee, 1.0),
+        (lire("MCF_FERLER"), ferlee, 0.0),
+    ] {
+        if let Some(instant) = instant
+            && !*fait
+            && t >= instant
+        {
+            *fait = true;
+            for mut b in &mut barres {
+                b.voilure = voilure;
+            }
+        }
+    }
+}
+
+/// `MCF_SUITE=prefixe` + `MCF_SUITE_T=debut,pas,nombre` : captures `prefixe_00.png`… à ces instants (depuis la
+/// construction du navire piloté), puis quitte.
+fn suite_captures(
+    mut commandes: Commands,
+    temps: Res<Time>,
+    pilote: Query<(), (With<Pilote>, With<Navire>)>,
+    mut construit: Local<Option<f32>>,
+    mut faites: Local<u32>,
+    mut sortie: MessageWriter<AppExit>,
+) {
+    let Ok(prefixe) = std::env::var("MCF_SUITE") else {
+        return;
+    };
+    let Some([debut, pas, nombre]) = std::env::var("MCF_SUITE_T").ok().and_then(|v| {
+        let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        <[f32; 3]>::try_from(n).ok()
+    }) else {
+        return;
+    };
+    let Some(t) = depuis_construction(&temps, &mut construit, !pilote.is_empty()) else {
+        return;
+    };
+    let nombre = nombre.max(1.0) as u32;
+    if *faites < nombre && t >= debut + pas * *faites as f32 {
+        commandes
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(format!("{prefixe}_{:02}.png", *faites)));
+        *faites += 1;
+    }
+    if *faites >= nombre && t >= debut + pas * nombre as f32 + 1.5 {
+        sortie.write(AppExit::Success);
     }
 }
