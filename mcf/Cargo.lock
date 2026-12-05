@@ -5662,6 +5662,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcf_ambiance"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "mcf_bench",
+ "mcf_meteo",
+]
+
+[[package]]
 name = "mcf_bench"
 version = "0.1.0"
 dependencies = [
