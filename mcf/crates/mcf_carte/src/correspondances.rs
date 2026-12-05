@@ -88,18 +88,22 @@ impl Correspondances {
                 return Err(format!("{} remplacé deux fois", e.ancien));
             }
         }
-        // Chaînes a → b → c : chacune doit finir (pas de boucle). Chaque ancien n'a qu'un successeur, donc une
-        // chaîne plus longue que la table boucle forcément.
+        // Chaînes a → b → c : chacune doit finir (pas de boucle). Temps linéaire : chaque identifiant n'est
+        // parcouru qu'une fois (une chaîne qui rejoint une chaîne déjà vérifiée s'arrête là).
+        let mut verifie = std::collections::BTreeSet::new();
         for &depart in suivant.keys() {
+            let mut chemin = std::collections::BTreeSet::new();
             let mut id = depart;
-            let mut pas = 0;
-            while let Some(Some(n)) = suivant.get(&id) {
-                id = *n;
-                pas += 1;
-                if pas > suivant.len() {
+            while !verifie.contains(&id) {
+                if !chemin.insert(id) {
                     return Err(format!("boucle de correspondances depuis {depart}"));
                 }
+                match suivant.get(&id) {
+                    Some(Some(n)) => id = *n,
+                    _ => break,
+                }
             }
+            verifie.extend(chemin);
         }
         Ok(())
     }
@@ -143,6 +147,21 @@ mod tests {
             ..entree(7, None)
         });
         assert!(c.valider().is_err_and(|e| e.contains("horodatage")));
+    }
+
+    /// Une chaîne de la taille maximale se valide en temps linéaire (en quadratique : 4 × 10¹⁰ pas).
+    #[test]
+    fn longue_chaine_lineaire() {
+        let n = MAX_ENTREES as u64;
+        let mut c = Correspondances {
+            entrees: (1..=n).map(|i| entree(i, Some(i + 1))).collect(),
+            ..Correspondances::default()
+        };
+        let t = std::time::Instant::now();
+        assert_eq!(c.valider(), Ok(()));
+        assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
+        c.entrees[MAX_ENTREES - 1].nouveau = Some(Id(1));
+        assert!(c.valider().is_err_and(|e| e.contains("boucle")));
     }
 
     #[test]

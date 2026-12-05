@@ -200,12 +200,13 @@ impl Monde {
     /// correspondances du dossier de la carte s'il existe). Le terrain final est partagé avec la carte, sans copie.
     pub fn depuis_carte(carte: &mut Carte, _options: &Options) -> Result<Monde, ErreurMonde> {
         let ids = recenser_ids(carte)?;
-        let correspondances = match &carte.dossier {
+        let table = match &carte.dossier {
             Some(d) => mcf_carte::io::lire_correspondances(d)
                 .map_err(ErreurMonde::Correspondances)?
                 .table(),
             None => BTreeMap::new(),
         };
+        let correspondances = resoudre(&table, &ids);
         carte.derive();
         let derive = carte.derive_a_jour().ok_or(ErreurMonde::DerivesAbsents)?;
         if derive.terrain.nx < 2 || derive.terrain.nz < 2 {
@@ -423,22 +424,54 @@ impl Monde {
         if let Some(g) = self.genre_id(id) {
             return Correspondance::Present(g);
         }
-        let Some(mut suivant) = self.correspondances.get(&id).copied() else {
-            return Correspondance::Inconnu;
-        };
-        // Table validée sans boucle par `mcf_carte` ; la borne garde la requête finie quoi qu'il arrive.
-        for _ in 0..=self.correspondances.len() {
-            let Some(n) = suivant else {
-                return Correspondance::Supprime;
-            };
-            if let Some(genre) = self.genre_id(n) {
-                return Correspondance::Remplace { par: n, genre };
-            }
-            match self.correspondances.get(&n) {
-                Some(s) => suivant = *s,
-                None => return Correspondance::Supprime,
-            }
+        // Chaînes déjà résolues à la construction ([`resoudre`]) : temps logarithmique.
+        match self.correspondances.get(&id) {
+            None => Correspondance::Inconnu,
+            Some(Some(par)) => match self.genre_id(*par) {
+                Some(genre) => Correspondance::Remplace { par: *par, genre },
+                None => Correspondance::Supprime,
+            },
+            Some(None) => Correspondance::Supprime,
         }
-        Correspondance::Supprime
     }
+}
+
+/// Résout chaque ancien identifiant absent de la carte vers son remplaçant final présent (`None` : supprimé). La
+/// chaîne s'arrête au premier élément présent (il l'emporte). Temps linéaire : chaque identifiant n'est résolu
+/// qu'une fois ; une chaîne qui en rejoint une autre déjà résolue reprend son résultat.
+fn resoudre(table: &BTreeMap<Id, Option<Id>>, ids: &BTreeMap<Id, GenreId>) -> BTreeMap<Id, Option<Id>> {
+    let mut resolu: BTreeMap<Id, Option<Id>> = BTreeMap::new();
+    for &depart in table.keys() {
+        if ids.contains_key(&depart) || resolu.contains_key(&depart) {
+            continue;
+        }
+        let mut chemin = Vec::new();
+        let mut id = depart;
+        let fin = loop {
+            if ids.contains_key(&id) {
+                break Some(id);
+            }
+            if let Some(r) = resolu.get(&id) {
+                break *r;
+            }
+            // Seuls les anciens identifiants de la table sont résolus ; un remplaçant absent et jamais remplacé
+            // finit la chaîne (supprimé) sans entrer dans la table.
+            let Some(suivant) = table.get(&id) else {
+                break None;
+            };
+            chemin.push(id);
+            // Table validée sans boucle par `mcf_carte` ; la borne garde la boucle finie quoi qu'il arrive.
+            if chemin.len() > table.len() {
+                break None;
+            }
+            match suivant {
+                Some(n) => id = *n,
+                None => break None,
+            }
+        };
+        for c in chemin {
+            resolu.insert(c, fin);
+        }
+    }
+    resolu
 }

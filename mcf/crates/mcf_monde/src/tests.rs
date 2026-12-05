@@ -201,6 +201,11 @@ fn correspondances_lues_et_suivies() {
     );
     assert_eq!(m.correspondance(present), Correspondance::Present(genre));
     assert_eq!(m.correspondance(Id(0x77)), Correspondance::Inconnu);
+    assert_eq!(
+        m.correspondance(Id(0xE)),
+        Correspondance::Inconnu,
+        "jamais ancien"
+    );
 
     // Table piégée (boucle) : le monde est refusé.
     fs::write(
