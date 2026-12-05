@@ -460,9 +460,10 @@ fn camera(
         };
         basse.ancre = Some(ancre);
         let eau_ici = eau.hauteur(ancre).unwrap_or(0.0);
-        // Lissage court (≈ 0,3 s) : la caméra suit la mer sans trembler sur les rides.
+        // Lissage court (≈ 0,15 s) : la caméra suit la mer sans trembler sur les rides, sans retard qui la
+        // mettrait sous l'eau quand la vague monte (≈ 3 m/s par grosse tempête).
         let lisse = match basse.eau {
-            Some(e) => e + (eau_ici - e) * (dt * 3.0).min(1.0),
+            Some(e) => e + (eau_ici - e) * (dt * 6.0).min(1.0),
             None => eau_ici,
         };
         basse.eau = Some(lisse);
@@ -614,7 +615,7 @@ fn capture(
     let (fait, attente) = &mut *serie;
     if *fait >= nombre {
         *attente += temps.delta_secs();
-        if *attente > 1.0 {
+        if *attente > 3.0 {
             sortie.write(AppExit::Success);
         }
         return;

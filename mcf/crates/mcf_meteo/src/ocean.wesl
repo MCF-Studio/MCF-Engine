@@ -636,6 +636,44 @@ fn fragment(
         saturate((g.crete - 0.45) * 2.5) * smoothstep(4.0, 12.0, ocean.vent),
         saturate((g.crete - 0.24) * 6.0) * smoothstep(16.0, 26.0, ocean.vent),
     );
+    // Mer de tempête (vent de 15 à 26 m/s) : moutons sur les plus hautes crêtes, traînées d'écume dans le sens du
+    // vent, crêtes translucides, voile d'embruns au ras de l'eau. Rien par vent modéré.
+    let tempete = smoothstep(15.0, 26.0, ocean.vent);
+    var ecume_tempete = 0.0;
+    var translucide = 0.0;
+    var voile = 0.0;
+    if (tempete > 0.0) {
+        // La vague dominante (indice 0) va dans le sens du vent.
+        let dv = ocean.vague_a[0].xy;
+        let travers = vec2<f32>(-dv.y, dv.x);
+        let le_long = dot(repos, travers);
+        let dans_le_vent = dot(repos, dv);
+        // Hauteur relative à la plus haute crête possible de la houle : ~0,4 pour une vague ordinaire, 0,6 à 0,9
+        // pour les grosses vagues des groupes.
+        let h_rel = (monde.y - ocean.niveau) / max(ocean.amplitude_houle, 0.3);
+        let crete_haute = smoothstep(0.38, 0.72, h_rel);
+        // Pente dans le sens du vent : < 0 sur la face avant (la surface descend dans le sens de la marche), > 0 sur
+        // le dos.
+        let pente_vent = dot(pente, dv);
+        // Moutons : la crête des grosses vagues déferle par sections (bruit fixe le long de la crête : les sections
+        // changent d'une vague à l'autre) ; l'écume dévale le haut de la face avant.
+        let sections = smoothstep(0.38, 0.62, bruit_valeur(vec2<f32>(le_long * 0.045, dans_le_vent * 0.012)) * 0.7
+            + bruit_valeur(repos * 0.13) * 0.3);
+        let face_avant = smoothstep(0.0, -0.3, pente_vent) * smoothstep(0.5, 0.8, h_rel);
+        let deferle = crete_haute * max(smoothstep(0.1, 0.28, g.crete), face_avant) * sections;
+        // Traînées (Beaufort 9 et plus) : bandes fines à ~3 m d'écart, étirées sur ~30 m dans le sens du vent,
+        // ondulées, par plaques ; plus marquées sur le dos des vagues. Au loin, leur couverture moyenne.
+        let q = vec2<f32>(le_long * 0.33 + bruit_valeur(repos * 0.02) * 6.0, dans_le_vent * 0.03);
+        let fil = bruit_valeur(q) * 0.65 + bruit_valeur(q * vec2<f32>(2.3, 1.7) + 7.0) * 0.35;
+        let plaques = smoothstep(0.3, 0.7, bruit_valeur(repos * 0.012 + 3.0));
+        let trainees = mix(smoothstep(0.6, 0.8, fil), 0.12, smoothstep(90.0, 400.0, distance)) * plaques
+            * (0.45 + 0.55 * saturate(pente_vent * 5.0 + 0.5)) * smoothstep(19.0, 28.0, ocean.vent);
+        ecume_tempete = saturate(max(deferle, trainees * 0.75)) * tempete;
+        // Crête mince et raide : la lumière du ciel la traverse (vert-bleu clair), même sans soleil.
+        translucide = crete_haute * smoothstep(0.05, 0.3, length(pente)) * tempete;
+        // Voile d'embruns arrachés aux crêtes : la mer blanchit au loin et au-dessus des moutons.
+        voile = tempete * (0.5 * (1.0 - exp(-distance / 900.0)) + 0.3 * deferle);
+    }
     let uv_sillage = (monde.xz-zone_sillages.xy)*zone_sillages.z;
     var ecume_sillage = 0.0;
     if (zone_sillages.w>0.0 && all(uv_sillage>=vec2<f32>(0.0)) && all(uv_sillage<=vec2<f32>(1.0))) {
@@ -644,7 +682,7 @@ fn fragment(
         ecume_sillage = textureSampleLevel(carte_sillages,filtre_sillages,uv_sillage,0.0).r
             *mix(0.6,1.0,smoothstep(0.25,0.7,motif))*bord_sillage;
     }
-    let ecume = saturate(max(max(max(ecume_fft * mix(0.5, 1.2, motif), ecume_houle * smoothstep(0.35, 0.75, motif)), ecume_bord),ecume_sillage) * ocean.ecume);
+    let ecume = saturate(max(max(max(max(ecume_fft * mix(0.5, 1.2, motif), ecume_houle * smoothstep(0.35, 0.75, motif)), ecume_bord),ecume_sillage), ecume_tempete * mix(0.7, 1.0, motif)) * ocean.ecume);
     if (ecume > 0.0) {
         pbr_input.material.base_color = vec4<f32>(
             // Les creux de la masse d'écume du rouleau sont un peu plus sombres : c'est ce qui lui donne du volume.
@@ -666,6 +704,10 @@ fn fragment(
     // luminance, même à l'ombre ou sous un ciel d'orage (sinon elle se confond avec l'eau grise).
     let plancher = vec3<f32>(0.93, 0.95, 0.96) * (ocean.lueur_ecume * view.exposure) * (1.0 - 0.28 * creux);
     out.color = vec4<f32>(mix(out.color.rgb, max(out.color.rgb, plancher), ecume), out.color.a);
+    // Mer de tempête : crêtes translucides (lumière du ciel diffusée dans l'eau mince), puis voile d'embruns.
+    let ciel = ocean.lueur_ecume * view.exposure;
+    out.color = vec4<f32>(out.color.rgb + vec3<f32>(0.03, 0.16, 0.15) * translucide * (1.0 - ecume) * ciel, out.color.a);
+    out.color = vec4<f32>(mix(out.color.rgb, vec3<f32>(0.80, 0.84, 0.86) * ciel, voile), out.color.a);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
 }
     return out;

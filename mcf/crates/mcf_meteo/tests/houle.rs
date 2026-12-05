@@ -87,8 +87,23 @@ fn temps_borne() {
 #[cfg(feature = "rendu")]
 mod fft {
     use bevy::prelude::*;
+    use mcf_meteo::mer_du_vent::{ParamsSpectre, ecart_type_divergence};
     use mcf_meteo::ocean_fft::{EtatFft, ReglagesFft, bandes, calculer_params};
     use mcf_meteo::{EtatMeteo, Ocean, PresetMeteo};
+
+    /// Fonction de répartition de la loi normale centrée réduite (Abramowitz et Stegun 7.1.26).
+    fn repartition(x: f32) -> f32 {
+        let z = x.abs() / std::f32::consts::SQRT_2;
+        let t = 1.0 / (1.0 + 0.327_591_1 * z);
+        let poly =
+            t * (0.254_829_6 + t * (-0.284_496_7 + t * (1.421_413_8 + t * (-1.453_152 + t * 1.061_405_4))));
+        let erf = 1.0 - poly * bevy::math::ops::exp(-z * z);
+        if x >= 0.0 {
+            0.5 * (1.0 + erf)
+        } else {
+            0.5 * (1.0 - erf)
+        }
+    }
 
     #[test]
     fn bandes_contigues_et_apres_le_pic() {
@@ -116,11 +131,35 @@ mod fft {
             &r,
             0.016,
         );
-        let tempete = calculer_params(&PresetMeteo::Tempete.etat(), &o, &r, 0.016);
-        // Seuil calé sur la loi de Monahan (le jacobien varie peu par brise légère : même un seuil proche de 0,7
-        // ne donne presque pas d'écume).
-        assert!(calme.seuil_ecume < tempete.seuil_ecume, "{}", calme.seuil_ecume);
-        assert!(tempete.seuil_ecume > 0.7, "{}", tempete.seuil_ecume);
+        let e_tempete = PresetMeteo::Tempete.etat();
+        let tempete = calculer_params(&e_tempete, &o, &r, 0.016);
+        // Seuil calé sur la loi de Monahan : on compare la part de surface sous le seuil (jacobien gaussien par
+        // cascade), pas le seuil lui-même. Par brise légère, le jacobien varie peu : même un seuil proche de 0,7
+        // ne donne presque pas d'écume ; en tempête, le jacobien varie beaucoup et le seuil peut être plus bas.
+        let couverture = |e: &EtatMeteo, p: &mcf_meteo::ocean_fft::ParamsFft| -> f32 {
+            let s = ParamsSpectre::depuis(e, &r);
+            (0..3)
+                .map(|c| {
+                    let sigma = ecart_type_divergence(&s, c, p.choppiness);
+                    if sigma > 1e-6 {
+                        repartition((p.seuil_ecume - 1.0) / sigma)
+                    } else {
+                        0.0
+                    }
+                })
+                .sum()
+        };
+        let e_calme = EtatMeteo {
+            vent_vitesse: 2.0,
+            ..default()
+        };
+        let (c_calme, c_tempete) = (couverture(&e_calme, &calme), couverture(&e_tempete, &tempete));
+        println!(
+            "seuils {} / {}, couvertures visées {c_calme:.2e} / {c_tempete:.3}",
+            calme.seuil_ecume, tempete.seuil_ecume
+        );
+        assert!(c_calme < 1e-3, "{c_calme}");
+        assert!(c_tempete > 0.02 && c_tempete > 100.0 * c_calme, "{c_tempete}");
         assert!(calculer_params(&PresetMeteo::Clair.etat(), &o, &r, f32::NAN).dt == 0.0);
     }
 

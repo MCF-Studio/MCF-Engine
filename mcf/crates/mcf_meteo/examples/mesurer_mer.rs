@@ -11,7 +11,7 @@
 //! (différence finie sur 1 m) : c'est elle que l'œil voit comme « des vagues », bien plus que Hs.
 
 use bevy::math::Vec2;
-use mcf_meteo::houle::pic_jonswap;
+use mcf_meteo::houle::pic_mer;
 use mcf_meteo::rivage::{ParamsBord, hauteur_eau};
 use mcf_meteo::{
     CarteRivage, EtatMeteo, MerDuVent, Ocean, ParametresRivage, PresetMeteo, ReglagesFft, SourceFond,
@@ -119,11 +119,8 @@ fn mesurer(etat: &EtatMeteo, profondeur: Option<f32>, duree: f32) -> (Mesure, f3
 
 /// Une ligne du tableau (texte), calculée dans son propre fil.
 fn ligne(nom: &str, etat: &EtatMeteo, duree: f32) -> String {
-    let (_, hs_theo) = pic_jonswap(etat.vent_vitesse, etat.fetch_km);
-    let u = etat.vent_vitesse.max(0.5);
-    let f = (etat.fetch_km * 1000.0).max(1000.0);
-    let wp = (22.0 * bevy::math::ops::cbrt(9.81 * 9.81 / (u * f))).max(0.855 * 9.81 / u);
-    let tp = std::f32::consts::TAU / wp;
+    let pic = pic_mer(etat.vent_vitesse, etat.fetch_km);
+    let (hs_theo, tp) = (pic.hs, pic.periode());
     let mut cases = String::new();
     let mut energie = 1.0;
     for prof in [None, Some(15.0), Some(8.0)] {
@@ -198,10 +195,12 @@ fn main() {
 }
 
 /// Coût CPU par image des ajouts de la tempête réglable, à force 1 : paramètres du GPU (dont la borne du
-/// déplacement horizontal) et semis des embruns du large (256 essais, le plafond par image).
+/// déplacement horizontal, recalculée à chaque appel, puis gardée en mémoire tant que le vent ne change pas) et
+/// semis des embruns du large (256 essais, le plafond par image).
 fn cout_cpu() {
     use mcf_meteo::embruns::{Embruns, ReglagesEmbruns};
-    use mcf_meteo::ocean_fft::calculer_params;
+    use mcf_meteo::mer_du_vent::CacheBornes;
+    use mcf_meteo::ocean_fft::{calculer_params, calculer_params_avec};
     let etat = EtatMeteo::tempete(1.0);
     let reglages = ReglagesFft::default();
     let mut ocean = Ocean::default();
@@ -209,12 +208,24 @@ fn cout_cpu() {
     ocean.avancer(&etat, 0.0);
     mer.avancer(&etat, &ocean, &reglages);
     ocean.variance_mer_du_vent = mer.variance_attendue();
-    let n = 1250; // 20 s : la houle de tempête (période 16 s) passe sous le disque des essais
+    let n = 1250; // 20 s : la houle de tempête (période 12 à 16 s) passe sous le disque des essais
     let debut = std::time::Instant::now();
     for i in 0..n {
         std::hint::black_box(calculer_params(&etat, &ocean, &reglages, 0.016 + i as f32 * 1e-6));
     }
     let params = debut.elapsed().as_secs_f64() * 1e6 / n as f64;
+    let mut cache = CacheBornes::default();
+    let debut = std::time::Instant::now();
+    for i in 0..n {
+        std::hint::black_box(calculer_params_avec(
+            &etat,
+            &ocean,
+            &reglages,
+            0.016 + i as f32 * 1e-6,
+            &mut cache,
+        ));
+    }
+    let params_cache = debut.elapsed().as_secs_f64() * 1e6 / n as f64;
     let carte = CarteRivage::default();
     let bord = ParamsBord::default();
     let mut embruns = Embruns::default();
@@ -239,7 +250,7 @@ fn cout_cpu() {
     }
     let semis = debut.elapsed().as_secs_f64() * 1e6 / n as f64;
     println!(
-        "Coût CPU par image (force 1, profil de ce binaire) : calculer_params {params:.1} µs ; embruns (semis du large          + avance) {semis:.1} µs, {} bouffées vivantes",
+        "Coût CPU par image (force 1, profil de ce binaire) : calculer_params {params:.1} µs sans mémoire, {params_cache:.1} µs avec ; embruns (semis du large          + avance) {semis:.1} µs, {} bouffées vivantes",
         embruns.bouffees().len()
     );
 }

@@ -35,7 +35,7 @@ use bevy::shader::load_shader_library;
 use crate::MiseAJourMeteo;
 use crate::etat::EtatMeteo;
 use crate::houle::Ocean;
-use crate::mer_du_vent::{ParamsSpectre, SuiviSpectre, choppiness_bornee, seuil_ecume};
+use crate::mer_du_vent::{CacheBornes, ParamsSpectre, SuiviSpectre};
 
 pub use crate::mer_du_vent::{CASCADES, N_FFT, ReglagesFft, bandes};
 
@@ -65,8 +65,10 @@ pub struct ParamsFft {
     pub temps: f32,
     /// Pas de temps (s).
     pub dt: f32,
-    r0: f32,
-    r1: f32,
+    /// Pulsation du pic du spectre (rad/s), voir [`ParamsSpectre::omega_pic`].
+    pub omega_pic: f32,
+    /// Constante de Phillips du spectre, voir [`ParamsSpectre::alpha`].
+    pub alpha: f32,
     r2: f32,
 }
 
@@ -151,8 +153,19 @@ impl TexturesOcean {
 
 /// Paramètres de l'image (fonction pure).
 pub fn calculer_params(etat: &EtatMeteo, ocean: &Ocean, reglages: &ReglagesFft, dt: f32) -> ParamsFft {
+    calculer_params_avec(etat, ocean, reglages, dt, &mut CacheBornes::default())
+}
+
+/// [`calculer_params`] avec la mémoire des bornes (déplacement horizontal, seuil d'écume) d'une image à l'autre.
+pub fn calculer_params_avec(
+    etat: &EtatMeteo,
+    ocean: &Ocean,
+    reglages: &ReglagesFft,
+    dt: f32,
+    cache: &mut CacheBornes,
+) -> ParamsFft {
     let s = ParamsSpectre::depuis(etat, reglages);
-    let choppiness = choppiness_bornee(&s, reglages.choppiness);
+    let (choppiness, seuil_ecume) = cache.obtenir(&s, reglages.choppiness, etat.vent_vitesse);
     ParamsFft {
         tailles: Vec4::new(s.tailles[0], s.tailles[1], s.tailles[2], 0.0),
         k_min: Vec4::new(s.k_min[0], s.k_min[1], s.k_min[2], 0.0),
@@ -162,7 +175,9 @@ pub fn calculer_params(etat: &EtatMeteo, ocean: &Ocean, reglages: &ReglagesFft, 
         fetch: s.fetch,
         choppiness,
         decroissance_ecume: reglages.decroissance_ecume,
-        seuil_ecume: seuil_ecume(&s, choppiness, etat.vent_vitesse),
+        seuil_ecume,
+        omega_pic: s.omega_pic,
+        alpha: s.alpha,
         temps: ocean.temps(),
         dt: if dt.is_finite() { dt.max(0.0) } else { 0.0 },
         ..default()
@@ -225,8 +240,9 @@ fn mettre_a_jour_params(
     temps: Res<Time>,
     mut params: ResMut<ParamsFft>,
     mut etat_fft: ResMut<EtatFft>,
+    mut cache: Local<CacheBornes>,
 ) {
-    *params = calculer_params(&etat, &ocean, &reglages, temps.delta_secs());
+    *params = calculer_params_avec(&etat, &ocean, &reglages, temps.delta_secs(), &mut cache);
     etat_fft.avancer(&params);
 }
 

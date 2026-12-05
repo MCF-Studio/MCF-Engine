@@ -17,8 +17,8 @@ struct ParamsFft {
     seuil_ecume: f32,        // jacobien sous lequel l'écume apparaît
     temps: f32,              // temps bouclé sur 200 s
     dt: f32,
-    _r0: f32,
-    _r1: f32,
+    omega_pic: f32,          // pulsation du pic du spectre (rad/s), décalée pour une mer de tempête jeune
+    alpha: f32,              // constante de Phillips (variance conservée quand le pic se décale)
     _r2: f32,
 };
 

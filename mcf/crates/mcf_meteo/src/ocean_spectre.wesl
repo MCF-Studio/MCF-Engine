@@ -2,7 +2,7 @@
 // `ocean_spectrum.hlsl` de SkyForge. Une couche de texture par cascade (global_invocation_id.z).
 //
 //  * Dispersion en eau profonde : ω(k) = sqrt(g |k|).
-//  * JONSWAP : S(ω) = α g² / ω⁵ · exp(-5/4 (ωp/ω)⁴) · γ^r.
+//  * JONSWAP : S(ω) = α g² / ω⁵ · exp(-5/4 (ωp/ω)⁴) · γ^r (α et ωp donnés par le CPU).
 //  * Étalement directionnel : D(θ) = N(s) |cos(θ/2)|^(2s).
 //  * h0(k) = ξ / √2 · sqrt(S(k) dk² / 2), ξ gaussienne complexe (variance de la surface = ∫ S dk).
 //  * h(k, t) = h0(k) e^{iωt} + conj(h0(-k)) e^{-iωt} (symétrie hermitienne : transformée inverse réelle).
@@ -16,10 +16,10 @@ import package::ocean_commun::{N, PI, G, ParamsFft, cmul, conj, empaqueter, hach
 @group(0) @binding(4) var sortie_b: texture_storage_2d_array<rgba32float, write>;
 
 fn jonswap(w: f32) -> f32 {
-    let u = max(p.u10, 0.5);
-    let f = max(p.fetch, 1000.0);
-    let alpha = 0.076 * pow(u * u / (f * G), 0.22);
-    let wp = 22.0 * pow(G * G / (u * f), 1.0 / 3.0);
+    // Pic et constante de Phillips calculés sur le CPU (`ParamsSpectre::depuis`) : ceux de JONSWAP pour ce vent et ce
+    // fetch, le pic décalé (variance conservée) pour une mer de tempête jeune.
+    let alpha = p.alpha;
+    let wp = max(p.omega_pic, 1e-3);
     let gamma = 3.3;
     let sigma = select(0.09, 0.07, w <= wp);
     let r = exp(-(w - wp) * (w - wp) / (2.0 * sigma * sigma * wp * wp));

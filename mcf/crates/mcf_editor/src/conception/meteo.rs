@@ -28,7 +28,7 @@ use mcf_meteo::{
     McfPrecipitationsPlugin, Ocean, PresetMeteo, SurfacesMeteo, TransitionMeteo,
     abris::CarteAbris,
     etat::FORCE_TEMPETE_DEFAUT,
-    houle::{periode_pic, pic_jonswap},
+    houle::pic_mer,
     materiau_meteo::{MateriauMeteo, materiau_meteo},
     ocean::SurfaceOcean,
     precipitations::MateriauPrecipitations,
@@ -424,15 +424,20 @@ pub fn fenetre(
                             etat.beaufort()
                         ),
                     );
-                    let (longueur, hs) = pic_jonswap(etat.vent_vitesse, etat.fetch_km);
+                    let pic = pic_mer(etat.vent_vitesse, etat.fetch_km);
                     ligne(
                         ui,
                         "Mer du vent",
                         format!(
-                            "Hs {hs:.1} m · période {:.0} s · {longueur:.0} m",
-                            periode_pic(etat.vent_vitesse, etat.fetch_km)
+                            "Hs {:.1} m · période {:.0} s · {:.0} m",
+                            pic.hs,
+                            pic.periode(),
+                            pic.longueur
                         ),
                     );
+                    if pic.jeunesse > 0.0 {
+                        ligne(ui, "Houle longue", format!("{:.0} m", pic.longueur_houle));
+                    }
                     if etat.force_tempete > 0.0 {
                         ligne(ui, "Tempête", format!("force {:.2}", etat.force_tempete));
                     }

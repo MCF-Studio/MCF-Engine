@@ -187,3 +187,77 @@ fn choppiness_bornee_en_tempete() {
         assert!(s <= DIVERGENCE_MAX + 1e-3, "{nom} : {s}");
     }
 }
+
+#[test]
+fn mer_de_tempete_jeune_courte_et_raide() {
+    use mcf_meteo::houle::{cambrure_limite, pic_jonswap, pic_mer, vagues};
+    // Vent modéré : la mer suit JONSWAP (aucun changement).
+    for e in [PresetMeteo::Clair.etat(), PresetMeteo::Pluie.etat()] {
+        let pic = pic_mer(e.vent_vitesse, e.fetch_km);
+        let (l, hs) = pic_jonswap(e.vent_vitesse, e.fetch_km);
+        assert_eq!(pic.jeunesse, 0.0);
+        assert!((pic.longueur - l).abs() < 1e-3 * l && pic.hs == hs);
+    }
+    // Tempête moyenne et grosse : la mer du vent domine, période 9 à 12,5 s, longueur 120 à 230 m, même Hs.
+    for f in [0.6f32, 1.0] {
+        let e = EtatMeteo::tempete(f);
+        let pic = pic_mer(e.vent_vitesse, e.fetch_km);
+        let (l_fetch, hs) = pic_jonswap(e.vent_vitesse, e.fetch_km);
+        let tp = pic.periode();
+        let sp = std::f32::consts::TAU * pic.hs / (9.81 * tp * tp);
+        println!(
+            "force {f} : Hs {:.2} m, Tp {tp:.1} s, L {:.0} m (houle longue {l_fetch:.0} m), cambrure {sp:.3}",
+            pic.hs, pic.longueur
+        );
+        assert_eq!(pic.hs, hs);
+        assert!((9.0..12.5).contains(&tp), "Tp {tp}");
+        assert!((120.0..230.0).contains(&pic.longueur), "L {}", pic.longueur);
+        assert!(sp <= cambrure_limite(tp) * 1.01, "cambrure {sp}");
+        assert!(pic.longueur_houle > 1.5 * pic.longueur);
+        // Groupes : la vague dominante et sa voisine battent toutes les 6 à 11 vagues ; la houle longue est
+        // dessous.
+        let v = vagues(&e, 1.0, 0.0);
+        let groupe = v[0].omega / (v[1].omega - v[0].omega);
+        assert!((6.0..11.0).contains(&groupe), "groupe de {groupe} vagues");
+        assert!(v[2].k < v[0].k / 1.5, "houle longue");
+        assert!(v[1].amplitude > 0.6 * v[0].amplitude);
+    }
+    // Continu, et la période croît avec le vent (à 3 cm/s près) à tout fetch et avec la force de la tempête.
+    for fetch in [100.0f32, 250.0, 400.0, 600.0, 1000.0] {
+        let mut avant = 0.0;
+        for i in 0..=80 {
+            let u = 8.0 + i as f32 * 0.3;
+            let tp = pic_mer(u, fetch).periode();
+            assert!(
+                tp >= avant - 0.03,
+                "fetch {fetch} km, U {u} : Tp {tp} après {avant}"
+            );
+            avant = tp;
+        }
+    }
+    let mut avant = 0.0;
+    for i in 0..=10 {
+        let e = EtatMeteo::tempete(i as f32 / 10.0);
+        let tp = pic_mer(e.vent_vitesse, e.fetch_km).periode();
+        assert!(tp > avant, "force {} : Tp {tp}", i as f32 / 10.0);
+        avant = tp;
+    }
+}
+
+#[test]
+fn bornes_en_memoire_identiques() {
+    use mcf_meteo::mer_du_vent::{CacheBornes, ParamsSpectre, choppiness_bornee, seuil_ecume};
+    let r = ReglagesFft::default();
+    let mut cache = CacheBornes::default();
+    for e in [
+        PresetMeteo::Pluie.etat(),
+        EtatMeteo::tempete(1.0),
+        EtatMeteo::tempete(1.0),
+        EtatMeteo::tempete(0.3),
+    ] {
+        let p = ParamsSpectre::depuis(&e, &r);
+        let c = choppiness_bornee(&p, r.choppiness);
+        let s = seuil_ecume(&p, c, e.vent_vitesse);
+        assert_eq!(cache.obtenir(&p, r.choppiness, e.vent_vitesse), (c, s));
+    }
+}

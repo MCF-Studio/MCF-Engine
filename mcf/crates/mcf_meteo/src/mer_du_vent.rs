@@ -18,7 +18,7 @@ use bevy::math::ops;
 use bevy::prelude::*;
 
 use crate::etat::EtatMeteo;
-use crate::houle::{Ocean, pic_jonswap};
+use crate::houle::{Ocean, pic_mer, pulsation_pic};
 
 /// Résolution d'une cascade (identique aux shaders).
 pub const N_FFT: u32 = 256;
@@ -91,16 +91,32 @@ pub struct ParamsSpectre {
     pub u10: f32,
     /// Fetch (m), au moins 1 km.
     pub fetch: f32,
+    /// Pulsation du pic du spectre (rad/s). Celle de JONSWAP (Hasselmann) pour ce vent et ce fetch, plus forte
+    /// pour une mer de tempête jeune ([`crate::houle::pic_mer`]).
+    pub omega_pic: f32,
+    /// Constante de Phillips α du spectre. Celle de JONSWAP, multipliée par (ωp / ωp JONSWAP)⁴ quand le pic se
+    /// décale : la variance (donc Hs) reste la même.
+    pub alpha: f32,
 }
 
 impl ParamsSpectre {
     /// Paramètres pour la météo et les réglages donnés (fonction pure).
     pub fn depuis(etat: &EtatMeteo, reglages: &ReglagesFft) -> Self {
-        let (longueur_pic, _) = pic_jonswap(etat.vent_vitesse, etat.fetch_km);
-        let k_pic = TAU / longueur_pic.max(0.01);
+        let pic = pic_mer(etat.vent_vitesse, etat.fetch_km);
+        let k_pic = TAU / pic.longueur.max(0.01);
         let (k_min, k_max) = bandes(reglages.tailles, k_pic, reglages.debut_apres_pic);
         let d = etat.direction_vent();
+        let u = etat.vent_vitesse.max(0.5);
+        let f = (etat.fetch_km * 1000.0).max(1000.0);
+        // Décalage du pic de la mer jeune (1 si la mer suit JONSWAP).
+        let r = if pic.jeunesse > 0.0 {
+            pic.omega / pulsation_pic(etat.vent_vitesse, etat.fetch_km)
+        } else {
+            1.0
+        };
         Self {
+            omega_pic: 22.0 * ops::powf(G * G / (u * f), 1.0 / 3.0) * r,
+            alpha: 0.076 * ops::powf(u * u / (f * G), 0.22) * (r * r) * (r * r),
             tailles: reglages.tailles,
             k_min: [k_min.x, k_min.y, k_min.z],
             k_max: [k_max.x, k_max.y, k_max.z],
@@ -170,10 +186,8 @@ fn gaussienne(id: UVec2, cascade: u32) -> Vec2 {
 }
 
 fn jonswap(p: &ParamsSpectre, w: f32) -> f32 {
-    let u = p.u10.max(0.5);
-    let f = p.fetch.max(1000.0);
-    let alpha = 0.076 * ops::powf(u * u / (f * G), 0.22);
-    let wp = 22.0 * ops::powf(G * G / (u * f), 1.0 / 3.0);
+    let alpha = p.alpha;
+    let wp = p.omega_pic.max(1e-3);
     let gamma: f32 = 3.3;
     let sigma = if w <= wp { 0.07 } else { 0.09 };
     let r = ops::exp(-(w - wp) * (w - wp) / (2.0 * sigma * sigma * wp * wp));
@@ -523,6 +537,32 @@ pub struct MerDuVent {
     actifs: Vec<(Vec2, Vec2)>,
     energie_gardee: f32,
     choppiness: f32,
+    bornes: CacheBornes,
+}
+
+/// Mémoire du déplacement horizontal borné ([`choppiness_bornee`]) et du seuil d'écume ([`seuil_ecume`]) : on ne
+/// les recalcule que si le spectre, le réglage ou le vent changent (128 évaluations du spectre par cascade
+/// chacun, environ 70 µs par image sinon).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CacheBornes {
+    cle: Option<(ParamsSpectre, f32, f32)>,
+    choppiness: f32,
+    seuil_ecume: f32,
+}
+
+impl CacheBornes {
+    /// (déplacement horizontal borné, seuil d'écume) pour ces paramètres, le réglage `choppiness` et le vent à
+    /// 10 m `u10` ; recalculés seulement s'ils diffèrent de l'appel précédent.
+    pub fn obtenir(&mut self, p: &ParamsSpectre, choppiness: f32, u10: f32) -> (f32, f32) {
+        let cle = (*p, choppiness, u10);
+        if self.cle != Some(cle) {
+            let c = choppiness_bornee(p, choppiness);
+            self.choppiness = c;
+            self.seuil_ecume = seuil_ecume(p, c, u10);
+            self.cle = Some(cle);
+        }
+        (self.choppiness, self.seuil_ecume)
+    }
 }
 
 impl MerDuVent {
@@ -547,7 +587,7 @@ impl MerDuVent {
         } else {
             1.0
         };
-        self.choppiness = choppiness_bornee(&p, reglages.choppiness);
+        self.choppiness = self.bornes.obtenir(&p, reglages.choppiness, etat.vent_vitesse).0;
     }
 
     /// Déplacement de la surface au repos `xz` (m), comme le GPU (hors LOD).

@@ -780,9 +780,10 @@ pub fn deplacement_total(
 }
 
 /// Point de la surface au repos qui, une fois déplacé, arrive à la verticale de `cible` ; renvoie ce point et son
-/// déplacement. Point fixe amorti (×0,7), arrêté dès que l'écart passe sous 1 cm, au plus 12 itérations : en
-/// tempête, les vagues pointues de la mer du vent faisaient diverger le point fixe simple (mesuré : jusqu'à 2 m
-/// d'écart horizontal après 4 itérations, 1,2 cm au pire avec l'amortissement).
+/// déplacement. Méthode de Broyden (jacobien approché mis à jour à chaque pas, une évaluation du déplacement par
+/// itération), partant du point fixe amorti (×0,7) ; arrêtée dès que l'écart passe sous 1 cm, au plus 12
+/// itérations. Le point fixe amorti seul ne suffisait plus aux crêtes de la mer de tempête jeune (compression
+/// horizontale proche de 1 : facteur de convergence 0,93, mesuré 5 cm d'écart après 12 itérations).
 pub fn repos_sous(
     ocean: &Ocean,
     mer: Option<&MerDuVent>,
@@ -792,13 +793,32 @@ pub fn repos_sous(
 ) -> (Vec2, Vec3) {
     let mut repos = cible;
     let mut d = deplacement_total(ocean, mer, carte, b, repos);
+    let mut residu = repos + Vec2::new(d.x, d.z) - cible;
+    // Jacobien approché de `repos ↦ repos + déplacement horizontal` ; au départ, le pas amorti ×0,7.
+    let mut j = Mat2::from_diagonal(Vec2::splat(1.0 / 0.7));
     for _ in 0..12 {
-        let residu = repos + Vec2::new(d.x, d.z) - cible;
         if residu.length_squared() < 1e-4 {
             break;
         }
-        repos -= residu * 0.7;
-        d = deplacement_total(ocean, mer, carte, b, repos);
+        let det = j.determinant();
+        let pas = if det.is_finite() && det.abs() > 1e-3 {
+            -(j.inverse() * residu)
+        } else {
+            -residu * 0.7
+        };
+        // Pas borné : un jacobien approché mal conditionné ne doit pas envoyer le point au loin.
+        let pas = pas.clamp_length_max(residu.length() * 4.0 + 0.5);
+        let suivant = repos + pas;
+        let d_suivant = deplacement_total(ocean, mer, carte, b, suivant);
+        let residu_suivant = suivant + Vec2::new(d_suivant.x, d_suivant.z) - cible;
+        let n2 = pas.length_squared();
+        if n2 > 1e-12 {
+            let u = (residu_suivant - residu - j * pas) / n2;
+            j += Mat2::from_cols(u * pas.x, u * pas.y);
+        }
+        repos = suivant;
+        d = d_suivant;
+        residu = residu_suivant;
     }
     (repos, d)
 }
