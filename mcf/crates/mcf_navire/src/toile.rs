@@ -284,8 +284,9 @@ pub struct PoseToile {
     pub cote: f32,
     /// Tempête, 0 à 1.
     pub tempete: f32,
-    /// Phases (rad, 0 à 2π) : ondulations, faseyement, claquement, balancement, respiration.
-    pub phases: [f32; 5],
+    /// Phases (rad, 0 à 2π) : ondulations, faseyement, claquement, balancement, respiration, puis les deux
+    /// autres ondes de la toile molle (pulsations non multiples de celle du faseyement).
+    pub phases: [f32; 7],
 }
 
 /// Grandeurs d'une pose communes à tous les sommets d'une voile, calculées une fois par image.
@@ -303,8 +304,8 @@ pub struct PrecalculPose {
     gain: f32,
     /// Part de vie de la toile (rien quand elle est ferlée).
     vie: f32,
-    /// (sin, cos) de φ0, 2φ0 + 0, φ1, φ4, φ2, φ3 (voir [`Spatial`]).
-    phases: [(f32, f32); 6],
+    /// (sin, cos) de φ0, 2φ0, φ1, φ4, φ2, φ3, φ5, φ6 (même ordre que [`Spatial`]).
+    phases: [(f32, f32); 8],
 }
 
 impl PrecalculPose {
@@ -340,15 +341,18 @@ impl PrecalculPose {
                 ops::sin_cos(ph[4]),
                 ops::sin_cos(ph[2]),
                 ops::sin_cos(ph[3]),
+                ops::sin_cos(ph[5]),
+                ops::sin_cos(ph[6]),
             ],
         }
     }
 }
 
-/// (sin, cos) des parties spatiales des ondes d'un sommet : ondulations (deux), faseyement, modulation du
-/// faseyement, claquement, balancement. Elles ne changent qu'avec le déploiement : mises en cache par voile, les
-/// sommets n'ont plus de trigonométrie à faire tant que la voilure ne bouge pas.
-pub type Spatial = [(f32, f32); 6];
+/// (sin, cos) des parties spatiales des ondes d'un sommet : ondulations (deux), première onde de la toile molle,
+/// poches, claquement, balancement, deuxième et troisième ondes de la toile molle. Elles ne changent qu'avec le
+/// déploiement : mises en cache par voile, les sommets n'ont plus de trigonométrie à faire tant que la voilure ne
+/// bouge pas.
+pub type Spatial = [(f32, f32); 8];
 
 /// Place d'un sommet sur la toile établie : (0 à 1 depuis le bord tenu, hauteur établie en m).
 fn place(p: &ParamsToile, s: &SommetToile, l: f32) -> (f32, f32) {
@@ -371,15 +375,28 @@ pub fn spatial(p: &ParamsToile, s: &SommetToile, l: f32) -> Spatial {
     let (vh, lh) = place(p, s, l);
     let (x, y) = (s.u * largeur, vh * lh);
     let (k1, k2) = (TAU / 2.4, TAU / 3.1);
-    let kf = TAU / (0.35 * largeur).max(0.9);
     let kc = TAU / (0.35 * lh).max(0.8);
+    // Toile molle (faseyement, chute) : l'onde court depuis le bord tenu — de la vergue vers le bas pour une
+    // voile carrée, du guindant vers la chute pour une longitudinale. `xi` : distance depuis ce bord, `eta` :
+    // position en travers. Trois longueurs d'onde non multiples (1 ; 0,62 ; 0,41) et une phase qui varie en
+    // travers sans régularité (deux sinus non multiples) : des poches qui courent, pas des plis de rideau.
+    let (xi, long_xi, eta, large_eta) = match p.type_voile {
+        TypeVoile::Carree => (y, lh, x, largeur),
+        TypeVoile::Longitudinale => (x, largeur, y, lh),
+    };
+    let ka = TAU / (0.45 * long_xi).max(1.2);
+    let n = eta / large_eta.max(0.05);
+    let alpha = 1.2 * ops::sin(TAU * n / 0.73 + 0.5) + 0.7 * ops::sin(TAU * n / 0.31 + 2.1);
+    let kp = TAU / (0.6 * large_eta).max(1.0);
     [
         ops::sin_cos(k1 * x + 0.6 * k2 * y),
         ops::sin_cos(1.7 * k1 * x - 1.1 * k2 * y + 1.3),
-        ops::sin_cos(kf * x + 1.7 * vh),
-        ops::sin_cos(2.5 * vh),
-        ops::sin_cos(kc * y + 2.0 * s.u),
+        ops::sin_cos(ka * xi + alpha),
+        ops::sin_cos(kp * eta + 1.9 * xi / long_xi.max(0.05) + 0.5 * alpha),
+        ops::sin_cos(kc * y + 2.0 * s.u + 0.4 * alpha),
         ops::sin_cos(0.8 * s.u),
+        ops::sin_cos(ka / 0.62 * xi - 0.8 * alpha + 1.9),
+        ops::sin_cos(ka / 0.41 * (0.8 * xi + 0.6 * eta) + 0.5 * alpha + 0.4),
     ]
 }
 
@@ -448,7 +465,8 @@ pub fn position_precalculee(p: &ParamsToile, s: &SommetToile, pre: &PrecalculPos
                 (
                     tenue,
                     (c * c * c).max(vh * vh * vh),
-                    c,
+                    // Toile molle : presque rien sous la vergue, le plus au bas de la toile.
+                    0.1 + 0.9 * vh * vh.sqrt() * (0.75 + 0.25 * c),
                     haut + (1.0 - haut) * l * l,
                 )
             }
@@ -465,7 +483,7 @@ pub fn position_precalculee(p: &ParamsToile, s: &SommetToile, pre: &PrecalculPos
                 (
                     tenue,
                     chute.max(0.6 * attaque),
-                    (s.u * s.u.sqrt()).max(attaque),
+                    0.35 + 0.65 * (s.u * s.u.sqrt()).max(attaque),
                     1.0,
                 )
             }
@@ -482,13 +500,12 @@ pub fn position_precalculee(p: &ParamsToile, s: &SommetToile, pre: &PrecalculPos
             * (0.3 + 0.7 * pre.plein)
             * ondes;
         if pre.faseyement > 1e-3 {
-            let bat = sin_moins(sp[2], ph[2]) * (0.7 + 0.3 * sin_plus(sp[3], ph[3]));
-            vivant += creux_local
-                * 0.45
-                * pre.faseyement
-                * (0.35 + 0.65 * bord_bat)
-                * (1.0 + 0.5 * pre.tempete)
-                * bat;
+            // Trois ondes de pulsations non multiples, modulées par des poches qui glissent lentement.
+            let ondes_molles = 0.6 * sin_moins(sp[2], ph[2])
+                + 0.33 * sin_moins(sp[6], ph[6])
+                + 0.2 * sin_moins(sp[7], ph[7]);
+            let bat = ondes_molles * (0.65 + 0.35 * sin_plus(sp[3], ph[3]));
+            vivant += creux_local * 0.5 * pre.faseyement * bord_bat * (1.0 + 0.5 * pre.tempete) * bat;
         }
         if pre.claque > 1e-3 {
             vivant += creux_local * 0.3 * pre.claque * sin_moins(sp[4], ph[4]);
@@ -568,9 +585,9 @@ pub struct EtatToile {
     /// Tempête lissée, 0 à 1.
     pub tempete: f32,
     /// Phases (voir [`PoseToile::phases`]).
-    pub phases: [f32; 5],
+    pub phases: [f32; 7],
     /// Pulsations courantes (rad/s), pour placer la pose entre deux pas fixes.
-    pub pulsations: [f32; 5],
+    pub pulsations: [f32; 7],
     /// Premier pas fait (la toile part de la voilure courante, sans animation au chargement).
     pub pret: bool,
 }
@@ -672,7 +689,15 @@ impl EtatToile {
         self.claque *= ops::exp(-dt / 0.8);
 
         // 3. Phases : la toile bat plus vite quand le vent forcit.
-        self.pulsations = [1.6 + 0.22 * vent, 9.0 + 0.45 * vent, 8.0, 0.9 + 0.05 * vent, 2.3];
+        self.pulsations = [
+            1.6 + 0.22 * vent,
+            9.0 + 0.45 * vent,
+            8.0,
+            0.9 + 0.05 * vent,
+            2.3,
+            5.7 + 0.29 * vent,
+            13.3 + 0.61 * vent,
+        ];
         for (ph, w) in self.phases.iter_mut().zip(self.pulsations) {
             *ph = (*ph + w * dt).rem_euclid(TAU);
         }
@@ -741,7 +766,7 @@ impl ToileVoile {
             triangles,
             positions: vec![Vec3::ZERO; n],
             normales: vec![Vec3::Y; n],
-            spatial: vec![[(0.0, 1.0); 6]; n],
+            spatial: vec![[(0.0, 1.0); 8]; n],
             l_spatial: f32::NAN,
             figee: false,
         }
@@ -954,6 +979,47 @@ mod tests {
     }
 
     #[test]
+    fn toile_molle_plus_ample_en_bas_que_sous_la_vergue() {
+        let (points, _) = grille_carree(1.0);
+        let (p, s) = analyser(TypeVoile::Carree, &points).expect("voile");
+        let pres = |v: f32| {
+            s.iter()
+                .min_by(|a, b| {
+                    let d = |s: &&SommetToile| (s.u - 0.5).abs() + (s.v - v).abs();
+                    d(a).total_cmp(&d(b))
+                })
+                .expect("sommet")
+        };
+        let (haut, bas) = (pres(0.34), pres(0.83));
+        let pulsations = [2.9, 11.7, 8.0, 1.2, 2.3, 7.4, 17.0];
+        let ecart = |s: &SommetToile| {
+            let mut somme = 0.0;
+            for k in 0..60 {
+                let t = k as f32 * 0.041;
+                let pose = PoseToile {
+                    deploiement: 1.0,
+                    faseyement: 1.0,
+                    cote: 1.0,
+                    phases: pulsations.map(|w| (w * t).rem_euclid(TAU)),
+                    ..default()
+                };
+                let repos = position(
+                    &p,
+                    s,
+                    &PoseToile {
+                        faseyement: 0.0,
+                        ..pose
+                    },
+                );
+                somme += (position(&p, s, &pose).x - repos.x).abs();
+            }
+            somme / 60.0
+        };
+        let (e_haut, e_bas) = (ecart(haut), ecart(bas));
+        assert!(e_bas > 1.8 * e_haut && e_bas > 0.02, "haut {e_haut} bas {e_bas}");
+    }
+
+    #[test]
     fn vergue_et_points_d_ecoute_tenus_meme_en_tempete() {
         let (points, _) = grille_carree(1.0);
         let (p, s) = analyser(TypeVoile::Carree, &points).expect("voile");
@@ -964,7 +1030,7 @@ mod tests {
             claque: 1.5,
             cote: -1.0,
             tempete: 1.0,
-            phases: [0.7, 1.9, 2.3, 4.0, 5.5],
+            phases: [0.7, 1.9, 2.3, 4.0, 5.5, 3.1, 0.4],
         };
         for s in &s {
             let r = position(&p, s, &furieuse);
