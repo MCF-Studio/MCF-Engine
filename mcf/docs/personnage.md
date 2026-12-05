@@ -29,7 +29,11 @@ bloc, et SDXL-Turbo est sous licence non commerciale.
 
 ## 3. Spécifications
 
-- **Repère** : Blender Z haut, face −Y, pieds à Z = 0, origine entre les pieds (glTF : Y haut, avant −Z, comme le moteur).
+- **Repère** : Blender Z haut, face −Y, pieds à Z = 0, origine entre les pieds. Dans le glTF exporté, cela donne
+  **Y haut, avant +Z** (conversion standard Blender → glTF, comme Mixamo ; côté gauche du personnage = +X).
+  Le moteur (avant = −Z) tourne la racine du personnage de 180° autour de Y à l'import, une seule fois : maillage,
+  squelette et piste `ground_motion` tournent ensemble. Les fichiers ne sont jamais retournés. (Correction du
+  2026-12-05 : la phrase « glTF : avant −Z » était fausse, mesure de tool character sur `perso_civil_h.glb`.)
 - **Taille** : ~1,78 m (homme adulte moyen). Morphologie MPFB : genre 1, âge 0,5 (25 ans), muscle 0,6, poids 0,5.
 - **Squelette** : Mixamo standard MPFB, 52 os de déformation, noms `mixamorig:<Os>`. Pas d'os de contrôle exporté.
   Les clips (`mixamorig6:`, 65 os dont les bouts `*_End` / `*4`) sont recibles **dans Blender** sur ce squelette
