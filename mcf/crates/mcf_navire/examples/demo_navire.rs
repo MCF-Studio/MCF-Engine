@@ -21,7 +21,8 @@
 //! ferlées au départ ; `MCF_LARGUER=s` / `MCF_FERLER=s` : larguer / ferler toutes les voiles à cet instant ;
 //! `MCF_CAP_VENT=deg` : cap des navires à cet angle du vent (0 = vent debout, 90 = vent de travers) ;
 //! `MCF_SUITE=prefixe` + `MCF_SUITE_T=debut,pas,nombre` : suite de captures `prefixe_00.png`… puis quitte ;
-//! `MCF_TABLEAU=0` : sans le tableau ; `MCF_SANS=voiles` : toile figée (mesure de son coût).
+//! `MCF_SUIVI_REL=1` : lacet de `MCF_SUIVI` compté depuis l'avant du navire ; `MCF_TABLEAU=0` : sans le tableau ; `MCF_HORS_ECRAN=1` : fenêtre hors de l'écran, sans le focus ;
+//! `MCF_SANS=voiles` : toile figée (mesure de son coût).
 
 use bevy::camera::Exposure;
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -40,12 +41,20 @@ use mcf_navire::toile::{CoutToiles, ToileVoile};
 use mcf_navire::{Barre, EtatNavigation, McfNavirePlugin, McfNavireRenduPlugin, Navire, NavireAuto};
 
 fn main() {
+    // `MCF_HORS_ECRAN=1` : fenêtre hors de l'écran et sans le focus (captures pendant qu'Aroun travaille).
+    let hors_ecran = std::env::var("MCF_HORS_ECRAN").as_deref() == Ok("1");
     App::new()
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "MCF Engine — navire".into(),
                     resolution: (1600, 900).into(),
+                    position: if hors_ecran {
+                        WindowPosition::At(IVec2::new(-6000, 40))
+                    } else {
+                        WindowPosition::Automatic
+                    },
+                    focused: !hors_ecran,
                     ..default()
                 }),
                 ..default()
@@ -427,7 +436,15 @@ fn camera(
     }
     s.distance = (s.distance * (1.0 - molette.delta.y * 0.1)).clamp(8.0, 250.0);
     let cible = navire.translation() + Vec3::Y * 5.0;
-    let (sl, cl) = bevy::math::ops::sin_cos(s.lacet);
+    // `MCF_SUIVI_REL=1` : lacet compté depuis l'avant du navire (0 = devant, π/2 = tribord), pour des vues
+    // d'essai identiques quel que soit le cap.
+    let lacet = if std::env::var("MCF_SUIVI_REL").as_deref() == Ok("1") {
+        let avant = navire.rotation() * Vec3::X;
+        s.lacet + bevy::math::ops::atan2(avant.z, avant.x)
+    } else {
+        s.lacet
+    };
+    let (sl, cl) = bevy::math::ops::sin_cos(lacet);
     let (st, ct) = bevy::math::ops::sin_cos(s.tangage);
     let voulu = cible + Vec3::new(cl * ct, st, sl * ct) * s.distance;
     // Suivi souple : la caméra ne tremble pas avec la houle.

@@ -186,6 +186,13 @@ pub fn analyser(type_voile: TypeVoile, points: &[Vec3]) -> Option<(ParamsToile, 
             s.profil *= lisse(0.0, 0.12, s.v);
         }
     }
+    // Le creux suit le côté sous le vent donné par la simulation : un modèle gonflé vers −normale est retourné
+    // (profil positif là où il est creux).
+    if sommets.iter().map(|s| s.profil).sum::<f32>() < 0.0 {
+        for s in &mut sommets {
+            s.profil = -s.profil;
+        }
+    }
     let creux_modele = sommets.iter().map(|s| s.profil.abs()).fold(0.0, f32::max);
     let dimension = largeur_boite.min(e.y);
     let analytique = creux_modele < 0.02 * dimension;
@@ -775,6 +782,18 @@ mod tests {
             },
         );
         assert!(tribord.x > 0.6 && babord.x < -0.6, "{tribord} {babord}");
+    }
+
+    #[test]
+    fn un_modele_gonfle_de_l_autre_cote_suit_aussi_le_vent() {
+        let (points, _) = grille_carree(-1.0);
+        let (p, s) = analyser(TypeVoile::Carree, &points).expect("voile");
+        assert!(s.iter().all(|s| s.profil >= -1e-4));
+        let milieu = s
+            .iter()
+            .max_by(|a, b| a.profil.total_cmp(&b.profil))
+            .expect("milieu");
+        assert!(position(&p, milieu, &pleine()).x > 0.6);
     }
 
     #[test]
