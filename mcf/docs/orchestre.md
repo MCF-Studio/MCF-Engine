@@ -30,14 +30,14 @@ elais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
 | E-5 | Engine | décor dynamique et destructible (`mcf/docs/objets-dynamiques.md`) | — | à faire | démo : voiture contre lampadaire, poubelle, banc, abri bus ; le véhicule ne s'arrête pas net | évaluer avian3d |
 | E-6 | Engine | personnage jouable : contrôleur 3D (planchers, étages), portes, monter / descendre, caméras 3e / 1re personne (`mcf/docs/personnage-jouable.md`) | — | à faire (après E-3) | entrer, monter à l'étage, ouvrir une porte, conduire et ressortir, sans traverser de sol | base physique partagée avec E-5 |
 | E-7 | Engine | nuages : halo autour des objets au premier plan (mât, voiles) — composition en demi résolution sans tenir compte de la profondeur | — | à faire | plus de liseré autour d'un mât sur fond de nuages (capture avant / après) | — |
-| E-2 | Engine | `mcf_monde` (nouvelle crate) | — | en attente | API validée par Game | réponse de Game sur `mcf/docs/mcf-monde.md` |
-| G-1 | Game | `carte/` du jeu | non commité | **question à Aroun** | décision sur 1 315 fichiers `carte/batiments` supprimés | voulu ou non ? |
+| E-2 | Engine | `mcf_monde` (nouvelle crate) | — | **prêt** (API validée par Game 2026-12-05) | étape 1 : sol, `nature_sol`, Id stables (unicité, correspondances) | après E-7 et l'exe |
+| G-1 | Game | `carte/` du jeu | non commité | **décidé** (Aroun, 2026-12-05) | suppression des 1 315 bâtiments VOULUE : on refait la carte, l'ancien bâti ne servait plus | Game commite la suppression (skill mcf-carte, sauvegarde avant) |
 | G-2 | Game | `assets/vehicles_plan/Aurex/Aurex_SM690R/` | non commité | en revue | validation artistique d'Aroun, puis livraison (`mcf-livraison-asset`) | — |
 | G-3 | Game | carte déménagée | `carte/demenagement`, PR #17 du jeu | fait | PR fusionnée | — |
 | G-4 | Game | `docs/` du jeu | PR #18 du jeu | fait | `docs/SUIVI_PROJET.md`, PR fusionnée | — |
 | G-5 | Game | `docs/17_JALON_2_PROPOSITION.md` | — | à faire | IP du VPS retirée du dépôt (lignes 7 et 144) | feu vert d'Aroun |
 | G-6 | Game | `docs/` du jeu | à venir | en cours | réponse d'Aroun à Q1 (forme du monde) inscrite, docs dépassées corrigées, liste des noms venus d'autres jeux | — |
-| G-7 | à attribuer | `carte/` : île nord-est | — | à faire | île remodelée (contour, routes, quartiers), 2-3 clins d'œil à GTA IV seulement, aucun calque | décision sur le bâti supprimé (G-1) |
+| G-7 | à attribuer | `carte/` : île nord-est | — | à faire | île remodelée (contour, routes, quartiers), 2-3 clins d'œil à GTA IV seulement, aucun calque | G-1 décidé |
 | G-8 | Game | `docs/` du jeu | — | à faire | catalogue du décor classé (fixe / cassable / mobile) + règles RP (réapparition, dégâts, amendes, métier de réparation) dans les décisions ouvertes | — |
 | T-1 | tool character | casquette, tissu, couture | — | **gelé** (Aroun, 2026-12-05) | — | — |
 | T-A | tool character | Studio : squelette Mixamo 52 os + clips Mixamo du jeu | consigne C-2026-12-05-T2 | en cours (priorité 1) | 5 clips joués dans le Studio et Blender, planche de poses | — |
