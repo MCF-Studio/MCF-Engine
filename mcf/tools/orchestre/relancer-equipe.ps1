@@ -27,7 +27,9 @@ $equipe = @(
     @{ Nom = 'tool character'; Dossier = 'I:\Aa_MCF_Studio\MCF Character Studio' },
     @{ Nom = 'app-rtl';        Dossier = 'I:\Aa_MCF_Studio\MCF-app-RTL' },
     # Session Blender d'un asset en cours (Aurex H-5 Sparrow, consigne C-2026-12-05-B2). Retirer quand l'asset est livré.
-    @{ Nom = 'blender';        Dossier = 'G:\MCF-Remember-this-life\assets\vehicles_plan\Aurex\Aurex_H5_Sparrow' }
+    @{ Nom = 'blender';        Dossier = 'G:\MCF-Remember-this-life\assets\vehicles_plan\Aurex\Aurex_H5_Sparrow' },
+    # Session carte (relief, puis pose d'objets) : demande d'Aroun du 2026-12-05, consigne C-2026-12-05-C1.
+    @{ Nom = 'carte';          Dossier = 'G:\MCF-Remember-this-life' }
 )
 
 function Get-SessionsVivantes {
@@ -39,12 +41,14 @@ function Get-SessionsVivantes {
     })
 }
 
-# Une session est déjà là si un claude vivant porte son nom, ou tourne dans son dossier.
+# Une session est déjà là si un claude vivant porte son nom, ou tourne dans son dossier. Un dossier partagé par
+# deux sessions (Game et carte : G:\MCF-Remember-this-life) ne prouve rien : pour lui, seul le nom compte.
 $vivantes = Get-SessionsVivantes
 $manquantes = @($equipe | Where-Object {
     $s = $_
+    $partage = @($equipe | Where-Object { $_.Dossier -eq $s.Dossier }).Count -gt 1
     -not ($Sauf -contains $s.Nom) -and
-    -not ($vivantes | Where-Object { $_.name -ceq $s.Nom -or $_.cwd -eq $s.Dossier })
+    -not ($vivantes | Where-Object { $_.name -ceq $s.Nom -or (-not $partage -and $_.cwd -eq $s.Dossier) })
 })
 foreach ($s in $equipe) {
     $etat = if ($Sauf -contains $s.Nom) { 'exclue' } elseif ($manquantes | Where-Object Nom -eq $s.Nom) { 'à relancer' } else { 'déjà ouverte' }

@@ -69,3 +69,16 @@ Conclusion : ce n'est pas un réglage. Il faut un vrai contrôleur 3D, partagé 
 | Q-E11 sortie | **Clip « Exiting Car » fourni** (Mixamo, avec les clips du jeu, par tool character). Clip joué à l'envers refusé : défaut visible (appuis et transfert de poids faux). |
 | Q-E12 accroupi | **Oui**, dans l'interface v1 : hauteur de capsule variable (1,8 → 1,2 m). Retour debout refusé sous un plafond bas. Code après le critère de base d'E-6. |
 | Q-E13 bâtiment d'essai | **Fourni par le jeu** (asset du jeu, porte qualité `blender-asset-modeling`) : un étage, un escalier, deux portes dont une verrouillable. Engine garde des boîtes de remplacement pour ses tests unitaires. |
+
+## IK des pieds en jeu (note du 2026-12-05, reprise du Studio)
+
+Les clips reciblés par le Character Studio portent une piste `contacts_pieds` par pied (extras glTF
+`animations[i].extras.contacts_pieds`, format dans `docs/SCHEMA.md` du Studio). Le Studio met la semelle à la hauteur
+de la source sur les contacts (écart ≤ 0,5 cm), mais **il ne bloque pas le pied** : la source Mixamo glisse elle-même
+pendant ses appuis (10 à 13 cm par appui en course, jusqu'à 113 cm sur « Firing Rifle »), et le pied Mixamo est environ
+3 fois plus long que le nôtre (bassin plus bas de 3,7 à 5,4 cm en course). Mesures : session tool character,
+2026-12-05 (pistes A, C ; C retenue).
+
+E-6 fait donc en jeu : IK à deux os sur le vrai sol (pente, marche), **pied bloqué à sa position pendant chaque
+contact** (fin du glissement), bassin ajusté avec lissage. Critère : glissement du pied d'appui ≤ 1 cm par appui sur
+les clips du jeu, sans à-coup à l'entrée ou à la sortie d'un contact.
