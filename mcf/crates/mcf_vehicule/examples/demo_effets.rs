@@ -40,9 +40,9 @@ use mcf_ambiance::particules::{MesuresParticules, Prereglage, ReserveParticules,
 use mcf_bench::{BenchPlugin, BenchSettings};
 use mcf_vehicule::fiche::BERLINE;
 use mcf_vehicule::{
-    Commandes, EffetsVehicule, Fiche, McfVehiculeEffetsPlugin, McfVehiculePlugin, McfVehiculeRenduPlugin,
-    ModeBoite, Preferences, RoueVisuelle, SimulationVehicules, SolEffets, SolPlan, SolVehicules,
-    EtatSurface, SurfaceEffets, VehiculeAuto, VehiculeSimule,
+    Commandes, EffetsVehicule, EtatSurface, Fiche, McfVehiculeEffetsPlugin, McfVehiculePlugin,
+    McfVehiculeRenduPlugin, ModeBoite, Preferences, RoueVisuelle, SimulationVehicules, SolEffets, SolPlan,
+    SolVehicules, SurfaceEffets, VehiculeAuto, VehiculeSimule,
 };
 
 /// Modèle par défaut (hors du dépôt moteur : chargé par son chemin, jamais copié).
