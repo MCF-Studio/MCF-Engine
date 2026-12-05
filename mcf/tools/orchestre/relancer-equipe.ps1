@@ -25,7 +25,9 @@ $equipe = @(
     @{ Nom = 'Engine';         Dossier = 'G:\MCF-Engine' },
     @{ Nom = 'Game';           Dossier = 'G:\MCF-Remember-this-life' },
     @{ Nom = 'tool character'; Dossier = 'I:\Aa_MCF_Studio\MCF Character Studio' },
-    @{ Nom = 'app-rtl';        Dossier = 'I:\Aa_MCF_Studio\MCF-app-RTL' }
+    @{ Nom = 'app-rtl';        Dossier = 'I:\Aa_MCF_Studio\MCF-app-RTL' },
+    # Session Blender d'un asset en cours (Aurex H-5 Sparrow, consigne C-2026-12-05-B2). Retirer quand l'asset est livré.
+    @{ Nom = 'blender';        Dossier = 'G:\MCF-Remember-this-life\assets\vehicles_plan\Aurex\Aurex_H5_Sparrow' }
 )
 
 function Get-SessionsVivantes {
@@ -90,7 +92,7 @@ if ($Essai) { $manquantes | ForEach-Object { Write-Host "  $(Get-CommandeSession
 
 if ($Mode -eq 'Terminal') {
     # Fenêtre 2×2 : nt (haut gauche) ; sp -V (haut droite) ; mf left ; sp -H (bas gauche) ; mf right ; sp -H (bas droite).
-    $etapes = @('nt', 'sp -V', 'mf left ; sp -H', 'mf right ; sp -H')
+    $etapes = @('nt', 'sp -V', 'mf left ; sp -H', 'mf right ; sp -H', 'nt')  # 5e session : nouvel onglet
     $morceaux = @()
     for ($i = 0; $i -lt $manquantes.Count; $i++) {
         $s = $manquantes[$i]
@@ -121,8 +123,8 @@ for ($i = 0; $i -lt $manquantes.Count; $i++) {
     $cible = $vides[$i]
     $actif = Get-Volets $cible.Fenetre | Where-Object { $_.Current.HasKeyboardFocus } | Select-Object -First 1
     $cible.Actif = $actif
-    for ($essai = 1; $essai -le 2; $essai++) {
-        if ($essai -eq 2) {
+    for ($tentative = 1; $tentative -le 2; $tentative++) {
+        if ($tentative -eq 2) {
             # Annuler la ligne incomplète : Ctrl+C dans le volet (invite PowerShell neuve, sans claude).
             $avant = [McfClavier]::GetForegroundWindow()
             [McfClavier]::Activer($cible.Fenetre); Start-Sleep -Milliseconds 150
@@ -132,8 +134,8 @@ for ($i = 0; $i -lt $manquantes.Count; $i++) {
         }
         Send-DansVolet $cible @((Get-CommandeSession $s)) -Effacer
         Start-Sleep -Seconds 12
-        if (Test-ClaudeDansVolet $cible.Volet) { Write-Host "$($s.Nom) : lancée (essai $essai)."; break }
-        if ($essai -eq 2) { Write-Host "$($s.Nom) : ÉCHEC, claude absent du volet. Lancer à la main : $(Get-CommandeSession $s)" }
+        if (Test-ClaudeDansVolet $cible.Volet) { Write-Host "$($s.Nom) : lancée (essai $tentative)."; break }
+        if ($tentative -eq 2) { Write-Host "$($s.Nom) : ÉCHEC, claude absent du volet. Lancer à la main : $(Get-CommandeSession $s)" }
     }
 }
 Write-Host 'Fini. Vérifier avec ListAgents depuis la session Engine.'
