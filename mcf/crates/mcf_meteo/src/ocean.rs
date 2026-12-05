@@ -30,7 +30,8 @@ use crate::etat::EtatMeteo;
 use crate::houle::Ocean;
 use crate::ocean_fft::{McfOceanFftPlugin, ReglagesFft, TexturesOcean};
 use crate::rivage::{
-    CarteRivage, DemandeGrille, GrilleRivage, ParametresRivage, SourceFond, amplitude_houle, params_bord,
+    CarteRivage, DemandeGrille, GrilleRivage, ParametresRivage, SourceFond, amplitude_houle,
+    amplitude_mer_du_vent, params_bord,
 };
 
 /// Matériau de l'océan : `StandardMaterial` (couleur de l'eau profonde, réflectance) + extension.
@@ -95,7 +96,7 @@ pub struct UniformesOcean {
     quads: f32,
     ecume: f32,
     vent: f32,
-    /// Amplitude crête totale de la houle (m), pour la limiter en eau peu profonde.
+    /// Amplitude crête de la houle de Gerstner (m), pour la limiter en eau peu profonde.
     amplitude_houle: f32,
     /// Taille du motif de chaque cascade (m), w = 0 si la FFT est désactivée.
     tailles: Vec4,
@@ -111,6 +112,8 @@ pub struct UniformesOcean {
     bord: Vec4,
     /// Couleur linéaire du fond (rgb).
     couleur_fond: Vec4,
+    /// Amplitude crête de la mer du vent (cascades FFT, m), pour la limiter en eau peu profonde.
+    amplitude_mer_du_vent: f32,
 }
 
 /// Extension océan du `StandardMaterial`.
@@ -420,6 +423,7 @@ pub fn calculer_uniformes(
         rivage: grille,
         bord: Vec4::new(b.amplitude, b.longueur, b.jet, b.omega),
         couleur_fond: Vec4::new(fond.red, fond.green, fond.blue, 1.0),
+        amplitude_mer_du_vent: amplitude_mer_du_vent(ocean),
     }
 }
 
