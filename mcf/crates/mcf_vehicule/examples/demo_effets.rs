@@ -13,6 +13,7 @@
 //!   `--mesure`, coût GPU par passe écrit par `mcf_bench` dans `MCF_BENCH_OUT`).
 //!
 //! `--capture fichier.png --a 6` : capture à 6 s puis quitte. `--duree s` : durée de la mesure GPU.
+//! `MCF_HORS_ECRAN=1` : fenêtre hors de l'écran, sans prendre le focus.
 //! Modèle : `MCF_MODELE` (sinon l'Aurex S9-R de Remember This Life si présente, sinon une voiture en blocs).
 
 use std::sync::Arc;
@@ -161,6 +162,7 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let hors_ecran = std::env::var_os("MCF_HORS_ECRAN").is_some();
     let mut app = App::new();
     let modele = match (chemin.is_file(), chemin.parent(), chemin.file_name()) {
         (true, Some(dossier), Some(fichier)) => {
@@ -178,6 +180,13 @@ fn main() {
             primary_window: Some(Window {
                 title: format!("MCF Engine — effets des véhicules ({})", args.nom()),
                 resolution: WindowResolution::new(1600, 900).with_scale_factor_override(1.0),
+                // `MCF_HORS_ECRAN=1` : fenêtre hors de l'écran et sans le focus (essais sans gêner l'utilisateur).
+                position: if hors_ecran {
+                    WindowPosition::At(IVec2::new(-4000, 0))
+                } else {
+                    WindowPosition::Automatic
+                },
+                focused: !hors_ecran,
                 present_mode: if args.mesure {
                     bevy::window::PresentMode::AutoNoVsync
                 } else {

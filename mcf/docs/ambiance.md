@@ -61,10 +61,39 @@ après, validée par Aroun, et coût GPU mesuré par effet.
 | Étape | Contenu | Critère de fin |
 |---|---|---|
 | A1 | `demo_ambiance` : S1 et S2 en blocs simples ; mesure GPU par passe (requêtes d'horodatage) | captures de départ + tableau de coûts bruts |
-| A2 | Choix du système de particules (essai comparé sur S1) | décision écrite ici, chiffres, `cargo deny` |
+| A2 | Choix du système de particules (essai comparé sur S1). **Provisoire : maison** (`mcf_ambiance::particules`, décision d'Engine du 2026-12-05, voir ci-dessous) ; comparaison avec `bevy_hanabi` plus tard si les mesures l'exigent | décision écrite ici, chiffres, `cargo deny` |
 | A3 | Feu complet (flammes, braises, fumée, lumière, son) | S1 validée par Aroun |
 | A4 | Ville de nuit + sol mouillé ; gouttes éclairées par les lumières locales (constat A1 : les gouttes ne voient que la lumière directionnelle, donc pluie invisible la nuit en ville ; à faire : lampadaires et phares lus dans `precipitations.wesl` par les clusters de Bevy, diffusion vers l'avant plus forte en contre-jour) | S2 validée par Aroun |
 | A5 | Coucher de soleil, intérieurs, niveaux de qualité | S3 et S4 validées, coûts par niveau |
 
 
 **Pièges vus en A1 (2026-12-05)** : (1) `GlobalAmbientLight` vaut 80 cd/m² par défaut (plein jour) : toute scène de nuit doit la fixer (ciel de nuit ≈ 0,4, halo de ville ≈ 1). (2) La couleur de `DistanceFog` se mélange **après** l'exposition (`apply_fog` dans `pbr_functions.wesl`) : c'est une valeur d'affichage ; de nuit, elle doit rester sous ≈ 0,01, sinon elle noie les flaques de lumière. (3) Les albédos se donnent en linéaire : un sRGB de 0,045 = 0,35 %, plus noir que le charbon (asphalte mouillé ≈ 5 %, sRGB ≈ 0,22). (4) `SpotLight::intensity` est le flux d'une source qui éclairerait partout : le cône n'en reçoit que (1 − cos θ) / 2. Un lampadaire de 12 000 lm dans un cône de 1 rad se déclare ≈ 52 000 (fonction `lumens_spot` de la démo). Diagnostic fait : spots × 10 = chaussée éclairée ; tri des lumières CPU ou GPU, ombres, angle : sans effet.
+
+## A2 : particules maison, provisoires (décision d'Engine, 2026-12-05)
+
+Besoin immédiat : fumée de burn, moteur chaud et poussière des véhicules (retour d'Aroun après essai). Décision :
+un système **maison, simple et borné** tout de suite ; `bevy_hanabi` sera comparé plus tard si les mesures
+l'exigent (aucune nouvelle crate externe pour l'instant, donc pas de `cargo deny` à passer).
+
+- **Réserve bornée** (`ReserveParticules`) : plafond global **4 096** particules vivantes (toutes sources), au plus
+  64 préréglages, au plus 256 particules par émission ; au-delà, l'émission est refusée et comptée. Mémoire
+  réservée une fois, aucune allocation par image.
+- **Simulation CPU** : vitesse, gravité (part de g, négative = monte), traînée implicite vers le vent
+  (`VentParticules`, recopié de la météo), durée de vie ; taille et opacité interpolées sur la vie, fondu d'entrée.
+- **Préréglages = données bornées** (`Prereglage::borne`) : vie 0,05 à 20 s, taille 0,01 à 20 m, opacité 0 à 1,
+  gravité −1 à 1, traînée 0 à 20 /s, dispersion 0 à 30 m/s. Aucun shader ne vient d'une donnée.
+- **Rendu** : un quad face caméra par particule, déplié dans le shader de sommets ; tous les quads d'un matériau dans
+  **un seul maillage réécrit par image = un seul draw par matériau** (un seul matériau aujourd'hui : bouffée douce,
+  mélange prémultiplié). Ce n'est pas de l'instanciation GPU au sens strict (Bevy recopie le maillage modifié vers le
+  GPU à chaque image) : choix provisoire, le plus court à écrire et à mesurer. Tri du plus loin au plus proche.
+  Particules douces si la caméra a un `DepthPrepass` (l'éditeur n'en a pas aujourd'hui : bord net contre le sol).
+  Éclairage simple : luminance du ciel et du soleil calculée sur le CPU (lumière directionnelle la plus forte,
+  lumière ambiante globale), bas de la bouffée assombri ; aucune lumière locale (phares, lampadaires) : à faire avec A4.
+- **Air chaud** (`particules::chaleur`) : quad face caméra au-dessus de la source, qui relit la texture de
+  transmission d'écran de Bevy avec un décalage animé (bruit qui monte). Choisi plutôt qu'une passe de distorsion
+  plein écran : coût limité aux pixels couverts, plus une copie de l'image opaque par Bevy quand un quad est visible ;
+  quad masqué (aucun coût) quand l'intensité est nulle. Intensité passée par `MeshTag` : aucun matériau modifié par
+  image.
+
+Mesures : voir la PR « Véhicule : fumée, capot chaud, poussière » (chiffres bruts recopiés ci-dessous après mesure).
+
