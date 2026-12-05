@@ -101,6 +101,13 @@ pub struct Conduite {
     monde: Option<Arc<Monde>>,
 }
 
+impl Conduite {
+    /// Monde de la conduite en cours (sol, nature du sol), pour le son et les effets.
+    pub fn monde(&self) -> Option<&Monde> {
+        self.monde.as_deref()
+    }
+}
+
 /// Fiche du modèle, ou l'erreur à afficher.
 fn fiche(modele: &std::path::Path) -> Result<Fiche, String> {
     let force = std::env::var_os("MCF_FICHE").map(PathBuf::from);

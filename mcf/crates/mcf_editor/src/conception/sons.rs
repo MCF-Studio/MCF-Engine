@@ -1,11 +1,48 @@
 //! Son du véhicule piloté : une seule voix, alimentée par les valeurs de la simulation.
 
-use bevy::prelude::*;
+use bevy::{math::ops, prelude::*};
 use mcf_core::son_mobilite::{EntreesMobilite, McfSonMobilitePlugin, SonMobilite, VolumeMobilite};
+use mcf_monde::{Monde, NatureSol};
 use mcf_navire::{Barre, EtatNavigation, Mouvement, Navire, rendu::ImpactEtrave};
-use mcf_vehicule::{Commandes, PiloteLocal, VehiculeSimule};
+use mcf_vehicule::{Commandes, PiloteLocal, Vehicule, VehiculeSimule};
 
-use super::{Edition, navires::Navigation};
+use super::{Edition, camera::Orbite, conduite::Conduite, navires::Navigation};
+
+/// Part « meuble » d'un sol pour le bruit des pneus : gravillons et terre crissent sous la roue, l'herbe moins ;
+/// les sols durs (asphalte, béton, pavés, dalles, bois, métal) ne font que le crissement en glissade.
+fn part_meuble(n: NatureSol) -> f32 {
+    match n {
+        NatureSol::Gravier | NatureSol::Terre | NatureSol::Sable | NatureSol::Boue => 1.0,
+        NatureSol::Herbe => 0.6,
+        _ => 0.0,
+    }
+}
+
+/// Glissement le plus fort, vitesse de glissement la plus forte (m/s) et part des roues sur sol meuble, pour les
+/// roues au sol. Vitesse du contact calculée dans le repère de chaque roue (braquage compris).
+fn pneus(v: &Vehicule, monde: Option<&Monde>) -> (f32, f32, f32) {
+    let (mut glissement, mut vitesse, mut meuble, mut au_sol) = (0.0_f32, 0.0_f32, 0.0, 0.0);
+    for (i, r) in v.roues.iter().enumerate() {
+        if !r.contact {
+            continue;
+        }
+        let rayon = v.fiche.essieux.get(r.essieu).map_or(0.3, |e| e.rayon_roue_m);
+        let haut = v.rotation * Vec3::Y;
+        let point = v.origine() + v.rotation * v.centre_roue(i) - haut * rayon;
+        let vp = v.vitesse + v.vitesse_angulaire.cross(point - v.centre);
+        let cap = v.rotation * (Quat::from_rotation_y(-r.braquage) * Vec3::NEG_Z);
+        let long = r.omega * rayon - vp.dot(cap);
+        let lat = vp.dot(cap.cross(haut));
+        glissement = glissement.max(r.glissement);
+        vitesse = vitesse.max(ops::sqrt(long * long + lat * lat));
+        meuble += monde.map_or(0.0, |m| {
+            part_meuble(m.nature_sol([f64::from(point.x), f64::from(point.z)]))
+        });
+        au_sol += 1.0;
+    }
+    let meuble = if au_sol > 0.0 { meuble / au_sol } else { 0.0 };
+    (glissement, vitesse, meuble)
+}
 
 pub struct SonsPlugin;
 impl Plugin for SonsPlugin {
@@ -20,6 +57,8 @@ fn transmettre(
     edition: Res<Edition>,
     module: Res<State<crate::moteur::Module>>,
     navigation: Res<Navigation>,
+    conduite: Res<Conduite>,
+    orbite: Res<Orbite>,
     son: Res<SonMobilite>,
     volume: Res<VolumeMobilite>,
     voitures: Query<(&VehiculeSimule, &Commandes), With<PiloteLocal>>,
@@ -49,6 +88,9 @@ fn transmettre(
         e.regime = v.0.transmission.tr_min();
         e.charge = c.accelerateur;
         e.vitesse = v.0.vitesse.length();
+        (e.glissement, e.vitesse_glissement, e.sol_meuble) = pneus(&v.0, conduite.monde());
+        // Pas de vue intérieure dans l'éditeur (caméra à 5 m au moins) : l'entrée est prête pour le jeu.
+        e.interieur = ((4.0 - orbite.distance) / 1.5).clamp(0.0, 1.0);
     } else if carte_active
         && edition.navigation
         && let Some(Ok((n, m, etat, barre))) = pilote.map(|p| navires.get(p))

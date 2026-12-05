@@ -1,5 +1,10 @@
-//! Synthèse continue des véhicules : moteur thermique ou eau, gréement et coque d'un voilier.
-//! Une source stéréo, sans fichier sonore ni allocation sur le fil audio après initialisation.
+//! Synthèse continue des véhicules : moteur thermique, air et pneus d'une voiture ; eau, gréement et coque d'un
+//! voilier. Une source stéréo, sans fichier sonore ni allocation sur le fil audio après initialisation.
+//!
+//! Voiture : le moteur (harmoniques d'allumage et grondement grave) ne dépend que du régime et de la charge. Les
+//! autres bruits ont chacun leur loi de volume, nulle à l'arrêt : [`volume_air`] (vitesse seule, atténué dans
+//! l'habitacle), [`volume_crissement`] (glissement sur sol dur), [`volume_gravier`] (roulement sur sol meuble).
+//! Avant le 2026-12-05, un bruit d'air saturait dès 52 km/h : souffle constant en roulant (retour d'Aroun).
 
 use bevy::{
     audio::{AddAudioSource, ChannelCount, Decodable, SampleRate, Source},
@@ -38,6 +43,66 @@ pub struct EntreesMobilite {
     pub numero_choc: u64,
     /// Gain final fixé par l'application.
     pub volume: f32,
+    /// Écoute depuis l'habitacle, de 0 (caméra extérieure) à 1 (vue intérieure) : bruit d'air atténué.
+    pub interieur: f32,
+    /// Glissement normalisé des pneus au sol, le plus fort des roues (1 = pic d'adhérence).
+    pub glissement: f32,
+    /// Vitesse de glissement des pneus au sol, la plus forte des roues (m/s) : sans elle, un petit écart à très
+    /// basse vitesse donnerait un fort glissement relatif (crissement en manœuvre).
+    pub vitesse_glissement: f32,
+    /// Part des roues sur un sol meuble (terre, gravier, sable, herbe, boue), de 0 à 1.
+    pub sol_meuble: f32,
+}
+
+/// Vitesse sous laquelle la voiture ne fait aucun bruit d'air : 15 km/h (m/s).
+pub const AIR_SEUIL_M_S: f32 = 15.0 / 3.6;
+/// Vitesse du bruit d'air de référence, voie rapide : 130 km/h (m/s).
+pub const AIR_PLEIN_M_S: f32 = 130.0 / 3.6;
+/// Gain du bruit d'air à [`AIR_PLEIN_M_S`]. Niveau de l'ancien bruit d'air saturé (mesuré 0,012 efficace au
+/// volume 0,5), mais atteint seulement sur voie rapide.
+pub const AIR_MAX: f32 = 0.16;
+/// Part du bruit d'air conservée dans l'habitacle.
+pub const AIR_HABITACLE: f32 = 0.3;
+/// Gain maximal du crissement des pneus.
+pub const CRISSEMENT_MAX: f32 = 0.1;
+/// Gain maximal du roulement sur sol meuble.
+pub const GRAVIER_MAX: f32 = 0.5;
+
+/// Pas de Hermite entre `a` et `b`, borné à [0, 1] ; 0 pour une entrée non finie.
+fn lisse(a: f32, b: f32, x: f32) -> f32 {
+    if !x.is_finite() {
+        return 0.0;
+    }
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Gain du bruit d'air : nul jusqu'à 15 km/h, puis croissant avec le carré de la vitesse au-delà (discret en ville,
+/// présent sur voie rapide), plafonné à 1,5 fois [`AIR_MAX`] ; réduit à [`AIR_HABITACLE`] dans l'habitacle.
+pub fn volume_air(vitesse: f32, interieur: f32) -> f32 {
+    let v = borne(vitesse, 100.0);
+    if v <= AIR_SEUIL_M_S {
+        return 0.0;
+    }
+    let x = (v - AIR_SEUIL_M_S) / (AIR_PLEIN_M_S - AIR_SEUIL_M_S);
+    let i = borne(interieur, 1.0);
+    AIR_MAX * (x * x).min(1.5) * (1.0 - i * (1.0 - AIR_HABITACLE))
+}
+
+/// Gain du crissement : pneu au-delà du pic d'adhérence qui glisse vraiment (plus de 0,5 m/s), sur sol dur.
+pub fn volume_crissement(glissement: f32, vitesse_glissement: f32, sol_meuble: f32) -> f32 {
+    CRISSEMENT_MAX
+        * lisse(0.9, 2.0, glissement)
+        * lisse(0.5, 3.0, vitesse_glissement)
+        * (1.0 - borne(sol_meuble, 1.0))
+}
+
+/// Gain du roulement sur sol meuble (gravillons, terre) : croît avec la vitesse jusqu'à 40 km/h et avec le
+/// patinage ; nul sur sol dur et à l'arrêt.
+pub fn volume_gravier(vitesse: f32, vitesse_glissement: f32, sol_meuble: f32) -> f32 {
+    GRAVIER_MAX
+        * borne(sol_meuble, 1.0)
+        * (0.7 * lisse(0.3, 11.0, borne(vitesse, 100.0)) + 0.3 * lisse(0.5, 4.0, vitesse_glissement))
 }
 
 fn borne(v: f32, max: f32) -> f32 {
@@ -50,7 +115,12 @@ pub struct SynthMobilite {
     phase_coque: f32,
     phase_toile: f32,
     phase_clapot: f32,
+    phase_crisse: f32,
     toile: f32,
+    air: f32,
+    crisse: f32,
+    gravier: f32,
+    grain: f32,
     alea: u32,
     grave: f32,
     doux: f32,
@@ -68,7 +138,12 @@ impl Default for SynthMobilite {
             phase_coque: 0.0,
             phase_toile: 0.0,
             phase_clapot: 0.0,
+            phase_crisse: 0.0,
             toile: 0.0,
+            air: 0.0,
+            crisse: 0.0,
+            gravier: 0.0,
+            grain: 0.0,
             alea: 0x1678ab01,
             grave: 0.0,
             doux: 0.0,
@@ -95,6 +170,19 @@ impl SynthMobilite {
         let vent = borne(e.vent, 50.0);
         let faseyement = borne(e.faseyement, 1.0) * borne(e.voilure, 1.0);
         let roulis = borne(e.roulis, 3.0);
+        let voiture = e.type_son == 1;
+        let (air, crisse, gravier) = if voiture {
+            (
+                volume_air(vitesse, e.interieur),
+                volume_crissement(e.glissement, e.vitesse_glissement, e.sol_meuble),
+                volume_gravier(vitesse, e.vitesse_glissement, e.sol_meuble),
+            )
+        } else {
+            (0.0, 0.0, 0.0)
+        };
+        let glissement = borne(e.glissement, 4.0);
+        // Grains de gravillons par seconde.
+        let grains = 30.0 + vitesse.min(30.0) * 12.0 + borne(e.vitesse_glissement, 30.0) * 20.0;
         for paire in sortie.as_chunks_mut::<2>().0 {
             self.gain += (gain - self.gain) * 0.001;
             self.moteur += ((e.type_son == 1) as u8 as f32 - self.moteur) * 0.001;
@@ -114,8 +202,27 @@ impl SynthMobilite {
             let a = self.phase * std::f32::consts::TAU;
             let moteur = (ops::sin(a) * 0.28 + ops::sin(a * 2.0) * 0.12 + ops::sin(a * 3.0) * 0.05)
                 * (0.32 + charge * 0.68)
-                + self.grave * (0.18 + charge * 0.5)
-                + self.doux * (vitesse / 80.0).min(0.18);
+                + self.grave * (0.18 + charge * 0.5);
+            // Air, pneus : chacun sa loi de volume (voir l'en-tête), lissée pour éviter les clics.
+            self.air += (air - self.air) * 0.001;
+            self.crisse += (crisse - self.crisse) * 0.001;
+            self.gravier += (gravier - self.gravier) * 0.001;
+            // Air : bande moyenne (≈ 140 à 900 Hz), sans aigus de souffle.
+            let air = (self.doux - self.grave) * self.air;
+            // Crissement : note vers 1 kHz, montant avec le glissement, instable comme un vrai pneu.
+            self.phase_crisse = (self.phase_crisse
+                + (950.0 + glissement * 120.0 + self.grave * 900.0) / FREQUENCE as f32)
+                .fract();
+            let crisse = ops::sin(self.phase_crisse * std::f32::consts::TAU)
+                * (0.6 + self.doux.abs() * 2.0).min(1.0)
+                * self.crisse;
+            // Gravillons : des grains brefs (4 ms) tirés au hasard, pas un bruit continu.
+            if bruit * 0.5 + 0.5 < grains / FREQUENCE as f32 {
+                self.grain = 1.0;
+            }
+            self.grain *= 0.995;
+            let gravier = self.doux * self.grain * self.gravier;
+            let moteur = moteur + air + crisse + gravier;
             // Clapot discontinu : des passages d'eau espacés, sans tapis de bruit de cascade.
             self.phase_clapot =
                 (self.phase_clapot + (0.43 + vitesse.min(12.0) * 0.035) / FREQUENCE as f32).fract();
@@ -303,10 +410,94 @@ mod tests {
                     ..base
                 },
             ),
+            (
+                "50 km/h sur la terre",
+                EntreesMobilite {
+                    regime: 2200.0,
+                    charge: 0.2,
+                    vitesse: 50.0 / 3.6,
+                    sol_meuble: 1.0,
+                    ..base
+                },
+            ),
         ] {
             let (total, aigu, vitesse) = niveaux_voiture(e);
             println!("MESURE {nom} : total {total:.4}, aigus > 2 kHz {aigu:.4}, part liée à la vitesse {vitesse:.4}");
         }
+    }
+
+    #[test]
+    fn loi_du_bruit_d_air() {
+        let kmh = |v: f32| v / 3.6;
+        assert_eq!(volume_air(0.0, 0.0), 0.0, "aucun souffle à l'arrêt");
+        assert_eq!(volume_air(kmh(10.0), 0.0), 0.0);
+        assert_eq!(volume_air(kmh(15.0), 0.0), 0.0);
+        assert_eq!(volume_air(f32::NAN, 0.0), 0.0);
+        let mut avant = 0.0;
+        for k in 16..=250 {
+            let g = volume_air(kmh(k as f32), 0.0);
+            assert!(g >= avant && g <= 1.5 * AIR_MAX, "{k} km/h : {g}");
+            avant = g;
+        }
+        let ville = volume_air(kmh(50.0), 0.0);
+        let rapide = volume_air(kmh(130.0), 0.0);
+        assert!((rapide - AIR_MAX).abs() < 1e-6);
+        assert!(ville > 0.0 && ville < 0.15 * rapide, "ville {ville}, voie rapide {rapide}");
+        let dedans = volume_air(kmh(130.0), 1.0);
+        assert!((dedans - AIR_HABITACLE * rapide).abs() < 1e-6, "habitacle {dedans}");
+    }
+
+    #[test]
+    fn lois_des_pneus() {
+        assert_eq!(volume_crissement(0.0, 0.0, 0.0), 0.0);
+        assert_eq!(volume_gravier(0.0, 0.0, 1.0), 0.0, "rien à l'arrêt, même sur la terre");
+        assert_eq!(volume_gravier(20.0, 0.0, 0.0), 0.0, "rien sur l'asphalte");
+        assert_eq!(volume_crissement(0.5, 2.0, 0.0), 0.0, "sous le pic : pas de crissement");
+        assert_eq!(volume_crissement(3.0, 0.2, 0.0), 0.0, "manœuvre lente : pas de crissement");
+        assert_eq!(volume_crissement(3.0, 5.0, 1.0), 0.0, "la terre ne crisse pas");
+        assert!((volume_crissement(3.0, 5.0, 0.0) - CRISSEMENT_MAX).abs() < 1e-6, "patinage franc");
+        assert!(volume_gravier(15.0, 0.0, 1.0) > volume_gravier(3.0, 0.0, 1.0));
+        assert!(volume_gravier(15.0, 0.0, 1.0) <= GRAVIER_MAX);
+        assert_eq!(volume_crissement(f32::NAN, f32::NAN, f32::NAN), 0.0);
+        assert_eq!(volume_gravier(f32::NAN, f32::NAN, f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn voiture_arretee_moteur_seul() {
+        // À l'arrêt, ni l'habitacle ni le sol ne changent le son : il ne reste que le moteur.
+        let ralenti = EntreesMobilite {
+            type_son: 1,
+            regime: 850.0,
+            volume: 0.5,
+            ..default()
+        };
+        let (mut a, mut b) = (SynthMobilite::default(), SynthMobilite::default());
+        let (mut ta, mut tb) = ([0.0; 960], [0.0; 960]);
+        for _ in 0..100 {
+            a.rendre(ralenti, &mut ta);
+            b.rendre(
+                EntreesMobilite {
+                    interieur: 1.0,
+                    sol_meuble: 1.0,
+                    glissement: 0.3,
+                    ..ralenti
+                },
+                &mut tb,
+            );
+            assert_eq!(ta, tb);
+        }
+        // En ville, la part liée à la vitesse reste faible ; sur voie rapide, elle s'entend.
+        let ville = niveaux_voiture(EntreesMobilite {
+            vitesse: 50.0 / 3.6,
+            ..ralenti
+        })
+        .2;
+        let rapide = niveaux_voiture(EntreesMobilite {
+            vitesse: 130.0 / 3.6,
+            ..ralenti
+        })
+        .2;
+        assert!(ville < 0.003 && rapide > 4.0 * ville, "ville {ville}, voie rapide {rapide}");
     }
 
     #[test]
