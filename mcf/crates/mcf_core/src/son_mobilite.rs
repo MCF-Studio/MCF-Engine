@@ -10,6 +10,11 @@
 //! donc presque partout hors route), le crissement était une note à modulation aléatoire forte, et le limiteur
 //! final déformait le signal dès les faibles niveaux. Roulement continu, crissement plus rare et plus stable,
 //! limiteur linéaire jusqu'à [`SEUIL_LIMITEUR`].
+//! Le 2026-12-05 tard (3e retour d'Aroun : « quand j'accélère, le souffle fait un sifflement insoutenable ») : le
+//! bruit du moteur, qui monte avec l'accélérateur, n'était filtré qu'au premier ordre (aigus au-dessus de 2 kHz
+//! 4,6 fois plus forts pied au plancher qu'en ville) et le crissement, joué au départ quand les roues patinent, était
+//! une note pure (sifflement). Bruit du moteur et bruit d'air filtrés au second ordre, crissement fait de bruit
+//! filtré autour de sa note, sans note pure.
 
 use bevy::{
     audio::{AddAudioSource, ChannelCount, Decodable, SampleRate, Source},
@@ -137,7 +142,6 @@ pub struct SynthMobilite {
     phase_coque: f32,
     phase_toile: f32,
     phase_clapot: f32,
-    phase_crisse: f32,
     toile: f32,
     air: f32,
     crisse: f32,
@@ -145,6 +149,12 @@ pub struct SynthMobilite {
     alea: u32,
     grave: f32,
     doux: f32,
+    /// Second étage des filtres passe-bas : grondement du moteur et bruit d'air sans traîne d'aigus.
+    grave2: f32,
+    doux2: f32,
+    /// Résonateur du crissement (deux derniers échantillons).
+    crisse_1: f32,
+    crisse_2: f32,
     gain: f32,
     moteur: f32,
     navire: f32,
@@ -159,7 +169,6 @@ impl Default for SynthMobilite {
             phase_coque: 0.0,
             phase_toile: 0.0,
             phase_clapot: 0.0,
-            phase_crisse: 0.0,
             toile: 0.0,
             air: 0.0,
             crisse: 0.0,
@@ -167,6 +176,10 @@ impl Default for SynthMobilite {
             alea: 0x1678ab01,
             grave: 0.0,
             doux: 0.0,
+            grave2: 0.0,
+            doux2: 0.0,
+            crisse_1: 0.0,
+            crisse_2: 0.0,
             gain: 0.0,
             moteur: 0.0,
             navire: 0.0,
@@ -201,6 +214,12 @@ impl SynthMobilite {
             (0.0, 0.0, 0.0)
         };
         let glissement = borne(e.glissement, 4.0);
+        // Résonateur du crissement : bande d'environ 230 Hz autour de 800 à 1 200 Hz (selon le glissement), gain
+        // réglé pour une valeur efficace d'environ 0,5 par unité de volume (calcul de la puissance du bruit blanc
+        // filtré). Coefficients calculés une fois par bloc.
+        let (rc, gc) = (0.985_f32, 0.0275_f32);
+        let wc = (800.0 + glissement * 100.0) * std::f32::consts::TAU / FREQUENCE as f32;
+        let (c1, c2) = (2.0 * rc * ops::cos(wc), -rc * rc);
         for paire in sortie.as_chunks_mut::<2>().0 {
             self.gain += (gain - self.gain) * 0.001;
             self.moteur += ((e.type_son == 1) as u8 as f32 - self.moteur) * 0.001;
@@ -213,6 +232,8 @@ impl SynthMobilite {
             let bruit = self.alea as f32 / u32::MAX as f32 * 2.0 - 1.0;
             self.grave += (bruit - self.grave) * 0.018;
             self.doux += (bruit - self.doux) * 0.12;
+            self.grave2 += (self.grave - self.grave2) * 0.018;
+            self.doux2 += (self.doux - self.doux2) * 0.12;
             // Fréquence d'allumage d'un quatre cylindres quatre temps.
             self.phase = (self.phase + self.regime / 30.0 / FREQUENCE as f32).fract();
             self.phase_coque = (self.phase_coque + (95.0 + roulis * 65.0) / FREQUENCE as f32).fract();
@@ -220,19 +241,18 @@ impl SynthMobilite {
             let a = self.phase * std::f32::consts::TAU;
             let moteur = (ops::sin(a) * 0.28 + ops::sin(a * 2.0) * 0.12 + ops::sin(a * 3.0) * 0.05)
                 * (0.32 + charge * 0.68)
-                + self.grave * (0.18 + charge * 0.5);
+                + self.grave2 * 1.4 * (0.18 + charge * 0.5);
             // Air, pneus : chacun sa loi de volume (voir l'en-tête), lissée pour éviter les clics.
             self.air += (air - self.air) * 0.001;
             self.crisse += (crisse - self.crisse) * 0.001;
             self.gravier += (gravier - self.gravier) * 0.001;
-            // Air : bande moyenne (≈ 140 à 900 Hz), sans aigus de souffle.
-            let air = (self.doux - self.grave) * self.air;
-            // Crissement : note vers 1 kHz, montant avec le glissement ; légère instabilité lente (le grave varie
-            // peu d'un échantillon au suivant), sans modulation d'amplitude rapide (grésillement).
-            self.phase_crisse = (self.phase_crisse
-                + (950.0 + glissement * 120.0 + self.grave * 300.0) / FREQUENCE as f32)
-                .fract();
-            let crisse = ops::sin(self.phase_crisse * std::f32::consts::TAU) * self.crisse;
+            // Air : bande moyenne (≈ 140 à 900 Hz), pentes du second ordre, sans aigus de souffle.
+            let air = (self.doux2 - self.grave2) * 1.2 * self.air;
+            // Crissement : bruit filtré autour de sa note (une note pure sifflait, retour d'Aroun 2026-12-05).
+            let r = gc * bruit + c1 * self.crisse_1 + c2 * self.crisse_2;
+            self.crisse_2 = self.crisse_1;
+            self.crisse_1 = if r.is_finite() { r } else { 0.0 };
+            let crisse = r * self.crisse;
             // Roulement sur sol meuble : bruit continu grave et moyen. Des grains brefs tirés au hasard sonnaient
             // comme un haut-parleur qui sature (retour d'Aroun, 2026-12-05).
             let gravier = (self.doux - self.grave * 0.5) * self.gravier;
@@ -372,22 +392,58 @@ mod tests {
             a.rendre(e, &mut ta);
             b.rendre(arret, &mut tb);
         }
-        let (mut total, mut aigu, mut ecart, mut bas) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f32);
+        let (mut total, mut aigu, mut ecart) = (0.0_f64, 0.0_f64, 0.0_f64);
+        let mut bas = [0.0_f32; 3];
         let n = 100;
         for _ in 0..n {
             a.rendre(e, &mut ta);
             b.rendre(arret, &mut tb);
             for (x, y) in ta.iter().step_by(2).zip(tb.iter().step_by(2)) {
-                // Passe-haut d'ordre 1 à ~2 kHz : x − passe-bas(x).
-                bas += (x - bas) * 0.23;
+                // Passe-haut d'ordre 3 à ~2 kHz (trois fois x − passe-bas(x)) : les harmoniques fortes du moteur
+                // (200 à 600 Hz) ne fuient presque plus dans la mesure des aigus.
+                let mut h = *x;
+                for b in &mut bas {
+                    *b += (h - *b) * 0.23;
+                    h -= *b;
+                }
                 total += f64::from(x * x);
-                aigu += f64::from((x - bas) * (x - bas));
+                aigu += f64::from(h * h);
                 ecart += f64::from((x - y) * (x - y));
             }
         }
         let m = f64::from(n * 480);
         let rms = |s: f64| ops::sqrt((s / m) as f32);
         (rms(total), rms(aigu), rms(ecart))
+    }
+
+    /// Pied au plancher, avec ou sans patinage : presque rien au-dessus de 2 kHz (3e retour d'Aroun, 2026-12-05 :
+    /// « le souffle fait un sifflement insoutenable »). Avant le correctif : 0,0022 et 0,0035 au volume 0,5.
+    #[test]
+    fn plein_gaz_sans_sifflement() {
+        let base = EntreesMobilite {
+            type_son: 1,
+            volume: 0.5,
+            regime: 5500.0,
+            charge: 1.0,
+            ..default()
+        };
+        for e in [
+            EntreesMobilite {
+                vitesse: 30.0 / 3.6,
+                glissement: 1.8,
+                vitesse_glissement: 3.0,
+                ..base
+            },
+            EntreesMobilite {
+                regime: 6000.0,
+                vitesse: 100.0 / 3.6,
+                ..base
+            },
+        ] {
+            let (total, aigu, _) = niveaux_voiture(e);
+            assert!(aigu < 0.0012, "aigus {aigu} pour un total {total}");
+            assert!(aigu < total * 0.012, "aigus {aigu} pour un total {total}");
+        }
     }
 
     /// Mesure brute, affichée par `cargo test -p mcf_core --lib mesure_ -- --nocapture`.
@@ -421,6 +477,26 @@ mod tests {
                     regime: 3000.0,
                     charge: 0.4,
                     vitesse: 130.0 / 3.6,
+                    ..base
+                },
+            ),
+            (
+                "départ pied au plancher, 5 500 tr/min, 30 km/h, roues qui patinent",
+                EntreesMobilite {
+                    regime: 5500.0,
+                    charge: 1.0,
+                    vitesse: 30.0 / 3.6,
+                    glissement: 1.8,
+                    vitesse_glissement: 3.0,
+                    ..base
+                },
+            ),
+            (
+                "pied au plancher, 6 000 tr/min, 100 km/h, sans patinage",
+                EntreesMobilite {
+                    regime: 6000.0,
+                    charge: 1.0,
+                    vitesse: 100.0 / 3.6,
                     ..base
                 },
             ),
