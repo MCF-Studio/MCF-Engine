@@ -23,7 +23,7 @@ use std::sync::Arc;
 use bevy::prelude::*;
 
 pub use feux::{Clignotant, Feux, Phares, RoleFeu};
-pub use fiche::{ErreurFiche, Fiche};
+pub use fiche::{ErreurFiche, Fiche, identifiants_des_sockets};
 pub use physique::{Aides, Commandes, EtatDynamique, EtatInvalide, EtatRoue, Preferences, Roue, Vehicule};
 pub use sol::{Contact, Sol, SolHauteur, SolPlan};
 pub use transmission::{ModeBoite, Transmission};
