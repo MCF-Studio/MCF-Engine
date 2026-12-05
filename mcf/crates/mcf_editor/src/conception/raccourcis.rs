@@ -84,6 +84,10 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
                 "Alt pendant le geste",
                 "sans crans (bouton 🧲 Aimant du bandeau : pas réglables)",
             ),
+            (
+                "Maj pendant le geste",
+                "mouvement fin : dix fois plus lent, pour placer au millimètre",
+            ),
             ("Suppr", "supprimer la sélection"),
             ("Ctrl+C · Ctrl+X", "copier · couper la sélection"),
             ("Ctrl+V", "coller sous la souris"),

@@ -119,7 +119,9 @@ fn oeil(orbite: &Orbite) -> (Vec3, f32) {
 /// Objet tel qu'il est vu pendant un glisser des objets sélectionnés (`alt` : sans les crans de l'aimant).
 fn vu(edition: &Edition, alt: bool, id: Id, o: &ObjetDecor) -> ObjetDecor {
     let mut v = o.clone();
+    // Tant que le curseur n'a pas quitté le seuil de départ, c'est un clic : rien ne bouge, comme au relâchement.
     if let (Some(g), Selection::Objets(ids)) = (&edition.glisse, &edition.selection)
+        && g.bouge
         && ids.contains(&id)
         && !o.verrou
     {

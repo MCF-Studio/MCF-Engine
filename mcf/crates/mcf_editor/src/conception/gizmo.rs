@@ -11,7 +11,8 @@
 //!   des axes X et Z du modèle.
 //!
 //! Aimant (bouton 🧲 du bandeau, [`Aimant`]) : crans réglables, par défaut 10 cm au sol et en hauteur, 5° en
-//! rotation ; un pas à 0 laisse cet axe libre ; aimant coupé ou Alt tenu : tout est libre. Les déplacements suivent
+//! rotation ; un pas à 0 laisse cet axe libre ; aimant coupé ou Alt tenu : tout est libre, au millimètre près
+//! (Maj tenu : mouvement fin, voir `FACTEUR_FIN`). Les déplacements suivent
 //! le pas par écart au point de départ (un objet calé reste calé sur la même grille). Le gizmo garde la même taille à l'écran quel que
 //! soit le zoom. Le geste n'écrit rien avant le relâchement (`Carte::transformer_batiments`, une seule annulation) ;
 //! pendant le geste, contours et modèles montrent l'aperçu.
@@ -172,7 +173,19 @@ pub fn apercu(edition: &Edition, alt: bool) -> Option<Transformation> {
 }
 
 /// Transformation décrite par un geste sur des bâtiments ou le gizmo, accrochée par `aimant` (Alt : sans crans).
+/// Tant que le curseur n'a pas quitté le seuil de départ (`Glisse::bouge`), le geste est un clic : transformation
+/// nulle, à l'aperçu comme au relâchement.
 pub fn transformation(g: &Glisse, aimant: &Aimant, alt: bool) -> Option<Transformation> {
+    if !g.bouge {
+        return match g.cible {
+            CibleGlisse::Batiments => Some(Transformation::default()),
+            CibleGlisse::Gizmo(s) => Some(Transformation {
+                pivot: s.pivot,
+                ..Transformation::default()
+            }),
+            _ => None,
+        };
+    }
     let d = aimant.deplacement([g.actuel[0] - g.depart[0], g.actuel[1] - g.depart[1]], alt);
     let s = match g.cible {
         CibleGlisse::Batiments => return Some(Transformation::deplacement(d)),
@@ -606,6 +619,7 @@ mod tests {
             actuel,
             ecran: [Vec2::ZERO; 2],
             cible: CibleGlisse::Gizmo(saisie(Poignee::Cap)),
+            bouge: true,
         }
     }
 
@@ -647,6 +661,7 @@ mod tests {
                 px_par_m_y: Vec2::new(0.0, -30.0),
                 ..saisie(Poignee::AxeY)
             }),
+            bouge: true,
         };
         let aimant = Aimant::default();
         let libre = transformation(&g, &aimant, true).expect("geste").dy_m;
@@ -681,6 +696,7 @@ mod tests {
             actuel: [3.0 + 1.234_567, 7.0 - 0.000_4],
             ecran: [Vec2::ZERO; 2],
             cible: CibleGlisse::Batiments,
+            bouge: true,
         };
         let d = |a: Aimant, alt: bool| transformation(&g, &a, alt).expect("geste").delta;
         let par_defaut = d(Aimant::default(), false);
