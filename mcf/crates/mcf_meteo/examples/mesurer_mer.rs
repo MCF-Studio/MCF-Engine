@@ -1,12 +1,13 @@
 //! Mesure la hauteur de la mer pour chaque préréglage météo, sans rendu : surface complète du CPU (houle de
 //! Gerstner + mer du vent, réplique exacte des cascades FFT du GPU, voir `mer_du_vent`), relevée sur 2 min en
-//! 64 points, au large et sur des fonds plats de 15 m et 8 m (atténuation du rivage).
+//! 32 points, au large et sur des fonds plats de 15 m et 8 m (atténuation du rivage).
 //!
-//! `cargo run -p mcf_meteo --example mesurer_mer` (`MCF_DUREE_S` pour changer la durée, 120 s par défaut).
+//! `cargo run -p mcf_meteo --example mesurer_mer` (`MCF_DUREE_S` pour changer la durée, 120 s par défaut ;
+//! `MCF_LIGNES=prereglages|forces` pour ne mesurer que les préréglages ou que les forces de tempête).
 //!
 //! Colonnes : Hs = 4 σ de la hauteur (hauteur significative), Tz = période moyenne entre deux passages à zéro
 //! montants, creux = plus grande hauteur crête-creux d'une vague (entre deux passages à zéro montants) : le
-//! maximum sur les 64 points, puis la moyenne des maximums de chaque point ; pente = pente RMS de la surface
+//! maximum sur les 32 points, puis la moyenne des maximums de chaque point ; pente = pente RMS de la surface
 //! (différence finie sur 1 m) : c'est elle que l'œil voit comme « des vagues », bien plus que Hs.
 
 use bevy::math::Vec2;
@@ -16,7 +17,7 @@ use mcf_meteo::{
     CarteRivage, EtatMeteo, MerDuVent, Ocean, ParametresRivage, PresetMeteo, ReglagesFft, SourceFond,
 };
 
-const POINTS: usize = 64;
+const POINTS: usize = 32;
 const DT: f32 = 0.1;
 
 struct Mesure {
@@ -31,7 +32,7 @@ struct Mesure {
 /// large.
 fn mesurer(etat: &EtatMeteo, profondeur: Option<f32>, duree: f32) -> (Mesure, f32) {
     let reglages = ReglagesFft {
-        modes_flottaison: 2048,
+        modes_flottaison: 1024,
         ..Default::default()
     };
     let mut ocean = Ocean::default();
@@ -58,9 +59,7 @@ fn mesurer(etat: &EtatMeteo, profondeur: Option<f32>, duree: f32) -> (Mesure, f3
         })
         .collect();
     let pas = (duree / DT) as usize;
-    let mut series = (0..POINTS)
-        .map(|_| Vec::with_capacity(pas))
-        .collect::<Vec<Vec<f32>>>();
+    let mut series: Vec<Vec<f32>> = (0..POINTS).map(|_| Vec::with_capacity(pas)).collect();
     let mut somme_pente2 = 0.0f64;
     for _ in 0..pas {
         ocean.avancer(etat, DT);
@@ -118,7 +117,8 @@ fn mesurer(etat: &EtatMeteo, profondeur: Option<f32>, duree: f32) -> (Mesure, f3
     )
 }
 
-fn ligne(nom: &str, etat: &EtatMeteo, duree: f32) {
+/// Une ligne du tableau (texte), calculée dans son propre fil.
+fn ligne(nom: &str, etat: &EtatMeteo, duree: f32) -> String {
     let (_, hs_theo) = pic_jonswap(etat.vent_vitesse, etat.fetch_km);
     let u = etat.vent_vitesse.max(0.5);
     let f = (etat.fetch_km * 1000.0).max(1000.0);
@@ -134,10 +134,10 @@ fn ligne(nom: &str, etat: &EtatMeteo, duree: f32) {
             m.hs, m.tz, m.creux_max, m.creux_moyen, m.pente
         ));
     }
-    println!(
-        "{nom:<22} | {:4.1} {:5.0} {:4.2} | {:5.2} {:5.1} |{cases} | {:4.2}",
+    format!(
+        "{nom:<22} | {:4.1} {:5.0} {:4.2} | {:5.2} {:5.1}{cases} | {:4.2}",
         etat.vent_vitesse, etat.fetch_km, etat.precipitations, hs_theo, tp, energie
-    );
+    )
 }
 
 fn main() {
@@ -151,25 +151,95 @@ fn main() {
         "{:<22} | U10  fetch pluie| Hs_th  Tp   | large : Hs  Tz  creux_max creux_moy pente | fond 15 m : idem | fond 8 m : idem | énergie gardée",
         "réglage"
     );
-    for p in PresetMeteo::TOUS {
-        ligne(p.nom(), &p.etat(), duree);
+    let lignes = std::env::var("MCF_LIGNES").unwrap_or_default();
+    let mut a_mesurer: Vec<(String, EtatMeteo)> = Vec::new();
+    if lignes != "prereglages" {
+        for f in [0.0f32, 0.3, 0.6, 1.0] {
+            a_mesurer.push((format!("Tempête force {f:.1}"), EtatMeteo::tempete(f)));
+        }
     }
-    // Pluie seule : temps clair (même vent) avec la pluie du préréglage « Pluie ».
-    let clair = PresetMeteo::Clair.etat();
-    ligne(
-        "Clair + pluie 0,6",
-        &EtatMeteo {
-            precipitations: 0.6,
-            ..clair
-        },
-        duree,
-    );
-    ligne(
-        "Pluie sans pluie",
-        &EtatMeteo {
-            precipitations: 0.0,
-            ..PresetMeteo::Pluie.etat()
-        },
-        duree,
+    if lignes != "forces" {
+        for p in PresetMeteo::TOUS {
+            a_mesurer.push((p.nom().to_string(), p.etat()));
+        }
+        // Pluie seule : temps clair (même vent) avec la pluie du préréglage « Pluie ».
+        let clair = PresetMeteo::Clair.etat();
+        a_mesurer.push((
+            "Clair + pluie 0,6".into(),
+            EtatMeteo {
+                precipitations: 0.6,
+                ..clair
+            },
+        ));
+        a_mesurer.push((
+            "Pluie sans pluie".into(),
+            EtatMeteo {
+                precipitations: 0.0,
+                ..PresetMeteo::Pluie.etat()
+            },
+        ));
+    }
+    // Une ligne par fil (calculs indépendants), affichées dans l'ordre.
+    let resultats: Vec<String> = std::thread::scope(|portee| {
+        let fils: Vec<_> = a_mesurer
+            .iter()
+            .map(|(nom, etat)| portee.spawn(move || ligne(nom, etat, duree)))
+            .collect();
+        fils.into_iter()
+            .map(|f| f.join().unwrap_or_else(|_| "(fil en échec)".into()))
+            .collect()
+    });
+    for r in resultats {
+        println!("{r}");
+    }
+    if lignes != "prereglages" {
+        cout_cpu();
+    }
+}
+
+/// Coût CPU par image des ajouts de la tempête réglable, à force 1 : paramètres du GPU (dont la borne du
+/// déplacement horizontal) et semis des embruns du large (256 essais, le plafond par image).
+fn cout_cpu() {
+    use mcf_meteo::embruns::{Embruns, ReglagesEmbruns};
+    use mcf_meteo::ocean_fft::calculer_params;
+    let etat = EtatMeteo::tempete(1.0);
+    let reglages = ReglagesFft::default();
+    let mut ocean = Ocean::default();
+    let mut mer = MerDuVent::default();
+    ocean.avancer(&etat, 0.0);
+    mer.avancer(&etat, &ocean, &reglages);
+    ocean.variance_mer_du_vent = mer.variance_attendue();
+    let n = 1250; // 20 s : la houle de tempête (période 16 s) passe sous le disque des essais
+    let debut = std::time::Instant::now();
+    for i in 0..n {
+        std::hint::black_box(calculer_params(&etat, &ocean, &reglages, 0.016 + i as f32 * 1e-6));
+    }
+    let params = debut.elapsed().as_secs_f64() * 1e6 / n as f64;
+    let carte = CarteRivage::default();
+    let bord = ParamsBord::default();
+    let mut embruns = Embruns::default();
+    let reglages_embruns = ReglagesEmbruns {
+        essais_par_s: 256.0 / 0.016,
+        ..Default::default()
+    };
+    let debut = std::time::Instant::now();
+    for _ in 0..n {
+        ocean.avancer(&etat, 0.016);
+        embruns.semer(
+            Vec2::ZERO,
+            0.016,
+            &ocean,
+            Some(&mer),
+            &carte,
+            &bord,
+            etat.vent(),
+            &reglages_embruns,
+        );
+        embruns.avancer(0.016, etat.vent(), ocean.niveau);
+    }
+    let semis = debut.elapsed().as_secs_f64() * 1e6 / n as f64;
+    println!(
+        "Coût CPU par image (force 1, profil de ce binaire) : calculer_params {params:.1} µs ; embruns (semis du large          + avance) {semis:.1} µs, {} bouffées vivantes",
+        embruns.bouffees().len()
     );
 }

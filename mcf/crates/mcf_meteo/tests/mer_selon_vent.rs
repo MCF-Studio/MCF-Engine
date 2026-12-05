@@ -72,3 +72,118 @@ fn tempete_plus_forte_que_la_pluie_meme_par_petits_fonds() {
         assert!(ht > hp * 1.2, "fond {prof:?} : tempête {ht} m, pluie {hp} m");
     }
 }
+
+#[test]
+fn hs_selon_le_vent_pierson_moskowitz() {
+    use mcf_meteo::houle::{periode_pic, pic_jonswap};
+    // Mer pleinement levée (fetch très grand) : Hs = 0,21 U² / g, période du pic 2π U / (0,855 g).
+    for u in [5.0f32, 10.0, 15.0, 20.0, 25.0] {
+        let (_, hs) = pic_jonswap(u, 2000.0);
+        let attendu = 0.21 * u * u / 9.81;
+        assert!(hs <= attendu * 1.001, "U {u} : Hs {hs}, PM {attendu}");
+        assert!(hs >= attendu * 0.75, "U {u} : Hs {hs}, PM {attendu}");
+        let tp = periode_pic(u, 2000.0);
+        assert!(
+            tp <= std::f32::consts::TAU * u / (0.855 * 9.81) + 1e-3,
+            "U {u} : Tp {tp}"
+        );
+    }
+    // Plus de vent, plus de mer ; plus de fetch, plus de mer (jusqu'à la mer pleinement levée).
+    let mut avant = 0.0;
+    for u in [4.0f32, 8.0, 12.0, 16.0, 20.0, 24.0, 28.0] {
+        let (_, hs) = pic_jonswap(u, 300.0);
+        assert!(hs > avant, "U {u}");
+        avant = hs;
+    }
+    assert!(pic_jonswap(15.0, 50.0).1 < pic_jonswap(15.0, 500.0).1);
+}
+
+#[test]
+fn force_de_la_tempete_pilote_vent_hs_et_periode() {
+    use mcf_meteo::houle::{periode_pic, pic_jonswap};
+    let mut avant = (0.0, 0.0, 0.0);
+    for f in [0.0f32, 0.3, 0.6, 1.0] {
+        let e = EtatMeteo::tempete(f);
+        let (_, hs) = pic_jonswap(e.vent_vitesse, e.fetch_km);
+        let tp = periode_pic(e.vent_vitesse, e.fetch_km);
+        println!(
+            "force {f:.1} : U10 {:.1} m/s (Beaufort {:.1}), fetch {:.0} km, Hs {hs:.2} m, Tp {tp:.1} s",
+            e.vent_vitesse,
+            e.beaufort(),
+            e.fetch_km
+        );
+        assert!(
+            e.vent_vitesse > avant.0 && hs > avant.1 && tp > avant.2,
+            "force {f}"
+        );
+        avant = (e.vent_vitesse, hs, tp);
+        assert_eq!(e.force_tempete, f);
+    }
+    // Petite tempête : Hs 4 à 5 m, Beaufort 8 ; grosse : Hs ≥ 10 m, Beaufort ≥ 10,5.
+    let petite = EtatMeteo::tempete(0.0);
+    let (_, hs_petite) = pic_jonswap(petite.vent_vitesse, petite.fetch_km);
+    assert!((4.0..=5.0).contains(&hs_petite), "{hs_petite}");
+    assert!((17.2..20.7).contains(&petite.vent_vitesse), "classe Beaufort 8");
+    assert!((7.5..8.5).contains(&petite.beaufort()), "{}", petite.beaufort());
+    let grosse = EtatMeteo::tempete(1.0);
+    let (_, hs_grosse) = pic_jonswap(grosse.vent_vitesse, grosse.fetch_km);
+    assert!(hs_grosse >= 10.0, "{hs_grosse}");
+    assert!((28.5..32.7).contains(&grosse.vent_vitesse), "classe Beaufort 11");
+    assert!(grosse.beaufort() >= 10.5, "{}", grosse.beaufort());
+    // Force hors bornes ou invalide : bornée.
+    assert_eq!(EtatMeteo::tempete(3.0), grosse);
+    assert_eq!(EtatMeteo::tempete(-1.0), petite);
+    assert!(EtatMeteo::tempete(f32::NAN).vent_vitesse.is_finite());
+    // Le préréglage est une tempête moyenne, et la force s'interpole avec le reste.
+    assert_eq!(
+        PresetMeteo::Tempete.etat().force_tempete,
+        mcf_meteo::etat::FORCE_TEMPETE_DEFAUT
+    );
+    let mi = EtatMeteo::interpoler(&petite, &grosse, 0.5);
+    assert!((mi.force_tempete - 0.5).abs() < 1e-6);
+}
+
+#[test]
+fn hs_mesuree_suit_la_force_de_la_tempete() {
+    // Surface complète (houle + mer du vent) : Hs mesurée à ±15 % de la cible JONSWAP, croissante avec la force.
+    use mcf_meteo::houle::pic_jonswap;
+    let mut avant = 0.0;
+    for f in [0.0f32, 0.5, 1.0] {
+        let e = EtatMeteo::tempete(f);
+        let (_, cible) = pic_jonswap(e.vent_vitesse, e.fetch_km);
+        let hs = hs_mesuree(&e, None, 60.0);
+        println!("force {f:.1} : Hs mesurée {hs:.2} m, cible {cible:.2} m");
+        assert!((hs / cible - 1.0).abs() < 0.15, "force {f} : {hs} pour {cible}");
+        assert!(hs > avant);
+        avant = hs;
+    }
+}
+
+#[test]
+fn choppiness_bornee_en_tempete() {
+    use mcf_meteo::mer_du_vent::{DIVERGENCE_MAX, ParamsSpectre, choppiness_bornee, ecart_type_divergence};
+    let r = ReglagesFft::default();
+    for (nom, e) in [
+        ("clair", PresetMeteo::Clair.etat()),
+        ("pluie", PresetMeteo::Pluie.etat()),
+        ("tempête 0", EtatMeteo::tempete(0.0)),
+        ("tempête 0,6", EtatMeteo::tempete(0.6)),
+        ("tempête 1", EtatMeteo::tempete(1.0)),
+    ] {
+        let p = ParamsSpectre::depuis(&e, &r);
+        let c = choppiness_bornee(&p, r.choppiness);
+        let s: f32 = (0..3)
+            .map(|i| {
+                let s = ecart_type_divergence(&p, i, c);
+                s * s
+            })
+            .sum::<f32>()
+            .sqrt();
+        println!(
+            "{nom} : choppiness {c:.3} (réglage {}), écart type de la divergence {s:.3}",
+            r.choppiness
+        );
+        assert!(c <= r.choppiness + 1e-6 && c > 0.0);
+        assert!(s <= DIVERGENCE_MAX + 1e-3, "{nom} : {s}");
+    }
+}

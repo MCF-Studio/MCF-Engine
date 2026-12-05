@@ -629,7 +629,13 @@ fn fragment(
 
     // Écume : crêtes qui se replient (jacobien FFT, et compression de la houle), en motif de dentelle.
     let motif = bruit_valeur(monde.xz * 0.8 + ocean.temps * 0.05) * 0.6 + bruit_valeur(monde.xz * 3.1) * 0.4;
-    let ecume_houle = saturate((g.crete - 0.45) * 2.5) * smoothstep(4.0, 12.0, ocean.vent);
+    // Compression de la houle : la somme des Q k a des 4 vagues ne dépasse pas 0,6 (0,15 par vague) ; avec un vent
+    // de tempête (Q jusqu'à 2,5, voir `houle::raideur_max`), les plus hautes crêtes atteignent 0,25 à 0,4 et y
+    // déferlent : écume en tête de crête seulement (un seuil à 0,18 couvrait des plaques entières). Le seuil de 0,45 d'avant n'était jamais atteint (0,15 au plus, Q ≤ 1).
+    let ecume_houle = max(
+        saturate((g.crete - 0.45) * 2.5) * smoothstep(4.0, 12.0, ocean.vent),
+        saturate((g.crete - 0.24) * 6.0) * smoothstep(16.0, 26.0, ocean.vent),
+    );
     let uv_sillage = (monde.xz-zone_sillages.xy)*zone_sillages.z;
     var ecume_sillage = 0.0;
     if (zone_sillages.w>0.0 && all(uv_sillage>=vec2<f32>(0.0)) && all(uv_sillage<=vec2<f32>(1.0))) {
