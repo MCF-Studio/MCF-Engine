@@ -30,6 +30,7 @@ rfd = "0.18"
 # Icône de fenêtre de l'éditeur : même version que bevy_winit (Apache-2.0), sans fonctionnalité en plus.
 winit = { version = "0.30", default-features = false }
 
+mcf_ambiance = { path = "crates/mcf_ambiance", default-features = false }
 mcf_bench = { path = "crates/mcf_bench" }
 mcf_carte = { path = "crates/mcf_carte" }
 mcf_core = { path = "crates/mcf_core" }
