@@ -294,6 +294,7 @@ pub(super) fn basculer(
                 VehiculeSimule::nouveau(fiche, origine, rotation),
                 PiloteLocal,
                 VehiculeAuto,
+                mcf_vehicule::EtatSurface::default(),
                 WorldAssetRoot(
                     assets.load(GltfAssetLabel::Scene(0).from_asset(format!("{SOURCE}://{fichier}"))),
                 ),
@@ -492,10 +493,19 @@ pub fn tableau(
     zone: Res<ZoneVues>,
     mut effets: ResMut<ReglagesEffetsVehicule>,
     particules: Res<ReserveParticules>,
-    mut voitures: Query<(&mut VehiculeSimule, &Preferences, Option<&EffetsVehicule>), With<VoitureEssai>>,
+    mut voitures: Query<
+        (
+            &mut VehiculeSimule,
+            &Preferences,
+            Option<&EffetsVehicule>,
+            &mut mcf_vehicule::EtatSurface,
+        ),
+        With<VoitureEssai>,
+    >,
     mut erreur: Local<Option<String>>,
 ) -> Result {
-    let Some(Ok((mut v, prefs, etat_effets))) = conduite.voiture.map(|e| voitures.get_mut(e)) else {
+    let Some(Ok((mut v, prefs, etat_effets, mut surface))) = conduite.voiture.map(|e| voitures.get_mut(e))
+    else {
         *erreur = None;
         return Ok(());
     };
@@ -513,6 +523,14 @@ pub fn tableau(
         .show(ctx, |ui| {
             ui.strong(&v.0.fiche.nom);
             ui.add(egui::Slider::new(&mut volume.0, 0.0..=1.0).text("Volume du véhicule"));
+            // État de surface (E-15) : essai local, jamais envoyé à un serveur. N'écrit que si la valeur change
+            // (sinon `Changed<EtatSurface>` serait vrai à chaque image).
+            let (mut salete, mut usure) = (surface.salete, surface.usure);
+            ui.add(egui::Slider::new(&mut salete, 0.0..=1.0).text("Saleté"));
+            ui.add(egui::Slider::new(&mut usure, 0.0..=1.0).text("Usure"));
+            if salete != surface.salete || usure != surface.usure {
+                *surface = mcf_vehicule::EtatSurface { salete, usure }.bornee();
+            }
             ui.label(
                 egui::RichText::new(format!("{:.0} km/h", v.0.vitesse_avant() * 3.6))
                     .size(22.0)
