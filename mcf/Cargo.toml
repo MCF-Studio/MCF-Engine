@@ -36,6 +36,7 @@ mcf_core = { path = "crates/mcf_core" }
 mcf_geo = { path = "crates/mcf_geo" }
 mcf_map = { path = "crates/mcf_map" }
 mcf_meteo = { path = "crates/mcf_meteo", default-features = false }
+mcf_monde = { path = "crates/mcf_monde" }
 mcf_navire = { path = "crates/mcf_navire", default-features = false }
 mcf_godot = { path = "crates/mcf_godot" }
 mcf_scene = { path = "crates/mcf_scene" }

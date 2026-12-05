@@ -15,9 +15,9 @@
 //! `AssetPlugin` par [`declarer_source`]. Fiche : `MCF_FICHE`, sinon `<modèle>.vehicule.json` voisine, sinon la
 //! berline de référence ; une fiche invalide refuse la conduite avec l'erreur.
 //!
-//! Sol : le terrain final de la carte (routes nivelées comprises), copié par fenêtres de 2 km autour du véhicule et
-//! interpolé comme le maillage affiché. **Pas de collisions** avec le bâti, le décor ni l'eau dans cette version :
-//! on traverse les bâtiments et on roule sous la mer. Rien ici n'écrit dans la carte.
+//! Sol : un `mcf_monde::Monde` construit à l'entrée en conduite (terrain final partagé avec la carte, sans copie),
+//! hauteur du maillage affiché, adhérence selon la route et la peinture du sol. **Pas de collisions** avec le bâti, le
+//! décor ni l'eau dans cette version : on traverse les bâtiments et on roule sous la mer. Rien ici n'écrit dans la carte.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,20 +31,18 @@ use bevy::{
 use bevy_egui::{EguiContexts, egui};
 use mcf_vehicule::{
     Fiche, McfVehiculeEntreesPlugin, McfVehiculePlugin, McfVehiculeRenduPlugin, ModeBoite, PiloteLocal,
-    Preferences, SimulationVehicules, SolHauteur, SolVehicules, Vehicule, VehiculeAuto, VehiculeSimule,
+    Preferences, SimulationVehicules, SolVehicules, Vehicule, VehiculeAuto, VehiculeSimule,
     fiche::{BERLINE, fiche_du_modele},
 };
 
-use super::{Disposition, Edition, Projet, ZoneVues, camera::Orbite, meteo::FenetreFond};
+use mcf_monde::{Monde, SolMonde};
+
+use super::{Disposition, Edition, Projet, ZoneVues, camera::Orbite};
 
 /// Source d'assets du modèle conduit.
 const SOURCE: &str = "vehicule";
 /// Modèle par défaut (hors du dépôt moteur : lu par son chemin, jamais copié).
 const MODELE_DEFAUT: &str = "G:/MCF-Remember-this-life/assets/vehicules/aurex_s9r/aurex_s9r.glb";
-/// Demi-côté de la fenêtre de terrain donnée à la physique (m).
-const DEMI_FENETRE_M: f32 = 1000.0;
-/// La fenêtre est recopiée quand le véhicule arrive à moins de cette distance de son bord (m).
-const MARGE_M: f32 = 400.0;
 /// Pas de la simulation pendant la conduite (celui de la démo, où le véhicule a été réglé).
 const FREQUENCE_HZ: f64 = 120.0;
 /// Hauteur au-dessus du sol où le véhicule est posé (m) : il se pose sur ses suspensions.
@@ -79,9 +77,7 @@ impl Plugin for ConduitePlugin {
         .init_resource::<Conduite>()
         .add_systems(
             Update,
-            (basculer, sol, reglages, suivre)
-                .chain()
-                .in_set(crate::moteur::CARTE),
+            (basculer, reglages, suivre).chain().in_set(crate::moteur::CARTE),
         );
     }
 }
@@ -101,8 +97,8 @@ pub struct Conduite {
     camera_avant: Option<(f32, f32, f32)>,
     /// Pas fixe avant la conduite, rendu à la sortie.
     pas_avant: Option<Duration>,
-    /// Fenêtre de terrain donnée à la physique.
-    fenetre: Option<Arc<FenetreFond>>,
+    /// Monde donné à la physique (sol).
+    monde: Option<Arc<Monde>>,
 }
 
 /// Fiche du modèle, ou l'erreur à afficher.
@@ -114,17 +110,19 @@ fn fiche(modele: &std::path::Path) -> Result<Fiche, String> {
     }
 }
 
-/// Recopie le terrain autour de `centre` et le donne à la physique.
-fn donner_sol(conduite: &mut Conduite, projet: &mut Projet, centre: Vec2, sol: &mut SolVehicules) {
-    // Lire les dérivés ne modifie pas le projet.
-    let terrain = &projet.carte.derive().terrain;
-    let fenetre = Arc::new(FenetreFond::copier_maillage(terrain, centre, DEMI_FENETRE_M));
-    let f = Arc::clone(&fenetre);
-    sol.0 = Box::new(SolHauteur {
-        hauteur: move |x, z| f.hauteur(x, z),
-        adherence: 1.0,
-    });
-    conduite.fenetre = Some(fenetre);
+/// Construit le monde de la carte et le donne à la physique.
+fn donner_sol(conduite: &mut Conduite, projet: &mut Projet, sol: &mut SolVehicules) -> Result<(), String> {
+    let monde = Arc::new(
+        Monde::depuis_carte(&mut projet.carte, &mcf_monde::Options::default()).map_err(|e| e.to_string())?,
+    );
+    sol.0 = Box::new(SolMonde::new(Arc::clone(&monde)));
+    conduite.monde = Some(monde);
+    Ok(())
+}
+
+/// Hauteur du sol affiché en (x, z).
+fn hauteur(monde: &Monde, x: f32, z: f32) -> f32 {
+    monde.hauteur([f64::from(x), f64::from(z)]) as f32
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -180,11 +178,15 @@ fn basculer(
                 .echec("Conduite : visez un point de la carte (souris, ou clic droit → « Conduire d'ici »).");
             return;
         }
-        donner_sol(&mut conduite, &mut projet, centre, &mut sol);
-        let Some(fenetre) = conduite.fenetre.clone() else {
+        if let Err(e) = donner_sol(&mut conduite, &mut projet, &mut sol) {
+            edition.conduite = false;
+            projet.echec(format!("Conduite : {e}"));
+            return;
+        }
+        let Some(monde) = conduite.monde.clone() else {
             return;
         };
-        let origine = centre.extend(fenetre.hauteur(centre.x, centre.y) + POSE_M).xzy();
+        let origine = centre.extend(hauteur(&monde, centre.x, centre.y) + POSE_M).xzy();
         // L'avant du véhicule (−Z) tourné vers le cap du départ ; la caméra se place derrière lui.
         let rotation = Quat::from_rotation_y(depart.cap);
         orbite.lacet = depart.cap;
@@ -236,28 +238,10 @@ fn basculer(
             orbite.tangage = t;
             orbite.elevation = e;
         }
-        conduite.fenetre = None;
+        conduite.monde = None;
         *sol = SolVehicules::default();
         projet.info("Conduite terminée.");
     }
-}
-
-/// Recopie le terrain quand le véhicule approche du bord de sa fenêtre.
-fn sol(
-    mut conduite: ResMut<Conduite>,
-    mut projet: ResMut<Projet>,
-    mut sol: ResMut<SolVehicules>,
-    voitures: Query<&VehiculeSimule, With<VoitureEssai>>,
-) {
-    let Some(Ok(v)) = conduite.voiture.map(|e| voitures.get(e)) else {
-        return;
-    };
-    let p = v.0.origine().xz();
-    if conduite.fenetre.as_ref().is_some_and(|f| f.couvre(p, MARGE_M)) {
-        return;
-    }
-    // Lire les dérivés ne modifie pas le projet (pas de recalcul de la scène).
-    donner_sol(&mut conduite, projet.bypass_change_detection(), p, &mut sol);
 }
 
 /// R : remettre sur les roues ; H : aides oui / non.
@@ -270,7 +254,7 @@ fn reglages(
     if zone.clavier_ui {
         return;
     }
-    let (Some(e), Some(fenetre)) = (conduite.voiture, &conduite.fenetre) else {
+    let (Some(e), Some(monde)) = (conduite.voiture, &conduite.monde) else {
         return;
     };
     let Ok((mut v, mut prefs)) = voitures.get_mut(e) else {
@@ -289,7 +273,7 @@ fn reglages(
         let ancien = v.0.transmission.clone();
         v.0 = Vehicule::nouveau(
             fiche,
-            Vec3::new(o.x, fenetre.hauteur(o.x, o.z) + POSE_M, o.z),
+            Vec3::new(o.x, hauteur(monde, o.x, o.z) + POSE_M, o.z),
             Quat::from_rotation_y(lacet),
         );
         v.0.transmission.rapport = ancien.rapport.max(1);

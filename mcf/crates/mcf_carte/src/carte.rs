@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use mcf_geo::{ClasseRoute, P2, polygone};
 
@@ -141,8 +142,9 @@ pub struct Derive {
     pub altitudes: AltitudesReseau,
     /// Îlots.
     pub ilots: Vec<Ilot>,
-    /// Terrain final (terrassé, lits des rivières creusés).
-    pub terrain: Relief,
+    /// Terrain final (terrassé, lits des rivières creusés). Partagé (`Arc`) : un monde construit (`mcf_monde`)
+    /// le garde sans copie ; une retouche suivante le recopie une fois si ce monde vit encore (copie à l'écriture).
+    pub terrain: Arc<Relief>,
     /// Rivières (copie de la source) et profil de leur eau.
     pub rivieres: BTreeMap<Id, (Riviere, ProfilRiviere)>,
     /// Géométrie des grottes.
@@ -952,6 +954,18 @@ impl Carte {
         d
     }
 
+    /// Dérivés déjà calculés et à jour des sources, sans recalcul (`None` : appeler [`Carte::derive`] avant). Permet
+    /// de lire les dérivés et les sources en même temps.
+    pub fn derive_a_jour(&self) -> Option<&Derive> {
+        let r = self.revisions;
+        self.derive.as_ref().filter(|d| {
+            d.revisions.reseau == r.reseau
+                && d.revisions.relief == r.relief
+                && d.revisions.manifeste == r.manifeste
+                && d.revisions.paysage == r.paysage
+        })
+    }
+
     fn derive_complet(&self) -> Derive {
         let profils = &self.manifeste.profils;
         let geo = geometrie::calculer(&self.reseau, profils);
@@ -972,7 +986,7 @@ impl Carte {
             geo,
             altitudes,
             ilots,
-            terrain,
+            terrain: Arc::new(terrain),
             rivieres,
             grottes,
             revisions: self.revisions,
@@ -1051,16 +1065,20 @@ impl Carte {
             }
         }
         let mut terrain = d.terrain;
-        for &bloc in &blocs {
-            let zone = self.relief.zone_bloc_terrain(bloc);
-            terrain.coller(zone, &self.relief.copier(zone));
+        // Aucun bloc à refaire : le terrain partagé n'est pas recopié.
+        if !blocs.is_empty() {
+            let t = Arc::make_mut(&mut terrain);
+            for &bloc in &blocs {
+                let zone = self.relief.zone_bloc_terrain(bloc);
+                t.coller(zone, &self.relief.copier(zone));
+            }
+            paysage::creuser_rivieres(
+                t,
+                &self.relief,
+                rivieres.values().map(|(r, p)| (r, p)),
+                Some(&blocs),
+            );
         }
-        paysage::creuser_rivieres(
-            &mut terrain,
-            &self.relief,
-            rivieres.values().map(|(r, p)| (r, p)),
-            Some(&blocs),
-        );
         let ilots = if reseau_change {
             ilots::calculer(&self.reseau, &geo, profils)
         } else {

@@ -1,0 +1,334 @@
+//! Tests de l'étape 1 contre `carte_de_test` et de petites cartes construites ici.
+
+use std::fs;
+use std::path::PathBuf;
+
+use mcf_carte::peinture::Surface;
+use mcf_carte::relief::Pinceau;
+use mcf_carte::{Carte, Id, Manifeste, carte_de_test};
+
+use crate::*;
+
+fn monde(c: &mut Carte) -> Monde {
+    Monde::depuis_carte(c, &Options::default()).expect("monde")
+}
+
+fn dossier_test(nom: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("mcf_monde_test_{nom}_{}", Id::nouveau()));
+    let _ = fs::remove_dir_all(&d);
+    d
+}
+
+#[test]
+fn monde_partageable_entre_threads() {
+    fn verifier<T: Send + Sync>() {}
+    verifier::<Monde>();
+}
+
+#[test]
+fn terrain_partage_sans_copie_puis_copie_a_l_ecriture() {
+    let mut c = carte_de_test::construire().expect("carte");
+    let m = monde(&mut c);
+    assert!(
+        std::ptr::eq(m.terrain(), &*c.derive().terrain),
+        "le monde garde le terrain de la carte, sans copie"
+    );
+    let avant = m.hauteur([100.0, 100.0]);
+    c.pinceau(Pinceau::Lever, [100.0, 100.0], 20.0, 5.0, 0.0);
+    c.fin_trait();
+    assert!(c.derive().terrain.hauteur_maillage([100.0, 100.0]) > avant + 1.0);
+    assert_eq!(
+        m.hauteur([100.0, 100.0]),
+        avant,
+        "le monde construit reste immuable"
+    );
+    assert_ne!(monde(&mut c).revision(), m.revision());
+}
+
+#[test]
+fn hauteur_et_normale_du_maillage_affiche() {
+    let mut c = Carte::nouvelle(Manifeste::nouveau("pente", 256.0)).expect("carte");
+    c.pinceau(Pinceau::Lever, [0.0, 0.0], 60.0, 15.0, 0.0);
+    c.fin_trait();
+    let m = monde(&mut c);
+    for p in [[3.3, 7.1], [-20.4, 11.9], [17.3, -25.2], [40.1, 0.6]] {
+        assert_eq!(m.hauteur(p), c.derive().terrain.hauteur_maillage(p));
+        let n = m.normale(p);
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        assert!((l - 1.0).abs() < 1e-9);
+        // Pente du triangle sous p : différences finies sur 1 cm, sans sortir du triangle.
+        let e = 0.01;
+        let dx = (m.hauteur([p[0] + e, p[1]]) - m.hauteur([p[0] - e, p[1]])) / (2.0 * e);
+        let dz = (m.hauteur([p[0], p[1] + e]) - m.hauteur([p[0], p[1] - e])) / (2.0 * e);
+        let lf = (dx * dx + 1.0 + dz * dz).sqrt();
+        let attendu = [-dx / lf, 1.0 / lf, -dz / lf];
+        for k in 0..3 {
+            assert!((n[k] - attendu[k]).abs() < 1e-6, "{p:?} {n:?} {attendu:?}");
+        }
+    }
+}
+
+#[test]
+fn nature_du_sol_dans_l_ordre_du_rendu() {
+    let mut c = carte_de_test::construire().expect("carte");
+    let route = [0.0, -59.0];
+    let herbe = [100.0, -100.0];
+    {
+        let m = monde(&mut c);
+        assert!(m.nb_triangles_routes() > 0);
+        assert_eq!(m.nature_sol(route), NatureSol::Asphalte);
+        assert_eq!(m.nature_sol(herbe), NatureSol::Herbe);
+        assert_eq!(m.nature_sol([1000.0, 0.0]), NatureSol::Inconnu);
+        assert_eq!(m.adherence(route, 0.0), 1.0);
+        assert_eq!(m.adherence(herbe, 0.0), NatureSol::Herbe.adherence_a(0.0));
+    }
+    // La peinture manuelle passe devant la route et l'herbe.
+    assert!(c.peindre_sol(Some(Surface::Paves), route, 3.0, 1.0, 1.0));
+    c.fin_trait();
+    assert!(c.peindre_sol(Some(Surface::Sable), herbe, 3.0, 1.0, 1.0));
+    c.fin_trait();
+    let m = monde(&mut c);
+    assert_eq!(m.nature_sol(route), NatureSol::Paves);
+    assert_eq!(m.nature_sol(herbe), NatureSol::Sable);
+    assert_eq!(m.adherence(herbe, 0.0), Surface::Sable.adherence());
+    assert!(m.adherence(route, 1.0) < m.adherence(route, 0.0));
+}
+
+#[test]
+fn mer_et_riviere() {
+    let mut c = Carte::nouvelle(Manifeste::nouveau("eau", 512.0)).expect("carte");
+    let riviere = c
+        .tracer_riviere(&[[-200.0, 0.0], [200.0, 10.0]], 6.0, 1.0)
+        .expect("rivière");
+    let m = monde(&mut c);
+    let e = m.eau_en([0.0, 5.0]).expect("eau de la rivière");
+    assert_eq!(e.genre, GenreEau::Riviere(riviere));
+    assert!((e.profondeur - 1.0).abs() < 0.05, "{e:?}");
+    assert!(m.eau_en([0.0, 100.0]).is_none());
+    assert_eq!(m.nature_sol([0.0, 5.0]), NatureSol::Herbe, "fond à 1 m");
+
+    // Mer peu profonde sur un terrain plat à 0 m, puis profonde.
+    c.manifeste.niveau_eau_m = Some(0.3);
+    let m = monde(&mut c);
+    let e = m.eau_en([0.0, 100.0]).expect("mer");
+    assert_eq!(e.genre, GenreEau::Mer);
+    assert!((e.profondeur - 0.3).abs() < 1e-6);
+    assert_eq!(m.nature_sol([0.0, 100.0]), NatureSol::EauPeuProfonde);
+    // Dans la rivière, la surface la plus haute l'emporte (rivière à 0 m sous une mer à 0,3 m : la mer).
+    assert_eq!(m.eau_en([0.0, 5.0]).map(|e| e.genre), Some(GenreEau::Mer));
+    c.manifeste.niveau_eau_m = Some(2.0);
+    assert_eq!(monde(&mut c).nature_sol([0.0, 100.0]), NatureSol::Herbe);
+    assert!(monde(&mut c).eau_en([10_000.0, 0.0]).is_none(), "hors carte");
+}
+
+#[test]
+fn identifiants_uniques_entre_collections() {
+    let mut c = carte_de_test::construire().expect("carte");
+    let m = monde(&mut c);
+    let attendu = c.reseau.noeuds.len()
+        + c.reseau.troncons.len()
+        + c.quartiers.zones.len()
+        + c.quartiers.affectations.len()
+        + c.contours.contours.len()
+        + c.batiments.len();
+    assert_eq!(m.nb_ids(), attendu);
+    let (troncon, _) = c.reseau.troncons.iter().next().expect("tronçon");
+    let troncon = *troncon;
+    assert_eq!(m.genre_id(troncon), Some(GenreId::Troncon));
+
+    let noeud = c.reseau.noeuds.values().next().expect("nœud").clone();
+    let mut doublon = c.clone();
+    doublon.reseau.noeuds.insert(troncon, noeud.clone());
+    assert_eq!(
+        Monde::depuis_carte(&mut doublon, &Options::default()).map(|_| ()),
+        Err(ErreurMonde::IdEnDouble {
+            id: troncon,
+            premier: GenreId::Noeud,
+            second: GenreId::Troncon,
+        })
+    );
+    let mut nul = c.clone();
+    nul.reseau.noeuds.insert(Id(0), noeud);
+    assert_eq!(
+        Monde::depuis_carte(&mut nul, &Options::default()).map(|_| ()),
+        Err(ErreurMonde::IdNul(GenreId::Noeud))
+    );
+}
+
+#[test]
+fn correspondances_lues_et_suivies() {
+    let mut c = carte_de_test::construire().expect("carte");
+    let d = dossier_test("correspondances");
+    c.enregistrer(Some(&d)).expect("enregistrer");
+    let present = *c.reseau.noeuds.keys().next().expect("nœud");
+    let ligne = |a: u64, n: Option<String>| {
+        format!(
+            r#"{{"ancien":"{:016x}","nouveau":{},"date":"2026-12-05T10:00:00Z"}}"#,
+            a,
+            n.map_or("null".into(), |s| format!("\"{s}\""))
+        )
+    };
+    let entrees = [
+        ligne(0xA, Some("000000000000000b".into())),
+        ligne(0xB, Some(present.to_string())),
+        ligne(0xC, None),
+        ligne(0xD, Some("000000000000000e".into())),
+        ligne(present.0, Some("0000000000000099".into())),
+    ];
+    fs::write(
+        d.join(mcf_carte::correspondances::FICHIER),
+        format!(
+            r#"{{"format":"mcfcorrespondances","version":1,"entrees":[{}]}}"#,
+            entrees.join(",")
+        ),
+    )
+    .expect("écrire");
+    let m = Monde::ouvrir(&d, &Options::default()).expect("monde");
+    let genre = GenreId::Noeud;
+    assert_eq!(
+        m.correspondance(Id(0xA)),
+        Correspondance::Remplace { par: present, genre }
+    );
+    assert_eq!(
+        m.correspondance(Id(0xB)),
+        Correspondance::Remplace { par: present, genre }
+    );
+    assert_eq!(m.correspondance(Id(0xC)), Correspondance::Supprime);
+    assert_eq!(
+        m.correspondance(Id(0xD)),
+        Correspondance::Supprime,
+        "remplaçant absent"
+    );
+    assert_eq!(m.correspondance(present), Correspondance::Present(genre));
+    assert_eq!(m.correspondance(Id(0x77)), Correspondance::Inconnu);
+
+    // Table piégée (boucle) : le monde est refusé.
+    fs::write(
+        d.join(mcf_carte::correspondances::FICHIER),
+        format!(
+            r#"{{"format":"mcfcorrespondances","version":1,"entrees":[{},{}]}}"#,
+            ligne(0x1, Some("0000000000000002".into())),
+            ligne(0x2, Some("0000000000000001".into()))
+        ),
+    )
+    .expect("écrire");
+    assert!(matches!(
+        Monde::ouvrir(&d, &Options::default()),
+        Err(ErreurMonde::Correspondances(_))
+    ));
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn blocs_de_la_grille_fixe() {
+    let mut c = carte_de_test::construire().expect("carte");
+    let m = monde(&mut c);
+    let [a, b] = m.bornes();
+    let coin = m.bloc_de(a).expect("coin");
+    assert_eq!(coin, BlocId { x: 0, z: 0 });
+    let fin = m.bloc_de(b).expect("coin opposé");
+    let tous: Vec<_> = m.blocs_dans(a, b).collect();
+    assert_eq!(tous.len(), ((fin.x + 1) * (fin.z + 1)) as usize);
+    assert!(m.bloc_de([b[0] + 1.0, 0.0]).is_none());
+    assert_eq!(m.blocs_dans([1000.0, 1000.0], [2000.0, 2000.0]).count(), 0);
+    for p in [[0.0, 0.0], [-100.3, 77.7], [127.9, -127.9]] {
+        let bloc = m.bloc_de(p).expect("bloc");
+        let [r0, r1] = m.rectangle_bloc(bloc);
+        assert!(p[0] >= r0[0] && p[0] <= r1[0] && p[1] >= r0[1] && p[1] <= r1[1]);
+        assert!(m.blocs_dans(p, p).eq([bloc]));
+    }
+}
+
+#[cfg(feature = "vehicule")]
+#[test]
+fn sol_des_vehicules() {
+    use bevy::math::Vec3;
+    use mcf_vehicule::Sol;
+    use std::sync::Arc;
+
+    let mut c = carte_de_test::construire().expect("carte");
+    c.pinceau(Pinceau::Lever, [100.0, 100.0], 20.0, 8.0, 0.0);
+    c.fin_trait();
+    let m = Arc::new(monde(&mut c));
+    let sol = SolMonde::new(Arc::clone(&m));
+    // Roue sur la route : contact au sol affiché, adhérence du bitume sec.
+    let h = m.hauteur([0.0, -59.0]) as f32;
+    let contact = sol
+        .lancer(Vec3::new(0.0, h + 0.5, -59.0), Vec3::NEG_Y, 1.0)
+        .expect("contact");
+    assert!((contact.point.y - h).abs() < 1e-3);
+    assert!((contact.distance - 0.5).abs() < 1e-3);
+    assert_eq!(contact.adherence, 1.0);
+    assert!(
+        sol.lancer(Vec3::new(0.0, h + 2.0, -59.0), Vec3::NEG_Y, 1.0)
+            .is_none(),
+        "trop court"
+    );
+    assert!(
+        sol.lancer(Vec3::new(0.0, h - 0.1, -59.0), Vec3::NEG_Y, 1.0)
+            .is_none(),
+        "sous le sol"
+    );
+    // Rayon horizontal qui traverse la butte et ressort au-dessus du sol : pas manqué.
+    let contact = sol
+        .lancer(Vec3::new(40.0, 2.0, 100.0), Vec3::X, 120.0)
+        .expect("butte touchée");
+    let p = [f64::from(contact.point.x), f64::from(contact.point.z)];
+    assert!(contact.point.x < 100.0);
+    assert!((f64::from(contact.point.y) - m.hauteur(p)).abs() < 1e-3);
+    assert!(contact.normale.x < 0.0, "face tournée vers le rayon");
+    assert_eq!(contact.adherence, NatureSol::Herbe.adherence_a(0.0));
+    // Mouillé : moins d'adhérence.
+    let mouille = SolMonde {
+        monde: m,
+        mouillage: 1.0,
+    };
+    let c2 = mouille
+        .lancer(Vec3::new(0.0, h + 0.5, -59.0), Vec3::NEG_Y, 1.0)
+        .expect("contact");
+    assert!(c2.adherence < 1.0);
+}
+
+/// Mesure sur la vraie carte du jeu (32 km) : `MCF_CARTE_JEU=<dossier> cargo test -p mcf_monde --lib -j 6 --
+/// --ignored --nocapture carte_du_jeu`. Résultats bruts dans la sortie.
+#[test]
+#[ignore = "lit la carte du jeu (hors dépôt), mesure manuelle"]
+fn carte_du_jeu() {
+    let Some(dossier) = std::env::var_os("MCF_CARTE_JEU") else {
+        eprintln!("MCF_CARTE_JEU absent : rien à mesurer");
+        return;
+    };
+    let t = std::time::Instant::now();
+    let mut carte = Carte::ouvrir(std::path::Path::new(&dossier)).expect("carte");
+    let ouverture = t.elapsed();
+    let t = std::time::Instant::now();
+    let _ = carte.derive();
+    let derives = t.elapsed();
+    let t = std::time::Instant::now();
+    let m = Monde::depuis_carte(&mut carte, &Options::default()).expect("monde");
+    let construction = t.elapsed();
+    let [a, b] = m.bornes();
+    let t = std::time::Instant::now();
+    let mut natures = std::collections::BTreeMap::<&str, usize>::new();
+    let n = 400;
+    let mut somme = 0.0;
+    for i in 0..n {
+        for k in 0..n {
+            let p = [
+                a[0] + (b[0] - a[0]) * (i as f64 + 0.5) / n as f64,
+                a[1] + (b[1] - a[1]) * (k as f64 + 0.5) / n as f64,
+            ];
+            somme += m.hauteur(p);
+            *natures.entry(m.nature_sol(p).cle()).or_default() += 1;
+        }
+    }
+    let requetes = t.elapsed();
+    eprintln!(
+        "ouverture {ouverture:?}, dérivés {derives:?}, monde {construction:?} ; {} ids, {} triangles de route ; \
+         {} requêtes hauteur + nature en {requetes:?} ({:.2} µs / point) ; somme {somme:.0} ; natures {natures:?}",
+        m.nb_ids(),
+        m.nb_triangles_routes(),
+        n * n,
+        requetes.as_secs_f64() * 1e6 / (n * n) as f64
+    );
+}
