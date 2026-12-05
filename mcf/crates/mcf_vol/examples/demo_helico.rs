@@ -313,8 +313,9 @@ fn piloter(
         axe(KeyCode::KeyD, KeyCode::KeyA),
         axe(KeyCode::KeyW, KeyCode::KeyS),
     );
-    c.cyclique += (cible - c.cyclique) * rampe;
-    c.palonnier += (axe(KeyCode::KeyE, KeyCode::KeyQ) - c.palonnier) * rampe;
+    let (cyclique, palonnier) = (c.cyclique, c.palonnier);
+    c.cyclique = cyclique + (cible - cyclique) * rampe;
+    c.palonnier = palonnier + (axe(KeyCode::KeyE, KeyCode::KeyQ) - palonnier) * rampe;
 }
 
 fn tourner_rotors(
