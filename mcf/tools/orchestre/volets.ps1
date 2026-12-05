@@ -97,7 +97,27 @@ function Find-VoletInvite([string]$dossier) {
 # -Effacer : une Entrée seule avant la première ligne (invite PowerShell : envoie les restes, ex. signaux de focus
 # « [I[O », sur une ligne jetée). Seuls le texte et Entrée passent intacts quand un claude arrêté de force a laissé
 # ses modes de terminal (rapport de focus, encodage des touches) : jamais Échap ni Ctrl+C.
+# Temps écoulé depuis la dernière frappe ou le dernier mouvement de souris d'Aroun (GetLastInputInfo, en ms).
+if (-not ('McfInactivite' -as [type])) {
+    Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class McfInactivite {
+    [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO l);
+    public static uint Ms() { var l = new LASTINPUTINFO(); l.cbSize = (uint)Marshal.SizeOf(l); GetLastInputInfo(ref l); return (uint)Environment.TickCount - l.dwTime; }
+}
+"@
+}
+
+# Attend qu'Aroun ne tape plus (le 2026-12-05, une frappe pendant que le relais tapait a donné « -/clear » : /clear
+# perdu, contexte non vidé). 120 s au plus, puis on tape quand même.
+function Wait-UtilisateurInactif([int]$ms = 2000) {
+    $limite = (Get-Date).AddSeconds(120)
+    while ([McfInactivite]::Ms() -lt $ms -and (Get-Date) -lt $limite) { Start-Sleep -Milliseconds 250 }
+}
+
 function Send-DansVolet($cible, [string[]]$lignes, [int]$pauseMs = 2500, [switch]$Effacer) {
+    Wait-UtilisateurInactif 2000
     $avant = [McfClavier]::GetForegroundWindow()
     [McfClavier]::Activer($cible.Fenetre)
     Start-Sleep -Milliseconds 150
@@ -107,6 +127,7 @@ function Send-DansVolet($cible, [string[]]$lignes, [int]$pauseMs = 2500, [switch
     for ($i = 0; $i -lt $lignes.Count; $i++) {
         if ($i -gt 0) {
             Start-Sleep -Milliseconds $pauseMs
+            Wait-UtilisateurInactif 1500
             # Reprendre le focus seulement s'il a été perdu (chaque changement de focus envoie des signaux au terminal).
             if ([McfClavier]::GetForegroundWindow() -ne $cible.Fenetre) {
                 [McfClavier]::Activer($cible.Fenetre)
