@@ -422,7 +422,9 @@ mod tests {
             ),
         ] {
             let (total, aigu, vitesse) = niveaux_voiture(e);
-            println!("MESURE {nom} : total {total:.4}, aigus > 2 kHz {aigu:.4}, part liée à la vitesse {vitesse:.4}");
+            println!(
+                "MESURE {nom} : total {total:.4}, aigus > 2 kHz {aigu:.4}, part liée à la vitesse {vitesse:.4}"
+            );
         }
     }
 
@@ -442,20 +444,41 @@ mod tests {
         let ville = volume_air(kmh(50.0), 0.0);
         let rapide = volume_air(kmh(130.0), 0.0);
         assert!((rapide - AIR_MAX).abs() < 1e-6);
-        assert!(ville > 0.0 && ville < 0.15 * rapide, "ville {ville}, voie rapide {rapide}");
+        assert!(
+            ville > 0.0 && ville < 0.15 * rapide,
+            "ville {ville}, voie rapide {rapide}"
+        );
         let dedans = volume_air(kmh(130.0), 1.0);
-        assert!((dedans - AIR_HABITACLE * rapide).abs() < 1e-6, "habitacle {dedans}");
+        assert!(
+            (dedans - AIR_HABITACLE * rapide).abs() < 1e-6,
+            "habitacle {dedans}"
+        );
     }
 
     #[test]
     fn lois_des_pneus() {
         assert_eq!(volume_crissement(0.0, 0.0, 0.0), 0.0);
-        assert_eq!(volume_gravier(0.0, 0.0, 1.0), 0.0, "rien à l'arrêt, même sur la terre");
+        assert_eq!(
+            volume_gravier(0.0, 0.0, 1.0),
+            0.0,
+            "rien à l'arrêt, même sur la terre"
+        );
         assert_eq!(volume_gravier(20.0, 0.0, 0.0), 0.0, "rien sur l'asphalte");
-        assert_eq!(volume_crissement(0.5, 2.0, 0.0), 0.0, "sous le pic : pas de crissement");
-        assert_eq!(volume_crissement(3.0, 0.2, 0.0), 0.0, "manœuvre lente : pas de crissement");
+        assert_eq!(
+            volume_crissement(0.5, 2.0, 0.0),
+            0.0,
+            "sous le pic : pas de crissement"
+        );
+        assert_eq!(
+            volume_crissement(3.0, 0.2, 0.0),
+            0.0,
+            "manœuvre lente : pas de crissement"
+        );
         assert_eq!(volume_crissement(3.0, 5.0, 1.0), 0.0, "la terre ne crisse pas");
-        assert!((volume_crissement(3.0, 5.0, 0.0) - CRISSEMENT_MAX).abs() < 1e-6, "patinage franc");
+        assert!(
+            (volume_crissement(3.0, 5.0, 0.0) - CRISSEMENT_MAX).abs() < 1e-6,
+            "patinage franc"
+        );
         assert!(volume_gravier(15.0, 0.0, 1.0) > volume_gravier(3.0, 0.0, 1.0));
         assert!(volume_gravier(15.0, 0.0, 1.0) <= GRAVIER_MAX);
         assert_eq!(volume_crissement(f32::NAN, f32::NAN, f32::NAN), 0.0);
@@ -497,7 +520,10 @@ mod tests {
             ..ralenti
         })
         .2;
-        assert!(ville < 0.003 && rapide > 4.0 * ville, "ville {ville}, voie rapide {rapide}");
+        assert!(
+            ville < 0.003 && rapide > 4.0 * ville,
+            "ville {ville}, voie rapide {rapide}"
+        );
     }
 
     #[test]
