@@ -7,6 +7,7 @@
 //! - W / S (Z / S) : établir / réduire la toile ;
 //! - 1 à 5 : Clair, Nuageux, Pluie, Tempête, Neige (transition de 8 s) ;
 //! - Tab : passer d'un navire à l'autre (barre, toile, caméra et tableau suivent) ;
+//! - E : un éclair devant la caméra (flash, trait de foudre, tonnerre si le son est branché) ;
 //! - clic droit + souris : tourner autour du navire ; molette : distance.
 //!
 //! `MCF_PRESET=tempete|clair|pluie|neige` au départ ; `MCF_CAPTURE=fichier.png` (+ `MCF_IMAGES=n`) : capture puis
@@ -14,6 +15,8 @@
 //! au départ ; `MCF_VUE=haut|pont` : vue plongeante, ou de près sur le bord (eau embarquée) ;
 //! `MCF_GOUTTES=1` : goutte de contrôle toutes les deux secondes, pour vérifier la réfraction de l'objectif ;
 //! `MCF_SUIVI=lacet,tangage,distance` : vue libre ; `MCF_NUAGES=0` : sans les nuages volumétriques ;
+//! `MCF_PLUIE=0.2` : intensité des précipitations imposée ; `MCF_ECLAIR=1` : éclair juste avant la capture ;
+//! `MCF_ECLAIRS=0` : sans éclairs naturels ; `MCF_GOUTTES=0` : sans gouttes de pluie sur l'objectif ;
 //! `MCF_GPU=1` : temps GPU moyen de chaque passe de rendu (diagnostics de Bevy), écrit à la capture ou toutes les
 //! 10 s (coût des nuages, des gouttes, des éclairs) ;
 //! `MCF_EAU_PONT=0.15` : 15 cm d'eau sur le pont au départ (essai de la vidange) ; `MCF_MESURE=secondes` : écrit les paramètres construits de chaque navire puis, chaque
@@ -77,6 +80,7 @@ fn main() {
             mesurer,
             verifier_gouttes,
             mesurer_gpu,
+            eclairs_et_gouttes,
         ),
     );
     // Après le rendu (le plugin des diagnostics s'accroche au monde du rendu).
@@ -121,7 +125,7 @@ fn mesurer_gpu(
         }
     }
     let capture: Option<u32> = std::env::var("MCF_IMAGES").ok().and_then(|v| v.parse().ok());
-    if capture.map_or(*images % 600 == 0, |n| *images == n) {
+    if capture.map_or((*images).is_multiple_of(600), |n| *images == n) {
         let mut total = 0.0;
         for (n, s, c) in sommes.iter() {
             let m = s / f64::from((*c).max(1));
@@ -355,10 +359,78 @@ fn scene(
         Ok("neige") => PresetMeteo::Neige,
         _ => PresetMeteo::Nuageux,
     };
-    demandes.write(ChangerMeteo {
-        cible: preset.etat(),
-        duree_s: 0.0,
-    });
+    let mut cible = preset.etat();
+    // `MCF_PLUIE=0.2` : intensité des précipitations imposée (pluie faible…).
+    if let Some(p) = std::env::var("MCF_PLUIE")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|p| p.is_finite())
+    {
+        cible.precipitations = p.clamp(0.0, 1.0);
+    }
+    demandes.write(ChangerMeteo { cible, duree_s: 0.0 });
+}
+
+/// Éclairs et gouttes de la démo : `E` fait tomber la foudre devant la caméra ; `MCF_ECLAIR=1` la fait tomber
+/// juste avant la capture (`MCF_IMAGES`), à la proximité `MCF_ECLAIR_PROX` (0 à 1, défaut 0,35) ;
+/// `MCF_ECLAIRS=0` coupe les éclairs naturels ; `MCF_GOUTTES=0` coupe les gouttes de pluie sur l'objectif
+/// (captures du ciel sans gouttes).
+#[allow(clippy::too_many_arguments)]
+fn eclairs_et_gouttes(
+    clavier: Res<ButtonInput<KeyCode>>,
+    flash: Res<mcf_meteo::FlashEclair>,
+    traits: Query<(&Transform, &Mesh3d), With<mcf_meteo::eclairs::TraitFoudre>>,
+    maillages: Res<Assets<Mesh>>,
+    mut images: Local<u32>,
+    mut orage: ResMut<mcf_meteo::Orage>,
+    mut gouttes: ResMut<mcf_meteo::ReglagesGouttes>,
+    cameras: Query<&GlobalTransform, With<CameraMeteo>>,
+    mut eclairs: MessageWriter<mcf_meteo::Eclair>,
+) {
+    *images += 1;
+    if *images == 1 {
+        if std::env::var("MCF_ECLAIRS").as_deref() == Ok("0") {
+            orage.eclairs = false;
+        }
+        if std::env::var("MCF_GOUTTES").as_deref() == Ok("0") {
+            gouttes.pluie = false;
+        }
+    }
+    let capture: Option<u32> = std::env::var("MCF_IMAGES").ok().and_then(|v| v.parse().ok());
+    // Relevé de l'éclair d'essai, image par image jusqu'à la capture.
+    if std::env::var("MCF_ECLAIR").as_deref() == Ok("1")
+        && capture.is_some_and(|n| *images + 3 >= n && *images <= n + 1)
+    {
+        let trait_foudre = traits.iter().next().map(|(t, m)| {
+            let sommets = maillages.get(&m.0).map_or(0, Mesh::count_vertices);
+            (t.translation, t.scale.x, sommets)
+        });
+        println!(
+            "ECLAIR image {} : eclat {:.3}, flash {:.0} lx en {:?}, trait {:?}",
+            *images,
+            orage.eclat(),
+            flash.eclairement_lux,
+            flash.position,
+            trait_foudre
+        );
+    }
+    let avant_capture =
+        std::env::var("MCF_ECLAIR").as_deref() == Ok("1") && capture.is_some_and(|n| *images + 2 == n);
+    if !(clavier.just_pressed(KeyCode::KeyE) || avant_capture) {
+        return;
+    }
+    let Ok(c) = cameras.single() else {
+        return;
+    };
+    let f = c.forward();
+    // Un peu à droite de l'axe de visée : le navire suivi occupe le centre de l'image.
+    let azimut = bevy::math::ops::atan2(f.x, -f.z).to_degrees() + 15.0;
+    // `MCF_ECLAIR_PROX` : proximité de l'éclair d'essai (0 : 3,5 km, 1 : 250 m).
+    let proximite = std::env::var("MCF_ECLAIR_PROX")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(0.35);
+    eclairs.write(orage.provoquer(proximite, azimut, true));
 }
 
 /// Tab : le navire suivant devient le navire piloté.
@@ -520,7 +592,7 @@ fn tableau(
     let gonflees = n.voiles.iter().map(|v| v.gonflement).sum::<f32>() / n.voiles.len().max(1) as f32;
     texte.0 = format!(
         // La police par défaut n'a pas les accents : texte sans caractères spéciaux.
-        "{} - {:.1} noeuds - {}\nVent {:.0} nd ({:.0} m/s) a {:.0} deg du cap - gite {:+.0} deg\nToile {:.0} % - voiles pleines a {:.0} % - barre {:+.0} deg\nHoule : vent {:.0} m/s, fetch {:.0} km\n{:.0} images/s ({:.1} ms)\nEau sur le pont : {:.2} m3 (max {:.2})\n\nQ/D barre - Z/S toile - 1-5 meteo - Tab : navire - clic droit : camera",
+        "{} - {:.1} noeuds - {}\nVent {:.0} nd ({:.0} m/s) a {:.0} deg du cap - gite {:+.0} deg\nToile {:.0} % - voiles pleines a {:.0} % - barre {:+.0} deg\nHoule : vent {:.0} m/s, fetch {:.0} km\n{:.0} images/s ({:.1} ms)\nEau sur le pont : {:.2} m3 (max {:.2})\n\nQ/D barre - Z/S toile - 1-5 meteo - Tab : navire - E : eclair - clic droit : camera",
         bateau.0,
         e.vitesse_noeuds,
         e.allure.nom(),

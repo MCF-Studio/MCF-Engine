@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use mcf_meteo::houle::PERIODE_HOULE_S;
-use mcf_meteo::orage::{Eclair, VITESSE_SON};
+use mcf_meteo::orage::{Eclair, INTERVALLE_MIN_S, VITESSE_SON};
 use mcf_meteo::rivage::params_bord;
 use mcf_meteo::son::{
     EntreesSon, FREQUENCE, PLAFOND_SORTIE, SEUIL_LIMITEUR, SynthAmbiance, calculer_entrees, limiter,
@@ -200,10 +200,14 @@ fn eclairs_seulement_pendant_l_orage() {
             assert!(o.eclat() > 0.9);
         }
     }
-    // 10 minutes d'orage : un éclair toutes les 7 à 29 s.
+    // 10 minutes d'orage fort : un éclair toutes les 4 à 20 s environ (intervalle moyen ≈ 11 s).
     assert!(instants.len() >= 20 && instants.len() <= 90, "{}", instants.len());
+    let moyen = o.intervalle_moyen(&orage);
     for w in instants.windows(2) {
-        assert!(w[1] - w[0] >= 6.9 && w[1] - w[0] <= 29.2, "{w:?}");
+        assert!(
+            w[1] - w[0] >= INTERVALLE_MIN_S - 0.11 && w[1] - w[0] <= moyen * 1.65 + 0.11,
+            "{w:?}"
+        );
     }
     // Le flash s'éteint.
     for _ in 0..10 {

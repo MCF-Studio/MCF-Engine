@@ -7,7 +7,9 @@
 //! flottaison) et son rendu (étape 5a, `McfOceanPlugin`), avec les cascades FFT de la mer du vent (étape 5b) et
 //! les vagues de bord ([`rivage`], étape 6), et enfin les nuages volumétriques traversables (étape 7,
 //! `McfNuagesPlugin`). Ambiance sonore synthétisée (mer, ressac, vent, pluie, tonnerre) et éclairs (étape 8,
-//! [`son`], [`Orage`], `McfSonPlugin` avec la feature `son`).
+//! [`son`], [`Orage`], `McfSonPlugin` avec la feature `son`), avec leur rendu (flash dans les nuages, lumière,
+//! trait de foudre : module `eclairs`, installé par `McfNuagesPlugin`) et les gouttes sur l'objectif sous la pluie
+//! (module `gouttes`).
 //! Sans la feature `rendu`, aucune dépendance au rendu : le serveur dédié peut piloter la météo et la diffuser.
 //! L'étape suivante (banc d'essai) est décrite dans `mcf/docs/meteo.md`.
 //!
@@ -38,6 +40,8 @@ pub mod ciel_nuages;
 pub mod coques;
 #[cfg(feature = "rendu")]
 pub mod eclaboussures;
+#[cfg(feature = "rendu")]
+pub mod eclairs;
 #[cfg(feature = "rendu")]
 pub mod embruns;
 pub mod etat;
@@ -76,8 +80,12 @@ pub use coques::{CoqueEtanche, ProfilCoque};
 #[cfg(feature = "rendu")]
 pub use eclaboussures::{EclaboussuresPluie, ReglagesEclaboussures};
 #[cfg(feature = "rendu")]
+pub use eclairs::{FlashEclair, McfEclairsPlugin, ReglagesEclairs};
+#[cfg(feature = "rendu")]
 pub use embruns::{Embruns, EmbrunsVagues, ReglagesEmbruns};
 pub use etat::{EtatMeteo, PresetMeteo};
+#[cfg(feature = "rendu")]
+pub use gouttes::{GouttesObjectif, ReglagesGouttes};
 pub use houle::Ocean;
 #[cfg(feature = "rendu")]
 pub use materiau_meteo::{MateriauMeteo, McfMateriauMeteoPlugin, ObjetMeteo, materiau_meteo, materiau_objet};

@@ -9,6 +9,11 @@
 // chaque texel est pondéré par la ressemblance entre SA profondeur (celle que la marche a utilisée) et celle du
 // pixel (filtre bilatéral). Si aucun texel ne ressemble au pixel (objet plus fin qu'un texel), on prend le texel
 // le plus ressemblant. Les profondeurs des texels de la tuile sont lues une fois par groupe (mémoire partagée).
+//
+// Avec le MSAA, la composition se fait par échantillon : un pixel au bord d'une voile mêle des échantillons de
+// voile et de ciel. Le filtre suit l'échantillon 0 ; pour les échantillons d'une autre profondeur, une seconde
+// valeur filtrée avec LEUR profondeur est écrite dans `sortie_autre`, et `sortie_masque` dit quels échantillons
+// la prennent. Sans cela, il restait un liseré clair d'un pixel autour des voiles sous un ciel d'orage sombre.
 
 import bevy_render::view::View;
 
@@ -19,17 +24,22 @@ import bevy_render::view::View;
 @else
 @group(0) @binding(2) var profondeur: texture_depth_2d;
 @group(0) @binding(3) var sortie: texture_storage_2d<rgba16float, write>;
+@if(MULTISAMPLED)
+@group(0) @binding(4) var sortie_autre: texture_storage_2d<rgba16float, write>;
+@if(MULTISAMPLED)
+@group(0) @binding(5) var sortie_masque: texture_storage_2d<r32uint, write>;
 
 // Tuile de 8 × 8 pixels : à l'échelle ≤ 1, ses texels de nuages tiennent dans 12 × 12 (8 + bords + arrondis).
 const COTE_TUILE: i32 = 12;
 var<workgroup> texels: array<vec4<f32>, 144>;
 var<workgroup> distances: array<f32, 144>;
-var<workgroup> origine_tuile: vec2<i32>;
 
 // Écart toléré entre profondeurs, en logarithme de la distance : 0,08 ≈ 8 % de distance relative.
 const SIGMA_LOG: f32 = 0.08;
 // Distance donnée au ciel (profondeur nulle en Z inversé) : plus loin que toute géométrie.
 const DISTANCE_CIEL: f32 = 1.0e7;
+// Écart (logarithme de la distance) au-delà duquel un échantillon MSAA prend la seconde valeur (≈ 10 %).
+const SEUIL_ECHANTILLON: f32 = 0.1;
 
 fn lire_profondeur(c: vec2<i32>) -> f32 {
     return textureLoad(profondeur, c, 0);
@@ -67,6 +77,73 @@ fn chapeau(x: f32) -> f32 {
     return max(0.0, 1.0 - abs(x));
 }
 
+// Tente 3 × 3 : moyenne de deux lectures bilinéaires à ± un demi texel (comme l'ancienne composition), chaque
+// texel pondéré par la ressemblance de sa profondeur avec `log_cible`.
+fn filtrer(c: vec2<f32>, base: vec2<i32>, origine: vec2<i32>, log_cible: f32) -> vec4<f32> {
+    var somme = vec4(0.0);
+    var poids = 0.0;
+    var meilleur = vec4(0.0, 0.0, 0.0, 1.0);
+    var ecart_meilleur = 1.0e9;
+    for (var j = -1; j <= 1; j++) {
+        for (var i = -1; i <= 1; i++) {
+            let t = base + vec2(i, j);
+            let k_ = vec2<f32>(t);
+            let w_spatial = 0.5 * (chapeau(c.x - 1.0 - k_.x) + chapeau(c.x - k_.x))
+                * 0.5 * (chapeau(c.y - 1.0 - k_.y) + chapeau(c.y - k_.y));
+            if w_spatial <= 0.0 {
+                continue;
+            }
+            let local = clamp(t - origine, vec2(0), vec2(COTE_TUILE - 1));
+            let indice = local.y * COTE_TUILE + local.x;
+            let ecart = abs(log(distances[indice]) - log_cible);
+            let w = w_spatial * exp(-0.5 * (ecart * ecart) / (SIGMA_LOG * SIGMA_LOG));
+            somme += w * texels[indice];
+            poids += w;
+            if ecart < ecart_meilleur {
+                ecart_meilleur = ecart;
+                meilleur = texels[indice];
+            }
+        }
+    }
+    if poids > 1.0e-4 {
+        return somme / poids;
+    }
+    return meilleur;
+}
+
+// MSAA : échantillons dont la profondeur s'écarte de celle de l'échantillon 0 (bit `s` du masque), et valeur
+// filtrée pour le plus éloigné d'entre eux (deux surfaces par pixel suffisent au bord d'un objet).
+@if(MULTISAMPLED)
+fn echantillons(q: vec2<i32>, pixel: vec2<i32>, c: vec2<f32>, base: vec2<i32>, origine: vec2<i32>,
+    log_pixel: f32, valeur: vec4<f32>) {
+    let n = i32(textureNumSamples(profondeur));
+    var masque = 0u;
+    var log_autre = log_pixel;
+    var ecart_max = 0.0;
+    for (var s = 1; s < n; s++) {
+        let l = log(distance_vue(vec2<f32>(pixel) + 0.5, textureLoad(profondeur, pixel, s)));
+        let ecart = abs(l - log_pixel);
+        if ecart > SEUIL_ECHANTILLON {
+            masque |= 1u << u32(s);
+            if ecart > ecart_max {
+                ecart_max = ecart;
+                log_autre = l;
+            }
+        }
+    }
+    var autre = valeur;
+    if masque != 0u {
+        autre = filtrer(c, base, origine, log_autre);
+    }
+    textureStore(sortie_autre, q, autre);
+    textureStore(sortie_masque, q, vec4(masque, 0u, 0u, 0u));
+}
+
+@else
+fn echantillons(q: vec2<i32>, pixel: vec2<i32>, c: vec2<f32>, base: vec2<i32>, origine: vec2<i32>,
+    log_pixel: f32, valeur: vec4<f32>) {
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn agrandir(
     @builtin(global_invocation_id) id: vec3<u32>,
@@ -95,40 +172,10 @@ fn agrandir(
         return;
     }
     let pixel = vec2<i32>(view.viewport.xy) + q;
-    let d_pixel = distance_vue(vec2<f32>(pixel) + 0.5, lire_profondeur(pixel));
-    let log_pixel = log(d_pixel);
-
-    // Tente 3 × 3 : moyenne de deux lectures bilinéaires à ± un demi texel (comme l'ancienne composition).
+    let log_pixel = log(distance_vue(vec2<f32>(pixel) + 0.5, lire_profondeur(pixel)));
     let c = (vec2<f32>(q) + 0.5) * echelle;
     let base = vec2<i32>(floor(c));
-    var somme = vec4(0.0);
-    var poids = 0.0;
-    var meilleur = vec4(0.0, 0.0, 0.0, 1.0);
-    var ecart_meilleur = 1.0e9;
-    for (var j = -1; j <= 1; j++) {
-        for (var i = -1; i <= 1; i++) {
-            let t = base + vec2(i, j);
-            let k_ = vec2<f32>(t);
-            let w_spatial = 0.5 * (chapeau(c.x - 1.0 - k_.x) + chapeau(c.x - k_.x))
-                * 0.5 * (chapeau(c.y - 1.0 - k_.y) + chapeau(c.y - k_.y));
-            if w_spatial <= 0.0 {
-                continue;
-            }
-            let local = clamp(t - origine, vec2(0), vec2(COTE_TUILE - 1));
-            let indice = local.y * COTE_TUILE + local.x;
-            let ecart = abs(log(distances[indice]) - log_pixel);
-            let w = w_spatial * exp(-0.5 * (ecart * ecart) / (SIGMA_LOG * SIGMA_LOG));
-            somme += w * texels[indice];
-            poids += w;
-            if ecart < ecart_meilleur {
-                ecart_meilleur = ecart;
-                meilleur = texels[indice];
-            }
-        }
-    }
-    var valeur = meilleur;
-    if poids > 1.0e-4 {
-        valeur = somme / poids;
-    }
+    let valeur = filtrer(c, base, origine, log_pixel);
     textureStore(sortie, q, valeur);
+    echantillons(q, pixel, c, base, origine, log_pixel, valeur);
 }

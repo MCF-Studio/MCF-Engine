@@ -184,6 +184,8 @@ impl Plugin for McfPrecipitationsPlugin {
                     .chain()
                     .after(MiseAJourMeteo),
             );
+        // Gouttes de pluie sur l'objectif des caméras qui portent `GouttesObjectif`.
+        app.add_plugins(crate::gouttes::McfGouttesPlugin);
         crate::eclaboussures::construire(app);
     }
 

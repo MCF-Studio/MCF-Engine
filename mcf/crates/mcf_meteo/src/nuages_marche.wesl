@@ -29,7 +29,9 @@ import bevy_pbr::render::utils::sample_cube_dir;
 @group(0) @binding(6) var echantillonneur: sampler;
 @group(0) @binding(7) var sortie: texture_storage_2d<rgba16float, write>; // rgb = lumière, a = transmittance
 @group(0) @binding(8) var<uniform> r: ParamsReprojection;
-@group(0) @binding(9) var sortie_distance: texture_storage_2d<r32float, write>; // distance moyenne des nuages (m)
+// r = distance moyenne des nuages (m), g = distance de la scène où la marche s'est arrêtée (1e9 : ciel), pour
+// que la reconstruction ne borne un pixel qu'avec des blocs de même profondeur.
+@group(0) @binding(9) var sortie_distance: texture_storage_2d<rg32float, write>;
 // Nuages vus depuis la caméra dans les 6 directions du cube (rgb = lumière non exposée, a = transmittance), pour
 // les reflets et la lumière ambiante (voir `ciel_nuages.rs`). Une face par image.
 @group(0) @binding(10) var sortie_ciel: texture_storage_2d_array<rgba16float, write>;
@@ -46,9 +48,9 @@ struct ParamsReprojection {
     r1: u32,
 };
 
-fn ecrire(bloc: vec2<u32>, couleur: vec4<f32>, distance: f32) {
+fn ecrire(bloc: vec2<u32>, couleur: vec4<f32>, distance: f32, distance_scene: f32) {
     textureStore(sortie, bloc, couleur);
-    textureStore(sortie_distance, bloc, vec4(distance, 0.0, 0.0, 0.0));
+    textureStore(sortie_distance, bloc, vec4(distance, distance_scene, 0.0, 0.0));
 }
 
 fn hg(c: f32, g: f32) -> f32 {
@@ -144,14 +146,15 @@ fn marcher(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let gigue = fract(52.9829189 * fract(dot(vec2<f32>(pixel), vec2(0.06711056, 0.00583715))));
     var loin = 0.0;
-    let nuages = marcher_rayon(camera, dir, distance_scene, gigue, &loin);
-    ecrire(id.xy, vec4(nuages.rgb * view.exposure, nuages.a), loin);
+    let nuages = marcher_rayon(camera, dir, distance_scene, gigue, 1.0, &loin);
+    ecrire(id.xy, vec4(nuages.rgb * view.exposure, nuages.a), loin, distance_scene);
 }
 
 // Marche le long d'un rayon : renvoie la lumière diffusée (non exposée) et la transmittance ; `loin` reçoit la
-// distance moyenne des nuages (pour la reprojection).
-fn marcher_rayon(camera: vec3<f32>, dir: vec3<f32>, distance_scene: f32, gigue: f32, loin_sortie: ptr<function, f32>)
-    -> vec4<f32> {
+// distance moyenne des nuages (pour la reprojection). `force_eclair` : part du flash d'un éclair à ajouter (0 pour
+// le cube de ciel, marché une face par image : un flash de 0,1 s n'y éclairerait qu'une face au hasard).
+fn marcher_rayon(camera: vec3<f32>, dir: vec3<f32>, distance_scene: f32, gigue: f32, force_eclair: f32,
+    loin_sortie: ptr<function, f32>) -> vec4<f32> {
 
     // Intersection avec la couche (Terre plate, suffisant à cette échelle).
     var t_entree = 0.0;
@@ -190,6 +193,9 @@ fn marcher_rayon(camera: vec3<f32>, dir: vec3<f32>, distance_scene: f32, gigue: 
     let amb_haut = ciel * p.soleil_lux * (0.15 + 0.85 * saturate(p.soleil_direction.y * 2.0 + 0.15))
         * 0.12 * p.ambiance;
     let amb_bas = amb_haut * mix(vec3(0.45, 0.48, 0.55), vec3(0.22, 0.23, 0.26), p.precipitations);
+    // Éclair : lumière diffusée autour de son point d'origine (décroissance sur ~900 m, la masse du nuage
+    // l'éteint), plus une faible part sur toute la couche. Isotrope : éclairement / 4π.
+    let eclair = p.eclair.w * force_eclair / (4.0 * PI);
 
     var diffusion = vec3(0.0);
     var tr = 1.0;
@@ -230,7 +236,11 @@ fn marcher_rayon(camera: vec3<f32>, dir: vec3<f32>, distance_scene: f32, gigue: 
                 cn *= 0.5;
             }
             let hn = saturate((pos.y - p.bas) / (p.haut - p.bas));
-            let ls = soleil * s * poudre + mix(amb_bas, amb_haut, hn);
+            var ls = soleil * s * poudre + mix(amb_bas, amb_haut, hn);
+            if eclair > 0.0 {
+                let r = length(pos - p.eclair.xyz);
+                ls += vec3(0.82, 0.87, 1.0) * eclair * (exp(-r / 900.0) + 0.02);
+            }
             let ti = exp(-sigma * pas);
             diffusion += tr * (ls - ls * ti);
             somme_dist += t * tr * (1.0 - ti);
@@ -274,6 +284,6 @@ fn marcher_ciel(@builtin(global_invocation_id) id: vec3<u32>) {
     dir = normalize(dir);
     let gigue = fract(52.9829189 * fract(dot(vec2<f32>(id.xy), vec2(0.06711056, 0.00583715))));
     var loin = 0.0;
-    let nuages = marcher_rayon(view.world_position, dir, 1e9, gigue, &loin);
+    let nuages = marcher_rayon(view.world_position, dir, 1e9, gigue, 0.0, &loin);
     textureStore(sortie_ciel, id.xy, r.face_ciel, nuages);
 }

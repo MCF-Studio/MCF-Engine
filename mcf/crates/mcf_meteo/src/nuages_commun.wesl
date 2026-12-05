@@ -30,6 +30,8 @@ struct ParamsNuages {
     distance_max: f32,
     distance_fondu: f32,
     r0: f32,
+    // Flash d'un éclair : xyz = position (m), w = éclairement au cœur (lux), 0 hors flash.
+    eclair: vec4<f32>,
 }
 
 fn hachage(x_in: u32) -> u32 {
