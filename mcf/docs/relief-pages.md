@@ -1,7 +1,7 @@
 # E-24 — Relief en pages : regrouper les 15 625 tuiles de relief
 
 Spec d'Engine, 2026-12-06. Crate : `mcf_carte` (lecture et écriture du dossier de carte). Statut : **étape 0 faite
-(mesure, § 1 bis) : hypothèse confirmée, spec gardée** ; **étape 1 faite** (§ 7 bis) ; étape 2 à faire.
+(mesure, § 1 bis) : hypothèse confirmée, spec gardée** ; **étape 1 faite** (§ 7 bis, PR #124) ; **étape 2 faite** (§ 7 ter) ; étape 3 à faire.
 
 ## 1. Problème mesuré
 
@@ -198,6 +198,30 @@ Code : `mcf_carte/src/relief_fichiers.rs` (nouveau), `manifeste.rs`, `io.rs`.
   pour `--essai` dans un autre dossier), `preparer_migration` (+ journal), `basculer` (manifeste v2),
   `finir_migration` (contrôle SHA-256 puis suppression), `migrer` (tout). Empreintes : crate `sha2` 0.11, déjà dans
   l'arbre de dépendances (rustls / spki), donc aucune nouvelle crate.
+
+## 7 ter. Étape 2 : outil et essai sur une copie (2026-12-06, ≈ 19 h 15)
+
+Outil : `cargo run -p mcf_carte --example migrer_relief -- <dossier> [--essai | --finir]` (profil dev). Même machine
+qu'au § 1 bis. Valeurs brutes d'un seul passage chacune, données à chaud (la carte venait d'être lue).
+
+| Mesure | Valeur |
+|---|---|
+| `--essai` sur la carte du jeu (lecture seule, pages dans `%TEMP%`, puis supprimées) | 17 172 ms, 0 écart |
+| Copie de `carte/` vers `I:\cargo-cibleselief-mesure\copie-carte-e24` | 15 625 fichiers de relief copiés |
+| `--essai` sur la copie | 14 880 ms, 0 écart |
+| Migration réelle de la copie : lecture v1 de contrôle | 1 374 ms (grille 8 001 × 8 001) |
+| Étapes 1 à 4 (tuiles lues avec empreintes, 256 pages écrites, relues, comparées, journal) | 9 755 ms |
+| Étape 5 (manifeste v2) | 1 ms |
+| Étape 6 (contrôle SHA-256 et suppression de 15 625 tuiles, journal) | 5 158 ms |
+| Relecture v2 de contrôle (`lire_codes`) | **112 ms** |
+| Grille avant / après | **identique code par code** (64 016 001 codes) |
+| `Carte::ouvrir` complet de la copie v2, à chaud | **301 ms** (2 536 à 2 999 ms en v1, § 1 bis) |
+
+- Tailles : tuiles 28,97 Mo (15 625 fichiers), pages 26,81 Mo (256 fichiers), dossier `relief/` final 30 Mo
+  (taille sur disque).
+- La migration écrit les pages sur un seul fil (encodage PNG + `sync_all` par page). 10 s pour un outil lancé une
+  fois : pas d'optimisation prévue.
+- Ce n'est pas la mesure à froid : elle vient à l'étape 3 (§ 8).
 
 ## 8. Mesure à froid
 
