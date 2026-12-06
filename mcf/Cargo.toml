@@ -42,6 +42,7 @@ mcf_navire = { path = "crates/mcf_navire", default-features = false }
 mcf_godot = { path = "crates/mcf_godot" }
 mcf_scene = { path = "crates/mcf_scene" }
 mcf_ui = { path = "crates/mcf_ui" }
+mcf_vegetation = { path = "crates/mcf_vegetation" }
 mcf_vehicule = { path = "crates/mcf_vehicule", default-features = false }
 mcf_vol = { path = "crates/mcf_vol", default-features = false }
 

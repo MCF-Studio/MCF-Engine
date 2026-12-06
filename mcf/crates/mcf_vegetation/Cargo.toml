@@ -1,0 +1,15 @@
+[package]
+name = "mcf_vegetation"
+description = "Placement déterministe de la végétation par zones (forêts, maquis, herbe) : pur Rust, sans rendu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Pas de Bevy ni de rendu : le serveur dédié calcule les mêmes instances (collisions des troncs).
+thiserror.workspace = true
+
+[lints]
+workspace = true
