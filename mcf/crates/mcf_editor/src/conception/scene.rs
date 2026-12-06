@@ -19,6 +19,13 @@ use mcf_carte::{
     relief::{self, Relief},
 };
 use mcf_geo::{Maillage, P2, polygone};
+// Maillage du terrain : celui de `mcf_monde` (la 3D du terrain est dessinée par `mcf_monde::rendu`, le Plan ici).
+#[cfg(any(test, feature = "mesures"))]
+pub use mcf_monde::rendu::maillage_morceau_3d;
+pub use mcf_monde::rendu::recentrer;
+#[cfg(any(test, feature = "mesures"))]
+use mcf_monde::rendu::teinte_terrain;
+use mcf_monde::rendu::{self as monde_rendu, lin_f, tangente, tangente_sol};
 
 use super::{COUCHE_3D, COUCHE_PLAN, Edition, Projet, textures::Surfaces};
 
@@ -82,37 +89,15 @@ struct Tampon {
     idx: Vec<u32>,
 }
 
-/// Tangente d'une surface de normale `n` dont la texture avance selon `u` (direction monde) et `v` : `u` projeté sur
-/// la surface, `w` tel que `w · (n × t)` pointe vers les `v` croissants (convention MikkTSpace de Bevy).
 /// Côté des morceaux du bâti (m).
 const MORCEAU_BATI_M: f64 = 512.0;
 /// Distance au-delà de laquelle la 3D ne dessine plus le bâti en blocs (m).
 pub const PORTEE_BATI_M: f32 = 4500.0;
 
-fn tangente(n: Vec3, u: Vec3, v: Vec3) -> [f32; 4] {
-    let mut t = (u - n * n.dot(u)).normalize_or_zero();
-    if t == Vec3::ZERO {
-        t = n.any_orthonormal_vector();
-    }
-    let w = if n.cross(t).dot(v) >= 0.0 { 1.0 } else { -1.0 };
-    [t.x, t.y, t.z, w]
-}
-
-/// Tangente d'une surface plaquée vue du dessus (u = +X, v = +Z).
-fn tangente_sol(n: Vec3) -> [f32; 4] {
-    tangente(n, Vec3::X, Vec3::Z)
-}
-
 /// Couleur sRGB 8 bits → couleur linéaire de sommet.
 fn lin(c: [u8; 3], a: f32) -> [f32; 4] {
     let l = Color::srgb_u8(c[0], c[1], c[2]).to_linear();
     [l.red, l.green, l.blue, a]
-}
-
-/// Couleur sRGB flottante → couleur linéaire de sommet.
-fn lin_f(c: [f32; 3]) -> [f32; 4] {
-    let l = Color::srgb(c[0], c[1], c[2]).to_linear();
-    [l.red, l.green, l.blue, 1.0]
 }
 
 impl Tampon {
@@ -359,12 +344,15 @@ fn reconstruire(
         // Courbes de niveau du Plan : un maillage de lignes par morceau, construit avec lui (elles étaient
         // redessinées une à une à chaque image, des centaines de milliers de segments sur une grande carte).
         let pas_courbes = d.terrain.nx.max(d.terrain.nz).div_ceil(400).max(1);
-        let grottes: Vec<&mcf_carte::paysage::GeoGrotte> = d.grottes.values().collect();
-        for (m, xs, zs) in morceaux_terrain(&d.terrain) {
+        // La 3D du terrain est dessinée par `mcf_monde::rendu` (module `terrain_fin`) ; ici, le Plan seul.
+        for decoupe in monde_rendu::morceaux_terrain(&d.terrain) {
+            let (m, xs, zs) = (Morceau(decoupe.x0, decoupe.z0), decoupe.xs, decoupe.zs);
             if !sol.touche(&rect_morceau(&d.terrain, m)) {
                 continue;
             }
-            let (plan, trois_d) = maillage_morceau(&d.terrain, &xs, &zs, eau, &grottes);
+            let plan = monde_rendu::maillage_plan(&d.terrain, &xs, &zs, |h, n| {
+                lin_f(relief::couleur_plan(h, n, eau))
+            });
             let e = ajouter(
                 &mut commands,
                 Partie::Terrain,
@@ -375,20 +363,6 @@ fn reconstruire(
             commands
                 .entity(e)
                 .insert((m, super::sol_peint::EmpriseTerrain(m.0, m.1)));
-            let (mesh, transform) = recentrer(trois_d);
-            let e = ajouter(
-                &mut commands,
-                Partie::Terrain,
-                mesh,
-                surfaces.herbe.clone(),
-                COUCHE_3D,
-            );
-            commands.entity(e).insert((
-                m,
-                transform,
-                super::terrain_fin::portee_grossier(),
-                super::sol_peint::EmpriseTerrain(m.0, m.1),
-            ));
             let zone = relief::Zone {
                 x0: m.0,
                 z0: m.1,
@@ -552,80 +526,13 @@ fn reconstruire(
     edition.duree_scene_ms = debut.elapsed().as_secs_f64() * 1000.0;
 }
 
-/// Rectangle `(min, max)` (m) d'un morceau de terrain grossier.
+/// Rectangle `(min, max)` (m) d'un morceau de terrain (Plan).
 fn rect_morceau(t: &Relief, m: Morceau) -> [P2; 2] {
-    let tuile = super::terrain_fin::TUILE;
-    let x1 = (m.0 + tuile).min(t.nx.saturating_sub(1));
-    let z1 = (m.1 + tuile).min(t.nz.saturating_sub(1));
-    [t.position(m.0, m.1), t.position(x1, z1)]
+    monde_rendu::rect_morceau(t, m.0, m.1)
 }
 
-/// Morceaux du terrain grossier : `TUILE` échantillons de côté (même découpage que les tuiles fines, pour que chaque
-/// tuile fine remplace exactement son morceau grossier), avec les échantillons affichés. Au plus ~1024 échantillons
-/// par côté de carte sont affichés : au-delà, la grille est sous-échantillonnée (le relief source et le terrain final
-/// restent à pleine résolution, et la 3D proche est à pleine résolution, `terrain_fin`).
-fn morceaux_terrain(t: &Relief) -> Vec<(Morceau, Vec<usize>, Vec<usize>)> {
-    let mut v = Vec::new();
-    if t.nx < 2 || t.nz < 2 {
-        return v;
-    }
-    let pas = t.nx.max(t.nz).div_ceil(1024).max(1);
-    let tuile = super::terrain_fin::TUILE;
-    let mut z0 = 0;
-    while z0 + 1 < t.nz {
-        let z1 = (z0 + tuile).min(t.nz - 1);
-        let mut x0 = 0;
-        while x0 + 1 < t.nx {
-            let x1 = (x0 + tuile).min(t.nx - 1);
-            let xs: Vec<usize> = echantillons(x1 - x0 + 1, pas)
-                .into_iter()
-                .map(|i| x0 + i)
-                .collect();
-            let zs: Vec<usize> = echantillons(z1 - z0 + 1, pas)
-                .into_iter()
-                .map(|i| z0 + i)
-                .collect();
-            v.push((Morceau(x0, z0), xs, zs));
-            x0 = x1;
-        }
-        z0 = z1;
-    }
-    v
-}
-
-/// Ramène les sommets d'un maillage autour de son centre et rend le `Transform` qui le replace. Indispensable avec
-/// `VisibilityRange` : le fondu calculé par la carte graphique mesure la distance à l'**origine** de l'objet, pas à sa
-/// boîte ; un morceau aux sommets en coordonnées du monde (origine au centre de la carte) serait jugé à des kilomètres.
-pub fn recentrer(mut mesh: Mesh) -> (Mesh, Transform) {
-    use bevy::mesh::VertexAttributeValues;
-    let mut centre = Vec3::ZERO;
-    if let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
-        && !pos.is_empty()
-    {
-        let (mut min, mut max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-        for p in pos.iter() {
-            min = min.min(Vec3::from(*p));
-            max = max.max(Vec3::from(*p));
-        }
-        centre = (min + max) / 2.0;
-        for p in pos.iter_mut() {
-            *p = (Vec3::from(*p) - centre).to_array();
-        }
-    }
-    (mesh, Transform::from_translation(centre))
-}
-
-/// Échantillons d'un axe de `0` à `n - 1` au pas `pas` (le dernier toujours inclus).
-fn echantillons(n: usize, pas: usize) -> Vec<usize> {
-    (0..n)
-        .step_by(pas)
-        .chain((!(n - 1).is_multiple_of(pas)).then_some(n - 1))
-        .collect()
-}
-
-/// Maillages (Plan, 3D) d'un morceau de terrain : échantillons `xs` × `zs` du relief.
-/// Les triangles de la 3D dont le centre est dans le volume d'une grotte de `grottes` sont retirés (entrée percée) ;
-/// le Plan garde tout.
+/// Maillages (Plan, 3D) d'un morceau de terrain en une passe (mesures et tests d'équivalence).
+#[cfg(any(test, feature = "mesures"))]
 pub fn maillage_morceau(
     t: &Relief,
     xs: &[usize],
@@ -633,127 +540,9 @@ pub fn maillage_morceau(
     eau: Option<f64>,
     grottes: &[&mcf_carte::paysage::GeoGrotte],
 ) -> (Mesh, Mesh) {
-    let (plan, trois_d) = construire_morceau::<true>(t, xs, zs, eau, grottes);
-    (plan.expect("le Plan est demandé"), trois_d)
-}
-
-/// Maillage d'une tuile fine exclusivement 3D, sans couleurs ni buffers du Plan.
-pub fn maillage_morceau_3d(
-    t: &Relief,
-    xs: &[usize],
-    zs: &[usize],
-    eau: Option<f64>,
-    grottes: &[&mcf_carte::paysage::GeoGrotte],
-) -> Mesh {
-    construire_morceau::<false>(t, xs, zs, eau, grottes).1
-}
-
-fn construire_morceau<const PLAN: bool>(
-    t: &Relief,
-    xs: &[usize],
-    zs: &[usize],
-    eau: Option<f64>,
-    grottes: &[&mcf_carte::paysage::GeoGrotte],
-) -> (Option<Mesh>, Mesh) {
-    let (nx, nz) = (xs.len(), zs.len());
-    let mut pos = Vec::with_capacity(nx * nz);
-    let mut nor = Vec::with_capacity(nx * nz);
-    let mut col_plan = Vec::with_capacity(if PLAN { nx * nz } else { 0 });
-    let mut col_3d = Vec::with_capacity(nx * nz);
-    let mut uv = Vec::with_capacity(nx * nz);
-    let mut tan = Vec::with_capacity(nx * nz);
-    for &iz in zs {
-        for &ix in xs {
-            let p = t.position(ix, iz);
-            let h = f64::from(t.h[t.index(ix, iz)]);
-            let n = t.normale(p);
-            pos.push([p[0] as f32, h as f32, p[1] as f32]);
-            nor.push(n.map(|c| c as f32));
-            if PLAN {
-                col_plan.push(lin_f(relief::couleur_plan(h, n, eau)));
-            }
-            col_3d.push(lin_f(teinte_terrain(h, n, eau)));
-            uv.push([p[0] as f32, p[1] as f32]);
-            tan.push(tangente_sol(Vec3::new(n[0] as f32, n[1] as f32, n[2] as f32)));
-        }
-    }
-    let mut idx = Vec::with_capacity((nx - 1) * (nz - 1) * 6);
-    for j in 0..nz - 1 {
-        for i in 0..nx - 1 {
-            let a = (j * nx + i) as u32;
-            let b = a + 1;
-            let c = a + nx as u32;
-            let d = c + 1;
-            // Face avant vers +Y (sens direct vu du dessus avec +Z vers le bas de l'écran).
-            idx.extend_from_slice(&[a, c, b, b, c, d]);
-        }
-    }
-    // Grottes qui touchent ce morceau : seuls leurs triangles sont testés.
-    let rect = [t.position(xs[0], zs[0]), t.position(xs[nx - 1], zs[nz - 1])];
-    let proches: Vec<&mcf_carte::paysage::GeoGrotte> = grottes
-        .iter()
-        .copied()
-        .filter(|g| {
-            g.englobant(g.demi_largeur + 1.0)
-                .is_some_and(|r| se_touchent(&r, &rect))
-        })
-        .collect();
-    let plan = PLAN.then(|| {
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos.clone())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor.clone())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col_plan)
-            .with_inserted_indices(Indices::U32(idx.clone()))
-    });
-    let idx_3d: Vec<u32> = if proches.is_empty() {
-        idx
-    } else {
-        idx.as_chunks::<3>()
-            .0
-            .iter()
-            .filter(|tri| {
-                let c = tri.iter().fold([0.0f64; 3], |s, &k| {
-                    let p = pos[k as usize];
-                    [
-                        s[0] + f64::from(p[0]),
-                        s[1] + f64::from(p[1]),
-                        s[2] + f64::from(p[2]),
-                    ]
-                });
-                let (p, h) = ([c[0] / 3.0, c[2] / 3.0], c[1] / 3.0);
-                !proches.iter().any(|g| g.perce(p, h, 0.3))
-            })
-            .flatten()
-            .copied()
-            .collect()
-    };
-    // Le Plan n'a pas de texture : UV et tangentes seulement pour la 3D.
-    let trois_d = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col_3d)
-        .with_inserted_indices(Indices::U32(idx_3d))
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tan);
-    (plan, trois_d)
-}
-
-/// Teinte 3D du terrain (multiplie la texture d'herbe) : plus sèche en altitude, minérale dans les pentes fortes,
-/// sombre et vaseuse sous l'eau. L'estompage vient de l'éclairage, pas de la teinte.
-fn teinte_terrain(h: f64, n: [f64; 3], eau: Option<f64>) -> [f32; 3] {
-    if eau.is_some_and(|e| h < e) {
-        return [0.55, 0.52, 0.42];
-    }
-    // Teinte d'altitude du plan, ramenée à son maximum (on garde la nuance, pas la luminosité).
-    let c = relief::couleur_plan(h, [0.0, 1.0, 0.0], None);
-    let m = c[0].max(c[1]).max(c[2]).max(1e-3);
-    let alt = c.map(|x| 0.55 + 0.45 * x / m);
-    // Pente : 0 à plat, 1 à la verticale ; la roche apparaît à partir d'environ 30°.
-    let pente = (1.0 - n[1].clamp(0.0, 1.0)) as f32;
-    let t = ((pente - 0.12) / 0.3).clamp(0.0, 1.0);
-    let t = t * t * (3.0 - 2.0 * t);
-    let roche = [0.78, 0.70, 0.62];
-    [0, 1, 2].map(|k| alt[k] * (1.0 - t) + roche[k] * t)
+    monde_rendu::maillage_morceau(t, xs, zs, eau, grottes, |h, n| {
+        lin_f(relief::couleur_plan(h, n, eau))
+    })
 }
 
 /// Teinte des façades d'une famille (multiplie l'enduit) : la couleur du plan, désaturée et éclaircie en pastel pour
@@ -859,9 +648,13 @@ mod tests {
                     let reference = reference_maillage_terrain::maillage_morceau(&t, &xs, &zs, eau, &grottes);
                     let double = maillage_morceau(&t, &xs, &zs, eau, &grottes);
                     let seul = maillage_morceau_3d(&t, &xs, &zs, eau, &grottes);
+                    let plan = monde_rendu::maillage_plan(&t, &xs, &zs, |h, n| {
+                        lin_f(relief::couleur_plan(h, n, eau))
+                    });
                     assert!(reference.0 == double.0, "Plan différent");
                     assert!(reference.1 == double.1, "3D double différente");
                     assert!(reference.1 == seul, "3D seule différente");
+                    assert!(reference.0 == plan, "Plan seul différent");
                     if !grottes.is_empty() {
                         assert!(
                             seul.indices().expect("triangles").len()
@@ -872,36 +665,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    /// `w · (n × t)` doit pointer vers les `v` croissants, sinon les cartes de normales sont inversées.
-    fn bitangente(n: Vec3, t: [f32; 4]) -> Vec3 {
-        n.cross(Vec3::new(t[0], t[1], t[2])) * t[3]
-    }
-
-    #[test]
-    fn tangente_du_sol_suit_les_uv_monde() {
-        let t = tangente_sol(Vec3::Y);
-        assert_eq!([t[0], t[1], t[2]], [1.0, 0.0, 0.0]);
-        assert!(bitangente(Vec3::Y, t).abs_diff_eq(Vec3::Z, 1e-6));
-        // Pente : la tangente reste dans la surface.
-        let n = Vec3::new(0.6, 0.8, 0.0);
-        let t = tangente_sol(n);
-        assert!(Vec3::new(t[0], t[1], t[2]).dot(n).abs() < 1e-6);
-    }
-
-    #[test]
-    fn tangente_dun_mur_descend_avec_v() {
-        let n = Vec3::Z;
-        let t = tangente(n, Vec3::X, Vec3::NEG_Y);
-        assert!(bitangente(n, t).abs_diff_eq(Vec3::NEG_Y, 1e-6));
-    }
-
-    #[test]
-    fn teinte_du_terrain_devient_minerale_dans_les_pentes() {
-        let plat = teinte_terrain(10.0, [0.0, 1.0, 0.0], None);
-        let raide = teinte_terrain(10.0, [0.8, 0.6, 0.0], None);
-        assert!(plat[1] > plat[0], "herbe : vert dominant {plat:?}");
-        assert!(raide[0] >= raide[1], "pente : roche {raide:?}");
     }
 }
