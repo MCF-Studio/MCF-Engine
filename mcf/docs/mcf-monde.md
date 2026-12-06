@@ -223,3 +223,20 @@ Mesures brutes (carte du jeu, 32 × 32 km, pas de 4 m, profil dev `opt-level = 1
 233 ms ; `Monde::depuis_carte` 68 ms ; 340 identifiants, aucun en double ; 4 176 triangles de route ;
 160 000 requêtes hauteur + nature en 42 ms (0,27 µs par point). Commande : test ignoré `carte_du_jeu`
 (`MCF_CARTE_JEU=<dossier>`).
+
+## Étape 3, partie 1 : ce qui est fait (2026-12-06, PR #107)
+
+- Module `mcf_monde::rendu` (feature `rendu`) : `maillage.rs` (maillages des morceaux, repris de
+  `conception/scene.rs`) et `terrain.rs` (terrain grossier sur toute la carte + tuiles fines autour de l'œil, repris
+  de `terrain_fin.rs`). **Écart avec la proposition** : pas encore de `McfMondePlugin` ni de `BlocMonde` ;
+  `McfTerrainPlugin<S: SourceTerrain>` lit le terrain dans une ressource de l'hôte, qui signale les zones modifiées
+  (`TerrainRendu::signaler`) et place l'œil (`TerrainRendu::oeil`). `MondeCharge(Arc<Monde>)` implémente
+  `SourceTerrain` pour le jeu. Couches de rendu et matériau : `TerrainRendu::couches`, `TerrainRendu::materiau`.
+- L'éditeur dessine sa 3D avec ce module et garde le Plan (stylisé, courbes de niveau, voile). Son matériau (météo +
+  revêtement) se branche par `EmpriseTerrain` de chaque morceau.
+- Preuve : captures avant / après identiques dans l'éditeur (vue large, ville, ras du sol, Plan) ; clippy
+  `-D warnings` et tests de `mcf_monde` (avec et sans `rendu`) et de `mcf_editor` verts.
+
+Reste pour la partie 2 : revêtement des routes et peinture du sol dans `mcf_monde::rendu` (tableaux de textures,
+tampon des routes par tuile, carte de peinture, matériau `mcf_meteo::MateriauMeteo`), lus depuis `Monde` pour le jeu
+et depuis la carte en cours d'édition pour l'éditeur. Grottes : à brancher quand `Monde` les porte (étape 2).
