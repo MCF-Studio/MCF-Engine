@@ -223,6 +223,46 @@ qu'au § 1 bis. Valeurs brutes d'un seul passage chacune, données à chaud (la 
   fois : pas d'optimisation prévue.
 - Ce n'est pas la mesure à froid : elle vient à l'étape 3 (§ 8).
 
+## 7 quater. Étape 4, point 3 : outils Python adaptés (2026-12-06, ≈ 19 h 45)
+
+`I:\Aa_MCF_Studio\orchestre\carte\outils\commun.py` (hors git ; ancienne version gardée à côté :
+`commun.v1-avant-e24.py`) :
+- `manifeste` lit et valide la version (1 ou 2) et les bornes du moteur (`manifeste.rs`), lecture plafonnée à 1 Mio.
+- `lire_relief` (v1 ou v2) et `lire_zone(gx0, gz0, gx1, gz1)` : même ordre que le lecteur Rust (z puis x, le dernier
+  fichier lu gagne sur un bord partagé), taille plafonnée avant lecture, dimensions et type vérifiés, liens refusés,
+  carte v2 avec un `t_*.png` refusée (message qui nomme `--finir`).
+- `ecrire_codes(carte, M, codes, zone)` : zone = rectangle d'échantillons ou masque booléen. Chaque fichier qui
+  contient un échantillon de la zone (bords partagés compris) est réécrit en entier, en écriture atomique (fichier
+  temporaire, `fsync`, `os.replace`). Refus si le manifeste a changé depuis la lecture. Le manifeste n'est jamais
+  écrit.
+- `ecrire_tuile` garde son sens : la tuile en v1, la page qui la contient en v2.
+- Passés à la nouvelle interface : `appliquer.py` (`ecrire_codes` avec le masque des échantillons changés) et
+  `alavak\outils\plan_zone.py` (`lire_zone`). `pentes\c6\reporter_engine.py` (report fait le 05/12) garde
+  `ecrire_tuile`.
+- `mcf\outils\kavala\adapter_relief_naturel.py` (non suivi) lit les tuiles directement mais écrit par l'éditeur
+  (commandes à distance). Sur une carte v2, sa lecture échoue (fichier absent) sans rien écrire. À passer à
+  `lire_zone` s'il resert.
+
+Essai (référence : nouvel exemple `cargo run -p mcf_carte --example relief_codes -- <dossier> <sortie.u16>`, codes
+lus par `Carte::ouvrir`). Zone écrite : 8 662 échantillons, sur un coin de 4 pages, un bord de tuile dans une page,
+un échantillon seul sur un bord de page, les coins nord-ouest et sud-est de la carte (pages partielles). Un passage
+chacun, données à chaud.
+
+| Mesure | Copie v2 (`copie-carte-e24`) | Copie v1 neuve (`copie-carte-v1-commun`) |
+|---|---|---|
+| `lire_relief` contre `Carte::ouvrir` | 0 écart (1,6 s) | 0 écart (42,1 s) |
+| `lire_zone`, 20 rectangles au hasard | 0 écart | 0 écart |
+| Fichiers écrits | 7 pages en 0,13 s | 14 tuiles en 0,12 s |
+| `Carte::ouvrir` après écriture contre l'attendu | 0 écart (0 hors zone) | 0 écart (0 hors zone) |
+| Relecture par `commun.py` | 0 écart | 0 écart |
+| Fichiers temporaires restants | 0 | 0 |
+| Carte v2 + un `t_*.png` | `lire_relief` et `ecrire_codes` refusent | sans objet |
+
+- `appliquer.py --ecrire` sur la copie v2 a ensuite remis le relief d'origine (7 pages) : `Carte::ouvrir` donne
+  0 écart avec la grille d'avant l'essai.
+- `Carte::ouvrir` de la copie v1 neuve : 10 673 ms au 1er passage (fichiers neufs), 1 499 ms au 2e.
+- Non testé : écriture coupée au milieu (l'écriture atomique repose sur `os.replace`).
+
 ## 8. Mesure à froid
 
 Mesure principale : après un redémarrage du PC, première ouverture (geste d'Aroun, regroupé avec ses autres
