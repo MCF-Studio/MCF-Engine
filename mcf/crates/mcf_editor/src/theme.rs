@@ -537,6 +537,76 @@ pub fn bouton_principal(ui: &mut Ui, texte: &str) -> Response {
     )
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Cartes
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Carte repliable (un composant de l'inspecteur) : fond de surface, bord fin, en-tête cliquable (chevron, icône,
+/// titre) et, si `retirable`, une croix à droite. Ouverte par défaut, état gardé par `id`. Renvoie `true` si la
+/// croix est cliquée : l'appelant retire alors le composant.
+pub fn carte_repliable(
+    ui: &mut Ui,
+    id: impl egui::AsIdSalt,
+    icone: &str,
+    titre: &str,
+    retirable: bool,
+    contenu: impl FnOnce(&mut Ui),
+) -> bool {
+    let mut retirer = false;
+    egui::Frame::new()
+        .fill(couleur::SURFACE)
+        .stroke(Stroke::new(1.0, couleur::BORD))
+        .corner_radius(6)
+        .inner_margin(Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let id = ui.make_persistent_id(id);
+            let mut etat =
+                egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+            let chevron = if etat.is_open() {
+                crate::icones::CHEVRON_BAS
+            } else {
+                crate::icones::CHEVRON_DROITE
+            };
+            ui.horizontal(|ui| {
+                let entete = ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("{chevron}  {icone}  {titre}"))
+                            .font(police_titre(13.0))
+                            .color(couleur::TEXTE),
+                    )
+                    .selectable(false)
+                    .sense(Sense::click()),
+                );
+                if entete.clicked() {
+                    etat.toggle(ui);
+                }
+                if retirable {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(crate::icones::FERMER).color(couleur::TEXTE_FAIBLE),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text("Retirer ce composant")
+                            .clicked()
+                        {
+                            retirer = true;
+                        }
+                    });
+                }
+            });
+            etat.show_body_unindented(ui, |ui| {
+                ui.add_space(espace::XS);
+                contenu(ui);
+            });
+        });
+    ui.add_space(6.0);
+    retirer
+}
+
 /// Séparateur vertical fin, pour grouper les boutons d'une barre.
 pub fn separateur_vertical(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(9.0, 20.0), Sense::hover());

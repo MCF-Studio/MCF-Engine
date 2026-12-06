@@ -56,6 +56,7 @@ pub struct EtatUi {
     choix_modele: Option<CibleModele>,
     choix_instance: bool,
     recherche: String,
+    filtre_scenes: String,
     section: usize,
     famille: usize,
     replies: HashSet<IdEntite>,
@@ -258,77 +259,173 @@ fn barre_haut(racine: &mut egui::Ui, ed: &mut Editeur, cam: Option<&Transform>) 
         });
 }
 
+/// Ce que le menu « Ajouter » peut créer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ajout {
+    Vide,
+    Modele,
+    Instance,
+    Lumiere(GenreLumiere),
+    Camera,
+    Apparition,
+    Zone,
+    Collision,
+}
+
+/// Menu « Ajouter » : tuiles rangées par genre.
 fn menu_ajouter(ui: &mut egui::Ui, ed: &mut Editeur, cam: Option<&Transform>) {
+    ui.set_width(300.0);
+    let groupes: [(&str, &[(Ajout, &str, &str, &str)]); 3] = [
+        (
+            "Objets",
+            &[
+                (
+                    Ajout::Vide,
+                    icones::COMPOSANT,
+                    "Entité vide",
+                    "Entité sans composant (sert de groupe)",
+                ),
+                (
+                    Ajout::Modele,
+                    icones::OBJET,
+                    "Modèle",
+                    "Un modèle de la bibliothèque",
+                ),
+                (
+                    Ajout::Instance,
+                    icones::PAQUET,
+                    "Prefab",
+                    "Une autre scène du projet, en instance",
+                ),
+            ],
+        ),
+        (
+            "Lumières et caméra",
+            &[
+                (
+                    Ajout::Lumiere(GenreLumiere::Point),
+                    icones::LUMIERE,
+                    "Ponctuelle",
+                    "Lumière ponctuelle",
+                ),
+                (
+                    Ajout::Lumiere(GenreLumiere::Spot),
+                    icones::CIBLE,
+                    "Spot",
+                    "Spot orienté vers le bas",
+                ),
+                (
+                    Ajout::Lumiere(GenreLumiere::Soleil),
+                    icones::SOLEIL,
+                    "Soleil",
+                    "Lumière directionnelle",
+                ),
+                (
+                    Ajout::Camera,
+                    icones::CAMERA,
+                    "Caméra",
+                    "Caméra principale de la scène",
+                ),
+            ],
+        ),
+        (
+            "Jeu",
+            &[
+                (
+                    Ajout::Apparition,
+                    icones::APPARITION,
+                    "Apparition",
+                    "Point d'apparition d'un joueur",
+                ),
+                (
+                    Ajout::Zone,
+                    icones::ZONE,
+                    "Zone",
+                    "Zone de déclenchement (boîte de 2 m)",
+                ),
+                (
+                    Ajout::Collision,
+                    icones::COLLISION,
+                    "Collision",
+                    "Obstacle en boîte de 1 m",
+                ),
+            ],
+        ),
+    ];
+    let mut clic = None;
+    for (titre, elements) in groupes {
+        theme::titre_section(ui, titre, None);
+        if let Some(a) = theme::tuiles(ui, elements, |_| false, 84.0) {
+            clic = Some(a);
+        }
+    }
+    let Some(clic) = clic else { return };
     let position = point_vise(cam);
     let nouvelle = |nom: &str| {
         let mut e = Entite::nouvelle(nom);
         e.position = position;
         e
     };
-    let mut ajout = None;
-    if ui.button("Entité vide").clicked() {
-        ajout = Some(nouvelle("Entité"));
-    }
-    if ui.button("Modèle de la bibliothèque…").clicked() {
-        ed.ui.choix_modele = Some(CibleModele::Ajouter);
-    }
-    if ui.button("Instance d'une scène (prefab)…").clicked() {
-        ed.ui.choix_instance = true;
-    }
-    ui.separator();
-    for (genre, nom) in [
-        (GenreLumiere::Point, "Lumière ponctuelle"),
-        (GenreLumiere::Spot, "Spot"),
-        (GenreLumiere::Soleil, "Soleil"),
-    ] {
-        if ui.button(nom).clicked() {
-            let mut e = nouvelle(nom);
+    let ajout = match clic {
+        Ajout::Vide => Some(nouvelle("Entité")),
+        Ajout::Modele => {
+            ed.ui.choix_modele = Some(CibleModele::Ajouter);
+            None
+        }
+        Ajout::Instance => {
+            ed.ui.choix_instance = true;
+            None
+        }
+        Ajout::Lumiere(genre) => {
+            let mut e = nouvelle(match genre {
+                GenreLumiere::Point => "Lumière ponctuelle",
+                g => libelle_lumiere(g),
+            });
             e.position[1] += if genre == GenreLumiere::Soleil { 10.0 } else { 2.5 };
             if genre != GenreLumiere::Point {
                 // Vers le bas, en biais.
                 e.rotation = Quat::from_euler(EulerRot::YXZ, 0.6, -1.0, 0.0).to_array();
             }
             e.lumiere = Some(Lumiere::defaut(genre));
-            ajout = Some(e);
+            Some(e)
         }
-    }
-    if ui.button("Caméra").clicked() {
-        let mut e = nouvelle("Caméra");
-        e.position[1] += 1.7;
-        e.camera = Some(CameraScene {
-            principale: true,
-            ..default()
-        });
-        ajout = Some(e);
-    }
-    ui.separator();
-    if ui.button("Point d'apparition").clicked() {
-        let mut e = nouvelle("Apparition");
-        e.apparition = Some(Apparition::default());
-        ajout = Some(e);
-    }
-    if ui.button("Zone de déclenchement").clicked() {
-        let mut e = nouvelle("Zone");
-        e.position[1] += 1.0;
-        e.collision = Some(Collision {
-            forme: Forme::Boite { taille: [2.0; 3] },
-            genre: GenreCollision::Declencheur,
-        });
-        ajout = Some(e);
-    }
-    if ui.button("Collision (boîte)").clicked() {
-        let mut e = nouvelle("Collision");
-        e.position[1] += 0.5;
-        e.collision = Some(Collision {
-            forme: Forme::Boite { taille: [1.0; 3] },
-            genre: GenreCollision::Statique,
-        });
-        ajout = Some(e);
-    }
+        Ajout::Camera => {
+            let mut e = nouvelle("Caméra");
+            e.position[1] += 1.7;
+            e.camera = Some(CameraScene {
+                principale: true,
+                ..default()
+            });
+            Some(e)
+        }
+        Ajout::Apparition => {
+            let mut e = nouvelle("Apparition");
+            e.apparition = Some(Apparition::default());
+            Some(e)
+        }
+        Ajout::Zone => {
+            let mut e = nouvelle("Zone");
+            e.position[1] += 1.0;
+            e.collision = Some(Collision {
+                forme: Forme::Boite { taille: [2.0; 3] },
+                genre: GenreCollision::Declencheur,
+            });
+            Some(e)
+        }
+        Ajout::Collision => {
+            let mut e = nouvelle("Collision");
+            e.position[1] += 0.5;
+            e.collision = Some(Collision {
+                forme: Forme::Boite { taille: [1.0; 3] },
+                genre: GenreCollision::Statique,
+            });
+            Some(e)
+        }
+    };
     if let Some(e) = ajout {
         ed.doc.ajouter(e);
-        ui.close();
     }
+    ui.close();
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -338,10 +435,21 @@ fn menu_ajouter(ui: &mut egui::Ui, ed: &mut Editeur, cam: Option<&Transform>) {
 fn liste_scenes(ui: &mut egui::Ui, ed: &mut Editeur) {
     theme::titre_panneau(ui, "Scènes du projet", |_| {});
     let Some(projet) = &ed.doc.projet else {
-        ui.colored_label(egui::Color32::from_rgb(240, 110, 100), "Aucun projet ouvert.");
+        theme::message(ui, theme::Sens::Erreur, "Aucun projet ouvert.");
         return;
     };
-    ui.small(projet.racine().display().to_string());
+    theme::astuce(ui, projet.racine().display().to_string());
+    if ed.doc.liste.len() > 6 {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(icones::CHERCHER).color(theme::couleur::TEXTE_FAIBLE));
+            ui.add(
+                egui::TextEdit::singleline(&mut ed.ui.filtre_scenes)
+                    .hint_text("Chercher une scène")
+                    .desired_width(f32::INFINITY),
+            );
+        });
+    }
+    let filtre = ed.ui.filtre_scenes.trim().to_lowercase();
     let mut a_ouvrir = None;
     egui::ScrollArea::vertical()
         .id_salt("liste_scenes")
@@ -349,11 +457,26 @@ fn liste_scenes(ui: &mut egui::Ui, ed: &mut Editeur) {
         .auto_shrink([false, true])
         .show(ui, |ui| {
             if ed.doc.liste.is_empty() {
-                ui.weak("Aucune scène : créez-en une ci-dessous.");
+                theme::astuce(ui, "Aucune scène : créez-en une ci-dessous.");
             }
-            for id in &ed.doc.liste {
+            for id in ed
+                .doc
+                .liste
+                .iter()
+                .filter(|id| filtre.is_empty() || id.contains(&filtre))
+            {
                 let actif = ed.doc.ouverte.as_deref() == Some(id.as_str());
-                if ui.selectable_label(actif, id).clicked() && !actif {
+                let texte = egui::RichText::new(format!("{}  {id}", icones::SCENE)).color(if actif {
+                    theme::couleur::ACCENT_CLAIR
+                } else {
+                    theme::couleur::TEXTE_DOUX
+                });
+                let r = ui.add(
+                    egui::Button::selectable(actif, (texte, egui::Atom::grow()))
+                        .min_size(egui::vec2(ui.available_width(), 24.0))
+                        .wrap_mode(egui::TextWrapMode::Truncate),
+                );
+                if r.clicked() && !actif {
                     a_ouvrir = Some(id.clone());
                 }
             }
@@ -365,16 +488,18 @@ fn liste_scenes(ui: &mut egui::Ui, ed: &mut Editeur) {
             ed.doc.ouvrir(&id);
         }
     }
+    ui.add_space(theme::espace::XS);
     ui.horizontal(|ui| {
         filtrer_ident(&mut ed.ui.nouvel_id, true);
+        let ok = id_scene_sur(&ed.ui.nouvel_id);
+        let creer = ui.add_enabled_ui(ok, |ui| theme::bouton_outil(ui, icones::AJOUTER, "Créer", false));
         ui.add(
             egui::TextEdit::singleline(&mut ed.ui.nouvel_id)
                 .hint_text("dossier/nom_de_scene")
-                .desired_width(150.0),
+                .desired_width(f32::INFINITY),
         );
-        let ok = id_scene_sur(&ed.ui.nouvel_id);
-        if ui
-            .add_enabled(ok, egui::Button::new("Créer"))
+        if creer
+            .inner
             .on_hover_text("Nouvelle scène vide (a-z, 0-9, _ et -, / pour un sous-dossier)")
             .clicked()
         {
@@ -396,24 +521,31 @@ fn liste_scenes(ui: &mut egui::Ui, ed: &mut Editeur) {
                 ui.add(
                     egui::TextEdit::singleline(&mut ed.ui.autre_id)
                         .hint_text("nouvel identifiant")
-                        .desired_width(200.0),
+                        .desired_width(f32::INFINITY),
                 );
                 let ok = id_scene_sur(&ed.ui.autre_id);
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(ok, egui::Button::new("Renommer"))
+                        .add_enabled_ui(ok, |ui| theme::bouton_outil(ui, icones::TRACE, "Renommer", false))
+                        .inner
                         .on_hover_text("Les instances de cette scène dans le projet sont mises à jour.")
                         .clicked()
                     {
                         let id = std::mem::take(&mut ed.ui.autre_id);
                         ed.doc.renommer(&id);
                     }
-                    if ui.add_enabled(ok, egui::Button::new("Dupliquer")).clicked() {
+                    if ui
+                        .add_enabled_ui(ok, |ui| {
+                            theme::bouton_outil(ui, icones::COPIER, "Dupliquer", false)
+                        })
+                        .inner
+                        .on_hover_text("Copie la scène ouverte sous le nouvel identifiant.")
+                        .clicked()
+                    {
                         let id = std::mem::take(&mut ed.ui.autre_id);
                         ed.doc.dupliquer(&id);
                     }
-                    if ui
-                        .button("🗑 Supprimer")
+                    if theme::bouton_outil(ui, icones::SUPPRIMER, "Supprimer", false)
                         .on_hover_text(
                             "Déplacée dans .corbeille/ du projet ; refusé si la scène sert de prefab.",
                         )
@@ -423,13 +555,16 @@ fn liste_scenes(ui: &mut egui::Ui, ed: &mut Editeur) {
                     }
                 });
                 if !ed.doc.scene.nom.is_empty() {
-                    ui.horizontal(|ui| {
-                        ui.label("Nom affiché");
-                        let r = ui.add(egui::TextEdit::singleline(&mut ed.doc.scene.nom).char_limit(MAX_NOM));
-                        if r.changed() {
-                            ed.doc.toucher();
-                        }
+                    let r = theme::reglage(ui, "Nom affiché", |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut ed.doc.scene.nom)
+                                .char_limit(MAX_NOM)
+                                .desired_width(f32::INFINITY),
+                        )
                     });
+                    if r.changed() {
+                        ed.doc.toucher();
+                    }
                 }
             });
     }
@@ -486,28 +621,46 @@ fn fenetre_confirmation(ctx: &egui::Context, ed: &mut Editeur) {
 // Hiérarchie
 // ---------------------------------------------------------------------------------------------------------------
 
+/// Icône d'une entité selon son composant principal.
 fn icone(e: &Entite) -> &'static str {
     if e.instance.is_some() {
-        "📦"
+        icones::PAQUET
     } else if e.modele.is_some() {
-        "🔷"
-    } else if e.lumiere.is_some() {
-        "💡"
+        icones::OBJET
+    } else if let Some(l) = &e.lumiere {
+        match l.genre {
+            GenreLumiere::Soleil => icones::SOLEIL,
+            GenreLumiere::Spot => icones::CIBLE,
+            GenreLumiere::Point => icones::LUMIERE,
+        }
     } else if e.camera.is_some() {
-        "🎥"
+        icones::CAMERA
     } else if e.apparition.is_some() {
-        "🚩"
-    } else if e.collision.is_some() {
-        "▣"
+        icones::APPARITION
+    } else if let Some(c) = &e.collision {
+        if c.genre == GenreCollision::Declencheur {
+            icones::ZONE
+        } else {
+            icones::COLLISION
+        }
     } else {
-        "○"
+        icones::COMPOSANT
     }
 }
 
+/// Retrait d'un niveau de la hiérarchie (px).
+const RETRAIT: f32 = 14.0;
+
 fn hierarchie(ui: &mut egui::Ui, ed: &mut Editeur) {
-    theme::titre_section(ui, "Hiérarchie", None);
+    theme::titre_section(
+        ui,
+        "Hiérarchie",
+        Some(
+            "Glisser une ligne sur une autre : reparenter.\nGlisser dans le vide : remettre à la racine.\nClic droit : monter, descendre, dupliquer, supprimer.",
+        ),
+    );
     if let Some(e) = &ed.doc.erreur_dependances {
-        ui.colored_label(egui::Color32::from_rgb(240, 110, 100), format!("Prefabs : {e}"));
+        theme::message(ui, theme::Sens::Erreur, format!("Prefabs : {e}"));
     }
     let doc = &ed.doc;
     let mut enfants: HashMap<Option<IdEntite>, Vec<usize>> = HashMap::new();
@@ -519,8 +672,21 @@ fn hierarchie(ui: &mut egui::Ui, ed: &mut Editeur) {
         .id_salt("hierarchie")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            if doc.scene.entites.is_empty() {
-                ui.weak("Scène vide : « ➕ Ajouter » en haut.");
+            ui.spacing_mut().item_spacing.y = 1.0;
+            if doc.ouverte.is_none() {
+                theme::etat_vide(
+                    ui,
+                    icones::SCENE,
+                    "Aucune scène ouverte",
+                    "Choisissez ou créez une scène au-dessus.",
+                );
+            } else if doc.scene.entites.is_empty() {
+                theme::etat_vide(
+                    ui,
+                    icones::AJOUTER,
+                    "Scène vide",
+                    "« Ajouter » dans la barre du haut.",
+                );
             }
             for &i in enfants.get(&None).map(Vec::as_slice).unwrap_or(&[]) {
                 ligne(ui, doc, &enfants, i, 0, &ed.ui.replies, &mut actions);
@@ -533,8 +699,8 @@ fn hierarchie(ui: &mut egui::Ui, ed: &mut Editeur) {
             if reste.dnd_hover_payload::<IdEntite>().is_some() {
                 ui.painter().rect_stroke(
                     reste.rect,
-                    2.0,
-                    egui::Stroke::new(1.0, egui::Color32::GRAY),
+                    4.0,
+                    egui::Stroke::new(1.0, theme::couleur::BORD_FORT),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -585,21 +751,65 @@ fn ligne(
     let e = &doc.scene.entites[i];
     let sous = enfants.get(&Some(e.id)).map(Vec::as_slice).unwrap_or(&[]);
     let replie = replies.contains(&e.id);
-    ui.horizontal(|ui| {
-        ui.add_space(profondeur as f32 * 14.0);
+    let choisie = doc.selection == Some(e.id);
+    let rangee = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.add_space(profondeur as f32 * RETRAIT);
         if sous.is_empty() {
             ui.add_space(18.0);
-        } else if ui.small_button(if replie { "+" } else { "−" }).clicked() {
-            actions.push(Action::Replier(e.id));
-        }
-        let texte = if e.visible {
-            format!("{} {}", icone(e), e.nom)
         } else {
-            format!("{} {} (masquée)", icone(e), e.nom)
+            let chevron = if replie {
+                icones::CHEVRON_DROITE
+            } else {
+                icones::CHEVRON_BAS
+            };
+            if ui
+                .add_sized(
+                    [18.0, 22.0],
+                    egui::Button::new(egui::RichText::new(chevron).color(theme::couleur::TEXTE_FAIBLE))
+                        .frame(false),
+                )
+                .on_hover_text(if replie { "Déplier" } else { "Replier" })
+                .clicked()
+            {
+                actions.push(Action::Replier(e.id));
+            }
+        }
+        let couleur_icone = if choisie {
+            theme::couleur::ACCENT_CLAIR
+        } else if e.visible {
+            theme::couleur::ACCENT
+        } else {
+            theme::couleur::TEXTE_FAIBLE
         };
-        let r = ui.add(
-            egui::Button::selectable(doc.selection == Some(e.id), texte).sense(egui::Sense::click_and_drag()),
+        let couleur_nom = if e.visible {
+            theme::couleur::TEXTE
+        } else {
+            theme::couleur::TEXTE_FAIBLE
+        };
+        let mut texte = egui::text::LayoutJob::default();
+        let police = egui::FontId::proportional(13.5);
+        texte.append(
+            icone(e),
+            0.0,
+            egui::TextFormat::simple(police.clone(), couleur_icone),
         );
+        texte.append(&e.nom, 8.0, egui::TextFormat::simple(police.clone(), couleur_nom));
+        if !e.visible {
+            texte.append(
+                icones::OEIL_BARRE,
+                8.0,
+                egui::TextFormat::simple(police, theme::couleur::TEXTE_FAIBLE),
+            );
+        }
+        // L'atome extensible à droite garde le texte à gauche sur toute la largeur.
+        let r = ui.add(
+            egui::Button::selectable(choisie, (texte, egui::Atom::grow()))
+                .min_size(egui::vec2(ui.available_width(), 22.0))
+                .wrap_mode(egui::TextWrapMode::Truncate)
+                .sense(egui::Sense::click_and_drag()),
+        );
+        let r = if e.visible { r } else { r.on_hover_text("Masquée") };
         r.dnd_set_drag_payload(e.id);
         if r.clicked() || r.drag_started() {
             actions.push(Action::Selectionner(e.id));
@@ -609,8 +819,8 @@ fn ligne(
         {
             ui.painter().rect_stroke(
                 r.rect,
-                2.0,
-                egui::Stroke::new(1.5, egui::Color32::from_rgb(214, 132, 52)),
+                4.0,
+                egui::Stroke::new(1.5, theme::couleur::ACCENT),
                 egui::StrokeKind::Outside,
             );
         }
@@ -620,11 +830,11 @@ fn ligne(
             actions.push(Action::Reparenter(*p, Some(e.id)));
         }
         r.context_menu(|ui| {
-            if ui.button("Monter").clicked() {
+            if ui.button(format!("{}  Monter", icones::FLECHE_HAUT)).clicked() {
                 actions.push(Action::Deplacer(e.id, -1));
                 ui.close();
             }
-            if ui.button("Descendre").clicked() {
+            if ui.button(format!("{}  Descendre", icones::FLECHE_BAS)).clicked() {
                 actions.push(Action::Deplacer(e.id, 1));
                 ui.close();
             }
@@ -632,22 +842,40 @@ fn ligne(
                 actions.push(Action::Reparenter(e.id, None));
                 ui.close();
             }
-            if ui.button("Dupliquer (Ctrl+D)").clicked() {
+            if ui
+                .button(format!("{}  Dupliquer (Ctrl+D)", icones::COPIER))
+                .clicked()
+            {
                 actions.push(Action::Dupliquer(e.id));
                 ui.close();
             }
             if let Some(s) = &e.instance
-                && ui.button("Ouvrir la scène source").clicked()
+                && ui
+                    .button(format!("{}  Ouvrir la scène source", icones::DOSSIER_OUVERT))
+                    .clicked()
             {
                 actions.push(Action::OuvrirSource(s.clone()));
                 ui.close();
             }
-            if ui.button("Supprimer (Suppr)").clicked() {
+            ui.separator();
+            if ui
+                .button(format!("{}  Supprimer (Suppr)", icones::SUPPRIMER))
+                .clicked()
+            {
                 actions.push(Action::Supprimer(e.id));
                 ui.close();
             }
         });
     });
+    // Guides fins : un trait vertical par niveau parent, au droit de son chevron.
+    let rect = rangee.response.rect;
+    for k in 0..profondeur {
+        let x = rect.left() + k as f32 * RETRAIT + 9.0;
+        ui.painter().line_segment(
+            [egui::pos2(x, rect.top() - 1.0), egui::pos2(x, rect.bottom())],
+            egui::Stroke::new(1.0, theme::couleur::BORD_FORT),
+        );
+    }
     if !replie {
         for &j in sous {
             ligne(ui, doc, enfants, j, profondeur + 1, replies, actions);
@@ -659,17 +887,21 @@ fn ligne(
 // Inspecteur
 // ---------------------------------------------------------------------------------------------------------------
 
+/// Trois champs x / y / z côte à côte sur la largeur restante.
 fn vec3(ui: &mut egui::Ui, v: &mut [f32; 3], vitesse: f64, min: f32, max: f32) -> bool {
     let mut change = false;
     ui.horizontal(|ui| {
-        for (c, nom) in v.iter_mut().zip(["x", "y", "z"]) {
-            ui.label(nom);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let largeur = ((ui.available_width() - 8.0) / 3.0).max(40.0);
+        for (c, nom) in v.iter_mut().zip(["x ", "y ", "z "]) {
             change |= ui
-                .add(
+                .add_sized(
+                    [largeur, ui.spacing().interact_size.y],
                     egui::DragValue::new(c)
                         .speed(vitesse)
                         .range(min..=max)
-                        .max_decimals(4),
+                        .max_decimals(4)
+                        .prefix(nom),
                 )
                 .changed();
         }
@@ -677,123 +909,154 @@ fn vec3(ui: &mut egui::Ui, v: &mut [f32; 3], vitesse: f64, min: f32, max: f32) -
     change
 }
 
+/// Bouton discret d'une ligne d'actions de l'inspecteur.
+fn petit_bouton(ui: &mut egui::Ui, icone: &str, texte: &str) -> egui::Response {
+    ui.add(egui::Button::new(format!("{icone}  {texte}")).small())
+}
+
 fn inspecteur(ui: &mut egui::Ui, ed: &mut Editeur) {
-    theme::titre_panneau(ui, "Inspecteur", |_| {});
     let noms_scenes = ed.doc.liste.clone();
     let biblio = ed.biblio.as_ref();
     let mut ouvrir_choix_modele = false;
     let mut ouvrir_source = None;
     let Some(e) = ed.doc.selection_mut() else {
-        ui.weak("Sélectionnez une entité (hiérarchie ou clic dans la vue).");
+        theme::titre_panneau(ui, "Inspecteur", |_| {});
+        theme::etat_vide(
+            ui,
+            icones::SELECTION,
+            "Rien de sélectionné",
+            "Cliquez une entité dans la hiérarchie ou dans la vue.",
+        );
         return;
     };
     let avant = e.clone();
-    ui.horizontal(|ui| {
-        ui.label("Nom");
-        ui.add(egui::TextEdit::singleline(&mut e.nom).char_limit(MAX_NOM));
-    });
-    ui.small(format!("Identifiant {}", e.id));
-    ui.checkbox(&mut e.visible, "Visible");
 
-    egui::CollapsingHeader::new("Transformation")
-        .default_open(true)
-        .show(ui, |ui| {
-            ui.label("Position (m)");
-            vec3(ui, &mut e.position, 0.05, -1.0e6, 1.0e6);
-            ui.label("Rotation (degrés : lacet, tangage, roulis)");
+    // En-tête : icône du composant principal, nom modifiable, identifiant, visibilité.
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(icone(e))
+                .size(20.0)
+                .color(theme::couleur::ACCENT),
+        );
+        ui.add(
+            egui::TextEdit::singleline(&mut e.nom)
+                .char_limit(MAX_NOM)
+                .font(theme::police_titre(15.0))
+                .desired_width(f32::INFINITY),
+        );
+    });
+    ui.horizontal(|ui| {
+        theme::astuce(ui, format!("Identifiant {}", e.id));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.checkbox(&mut e.visible, "Visible");
+        });
+    });
+    ui.add_space(theme::espace::S);
+
+    theme::carte_repliable(
+        ui,
+        "transformation",
+        icones::DEPLACER,
+        "Transformation",
+        false,
+        |ui| {
+            theme::reglage(ui, "Position (m)", |ui| {
+                vec3(ui, &mut e.position, 0.05, -1.0e6, 1.0e6)
+            });
             let q = Quat::from_array(e.rotation).normalize();
             let (y, x, z) = q.to_euler(EulerRot::YXZ);
             let mut angles = [y.to_degrees(), x.to_degrees(), z.to_degrees()];
-            if vec3(ui, &mut angles, 0.5, -360.0, 360.0) {
+            if theme::reglage(ui, "Rotation (°)", |ui| {
+                vec3(ui, &mut angles, 0.5, -360.0, 360.0)
+            }) {
                 let [y, x, z] = angles.map(f32::to_radians);
                 e.rotation = Quat::from_euler(EulerRot::YXZ, y, x, z).normalize().to_array();
             }
-            ui.label("Échelle");
-            vec3(ui, &mut e.echelle, 0.01, 0.001, 1000.0);
+            theme::astuce(ui, "Rotation : x = lacet, y = tangage, z = roulis.");
+            theme::reglage(ui, "Échelle", |ui| vec3(ui, &mut e.echelle, 0.01, 0.001, 1000.0));
             ui.horizontal(|ui| {
-                if ui.small_button("Au sol").clicked() {
+                if petit_bouton(ui, icones::FLECHE_BAS, "Au sol").clicked() {
                     e.position[1] = 0.0;
                 }
-                if ui.small_button("Rotation nulle").clicked() {
+                if petit_bouton(ui, icones::TOURNER, "Rotation nulle").clicked() {
                     e.rotation = [0.0, 0.0, 0.0, 1.0];
                 }
-                if ui.small_button("Échelle 1").clicked() {
+                if petit_bouton(ui, icones::AJUSTER, "Échelle 1").clicked() {
                     e.echelle = [1.0; 3];
                 }
             });
-        });
+        },
+    );
 
     // Modèle.
     if let Some(m) = e.modele.clone() {
-        egui::CollapsingHeader::new("🔷 Modèle")
-            .default_open(true)
-            .show(ui, |ui| {
-                match biblio.and_then(|b| b.chercher_id(&m)) {
-                    Some(o) => {
-                        ui.label(&o.nom);
-                        ui.small(&o.fichier);
-                    }
-                    None => {
-                        ui.colored_label(
-                            egui::Color32::from_rgb(240, 110, 100),
-                            format!("« {m} » absent de la bibliothèque"),
-                        );
-                    }
+        let retirer = theme::carte_repliable(ui, "modele", icones::OBJET, "Modèle", true, |ui| {
+            match biblio.and_then(|b| b.chercher_id(&m)) {
+                Some(o) => {
+                    ui.label(egui::RichText::new(&o.nom).color(theme::couleur::TEXTE));
+                    theme::astuce(ui, &o.fichier);
                 }
-                ui.horizontal(|ui| {
-                    if ui.button("Changer…").clicked() {
-                        ouvrir_choix_modele = true;
-                    }
-                    if ui.button("Retirer").clicked() {
-                        e.modele = None;
-                    }
-                });
-            });
+                None => {
+                    theme::message(
+                        ui,
+                        theme::Sens::Erreur,
+                        format!("« {m} » absent de la bibliothèque"),
+                    );
+                }
+            }
+            if petit_bouton(ui, icones::BIBLIOTHEQUE, "Changer…").clicked() {
+                ouvrir_choix_modele = true;
+            }
+        });
+        if retirer {
+            e.modele = None;
+        }
     }
 
     // Lumière.
     if let Some(l) = &mut e.lumiere {
-        let mut retirer = false;
-        egui::CollapsingHeader::new("💡 Lumière")
-            .default_open(true)
-            .show(ui, |ui| {
-                egui::ComboBox::from_label("Genre")
-                    .selected_text(libelle_lumiere(l.genre))
-                    .show_ui(ui, |ui| {
-                        for g in [GenreLumiere::Point, GenreLumiere::Spot, GenreLumiere::Soleil] {
-                            ui.selectable_value(&mut l.genre, g, libelle_lumiere(g));
-                        }
-                    });
-                ui.horizontal(|ui| {
-                    ui.label("Couleur");
-                    ui.color_edit_button_rgb(&mut l.couleur);
-                });
-                let (unite, max) = if l.genre == GenreLumiere::Soleil {
-                    ("lux", MAX_LUX)
-                } else {
-                    ("lumens", MAX_LUMENS)
-                };
-                ui.add(
-                    egui::Slider::new(&mut l.intensite, 0.0..=max)
-                        .logarithmic(true)
-                        .text(format!("Intensité ({unite})")),
-                );
-                if l.genre != GenreLumiere::Soleil {
-                    ui.add(
-                        egui::Slider::new(&mut l.portee, PORTEE.0..=PORTEE.1)
-                            .logarithmic(true)
-                            .text("Portée (m)"),
-                    );
-                }
-                if l.genre == GenreLumiere::Spot {
-                    ui.add(
-                        egui::Slider::new(&mut l.angle_deg, ANGLE_SPOT.0..=ANGLE_SPOT.1)
-                            .text("Demi-angle (°)"),
-                    );
-                }
-                ui.checkbox(&mut l.ombres, "Ombres");
-                retirer = ui.button("Retirer la lumière").clicked();
+        let retirer = theme::carte_repliable(ui, "lumiere", icones::LUMIERE, "Lumière", true, |ui| {
+            theme::reglage(ui, "Genre", |ui| {
+                theme::segmente(
+                    ui,
+                    &mut l.genre,
+                    &[
+                        (
+                            GenreLumiere::Point,
+                            libelle_lumiere(GenreLumiere::Point),
+                            "Lumière ponctuelle",
+                        ),
+                        (GenreLumiere::Spot, libelle_lumiere(GenreLumiere::Spot), "Spot"),
+                        (
+                            GenreLumiere::Soleil,
+                            libelle_lumiere(GenreLumiere::Soleil),
+                            "Lumière directionnelle",
+                        ),
+                    ],
+                )
             });
+            theme::reglage(ui, "Couleur", |ui| ui.color_edit_button_rgb(&mut l.couleur));
+            let (unite, max) = if l.genre == GenreLumiere::Soleil {
+                ("lux", MAX_LUX)
+            } else {
+                ("lm", MAX_LUMENS)
+            };
+            theme::curseur(ui, "Intensité", &mut l.intensite, 0.0..=max, unite, true);
+            if l.genre != GenreLumiere::Soleil {
+                theme::curseur(ui, "Portée", &mut l.portee, PORTEE.0..=PORTEE.1, "m", true);
+            }
+            if l.genre == GenreLumiere::Spot {
+                theme::curseur(
+                    ui,
+                    "Demi-angle",
+                    &mut l.angle_deg,
+                    ANGLE_SPOT.0..=ANGLE_SPOT.1,
+                    "°",
+                    false,
+                );
+            }
+            theme::reglage(ui, "Ombres", |ui| ui.checkbox(&mut l.ombres, ""));
+        });
         if retirer {
             e.lumiere = None;
         }
@@ -801,14 +1064,11 @@ fn inspecteur(ui: &mut egui::Ui, ed: &mut Editeur) {
 
     // Caméra.
     if let Some(c) = &mut e.camera {
-        let mut retirer = false;
-        egui::CollapsingHeader::new("🎥 Caméra")
-            .default_open(true)
-            .show(ui, |ui| {
-                ui.add(egui::Slider::new(&mut c.fov_deg, FOV.0..=FOV.1).text("Champ vertical (°)"));
-                ui.checkbox(&mut c.principale, "Caméra principale (utilisée au lancement)");
-                retirer = ui.button("Retirer la caméra").clicked();
-            });
+        let retirer = theme::carte_repliable(ui, "camera", icones::CAMERA, "Caméra", true, |ui| {
+            theme::curseur(ui, "Champ vertical", &mut c.fov_deg, FOV.0..=FOV.1, "°", false);
+            theme::reglage(ui, "Principale", |ui| ui.checkbox(&mut c.principale, ""))
+                .on_hover_text("Caméra utilisée au lancement de la scène");
+        });
         if retirer {
             e.camera = None;
         }
@@ -816,65 +1076,82 @@ fn inspecteur(ui: &mut egui::Ui, ed: &mut Editeur) {
 
     // Collision.
     if let Some(c) = &mut e.collision {
-        let mut retirer = false;
-        egui::CollapsingHeader::new("▣ Collision")
-            .default_open(true)
-            .show(ui, |ui| {
-                let nom_forme = match c.forme {
-                    Forme::Boite { .. } => "Boîte",
-                    Forme::Sphere { .. } => "Sphère",
-                    Forme::Capsule { .. } => "Capsule",
-                };
-                egui::ComboBox::from_label("Forme")
-                    .selected_text(nom_forme)
-                    .show_ui(ui, |ui| {
-                        if ui.selectable_label(nom_forme == "Boîte", "Boîte").clicked() {
-                            c.forme = Forme::Boite { taille: [1.0; 3] };
-                        }
-                        if ui.selectable_label(nom_forme == "Sphère", "Sphère").clicked() {
-                            c.forme = Forme::Sphere { rayon: 0.5 };
-                        }
-                        if ui.selectable_label(nom_forme == "Capsule", "Capsule").clicked() {
-                            c.forme = Forme::Capsule {
-                                rayon: 0.4,
-                                hauteur: 1.0,
-                            };
-                        }
-                    });
-                match &mut c.forme {
-                    Forme::Boite { taille } => {
-                        ui.label("Dimensions (m)");
-                        vec3(ui, taille, 0.02, DIMENSION.0, DIMENSION.1);
-                    }
-                    Forme::Sphere { rayon } => {
-                        ui.add(
-                            egui::DragValue::new(rayon)
-                                .speed(0.02)
-                                .range(DIMENSION.0..=DIMENSION.1)
-                                .prefix("rayon "),
-                        );
-                    }
-                    Forme::Capsule { rayon, hauteur } => {
-                        ui.add(
-                            egui::DragValue::new(rayon)
-                                .speed(0.02)
-                                .range(DIMENSION.0..=DIMENSION.1)
-                                .prefix("rayon "),
-                        );
-                        ui.add(
-                            egui::DragValue::new(hauteur)
-                                .speed(0.02)
-                                .range(0.0..=DIMENSION.1)
-                                .prefix("hauteur "),
-                        );
-                    }
-                }
-                ui.horizontal(|ui| {
-                    ui.radio_value(&mut c.genre, GenreCollision::Statique, "Obstacle");
-                    ui.radio_value(&mut c.genre, GenreCollision::Declencheur, "Déclencheur");
-                });
-                retirer = ui.button("Retirer la collision").clicked();
+        let retirer = theme::carte_repliable(ui, "collision", icones::COLLISION, "Collision", true, |ui| {
+            theme::reglage(ui, "Genre", |ui| {
+                theme::segmente(
+                    ui,
+                    &mut c.genre,
+                    &[
+                        (GenreCollision::Statique, "Obstacle", "Bloque les corps"),
+                        (
+                            GenreCollision::Declencheur,
+                            "Déclencheur",
+                            "Signale une entrée, ne bloque pas",
+                        ),
+                    ],
+                )
             });
+            #[derive(Clone, Copy, PartialEq, Eq)]
+            enum GenreForme {
+                Boite,
+                Sphere,
+                Capsule,
+            }
+            let mut genre = match c.forme {
+                Forme::Boite { .. } => GenreForme::Boite,
+                Forme::Sphere { .. } => GenreForme::Sphere,
+                Forme::Capsule { .. } => GenreForme::Capsule,
+            };
+            let change = theme::reglage(ui, "Forme", |ui| {
+                theme::segmente(
+                    ui,
+                    &mut genre,
+                    &[
+                        (GenreForme::Boite, "Boîte", ""),
+                        (GenreForme::Sphere, "Sphère", ""),
+                        (GenreForme::Capsule, "Capsule", ""),
+                    ],
+                )
+            });
+            if change {
+                c.forme = match genre {
+                    GenreForme::Boite => Forme::Boite { taille: [1.0; 3] },
+                    GenreForme::Sphere => Forme::Sphere { rayon: 0.5 },
+                    GenreForme::Capsule => Forme::Capsule {
+                        rayon: 0.4,
+                        hauteur: 1.0,
+                    },
+                };
+            }
+            match &mut c.forme {
+                Forme::Boite { taille } => {
+                    theme::reglage(ui, "Dimensions (m)", |ui| {
+                        vec3(ui, taille, 0.02, DIMENSION.0, DIMENSION.1)
+                    });
+                }
+                Forme::Sphere { rayon } => {
+                    theme::reglage(ui, "Rayon (m)", |ui| {
+                        ui.add(
+                            egui::DragValue::new(rayon)
+                                .speed(0.02)
+                                .range(DIMENSION.0..=DIMENSION.1),
+                        )
+                    });
+                }
+                Forme::Capsule { rayon, hauteur } => {
+                    theme::reglage(ui, "Rayon (m)", |ui| {
+                        ui.add(
+                            egui::DragValue::new(rayon)
+                                .speed(0.02)
+                                .range(DIMENSION.0..=DIMENSION.1),
+                        )
+                    });
+                    theme::reglage(ui, "Hauteur (m)", |ui| {
+                        ui.add(egui::DragValue::new(hauteur).speed(0.02).range(0.0..=DIMENSION.1))
+                    });
+                }
+            }
+        });
         if retirer {
             e.collision = None;
         }
@@ -882,17 +1159,19 @@ fn inspecteur(ui: &mut egui::Ui, ed: &mut Editeur) {
 
     // Apparition.
     if let Some(a) = &mut e.apparition {
-        let mut retirer = false;
-        egui::CollapsingHeader::new("🚩 Point d'apparition")
-            .default_open(true)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Groupe");
-                    ui.text_edit_singleline(&mut a.groupe);
-                    filtrer_ident(&mut a.groupe, false);
+        let retirer = theme::carte_repliable(
+            ui,
+            "apparition",
+            icones::APPARITION,
+            "Point d'apparition",
+            true,
+            |ui| {
+                theme::reglage(ui, "Groupe", |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut a.groupe).desired_width(f32::INFINITY))
                 });
-                retirer = ui.button("Retirer").clicked();
-            });
+                filtrer_ident(&mut a.groupe, false);
+            },
+        );
         if retirer {
             e.apparition = None;
         }
@@ -900,57 +1179,55 @@ fn inspecteur(ui: &mut egui::Ui, ed: &mut Editeur) {
 
     // Instance.
     if let Some(s) = e.instance.clone() {
-        egui::CollapsingHeader::new("📦 Instance de scène")
-            .default_open(true)
-            .show(ui, |ui| {
-                ui.label(&s);
+        let retirer =
+            theme::carte_repliable(ui, "instance", icones::PAQUET, "Instance de scène", true, |ui| {
+                ui.label(egui::RichText::new(format!("{}  {s}", icones::SCENE)).color(theme::couleur::TEXTE));
                 if !noms_scenes.contains(&s) {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(240, 110, 100),
-                        "Scène introuvable dans le projet",
-                    );
+                    theme::message(ui, theme::Sens::Erreur, "Scène introuvable dans le projet");
                 }
-                ui.horizontal(|ui| {
-                    if ui.button("Ouvrir la source").clicked() {
-                        ouvrir_source = Some(s.clone());
-                    }
-                    if ui.button("Retirer").clicked() {
-                        e.instance = None;
-                    }
-                });
+                if petit_bouton(ui, icones::DOSSIER_OUVERT, "Ouvrir la source").clicked() {
+                    ouvrir_source = Some(s.clone());
+                }
             });
+        if retirer {
+            e.instance = None;
+        }
     }
 
     // Comportements.
     comportements(ui, e, &mut ed.ui);
 
     // Ajouter un composant.
-    ui.separator();
-    ui.menu_button("➕ Ajouter un composant", |ui| {
-        if e.modele.is_none() && ui.button("Modèle…").clicked() {
+    ui.add_space(theme::espace::XS);
+    let rep = theme::bouton_outil(ui, icones::AJOUTER, "Ajouter un composant", false);
+    egui::Popup::menu(&rep).show(|ui| {
+        let entree =
+            |ui: &mut egui::Ui, icone: &str, texte: &str| ui.button(format!("{icone}  {texte}")).clicked();
+        if e.modele.is_none() && entree(ui, icones::OBJET, "Modèle…") {
             ouvrir_choix_modele = true;
             ui.close();
         }
-        if e.lumiere.is_none() && ui.button("Lumière").clicked() {
+        if e.lumiere.is_none() && entree(ui, icones::LUMIERE, "Lumière") {
             e.lumiere = Some(Lumiere::defaut(GenreLumiere::Point));
             ui.close();
         }
-        if e.camera.is_none() && ui.button("Caméra").clicked() {
+        if e.camera.is_none() && entree(ui, icones::CAMERA, "Caméra") {
             e.camera = Some(CameraScene::default());
             ui.close();
         }
-        if e.collision.is_none() && ui.button("Collision").clicked() {
+        if e.collision.is_none() && entree(ui, icones::COLLISION, "Collision") {
             e.collision = Some(Collision {
                 forme: Forme::Boite { taille: [1.0; 3] },
                 genre: GenreCollision::Statique,
             });
             ui.close();
         }
-        if e.apparition.is_none() && ui.button("Point d'apparition").clicked() {
+        if e.apparition.is_none() && entree(ui, icones::APPARITION, "Point d'apparition") {
             e.apparition = Some(Apparition::default());
             ui.close();
         }
-        if e.comportements.len() < mcf_scene::format::MAX_COMPORTEMENTS && ui.button("Comportement").clicked()
+        if e.comportements.len() < mcf_scene::format::MAX_COMPORTEMENTS
+            && entree(ui, icones::REGLAGES, "Comportement")
         {
             e.comportements.push(Comportement {
                 nom: "comportement".into(),
@@ -976,107 +1253,115 @@ fn inspecteur(ui: &mut egui::Ui, ed: &mut Editeur) {
     }
 }
 
+/// Une carte par comportement : nom du registre Rust du jeu, puis ses paramètres.
 fn comportements(ui: &mut egui::Ui, e: &mut Entite, etat: &mut EtatUi) {
-    if e.comportements.is_empty() {
-        return;
-    }
     let mut retirer = None;
-    egui::CollapsingHeader::new("⚙ Comportements")
-        .default_open(true)
-        .show(ui, |ui| {
-            ui.small("Un nom du registre Rust du jeu (aucun code dans la scène).");
-            for (k, c) in e.comportements.iter_mut().enumerate() {
-                ui.push_id(k, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.text_edit_singleline(&mut c.nom);
-                        filtrer_ident(&mut c.nom, false);
-                        if c.nom.is_empty() {
-                            c.nom = "comportement".into();
-                        }
-                        if ui
-                            .small_button("✖")
-                            .on_hover_text("Retirer le comportement")
-                            .clicked()
-                        {
-                            retirer = Some(k);
-                        }
-                    });
-                    let mut a_retirer = None;
-                    for (cle, v) in c.parametres.iter_mut() {
-                        ui.horizontal(|ui| {
-                            ui.add_space(12.0);
-                            ui.label(cle);
-                            match v {
-                                Valeur::Booleen(b) => {
-                                    ui.checkbox(b, "");
-                                }
-                                Valeur::Nombre(x) => {
-                                    ui.add(egui::DragValue::new(x).speed(0.1));
-                                }
-                                Valeur::Texte(t) => {
-                                    ui.add(
-                                        egui::TextEdit::singleline(t)
-                                            .char_limit(mcf_scene::format::MAX_TEXTE)
-                                            .desired_width(140.0),
-                                    );
-                                }
-                                Valeur::Vecteur(v) => {
-                                    vec3(ui, v, 0.05, -1.0e6, 1.0e6);
-                                }
-                            }
-                            if ui.small_button("✖").clicked() {
-                                a_retirer = Some(cle.clone());
-                            }
-                        });
+    for (k, c) in e.comportements.iter_mut().enumerate() {
+        let titre = format!("Comportement · {}", c.nom);
+        let croix = theme::carte_repliable(ui, ("comportement", k), icones::REGLAGES, &titre, true, |ui| {
+            theme::reglage(ui, "Nom", |ui| {
+                ui.add(egui::TextEdit::singleline(&mut c.nom).desired_width(f32::INFINITY))
+                    .on_hover_text("Un nom du registre Rust du jeu (aucun code dans la scène).")
+            });
+            filtrer_ident(&mut c.nom, false);
+            if c.nom.is_empty() {
+                c.nom = "comportement".into();
+            }
+            let mut a_retirer = None;
+            for (cle, v) in c.parametres.iter_mut() {
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(theme::LARGEUR_LIBELLE - 24.0, ui.spacing().interact_size.y),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().text(
+                        rect.left_center(),
+                        egui::Align2::LEFT_CENTER,
+                        cle,
+                        egui::FontId::proportional(13.0),
+                        theme::couleur::TEXTE_DOUX,
+                    );
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(icones::FERMER).color(theme::couleur::TEXTE_FAIBLE),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text("Retirer le paramètre")
+                        .clicked()
+                    {
+                        a_retirer = Some(cle.clone());
                     }
-                    if let Some(cle) = a_retirer {
-                        c.parametres.remove(&cle);
-                    }
-                    if c.parametres.len() < MAX_PARAMETRES {
-                        let (nom, genre) = etat.nouveau_param.entry(k).or_default();
-                        ui.horizontal(|ui| {
-                            ui.add_space(12.0);
+                    match v {
+                        Valeur::Booleen(b) => {
+                            ui.checkbox(b, "");
+                        }
+                        Valeur::Nombre(x) => {
+                            ui.add(egui::DragValue::new(x).speed(0.1));
+                        }
+                        Valeur::Texte(t) => {
                             ui.add(
-                                egui::TextEdit::singleline(nom)
-                                    .hint_text("paramètre")
-                                    .desired_width(90.0),
+                                egui::TextEdit::singleline(t)
+                                    .char_limit(mcf_scene::format::MAX_TEXTE)
+                                    .desired_width(f32::INFINITY),
                             );
-                            filtrer_ident(nom, false);
-                            egui::ComboBox::from_id_salt("type")
-                                .width(80.0)
-                                .selected_text(match genre {
-                                    TypeValeur::Nombre => "nombre",
-                                    TypeValeur::Booleen => "oui/non",
-                                    TypeValeur::Texte => "texte",
-                                    TypeValeur::Vecteur => "vecteur",
-                                })
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(genre, TypeValeur::Nombre, "nombre");
-                                    ui.selectable_value(genre, TypeValeur::Booleen, "oui/non");
-                                    ui.selectable_value(genre, TypeValeur::Texte, "texte");
-                                    ui.selectable_value(genre, TypeValeur::Vecteur, "vecteur");
-                                });
-                            if ui
-                                .add_enabled(
-                                    ident_sur(nom) && !c.parametres.contains_key(nom.as_str()),
-                                    egui::Button::new("+"),
-                                )
-                                .clicked()
-                            {
-                                let v = match genre {
-                                    TypeValeur::Nombre => Valeur::Nombre(0.0),
-                                    TypeValeur::Booleen => Valeur::Booleen(false),
-                                    TypeValeur::Texte => Valeur::Texte(String::new()),
-                                    TypeValeur::Vecteur => Valeur::Vecteur([0.0; 3]),
-                                };
-                                c.parametres.insert(std::mem::take(nom), v);
-                            }
-                        });
+                        }
+                        Valeur::Vecteur(v) => {
+                            vec3(ui, v, 0.05, -1.0e6, 1.0e6);
+                        }
                     }
-                    ui.separator();
+                });
+            }
+            if let Some(cle) = a_retirer {
+                c.parametres.remove(&cle);
+            }
+            if c.parametres.len() < MAX_PARAMETRES {
+                let (nom, genre) = etat.nouveau_param.entry(k).or_default();
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(nom)
+                            .hint_text("nouveau paramètre")
+                            .desired_width(110.0),
+                    );
+                    filtrer_ident(nom, false);
+                    egui::ComboBox::from_id_salt("type")
+                        .width(80.0)
+                        .selected_text(match genre {
+                            TypeValeur::Nombre => "nombre",
+                            TypeValeur::Booleen => "oui/non",
+                            TypeValeur::Texte => "texte",
+                            TypeValeur::Vecteur => "vecteur",
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(genre, TypeValeur::Nombre, "nombre");
+                            ui.selectable_value(genre, TypeValeur::Booleen, "oui/non");
+                            ui.selectable_value(genre, TypeValeur::Texte, "texte");
+                            ui.selectable_value(genre, TypeValeur::Vecteur, "vecteur");
+                        });
+                    if ui
+                        .add_enabled(
+                            ident_sur(nom) && !c.parametres.contains_key(nom.as_str()),
+                            egui::Button::new(icones::AJOUTER),
+                        )
+                        .on_hover_text("Ajouter le paramètre")
+                        .clicked()
+                    {
+                        let v = match genre {
+                            TypeValeur::Nombre => Valeur::Nombre(0.0),
+                            TypeValeur::Booleen => Valeur::Booleen(false),
+                            TypeValeur::Texte => Valeur::Texte(String::new()),
+                            TypeValeur::Vecteur => Valeur::Vecteur([0.0; 3]),
+                        };
+                        c.parametres.insert(std::mem::take(nom), v);
+                    }
                 });
             }
         });
+        if croix {
+            retirer = Some(k);
+        }
+    }
     if let Some(k) = retirer {
         e.comportements.remove(k);
         etat.nouveau_param.clear();
@@ -1102,7 +1387,7 @@ fn fenetre_modele(ctx: &egui::Context, ed: &mut Editeur, cam: Option<&Transform>
                 return;
             };
             ui.horizontal(|ui| {
-                ui.label("🔍");
+                ui.label(egui::RichText::new(icones::CHERCHER).color(theme::couleur::TEXTE_FAIBLE));
                 ui.add(
                     egui::TextEdit::singleline(&mut ed.ui.recherche)
                         .hint_text("banc, lampadaire, caisse…")
