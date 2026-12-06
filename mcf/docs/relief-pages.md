@@ -1,6 +1,7 @@
 # E-24 — Relief en pages : regrouper les 15 625 tuiles de relief
 
-Spec d'Engine, 2026-12-06. Crate : `mcf_carte` (lecture et écriture du dossier de carte). Statut : **spec, rien codé**.
+Spec d'Engine, 2026-12-06. Crate : `mcf_carte` (lecture et écriture du dossier de carte). Statut : **étape 0 faite
+(mesure, § 1 bis) : hypothèse confirmée, spec gardée** ; étape 1 à faire.
 
 ## 1. Problème mesuré
 
@@ -20,6 +21,41 @@ vient du coût par fichier (ouverture NTFS, analyse par l'antivirus, métadonné
 L'étape 0 vérifie cette hypothèse avant tout changement de format.
 
 À chaud, le décodage de 15 625 PNG sur un seul fil prend la plus grande partie des 2,6 s (à vérifier en étape 0).
+→ **Faux** (§ 1 bis) : le décodage prend 0,59 s. Les métadonnées et la lecture prennent le reste.
+
+## 1 bis. Étape 0 : mesure (2026-12-06, ≈ 18 h 45)
+
+Outil : `cargo run -p mcf_carte --example mesure_relief -- <carte> [--passages N] [--copie <dossier>] [--ouvrir]`
+(profil dev : notre code en `opt-level` 1, crates externes dont `png` en 3). Machine : PC d'Aroun, Ryzen 7 3700X,
+16 Go, G: = SSD Samsung 850 EVO, Windows 10, **Windows Defender actif** (protection en temps réel et à l'accès).
+Carte du jeu lue, jamais écrite. Un build de Game pouvait tourner en même temps (bruit possible sur les valeurs chaudes).
+
+Phases séparées, en ms. Métadonnées = `symlink_metadata` + `metadata` (comme `lire_borne`). Lecture = `fs::read`
+(ouverture, analyse par l'antivirus, octets). 8 fils = métadonnées et lecture ensemble, puis décodage.
+
+| État | Mode | Listage | Métadonnées | Lecture | Décodage | Total des phases |
+|---|---|---|---|---|---|---|
+| **froid réel** (carte hors cache, 1er passage) | 1 fil | 4 | 1 166 | **65 064** | 592 | **66 823** |
+| chaud | 1 fil | 4 | 652 / 648 | 950 / 750 | 586 / 593 | 2 188 / 1 992 |
+| chaud | 8 fils | 4 | — | 550 / 355 / 982 | 105 / 111 / 115 | 655 / 466 / 1 097 |
+| copie neuve (§ 8) | 1 fil | 5 / 5 | 657 / 644 | **46 691 / 40 694** | 598 / 596 | 47 947 / 41 934 |
+| copie neuve (§ 8) | 8 fils | 4 / 4 | — | 7 950 / 7 253 | 108 / 106 | 8 058 / 7 359 |
+
+- 15 625 fichiers, 29,0 Mo (millions d'octets, soit les 27,6 Mio du § 1). Copie de `relief/` : 6,5 s à 8,5 s.
+- `Carte::ouvrir` complet, à chaud : 2 536, 2 607, 2 999 ms (le relief prend ≈ 2,0 s, le reste ≈ 0,5 à 1 s).
+
+**Conclusion : l'hypothèse du § 1 est confirmée.**
+- Le froid réel coûte **4,2 ms par fichier**, à l'ouverture et à la lecture. Le débit vaut 0,45 Mo/s : le disque
+  n'est pas en cause. Les métadonnées à froid coûtent seulement 1,2 s.
+- Sur une copie neuve, les données sont dans le cache de Windows (métadonnées : 0,65 s, comme à chaud). La lecture
+  prend quand même 41 à 47 s. Le coût vient donc de l'**analyse de chaque fichier neuf par Defender**, pas du disque.
+  Cette cause n'est pas prouvée par un essai sans antivirus (refusé : la protection du PC ne se coupe pas).
+- 8 fils divisent le coût par 5,7 sur une copie neuve, mais ne suppriment pas le coût par fichier.
+- Le décodage est petit (0,59 s sur 1 fil, 0,11 s sur 8 fils) : le format PNG des pages reste un bon choix.
+- Estimation pour 256 pages (non mesurée) : 61 fois moins de fichiers à analyser. Si le coût reste par fichier, le froid
+  passe de ≈ 65 s à ≈ 1 à 2 s pour le relief. L'étape 3 mesure le vrai gain.
+- Une exclusion de Defender sur le dossier de carte aiderait le PC d'Aroun seulement : les joueurs et le serveur ont
+  aussi un antivirus. Elle n'est pas retenue comme solution.
 
 ## 2. Décision
 
