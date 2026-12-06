@@ -7,7 +7,8 @@
 //! - Physique ([`McfNavirePlugin`], sans rendu, aussi pour le serveur) : [`Navire`], [`Mouvement`], [`Barre`],
 //!   [`EtatNavigation`], intégrés en `FixedUpdate` (voir [`physique`]).
 //! - Rendu ([`McfNavireRenduPlugin`], feature `rendu`) : construction automatique depuis le modèle
-//!   ([`NavireAuto`]), voiles en tissu (gonflement, faseyement, ondulation), sillage et écume d'étrave.
+//!   ([`NavireAuto`]), voiles en tissu (déploiement et ferlage animés, creux au vent, faseyement, ondulations :
+//!   voir [`toile`]), sillage et écume d'étrave.
 //!
 //! Repère du navire : celui du modèle, **avant vers +X**, Y en haut, tribord vers +Z.
 //!
@@ -45,6 +46,8 @@ pub mod entree;
 pub mod pavillon;
 #[cfg(feature = "rendu")]
 pub mod rendu;
+#[cfg(feature = "rendu")]
+pub mod toile;
 
 use bevy::prelude::*;
 use mcf_meteo::rivage::{hauteur_eau, params_bord};
@@ -178,6 +181,8 @@ fn simuler(
         _ => Vec3::ZERO,
     };
     for (mut navire, mut t, mut m, barre, mut etat) in &mut navires {
+        // L'eau de l'image précédente (même ocean, temps d'avant) : vitesse verticale de la surface.
+        navire.eau_precedente = navire.eau_lue.take().map(|e| (e, dt));
         for _ in 0..n {
             *etat = pas_simulation(
                 &mut navire,

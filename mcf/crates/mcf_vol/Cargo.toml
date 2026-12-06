@@ -1,0 +1,31 @@
+[package]
+name = "mcf_vol"
+description = "Vol MCF : corps rigide 6 DDL, atmosphère et effecteurs (hélicoptère d'abord, avions ensuite), réglé par données"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Démo jouable (fenêtre, clavier). Le serveur dédié et la CI de la physique s'en passent.
+rendu = ["bevy/3d_bevy_render"]
+
+[dependencies]
+bevy = { workspace = true, features = ["std", "bevy_log"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+# Trait `Sol` et ressource `SolVehicules` : patins et voitures sur le même sol (sans le rendu des voitures).
+mcf_vehicule = { workspace = true }
+
+[dev-dependencies]
+bevy = { workspace = true, features = ["3d", "ui"] }
+
+[[example]]
+name = "demo_helico"
+required-features = ["rendu"]
+
+[lints]
+workspace = true

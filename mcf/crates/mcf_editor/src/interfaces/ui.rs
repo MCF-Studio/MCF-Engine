@@ -16,11 +16,12 @@ use mcf_ui::{
 use super::document::Document;
 use super::vue::Canevas;
 use super::{Editeur, Saisie};
+use crate::{icones, theme};
 
-const ACCENT: egui::Color32 = egui::Color32::from_rgb(214, 132, 52);
-const SURVOL: egui::Color32 = egui::Color32::from_rgb(110, 170, 255);
+const ACCENT: egui::Color32 = theme::couleur::ACCENT;
+const SURVOL: egui::Color32 = theme::couleur::ACCENT_CLAIR;
 const GUIDE: egui::Color32 = egui::Color32::from_rgb(255, 70, 200);
-const ERREUR: egui::Color32 = egui::Color32::from_rgb(240, 110, 100);
+const ERREUR: egui::Color32 = theme::couleur::ERREUR;
 
 /// Bords tenus par une poignée de redimensionnement.
 const GAUCHE: u8 = 1;
@@ -186,38 +187,58 @@ pub fn interface(
     saisie.sur_canevas = false;
 
     if ed.apercu.actif {
-        egui::Panel::top("apercu").show(&mut racine, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong("▶ Aperçu");
-                ui.label("Survolez et cliquez les boutons : ils envoient leur action au jeu.");
-                if ui.button("Revenir à l'édition (Échap)").clicked() {
-                    ed.apercu.basculer = true;
+        egui::Panel::top("apercu")
+            .frame(theme::cadre_barre_outils().inner_margin(egui::Margin::symmetric(10, 6)))
+            .show_separator_line(false)
+            .show(&mut racine, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{}  Aperçu", icones::LECTURE))
+                            .font(theme::police_titre(13.5))
+                            .color(theme::couleur::ACCENT),
+                    );
+                    theme::separateur_vertical(ui);
+                    ui.label(
+                        egui::RichText::new(
+                            "Survolez et cliquez les boutons : ils envoient leur action au jeu.",
+                        )
+                        .color(theme::couleur::TEXTE_DOUX),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::bouton_outil(ui, icones::FERMER, "Revenir à l'édition", false)
+                            .on_hover_text("Échap")
+                            .clicked()
+                        {
+                            ed.apercu.basculer = true;
+                        }
+                    });
+                });
+                for ligne in ed.apercu.journal.iter().rev() {
+                    ui.label(
+                        egui::RichText::new(ligne)
+                            .monospace()
+                            .size(12.0)
+                            .color(theme::couleur::TEXTE_FAIBLE),
+                    );
                 }
             });
-            for ligne in ed.apercu.journal.iter().rev() {
-                ui.small(ligne);
-            }
-        });
     } else {
         barre_haut(&mut racine, ed);
-        egui::Panel::bottom("etat").show(&mut racine, |ui| {
-            let couleur = if ed.doc.erreur {
-                ERREUR
-            } else {
-                ui.visuals().text_color()
-            };
-            ui.colored_label(couleur, &ed.doc.message);
-        });
+        theme::barre_etat(&mut racine, &ed.doc.message, ed.doc.erreur);
         egui::Panel::left("interfaces")
+            .frame(theme::cadre_panneau())
             .resizable(true)
-            .default_size(280.0)
-            .size_range(220.0..=480.0)
+            .default_size(290.0)
+            .size_range(240.0..=480.0)
             .show(&mut racine, |ui| {
                 liste_interfaces(ui, ed);
+                ui.separator();
+                palette(ui, ed);
                 ui.separator();
                 hierarchie(ui, ed);
             });
         egui::Panel::right("inspecteur")
+            .frame(theme::cadre_panneau())
             .resizable(true)
             .default_size(330.0)
             .size_range(260.0..=520.0)
@@ -249,120 +270,185 @@ pub fn interface(
 // ---------------------------------------------------------------------------------------------------------------
 
 fn barre_haut(racine: &mut egui::Ui, ed: &mut Editeur) {
-    egui::Panel::top("haut").show(racine, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("MCF Editor · Interfaces");
-            ui.separator();
-            let titre = match &ed.doc.ouverte {
-                Some(id) => format!("{id}{}", if ed.doc.modifie { " *" } else { "" }),
-                None => "(aucune interface ouverte)".into(),
-            };
-            ui.label(titre);
-            ui.separator();
-            if ui
-                .add_enabled(ed.doc.ouverte.is_some(), egui::Button::new("💾 Enregistrer"))
-                .on_hover_text("Ctrl+S")
-                .clicked()
-            {
-                ed.doc.enregistrer();
-            }
-            if ui
-                .add_enabled(ed.doc.peut_annuler(), egui::Button::new("⟲"))
-                .on_hover_text("Annuler (Ctrl+Z)")
-                .clicked()
-            {
-                ed.doc.annuler();
-            }
-            if ui
-                .add_enabled(ed.doc.peut_refaire(), egui::Button::new("⟳"))
-                .on_hover_text("Refaire (Ctrl+Y)")
-                .clicked()
-            {
-                ed.doc.refaire();
-            }
-            ui.separator();
-            let ouverte = ed.doc.ouverte.is_some();
-            ui.add_enabled_ui(ouverte, |ui| {
-                let parent = ed.doc.parent_pour_ajout();
-                let ajouts: [(&str, &str, fn() -> Contenu); 5] = [
-                    ("▣ Panneau", "Panneau", || Contenu::Panneau(Panneau::default())),
-                    ("🔤 Texte", "Texte", || Contenu::Texte(Texte::default())),
-                    ("🔘 Bouton", "Bouton", || Contenu::Bouton(Bouton::default())),
-                    ("🖼 Image", "Image", || Contenu::Image(ImageUi::default())),
-                    ("📊 Barre", "Barre", || Contenu::Barre(Barre::default())),
-                ];
-                for (libelle, nom, contenu) in ajouts {
-                    if ui
-                        .button(libelle)
-                        .on_hover_text(
-                            "Ajouter au centre du panneau sélectionné (ou à côté de l'élément sélectionné, ou de \
-                             l'écran)",
-                        )
-                        .clicked()
-                    {
-                        ed.doc.ajouter(Element::nouveau(nom, contenu()), parent);
+    egui::Panel::top("haut")
+        .frame(theme::cadre_barre_outils())
+        .exact_size(theme::HAUTEUR_BARRE_OUTILS)
+        .show_separator_line(false)
+        .show(racine, |ui| {
+            theme::rangee_barre(ui, theme::HAUTEUR_BARRE_OUTILS, |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let ouverte = ed.doc.ouverte.is_some();
+                match &ed.doc.ouverte {
+                    Some(id) => {
+                        theme::nom_document(ui, id, ed.doc.modifie);
+                    }
+                    None => {
+                        ui.label(
+                            egui::RichText::new("Aucune interface ouverte").color(theme::couleur::TEXTE_FAIBLE),
+                        );
                     }
                 }
-                ui.menu_button("➕ Contrôles", |ui| {
-                    let controles: [(&str, &str, fn() -> Contenu); 5] = [
-                        ("✏ Champ de saisie", "Saisie", || Contenu::Saisie(ChampSaisie::default())),
-                        ("☑ Case à cocher", "Case", || Contenu::Case(Case::default())),
-                        ("↔ Curseur", "Curseur", || Contenu::Curseur(Curseur::default())),
-                        ("🔽 Liste de choix", "Choix", || Contenu::Choix(Choix::default())),
-                        ("📁 Onglets", "Onglets", || Contenu::Onglets(Onglets::default())),
-                    ];
-                    for (libelle, nom, contenu) in controles {
-                        if ui.button(libelle).clicked() {
-                            ed.doc.ajouter(Element::nouveau(nom, contenu()), parent);
-                            ui.close();
-                        }
-                    }
-                    ui.separator();
+                ui.add_space(theme::espace::XS);
+                if ui
+                    .add_enabled_ui(ed.doc.peut_annuler(), |ui| theme::bouton_outil(ui, icones::ANNULER, "", false))
+                    .inner
+                    .on_hover_text("Annuler (Ctrl+Z)")
+                    .clicked()
+                {
+                    ed.doc.annuler();
+                }
+                if ui
+                    .add_enabled_ui(ed.doc.peut_refaire(), |ui| theme::bouton_outil(ui, icones::REFAIRE, "", false))
+                    .inner
+                    .on_hover_text("Refaire (Ctrl+Y)")
+                    .clicked()
+                {
+                    ed.doc.refaire();
+                }
+                if ui
+                    .add_enabled_ui(ouverte, |ui| theme::bouton_outil(ui, icones::ENREGISTRER, "", false))
+                    .inner
+                    .on_hover_text("Enregistrer (Ctrl+S)")
+                    .clicked()
+                {
+                    ed.doc.enregistrer();
+                }
+                theme::separateur_vertical(ui);
+                if theme::bouton_outil(ui, icones::GRILLE, "Grille", ed.ui.grille)
+                    .on_hover_text("Afficher la grille du canevas")
+                    .clicked()
+                {
+                    ed.ui.grille = !ed.ui.grille;
+                }
+                ui.add(
+                    egui::DragValue::new(&mut ed.ui.pas_grille)
+                        .range(2.0..=128.0)
+                        .speed(0.5)
+                        .suffix(" px"),
+                )
+                .on_hover_text("Pas de la grille");
+                if theme::bouton_outil(ui, icones::AIMANT, "Magnétisme", ed.ui.magnetisme)
+                    .on_hover_text(
+                        "Accroche aux bords et au centre du parent et des voisins, sinon à la grille (Alt : libre)",
+                    )
+                    .clicked()
+                {
+                    ed.ui.magnetisme = !ed.ui.magnetisme;
+                }
+                if theme::bouton_outil(ui, icones::ZONE, "Contours", ed.ui.contours)
+                    .on_hover_text("Montrer le contour de chaque élément")
+                    .clicked()
+                {
+                    ed.ui.contours = !ed.ui.contours;
+                }
+                theme::separateur_vertical(ui);
+                if theme::bouton_outil(ui, icones::AJUSTER, "", false)
+                    .on_hover_text("Ajuster : voir tout l'écran de référence")
+                    .clicked()
+                {
+                    ed.ui.ajuster = true;
+                }
+                if theme::bouton_outil(ui, "", "100 %", false)
+                    .on_hover_text("Zoom à 100 %")
+                    .clicked()
+                {
+                    ed.ui.zoom = 1.0;
+                    ed.ui.decalage = egui::Vec2::ZERO;
+                }
+                ui.label(
+                    egui::RichText::new(format!("{:.0} %", ed.ui.zoom * 100.0))
+                        .monospace()
+                        .size(12.0)
+                        .color(theme::couleur::TEXTE_DOUX),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    theme::bulle_aide(
+                        ui,
+                        "Glisser : déplacer\nPoignées : redimensionner\nFlèches : 1 px (Maj : 10 px)\nMolette : zoom\n\
+                         Clic milieu ou droit : défiler\nCtrl+C / Ctrl+V : copier / coller\nCtrl+D : dupliquer\n\
+                         Suppr : supprimer",
+                    );
                     if ui
-                        .button("📜 Liste défilante")
-                        .on_hover_text("Panneau en colonne qui défile à la molette, avec 8 lignes d'exemple")
+                        .add_enabled_ui(ouverte, |ui| theme::bouton_principal(ui, "Aperçu"))
+                        .inner
+                        .on_hover_text("Ctrl+P : l'interface en plein écran, boutons actifs, à l'échelle de la fenêtre")
                         .clicked()
                     {
-                        ed.doc.ajouter_liste(parent);
-                        ui.close();
+                        ed.apercu.basculer = true;
                     }
                 });
             });
-            ui.separator();
-            ui.checkbox(&mut ed.ui.grille, "Grille");
-            ui.add(
-                egui::DragValue::new(&mut ed.ui.pas_grille)
-                    .range(2.0..=128.0)
-                    .speed(0.5)
-                    .suffix(" px"),
-            )
-            .on_hover_text("Pas de la grille");
-            ui.checkbox(&mut ed.ui.magnetisme, "Magnétisme")
-                .on_hover_text("Accroche aux bords et au centre du parent et des voisins, sinon à la grille (Alt : libre)");
-            ui.checkbox(&mut ed.ui.contours, "Contours");
-            ui.separator();
-            if ui.button("Ajuster").on_hover_text("Voir tout l'écran de référence").clicked() {
-                ed.ui.ajuster = true;
-            }
-            if ui.button("100 %").clicked() {
-                ed.ui.zoom = 1.0;
-                ed.ui.decalage = egui::Vec2::ZERO;
-            }
-            ui.label(format!("{:.0} %", ed.ui.zoom * 100.0));
-            ui.separator();
-            if ui
-                .add_enabled(ouverte, egui::Button::new("▶ Aperçu"))
-                .on_hover_text("Ctrl+P : l'interface en plein écran, boutons actifs, à l'échelle de la fenêtre")
-                .clicked()
-            {
-                ed.apercu.basculer = true;
-            }
         });
-        ui.small(
-            "Glisser : déplacer · poignées : redimensionner · flèches : 1 px (Maj : 10 px) · molette : zoom · clic \
-             milieu ou droit : défiler · Ctrl+C / Ctrl+V · Ctrl+D · Suppr",
-        );
-    });
+}
+
+/// Palette des éléments : tuiles qui ajoutent au centre du panneau sélectionné (ou à côté de l'élément sélectionné,
+/// ou de l'écran).
+fn palette(ui: &mut egui::Ui, ed: &mut Editeur) {
+    theme::titre_section(
+        ui,
+        "Ajouter",
+        Some(
+            "Ajoute au centre du panneau sélectionné, ou à côté de l'élément sélectionné, ou au centre de l'écran.",
+        ),
+    );
+    if ed.doc.ouverte.is_none() {
+        theme::astuce(ui, "Ouvrez ou créez une interface pour y ajouter des éléments.");
+        return;
+    }
+    #[derive(Clone, Copy)]
+    enum Ajout {
+        Element(&'static str, fn() -> Contenu),
+        Liste,
+    }
+    let elements: [(usize, &str, &str, &str); 11] = [
+        (
+            0,
+            icones::PANNEAU,
+            "Panneau",
+            "Conteneur, fond, bordure ; range ses enfants",
+        ),
+        (1, icones::TEXTE, "Texte", "Texte simple ou dynamique"),
+        (
+            2,
+            icones::BASCULE,
+            "Bouton",
+            "Bouton qui envoie une action au jeu",
+        ),
+        (3, icones::IMAGE, "Image", "Image du projet"),
+        (4, icones::BARRE, "Barre", "Jauge (vie, faim, chargement…)"),
+        (5, icones::SAISIE, "Saisie", "Champ de saisie de texte"),
+        (6, icones::CASE, "Case", "Case à cocher"),
+        (7, icones::CURSEURS, "Curseur", "Curseur de valeur"),
+        (8, icones::CHOIX, "Choix", "Liste de choix déroulante"),
+        (9, icones::ONGLETS, "Onglets", "Barre d'onglets"),
+        (
+            10,
+            icones::DEFILER,
+            "Liste",
+            "Panneau en colonne qui défile à la molette, avec 8 lignes d'exemple",
+        ),
+    ];
+    let ajouts: [Ajout; 11] = [
+        Ajout::Element("Panneau", || Contenu::Panneau(Panneau::default())),
+        Ajout::Element("Texte", || Contenu::Texte(Texte::default())),
+        Ajout::Element("Bouton", || Contenu::Bouton(Bouton::default())),
+        Ajout::Element("Image", || Contenu::Image(ImageUi::default())),
+        Ajout::Element("Barre", || Contenu::Barre(Barre::default())),
+        Ajout::Element("Saisie", || Contenu::Saisie(ChampSaisie::default())),
+        Ajout::Element("Case", || Contenu::Case(Case::default())),
+        Ajout::Element("Curseur", || Contenu::Curseur(Curseur::default())),
+        Ajout::Element("Choix", || Contenu::Choix(Choix::default())),
+        Ajout::Element("Onglets", || Contenu::Onglets(Onglets::default())),
+        Ajout::Liste,
+    ];
+    if let Some(i) = theme::tuiles(ui, &elements, |_| false, 70.0) {
+        let parent = ed.doc.parent_pour_ajout();
+        match ajouts[i] {
+            Ajout::Element(nom, contenu) => ed.doc.ajouter(Element::nouveau(nom, contenu()), parent),
+            Ajout::Liste => ed.doc.ajouter_liste(parent),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -370,7 +456,7 @@ fn barre_haut(racine: &mut egui::Ui, ed: &mut Editeur) {
 // ---------------------------------------------------------------------------------------------------------------
 
 fn liste_interfaces(ui: &mut egui::Ui, ed: &mut Editeur) {
-    ui.heading("Interfaces");
+    theme::titre_panneau(ui, "Interfaces", |_| {});
     if ed.doc.projet.is_none() {
         ui.colored_label(ERREUR, "Projet non ouvert (voir la barre d'état).");
         return;
@@ -522,7 +608,7 @@ fn icone(e: &Element) -> &'static str {
 }
 
 fn hierarchie(ui: &mut egui::Ui, ed: &mut Editeur) {
-    ui.heading("Hiérarchie");
+    theme::titre_section(ui, "Hiérarchie", None);
     ui.small("Glisser une ligne sur un panneau pour l'y ranger ; le dernier est dessiné devant.");
     let doc = &ed.doc;
     let mut enfants: HashMap<Option<IdEntite>, Vec<usize>> = HashMap::new();
@@ -1658,7 +1744,7 @@ fn changer_ancre(e: &mut Element, ancre: [f32; 2], rect: Option<egui::Rect>, par
 }
 
 fn inspecteur_interface(ui: &mut egui::Ui, ed: &mut Editeur) {
-    ui.heading("Interface");
+    theme::titre_panneau(ui, "Interface", |_| {});
     if ed.doc.ouverte.is_none() {
         ui.weak("Aucune interface ouverte.");
         return;

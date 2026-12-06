@@ -28,18 +28,21 @@ bevy_egui.workspace = true
 egui_dock.workspace = true
 # Jeton de session du pilotage (aléa du système). MIT / Apache-2.0, déjà dans Cargo.lock.
 getrandom = { version = "0.3", optional = true }
+# Particules de la conduite (fumée, poussière) : réserve et vent.
+mcf_ambiance = { workspace = true, features = ["rendu"] }
 mcf_carte.workspace = true
 mcf_core = { workspace = true, features = ["son"] }
 mcf_geo.workspace = true
 mcf_meteo = { workspace = true, features = ["rendu"] }
 # Monde jouable (sol de la conduite) : même construction que le jeu et le serveur.
-mcf_monde.workspace = true
+mcf_monde = { workspace = true, features = ["rendu"] }
 mcf_navire = { workspace = true, features = ["rendu"] }
 # Scènes du jeu (format, projet, instanciation) : gestionnaire de scènes `--scenes`.
 mcf_scene = { workspace = true, features = ["rendu"] }
 # Interfaces du jeu (format, projet, rendu bevy_ui) : éditeur d'interfaces `--interfaces`.
 mcf_ui = { workspace = true, features = ["rendu"] }
 mcf_vehicule = { workspace = true, features = ["rendu"] }
+mcf_vol = { workspace = true, features = ["rendu"] }
 # Captures du pilotage, même version que mcf_carte.
 png = { version = "0.18", optional = true }
 rfd.workspace = true

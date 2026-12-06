@@ -84,6 +84,23 @@ pub struct Objet {
     pub mots: Vec<String>,
 }
 
+/// Végétation basse qu'un personnage traverse (herbes, fougères, roseaux, buissons, massifs de fleurs, algues,
+/// coquillages) : début du chemin du modèle dans la bibliothèque. Règle commune à l'éditeur (promenade) et au jeu
+/// (C-2026-12-05-G14, retour d'Aroun : « les herbes ont une collision qui bloque le perso »). Pots, jardinières,
+/// haies, arbres et souches restent bloquants.
+pub const VEGETATION_BASSE: [&str; 5] = [
+    "props/07_Campagne_Nature/GroundCover/",
+    "props/07_Campagne_Nature/Bushes/",
+    "props/07_Campagne_Nature/Flowers/FlowerBed",
+    "props/07_Campagne_Nature/Beach/Seaweed_Patch",
+    "props/07_Campagne_Nature/Beach/Shells_Patch",
+];
+
+/// Le modèle de chemin `fichier` (relatif à la bibliothèque) est-il de la végétation basse, traversable à pied ?
+pub fn vegetation_basse(fichier: &str) -> bool {
+    VEGETATION_BASSE.iter().any(|d| fichier.starts_with(d))
+}
+
 /// Position d'un objet : (section, famille, objet).
 pub type Place = (usize, usize, usize);
 
@@ -178,6 +195,11 @@ impl Bibliotheque {
             .find(|o| o.id == id)
     }
 
+    /// L'objet d'identifiant `id` se traverse-t-il à pied (voir [`VEGETATION_BASSE`]) ? `false` s'il est inconnu.
+    pub fn traversable(&self, id: &str) -> bool {
+        self.chercher_id(id).is_some_and(|o| vegetation_basse(&o.fichier))
+    }
+
     /// Objet à une place.
     pub fn objet(&self, (s, f, o): Place) -> Option<&Objet> {
         self.sections.get(s)?.familles.get(f)?.objets.get(o)
@@ -242,6 +264,27 @@ pub fn normaliser(t: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vegetation_basse_traversable_le_reste_bloque() {
+        for f in [
+            "props/07_Campagne_Nature/GroundCover/TallGrass_Patch.glb",
+            "props/07_Campagne_Nature/Bushes/BushSmall.glb",
+            "props/07_Campagne_Nature/Flowers/FlowerBed.glb",
+            "props/07_Campagne_Nature/Beach/Seaweed_Patch.glb",
+        ] {
+            assert!(vegetation_basse(f), "{f}");
+        }
+        for f in [
+            "props/07_Campagne_Nature/Flowers/FlowerPot.glb",
+            "props/07_Campagne_Nature/Hedges/HedgeCorner.glb",
+            "props/07_Campagne_Nature/Trees/TreeCity_Grate.glb",
+            "props/03_Mobilier_Urbain/Planters/PlanterSquareConcrete_Shrub.glb",
+            "x/props/07_Campagne_Nature/GroundCover/a.glb",
+        ] {
+            assert!(!vegetation_basse(f), "{f}");
+        }
+    }
 
     fn exemple() -> Bibliotheque {
         Bibliotheque::depuis_json(

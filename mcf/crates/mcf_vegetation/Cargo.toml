@@ -1,0 +1,20 @@
+[package]
+name = "mcf_vegetation"
+description = "Placement déterministe de la végétation par zones (forêts, maquis, herbe) : pur Rust, sans rendu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Pas de Bevy ni de rendu : le serveur dédié calcule les mêmes instances (collisions des troncs).
+thiserror.workspace = true
+# Fichier `vegetation.json` de la carte (V2) : lecture stricte, champs connus seulement.
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

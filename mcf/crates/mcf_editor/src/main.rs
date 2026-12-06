@@ -176,10 +176,14 @@ fn commit_drag(drag: &mut DragState, history: &mut TransformHistory, document: &
 
 mod conception;
 mod icone;
+// Catalogue d'icônes : toutes ne servent pas encore.
+#[allow(dead_code)]
+mod icones;
 mod interfaces;
 mod moteur;
 mod polices;
 mod scenes;
+mod theme;
 
 fn main() -> AppExit {
     // Options `--…` (pilotage par l'IA) n'importe où ; le premier autre argument est le chemin à ouvrir.
@@ -246,6 +250,8 @@ fn main() -> AppExit {
     conception::navires::declarer_source(&mut app);
     // Et la source `vehicule://` du véhicule conduit dans la Carte.
     conception::declarer_source_vehicule(&mut app);
+    // Et la source `aeronef://` de l'hélicoptère piloté dans la Carte.
+    conception::declarer_source_aeronef(&mut app);
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
             title: format!("MCF Engine — {}", module.nom()),

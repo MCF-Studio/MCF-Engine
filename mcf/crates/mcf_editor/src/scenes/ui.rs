@@ -17,6 +17,7 @@ use mcf_scene::{
 use super::document::Document;
 use super::vue::libelle_lumiere;
 use super::{CameraEditeur, Editeur, ZoneVue};
+use crate::{icones, theme};
 
 /// Pour quoi la fenêtre de choix de modèle est ouverte.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -125,26 +126,34 @@ pub fn interface(
     let cam = camera.single().ok();
 
     if ed.apercu.actif {
-        egui::Panel::top("apercu").show(&mut racine, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong("▶ Aperçu");
-                ui.label(&ed.doc.message);
-                if ui.button("Revenir à l'édition (Échap)").clicked() {
-                    ed.apercu.basculer = true;
-                }
+        egui::Panel::top("apercu")
+            .frame(theme::cadre_barre_outils())
+            .exact_size(theme::HAUTEUR_BARRE_OUTILS)
+            .show_separator_line(false)
+            .show(&mut racine, |ui| {
+                theme::rangee_barre(ui, theme::HAUTEUR_BARRE_OUTILS, |ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{}  Aperçu", icones::LECTURE))
+                            .font(theme::police_titre(13.5))
+                            .color(theme::couleur::ACCENT),
+                    );
+                    theme::separateur_vertical(ui);
+                    ui.label(egui::RichText::new(&ed.doc.message).color(theme::couleur::TEXTE_DOUX));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::bouton_outil(ui, icones::FERMER, "Revenir à l'édition", false)
+                            .on_hover_text("Échap")
+                            .clicked()
+                        {
+                            ed.apercu.basculer = true;
+                        }
+                    });
+                });
             });
-        });
     } else {
         barre_haut(&mut racine, ed, cam);
-        egui::Panel::bottom("etat").show(&mut racine, |ui| {
-            let couleur = if ed.doc.erreur {
-                egui::Color32::from_rgb(240, 110, 100)
-            } else {
-                ui.visuals().text_color()
-            };
-            ui.colored_label(couleur, &ed.doc.message);
-        });
+        theme::barre_etat(&mut racine, &ed.doc.message, ed.doc.erreur);
         egui::Panel::left("scenes")
+            .frame(theme::cadre_panneau())
             .resizable(true)
             .default_size(290.0)
             .size_range(220.0..=480.0)
@@ -154,6 +163,7 @@ pub fn interface(
                 hierarchie(ui, ed);
             });
         egui::Panel::right("inspecteur")
+            .frame(theme::cadre_panneau())
             .resizable(true)
             .default_size(320.0)
             .size_range(260.0..=520.0)
@@ -179,56 +189,73 @@ pub fn interface(
 }
 
 fn barre_haut(racine: &mut egui::Ui, ed: &mut Editeur, cam: Option<&Transform>) {
-    egui::Panel::top("haut").show(racine, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("MCF Editor · Scènes");
-            ui.separator();
-            let titre = match &ed.doc.ouverte {
-                Some(id) => format!("{id}{}", if ed.doc.modifie { " *" } else { "" }),
-                None => "(aucune scène ouverte)".into(),
-            };
-            ui.label(titre);
-            ui.separator();
-            if ui
-                .add_enabled(ed.doc.ouverte.is_some(), egui::Button::new("💾 Enregistrer"))
-                .on_hover_text("Ctrl+S")
-                .clicked()
-            {
-                ed.doc.enregistrer();
-            }
-            if ui
-                .add_enabled(ed.doc.peut_annuler(), egui::Button::new("⟲ Annuler"))
-                .on_hover_text("Ctrl+Z")
-                .clicked()
-            {
-                ed.doc.annuler();
-            }
-            if ui
-                .add_enabled(ed.doc.peut_refaire(), egui::Button::new("⟳ Refaire"))
-                .on_hover_text("Ctrl+Y")
-                .clicked()
-            {
-                ed.doc.refaire();
-            }
-            ui.separator();
-            let ouverte = ed.doc.ouverte.is_some();
-            ui.add_enabled_ui(ouverte, |ui| {
-                ui.menu_button("➕ Ajouter", |ui| menu_ajouter(ui, ed, cam));
+    egui::Panel::top("haut")
+        .frame(theme::cadre_barre_outils())
+        .exact_size(theme::HAUTEUR_BARRE_OUTILS)
+        .show_separator_line(false)
+        .show(racine, |ui| {
+            theme::rangee_barre(ui, theme::HAUTEUR_BARRE_OUTILS, |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                match &ed.doc.ouverte {
+                    Some(id) => {
+                        theme::nom_document(ui, id, ed.doc.modifie);
+                    }
+                    None => {
+                        ui.label(
+                            egui::RichText::new("Aucune scène ouverte").color(theme::couleur::TEXTE_FAIBLE),
+                        );
+                    }
+                }
+                ui.add_space(theme::espace::XS);
+                let ouverte = ed.doc.ouverte.is_some();
+                if ui
+                    .add_enabled_ui(ed.doc.peut_annuler(), |ui| theme::bouton_outil(ui, icones::ANNULER, "", false))
+                    .inner
+                    .on_hover_text("Annuler (Ctrl+Z)")
+                    .clicked()
+                {
+                    ed.doc.annuler();
+                }
+                if ui
+                    .add_enabled_ui(ed.doc.peut_refaire(), |ui| theme::bouton_outil(ui, icones::REFAIRE, "", false))
+                    .inner
+                    .on_hover_text("Refaire (Ctrl+Y)")
+                    .clicked()
+                {
+                    ed.doc.refaire();
+                }
+                if ui
+                    .add_enabled_ui(ouverte, |ui| theme::bouton_outil(ui, icones::ENREGISTRER, "", false))
+                    .inner
+                    .on_hover_text("Enregistrer (Ctrl+S)")
+                    .clicked()
+                {
+                    ed.doc.enregistrer();
+                }
+                theme::separateur_vertical(ui);
+                ui.add_enabled_ui(ouverte, |ui| {
+                    let rep = theme::bouton_outil(ui, icones::AJOUTER, "Ajouter", false)
+                        .on_hover_text("Ajouter une entité, un modèle de la bibliothèque, une scène (prefab)");
+                    egui::Popup::menu(&rep).show(|ui| menu_ajouter(ui, ed, cam));
+                });
+                if theme::bouton_outil(ui, icones::LECTURE, "Aperçu", false)
+                    .on_hover_text(
+                        "Ctrl+P : voir la scène depuis sa caméra principale ou son point d'apparition, puis revenir \
+                         exactement à l'édition (rien n'est simulé pour l'instant).",
+                    )
+                    .clicked()
+                {
+                    ed.apercu.basculer = true;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    theme::bulle_aide(
+                        ui,
+                        "Clic droit + ZQSD : caméra\nF : cadrer la sélection\nSuppr : supprimer\nCtrl+D : dupliquer\n\
+                         Ctrl+C / Ctrl+V : copier / coller",
+                    );
+                });
             });
-            if ui
-                .button("▶ Aperçu")
-                .on_hover_text(
-                    "Ctrl+P : voir la scène depuis sa caméra principale ou son point d'apparition, puis revenir \
-                     exactement à l'édition (rien n'est simulé pour l'instant).",
-                )
-                .clicked()
-            {
-                ed.apercu.basculer = true;
-            }
-            ui.separator();
-            ui.small("Clic droit + ZQSD : caméra · F : cadrer · Suppr · Ctrl+D : dupliquer");
         });
-    });
 }
 
 fn menu_ajouter(ui: &mut egui::Ui, ed: &mut Editeur, cam: Option<&Transform>) {
@@ -309,7 +336,7 @@ fn menu_ajouter(ui: &mut egui::Ui, ed: &mut Editeur, cam: Option<&Transform>) {
 // ---------------------------------------------------------------------------------------------------------------
 
 fn liste_scenes(ui: &mut egui::Ui, ed: &mut Editeur) {
-    ui.heading("Scènes du projet");
+    theme::titre_panneau(ui, "Scènes du projet", |_| {});
     let Some(projet) = &ed.doc.projet else {
         ui.colored_label(egui::Color32::from_rgb(240, 110, 100), "Aucun projet ouvert.");
         return;
@@ -478,7 +505,7 @@ fn icone(e: &Entite) -> &'static str {
 }
 
 fn hierarchie(ui: &mut egui::Ui, ed: &mut Editeur) {
-    ui.heading("Hiérarchie");
+    theme::titre_section(ui, "Hiérarchie", None);
     if let Some(e) = &ed.doc.erreur_dependances {
         ui.colored_label(egui::Color32::from_rgb(240, 110, 100), format!("Prefabs : {e}"));
     }
@@ -651,7 +678,7 @@ fn vec3(ui: &mut egui::Ui, v: &mut [f32; 3], vitesse: f64, min: f32, max: f32) -
 }
 
 fn inspecteur(ui: &mut egui::Ui, ed: &mut Editeur) {
-    ui.heading("Inspecteur");
+    theme::titre_panneau(ui, "Inspecteur", |_| {});
     let noms_scenes = ed.doc.liste.clone();
     let biblio = ed.biblio.as_ref();
     let mut ouvrir_choix_modele = false;

@@ -13,6 +13,7 @@ mod enseignes;
 mod fonds_marins;
 
 pub use conduite::declarer_source as declarer_source_vehicule;
+pub use pilotage::declarer_source as declarer_source_aeronef;
 mod copier;
 mod decor;
 mod depart;
@@ -29,6 +30,7 @@ pub mod navires;
 mod notifications;
 mod outils;
 mod paysage;
+mod pilotage;
 mod pose_ligne;
 mod promenade;
 mod raccourcis;
@@ -42,6 +44,7 @@ mod sons;
 mod terrain_fin;
 mod textures;
 mod ui;
+mod vues_conduite;
 
 use std::path::PathBuf;
 
@@ -133,26 +136,32 @@ impl Projet {
 /// Étapes du déroulé de conception (spec §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Etape {
-    /// Créer / ouvrir la carte.
+    /// Créer / ouvrir la carte, calques de référence.
     Cadre,
     /// Sculpter le relief.
     Relief,
+    /// Rivières, cascades, grottes et souterrains.
+    Eau,
     /// Tracer le réseau routier.
     Reseau,
+    /// Peindre le sol (revêtements), après le terrain et les routes.
+    Sol,
     /// Affecter les îlots.
     Quartiers,
-    /// Faire pousser et ajuster le bâti.
+    /// Faire pousser et ajuster le bâti ; objets et marqueurs.
     Bati,
     /// Exporter.
     Export,
 }
 
 impl Etape {
-    /// Toutes les étapes, dans l'ordre.
-    pub const TOUTES: [Self; 6] = [
+    /// Toutes les étapes, dans l'ordre (touches 1 à 8).
+    pub const TOUTES: [Self; 8] = [
         Self::Cadre,
         Self::Relief,
+        Self::Eau,
         Self::Reseau,
+        Self::Sol,
         Self::Quartiers,
         Self::Bati,
         Self::Export,
@@ -161,45 +170,58 @@ impl Etape {
     /// Sous-titre (ce qu'on y fait).
     pub const fn resume(self) -> &'static str {
         match self {
-            Self::Cadre => "Créer, ouvrir, enregistrer la carte",
-            Self::Relief => "Collines, vallées, sols peints",
+            Self::Cadre => "Créer, ouvrir, enregistrer ; calques de référence",
+            Self::Relief => "Collines, vallées, plateaux",
+            Self::Eau => "Rivières, cascades, grottes et souterrains",
             Self::Reseau => "Tracer et modifier les routes",
+            Self::Sol => "Bitume, gravier, dalles… au pinceau ou par zone",
             Self::Quartiers => "Donner un usage aux îlots",
-            Self::Bati => "Faire pousser et ajuster le bâti",
+            Self::Bati => "Bâtiments, objets et marqueurs",
             Self::Export => "Plan, minimap, graphe GPS",
         }
     }
 
-    /// Couleur de l'étape (sRGB).
-    pub const fn couleur(self) -> [u8; 3] {
+    /// Icône du rail des étapes (Lucide).
+    pub const fn icone(self) -> &'static str {
         match self {
-            Self::Cadre => [96, 125, 160],
-            Self::Relief => [126, 150, 74],
-            Self::Reseau => [214, 132, 52],
-            Self::Quartiers => [150, 100, 190],
-            Self::Bati => [62, 140, 200],
-            Self::Export => [40, 160, 150],
+            Self::Cadre => crate::icones::CARTE,
+            Self::Relief => crate::icones::RELIEF,
+            Self::Eau => crate::icones::EAU,
+            Self::Reseau => crate::icones::RESEAU,
+            Self::Sol => crate::icones::SOL,
+            Self::Quartiers => crate::icones::QUARTIERS,
+            Self::Bati => crate::icones::BATI,
+            Self::Export => crate::icones::EXPORTER,
         }
     }
 
     /// Nom affiché.
     pub const fn nom(self) -> &'static str {
         match self {
-            Self::Cadre => "1. Cadre",
-            Self::Relief => "2. Relief",
-            Self::Reseau => "3. Réseau",
-            Self::Quartiers => "4. Quartiers",
-            Self::Bati => "5. Bâti",
-            Self::Export => "6. Exporter",
+            Self::Cadre => "Cadre",
+            Self::Relief => "Relief",
+            Self::Eau => "Eau",
+            Self::Reseau => "Réseau",
+            Self::Sol => "Sol",
+            Self::Quartiers => "Quartiers",
+            Self::Bati => "Bâti",
+            Self::Export => "Exporter",
         }
     }
 
-    /// Outil proposé en entrant dans l'étape.
+    /// Numéro de l'étape (1 à 8), aussi sa touche.
+    pub fn numero(self) -> usize {
+        Self::TOUTES.iter().position(|e| *e == self).unwrap_or(0) + 1
+    }
+
+    /// Outil pris en entrant dans l'étape.
     const fn outil_par_defaut(self) -> Outil {
         match self {
             Self::Cadre | Self::Export => Outil::Selection,
             Self::Relief => Outil::Pinceau(Pinceau::Lever),
+            Self::Eau => Outil::Riviere,
             Self::Reseau => Outil::Tracer,
+            Self::Sol => Outil::PeindreSol(Some(mcf_carte::peinture::Surface::TOUTES[0])),
             Self::Quartiers => Outil::Affecter,
             Self::Bati => Outil::Selection,
         }
@@ -321,6 +343,15 @@ pub enum CibleGlisse {
     },
 }
 
+/// Distance à l'écran (pixels) dont le curseur doit s'éloigner de son point de départ pour qu'un appui devienne un
+/// glisser. En deçà, c'est un clic (tremblement de la main) : rien ne bouge, quelle que soit la distance au sol
+/// que ces pixels représentent. Au-delà, le geste compte au millimètre près (plus de zone morte en mètres).
+pub const SEUIL_GLISSER_PX: f32 = 4.0;
+
+/// Mouvement fin (Maj tenu pendant un glisser) : le point suit le curseur dix fois moins vite. Sans lui, un pixel
+/// vaut environ 5 mm au sol à la distance minimale de la caméra 3D, et 2 cm au zoom maximal du Plan.
+pub const FACTEUR_FIN: f64 = 0.1;
+
 /// Un geste de glisser en cours : rien n'est écrit dans la carte avant le relâchement (une seule annulation).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Glisse {
@@ -333,6 +364,22 @@ pub struct Glisse {
     pub ecran: [Vec2; 2],
     /// Cible.
     pub cible: CibleGlisse,
+    /// Le curseur s'est éloigné d'au moins [`SEUIL_GLISSER_PX`] de son point de départ à l'écran. Tant que c'est
+    /// faux, le geste est un clic : l'aperçu et le relâchement ne changent rien.
+    pub bouge: bool,
+}
+
+impl Glisse {
+    /// Geste qui commence en `depart` (m), curseur en `px` à l'écran.
+    pub fn nouveau(depart: P2, px: Vec2, cible: CibleGlisse) -> Self {
+        Self {
+            depart,
+            actuel: depart,
+            ecran: [px, px],
+            cible,
+            bouge: false,
+        }
+    }
 }
 
 /// Disposition des vues.
@@ -377,8 +424,10 @@ pub struct Edition {
     pub promenade: bool,
     /// Navigation en cours (navire piloté, voir `navires`).
     pub navigation: bool,
-    /// Conduite en cours (véhicule piloté, voir `conduite`).
+    /// Conduite en cours (véhicule piloté, voir `conduite`), ou pilotage si `vol`.
     pub conduite: bool,
+    /// La conduite en cours est un vol en hélicoptère (voir `pilotage`).
+    pub vol: bool,
     /// Point de la carte sous la souris (m) et son altitude.
     pub curseur: Option<(P2, f64)>,
     /// Vue où se trouve ce point.
@@ -499,6 +548,7 @@ impl Default for Edition {
             promenade: false,
             navigation: false,
             conduite: false,
+            vol: false,
             curseur: None,
             vue_curseur: None,
             depart: None,
@@ -658,6 +708,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         sol_peint::SolPeintPlugin,
         fonds_marins::FondsMarinsPlugin,
         conduite::ConduitePlugin,
+        pilotage::PilotagePlugin,
         depart::DepartPlugin,
         semblables::SemblablesPlugin,
         pose_ligne::PoseLignePlugin,
@@ -675,6 +726,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
             meteo::fenetre,
             navires::tableau,
             conduite::tableau,
+            pilotage::tableau,
             depart::menu,
             outils::dessiner_rectangle,
             notifications::afficher,

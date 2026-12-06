@@ -24,6 +24,7 @@ use crate::references::{self, ImageRgba, Reference, References};
 use crate::releve;
 use crate::relief::{self, AltitudesReseau, Pinceau, Relief, Zone};
 use crate::reseau::Reseau;
+use mcf_vegetation::VegetationCarte;
 
 /// Côté des blocs de relief mémorisés pour l'annulation (échantillons).
 const BLOC: usize = 32;
@@ -40,6 +41,7 @@ struct Etape {
     contours: Option<Contours>,
     references: Option<References>,
     paysage: Option<Paysage>,
+    vegetation: Option<VegetationCarte>,
     batiments: BTreeMap<Id, Option<Batiment>>,
     decor: BTreeMap<Id, Option<ObjetDecor>>,
     relief: BTreeMap<(usize, usize), Vec<f32>>,
@@ -62,6 +64,7 @@ impl Etape {
             && self.contours.is_none()
             && self.references.is_none()
             && self.paysage.is_none()
+            && self.vegetation.is_none()
             && self.batiments.is_empty()
             && self.decor.is_empty()
             && self.relief.is_empty()
@@ -85,6 +88,8 @@ pub struct Sale {
     pub references: bool,
     /// Paysage (marqueurs, rivières, grottes).
     pub paysage: bool,
+    /// Végétation (`vegetation.json`).
+    pub vegetation: bool,
     /// Cellules de bâti.
     pub batiments: bool,
     /// Cellules de décor.
@@ -121,6 +126,8 @@ pub struct Revisions {
     pub references: u64,
     /// Paysage (marqueurs, rivières, grottes).
     pub paysage: u64,
+    /// Végétation.
+    pub vegetation: u64,
     /// Bâti.
     pub batiments: u64,
     /// Décor.
@@ -185,9 +192,15 @@ pub struct Carte {
     pub references: References,
     /// Marqueurs, rivières et grottes.
     pub paysage: Paysage,
+    /// Végétation : préréglages, zones, pinceaux de densité (E-23). Jamais la liste des plantes.
+    pub vegetation: VegetationCarte,
     /// Pixels des calques de référence, par identifiant. Annuler un import retire seulement le calque (l'image reste
     /// en mémoire pour « refaire ») ; les coups de pinceau sur un calque (`peindre_reference`) sont dans l'historique.
     pub images_references: BTreeMap<Id, ImageRgba>,
+    /// Calques de `references.json` dont l'image manque sur le disque (les images de calques restent hors git) :
+    /// ignorés à l'ouverture avec un avertissement, mais réécrits tels quels dans `references.json` à
+    /// l'enregistrement (le calage n'est pas perdu quand l'image revient).
+    pub references_absentes: BTreeMap<Id, crate::references::Reference>,
     /// Version des pixels de chaque calque peint (l'éditeur ne renvoie au GPU que les images qui ont changé).
     pub versions_images: BTreeMap<Id, u64>,
     /// Bâti.
@@ -277,6 +290,14 @@ impl Transaction<'_> {
             self.etape.paysage = Some(self.carte.paysage.clone());
         }
         &mut self.carte.paysage
+    }
+
+    /// Végétation modifiable (préréglages, zones, pinceaux).
+    pub fn vegetation(&mut self) -> &mut VegetationCarte {
+        if self.etape.vegetation.is_none() {
+            self.etape.vegetation = Some(self.carte.vegetation.clone());
+        }
+        &mut self.carte.vegetation
     }
 
     /// Calques de référence modifiables.
@@ -375,8 +396,10 @@ impl Carte {
             contours: Contours::default(),
             references: References::default(),
             paysage: Paysage::default(),
+            vegetation: VegetationCarte::default(),
             images_references: BTreeMap::new(),
             versions_images: BTreeMap::new(),
+            references_absentes: BTreeMap::new(),
             batiments: BTreeMap::new(),
             decor: BTreeMap::new(),
             calques: BTreeMap::new(),
@@ -387,6 +410,7 @@ impl Carte {
                 contours: true,
                 references: true,
                 paysage: true,
+                vegetation: true,
                 batiments: true,
                 decor: true,
                 relief: (0..tz).flat_map(|z| (0..tx).map(move |x| (x, z))).collect(),
@@ -426,8 +450,10 @@ impl Carte {
             contours,
             references,
             paysage: Paysage::default(),
+            vegetation: VegetationCarte::default(),
             images_references,
             versions_images: BTreeMap::new(),
+            references_absentes: BTreeMap::new(),
             batiments,
             decor: BTreeMap::new(),
             relief,
@@ -461,6 +487,7 @@ impl Carte {
         self.paysage
             .valider(&self.manifeste)
             .map_err(|e| format!("paysage : {e}"))?;
+        self.valider_vegetation()?;
         if self.batiments.len() > crate::batiments::MAX_BATIMENTS {
             return Err("trop de bâtiments".into());
         }
@@ -523,6 +550,9 @@ impl Carte {
                 c.paysage
                     .valider(&c.manifeste)
                     .map_err(|m| format!("paysage : {m}"))?;
+            }
+            if e.vegetation.is_some() || e.manifeste.is_some() {
+                c.valider_vegetation()?;
             }
             for id in e.batiments.keys() {
                 if let Some(b) = c.batiments.get(id) {
@@ -589,6 +619,10 @@ impl Carte {
         if e.paysage.is_some() {
             self.sale.paysage = true;
             self.revisions.paysage += 1;
+        }
+        if e.vegetation.is_some() {
+            self.sale.vegetation = true;
+            self.revisions.vegetation += 1;
         }
         if !e.batiments.is_empty() {
             self.sale.batiments = true;
@@ -658,6 +692,9 @@ impl Carte {
         }
         if let Some(p) = e.paysage {
             inverse.paysage = Some(std::mem::replace(&mut self.paysage, p));
+        }
+        if let Some(v) = e.vegetation {
+            inverse.vegetation = Some(std::mem::replace(&mut self.vegetation, v));
         }
         for (id, avant) in e.batiments {
             let courant = match avant {
@@ -1135,6 +1172,30 @@ impl Carte {
     }
 
     // ---------------------------------------------------------------- commandes
+
+    /// Végétation : bornes de `mcf_vegetation`, puis zones et pinceaux dans les limites de la carte.
+    pub fn valider_vegetation(&self) -> Result<(), String> {
+        let v = &self.vegetation;
+        v.valider().map_err(|e| format!("végétation : {e}"))?;
+        let dedans = |p: [f32; 2]| self.manifeste.contient([f64::from(p[0]), f64::from(p[1])]);
+        for z in &v.zones {
+            if !z.polygone.points().iter().all(|p| dedans(*p)) {
+                return Err(format!("végétation : zone {} hors de la carte", z.id));
+            }
+        }
+        if !v.pinceaux.tous().iter().all(|p| dedans(p.centre)) {
+            return Err("végétation : pinceau hors de la carte".into());
+        }
+        Ok(())
+    }
+
+    /// Remplace toute la végétation (une étape d'historique). Refusée si elle est invalide.
+    pub fn remplacer_vegetation(&mut self, vegetation: VegetationCarte) -> Result<(), String> {
+        self.modifier("Modifier la végétation", |tx| {
+            *tx.vegetation() = vegetation;
+            Ok(())
+        })
+    }
 
     /// Pose un marqueur.
     pub fn poser_marqueur(

@@ -12,6 +12,8 @@
 mod eau;
 mod monde;
 mod nature;
+#[cfg(feature = "rendu")]
+pub mod rendu;
 mod routes;
 #[cfg(feature = "vehicule")]
 mod vehicule;

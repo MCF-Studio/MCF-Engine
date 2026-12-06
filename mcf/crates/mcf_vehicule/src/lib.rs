@@ -6,7 +6,10 @@
 //! - Simulation sans ECS : [`Vehicule::avancer`] (sous-pas, implicite pour les roues et l'embrayage).
 //! - ECS ([`McfVehiculePlugin`], sans rendu, aussi pour le serveur) : composants [`VehiculeSimule`],
 //!   [`Commandes`], [`Preferences`], [`Feux`], intégrés en `FixedUpdate`, `Transform` recopié.
+//! - Effets ([`effets`]) : fumée de burn, moteur chaud (air qui tremble au-dessus du capot), poussière et eau des
+//!   roues ; `McfVehiculeEffetsPlugin` avec la feature `rendu`.
 
+pub mod effets;
 #[cfg(feature = "rendu")]
 pub mod entree;
 pub mod feux;
@@ -16,6 +19,7 @@ pub mod pneu;
 #[cfg(feature = "rendu")]
 pub mod rendu;
 pub mod sol;
+pub mod surface;
 pub mod transmission;
 
 use std::sync::Arc;
@@ -26,8 +30,12 @@ pub use feux::{Clignotant, Feux, Phares, RoleFeu};
 pub use fiche::{ErreurFiche, Fiche, identifiants_des_sockets};
 pub use physique::{Aides, Commandes, EtatDynamique, EtatInvalide, EtatRoue, Preferences, Roue, Vehicule};
 pub use sol::{Contact, Sol, SolHauteur, SolPlan};
+pub use surface::EtatSurface;
 pub use transmission::{ModeBoite, Transmission};
 
+pub use effets::SurfaceEffets;
+#[cfg(feature = "rendu")]
+pub use effets::{EffetsVehicule, McfVehiculeEffetsPlugin, ReglagesEffetsVehicule, SolEffets};
 #[cfg(feature = "rendu")]
 pub use entree::{EntreesConduite, McfVehiculeEntreesPlugin, PiloteLocal, ReglagesEntree};
 #[cfg(feature = "rendu")]

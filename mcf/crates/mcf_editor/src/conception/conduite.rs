@@ -2,13 +2,13 @@
 //!
 //! V (ou le bouton « 🚗 Conduire ») pose le véhicule de test au point sous la souris (sinon là où regarde la caméra
 //! 3D), tourné vers ce que regarde la caméra, et en donne le volant ; clic droit → « Conduire d'ici » choisit le
-//! point exact, marqué au sol (module `depart`) ; la caméra le suit (clic droit : tourner autour, molette : distance). V ou Échap pour revenir à
+//! point exact, marqué au sol (module `depart`) ; la caméra le suit, vues au choix avec C (module `vues_conduite`). V ou Échap pour revenir à
 //! l'édition (le véhicule est retiré).
 //!
 //! Commandes : celles de `mcf_vehicule::entree`, clavier ou manette (Z / S gaz et frein, Q / D direction, Espace frein
 //! à main, B boîte auto / manuelle, A / E rapports, 1 2 3 clignotants et détresse, L phares) ; propres à l'éditeur :
-//! R remet le véhicule sur ses roues, H aides (ABS, antipatinage) oui / non. Pendant la conduite, les raccourcis de
-//! l'éditeur sont coupés (1 à 6 changeraient d'étape, R tournerait les bâtiments sélectionnés).
+//! R remet le véhicule sur ses roues, H aides (ABS, antipatinage) oui / non, J air chaud au-dessus du capot oui / non. Pendant la conduite, les raccourcis de
+//! l'éditeur sont coupés (1 à 8 changeraient d'étape, R tournerait les bâtiments sélectionnés).
 //!
 //! Modèle : `MCF_MODELE=chemin/vers/modele.glb`, sinon l'Aurex S9-R de Remember This Life (véhicule de test, décision
 //! D-021 du jeu) ; lu par la source d'assets `vehicule://` (lecture seule, dossier du modèle), déclarée avant
@@ -18,6 +18,10 @@
 //! Sol : un `mcf_monde::Monde` construit à l'entrée en conduite (terrain final partagé avec la carte, sans copie),
 //! hauteur du maillage affiché, adhérence selon la route et la peinture du sol. **Pas de collisions** avec le bâti, le
 //! décor ni l'eau dans cette version : on traverse les bâtiments et on roule sous la mer. Rien ici n'écrit dans la carte.
+//!
+//! Effets (`mcf_vehicule::effets`, particules de `mcf_ambiance`) : fumée de burn, moteur chaud (fumée sous le capot,
+//! air qui tremble au-dessus), poussière couleur du sol derrière les roues selon la nature du sol de la carte
+//! ([`surface_effets`]) et la vitesse ; vent de la météo.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -26,16 +30,19 @@ use std::time::Duration;
 use bevy::{
     asset::io::{AssetSourceBuilder, file::FileAssetReader},
     math::ops,
+    pbr::ScreenSpaceTransmission,
     prelude::*,
 };
 use bevy_egui::{EguiContexts, egui};
+use mcf_ambiance::particules::{ReserveParticules, VentParticules};
 use mcf_vehicule::{
-    Fiche, McfVehiculeEntreesPlugin, McfVehiculePlugin, McfVehiculeRenduPlugin, ModeBoite, PiloteLocal,
-    Preferences, SimulationVehicules, SolVehicules, Vehicule, VehiculeAuto, VehiculeSimule,
+    EffetsVehicule, Fiche, McfVehiculeEffetsPlugin, McfVehiculeEntreesPlugin, McfVehiculePlugin,
+    McfVehiculeRenduPlugin, ModeBoite, PiloteLocal, Preferences, ReglagesEffetsVehicule, SimulationVehicules,
+    SolEffets, SolVehicules, SurfaceEffets, Vehicule, VehiculeAuto, VehiculeSimule,
     fiche::{BERLINE, fiche_du_modele},
 };
 
-use mcf_monde::{Monde, SolMonde};
+use mcf_monde::{Monde, NatureSol, SolMonde};
 
 use super::{Disposition, Edition, Projet, ZoneVues, camera::Orbite};
 
@@ -72,12 +79,16 @@ impl Plugin for ConduitePlugin {
             McfVehiculePlugin,
             McfVehiculeRenduPlugin,
             McfVehiculeEntreesPlugin,
+            McfVehiculeEffetsPlugin,
         ))
         .configure_sets(FixedUpdate, SimulationVehicules.in_set(crate::moteur::CARTE))
-        .init_resource::<Conduite>()
-        .add_systems(
+        .init_resource::<Conduite>();
+        super::vues_conduite::configurer(app);
+        app.add_systems(
             Update,
-            (basculer, reglages, suivre).chain().in_set(crate::moteur::CARTE),
+            (basculer, reglages, vent, transmission)
+                .chain()
+                .in_set(crate::moteur::CARTE),
         );
     }
 }
@@ -101,6 +112,18 @@ pub struct Conduite {
     monde: Option<Arc<Monde>>,
 }
 
+impl Conduite {
+    /// Monde de la conduite en cours (sol, nature du sol), pour le son et les effets.
+    pub fn monde(&self) -> Option<&Monde> {
+        self.monde.as_deref()
+    }
+
+    /// Véhicule posé, s'il y en a un.
+    pub fn voiture(&self) -> Option<Entity> {
+        self.voiture
+    }
+}
+
 /// Fiche du modèle, ou l'erreur à afficher.
 fn fiche(modele: &std::path::Path) -> Result<Fiche, String> {
     let force = std::env::var_os("MCF_FICHE").map(PathBuf::from);
@@ -110,14 +133,82 @@ fn fiche(modele: &std::path::Path) -> Result<Fiche, String> {
     }
 }
 
-/// Construit le monde de la carte et le donne à la physique.
-fn donner_sol(conduite: &mut Conduite, projet: &mut Projet, sol: &mut SolVehicules) -> Result<(), String> {
+/// Construit le monde de la carte et le donne à la physique et aux effets.
+fn donner_sol(
+    conduite: &mut Conduite,
+    projet: &mut Projet,
+    sol: &mut SolVehicules,
+    effets: &mut SolEffets,
+) -> Result<(), String> {
     let monde = Arc::new(
         Monde::depuis_carte(&mut projet.carte, &mcf_monde::Options::default()).map_err(|e| e.to_string())?,
     );
-    sol.0 = Box::new(SolMonde::new(Arc::clone(&monde)));
+    let sol_monde = SolMonde::new(Arc::clone(&monde));
+    let mouillage = sol_monde.mouillage;
+    sol.0 = Box::new(sol_monde);
+    let pour_effets = Arc::clone(&monde);
+    effets.0 =
+        Box::new(move |x, z| surface_effets(pour_effets.nature_sol([f64::from(x), f64::from(z)]), mouillage));
     conduite.monde = Some(monde);
     Ok(())
+}
+
+/// Sol vu par les effets des roues, selon la nature du sol de la carte et le mouillage (0 sec, 1 détrempé).
+/// Couleurs : albédo linéaire de la poussière (plus clair que le sol, les grains fins diffusent). Boue : ni
+/// poussière ni fumée (projections de boue : pas encore faites). À déplacer dans `mcf_monde` quand le jeu en aura
+/// besoin (même correspondance pour tous).
+pub fn surface_effets(nature: NatureSol, mouillage: f32) -> SurfaceEffets {
+    let mouillage = if mouillage.is_finite() {
+        mouillage.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let poussiere = |couleur: [f32; 3], quantite: f32| {
+        if mouillage > 0.2 {
+            // Terre mouillée : ni poussière ni gerbe (projections de boue : pas encore faites).
+            SurfaceEffets::Poussiere {
+                couleur,
+                quantite: 0.0,
+            }
+        } else {
+            SurfaceEffets::Poussiere { couleur, quantite }
+        }
+    };
+    match nature {
+        NatureSol::Terre => poussiere([0.30, 0.23, 0.16], 1.0),
+        NatureSol::Sable => poussiere([0.50, 0.42, 0.30], 1.0),
+        NatureSol::Gravier => poussiere([0.38, 0.36, 0.33], 0.8),
+        // Herbe sèche : peu de poussière, terre claire et paille.
+        NatureSol::Herbe => poussiere([0.33, 0.30, 0.20], 0.35),
+        NatureSol::Boue => SurfaceEffets::Poussiere {
+            couleur: [0.2, 0.15, 0.1],
+            quantite: 0.0,
+        },
+        NatureSol::EauPeuProfonde => SurfaceEffets::Eau { quantite: 1.0 },
+        _ if mouillage > 0.2 => SurfaceEffets::Eau { quantite: mouillage },
+        _ => SurfaceEffets::Dure,
+    }
+}
+
+/// La vue 3D reçoit la texture de transmission d'écran (l'air chaud au-dessus du capot la relit). Coût nul tant
+/// qu'aucun matériau transmissif n'est visible (Bevy ne copie l'image que s'il y en a un).
+fn transmission(
+    mut commands: Commands,
+    cameras: Query<(Entity, &super::camera::Vue), (With<Camera3d>, Without<ScreenSpaceTransmission>)>,
+) {
+    for (e, vue) in &cameras {
+        if *vue == super::camera::Vue::Perspective {
+            commands.entity(e).insert(ScreenSpaceTransmission::default());
+        }
+    }
+}
+
+/// Vent de la météo pour les particules.
+fn vent(meteo: Option<Res<mcf_meteo::EtatMeteo>>, mut vent: ResMut<VentParticules>) {
+    let v = meteo.map_or(Vec3::ZERO, |m| m.vent());
+    if vent.0 != v {
+        vent.0 = v;
+    }
 }
 
 /// Hauteur du sol affiché en (x, z).
@@ -126,28 +217,35 @@ fn hauteur(monde: &Monde, x: f32, z: f32) -> f32 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn basculer(
+pub(super) fn basculer(
     mut commands: Commands,
     touches: Res<ButtonInput<KeyCode>>,
     zone: Res<ZoneVues>,
     assets: Res<AssetServer>,
     mut fixe: ResMut<Time<Fixed>>,
     mut sol: ResMut<SolVehicules>,
+    mut sol_effets: ResMut<SolEffets>,
+    mut particules: ResMut<ReserveParticules>,
     mut conduite: ResMut<Conduite>,
     mut edition: ResMut<Edition>,
     mut projet: ResMut<Projet>,
     mut orbite: ResMut<Orbite>,
 ) {
     let ctrl = touches.pressed(KeyCode::ControlLeft) || touches.pressed(KeyCode::ControlRight);
+    let maj = touches.pressed(KeyCode::ShiftLeft) || touches.pressed(KeyCode::ShiftRight);
     if !zone.clavier_ui
         && !ctrl
         && (touches.just_pressed(KeyCode::KeyV)
             || (edition.conduite && touches.just_pressed(KeyCode::Escape)))
     {
+        // Maj + V : hélicoptère (module `pilotage`, même état `conduite`).
+        if !edition.conduite {
+            edition.vol = maj;
+        }
         edition.conduite = !edition.conduite;
     }
-    // Entrée.
-    if edition.conduite && !conduite.active {
+    // Entrée (le pilotage d'un hélicoptère est géré par `pilotage`).
+    if edition.conduite && !edition.vol && !conduite.active {
         if edition.promenade || edition.navigation {
             edition.conduite = false;
             projet.echec("Conduite : quittez d'abord la promenade (P) ou la navigation (N).");
@@ -178,7 +276,7 @@ fn basculer(
                 .echec("Conduite : visez un point de la carte (souris, ou clic droit → « Conduire d'ici »).");
             return;
         }
-        if let Err(e) = donner_sol(&mut conduite, &mut projet, &mut sol) {
+        if let Err(e) = donner_sol(&mut conduite, &mut projet, &mut sol, &mut sol_effets) {
             edition.conduite = false;
             projet.echec(format!("Conduite : {e}"));
             return;
@@ -202,6 +300,7 @@ fn basculer(
                 VehiculeSimule::nouveau(fiche, origine, rotation),
                 PiloteLocal,
                 VehiculeAuto,
+                mcf_vehicule::EtatSurface::default(),
                 WorldAssetRoot(
                     assets.load(GltfAssetLabel::Scene(0).from_asset(format!("{SOURCE}://{fichier}"))),
                 ),
@@ -221,7 +320,7 @@ fn basculer(
         edition.disposition = Disposition::Perspective;
         projet.info(format!(
             "Conduite ({nom}) : Z / S gaz et frein, Q / D direction, Espace frein à main, R remettre sur les roues, \
-             V ou Échap pour sortir. Pas de collisions avec les bâtiments."
+             C vues, V ou Échap pour sortir. Pas de collisions avec les bâtiments."
         ));
     }
     // Sortie.
@@ -240,15 +339,18 @@ fn basculer(
         }
         conduite.monde = None;
         *sol = SolVehicules::default();
+        *sol_effets = SolEffets::default();
+        particules.vider();
         projet.info("Conduite terminée.");
     }
 }
 
-/// R : remettre sur les roues ; H : aides oui / non.
+/// R : remettre sur les roues ; H : aides oui / non ; J : air chaud oui / non.
 fn reglages(
     touches: Res<ButtonInput<KeyCode>>,
     zone: Res<ZoneVues>,
     conduite: Res<Conduite>,
+    mut effets: ResMut<ReglagesEffetsVehicule>,
     mut voitures: Query<(&mut VehiculeSimule, &mut Preferences), With<VoitureEssai>>,
 ) {
     if zone.clavier_ui {
@@ -260,6 +362,9 @@ fn reglages(
     let Ok((mut v, mut prefs)) = voitures.get_mut(e) else {
         return;
     };
+    if touches.just_pressed(KeyCode::KeyJ) {
+        effets.chaleur = !effets.chaleur;
+    }
     if touches.just_pressed(KeyCode::KeyH) {
         let actives = !prefs.aides.abs;
         prefs.aides.abs = actives;
@@ -279,32 +384,6 @@ fn reglages(
         v.0.transmission.rapport = ancien.rapport.max(1);
         v.0.transmission.rapport_vise = v.0.transmission.rapport;
     }
-}
-
-/// La caméra suit le véhicule et revient derrière lui (sauf pendant que l'on tourne autour au clic droit).
-fn suivre(
-    temps: Res<Time>,
-    boutons: Res<ButtonInput<MouseButton>>,
-    conduite: Res<Conduite>,
-    mut orbite: ResMut<Orbite>,
-    voitures: Query<&VehiculeSimule, With<VoitureEssai>>,
-) {
-    let Some(Ok(v)) = conduite.voiture.map(|e| voitures.get(e)) else {
-        return;
-    };
-    orbite.cible = v.0.origine();
-    if boutons.pressed(MouseButton::Right) {
-        return;
-    }
-    let avant = v.0.avant();
-    if avant.xz().length_squared() < 1e-4 {
-        return;
-    }
-    // Lacet de la caméra placée derrière le véhicule (même convention que `Quat::from_rotation_y`).
-    let voulu = ops::atan2(-avant.x, -avant.z);
-    let ecart = (voulu - orbite.lacet + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
-        - std::f32::consts::PI;
-    orbite.lacet += ecart * (temps.delta_secs() * 3.0).min(1.0);
 }
 
 /// Roues motrices d'un véhicule à deux essieux (essieu 0 = avant).
@@ -392,10 +471,21 @@ pub fn tableau(
     mut volume: ResMut<mcf_core::son_mobilite::VolumeMobilite>,
     conduite: Res<Conduite>,
     zone: Res<ZoneVues>,
-    mut voitures: Query<(&mut VehiculeSimule, &Preferences), With<VoitureEssai>>,
+    mut effets: ResMut<ReglagesEffetsVehicule>,
+    particules: Res<ReserveParticules>,
+    mut voitures: Query<
+        (
+            &mut VehiculeSimule,
+            &Preferences,
+            Option<&EffetsVehicule>,
+            &mut mcf_vehicule::EtatSurface,
+        ),
+        With<VoitureEssai>,
+    >,
     mut erreur: Local<Option<String>>,
 ) -> Result {
-    let Some(Ok((mut v, prefs))) = conduite.voiture.map(|e| voitures.get_mut(e)) else {
+    let Some(Ok((mut v, prefs, etat_effets, mut surface))) = conduite.voiture.map(|e| voitures.get_mut(e))
+    else {
         *erreur = None;
         return Ok(());
     };
@@ -413,6 +503,14 @@ pub fn tableau(
         .show(ctx, |ui| {
             ui.strong(&v.0.fiche.nom);
             ui.add(egui::Slider::new(&mut volume.0, 0.0..=1.0).text("Volume du véhicule"));
+            // État de surface (E-15) : essai local, jamais envoyé à un serveur. N'écrit que si la valeur change
+            // (sinon `Changed<EtatSurface>` serait vrai à chaque image).
+            let (mut salete, mut usure) = (surface.salete, surface.usure);
+            ui.add(egui::Slider::new(&mut salete, 0.0..=1.0).text("Saleté"));
+            ui.add(egui::Slider::new(&mut usure, 0.0..=1.0).text("Usure"));
+            if salete != surface.salete || usure != surface.usure {
+                *surface = mcf_vehicule::EtatSurface { salete, usure }.bornee();
+            }
             ui.label(
                 egui::RichText::new(format!("{:.0} km/h", v.0.vitesse_avant() * 3.6))
                     .size(22.0)
@@ -435,10 +533,22 @@ pub fn tableau(
             if let Some(e) = erreur.as_deref() {
                 ui.colored_label(egui::Color32::from_rgb(230, 90, 80), format!("Refusé : {e}"));
             }
+            ui.horizontal(|ui| {
+                ui.label("Effets :");
+                ui.checkbox(&mut effets.fumee, "fumée");
+                ui.checkbox(&mut effets.poussiere, "poussière");
+                ui.checkbox(&mut effets.chaleur, "air chaud (J)");
+            });
+            ui.monospace(format!(
+                "moteur {:.0} °C · particules {} / {}",
+                etat_effets.map_or(0.0, |e| e.temperature_c),
+                particules.len(),
+                particules.plafond(),
+            ));
             ui.label(
                 egui::RichText::new(
                     "Z / S gaz, frein · Q / D direction · Espace frein à main · B boîte · A / E rapports · L phares · \
-                     R remettre sur les roues · H aides · V ou Échap : sortir",
+                     R remettre sur les roues · H aides · J air chaud · V ou Échap : sortir",
                 )
                 .small()
                 .weak(),
@@ -454,6 +564,28 @@ mod tests {
     fn berline() -> Vehicule {
         let fiche = Fiche::lire(BERLINE.as_bytes()).expect("la berline de référence est valide");
         Vehicule::nouveau(Arc::new(fiche), Vec3::ZERO, Quat::IDENTITY)
+    }
+
+    #[test]
+    fn poussiere_selon_le_sol() {
+        assert_eq!(surface_effets(NatureSol::Asphalte, 0.0), SurfaceEffets::Dure);
+        assert!(matches!(
+            surface_effets(NatureSol::Terre, 0.0),
+            SurfaceEffets::Poussiere { quantite, .. } if quantite == 1.0
+        ));
+        assert!(matches!(
+            surface_effets(NatureSol::Terre, 1.0),
+            SurfaceEffets::Poussiere { quantite, .. } if quantite == 0.0
+        ));
+        assert!(matches!(
+            surface_effets(NatureSol::Asphalte, 0.8),
+            SurfaceEffets::Eau { .. }
+        ));
+        assert!(matches!(
+            surface_effets(NatureSol::EauPeuProfonde, 0.0),
+            SurfaceEffets::Eau { .. }
+        ));
+        assert_eq!(surface_effets(NatureSol::Beton, f32::NAN), SurfaceEffets::Dure);
     }
 
     #[test]

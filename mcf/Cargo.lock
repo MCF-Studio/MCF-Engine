@@ -5662,6 +5662,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcf_ambiance"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "mcf_bench",
+ "mcf_meteo",
+]
+
+[[package]]
 name = "mcf_bench"
 version = "0.1.0"
 dependencies = [
@@ -5682,6 +5691,7 @@ version = "0.1.0"
 dependencies = [
  "mcf_geo",
  "mcf_map",
+ "mcf_vegetation",
  "png",
  "serde",
  "serde_json",
@@ -5714,6 +5724,7 @@ dependencies = [
  "bevy_egui",
  "egui_dock",
  "getrandom 0.3.4",
+ "mcf_ambiance",
  "mcf_carte",
  "mcf_core",
  "mcf_geo",
@@ -5723,6 +5734,7 @@ dependencies = [
  "mcf_scene",
  "mcf_ui",
  "mcf_vehicule",
+ "mcf_vol",
  "png",
  "rfd",
  "serde",
@@ -5850,10 +5862,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcf_vegetation"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "mcf_vehicule"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "mcf_ambiance",
+ "mcf_bench",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "mcf_vol"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "mcf_vehicule",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
