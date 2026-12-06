@@ -1209,6 +1209,19 @@ fn appliquer(m: &Morceau<'_>, source: &Relief, tampon: &mut impl Tampon) {
             if d > portee || k >= cand.seuil(s) {
                 return;
             }
+            // Échantillon en face d'un pont provisoire (abscisse projetée sur la droite du morceau, sans borne) :
+            // ni plate-forme ni talus. Sinon le talus d'une culée (portée jusqu'à `TALUS_MAX_M`) remplit le chenal.
+            if !profil.ponts.is_empty() {
+                let ab = [b[0] - a[0], b[1] - a[1]];
+                let l2 = ab[0] * ab[0] + ab[1] * ab[1];
+                if l2 > 0.0 {
+                    let u = ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / l2;
+                    let abscisse = da + (db - da) * u;
+                    if profil.ponts.iter().any(|q| abscisse > q[0] && abscisse < q[1]) {
+                        return;
+                    }
+                }
+            }
             let route = profil.altitude(da + (db - da) * t) + profil.devers(p);
             let h = if d <= w {
                 route
@@ -1760,9 +1773,8 @@ mod tests {
         );
     }
 
-    /// Pente douce (6 %, sous [`PENTE_MAX_CARREFOUR`]) : poser deux rues qui se croisent ne déplace presque pas le
-    /// terrain. La rue qui descend la pente le laisse intact ; celle qui la longe n'aplanit que sa largeur (pas de
-    /// dévers) ; le carrefour suit la pente au lieu d'imposer un plateau.
+    /// Route sur un chenal de mer : pont provisoire au-dessus de l'eau, fond du chenal ni terrassé ni rempli par le
+    /// talus des culées (pas de digue).
     #[test]
     fn route_sur_l_eau_en_pont_provisoire_sans_digue() {
         let m = m();
@@ -1778,7 +1790,7 @@ mod tests {
             }
         }
         let mut res = Reseau::default();
-        res.tracer(ClasseRoute::Rue, &[[-150.0, 0.0], [150.0, 0.0]], 2.0, &m)
+        res.tracer(ClasseRoute::Rue, &[[-120.0, 0.0], [120.0, 0.0]], 2.0, &m)
             .expect("rue sur le chenal");
         let geo = geometrie::calculer(&res, &m.profils);
         let alt = altitudes_reseau(&res, &geo, &src, &m.profils, Some(5.0));
@@ -1793,15 +1805,20 @@ mod tests {
         assert!(p0.ponts.is_empty() && p0.altitude((a + b) * 0.5) < 0.0);
         // Pas de digue : le fond du chenal reste au fond sous le pont.
         let fin = terrain_final(&src, &geo, &alt, &m.profils);
-        let i = src.index_proche([0.0, 0.0]);
-        assert!(
-            (fin.h[i] - (-3.0)).abs() < 0.01,
-            "fond sous le pont : {}",
-            fin.h[i]
-        );
+        // Le talus des culées ne déborde pas dans le chenal : fond intact dès 1 m de la rive.
+        for x in [-38.0, -30.0, -20.0, -10.0, 0.0, 10.0, 20.0, 30.0, 38.0] {
+            let fond = fin.hauteur([x, 0.0]);
+            assert!(
+                (fond - (-3.0)).abs() < 0.01,
+                "fond sous le pont à x = {x} : {fond}"
+            );
+        }
         assert!(profil.trop_raide.is_empty(), "{:?}", profil.trop_raide);
     }
 
+    /// Pente douce (6 %, sous [`PENTE_MAX_CARREFOUR`]) : poser deux rues qui se croisent ne déplace presque pas le
+    /// terrain. La rue qui descend la pente le laisse intact ; celle qui la longe n'aplanit que sa largeur (pas de
+    /// dévers) ; le carrefour suit la pente au lieu d'imposer un plateau.
     #[test]
     fn route_sur_pente_douce_sans_bouger_le_terrain() {
         let m = m();
