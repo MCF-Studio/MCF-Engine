@@ -350,7 +350,7 @@ fn piloter(
     {
         nav.expert = !nav.expert;
         projet.info(if nav.expert {
-            "Navigation experte : A / E bordent / choquent les voiles (touches AZERTY), le tableau montre ce que              le réglage donne."
+            "Navigation experte : A / E bordent / choquent les voiles (touches AZERTY), le tableau montre ce que le réglage donne."
         } else {
             "Navigation simple : l'équipage règle les voiles tout seul."
         });

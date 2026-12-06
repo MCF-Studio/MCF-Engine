@@ -385,7 +385,7 @@ pub fn fenetre(
                         .fixed_decimals(2),
                 )
                 .on_hover_text(
-                    "0 : petite tempête (Beaufort 8, 19 m/s, Hs ≈ 5 m) ; 1 : très grosse tempête (Beaufort 11, 29 m/s,                      Hs ≈ 11,5 m, creux de plus de 10 m). Règle le vent et le fetch : la mer suit le vent.                      Lâcher le curseur applique la tempête.",
+                    "0 : petite tempête (Beaufort 8, 19 m/s, Hs ≈ 5 m) ; 1 : très grosse tempête (Beaufort 11, 29 m/s, Hs ≈ 11,5 m, creux de plus de 10 m). Règle le vent et le fetch : la mer suit le vent. Lâcher le curseur applique la tempête.",
                 );
             // Appliquée au lâcher (ou au clavier) : pas une transition par image pendant le glissement.
             if curseur.drag_stopped() || (curseur.changed() && !curseur.dragged()) {

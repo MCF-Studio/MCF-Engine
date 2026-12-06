@@ -176,10 +176,14 @@ fn commit_drag(drag: &mut DragState, history: &mut TransformHistory, document: &
 
 mod conception;
 mod icone;
+// Catalogue d'icônes : toutes ne servent pas encore.
+#[allow(dead_code)]
+mod icones;
 mod interfaces;
 mod moteur;
 mod polices;
 mod scenes;
+mod theme;
 
 fn main() -> AppExit {
     // Options `--…` (pilotage par l'IA) n'importe où ; le premier autre argument est le chemin à ouvrir.

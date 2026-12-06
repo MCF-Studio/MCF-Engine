@@ -234,7 +234,7 @@ pub fn menu(
                     if ui
                         .button("▣ Visibles à l'écran")
                         .on_hover_text(
-                            "Ajoute à la sélection les éléments du même type (même modèle, même fiche) visibles                              dans cette vue.",
+                            "Ajoute à la sélection les éléments du même type (même modèle, même fiche) visibles dans cette vue.",
                         )
                         .clicked()
                     {

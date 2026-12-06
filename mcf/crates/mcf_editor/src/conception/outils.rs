@@ -1275,7 +1275,7 @@ fn marge_ecran_m(projet: &mut Projet, p: P2, viseur: Option<(&Camera, &GlobalTra
 }
 
 /// L'éditeur suit la sélection : une route ouvre l'étape Réseau, un bâtiment l'étape Bâti, un quartier l'étape
-/// Quartiers (sauf depuis Bâti, qui lotit les quartiers). L'outil devient « sélection », le geste en cours est gardé.
+/// Quartiers (sauf depuis Bâti, qui lotit les quartiers), une rivière ou une grotte l'étape Eau. L'outil devient « sélection », le geste en cours est gardé.
 fn suivre_selection(edition: &mut Edition) {
     let cible = match (&edition.selection, edition.etape) {
         (Selection::Troncon(_) | Selection::LigneElectrique(_), _) => Etape::Reseau,
@@ -1283,7 +1283,7 @@ fn suivre_selection(edition: &mut Edition) {
         (Selection::Quartier(_), Etape::Bati) => Etape::Bati,
         (Selection::Quartier(_), _) => Etape::Quartiers,
         (Selection::Grotte(_), Etape::Reseau) => Etape::Reseau,
-        (Selection::Riviere(_) | Selection::Grotte(_), _) => Etape::Relief,
+        (Selection::Riviere(_) | Selection::Grotte(_), _) => Etape::Eau,
         (Selection::Objets(_) | Selection::Marqueur(_) | Selection::Rien, e) => e,
     };
     if cible != edition.etape || edition.outil != Outil::Selection {
@@ -1644,6 +1644,8 @@ fn clavier(
         KeyCode::Digit4,
         KeyCode::Digit5,
         KeyCode::Digit6,
+        KeyCode::Digit7,
+        KeyCode::Digit8,
     ]
     .into_iter()
     .zip(Etape::TOUTES)

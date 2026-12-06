@@ -1,4 +1,4 @@
-//! Aide des raccourcis de l'éditeur de carte : bouton « ⌨ Raccourcis (H) » de la barre du haut, ou touche H.
+//! Aide des raccourcis de l'éditeur de carte : bouton « ⌨ Raccourcis » de la barre d'outils, ou touche H.
 //!
 //! Les touches sont écrites telles qu'elles sont marquées sur un clavier AZERTY (celui de l'équipe) ; le code lit
 //! les touches physiques (`KeyCode`), donc Z / Q / S / D restent sous les doigts en QWERTY (W / A / S / D).
@@ -15,8 +15,8 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Y · Ctrl+Maj+Z", "refaire"),
             ("Ctrl+S", "enregistrer"),
             (
-                "1 … 6",
-                "aller à l'étape (Cadre, Relief, Réseau, Quartiers, Bâti, Exporter)",
+                "1 … 8",
+                "aller à l'étape (Cadre, Relief, Eau, Réseau, Sol, Quartiers, Bâti, Exporter)",
             ),
             ("²", "outil de sélection de l'étape"),
             (
@@ -92,7 +92,7 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "Alt pendant le geste",
-                "sans crans (bouton 🧲 Aimant du bandeau : pas réglables)",
+                "sans crans (bouton ⊞ Aimant de la barre d'outils : pas réglables)",
             ),
             (
                 "Maj pendant le geste",
@@ -171,10 +171,9 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
 ];
 
 /// Bouton de la barre du haut.
-pub fn bouton(ui: &mut egui::Ui, ouverte: &mut bool) {
-    if ui
-        .selectable_label(*ouverte, "⌨ Raccourcis (H)")
-        .on_hover_text("Toutes les touches et gestes de l'éditeur.")
+pub fn bouton(ui: &mut egui::Ui, ouverte: &mut bool, compact: bool) {
+    if crate::theme::bouton_outil(ui, "⌨", if compact { "" } else { "Raccourcis" }, *ouverte)
+        .on_hover_text("Toutes les touches et gestes de l'éditeur (H).")
         .clicked()
     {
         *ouverte = !*ouverte;
