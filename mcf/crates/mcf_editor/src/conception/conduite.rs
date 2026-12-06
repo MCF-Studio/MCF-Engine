@@ -8,7 +8,7 @@
 //! Commandes : celles de `mcf_vehicule::entree`, clavier ou manette (Z / S gaz et frein, Q / D direction, Espace frein
 //! à main, B boîte auto / manuelle, A / E rapports, 1 2 3 clignotants et détresse, L phares) ; propres à l'éditeur :
 //! R remet le véhicule sur ses roues, H aides (ABS, antipatinage) oui / non, J air chaud au-dessus du capot oui / non. Pendant la conduite, les raccourcis de
-//! l'éditeur sont coupés (1 à 6 changeraient d'étape, R tournerait les bâtiments sélectionnés).
+//! l'éditeur sont coupés (1 à 8 changeraient d'étape, R tournerait les bâtiments sélectionnés).
 //!
 //! Modèle : `MCF_MODELE=chemin/vers/modele.glb`, sinon l'Aurex S9-R de Remember This Life (véhicule de test, décision
 //! D-021 du jeu) ; lu par la source d'assets `vehicule://` (lecture seule, dossier du modèle), déclarée avant

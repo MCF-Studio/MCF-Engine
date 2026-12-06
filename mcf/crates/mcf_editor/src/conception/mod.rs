@@ -135,26 +135,32 @@ impl Projet {
 /// Étapes du déroulé de conception (spec §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Etape {
-    /// Créer / ouvrir la carte.
+    /// Créer / ouvrir la carte, calques de référence.
     Cadre,
     /// Sculpter le relief.
     Relief,
+    /// Rivières, cascades, grottes et souterrains.
+    Eau,
     /// Tracer le réseau routier.
     Reseau,
+    /// Peindre le sol (revêtements), après le terrain et les routes.
+    Sol,
     /// Affecter les îlots.
     Quartiers,
-    /// Faire pousser et ajuster le bâti.
+    /// Faire pousser et ajuster le bâti ; objets et marqueurs.
     Bati,
     /// Exporter.
     Export,
 }
 
 impl Etape {
-    /// Toutes les étapes, dans l'ordre.
-    pub const TOUTES: [Self; 6] = [
+    /// Toutes les étapes, dans l'ordre (touches 1 à 8).
+    pub const TOUTES: [Self; 8] = [
         Self::Cadre,
         Self::Relief,
+        Self::Eau,
         Self::Reseau,
+        Self::Sol,
         Self::Quartiers,
         Self::Bati,
         Self::Export,
@@ -163,45 +169,58 @@ impl Etape {
     /// Sous-titre (ce qu'on y fait).
     pub const fn resume(self) -> &'static str {
         match self {
-            Self::Cadre => "Créer, ouvrir, enregistrer la carte",
-            Self::Relief => "Collines, vallées, sols peints",
+            Self::Cadre => "Créer, ouvrir, enregistrer ; calques de référence",
+            Self::Relief => "Collines, vallées, plateaux",
+            Self::Eau => "Rivières, cascades, grottes et souterrains",
             Self::Reseau => "Tracer et modifier les routes",
+            Self::Sol => "Bitume, gravier, dalles… au pinceau ou par zone",
             Self::Quartiers => "Donner un usage aux îlots",
-            Self::Bati => "Faire pousser et ajuster le bâti",
+            Self::Bati => "Bâtiments, objets et marqueurs",
             Self::Export => "Plan, minimap, graphe GPS",
         }
     }
 
-    /// Couleur de l'étape (sRGB).
-    pub const fn couleur(self) -> [u8; 3] {
+    /// Icône du rail des étapes (Lucide).
+    pub const fn icone(self) -> &'static str {
         match self {
-            Self::Cadre => [96, 125, 160],
-            Self::Relief => [126, 150, 74],
-            Self::Reseau => [214, 132, 52],
-            Self::Quartiers => [150, 100, 190],
-            Self::Bati => [62, 140, 200],
-            Self::Export => [40, 160, 150],
+            Self::Cadre => crate::icones::CARTE,
+            Self::Relief => crate::icones::RELIEF,
+            Self::Eau => crate::icones::EAU,
+            Self::Reseau => crate::icones::RESEAU,
+            Self::Sol => crate::icones::SOL,
+            Self::Quartiers => crate::icones::QUARTIERS,
+            Self::Bati => crate::icones::BATI,
+            Self::Export => crate::icones::EXPORTER,
         }
     }
 
     /// Nom affiché.
     pub const fn nom(self) -> &'static str {
         match self {
-            Self::Cadre => "1. Cadre",
-            Self::Relief => "2. Relief",
-            Self::Reseau => "3. Réseau",
-            Self::Quartiers => "4. Quartiers",
-            Self::Bati => "5. Bâti",
-            Self::Export => "6. Exporter",
+            Self::Cadre => "Cadre",
+            Self::Relief => "Relief",
+            Self::Eau => "Eau",
+            Self::Reseau => "Réseau",
+            Self::Sol => "Sol",
+            Self::Quartiers => "Quartiers",
+            Self::Bati => "Bâti",
+            Self::Export => "Exporter",
         }
     }
 
-    /// Outil proposé en entrant dans l'étape.
+    /// Numéro de l'étape (1 à 8), aussi sa touche.
+    pub fn numero(self) -> usize {
+        Self::TOUTES.iter().position(|e| *e == self).unwrap_or(0) + 1
+    }
+
+    /// Outil pris en entrant dans l'étape.
     const fn outil_par_defaut(self) -> Outil {
         match self {
             Self::Cadre | Self::Export => Outil::Selection,
             Self::Relief => Outil::Pinceau(Pinceau::Lever),
+            Self::Eau => Outil::Riviere,
             Self::Reseau => Outil::Tracer,
+            Self::Sol => Outil::PeindreSol(Some(mcf_carte::peinture::Surface::TOUTES[0])),
             Self::Quartiers => Outil::Affecter,
             Self::Bati => Outil::Selection,
         }

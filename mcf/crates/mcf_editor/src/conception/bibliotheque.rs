@@ -300,10 +300,11 @@ fn texture(etat: &mut Etat, id: &str) -> Option<egui::TextureId> {
 }
 
 /// Bouton de la barre du haut.
-pub fn bouton(ui: &mut egui::Ui, etat: &mut Etat) {
-    if ui
-        .selectable_label(etat.ouverte, "📚 Bibliothèque (B)")
-        .on_hover_text("Assets 3D du jeu : bâtiments, arbres, mobilier urbain… par section, avec recherche.")
+pub fn bouton(ui: &mut egui::Ui, etat: &mut Etat, compact: bool) {
+    if crate::theme::bouton_outil(ui, "📚", if compact { "" } else { "Bibliothèque" }, etat.ouverte)
+        .on_hover_text(
+            "Assets 3D du jeu : bâtiments, arbres, mobilier urbain… par section, avec recherche (B).",
+        )
         .clicked()
     {
         etat.ouverte = !etat.ouverte;
