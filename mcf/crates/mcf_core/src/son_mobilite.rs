@@ -116,7 +116,8 @@ const FOND_MOTEUR: f32 = 0.2;
 /// bruit fixe.
 pub fn voix_moteur(phase: f32, phase_demi: f32, charge: f32, bruit_grave: f32) -> f32 {
     let a = phase * std::f32::consts::TAU;
-    let allumage = (ops::sin(a) * 0.28 + ops::sin(a * 2.0) * 0.12 + ops::sin(a * 3.0) * 0.05) * (0.32 + charge * 0.68);
+    let allumage =
+        (ops::sin(a) * 0.28 + ops::sin(a * 2.0) * 0.12 + ops::sin(a * 3.0) * 0.05) * (0.32 + charge * 0.68);
     let grondement = ops::sin(phase_demi * std::f32::consts::TAU) * 0.09 * (0.4 + charge * 0.6);
     allumage + grondement + bruit_grave * FOND_MOTEUR
 }
@@ -470,7 +471,8 @@ mod tests {
     #[test]
     fn souffle_du_moteur_independant_de_l_accelerateur() {
         for (phase, demi, bruit) in [(0.1, 0.3, 0.5), (0.7, 0.05, -0.8), (0.33, 0.9, 0.2)] {
-            let part_bruit = |charge: f32| voix_moteur(phase, demi, charge, bruit) - voix_moteur(phase, demi, charge, 0.0);
+            let part_bruit =
+                |charge: f32| voix_moteur(phase, demi, charge, bruit) - voix_moteur(phase, demi, charge, 0.0);
             assert!((part_bruit(0.0) - part_bruit(1.0)).abs() < 1e-6);
             assert!((part_bruit(1.0) - bruit * FOND_MOTEUR).abs() < 1e-6);
         }
