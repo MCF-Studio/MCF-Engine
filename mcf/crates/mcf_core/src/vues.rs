@@ -327,7 +327,8 @@ impl EtatVues {
         self.tangage = self.tangage.clamp(-1.55, 1.55);
         let rotation = Quat::from_euler(EulerRot::YXZ, self.lacet, self.tangage, 0.0);
         let vitesse = VITESSE_LIBRE * if entrees.vite { 4.0 } else { 1.0 };
-        let mut p = self.libre.unwrap_or(self.derniere.translation) + rotation * entrees.deplacement * vitesse * dt;
+        let mut p =
+            self.libre.unwrap_or(self.derniere.translation) + rotation * entrees.deplacement * vitesse * dt;
         if let Some(sol) = obstacle.hauteur_sol(p.x, p.z) {
             p.y = p.y.max(sol + AU_DESSUS_SOL);
         }
@@ -347,8 +348,12 @@ impl EtatVues {
                 let oeil = oeil
                     .filter(|o| o.is_finite() && o.distance(cible.position) < 3.0)
                     .unwrap_or(cible.position + Vec3::Y * OEIL_PIED);
-                Transform::from_translation(oeil)
-                    .with_rotation(Quat::from_euler(EulerRot::YXZ, self.lacet, self.tangage, 0.0))
+                Transform::from_translation(oeil).with_rotation(Quat::from_euler(
+                    EulerRot::YXZ,
+                    self.lacet,
+                    self.tangage,
+                    0.0,
+                ))
             }
             Gabarit::Vehicule { dimensions, siege } => {
                 if self.recadrer {
@@ -364,7 +369,8 @@ impl EtatVues {
                     self.tangage -= self.tangage * k;
                 }
                 let local = siege_valide(dimensions, siege) + Vec3::Y * OEIL_SIEGE;
-                let rotation = cible.rotation * Quat::from_euler(EulerRot::YXZ, self.lacet, self.tangage, 0.0);
+                let rotation =
+                    cible.rotation * Quat::from_euler(EulerRot::YXZ, self.lacet, self.tangage, 0.0);
                 Transform::from_translation(cible.position + cible.rotation * local).with_rotation(rotation)
             }
         }
@@ -385,13 +391,22 @@ impl EtatVues {
         };
         let (base, vise_voulu, epaule, vehicule) = match cible.gabarit {
             Gabarit::Pieton { hauteur_visee, .. } => {
-                let h = if hauteur_visee.is_finite() { hauteur_visee.clamp(0.0, 3.0) } else { 1.5 };
+                let h = if hauteur_visee.is_finite() {
+                    hauteur_visee.clamp(0.0, 3.0)
+                } else {
+                    1.5
+                };
                 (DISTANCES_PIED[rang], cible.position + Vec3::Y * h, EPAULE, false)
             }
             Gabarit::Vehicule { dimensions, .. } => {
                 let d = dimensions_valides(dimensions);
                 let r = 0.5 * d.length();
-                (FACTEURS_VEHICULE[rang] * r, cible.position + Vec3::Y * (0.6 * d.y), 0.0, true)
+                (
+                    FACTEURS_VEHICULE[rang] * r,
+                    cible.position + Vec3::Y * (0.6 * d.y),
+                    0.0,
+                    true,
+                )
             }
         };
         if entrees.molette != 0.0 {
@@ -436,8 +451,9 @@ impl EtatVues {
         // Anti-mur : rapprochement immédiat, éloignement lissé.
         let total = vise.distance(position);
         let libre = match obstacle.lancer(vise, position) {
-            Some(t) if t.is_finite() => (t.clamp(0.0, 1.0) * total - RECUL_PAROI)
-                .clamp(DISTANCE_PAROI_MIN.min(total), total),
+            Some(t) if t.is_finite() => {
+                (t.clamp(0.0, 1.0) * total - RECUL_PAROI).clamp(DISTANCE_PAROI_MIN.min(total), total)
+            }
             _ => total,
         };
         self.recul = if recadrer || libre < self.recul {
@@ -455,7 +471,11 @@ impl EtatVues {
 /// Entrées non finies remplacées par zéro.
 fn filtrer(e: &EntreesVue) -> EntreesVue {
     EntreesVue {
-        regard: if e.regard.is_finite() { e.regard } else { Vec2::ZERO },
+        regard: if e.regard.is_finite() {
+            e.regard
+        } else {
+            Vec2::ZERO
+        },
         molette: if e.molette.is_finite() { e.molette } else { 0.0 },
         deplacement: if e.deplacement.is_finite() {
             e.deplacement.clamp(Vec3::splat(-1.0), Vec3::splat(1.0))
@@ -560,7 +580,13 @@ mod tests {
         }
         assert_eq!(
             vues,
-            [Vue::Eloignee, Vue::PremierePersonne, Vue::Proche, Vue::Moyenne, Vue::Eloignee]
+            [
+                Vue::Eloignee,
+                Vue::PremierePersonne,
+                Vue::Proche,
+                Vue::Moyenne,
+                Vue::Eloignee
+            ]
         );
         e.libre_autorisee = true;
         e.vue_suivante();
@@ -607,7 +633,10 @@ mod tests {
             assert!((t.rotation * Vec3::NEG_Z).z < 0.0);
             distances.push(t.translation.distance(Vec3::Y * 0.6 * 1.4));
         }
-        assert!(distances[0] < distances[1] && distances[1] < distances[2], "{distances:?}");
+        assert!(
+            distances[0] < distances[1] && distances[1] < distances[2],
+            "{distances:?}"
+        );
         // Berline 1,9 × 1,4 × 4,5 m : demi-diagonale 2,54 m, proche ≈ 5,6 m.
         assert!((distances[0] - 5.59).abs() < 0.05, "{distances:?}");
     }
@@ -733,6 +762,9 @@ mod tests {
         let t = e.avancer(&c2, &EntreesVue::default(), DT, &SansObstacle);
         assert!(t.translation.is_finite());
         c2.position = Vec3::NAN;
-        assert_eq!(e.avancer(&c2, &EntreesVue::default(), DT, &SansObstacle), e.derniere());
+        assert_eq!(
+            e.avancer(&c2, &EntreesVue::default(), DT, &SansObstacle),
+            e.derniere()
+        );
     }
 }

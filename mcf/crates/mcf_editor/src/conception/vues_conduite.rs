@@ -11,7 +11,9 @@ use bevy::{
     prelude::*,
     window::PrimaryWindow,
 };
+use mcf_carte::grille::{Grille, boite};
 use mcf_core::vues::{Contexte, EntreesVue, EtatVues, Gabarit, Obstacle, PoseCible, Vue};
+use mcf_geo::P2;
 use mcf_monde::Monde;
 use mcf_vehicule::{Commandes, EntreesConduite, VehiculeSimule};
 use mcf_vol::{AppareilVol, CommandesVol, entree::EntreesVol};
@@ -34,6 +36,8 @@ pub struct VuesConduite {
     pub pose: Option<Transform>,
     /// Véhicule ou appareil suivi.
     suivi: Option<Entity>,
+    /// Prismes du bâti pour l'anti-mur, refaits quand les bâtiments de la carte changent.
+    bati: Option<Bati>,
 }
 
 impl Default for VuesConduite {
@@ -45,16 +49,86 @@ impl Default for VuesConduite {
             etat,
             pose: None,
             suivi: None,
+            bati: None,
         }
     }
 }
 
-/// Sol de la carte (pas encore de collisions avec le bâti dans la conduite de l'éditeur).
-struct SolCarte<'a>(&'a Monde);
+/// Bâti de la carte vu par la caméra : un prisme par bâtiment (empreinte, du sol jusqu'au toit), indexé.
+struct Bati {
+    revision: u64,
+    index: Grille,
+    empreintes: Vec<Vec<P2>>,
+    /// Altitude du toit (m).
+    toits: Vec<f64>,
+}
+
+impl Bati {
+    fn de(carte: &mcf_carte::Carte, monde: &Monde) -> Self {
+        let (empreintes, toits): (Vec<Vec<P2>>, Vec<f64>) = carte
+            .batiments
+            .values()
+            .filter(|b| b.empreinte.len() >= 3)
+            .map(|b| {
+                let sol = monde.hauteur(b.empreinte[0]);
+                (b.empreinte.clone(), sol + b.decalage_y_m + b.hauteur())
+            })
+            .unzip();
+        Self {
+            revision: carte.revisions.batiments,
+            index: Grille::de_polygones(&empreintes, 32.0),
+            empreintes,
+            toits,
+        }
+    }
+
+    /// Première paroi d'un prisme coupée par le segment `de` → `vers` (fraction du segment). Le prisme qui
+    /// contient `de` est ignoré (la cible peut être dans un bâtiment : parking couvert, empreinte large).
+    fn lancer(&self, de: Vec3, vers: Vec3) -> Option<f32> {
+        let a = [f64::from(de.x), f64::from(de.z)];
+        let b = [f64::from(vers.x), f64::from(vers.z)];
+        let mut premier: Option<f64> = None;
+        for i in self.index.proches(&boite(&[a, b])) {
+            let poly = &self.empreintes[i as usize];
+            if mcf_geo::polygone::contient(poly, a) {
+                continue;
+            }
+            let toit = self.toits[i as usize];
+            let n = poly.len();
+            for k in 0..n {
+                let Some(t) = coupe(a, b, poly[k], poly[(k + 1) % n]) else {
+                    continue;
+                };
+                let y = f64::from(de.y) + t * f64::from(vers.y - de.y);
+                if y <= toit && premier.is_none_or(|p| t < p) {
+                    premier = Some(t);
+                }
+            }
+        }
+        premier.map(|t| t as f32)
+    }
+}
+
+/// Fraction `t` de `[a, b]` où il coupe `[c, d]`, si les deux segments se coupent.
+fn coupe(a: P2, b: P2, c: P2, d: P2) -> Option<f64> {
+    let r = [b[0] - a[0], b[1] - a[1]];
+    let s = [d[0] - c[0], d[1] - c[1]];
+    let den = r[0] * s[1] - r[1] * s[0];
+    if den.abs() < 1e-12 {
+        return None;
+    }
+    let q = [c[0] - a[0], c[1] - a[1]];
+    let t = (q[0] * s[1] - q[1] * s[0]) / den;
+    let u = (q[0] * r[1] - q[1] * r[0]) / den;
+    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some(t)
+}
+
+/// Sol et bâti de la carte (la voiture d'essai, elle, traverse encore les bâtiments).
+struct SolCarte<'a>(&'a Monde, Option<&'a Bati>);
 
 impl Obstacle for SolCarte<'_> {
-    fn lancer(&self, _de: Vec3, _vers: Vec3) -> Option<f32> {
-        None
+    fn lancer(&self, de: Vec3, vers: Vec3) -> Option<f32> {
+        self.1.and_then(|b| b.lancer(de, vers))
     }
     fn hauteur_sol(&self, x: f32, z: f32) -> Option<f32> {
         Some(self.0.hauteur([f64::from(x), f64::from(z)]) as f32)
@@ -104,10 +178,13 @@ fn cible(
 pub(super) fn piloter(
     temps: Res<Time>,
     window: Single<&Window, With<PrimaryWindow>>,
-    touches: Res<ButtonInput<KeyCode>>,
-    boutons: Res<ButtonInput<MouseButton>>,
-    mouvement: Res<AccumulatedMouseMotion>,
-    scroll: Res<AccumulatedMouseScroll>,
+    // Regroupées : Bevy accepte 16 paramètres par système.
+    (touches, boutons, mouvement, scroll): (
+        Res<ButtonInput<KeyCode>>,
+        Res<ButtonInput<MouseButton>>,
+        Res<AccumulatedMouseMotion>,
+        Res<AccumulatedMouseScroll>,
+    ),
     zone: Res<ZoneVues>,
     edition: Res<Edition>,
     conduite: Res<Conduite>,
@@ -149,7 +226,9 @@ pub(super) fn piloter(
     }
     let libre = vues.etat.vue() == Vue::Libre;
     if libre && tourne && !zone.clavier_ui {
-        let axe = |plus: KeyCode, moins: KeyCode| touches.pressed(plus) as i32 as f32 - touches.pressed(moins) as i32 as f32;
+        let axe = |plus: KeyCode, moins: KeyCode| {
+            touches.pressed(plus) as i32 as f32 - touches.pressed(moins) as i32 as f32
+        };
         entrees.deplacement = Vec3::new(
             axe(KeyCode::KeyD, KeyCode::KeyA),
             // AZERTY : A (touche physique Q) monte, E descend, comme la caméra libre de l'édition.
@@ -169,9 +248,21 @@ pub(super) fn piloter(
     }
     let monde = conduite.monde().or(pilotage.monde());
     let dt = temps.delta_secs();
+    if let Some(m) = monde
+        && vues
+            .bati
+            .as_ref()
+            .is_none_or(|b| b.revision != projet.carte.revisions.batiments)
+    {
+        vues.bati = Some(Bati::de(&projet.carte, m));
+    }
     let t = match monde {
-        Some(m) => vues.etat.avancer(&pose, &entrees, dt, &SolCarte(m)),
-        None => vues.etat.avancer(&pose, &entrees, dt, &mcf_core::vues::SansObstacle),
+        Some(m) => vues
+            .etat
+            .avancer(&pose, &entrees, dt, &SolCarte(m, vues.bati.as_ref())),
+        None => vues
+            .etat
+            .avancer(&pose, &entrees, dt, &mcf_core::vues::SansObstacle),
     };
     vues.pose = Some(t);
     // Les autres outils (départ, mini-carte) lisent encore le point visé de l'orbite.
@@ -189,4 +280,43 @@ pub(super) fn configurer(app: &mut App) {
             .after(super::pilotage::basculer)
             .in_set(crate::moteur::CARTE),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cube() -> Bati {
+        let empreintes = vec![vec![[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]];
+        Bati {
+            revision: 0,
+            index: Grille::de_polygones(&empreintes, 32.0),
+            empreintes,
+            toits: vec![10.0],
+        }
+    }
+
+    #[test]
+    fn la_camera_s_arrete_au_mur() {
+        let t = cube().lancer(Vec3::new(-5.0, 2.0, 0.0), Vec3::new(5.0, 2.0, 0.0));
+        assert!((t.expect("mur touché") - 0.4).abs() < 1e-5);
+    }
+
+    #[test]
+    fn au_dessus_du_toit_rien() {
+        assert!(
+            cube()
+                .lancer(Vec3::new(-5.0, 12.0, 0.0), Vec3::new(5.0, 12.0, 0.0))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn cible_dans_le_batiment_ignoree() {
+        assert!(
+            cube()
+                .lancer(Vec3::new(0.0, 2.0, 0.0), Vec3::new(5.0, 2.0, 0.0))
+                .is_none()
+        );
+    }
 }
