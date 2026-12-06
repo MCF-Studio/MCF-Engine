@@ -2,7 +2,7 @@
 //!
 //! V (ou le bouton « 🚗 Conduire ») pose le véhicule de test au point sous la souris (sinon là où regarde la caméra
 //! 3D), tourné vers ce que regarde la caméra, et en donne le volant ; clic droit → « Conduire d'ici » choisit le
-//! point exact, marqué au sol (module `depart`) ; la caméra le suit (clic droit : tourner autour, molette : distance). V ou Échap pour revenir à
+//! point exact, marqué au sol (module `depart`) ; la caméra le suit, vues au choix avec C (module `vues_conduite`). V ou Échap pour revenir à
 //! l'édition (le véhicule est retiré).
 //!
 //! Commandes : celles de `mcf_vehicule::entree`, clavier ou manette (Z / S gaz et frein, Q / D direction, Espace frein
@@ -82,10 +82,11 @@ impl Plugin for ConduitePlugin {
             McfVehiculeEffetsPlugin,
         ))
         .configure_sets(FixedUpdate, SimulationVehicules.in_set(crate::moteur::CARTE))
-        .init_resource::<Conduite>()
-        .add_systems(
+        .init_resource::<Conduite>();
+        super::vues_conduite::configurer(app);
+        app.add_systems(
             Update,
-            (basculer, reglages, suivre, vent, transmission)
+            (basculer, reglages, vent, transmission)
                 .chain()
                 .in_set(crate::moteur::CARTE),
         );
@@ -115,6 +116,11 @@ impl Conduite {
     /// Monde de la conduite en cours (sol, nature du sol), pour le son et les effets.
     pub fn monde(&self) -> Option<&Monde> {
         self.monde.as_deref()
+    }
+
+    /// Véhicule posé, s'il y en a un.
+    pub fn voiture(&self) -> Option<Entity> {
+        self.voiture
     }
 }
 
@@ -314,7 +320,7 @@ pub(super) fn basculer(
         edition.disposition = Disposition::Perspective;
         projet.info(format!(
             "Conduite ({nom}) : Z / S gaz et frein, Q / D direction, Espace frein à main, R remettre sur les roues, \
-             V ou Échap pour sortir. Pas de collisions avec les bâtiments."
+             C vues, V ou Échap pour sortir. Pas de collisions avec les bâtiments."
         ));
     }
     // Sortie.
@@ -378,32 +384,6 @@ fn reglages(
         v.0.transmission.rapport = ancien.rapport.max(1);
         v.0.transmission.rapport_vise = v.0.transmission.rapport;
     }
-}
-
-/// La caméra suit le véhicule et revient derrière lui (sauf pendant que l'on tourne autour au clic droit).
-fn suivre(
-    temps: Res<Time>,
-    boutons: Res<ButtonInput<MouseButton>>,
-    conduite: Res<Conduite>,
-    mut orbite: ResMut<Orbite>,
-    voitures: Query<&VehiculeSimule, With<VoitureEssai>>,
-) {
-    let Some(Ok(v)) = conduite.voiture.map(|e| voitures.get(e)) else {
-        return;
-    };
-    orbite.cible = v.0.origine();
-    if boutons.pressed(MouseButton::Right) {
-        return;
-    }
-    let avant = v.0.avant();
-    if avant.xz().length_squared() < 1e-4 {
-        return;
-    }
-    // Lacet de la caméra placée derrière le véhicule (même convention que `Quat::from_rotation_y`).
-    let voulu = ops::atan2(-avant.x, -avant.z);
-    let ecart = (voulu - orbite.lacet + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
-        - std::f32::consts::PI;
-    orbite.lacet += ecart * (temps.delta_secs() * 3.0).min(1.0);
 }
 
 /// Roues motrices d'un véhicule à deux essieux (essieu 0 = avant).

@@ -2,7 +2,7 @@
 //!
 //! Maj + V (ou le bouton « 🚁 Piloter ») pose l'hélicoptère de test au point sous la souris (sinon là où regarde la
 //! caméra 3D), tourné vers ce que regarde la caméra, rotor lancé, et en donne les commandes ; la caméra le suit
-//! (clic droit : tourner autour, molette : distance). V ou Échap pour revenir à l'édition (l'appareil est retiré).
+//! (vues au choix avec C, module `vues_conduite`). V ou Échap pour revenir à l'édition (l'appareil est retiré).
 //! Le mode partage l'état `Edition::conduite` de la conduite (les raccourcis de l'éditeur sont coupés de la même
 //! façon) ; `Edition::vol` dit que l'appareil est un hélicoptère.
 //!
@@ -73,7 +73,7 @@ impl Plugin for PilotagePlugin {
             .init_resource::<Pilotage>()
             .add_systems(
                 Update,
-                (basculer, reglages, suivre)
+                (basculer, reglages)
                     .chain()
                     .after(super::conduite::basculer)
                     .in_set(crate::moteur::CARTE),
@@ -100,6 +100,18 @@ pub struct Pilotage {
     monde: Option<Arc<Monde>>,
 }
 
+impl Pilotage {
+    /// Appareil posé, s'il y en a un.
+    pub fn appareil(&self) -> Option<Entity> {
+        self.appareil
+    }
+
+    /// Monde du pilotage en cours (sol).
+    pub fn monde(&self) -> Option<&Monde> {
+        self.monde.as_deref()
+    }
+}
+
 /// Fiche du modèle, ou l'erreur à afficher.
 fn fiche(modele: &std::path::Path) -> Result<FicheVol, String> {
     match mcf_vol::fiche::fiche_du_modele(modele) {
@@ -118,7 +130,7 @@ fn hauteur(monde: &Monde, x: f32, z: f32) -> f32 {
 
 /// Entrée et sortie du pilotage.
 #[allow(clippy::too_many_arguments)]
-fn basculer(
+pub(super) fn basculer(
     mut commands: Commands,
     assets: Res<AssetServer>,
     mut fixe: ResMut<Time<Fixed>>,
@@ -216,7 +228,7 @@ fn basculer(
         edition.disposition = Disposition::Perspective;
         projet.info(format!(
             "Pilotage ({nom}) : Maj / Ctrl collectif, Z / S tangage, Q / D roulis, A / E palonnier, Tab aide, \
-             R reposer, V ou Échap pour sortir. Pas de collisions avec les bâtiments."
+             R reposer, C vues, V ou Échap pour sortir. Pas de collisions avec les bâtiments."
         ));
     }
     // Sortie.
@@ -270,29 +282,6 @@ fn reglages(
         turbine: true,
         ..default()
     };
-}
-
-/// La caméra suit l'appareil et revient derrière lui (sauf pendant que l'on tourne autour au clic droit).
-fn suivre(
-    temps: Res<Time>,
-    boutons: Res<ButtonInput<MouseButton>>,
-    pilotage: Res<Pilotage>,
-    mut orbite: ResMut<Orbite>,
-    appareils: Query<&AppareilVol, With<HelicoEssai>>,
-) {
-    let Some(Ok(a)) = pilotage.appareil.map(|e| appareils.get(e)) else {
-        return;
-    };
-    orbite.cible = a.0.origine();
-    if boutons.pressed(MouseButton::Right) {
-        return;
-    }
-    let (avant, _) = mcf_vol::aides::repere_cap(a.0.corps.rotation);
-    // Lacet de la caméra placée derrière l'appareil (même convention que `Quat::from_rotation_y`).
-    let voulu = ops::atan2(-avant.x, -avant.z);
-    let ecart = (voulu - orbite.lacet + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
-        - std::f32::consts::PI;
-    orbite.lacet += ecart * (temps.delta_secs() * 2.0).min(1.0);
 }
 
 /// Couple transmis au rotor en fraction du couple maximal (puissance maximale au régime nominal).

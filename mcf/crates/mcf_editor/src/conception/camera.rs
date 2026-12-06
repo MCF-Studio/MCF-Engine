@@ -244,7 +244,7 @@ fn disposer(
     }
 }
 
-fn molette(scroll: &AccumulatedMouseScroll) -> f32 {
+pub(super) fn molette(scroll: &AccumulatedMouseScroll) -> f32 {
     match scroll.unit {
         MouseScrollUnit::Line => scroll.delta.y,
         MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
@@ -572,6 +572,7 @@ fn appliquer(
     projet: Res<Projet>,
     zone: Res<ZoneVues>,
     edition: Res<Edition>,
+    vues_conduite: Res<super::vues_conduite::VuesConduite>,
     mut cameras: Query<(&Vue, &mut Transform, &mut Projection)>,
 ) {
     // Mini-carte : toute la carte dans l'incrustation.
@@ -599,6 +600,11 @@ fn appliquer(
             Vue::Perspective => {
                 if let Projection::Perspective(p) = &mut *projection {
                     p.far = affichage.distance_m;
+                }
+                // Conduite et vol : pose donnée par les vues de `mcf_core::vues`.
+                if let Some(pose) = vues_conduite.pose {
+                    *t = pose;
+                    continue;
                 }
                 let cible = orbite.cible + Vec3::Y * orbite.elevation;
                 *t = Transform::from_translation(oeil(&orbite)).looking_at(cible, Vec3::Y);

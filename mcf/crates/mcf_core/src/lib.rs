@@ -9,6 +9,7 @@ pub mod coords;
 #[cfg(feature = "son")]
 pub mod son_mobilite;
 pub mod utilisation;
+pub mod vues;
 
 /// Identifiant unique et stable d'un élément posé (le `uid` du `.mcfmap`). Réimporter un calque met à jour les
 /// mêmes entités au lieu d'en créer d'autres.
