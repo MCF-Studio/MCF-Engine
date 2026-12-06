@@ -20,8 +20,19 @@ use crate::{icones, theme};
 
 const ACCENT: egui::Color32 = theme::couleur::ACCENT;
 const SURVOL: egui::Color32 = theme::couleur::ACCENT_CLAIR;
-const GUIDE: egui::Color32 = egui::Color32::from_rgb(255, 70, 200);
 const ERREUR: egui::Color32 = theme::couleur::ERREUR;
+
+/// Épaisseur des règles du canevas (px d'écran).
+const EPAISSEUR_REGLE: f32 = 20.0;
+/// Écart entre deux points du motif de fond du canevas (px d'écran).
+const PAS_MOTIF: f32 = 24.0;
+/// Limites du zoom du canevas.
+const ZOOM_MIN: f32 = 0.05;
+const ZOOM_MAX: f32 = 8.0;
+/// Aide des gestes du canevas (bulle « ? » des commandes du canevas).
+const AIDE_GESTES: &str = "Glisser : déplacer\nPoignées : redimensionner\nFlèches : 1 px (Maj : 10 px)\n\
+                           Molette : zoom\nClic milieu ou droit : défiler\nAlt en glissant : sans magnétisme\n\
+                           Ctrl+C / Ctrl+V : copier / coller\nCtrl+D : dupliquer\nSuppr : supprimer";
 
 /// Bords tenus par une poignée de redimensionnement.
 const GAUCHE: u8 = 1;
@@ -75,6 +86,8 @@ pub struct EtatUi {
     autre_id: String,
     confirmation: Option<Confirmation>,
     replies: HashSet<IdEntite>,
+    /// Largeur de la boîte des commandes du canevas à l'image précédente (son fond bloque les gestes du canevas).
+    largeur_commandes: f32,
 }
 
 impl Default for EtatUi {
@@ -93,6 +106,7 @@ impl Default for EtatUi {
             autre_id: String::new(),
             confirmation: None,
             replies: HashSet::new(),
+            largeur_commandes: 0.0,
         }
     }
 }
@@ -284,13 +298,16 @@ fn barre_haut(racine: &mut egui::Ui, ed: &mut Editeur) {
                     }
                     None => {
                         ui.label(
-                            egui::RichText::new("Aucune interface ouverte").color(theme::couleur::TEXTE_FAIBLE),
+                            egui::RichText::new("Aucune interface ouverte")
+                                .color(theme::couleur::TEXTE_FAIBLE),
                         );
                     }
                 }
                 ui.add_space(theme::espace::XS);
                 if ui
-                    .add_enabled_ui(ed.doc.peut_annuler(), |ui| theme::bouton_outil(ui, icones::ANNULER, "", false))
+                    .add_enabled_ui(ed.doc.peut_annuler(), |ui| {
+                        theme::bouton_outil(ui, icones::ANNULER, "", false)
+                    })
                     .inner
                     .on_hover_text("Annuler (Ctrl+Z)")
                     .clicked()
@@ -298,7 +315,9 @@ fn barre_haut(racine: &mut egui::Ui, ed: &mut Editeur) {
                     ed.doc.annuler();
                 }
                 if ui
-                    .add_enabled_ui(ed.doc.peut_refaire(), |ui| theme::bouton_outil(ui, icones::REFAIRE, "", false))
+                    .add_enabled_ui(ed.doc.peut_refaire(), |ui| {
+                        theme::bouton_outil(ui, icones::REFAIRE, "", false)
+                    })
                     .inner
                     .on_hover_text("Refaire (Ctrl+Y)")
                     .clicked()
@@ -306,73 +325,24 @@ fn barre_haut(racine: &mut egui::Ui, ed: &mut Editeur) {
                     ed.doc.refaire();
                 }
                 if ui
-                    .add_enabled_ui(ouverte, |ui| theme::bouton_outil(ui, icones::ENREGISTRER, "", false))
+                    .add_enabled_ui(ouverte, |ui| {
+                        theme::bouton_outil(ui, icones::ENREGISTRER, "", false)
+                    })
                     .inner
                     .on_hover_text("Enregistrer (Ctrl+S)")
                     .clicked()
                 {
                     ed.doc.enregistrer();
                 }
-                theme::separateur_vertical(ui);
-                if theme::bouton_outil(ui, icones::GRILLE, "Grille", ed.ui.grille)
-                    .on_hover_text("Afficher la grille du canevas")
-                    .clicked()
-                {
-                    ed.ui.grille = !ed.ui.grille;
-                }
-                ui.add(
-                    egui::DragValue::new(&mut ed.ui.pas_grille)
-                        .range(2.0..=128.0)
-                        .speed(0.5)
-                        .suffix(" px"),
-                )
-                .on_hover_text("Pas de la grille");
-                if theme::bouton_outil(ui, icones::AIMANT, "Magnétisme", ed.ui.magnetisme)
-                    .on_hover_text(
-                        "Accroche aux bords et au centre du parent et des voisins, sinon à la grille (Alt : libre)",
-                    )
-                    .clicked()
-                {
-                    ed.ui.magnetisme = !ed.ui.magnetisme;
-                }
-                if theme::bouton_outil(ui, icones::ZONE, "Contours", ed.ui.contours)
-                    .on_hover_text("Montrer le contour de chaque élément")
-                    .clicked()
-                {
-                    ed.ui.contours = !ed.ui.contours;
-                }
-                theme::separateur_vertical(ui);
-                if theme::bouton_outil(ui, icones::AJUSTER, "", false)
-                    .on_hover_text("Ajuster : voir tout l'écran de référence")
-                    .clicked()
-                {
-                    ed.ui.ajuster = true;
-                }
-                if theme::bouton_outil(ui, "", "100 %", false)
-                    .on_hover_text("Zoom à 100 %")
-                    .clicked()
-                {
-                    ed.ui.zoom = 1.0;
-                    ed.ui.decalage = egui::Vec2::ZERO;
-                }
-                ui.label(
-                    egui::RichText::new(format!("{:.0} %", ed.ui.zoom * 100.0))
-                        .monospace()
-                        .size(12.0)
-                        .color(theme::couleur::TEXTE_DOUX),
-                );
+                // Grille, magnétisme, contours et zoom : en bas à droite du canevas (`commandes_canevas`).
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    theme::bulle_aide(
-                        ui,
-                        "Glisser : déplacer\nPoignées : redimensionner\nFlèches : 1 px (Maj : 10 px)\nMolette : zoom\n\
-                         Clic milieu ou droit : défiler\nCtrl+C / Ctrl+V : copier / coller\nCtrl+D : dupliquer\n\
-                         Suppr : supprimer",
-                    );
                     if ui
                         .add_enabled_ui(ouverte, |ui| theme::bouton_principal(ui, "Aperçu"))
                         .inner
-                        .on_hover_text("Ctrl+P : l'interface en plein écran, boutons actifs, à l'échelle de la fenêtre")
+                        .on_hover_text(
+                            "Ctrl+P : l'interface en plein écran, boutons actifs, à l'échelle de la fenêtre",
+                        )
                         .clicked()
                     {
                         ed.apercu.basculer = true;
@@ -817,11 +787,14 @@ fn accrocher(valeurs: &[f32], lignes: &[f32], seuil: f32, pas: f32) -> (f32, Opt
 fn vue_canevas(ui: &mut egui::Ui, ed: &mut Editeur, c: &Canevas) -> bool {
     let zone = ui.available_rect_before_wrap();
     let reponse = ui.allocate_rect(zone, egui::Sense::click_and_drag());
+    // Surface utile : sous la règle du haut, à droite de la règle de gauche.
+    let utile = egui::Rect::from_min_max(zone.min + egui::vec2(EPAISSEUR_REGLE, EPAISSEUR_REGLE), zone.max);
     let taille = egui::vec2(c.taille[0] as f32, c.taille[1] as f32);
-    if ed.ui.ajuster && zone.width() > 50.0 {
-        ed.ui.zoom = ((zone.width() - 40.0) / taille.x)
-            .min((zone.height() - 40.0) / taille.y)
-            .clamp(0.05, 8.0);
+    if ed.ui.ajuster && utile.width() > 120.0 && utile.height() > 160.0 {
+        // Marges : 32 px de chaque côté, et la place des commandes du canevas en bas.
+        ed.ui.zoom = ((utile.width() - 64.0) / taille.x)
+            .min((utile.height() - 112.0) / taille.y)
+            .clamp(ZOOM_MIN, ZOOM_MAX);
         ed.ui.decalage = egui::Vec2::ZERO;
         ed.ui.ajuster = false;
     }
@@ -832,11 +805,11 @@ fn vue_canevas(ui: &mut egui::Ui, ed: &mut Editeur, c: &Canevas) -> bool {
             && let Some(p) = pointeur
         {
             let avant = ed.ui.zoom;
-            let apres = (avant * bevy::math::ops::exp(molette * 0.0015)).clamp(0.05, 8.0);
-            let origine = zone.center() + ed.ui.decalage - taille * avant / 2.0;
+            let apres = (avant * bevy::math::ops::exp(molette * 0.0015)).clamp(ZOOM_MIN, ZOOM_MAX);
+            let origine = utile.center() + ed.ui.decalage - taille * avant / 2.0;
             let point = (p - origine) / avant;
             let nouvelle = p - point * apres;
-            ed.ui.decalage = nouvelle - zone.center() + taille * apres / 2.0;
+            ed.ui.decalage = nouvelle - utile.center() + taille * apres / 2.0;
             ed.ui.zoom = apres;
         }
     }
@@ -844,13 +817,24 @@ fn vue_canevas(ui: &mut egui::Ui, ed: &mut Editeur, c: &Canevas) -> bool {
         ed.ui.decalage += reponse.drag_delta();
     }
     let zoom = ed.ui.zoom;
-    let origine = zone.center() + ed.ui.decalage - taille * zoom / 2.0;
+    let origine = utile.center() + ed.ui.decalage - taille * zoom / 2.0;
     let vers_ecran = |p: egui::Pos2| origine + p.to_vec2() * zoom;
     let rect_ecran = |r: egui::Rect| egui::Rect::from_min_max(vers_ecran(r.min), vers_ecran(r.max));
     let vers_canevas = |p: egui::Pos2| ((p - origine) / zoom).to_pos2();
 
     let peintre = ui.painter_at(zone);
+    fond_canevas(&peintre, utile, origine);
     let cadre = egui::Rect::from_min_size(origine, taille * zoom);
+    // Ombre portée de l'écran de référence : il est « posé » sur le fond.
+    peintre.add(
+        egui::Shadow {
+            offset: [0, 10],
+            blur: 36,
+            spread: 2,
+            color: egui::Color32::from_black_alpha(160),
+        }
+        .as_shape(cadre, 2),
+    );
     peintre.image(
         c.texture,
         cadre,
@@ -860,7 +844,7 @@ fn vue_canevas(ui: &mut egui::Ui, ed: &mut Editeur, c: &Canevas) -> bool {
     peintre.rect_stroke(
         cadre,
         0.0,
-        egui::Stroke::new(1.0, egui::Color32::from_gray(90)),
+        egui::Stroke::new(1.0, theme::couleur::BORD_FORT),
         egui::StrokeKind::Outside,
     );
     if ed.doc.ouverte.is_none() {
@@ -868,9 +852,10 @@ fn vue_canevas(ui: &mut egui::Ui, ed: &mut Editeur, c: &Canevas) -> bool {
             cadre.center(),
             egui::Align2::CENTER_CENTER,
             "Créez ou ouvrez une interface (à gauche)",
-            egui::FontId::proportional(20.0),
-            egui::Color32::from_gray(200),
+            theme::police_titre(18.0),
+            theme::couleur::TEXTE_DOUX,
         );
+        regles(&peintre, zone, origine, zoom, None, None);
         return reponse.hovered();
     }
     if ed.ui.grille && ed.ui.pas_grille * zoom >= 6.0 {
@@ -1127,30 +1112,344 @@ fn vue_canevas(ui: &mut egui::Ui, ed: &mut Editeur, c: &Canevas) -> bool {
                 galerie.size() + egui::vec2(8.0, 2.0),
             );
             peintre.rect_filled(fond, 3.0, ACCENT);
-            peintre.galley(fond.min + egui::vec2(4.0, 1.0), galerie, egui::Color32::WHITE);
+            peintre.galley(
+                fond.min + egui::vec2(4.0, 1.0),
+                galerie,
+                theme::couleur::SUR_ACCENT,
+            );
         }
     }
+    // Guides d'accroche : à l'accent, sur toute la surface utile (on voit à quoi l'élément s'aligne).
     for &(vertical, v) in &ed.ui.guides {
-        let trait_ = egui::Stroke::new(1.0, GUIDE);
+        let trait_ = egui::Stroke::new(1.0, ACCENT);
         if vertical {
             let x = vers_ecran(egui::pos2(v, 0.0)).x;
-            peintre.line_segment([egui::pos2(x, cadre.min.y), egui::pos2(x, cadre.max.y)], trait_);
+            peintre.line_segment([egui::pos2(x, utile.min.y), egui::pos2(x, utile.max.y)], trait_);
         } else {
             let y = vers_ecran(egui::pos2(0.0, v)).y;
-            peintre.line_segment([egui::pos2(cadre.min.x, y), egui::pos2(cadre.max.x, y)], trait_);
+            peintre.line_segment([egui::pos2(utile.min.x, y), egui::pos2(utile.max.x, y)], trait_);
         }
     }
-    if let Some(p) = pointeur {
+    if let Some(p) = pointeur.filter(|p| utile.contains(*p)) {
         let q = vers_canevas(p);
         peintre.text(
-            zone.right_bottom() - egui::vec2(8.0, 6.0),
-            egui::Align2::RIGHT_BOTTOM,
+            utile.left_bottom() + egui::vec2(10.0, -10.0),
+            egui::Align2::LEFT_BOTTOM,
             format!("{:.0}, {:.0}", q.x, q.y),
             egui::FontId::monospace(12.0),
-            egui::Color32::from_gray(170),
+            theme::couleur::TEXTE_FAIBLE,
         );
     }
+    regles(&peintre, zone, origine, zoom, selection.map(|(_, r)| r), pointeur);
+    commandes_canevas(ui, ed, utile);
     reponse.hovered()
+}
+
+/// Fond du canevas : le plus sombre de l'éditeur, avec un point discret tous les [`PAS_MOTIF`] px. Le motif suit le
+/// défilement (calé sur `origine`) : il donne la sensation de déplacer une table, pas une image.
+fn fond_canevas(peintre: &egui::Painter, utile: egui::Rect, origine: egui::Pos2) {
+    peintre.rect_filled(utile, 0.0, theme::couleur::FOND_APP);
+    let point = egui::Color32::from_white_alpha(12);
+    let x0 = utile.min.x + (origine.x - utile.min.x).rem_euclid(PAS_MOTIF);
+    let y0 = utile.min.y + (origine.y - utile.min.y).rem_euclid(PAS_MOTIF);
+    let mut y = y0;
+    while y < utile.max.y {
+        let mut x = x0;
+        while x < utile.max.x {
+            peintre.rect_filled(
+                egui::Rect::from_center_size(egui::pos2(x, y), egui::vec2(1.5, 1.5)),
+                0.0,
+                point,
+            );
+            x += PAS_MOTIF;
+        }
+        y += PAS_MOTIF;
+    }
+}
+
+/// Pas des graduations des règles (px de la référence) : le plus petit de la suite 1-2-5 dont deux libellés sont
+/// écartés d'au moins 64 px à l'écran. Rend (pas majeur, nombre de divisions mineures).
+fn pas_regle(zoom: f32) -> (f32, u32) {
+    const SUITE: [(f32, u32); 13] = [
+        (1.0, 5),
+        (2.0, 4),
+        (5.0, 5),
+        (10.0, 5),
+        (20.0, 4),
+        (50.0, 5),
+        (100.0, 5),
+        (200.0, 4),
+        (500.0, 5),
+        (1000.0, 5),
+        (2000.0, 4),
+        (5000.0, 5),
+        (10_000.0, 5),
+    ];
+    SUITE
+        .into_iter()
+        .find(|(pas, _)| pas * zoom >= 64.0)
+        .unwrap_or(SUITE[SUITE.len() - 1])
+}
+
+/// Règles du haut et de gauche : graduations en px de la référence, plage de la sélection à l'accent sourd, position
+/// du pointeur à l'accent. `selection` est en px de la référence, `pointeur` en px d'écran.
+fn regles(
+    peintre: &egui::Painter,
+    zone: egui::Rect,
+    origine: egui::Pos2,
+    zoom: f32,
+    selection: Option<egui::Rect>,
+    pointeur: Option<egui::Pos2>,
+) {
+    let e = EPAISSEUR_REGLE;
+    let haut = egui::Rect::from_min_max(
+        egui::pos2(zone.min.x + e, zone.min.y),
+        egui::pos2(zone.max.x, zone.min.y + e),
+    );
+    let gauche = egui::Rect::from_min_max(
+        egui::pos2(zone.min.x, zone.min.y + e),
+        egui::pos2(zone.min.x + e, zone.max.y),
+    );
+    let coin = egui::Rect::from_min_size(zone.min, egui::vec2(e, e));
+    let (fond, bord, texte) = (
+        theme::couleur::PANNEAU,
+        theme::couleur::BORD,
+        theme::couleur::TEXTE_FAIBLE,
+    );
+    let police = egui::FontId::monospace(9.5);
+    let (pas, divisions) = pas_regle(zoom);
+    let mineur = pas / divisions as f32;
+
+    for horizontale in [true, false] {
+        let bande = if horizontale { haut } else { gauche };
+        let p = peintre.with_clip_rect(bande.intersect(peintre.clip_rect()));
+        p.rect_filled(bande, 0.0, fond);
+        // Coordonnée d'écran le long de la règle d'une valeur de la référence, et l'inverse.
+        let (o, debut, fin) = if horizontale {
+            (origine.x, bande.min.x, bande.max.x)
+        } else {
+            (origine.y, bande.min.y, bande.max.y)
+        };
+        let vers = |v: f32| o + v * zoom;
+        if let Some(s) = selection {
+            let (a, b) = if horizontale {
+                (s.min.x, s.max.x)
+            } else {
+                (s.min.y, s.max.y)
+            };
+            let r = if horizontale {
+                egui::Rect::from_x_y_ranges(vers(a)..=vers(b), bande.y_range())
+            } else {
+                egui::Rect::from_x_y_ranges(bande.x_range(), vers(a)..=vers(b))
+            };
+            p.rect_filled(r, 0.0, theme::couleur::ACCENT_FOND);
+        }
+        // Indices entiers (pas de dérive de flottants) ; borné par la largeur : ≥ 12 px entre deux traits.
+        let k0 = ((debut - o) / zoom / mineur).floor() as i64;
+        let k1 = ((fin - o) / zoom / mineur).ceil() as i64;
+        for k in k0..=k1 {
+            let v = k as f32 * mineur;
+            let s = vers(v);
+            let majeur = k.rem_euclid(i64::from(divisions)) == 0;
+            let longueur = if majeur { e * 0.55 } else { e * 0.2 };
+            if horizontale {
+                p.line_segment(
+                    [egui::pos2(s, bande.max.y - longueur), egui::pos2(s, bande.max.y)],
+                    egui::Stroke::new(1.0, bord_fort_ou(majeur)),
+                );
+                if majeur {
+                    p.text(
+                        egui::pos2(s + 3.0, bande.min.y + 1.0),
+                        egui::Align2::LEFT_TOP,
+                        format!("{v:.0}"),
+                        police.clone(),
+                        texte,
+                    );
+                }
+            } else {
+                p.line_segment(
+                    [egui::pos2(bande.max.x - longueur, s), egui::pos2(bande.max.x, s)],
+                    egui::Stroke::new(1.0, bord_fort_ou(majeur)),
+                );
+                if majeur {
+                    // Libellé tourné d'un quart de tour : il se lit de bas en haut, au-dessus du trait.
+                    let galee = p.layout_no_wrap(format!("{v:.0}"), police.clone(), texte);
+                    p.add(
+                        egui::epaint::TextShape::new(egui::pos2(bande.min.x + 1.0, s - 3.0), galee, texte)
+                            .with_angle(-std::f32::consts::FRAC_PI_2),
+                    );
+                }
+            }
+        }
+        if let Some(q) = pointeur {
+            if horizontale && (debut..=fin).contains(&q.x) {
+                p.line_segment(
+                    [egui::pos2(q.x, bande.min.y), egui::pos2(q.x, bande.max.y)],
+                    egui::Stroke::new(1.0, ACCENT),
+                );
+            } else if !horizontale && (debut..=fin).contains(&q.y) {
+                p.line_segment(
+                    [egui::pos2(bande.min.x, q.y), egui::pos2(bande.max.x, q.y)],
+                    egui::Stroke::new(1.0, ACCENT),
+                );
+            }
+        }
+        // Trait qui sépare la règle du canevas.
+        let bord_interieur = if horizontale {
+            [bande.left_bottom(), bande.right_bottom()]
+        } else {
+            [bande.right_top(), bande.right_bottom()]
+        };
+        p.line_segment(bord_interieur, egui::Stroke::new(1.0, bord));
+    }
+    peintre.rect_filled(coin, 0.0, fond);
+    peintre.line_segment(
+        [coin.right_top(), coin.right_bottom()],
+        egui::Stroke::new(1.0, bord),
+    );
+    peintre.line_segment(
+        [coin.left_bottom(), coin.right_bottom()],
+        egui::Stroke::new(1.0, bord),
+    );
+}
+
+/// Couleur d'un trait de règle : plus marqué pour une graduation majeure.
+fn bord_fort_ou(majeur: bool) -> egui::Color32 {
+    if majeur {
+        theme::couleur::TEXTE_FAIBLE
+    } else {
+        theme::couleur::BORD_FORT
+    }
+}
+
+/// Change le zoom d'un facteur en gardant le centre de la vue en place.
+fn zoomer(ed: &mut Editeur, facteur: f32) {
+    let avant = ed.ui.zoom;
+    let apres = (avant * facteur).clamp(ZOOM_MIN, ZOOM_MAX);
+    // Le point au centre de la vue vaut taille / 2 − décalage / zoom : il reste fixe si le décalage suit le zoom.
+    ed.ui.decalage *= apres / avant;
+    ed.ui.zoom = apres;
+}
+
+/// Commandes compactes en bas à droite du canevas : grille et son pas, magnétisme, contours, zoom, aide des gestes.
+fn commandes_canevas(ui: &mut egui::Ui, ed: &mut Editeur, utile: egui::Rect) {
+    let marge = theme::espace::S;
+    let hauteur = 36.0;
+    let cadre = egui::Rect::from_min_max(
+        egui::pos2(utile.min.x + marge, utile.max.y - marge - hauteur),
+        utile.max - egui::vec2(marge, marge),
+    );
+    let mut barre = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(cadre)
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    // Le fond de la boîte prend les clics avant le canevas (largeur de l'image précédente : les boutons, ajoutés
+    // après, restent au-dessus de lui).
+    let largeur = ed.ui.largeur_commandes.min(cadre.width());
+    if largeur > 0.0 {
+        let fond_boite = egui::Rect::from_x_y_ranges((cadre.max.x - largeur)..=cadre.max.x, cadre.y_range());
+        barre.interact(
+            fond_boite,
+            barre.id().with("fond_commandes"),
+            egui::Sense::click_and_drag(),
+        );
+    }
+    // Le fond se dessine sous les boutons, une fois leur largeur connue.
+    let fond = barre.painter().add(egui::Shape::Noop);
+    barre.spacing_mut().item_spacing.x = 2.0;
+    barre.add_space(6.0);
+    theme::bulle_aide(&mut barre, AIDE_GESTES);
+    theme::separateur_vertical(&mut barre);
+    if theme::bouton_outil(&mut barre, "", "100 %", false)
+        .on_hover_text("Zoom à 100 %")
+        .clicked()
+    {
+        ed.ui.zoom = 1.0;
+        ed.ui.decalage = egui::Vec2::ZERO;
+    }
+    if theme::bouton_outil(&mut barre, icones::AJUSTER, "", false)
+        .on_hover_text("Ajuster : voir tout l'écran de référence")
+        .clicked()
+    {
+        ed.ui.ajuster = true;
+    }
+    if theme::bouton_outil(&mut barre, icones::AJOUTER, "", false)
+        .on_hover_text("Zoom avant")
+        .clicked()
+    {
+        zoomer(ed, 1.25);
+    }
+    barre.add_sized(
+        [46.0, 20.0],
+        egui::Label::new(
+            egui::RichText::new(format!("{:.0} %", ed.ui.zoom * 100.0))
+                .monospace()
+                .size(12.0)
+                .color(theme::couleur::TEXTE_DOUX),
+        ),
+    );
+    if theme::bouton_outil(&mut barre, icones::RETIRER, "", false)
+        .on_hover_text("Zoom arrière")
+        .clicked()
+    {
+        zoomer(ed, 0.8);
+    }
+    theme::separateur_vertical(&mut barre);
+    if theme::bouton_outil(&mut barre, icones::ZONE, "", ed.ui.contours)
+        .on_hover_text("Contours : montrer le contour de chaque élément")
+        .clicked()
+    {
+        ed.ui.contours = !ed.ui.contours;
+    }
+    if theme::bouton_outil(&mut barre, icones::AIMANT, "", ed.ui.magnetisme)
+        .on_hover_text(
+            "Magnétisme : accroche aux bords et au centre du parent et des voisins, sinon à la grille (Alt : libre)",
+        )
+        .clicked()
+    {
+        ed.ui.magnetisme = !ed.ui.magnetisme;
+    }
+    let grille = ed.ui.grille;
+    barre
+        .add_enabled(
+            grille,
+            egui::DragValue::new(&mut ed.ui.pas_grille)
+                .range(2.0..=128.0)
+                .speed(0.5)
+                .suffix(" px"),
+        )
+        .on_hover_text("Pas de la grille");
+    if theme::bouton_outil(&mut barre, icones::GRILLE, "", grille)
+        .on_hover_text("Grille : afficher la grille du canevas")
+        .clicked()
+    {
+        ed.ui.grille = !ed.ui.grille;
+    }
+    barre.add_space(4.0);
+    let boite = egui::Rect::from_x_y_ranges(barre.min_rect().x_range(), cadre.y_range());
+    ed.ui.largeur_commandes = boite.width();
+    barre.painter().set(
+        fond,
+        egui::Shape::Vec(vec![
+            egui::Shadow {
+                offset: [0, 4],
+                blur: 14,
+                spread: 0,
+                color: egui::Color32::from_black_alpha(110),
+            }
+            .as_shape(boite, 8)
+            .into(),
+            egui::epaint::RectShape::new(
+                boite,
+                8,
+                theme::couleur::PANNEAU,
+                egui::Stroke::new(1.0, theme::couleur::BORD_FORT),
+                egui::StrokeKind::Inside,
+            )
+            .into(),
+        ]),
+    );
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1161,64 +1460,155 @@ fn vers_u8(c: &Couleur) -> [u8; 4] {
     c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
-/// Bouton de couleur (sRGB + alpha). Rend vrai si la couleur a changé.
+/// Sépare l'unité « (px) » d'un libellé : elle passe en suffixe du champ, le libellé reste court.
+fn unite_px(libelle: &str) -> (&str, &str) {
+    libelle
+        .strip_suffix(" (px)")
+        .map_or((libelle, ""), |l| (l, " px"))
+}
+
+/// Couleur (sRGB + alpha) sur une ligne de réglage, avec sa valeur en clair. Rend vrai si elle a changé.
 fn couleur(ui: &mut egui::Ui, libelle: &str, c: &mut Couleur) -> bool {
-    ui.horizontal(|ui| {
+    theme::reglage(ui, libelle, |ui| {
         // Teinte / saturation / valeur : l'alpha reste indépendant des composantes (pas de prémultiplication).
         let mut hsva = egui::ecolor::Hsva::from_srgba_unmultiplied(vers_u8(c));
         let r =
             egui::color_picker::color_edit_button_hsva(ui, &mut hsva, egui::color_picker::Alpha::OnlyBlend);
-        ui.label(libelle);
         if r.changed() {
             *c = hsva.to_srgba_unmultiplied().map(|v| v as f32 / 255.0);
-            true
-        } else {
-            false
         }
-    })
-    .inner
-}
-
-/// Valeur numérique bornée. Rend vrai si elle a changé.
-fn nombre(ui: &mut egui::Ui, libelle: &str, v: &mut f32, min: f32, max: f32, vitesse: f64) -> bool {
-    ui.horizontal(|ui| {
-        let r = ui.add(egui::DragValue::new(v).range(min..=max).speed(vitesse));
-        ui.label(libelle);
+        let [rouge, vert, bleu, alpha] = vers_u8(c);
+        ui.label(
+            egui::RichText::new(format!(
+                "#{rouge:02X}{vert:02X}{bleu:02X}  {:.0} %",
+                f32::from(alpha) / 2.55
+            ))
+            .monospace()
+            .size(11.5)
+            .color(theme::couleur::TEXTE_FAIBLE),
+        );
         r.changed()
     })
-    .inner
 }
 
+/// Valeur numérique bornée sur une ligne de réglage. Rend vrai si elle a changé.
+fn nombre(ui: &mut egui::Ui, libelle: &str, v: &mut f32, min: f32, max: f32, vitesse: f64) -> bool {
+    let (libelle, suffixe) = unite_px(libelle);
+    theme::reglage(ui, libelle, |ui| {
+        ui.add(
+            egui::DragValue::new(v)
+                .range(min..=max)
+                .speed(vitesse)
+                .suffix(suffixe),
+        )
+        .changed()
+    })
+}
+
+/// Deux valeurs côte à côte (X / Y, L / H) sur une ligne de réglage. Rend vrai si l'une a changé.
 fn deux(ui: &mut egui::Ui, libelle: &str, v: &mut [f32; 2], min: f32, max: f32, noms: [&str; 2]) -> bool {
-    ui.horizontal(|ui| {
+    theme::reglage(ui, libelle, |ui| {
+        let ecart = ui.spacing().item_spacing.x;
+        let largeur = ((ui.available_width() - ecart) / 2.0).max(48.0);
+        let hauteur = ui.spacing().interact_size.y;
         let mut change = false;
         for (k, n) in noms.iter().enumerate() {
             change |= ui
-                .add(
+                .add_sized(
+                    [largeur, hauteur],
                     egui::DragValue::new(&mut v[k])
                         .range(min..=max)
                         .speed(1.0)
-                        .prefix(format!("{n} ")),
+                        .prefix(format!("{n}  ")),
                 )
                 .changed();
         }
-        ui.label(libelle);
         change
     })
-    .inner
 }
 
-fn combo<T: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, v: &mut T, choix: &[(T, &str)]) -> bool {
-    let courant = choix.iter().find(|(c, _)| c == v).map_or("?", |(_, n)| *n);
-    let mut change = false;
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(courant)
-        .show_ui(ui, |ui| {
-            for (c, n) in choix {
-                change |= ui.selectable_value(v, *c, *n).changed();
+/// Liste déroulante sur une ligne de réglage. Rend vrai si la valeur a changé.
+fn combo<T: PartialEq + Copy>(ui: &mut egui::Ui, libelle: &str, v: &mut T, choix: &[(T, &str)]) -> bool {
+    theme::reglage(ui, libelle, |ui| {
+        let courant = choix.iter().find(|(c, _)| c == v).map_or("?", |(_, n)| *n);
+        let mut change = false;
+        egui::ComboBox::from_id_salt(libelle)
+            .width(ui.available_width())
+            .selected_text(courant)
+            .show_ui(ui, |ui| {
+                for (c, n) in choix {
+                    change |= ui.selectable_value(v, *c, *n).changed();
+                }
+            });
+        change
+    })
+}
+
+/// Champ de texte d'une ligne sur une ligne de réglage.
+fn ligne_texte(ui: &mut egui::Ui, libelle: &str, s: &mut String, indice: &str) -> egui::Response {
+    theme::reglage(ui, libelle, |ui| {
+        ui.add(
+            egui::TextEdit::singleline(s)
+                .hint_text(indice)
+                .desired_width(f32::INFINITY),
+        )
+    })
+}
+
+/// Case à cocher alignée sur la colonne des contrôles.
+fn case(ui: &mut egui::Ui, v: &mut bool, texte: &str) -> egui::Response {
+    theme::reglage(ui, "", |ui| ui.checkbox(v, texte))
+}
+
+/// Grille 3 × 3 des ancres : un clic choisit le point du parent où l'élément est accroché. Rend l'ancre cliquée.
+fn grille_ancre(ui: &mut egui::Ui, ancre: [f32; 2]) -> Option<[f32; 2]> {
+    const VALEURS: [f32; 3] = [0.0, 0.5, 1.0];
+    const NOMS_Y: [&str; 3] = ["En haut", "Au milieu", "En bas"];
+    const NOMS_X: [&str; 3] = ["à gauche", "au centre", "à droite"];
+    let (case, ecart) = (egui::vec2(22.0, 16.0), 2.0);
+    let taille = case * 3.0 + egui::vec2(ecart * 4.0, ecart * 4.0);
+    let (cadre, _) = ui.allocate_exact_size(taille, egui::Sense::hover());
+    ui.painter().rect_filled(cadre, 4, theme::couleur::CHAMP);
+    ui.painter().rect_stroke(
+        cadre,
+        4,
+        egui::Stroke::new(1.0, theme::couleur::BORD),
+        egui::StrokeKind::Inside,
+    );
+    let mut clique = None;
+    for (j, ay) in VALEURS.into_iter().enumerate() {
+        for (i, ax) in VALEURS.into_iter().enumerate() {
+            let min = cadre.min
+                + egui::vec2(
+                    ecart + i as f32 * (case.x + ecart),
+                    ecart + j as f32 * (case.y + ecart),
+                );
+            let r = egui::Rect::from_min_size(min, case);
+            let rep = ui.interact(r, ui.id().with(("ancre", i, j)), egui::Sense::click());
+            let choisi = ancre == [ax, ay];
+            let (fond, point, rayon) = if choisi {
+                (theme::couleur::ACCENT_FOND, ACCENT, 3.5)
+            } else if rep.hovered() {
+                (theme::couleur::SURFACE_HAUTE, theme::couleur::TEXTE, 2.5)
+            } else {
+                (egui::Color32::TRANSPARENT, theme::couleur::TEXTE_FAIBLE, 2.0)
+            };
+            ui.painter().rect_filled(r, 3, fond);
+            ui.painter().circle_filled(r.center(), rayon, point);
+            let nom = if i == 1 && j == 1 {
+                "Au centre".to_owned()
+            } else {
+                format!("{} {}", NOMS_Y[j], NOMS_X[i])
+            };
+            if rep
+                .on_hover_text(format!("{nom} du parent (l'élément garde sa place à l'écran)"))
+                .clicked()
+            {
+                clique = Some([ax, ay]);
             }
-        });
-    change
+        }
+    }
+    clique
 }
 
 fn inspecteur(ui: &mut egui::Ui, ed: &mut Editeur, canevas: Option<&Canevas>) {
@@ -1246,40 +1636,54 @@ fn inspecteur(ui: &mut egui::Ui, ed: &mut Editeur, canevas: Option<&Canevas>) {
     let mut message: Option<Result<String, String>> = None;
     let mut relister = false;
 
-    ui.heading(format!("{} {}", icone(e), e.contenu.genre()));
-    ui.horizontal(|ui| {
-        ui.label("Nom");
-        ui.add(egui::TextEdit::singleline(&mut e.nom).desired_width(200.0))
-            .on_hover_text("Le jeu retrouve l'élément par ce nom (texte du score, barre de vie…)");
-    });
+    // En-tête : genre de l'élément.
+    theme::titre_panneau(ui, &format!("{}  {}", icone(e), e.contenu.genre()), |_| {});
+
+    theme::titre_section(ui, "Élément", None);
+    ligne_texte(ui, "Nom", &mut e.nom, "")
+        .on_hover_text("Le jeu retrouve l'élément par ce nom (texte du score, barre de vie…)");
     nettoyer(&mut e.nom, MAX_NOM, false);
     if e.nom.trim().is_empty() {
-        ui.colored_label(ERREUR, "Nom obligatoire.");
+        theme::message(ui, theme::Sens::Erreur, "Nom obligatoire.");
     } else if interface_ref
         .elements
         .iter()
         .any(|x| x.id != e.id && x.nom == e.nom)
     {
-        ui.colored_label(
-            ACCENT,
+        theme::message(
+            ui,
+            theme::Sens::Attention,
             "Un autre élément porte ce nom : le jeu ne trouvera que le premier.",
         );
     }
-    ui.checkbox(&mut e.visible, "Visible");
+    case(ui, &mut e.visible, "Visible");
 
-    ui.separator();
-    ui.strong("Placement");
     if dans_flux {
-        ui.weak("Placé par son panneau (colonne ou ligne) : seule la taille compte.");
-        deux(ui, "taille", &mut e.taille, 0.0, 100_000.0, ["L", "H"]);
+        theme::titre_section(
+            ui,
+            "Taille",
+            Some(
+                "Placé par son panneau (colonne ou ligne) : seule la taille compte. L'ordre se change dans la hiérarchie.",
+            ),
+        );
+        deux(ui, "Taille", &mut e.taille, 0.0, 100_000.0, ["L", "H"]);
     } else if let Some(m) = &mut e.remplir {
-        ui.label("Remplit son parent, moins ces marges :");
+        theme::titre_section(
+            ui,
+            "Position et taille",
+            Some("L'élément remplit son parent, moins ces marges (négatives : il déborde)."),
+        );
         let mut g = [m[0], m[1]];
         let mut d = [m[2], m[3]];
-        deux(ui, "gauche, haut", &mut g, -100_000.0, 100_000.0, ["G", "H"]);
-        deux(ui, "droite, bas", &mut d, -100_000.0, 100_000.0, ["D", "B"]);
+        deux(ui, "Marges G / H", &mut g, -100_000.0, 100_000.0, ["G", "H"]);
+        deux(ui, "Marges D / B", &mut d, -100_000.0, 100_000.0, ["D", "B"]);
         *m = [g[0], g[1], d[0], d[1]];
-        if ui.button("Ne plus remplir (taille fixe)").clicked() {
+        let fixer = theme::reglage(ui, "", |ui| {
+            ui.button("Taille fixe")
+                .on_hover_text("Ne plus remplir le parent : garde la place et la taille actuelles")
+                .clicked()
+        });
+        if fixer {
             if let (Some(r), Some(p)) = (rect, parent_rect) {
                 e.taille = [r.width(), r.height()];
                 e.ancre = [0.0, 0.0];
@@ -1288,193 +1692,178 @@ fn inspecteur(ui: &mut egui::Ui, ed: &mut Editeur, canevas: Option<&Canevas>) {
             e.remplir = None;
         }
     } else {
-        ui.horizontal(|ui| {
-            ui.label("Ancre");
-            egui::Grid::new("ancres")
-                .spacing(egui::vec2(2.0, 2.0))
-                .show(ui, |ui| {
-                    for ay in [0.0f32, 0.5, 1.0] {
-                        for ax in [0.0f32, 0.5, 1.0] {
-                            let choisi = e.ancre == [ax, ay];
-                            if ui
-                                .add(
-                                    egui::Button::selectable(choisi, if choisi { "●" } else { "○" })
-                                        .min_size(egui::vec2(22.0, 18.0)),
-                                )
-                                .on_hover_text(
-                                    "Point du parent où l'élément est accroché (garde sa place à l'écran)",
-                                )
-                                .clicked()
-                            {
-                                changer_ancre(e, [ax, ay], rect, parent_rect);
-                            }
-                        }
-                        ui.end_row();
-                    }
-                });
+        theme::titre_section(
+            ui,
+            "Position et taille",
+            Some(
+                "Ancre : point du parent où l'élément est accroché (garde sa place quand l'écran change de \
+                 largeur). Décalage : écart entre ce point et le même point de l'élément.",
+            ),
+        );
+        let (clique, ancre, change_fin) = theme::reglage(ui, "Ancre", |ui| {
+            let clique = grille_ancre(ui, e.ancre);
+            let mut ancre = e.ancre;
+            let mut change = false;
+            ui.vertical(|ui| {
+                for (k, n) in ["x", "y"].iter().enumerate() {
+                    change |= ui
+                        .add(
+                            egui::DragValue::new(&mut ancre[k])
+                                .range(0.0..=1.0)
+                                .speed(0.01)
+                                .prefix(format!("{n}  ")),
+                        )
+                        .on_hover_text("Ancre fine (0 à 1)")
+                        .changed();
+                }
+            });
+            (clique, ancre, change)
         });
-        let mut ancre = e.ancre;
-        if deux(ui, "ancre (0 à 1)", &mut ancre, 0.0, 1.0, ["x", "y"]) {
+        if let Some(a) = clique {
+            changer_ancre(e, a, rect, parent_rect);
+        } else if change_fin {
             changer_ancre(e, ancre, rect, parent_rect);
         }
-        deux(ui, "décalage", &mut e.position, -100_000.0, 100_000.0, ["x", "y"]);
-        deux(ui, "taille", &mut e.taille, 0.0, 100_000.0, ["L", "H"]);
-        if ui
-            .button("Remplir le parent")
-            .on_hover_text("L'élément suit la taille de son parent (fond, cadre)")
-            .clicked()
-        {
+        deux(ui, "Décalage", &mut e.position, -100_000.0, 100_000.0, ["X", "Y"]);
+        deux(ui, "Taille", &mut e.taille, 0.0, 100_000.0, ["L", "H"]);
+        let remplir = theme::reglage(ui, "", |ui| {
+            ui.button("Remplir le parent")
+                .on_hover_text("L'élément suit la taille de son parent (fond, cadre)")
+                .clicked()
+        });
+        if remplir {
             e.remplir = Some([0.0; 4]);
         }
     }
 
-    ui.separator();
     match &mut e.contenu {
         Contenu::Panneau(p) => {
-            ui.strong("Panneau");
-            couleur(ui, "fond", &mut p.fond);
-            nombre(ui, "bordure (px)", &mut p.bordure, 0.0, 256.0, 0.2);
-            couleur(ui, "couleur de bordure", &mut p.couleur_bordure);
-            nombre(ui, "arrondi (px)", &mut p.arrondi, 0.0, 1000.0, 0.5);
-            ui.horizontal(|ui| {
-                combo(
-                    ui,
-                    "disposition",
-                    &mut p.disposition,
-                    &[
-                        (Disposition::Libre, "Libre (chacun son ancre)"),
-                        (Disposition::Colonne, "Colonne (empilés)"),
-                        (Disposition::Ligne, "Ligne (côte à côte)"),
-                    ],
-                );
-                ui.label("enfants");
-            });
-            ui.checkbox(&mut p.defilement, "Défilement (liste)")
+            theme::titre_section(ui, "Disposition", None);
+            combo(
+                ui,
+                "Enfants",
+                &mut p.disposition,
+                &[
+                    (Disposition::Libre, "Libres (chacun son ancre)"),
+                    (Disposition::Colonne, "En colonne"),
+                    (Disposition::Ligne, "En ligne"),
+                ],
+            );
+            case(ui, &mut p.defilement, "Défilement (liste)")
                 .on_hover_text("Le contenu qui dépasse défile à la molette, avec une barre de défilement");
             if p.disposition != Disposition::Libre {
-                nombre(ui, "écart (px)", &mut p.ecart, 0.0, 10_000.0, 0.5);
-                nombre(
+                nombre(ui, "Écart (px)", &mut p.ecart, 0.0, 10_000.0, 0.5);
+                nombre(ui, "Marge interne (px)", &mut p.marge_interne, 0.0, 10_000.0, 0.5);
+                combo(
                     ui,
-                    "marge intérieure (px)",
-                    &mut p.marge_interne,
-                    0.0,
-                    10_000.0,
-                    0.5,
+                    "Alignement",
+                    &mut p.alignement,
+                    &[
+                        (Alignement::Debut, "Début"),
+                        (Alignement::Centre, "Centre"),
+                        (Alignement::Fin, "Fin"),
+                    ],
                 );
-                ui.horizontal(|ui| {
-                    combo(
-                        ui,
-                        "alignement",
-                        &mut p.alignement,
-                        &[
-                            (Alignement::Debut, "Début"),
-                            (Alignement::Centre, "Centre"),
-                            (Alignement::Fin, "Fin"),
-                        ],
-                    );
-                    ui.label("alignement");
-                });
             }
+            theme::titre_section(ui, "Apparence", None);
+            couleur(ui, "Fond", &mut p.fond);
+            nombre(ui, "Bordure (px)", &mut p.bordure, 0.0, 256.0, 0.2);
+            couleur(ui, "Couleur bordure", &mut p.couleur_bordure);
+            nombre(ui, "Arrondi (px)", &mut p.arrondi, 0.0, 1000.0, 0.5);
         }
         Contenu::Texte(t) => {
-            ui.strong("Texte");
+            theme::titre_section(ui, "Texte", None);
             ui.add(
                 egui::TextEdit::multiline(&mut t.texte)
                     .desired_rows(3)
                     .desired_width(f32::INFINITY),
             );
             nettoyer(&mut t.texte, MAX_TEXTE, true);
-            nombre(
+            theme::titre_section(ui, "Apparence", None);
+            nombre(ui, "Taille du texte (px)", &mut t.taille, POLICE.0, POLICE.1, 0.3);
+            couleur(ui, "Couleur", &mut t.couleur);
+            case(ui, &mut t.gras, "Gras");
+            combo(
                 ui,
-                "taille de police (px)",
-                &mut t.taille,
-                POLICE.0,
-                POLICE.1,
-                0.3,
+                "Alignement",
+                &mut t.alignement,
+                &[
+                    (AlignementTexte::Gauche, "Gauche"),
+                    (AlignementTexte::Centre, "Centre"),
+                    (AlignementTexte::Droite, "Droite"),
+                ],
             );
-            couleur(ui, "couleur", &mut t.couleur);
-            ui.checkbox(&mut t.gras, "Gras");
-            ui.horizontal(|ui| {
-                combo(
-                    ui,
-                    "alignement",
-                    &mut t.alignement,
-                    &[
-                        (AlignementTexte::Gauche, "Gauche"),
-                        (AlignementTexte::Centre, "Centre"),
-                        (AlignementTexte::Droite, "Droite"),
-                    ],
-                );
-                combo(
-                    ui,
-                    "vertical",
-                    &mut t.vertical,
-                    &[
-                        (Vertical::Haut, "Haut"),
-                        (Vertical::Centre, "Milieu"),
-                        (Vertical::Bas, "Bas"),
-                    ],
-                );
-            });
+            combo(
+                ui,
+                "Vertical",
+                &mut t.vertical,
+                &[
+                    (Vertical::Haut, "Haut"),
+                    (Vertical::Centre, "Milieu"),
+                    (Vertical::Bas, "Bas"),
+                ],
+            );
         }
         Contenu::Bouton(b) => {
-            ui.strong("Bouton");
-            ui.horizontal(|ui| {
-                ui.label("Texte");
-                ui.text_edit_singleline(&mut b.texte);
-            });
+            theme::titre_section(ui, "Bouton", None);
+            ligne_texte(ui, "Texte", &mut b.texte, "");
             nettoyer(&mut b.texte, MAX_TEXTE, false);
-            ui.horizontal(|ui| {
-                ui.label("Action");
-                ui.add(egui::TextEdit::singleline(&mut b.action).hint_text("menu.jouer"))
-                    .on_hover_text(
-                        "Nom envoyé au jeu au clic (message ActionUi). Le jeu l'associe à son code ; un nom inconnu \
-                         ne fait rien.",
-                    );
-            });
-            filtrer_action(&mut b.action);
-            if !action_sure(&b.action) {
-                ui.colored_label(ERREUR, "Action : a-z, 0-9, _, - et . (ex. menu.jouer).");
-            }
+            champ_action(
+                ui,
+                &mut b.action,
+                "menu.jouer",
+                "Nom envoyé au jeu au clic (message ActionUi). Le jeu l'associe à son code ; un nom inconnu ne \
+                 fait rien.",
+            );
+            theme::titre_section(ui, "Apparence", None);
             nombre(
                 ui,
-                "taille de police (px)",
+                "Taille du texte (px)",
                 &mut b.taille_texte,
                 POLICE.0,
                 POLICE.1,
                 0.3,
             );
-            couleur(ui, "texte", &mut b.couleur_texte);
-            couleur(ui, "fond", &mut b.fond);
-            couleur(ui, "fond au survol", &mut b.fond_survol);
-            couleur(ui, "fond à l'appui", &mut b.fond_appui);
-            nombre(ui, "bordure (px)", &mut b.bordure, 0.0, 256.0, 0.2);
-            couleur(ui, "couleur de bordure", &mut b.couleur_bordure);
-            nombre(ui, "arrondi (px)", &mut b.arrondi, 0.0, 1000.0, 0.5);
+            couleur(ui, "Couleur texte", &mut b.couleur_texte);
+            couleur(ui, "Fond", &mut b.fond);
+            couleur(ui, "Fond au survol", &mut b.fond_survol);
+            couleur(ui, "Fond à l'appui", &mut b.fond_appui);
+            nombre(ui, "Bordure (px)", &mut b.bordure, 0.0, 256.0, 0.2);
+            couleur(ui, "Couleur bordure", &mut b.couleur_bordure);
+            nombre(ui, "Arrondi (px)", &mut b.arrondi, 0.0, 1000.0, 0.5);
         }
         Contenu::Image(im) => {
-            ui.strong("Image");
-            let courant = if im.image.is_empty() {
-                "(aucune)".to_string()
-            } else {
-                im.image.clone()
-            };
-            egui::ComboBox::from_id_salt("image")
-                .selected_text(courant)
-                .show_ui(ui, |ui| {
-                    for n in &images {
-                        ui.selectable_value(&mut im.image, n.clone(), n);
-                    }
-                });
+            theme::titre_section(ui, "Image", None);
+            theme::reglage(ui, "Fichier", |ui| {
+                let courant = if im.image.is_empty() {
+                    "(aucune)".to_string()
+                } else {
+                    im.image.clone()
+                };
+                egui::ComboBox::from_id_salt("image")
+                    .width(ui.available_width())
+                    .selected_text(courant)
+                    .show_ui(ui, |ui| {
+                        for n in &images {
+                            ui.selectable_value(&mut im.image, n.clone(), n);
+                        }
+                    });
+            });
             if !im.image.is_empty() && !images.contains(&im.image) {
-                ui.colored_label(ERREUR, "Image absente du projet : affichée en magenta.");
+                theme::message(
+                    ui,
+                    theme::Sens::Erreur,
+                    "Image absente du projet : affichée en magenta.",
+                );
             }
-            if ui
-                .button("📂 Importer un PNG…")
-                .on_hover_text(
-                    "Copié dans interfaces/images/ du projet (PNG, 4096 px de côté et 8 Mio au plus)",
-                )
-                .clicked()
+            let importer = theme::reglage(ui, "", |ui| {
+                ui.button(format!("{}  Importer un PNG…", icones::DOSSIER_OUVERT))
+                    .on_hover_text(
+                        "Copié dans interfaces/images/ du projet (PNG, 4096 px de côté et 8 Mio au plus)",
+                    )
+                    .clicked()
+            });
+            if importer
                 && let Some(p) = &projet
                 && let Some(source) = rfd::FileDialog::new()
                     .add_filter("Image PNG", &["png"])
@@ -1495,178 +1884,216 @@ fn inspecteur(ui: &mut egui::Ui, ed: &mut Editeur, canevas: Option<&Canevas>) {
                     Err(err) => message = Some(Err(format!("Import refusé : {err}"))),
                 }
             }
-            couleur(ui, "teinte", &mut im.teinte);
+            theme::titre_section(ui, "Apparence", None);
+            couleur(ui, "Teinte", &mut im.teinte);
         }
         Contenu::Barre(b) => {
-            ui.strong("Barre");
-            ui.add(egui::Slider::new(&mut b.valeur, 0.0..=1.0).text("valeur"));
-            couleur(ui, "remplissage", &mut b.couleur);
-            couleur(ui, "fond", &mut b.fond);
-            nombre(ui, "arrondi (px)", &mut b.arrondi, 0.0, 1000.0, 0.5);
-            ui.horizontal(|ui| {
-                combo(
-                    ui,
-                    "sens",
-                    &mut b.sens,
-                    &[
-                        (Sens::Droite, "vers la droite"),
-                        (Sens::Gauche, "vers la gauche"),
-                        (Sens::Haut, "vers le haut"),
-                        (Sens::Bas, "vers le bas"),
-                    ],
-                );
-                ui.label("remplissage");
-            });
-            ui.weak("En jeu : modifier le composant ValeurBarre de cet élément.");
+            theme::titre_section(
+                ui,
+                "Barre",
+                Some("En jeu : modifier le composant ValeurBarre de cet élément."),
+            );
+            theme::curseur(ui, "Valeur", &mut b.valeur, 0.0..=1.0, "", false);
+            combo(
+                ui,
+                "Remplissage",
+                &mut b.sens,
+                &[
+                    (Sens::Droite, "Vers la droite"),
+                    (Sens::Gauche, "Vers la gauche"),
+                    (Sens::Haut, "Vers le haut"),
+                    (Sens::Bas, "Vers le bas"),
+                ],
+            );
+            theme::titre_section(ui, "Apparence", None);
+            couleur(ui, "Partie remplie", &mut b.couleur);
+            couleur(ui, "Fond", &mut b.fond);
+            nombre(ui, "Arrondi (px)", &mut b.arrondi, 0.0, 1000.0, 0.5);
         }
         Contenu::Saisie(s) => {
-            ui.strong("Champ de saisie");
-            ui.horizontal(|ui| {
-                ui.label("Texte de départ");
-                ui.text_edit_singleline(&mut s.valeur);
-            });
+            theme::titre_section(ui, "Champ de saisie", None);
+            ligne_texte(ui, "Texte initial", &mut s.valeur, "");
             nettoyer(&mut s.valeur, s.max_caracteres as usize, false);
-            ui.horizontal(|ui| {
-                ui.label("Indice");
-                ui.text_edit_singleline(&mut s.indice)
-                    .on_hover_text("Texte grisé affiché quand le champ est vide");
-            });
+            ligne_texte(ui, "Indice", &mut s.indice, "")
+                .on_hover_text("Texte grisé affiché quand le champ est vide");
             nettoyer(&mut s.indice, 200, false);
             champ_action(
                 ui,
                 &mut s.action,
+                "options.pseudo",
                 "Envoyée avec le texte quand le joueur appuie sur Entrée",
             );
-            ui.horizontal(|ui| {
-                ui.add(egui::DragValue::new(&mut s.max_caracteres).range(1..=1000));
-                ui.label("caractères au plus");
+            theme::reglage(ui, "Longueur max", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut s.max_caracteres)
+                        .range(1..=1000)
+                        .suffix(" car."),
+                )
             });
-            ui.horizontal(|ui| {
-                combo(
-                    ui,
-                    "filtre",
-                    &mut s.filtre,
-                    &[
-                        (Filtre::Tout, "Tout"),
-                        (Filtre::Chiffres, "Chiffres"),
-                        (Filtre::Alphanumerique, "Lettres et chiffres"),
-                    ],
-                );
-                ui.label("caractères admis");
-            });
+            combo(
+                ui,
+                "Caractères",
+                &mut s.filtre,
+                &[
+                    (Filtre::Tout, "Tous"),
+                    (Filtre::Chiffres, "Chiffres"),
+                    (Filtre::Alphanumerique, "Lettres et chiffres"),
+                ],
+            );
+            theme::titre_section(
+                ui,
+                "Apparence",
+                Some("Pas de masquage de mot de passe : Bevy 0.20 ne le permet pas encore."),
+            );
             nombre(
                 ui,
-                "taille de police (px)",
+                "Taille du texte (px)",
                 &mut s.taille_texte,
                 POLICE.0,
                 POLICE.1,
                 0.3,
             );
-            couleur(ui, "texte", &mut s.couleur_texte);
-            couleur(ui, "fond", &mut s.fond);
-            couleur(ui, "bordure", &mut s.couleur_bordure);
-            couleur(ui, "bordure quand on écrit", &mut s.couleur_focus);
-            nombre(ui, "bordure (px)", &mut s.bordure, 0.0, 256.0, 0.2);
-            nombre(ui, "arrondi (px)", &mut s.arrondi, 0.0, 1000.0, 0.5);
-            ui.weak("Pas de masquage de mot de passe : Bevy 0.20 ne le permet pas encore.");
+            couleur(ui, "Couleur texte", &mut s.couleur_texte);
+            couleur(ui, "Fond", &mut s.fond);
+            couleur(ui, "Couleur bordure", &mut s.couleur_bordure);
+            couleur(ui, "Bordure active", &mut s.couleur_focus);
+            nombre(ui, "Bordure (px)", &mut s.bordure, 0.0, 256.0, 0.2);
+            nombre(ui, "Arrondi (px)", &mut s.arrondi, 0.0, 1000.0, 0.5);
         }
         Contenu::Case(c) => {
-            ui.strong("Case à cocher");
-            ui.horizontal(|ui| {
-                ui.label("Libellé");
-                ui.text_edit_singleline(&mut c.texte);
-            });
+            theme::titre_section(ui, "Case à cocher", None);
+            ligne_texte(ui, "Libellé", &mut c.texte, "");
             nettoyer(&mut c.texte, MAX_TEXTE, false);
-            ui.checkbox(&mut c.cochee, "Cochée au départ");
-            champ_action(ui, &mut c.action, "Envoyée avec oui / non à chaque changement");
+            case(ui, &mut c.cochee, "Cochée au départ");
+            champ_action(
+                ui,
+                &mut c.action,
+                "options.sous_titres",
+                "Envoyée avec oui / non à chaque changement",
+            );
+            theme::titre_section(ui, "Apparence", None);
             nombre(
                 ui,
-                "taille de police (px)",
+                "Taille du texte (px)",
                 &mut c.taille_texte,
                 POLICE.0,
                 POLICE.1,
                 0.3,
             );
-            couleur(ui, "libellé", &mut c.couleur_texte);
-            couleur(ui, "case cochée", &mut c.couleur);
+            couleur(ui, "Couleur libellé", &mut c.couleur_texte);
+            couleur(ui, "Case cochée", &mut c.couleur);
         }
         Contenu::Curseur(c) => {
-            ui.strong("Curseur");
-            ui.horizontal(|ui| {
-                ui.add(egui::DragValue::new(&mut c.min).speed(0.1).prefix("min "));
-                ui.add(egui::DragValue::new(&mut c.max).speed(0.1).prefix("max "));
+            theme::titre_section(ui, "Curseur", None);
+            theme::reglage(ui, "Plage", |ui| {
+                ui.add(egui::DragValue::new(&mut c.min).speed(0.1).prefix("min  "));
+                ui.add(egui::DragValue::new(&mut c.max).speed(0.1).prefix("max  "));
             });
             if c.max <= c.min {
                 c.max = c.min + 1.0;
             }
             let (min, max) = (c.min, c.max);
-            ui.add(egui::Slider::new(&mut c.valeur, min..=max).text("valeur de départ"));
+            theme::curseur(ui, "Valeur initiale", &mut c.valeur, min..=max, "", false);
             c.valeur = c.valeur.clamp(min, max);
-            nombre(ui, "pas (0 : continu)", &mut c.pas, 0.0, max - min, 0.05);
-            champ_action(ui, &mut c.action, "Envoyée avec la valeur à chaque changement");
-            couleur(ui, "rail", &mut c.fond);
-            couleur(ui, "partie remplie", &mut c.couleur);
-            couleur(ui, "poignée", &mut c.couleur_poignee);
+            nombre(ui, "Pas (0 : libre)", &mut c.pas, 0.0, max - min, 0.05);
+            champ_action(
+                ui,
+                &mut c.action,
+                "options.volume",
+                "Envoyée avec la valeur à chaque changement",
+            );
+            theme::titre_section(ui, "Apparence", None);
+            couleur(ui, "Rail", &mut c.fond);
+            couleur(ui, "Partie remplie", &mut c.couleur);
+            couleur(ui, "Poignée", &mut c.couleur_poignee);
         }
         Contenu::Choix(c) => {
-            ui.strong("Liste de choix");
-            liste_libelles(ui, "options", &mut c.options, &mut c.choisi);
-            champ_action(ui, &mut c.action, "Envoyée avec l'option choisie");
+            theme::titre_section(
+                ui,
+                "Liste de choix",
+                Some("Le rond choisit l'option affichée au départ."),
+            );
+            liste_libelles(ui, "une option", &mut c.options, &mut c.choisi);
+            champ_action(
+                ui,
+                &mut c.action,
+                "options.qualite",
+                "Envoyée avec l'option choisie",
+            );
+            theme::titre_section(ui, "Apparence", None);
             nombre(
                 ui,
-                "taille de police (px)",
+                "Taille du texte (px)",
                 &mut c.taille_texte,
                 POLICE.0,
                 POLICE.1,
                 0.3,
             );
-            couleur(ui, "texte", &mut c.couleur_texte);
-            couleur(ui, "fond", &mut c.fond);
-            couleur(ui, "survol", &mut c.fond_survol);
-            couleur(ui, "fond de la liste", &mut c.fond_liste);
-            nombre(ui, "arrondi (px)", &mut c.arrondi, 0.0, 1000.0, 0.5);
+            couleur(ui, "Couleur texte", &mut c.couleur_texte);
+            couleur(ui, "Fond", &mut c.fond);
+            couleur(ui, "Fond au survol", &mut c.fond_survol);
+            couleur(ui, "Fond de la liste", &mut c.fond_liste);
+            nombre(ui, "Arrondi (px)", &mut c.arrondi, 0.0, 1000.0, 0.5);
         }
         Contenu::Onglets(o) => {
-            ui.strong("Onglets");
-            ui.weak("Chaque enfant est une page (1er enfant = 1er onglet). Ajoutez un panneau avec les onglets sélectionnés : il remplit la page.");
-            liste_libelles(ui, "onglets", &mut o.onglets, &mut o.choisi);
-            champ_action(ui, &mut o.action, "Envoyée avec l'onglet choisi");
-            nombre(
+            theme::titre_section(
                 ui,
-                "hauteur de la barre (px)",
-                &mut o.hauteur_barre,
-                8.0,
-                1000.0,
-                0.5,
+                "Onglets",
+                Some(
+                    "Chaque enfant est une page (1er enfant = 1er onglet). Ajoutez un panneau avec les onglets \
+                     sélectionnés : il remplit la page. Le rond choisit l'onglet ouvert au départ.",
+                ),
             );
+            liste_libelles(ui, "un onglet", &mut o.onglets, &mut o.choisi);
+            champ_action(ui, &mut o.action, "menu.onglet", "Envoyée avec l'onglet choisi");
+            theme::titre_section(ui, "Apparence", None);
+            nombre(ui, "Hauteur barre (px)", &mut o.hauteur_barre, 8.0, 1000.0, 0.5);
             nombre(
                 ui,
-                "taille de police (px)",
+                "Taille du texte (px)",
                 &mut o.taille_texte,
                 POLICE.0,
                 POLICE.1,
                 0.3,
             );
-            couleur(ui, "titres", &mut o.couleur_texte);
-            couleur(ui, "fond de la barre", &mut o.fond);
-            couleur(ui, "onglet actif", &mut o.fond_actif);
-            couleur(ui, "fond de la page", &mut o.fond_page);
-            nombre(ui, "arrondi (px)", &mut o.arrondi, 0.0, 1000.0, 0.5);
+            couleur(ui, "Couleur titres", &mut o.couleur_texte);
+            couleur(ui, "Fond de la barre", &mut o.fond);
+            couleur(ui, "Onglet actif", &mut o.fond_actif);
+            couleur(ui, "Fond de la page", &mut o.fond_page);
+            nombre(ui, "Arrondi (px)", &mut o.arrondi, 0.0, 1000.0, 0.5);
         }
     }
 
     let change = *e != avant;
+    ui.add_space(theme::espace::L);
     ui.separator();
-    ui.horizontal_wrapped(|ui| {
-        if ui.button("Dupliquer").clicked() {
+    ui.horizontal(|ui| {
+        if ui
+            .button(format!("{}  Dupliquer", icones::AJOUTER))
+            .on_hover_text("Ctrl+D")
+            .clicked()
+        {
             ed.doc.dupliquer_selection();
         }
-        if ui.button("Copier").clicked() {
+        if ui
+            .button(format!("{}  Copier", icones::COPIER))
+            .on_hover_text("Ctrl+C")
+            .clicked()
+        {
             ed.doc.copier();
         }
-        if ui.button("Supprimer").clicked() {
-            ed.doc.supprimer_selection();
-        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .button(
+                    egui::RichText::new(format!("{}  Supprimer", icones::SUPPRIMER))
+                        .color(theme::couleur::ERREUR),
+                )
+                .on_hover_text("Suppr")
+                .clicked()
+            {
+                ed.doc.supprimer_selection();
+            }
+        });
     });
     if change {
         ed.doc.toucher();
@@ -1681,38 +2108,49 @@ fn inspecteur(ui: &mut egui::Ui, ed: &mut Editeur, canevas: Option<&Canevas>) {
     }
 }
 
-/// Champ « action » filtré, avec message si invalide.
-fn champ_action(ui: &mut egui::Ui, action: &mut String, aide: &str) {
-    ui.horizontal(|ui| {
-        ui.label("Action");
-        ui.add(egui::TextEdit::singleline(action).hint_text("options.volume"))
-            .on_hover_text(aide);
-    });
+/// Champ « action » filtré sur une ligne de réglage, avec message si invalide.
+fn champ_action(ui: &mut egui::Ui, action: &mut String, indice: &str, aide: &str) {
+    ligne_texte(ui, "Action", action, indice).on_hover_text(aide);
     filtrer_action(action);
     if !action_sure(action) {
-        ui.colored_label(ERREUR, "Action : a-z, 0-9, _, - et . (ex. options.volume).");
+        theme::message(
+            ui,
+            theme::Sens::Erreur,
+            format!("Action : a-z, 0-9, _, - et . (ex. {indice})."),
+        );
     }
 }
 
-/// Liste de libellés éditable (options, onglets) avec choix de celui affiché au départ.
-fn liste_libelles(ui: &mut egui::Ui, quoi: &str, libelles: &mut Vec<String>, choisi: &mut u32) {
+/// Liste de libellés éditable (options, onglets) avec choix de celui affiché au départ. `un` : nom d'un libellé
+/// avec son article (« une option »).
+fn liste_libelles(ui: &mut egui::Ui, un: &str, libelles: &mut Vec<String>, choisi: &mut u32) {
     let mut retirer = None;
     let mut monter = None;
+    let seul = libelles.len() <= 1;
     for (i, l) in libelles.iter_mut().enumerate() {
         ui.horizontal(|ui| {
             ui.radio_value(choisi, i as u32, "")
                 .on_hover_text("Affiché au départ");
-            ui.add(egui::TextEdit::singleline(l).desired_width(150.0));
-            if i > 0 && ui.small_button("⬆").on_hover_text("Monter").clicked() {
+            let largeur = (ui.available_width() - 64.0).max(80.0);
+            ui.add(egui::TextEdit::singleline(l).desired_width(largeur));
+            if ui
+                .add_enabled(i > 0, egui::Button::new(icones::FLECHE_HAUT).small())
+                .on_hover_text("Monter")
+                .clicked()
+            {
                 monter = Some(i);
             }
-            if ui.small_button("🗑").on_hover_text("Retirer").clicked() {
+            if ui
+                .add_enabled(!seul, egui::Button::new(icones::SUPPRIMER).small())
+                .on_hover_text("Retirer")
+                .clicked()
+            {
                 retirer = Some(i);
             }
         });
         nettoyer(l, MAX_NOM, false);
         if l.trim().is_empty() {
-            ui.colored_label(ERREUR, "Libellé vide.");
+            theme::message(ui, theme::Sens::Erreur, "Libellé vide.");
         }
     }
     if let Some(i) = monter {
@@ -1723,7 +2161,9 @@ fn liste_libelles(ui: &mut egui::Ui, quoi: &str, libelles: &mut Vec<String>, cho
     {
         libelles.remove(i);
     }
-    if libelles.len() < mcf_ui::format::MAX_OPTIONS && ui.button(format!("➕ Ajouter ({quoi})")).clicked() {
+    if libelles.len() < mcf_ui::format::MAX_OPTIONS
+        && ui.button(format!("{}  Ajouter {un}", icones::AJOUTER)).clicked()
+    {
         libelles.push(format!("Nouveau {}", libelles.len() + 1));
     }
     *choisi = (*choisi).min(libelles.len().saturating_sub(1) as u32);
@@ -1746,37 +2186,53 @@ fn changer_ancre(e: &mut Element, ancre: [f32; 2], rect: Option<egui::Rect>, par
 fn inspecteur_interface(ui: &mut egui::Ui, ed: &mut Editeur) {
     theme::titre_panneau(ui, "Interface", |_| {});
     if ed.doc.ouverte.is_none() {
-        ui.weak("Aucune interface ouverte.");
+        theme::etat_vide(
+            ui,
+            icones::INTERFACE,
+            "Aucune interface ouverte",
+            "Créez-en une ou ouvrez-en une dans la liste à gauche.",
+        );
         return;
     }
     let avant = (ed.doc.interface.nom.clone(), ed.doc.interface.reference);
-    ui.horizontal(|ui| {
-        ui.label("Nom");
-        ui.text_edit_singleline(&mut ed.doc.interface.nom);
-    });
+    theme::titre_section(ui, "Document", None);
+    ligne_texte(ui, "Nom", &mut ed.doc.interface.nom, "");
     nettoyer(&mut ed.doc.interface.nom, MAX_NOM, false);
-    ui.label("Résolution de référence (celle pour laquelle l'interface est dessinée) :");
     let r = ed.doc.interface.reference;
     let libelle = RESOLUTIONS
         .iter()
         .find(|(v, _)| *v == r)
         .map_or_else(|| format!("{} × {}", r[0], r[1]), |(_, n)| n.to_string());
-    egui::ComboBox::from_id_salt("resolution")
-        .selected_text(libelle)
-        .show_ui(ui, |ui| {
-            for (v, n) in RESOLUTIONS {
-                ui.selectable_value(&mut ed.doc.interface.reference, v, n);
-            }
-        });
-    ui.weak("En jeu, l'interface est mise à l'échelle de la fenêtre d'après sa hauteur ; les ancres absorbent les écarts de largeur.");
+    theme::reglage(ui, "Résolution", |ui| {
+        egui::ComboBox::from_id_salt("resolution")
+            .width(ui.available_width())
+            .selected_text(libelle)
+            .show_ui(ui, |ui| {
+                for (v, n) in RESOLUTIONS {
+                    ui.selectable_value(&mut ed.doc.interface.reference, v, n);
+                }
+            })
+            .response
+            .on_hover_text("Résolution de référence : celle pour laquelle l'interface est dessinée")
+    });
+    theme::astuce(
+        ui,
+        "En jeu, l'interface suit la hauteur de la fenêtre ; les ancres absorbent les écarts de largeur.",
+    );
     if (ed.doc.interface.nom.clone(), ed.doc.interface.reference) != avant {
         if ed.doc.interface.reference != avant.1 {
             ed.ui.ajuster = true;
         }
         ed.doc.toucher();
     }
-    ui.separator();
-    ui.label(format!("{} élément(s).", ed.doc.interface.elements.len()));
-    ui.label(format!("{} image(s) dans le projet.", ed.doc.images.len()));
-    ui.weak("Cliquez un élément dans le canevas ou la hiérarchie pour le régler.");
+    theme::titre_section(ui, "Contenu", None);
+    let (elements, images) = (ed.doc.interface.elements.len(), ed.doc.images.len());
+    theme::reglage(ui, "Éléments", |ui| ui.label(elements.to_string()));
+    theme::reglage(ui, "Images du projet", |ui| ui.label(images.to_string()));
+    theme::etat_vide(
+        ui,
+        icones::SELECTION,
+        "Rien de sélectionné",
+        "Cliquez un élément dans le canevas ou la hiérarchie pour le régler.",
+    );
 }
