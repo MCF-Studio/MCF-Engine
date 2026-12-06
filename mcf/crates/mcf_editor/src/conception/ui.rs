@@ -19,18 +19,279 @@ use super::{
     modeles::Catalogue,
     outils,
 };
+use crate::theme;
 
 fn pastille(ui: &mut egui::Ui, c: [u8; 3]) {
-    let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-    ui.painter()
-        .rect_filled(r, 2.0, egui::Color32::from_rgb(c[0], c[1], c[2]));
+    theme::pastille(ui, egui::Color32::from_rgb(c[0], c[1], c[2]));
 }
 
+/// Aide d'un outil : une ligne discrète « ? Aide » dont la bulle donne le détail (plus de paragraphe permanent).
 fn aide(ui: &mut egui::Ui, lignes: &[&str]) {
-    ui.add_space(4.0);
-    for l in lignes {
-        ui.label(egui::RichText::new(*l).small().weak());
+    ui.add_space(theme::espace::XS);
+    ui.horizontal(|ui| {
+        let texte = lignes.join("\n\n");
+        theme::bulle_aide(ui, &texte);
+        ui.label(
+            egui::RichText::new("Aide")
+                .small()
+                .color(theme::couleur::TEXTE_FAIBLE),
+        )
+        .on_hover_text(texte);
+    });
+}
+
+/// Largeur du rail des étapes (px).
+const LARGEUR_RAIL: f32 = 72.0;
+
+/// Élément du rail : icône au-dessus du nom, barre d'accent à gauche de l'étape active.
+fn element_rail(ui: &mut egui::Ui, e: Etape, actif: bool) -> egui::Response {
+    let (rect, rep) = ui.allocate_exact_size(egui::vec2(LARGEUR_RAIL, 58.0), egui::Sense::click());
+    let rep = rep
+        .on_hover_text(format!("{} — {} (touche {})", e.nom(), e.resume(), e.numero()))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if ui.is_rect_visible(rect) {
+        let (fond, texte) = if actif {
+            (theme::couleur::SURFACE, theme::couleur::ACCENT_CLAIR)
+        } else if rep.hovered() {
+            (theme::couleur::PANNEAU, theme::couleur::TEXTE)
+        } else {
+            (egui::Color32::TRANSPARENT, theme::couleur::TEXTE_FAIBLE)
+        };
+        let p = ui.painter();
+        let carte = rect.shrink2(egui::vec2(6.0, 2.0));
+        p.rect_filled(carte, 6, fond);
+        if actif {
+            let barre = egui::Rect::from_min_size(
+                egui::pos2(rect.left(), carte.top() + 10.0),
+                egui::vec2(3.0, carte.height() - 20.0),
+            );
+            p.rect_filled(barre, 2, theme::couleur::ACCENT);
+        }
+        p.text(
+            carte.center_top() + egui::vec2(0.0, 19.0),
+            egui::Align2::CENTER_CENTER,
+            e.icone(),
+            egui::FontId::proportional(19.0),
+            if actif { theme::couleur::ACCENT } else { texte },
+        );
+        p.text(
+            carte.center_bottom() - egui::vec2(0.0, 12.0),
+            egui::Align2::CENTER_CENTER,
+            e.nom(),
+            theme::police_titre(11.0),
+            texte,
+        );
     }
+    rep
+}
+
+/// Ce que la barre d'outils demande aux ressources qu'elle ne tient pas (pour ne pas les marquer modifiées à chaque
+/// image).
+#[derive(Default)]
+struct ActionsBarre {
+    affichage: bool,
+    meteo: bool,
+    recentrer: bool,
+}
+
+/// Barre d'outils de la carte : document, historique, vues, aimant, essais ; à droite météo, bibliothèque, aide.
+fn barre_outils(
+    ui: &mut egui::Ui,
+    projet: &mut Projet,
+    edition: &mut Edition,
+    affichage_ouvert: bool,
+    meteo_ouvert: bool,
+    meteo_actuel: mcf_meteo::PresetMeteo,
+    etat_biblio: &mut super::bibliotheque::Etat,
+) -> ActionsBarre {
+    use crate::icones as ic;
+    let mut actions = ActionsBarre::default();
+    // Sous 1 600 px, les boutons perdent leur libellé (la bulle le donne toujours).
+    let compact = ui.available_width() < 1600.0;
+    let l = |t: &'static str| if compact { "" } else { t };
+    ui.spacing_mut().item_spacing.x = 4.0;
+
+    theme::nom_document(ui, &projet.carte.manifeste.nom, !projet.carte.sale.propre());
+    ui.add_space(theme::espace::XS);
+    if theme::bouton_outil(ui, ic::ANNULER, "", false)
+        .on_hover_text("Annuler (Ctrl+Z)")
+        .clicked()
+    {
+        outils::annuler(projet, edition);
+    }
+    if theme::bouton_outil(ui, ic::REFAIRE, "", false)
+        .on_hover_text("Refaire (Ctrl+Y)")
+        .clicked()
+    {
+        outils::refaire(projet, edition);
+    }
+    if theme::bouton_outil(ui, ic::ENREGISTRER, "", false)
+        .on_hover_text("Enregistrer (Ctrl+S)")
+        .clicked()
+    {
+        outils::enregistrer(projet, edition);
+    }
+    theme::separateur_vertical(ui);
+
+    theme::segmente(
+        ui,
+        &mut edition.disposition,
+        &[
+            (Disposition::Plan, "Plan", "Plan seul (F1)"),
+            (
+                Disposition::Partagee,
+                "Plan + 3D",
+                "Plan et 3D côte à côte (Maj+Tab, F3). F dans le Plan : la 3D va au point sous la souris.",
+            ),
+            (
+                Disposition::Perspective,
+                "3D",
+                "3D avec mini-carte (Tab, F2). Clic sur la mini-carte : l'agrandir. F : la 3D regarde le point sous \
+                 la souris.",
+            ),
+        ],
+    );
+    if theme::bouton_outil(ui, ic::RECENTRER, l("Recentrer"), false)
+        .on_hover_text("Recentrer le Plan et la 3D sur toute la carte")
+        .clicked()
+    {
+        actions.recentrer = true;
+    }
+    if theme::bouton_outil(ui, ic::AFFICHAGE, l("Affichage"), affichage_ouvert)
+        .on_hover_text("Options d'affichage : distances de vue, détail, calques visibles")
+        .clicked()
+    {
+        actions.affichage = true;
+    }
+    theme::separateur_vertical(ui);
+    aimant(ui, &mut edition.aimant, compact);
+    theme::separateur_vertical(ui);
+
+    let promenade = if edition.navigation {
+        "Marcher sur le pont"
+    } else {
+        "Se promener"
+    };
+    if theme::bouton_outil(ui, ic::PROMENADE, l(promenade), edition.promenade)
+        .on_hover_text(
+            "Un personnage du jeu (1,65 m) marche là où regarde la caméra 3D : ZQSD, Maj pour courir. Pour juger \
+             l'échelle des rues et des bâtiments. (P)",
+        )
+        .clicked()
+    {
+        edition.promenade = !edition.promenade;
+    }
+    if theme::bouton_outil(ui, ic::CONDUIRE, l("Conduire"), edition.conduite && !edition.vol)
+        .on_hover_text(
+            "Pose le véhicule de test (Aurex S9-R, ou MCF_MODELE) là où regarde la caméra 3D : Z / S gaz et frein, \
+             Q / D direction, manette acceptée. Pas encore de collisions avec les bâtiments. (V)",
+        )
+        .clicked()
+    {
+        edition.vol = false;
+        edition.conduite = !edition.conduite;
+    }
+    if theme::bouton_outil(ui, ic::PILOTER, l("Piloter"), edition.conduite && edition.vol)
+        .on_hover_text(
+            "Pose l'hélicoptère de test (Aurex H-5, ou MCF_MODELE_VOL) là où regarde la caméra 3D, rotor lancé : \
+             Maj / Ctrl collectif, Z / S tangage, Q / D roulis, A / E palonnier, manette acceptée. Pas encore de \
+             collisions avec les bâtiments. (Maj+V)",
+        )
+        .clicked()
+    {
+        edition.vol = !edition.conduite;
+        edition.conduite = !edition.conduite;
+    }
+    if theme::bouton_outil(ui, ic::NAVIGUER, l("Naviguer"), edition.navigation)
+        .on_hover_text(
+            "Met le voilier pirate et la goélette à l'eau près de la vue 3D (la carte doit avoir une mer) : Q / D \
+             barre, Z / S toile, Tab change de navire. (N)",
+        )
+        .clicked()
+    {
+        edition.navigation = !edition.navigation;
+    }
+
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        super::raccourcis::bouton(ui, &mut edition.aide_raccourcis, compact);
+        super::bibliotheque::bouton(ui, etat_biblio, compact);
+        let icone = match meteo_actuel {
+            mcf_meteo::PresetMeteo::Clair => ic::SOLEIL,
+            mcf_meteo::PresetMeteo::Nuageux => ic::NUAGEUX,
+            mcf_meteo::PresetMeteo::Pluie => ic::PLUIE,
+            mcf_meteo::PresetMeteo::Tempete => ic::TEMPETE,
+            mcf_meteo::PresetMeteo::Neige => ic::NEIGE,
+        };
+        if theme::bouton_outil(ui, icone, l("Météo"), meteo_ouvert)
+            .on_hover_text(
+                "Pluie, neige, vent, sol mouillé, océan. F5 à F9 : Clair, Nuageux, Pluie, Tempête, Neige.",
+            )
+            .clicked()
+        {
+            actions.meteo = true;
+        }
+    });
+    actions
+}
+
+/// Bouton de l'aimant ; ses pas (déplacement, hauteur, rotation) dans un menu à côté.
+fn aimant(ui: &mut egui::Ui, a: &mut super::gizmo::Aimant, compact: bool) {
+    if theme::bouton_outil(ui, crate::icones::AIMANT, if compact { "" } else { "Aimant" }, a.actif)
+        .on_hover_text(
+            "Accroche les déplacements, hauteurs et rotations des bâtiments et objets à des crans réguliers. \
+             Coupé : tout est libre, au millimètre près. Alt tenu pendant un geste : libre aussi. Maj tenu pendant \
+             un glisser : mouvement fin (dix fois plus lent).",
+        )
+        .clicked()
+    {
+        a.actif = !a.actif;
+    }
+    let rep = theme::bouton_outil(ui, crate::icones::CHEVRON_BAS, "", false).on_hover_text(format!(
+        "Pas de l'aimant : {} m au sol, {} m en hauteur, {}°",
+        a.pas_m, a.pas_y_m, a.pas_deg
+    ));
+    egui::Popup::menu(&rep).show(|ui| {
+        theme::titre_section(ui, "Pas de l'aimant", Some("Un pas à 0 laisse cet axe libre."));
+        theme::reglage(ui, "Au sol (X, Z)", |ui| {
+            ui.add(
+                egui::DragValue::new(&mut a.pas_m)
+                    .range(0.0..=100.0)
+                    .speed(0.01)
+                    .min_decimals(2)
+                    .max_decimals(3)
+                    .suffix(" m"),
+            )
+        });
+        theme::reglage(ui, "Hauteur (Y)", |ui| {
+            ui.add(
+                egui::DragValue::new(&mut a.pas_y_m)
+                    .range(0.0..=10.0)
+                    .speed(0.01)
+                    .min_decimals(2)
+                    .max_decimals(3)
+                    .suffix(" m"),
+            )
+        });
+        theme::reglage(ui, "Rotation", |ui| {
+            ui.add(
+                egui::DragValue::new(&mut a.pas_deg)
+                    .range(0.0..=90.0)
+                    .speed(0.1)
+                    .max_decimals(2)
+                    .suffix("°"),
+            )
+        });
+    });
+}
+
+/// Titre de l'inspecteur (nom de la sélection), plus grand que les titres de section.
+fn titre_inspecteur(ui: &mut egui::Ui, texte: impl Into<String>) -> egui::Response {
+    ui.label(
+        egui::RichText::new(texte.into())
+            .font(theme::police_titre(15.0))
+            .color(theme::couleur::TEXTE),
+    )
 }
 
 /// Recentre les deux caméras sur la carte.
@@ -59,52 +320,6 @@ fn remplacer(
     edition.reference_active = None;
     edition.reference_saisie = None;
     edition.releve.vider();
-}
-
-/// Bouton de l'aimant et ses pas (déplacement, hauteur, rotation), modifiables au clavier ou en glissant.
-fn aimant(ui: &mut egui::Ui, a: &mut super::gizmo::Aimant) {
-    if ui
-        .selectable_label(a.actif, "🧲 Aimant")
-        .on_hover_text(
-            "Accroche les déplacements, hauteurs et rotations des bâtiments et objets à des crans réguliers. \
-             Coupé : tout est libre, au millimètre près. Alt tenu pendant un geste : libre aussi. Un pas à 0 laisse \
-             cet axe libre.",
-        )
-        .clicked()
-    {
-        a.actif = !a.actif;
-    }
-    ui.add_enabled_ui(a.actif, |ui| {
-        ui.add(
-            egui::DragValue::new(&mut a.pas_m)
-                .range(0.0..=100.0)
-                .speed(0.01)
-                .min_decimals(2)
-                .max_decimals(3)
-                .prefix("↔ ")
-                .suffix(" m"),
-        )
-        .on_hover_text("Pas des déplacements au sol (X et Z). 0 : libre.");
-        ui.add(
-            egui::DragValue::new(&mut a.pas_y_m)
-                .range(0.0..=10.0)
-                .speed(0.01)
-                .min_decimals(2)
-                .max_decimals(3)
-                .prefix("↕ ")
-                .suffix(" m"),
-        )
-        .on_hover_text("Pas de la hauteur (flèche verte du gizmo). 0 : libre.");
-        ui.add(
-            egui::DragValue::new(&mut a.pas_deg)
-                .range(0.0..=90.0)
-                .speed(0.1)
-                .max_decimals(2)
-                .prefix("⟳ ")
-                .suffix("°"),
-        )
-        .on_hover_text("Pas des rotations (cap, tangage, roulis). 0 : libre.");
-    });
 }
 
 pub fn interface(
@@ -139,214 +354,173 @@ pub fn interface(
         affichage.set_changed();
     }
 
-    egui::Panel::top("haut").show(&mut racine, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("MCF Editor · Conception de carte");
-            ui.separator();
-            let sale = if projet.carte.sale.propre() { "" } else { " *" };
-            ui.label(format!("{}{sale}", projet.carte.manifeste.nom));
-            ui.separator();
-            if ui.button("Annuler").on_hover_text("Ctrl+Z").clicked() {
-                outils::annuler(projet, edition);
-            }
-            if ui.button("Refaire").on_hover_text("Ctrl+Y").clicked() {
-                outils::refaire(projet, edition);
-            }
-            if ui.button("Enregistrer").on_hover_text("Ctrl+S").clicked() {
-                outils::enregistrer(projet, edition);
-            }
-            ui.separator();
-            ui.label("Vue :");
-            for (d, nom, astuce) in [
-                (
-                    Disposition::Perspective,
-                    "3D + mini-carte",
-                    "Tab. Clic sur la mini-carte : l'agrandir. F : la 3D regarde le point sous la souris.",
-                ),
-                (
-                    Disposition::Partagee,
-                    "Plan + 3D",
-                    "Maj+Tab. F dans le Plan : la 3D va au point sous la souris.",
-                ),
-                (Disposition::Plan, "Plan", "Tab"),
-            ] {
-                if ui
-                    .selectable_label(edition.disposition == d, nom)
-                    .on_hover_text(astuce)
-                    .clicked()
-                {
-                    edition.disposition = d;
-                }
-            }
-            if ui.button("Options d’affichage").clicked() { affichage.ouvert = !affichage.ouvert; }
-            if ui.button("Recentrer").clicked() {
-                recentrer(&projet.carte.manifeste, &mut plan, &mut orbite);
-            }
-            ui.separator();
-            aimant(ui, &mut edition.aimant);
-            ui.separator();
-            if ui
-                .selectable_label(edition.promenade, if edition.navigation {"🚶 Marcher sur le pont (P)"} else {"🚶 Se promener (P)"})
-                .on_hover_text(
-                    "Un personnage du jeu (1,65 m) marche là où regarde la caméra 3D : ZQSD, Maj pour courir.                      Pour juger l'échelle des rues et des bâtiments.",
-                )
-                .clicked()
-            {
-                edition.promenade = !edition.promenade;
-            }
-            if ui
-                .selectable_label(edition.navigation, "⛵ Naviguer (N)")
-                .on_hover_text(
-                    "Met le voilier pirate et la goélette à l'eau près de la vue 3D (la carte doit avoir une mer) :                      Q / D barre, Z / S toile, Tab change de navire.",
-                )
-                .clicked()
-            {
-                edition.navigation = !edition.navigation;
-            }
-            if ui
-                .selectable_label(edition.conduite, "🚗 Conduire (V)")
-                .on_hover_text(
-                    "Pose le véhicule de test (Aurex S9-R, ou MCF_MODELE) là où regarde la caméra 3D : Z / S gaz et                      frein, Q / D direction, manette acceptée. Pas encore de collisions avec les bâtiments.",
-                )
-                .clicked()
-            {
-                edition.conduite = !edition.conduite;
-            }
-            ui.separator();
-            super::raccourcis::bouton(ui, &mut edition.aide_raccourcis);
-            super::bibliotheque::bouton(ui, &mut etat_biblio);
-            ui.separator();
-            let titre = format!("{} Météo", super::meteo::icone(meteo.actuel));
-            if ui
-                .selectable_label(meteo.ouvert, titre)
-                .on_hover_text("Pluie, neige, vent, sol mouillé, océan. F5 à F9 : Clair, Nuageux, Pluie, Tempête, Neige.")
-                .clicked()
-            {
-                meteo.ouvert = !meteo.ouvert;
-            }
-        });
-    });
-
-    egui::Panel::bottom("etat").show(&mut racine, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            let texte = egui::RichText::new(&projet.message);
-            ui.label(if projet.erreur {
-                texte.color(egui::Color32::from_rgb(230, 80, 70))
-            } else {
-                texte
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(format!("scène : {:.0} ms", edition.duree_scene_ms))
-                        .small()
-                        .weak(),
+    egui::Panel::top("haut")
+        .frame(theme::cadre_barre_outils())
+        .exact_size(theme::HAUTEUR_BARRE_OUTILS)
+        .show_separator_line(false)
+        .show(&mut racine, |ui| {
+            theme::rangee_barre(ui, theme::HAUTEUR_BARRE_OUTILS, |ui| {
+                let actions = barre_outils(
+                    ui,
+                    projet,
+                    edition,
+                    affichage.ouvert,
+                    meteo.ouvert,
+                    meteo.actuel,
+                    &mut etat_biblio,
                 );
-                if let Some((p, h)) = edition.curseur {
-                    ui.monospace(format!("x {:8.2}  z {:8.2}  alt {:6.2} m", p[0], p[1], h));
+                if actions.affichage {
+                    affichage.ouvert = !affichage.ouvert;
+                }
+                if actions.meteo {
+                    meteo.ouvert = !meteo.ouvert;
+                }
+                if actions.recentrer {
+                    recentrer(&projet.carte.manifeste, &mut plan, &mut orbite);
                 }
             });
         });
-    });
+
+    egui::Panel::bottom("etat")
+        .frame(theme::cadre_barre_etat())
+        .exact_size(theme::HAUTEUR_BARRE_ETAT)
+        .show_separator_line(false)
+        .show(&mut racine, |ui| {
+            theme::rangee_barre(ui, theme::HAUTEUR_BARRE_ETAT, |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(format!("scène {:.0} ms", edition.duree_scene_ms))
+                            .small()
+                            .color(theme::couleur::TEXTE_FAIBLE),
+                    );
+                    if let Some((p, h)) = edition.curseur {
+                        ui.label(
+                            egui::RichText::new(format!("x {:9.2}   z {:9.2}   alt {:7.2} m", p[0], p[1], h))
+                                .monospace()
+                                .size(12.0)
+                                .color(theme::couleur::TEXTE_DOUX),
+                        );
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let sens = if projet.erreur {
+                            theme::Sens::Erreur
+                        } else {
+                            theme::Sens::Info
+                        };
+                        ui.label(egui::RichText::new(sens.icone()).small().color(sens.couleur()));
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&projet.message)
+                                    .small()
+                                    .color(theme::couleur::TEXTE_DOUX),
+                            )
+                            .truncate(),
+                        );
+                    });
+                });
+            });
+        });
+
+    egui::Panel::left("rail_etapes")
+        .frame(egui::Frame::new().fill(theme::couleur::FOND_APP))
+        .exact_size(LARGEUR_RAIL)
+        .resizable(false)
+        .show_separator_line(false)
+        .show(&mut racine, |ui| {
+            ui.add_space(theme::espace::S);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for e in Etape::TOUTES {
+                if element_rail(ui, e, edition.etape == e).clicked() && edition.etape != e {
+                    edition.aller_a(e);
+                }
+            }
+        });
 
     egui::Panel::left("etapes")
+        .frame(theme::cadre_panneau())
         .resizable(true)
-        .default_size(380.0)
-        .size_range(300.0..=640.0)
+        .default_size(360.0)
+        .size_range(300.0..=620.0)
         .show(&mut racine, |ui| {
-            // Curseurs à la largeur du panneau (libellé et valeur à côté) : rien ne dépasse à droite.
+            let e = edition.etape;
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(format!("{}", e.numero()))
+                        .font(theme::police_titre(16.0))
+                        .color(theme::couleur::ACCENT),
+                );
+                ui.label(
+                    egui::RichText::new(e.nom())
+                        .font(theme::police_titre(16.0))
+                        .color(theme::couleur::TEXTE),
+                );
+            });
+            theme::astuce(ui, e.resume());
+            ui.add_space(theme::espace::XS);
+            ui.separator();
+            // Curseurs à la largeur du panneau : rien ne dépasse à droite.
             ui.spacing_mut().slider_width = (ui.available_width() - 200.0).clamp(60.0, 260.0);
             egui::ScrollArea::vertical()
                 .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    // Étapes en cascade : l'étape courante se déplie sous son titre.
-                    for e in Etape::TOUTES {
-                        let actif = edition.etape == e;
-                        let c = e.couleur();
-                        let couleur = egui::Color32::from_rgb(c[0], c[1], c[2]);
-                        let fond = if actif {
-                            couleur
-                        } else {
-                            couleur.gamma_multiply(0.25)
-                        };
-                        let rep =
-                            egui::Frame::new()
-                                .fill(fond)
-                                .corner_radius(6)
-                                .inner_margin(egui::Margin::symmetric(10, 6))
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.label(
-                                        egui::RichText::new(e.nom())
-                                            .strong()
-                                            .size(17.0)
-                                            .color(egui::Color32::WHITE),
-                                    );
-                                    ui.label(egui::RichText::new(e.resume()).size(12.5).color(
-                                        egui::Color32::from_white_alpha(if actif { 230 } else { 150 }),
-                                    ));
-                                })
-                                .response
-                                .interact(egui::Sense::click())
-                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if rep.clicked() && !actif {
-                            edition.aller_a(e);
-                        }
-                        if actif {
-                            egui::Frame::new()
-                                .stroke(egui::Stroke::new(2.0, couleur))
-                                .corner_radius(6)
-                                .inner_margin(egui::Margin::same(10))
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    match e {
-                                        Etape::Cadre => {
-                                            cadre(ui, projet, edition, &mut plan, &mut orbite, &dialogue)
-                                        }
-                                        Etape::Relief => etape_relief(ui, edition, &pack),
-                                        Etape::Reseau => etape_reseau(ui, projet, edition),
-                                        Etape::Quartiers => etape_quartiers(ui, edition),
-                                        Etape::Bati => etape_bati(
-                                            ui,
-                                            projet,
-                                            edition,
-                                            &catalogue,
-                                            &biblio,
-                                            &mut etat_biblio,
-                                        ),
-                                        Etape::Export => etape_export(ui, projet, edition),
-                                    }
-                                });
-                        }
-                        ui.add_space(4.0);
+                .show(ui, |ui| match e {
+                    Etape::Cadre => cadre(ui, projet, edition, &mut plan, &mut orbite, &dialogue),
+                    Etape::Relief => etape_relief(ui, edition),
+                    Etape::Eau => etape_eau(ui, edition),
+                    Etape::Reseau => etape_reseau(ui, projet, edition),
+                    Etape::Sol => sol_outils(ui, edition),
+                    Etape::Quartiers => etape_quartiers(ui, edition),
+                    Etape::Bati => {
+                        etape_bati(ui, projet, edition, &catalogue, &biblio, &mut etat_biblio);
+                        marqueur_outils(ui, edition, &pack);
                     }
+                    Etape::Export => etape_export(ui, projet, edition),
                 });
         });
 
     egui::Panel::right("inspecteur")
+        .frame(theme::cadre_panneau())
         .resizable(true)
-        .default_size(300.0)
+        .default_size(310.0)
         .size_range(240.0..=520.0)
         .show(&mut racine, |ui| {
             ui.spacing_mut().slider_width = (ui.available_width() - 160.0).clamp(60.0, 220.0);
+            theme::titre_panneau(ui, "Inspecteur", |_| {});
+            ui.separator();
             egui::ScrollArea::vertical()
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    ui.heading("Inspecteur");
                     inspecteur(ui, projet, edition, &catalogue, &biblio, &pack);
-                    ui.separator();
-                    statistiques(ui, projet);
-                    ui.separator();
-                    egui::CollapsingHeader::new("Historique")
-                        .default_open(false)
-                        .show(ui, |ui| {
-                            let (passe, futur) = projet.carte.historique();
-                            for l in futur.iter().rev().take(5) {
-                                ui.label(egui::RichText::new(*l).weak().italics());
-                            }
-                            for l in passe.iter().rev().take(15) {
-                                ui.label(*l);
-                            }
-                        });
+                    ui.add_space(theme::espace::S);
+                    egui::CollapsingHeader::new(
+                        egui::RichText::new("STATISTIQUES")
+                            .font(theme::police_titre(11.0))
+                            .extra_letter_spacing(0.8)
+                            .color(theme::couleur::TEXTE_FAIBLE),
+                    )
+                    .id_salt("statistiques")
+                    .default_open(false)
+                    .show(ui, |ui| statistiques(ui, projet));
+                    egui::CollapsingHeader::new(
+                        egui::RichText::new("HISTORIQUE")
+                            .font(theme::police_titre(11.0))
+                            .extra_letter_spacing(0.8)
+                            .color(theme::couleur::TEXTE_FAIBLE),
+                    )
+                    .id_salt("historique")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        let (passe, futur) = projet.carte.historique();
+                        for l in futur.iter().rev().take(5) {
+                            ui.label(
+                                egui::RichText::new(*l)
+                                    .color(theme::couleur::TEXTE_FAIBLE)
+                                    .italics(),
+                            );
+                        }
+                        for l in passe.iter().rev().take(15) {
+                            ui.label(*l);
+                        }
+                    });
                 });
         });
 
@@ -371,7 +545,7 @@ fn cadre(
     orbite: &mut Orbite,
     dialogue: &Dialogue,
 ) {
-    ui.strong("Nouvelle carte");
+    theme::titre_section(ui, "Nouvelle carte", None);
     ui.horizontal_wrapped(|ui| {
         ui.label("Nom");
         ui.text_edit_singleline(&mut edition.nouveau_nom);
@@ -468,7 +642,7 @@ fn cadre(
         }
     }
     ui.separator();
-    ui.strong("Fichier");
+    theme::titre_section(ui, "Fichier", None);
     ui.label("Dossier du projet de carte");
     ui.horizontal_wrapped(|ui| {
         ui.text_edit_singleline(&mut edition.chemin);
@@ -521,7 +695,7 @@ fn cadre(
     calques_reference(ui, projet, edition, dialogue);
     super::releve::panneau(ui, projet, edition, plan);
     ui.separator();
-    ui.strong("Carte");
+    theme::titre_section(ui, "Carte", None);
     let m = projet.carte.manifeste.clone();
     egui::Grid::new("manifeste").num_columns(2).show(ui, |ui| {
         ui.label("Emprise");
@@ -554,219 +728,299 @@ fn cadre(
     }
 }
 
-fn etape_relief(ui: &mut egui::Ui, edition: &mut Edition, pack: &super::marqueurs::CatalogueMarqueurs) {
-    ui.strong("Pinceaux");
-    ui.horizontal_wrapped(|ui| {
-        for p in Pinceau::TOUS {
-            if ui
-                .selectable_label(edition.outil == Outil::Pinceau(p), p.nom())
-                .clicked()
-            {
-                edition.outil = Outil::Pinceau(p);
-            }
-        }
-    });
-    ui.add(
-        // Jusqu'à 2 km (borne de `Carte::pinceau`) : sur une carte de 32 km, un massif se modèle à grands traits.
-        egui::Slider::new(&mut edition.rayon, 2.0..=2000.0)
-            .logarithmic(true)
-            .text("rayon (m)"),
-    );
-    let (max, unite) = match edition.outil {
-        Outil::Pinceau(Pinceau::Lisser | Pinceau::Aplanir) => (4.0, "force"),
-        _ => (150.0, "m/s"),
-    };
-    edition.force = edition.force.min(max);
-    ui.add(egui::Slider::new(&mut edition.force, 0.1..=max).text(unite));
-    if edition.outil == Outil::Pinceau(Pinceau::Aplanir) {
-        ui.add(egui::DragValue::new(&mut edition.cible).suffix(" m").speed(0.1));
-        ui.label(egui::RichText::new("Ctrl+clic : prendre l'altitude sous la souris.").small());
+/// Icône et bulle de chaque pinceau de relief.
+fn infos_pinceau(p: Pinceau) -> (&'static str, &'static str) {
+    use crate::icones as ic;
+    match p {
+        Pinceau::Lever => (ic::FLECHE_HAUT, "Monter le terrain sous le pinceau."),
+        Pinceau::Abaisser => (ic::FLECHE_BAS, "Creuser le terrain sous le pinceau."),
+        Pinceau::Lisser => (ic::EAU, "Adoucir les pentes et les arêtes."),
+        Pinceau::Aplanir => (
+            ic::REGLE,
+            "Ramener le terrain à une altitude cible (Ctrl+clic : prendre l'altitude sous la souris).",
+        ),
+        Pinceau::Naturel => (
+            ic::RELIEF,
+            "Relief naturel : bosses et creux fractals, pour casser l'aspect lisse.",
+        ),
     }
-    aide(
-        ui,
-        &[
-            "Clic gauche maintenu : sculpter (un geste = une annulation).",
-            "Les routes sont peintes sur le terrain : leur tracé ne modifie pas le relief.",
-        ],
-    );
-    sol_outils(ui, edition);
-    paysage_outils(ui, edition, pack);
 }
 
-/// Peinture du sol : revêtements (bitume, gravier, dalles…) peints sur le terrain, au pinceau ou par zone.
+fn etape_relief(ui: &mut egui::Ui, edition: &mut Edition) {
+    theme::titre_section(
+        ui,
+        "Pinceaux",
+        Some(
+            "Clic gauche maintenu : sculpter (un geste = une annulation). Les routes sont peintes sur le terrain : \
+             leur tracé ne modifie pas le relief.",
+        ),
+    );
+    let elements: Vec<(Pinceau, &str, &str, &str)> = Pinceau::TOUS
+        .into_iter()
+        .map(|p| {
+            let (icone, bulle) = infos_pinceau(p);
+            (p, icone, p.nom(), bulle)
+        })
+        .collect();
+    if let Some(p) = theme::tuiles(ui, &elements, |p| edition.outil == Outil::Pinceau(p), 78.0) {
+        edition.outil = Outil::Pinceau(p);
+    }
+    theme::titre_section(ui, "Réglages", None);
+    // Jusqu'à 2 km (borne de `Carte::pinceau`) : sur une carte de 32 km, un massif se modèle à grands traits.
+    theme::curseur(ui, "Rayon", &mut edition.rayon, 2.0..=2000.0, "m", true);
+    let (max, libelle, unite) = match edition.outil {
+        Outil::Pinceau(Pinceau::Lisser | Pinceau::Aplanir) => (4.0, "Force", ""),
+        _ => (150.0, "Vitesse", "m/s"),
+    };
+    edition.force = edition.force.min(max);
+    theme::curseur(ui, libelle, &mut edition.force, 0.1..=max, unite, false);
+    if edition.outil == Outil::Pinceau(Pinceau::Aplanir) {
+        theme::reglage(ui, "Altitude cible", |ui| {
+            ui.add(egui::DragValue::new(&mut edition.cible).suffix(" m").speed(0.1))
+                .on_hover_text("Ctrl+clic sur la carte : prendre l'altitude sous la souris.")
+        });
+    }
+}
+
+/// Étape Eau : rivières, cascades, grottes et souterrains.
+fn etape_eau(ui: &mut egui::Ui, edition: &mut Edition) {
+    use crate::icones as ic;
+    theme::titre_section(
+        ui,
+        "Outils",
+        Some(
+            "Rivière : l'eau ne remonte jamais ; le lit est creusé sous le terrain sans toucher au relief sculpté \
+             (supprimer la rivière le rend). Toute chute raide de plus de 1,5 m devient une cascade.\n\nGrotte : le \
+             terrain est percé là où il traverse la grotte. Promenade (P) : on entre à pied.\n\nSélection : glissez \
+             les points (le blanc est la source / l'entrée). Suppr : supprimer.",
+        ),
+    );
+    let elements = [
+        (
+            Outil::Riviere,
+            ic::RIVIERE,
+            "Rivière",
+            "Clics de la source vers l'embouchure, double-clic ou Entrée pour finir.",
+        ),
+        (
+            Outil::Cascade,
+            ic::CASCADE,
+            "Cascade",
+            "Clic sur une rivière : l'eau y chute de la hauteur choisie.",
+        ),
+        (
+            Outil::Grotte,
+            ic::GROTTE,
+            "Souterrain",
+            "Grotte, tunnel, galerie : premier clic à l'entrée (au pied d'une pente), puis le chemin sous terre.",
+        ),
+        (
+            Outil::Selection,
+            ic::SELECTION,
+            "Sélection",
+            "Choisir une rivière ou une grotte pour la régler.",
+        ),
+    ];
+    if let Some(o) = theme::tuiles(ui, &elements, |o| edition.outil == o, 74.0) {
+        edition.outil = o;
+        edition.points.clear();
+    }
+    match edition.outil {
+        Outil::Riviere => {
+            theme::titre_section(ui, "Rivière", None);
+            theme::curseur(
+                ui,
+                "Largeur",
+                &mut edition.largeur_riviere,
+                1.0..=200.0,
+                "m",
+                true,
+            );
+            theme::curseur(
+                ui,
+                "Profondeur",
+                &mut edition.profondeur_riviere,
+                0.2..=20.0,
+                "m",
+                true,
+            );
+            points_poses(ui, edition);
+        }
+        Outil::Cascade => {
+            theme::titre_section(ui, "Cascade", None);
+            theme::curseur(
+                ui,
+                "Hauteur",
+                &mut edition.hauteur_cascade,
+                0.5..=300.0,
+                "m",
+                true,
+            );
+        }
+        Outil::Grotte => {
+            theme::titre_section(ui, "Souterrain", None);
+            souterrain_reglages(ui, edition);
+        }
+        _ => {}
+    }
+}
+
+/// Nombre de points d'un tracé en cours.
+fn points_poses(ui: &mut egui::Ui, edition: &Edition) {
+    if !edition.points.is_empty() {
+        theme::astuce(
+            ui,
+            format!(
+                "{} point{} posé{} — Entrée ou double-clic pour finir, Retour arrière pour retirer le dernier.",
+                edition.points.len(),
+                if edition.points.len() > 1 { "s" } else { "" },
+                if edition.points.len() > 1 { "s" } else { "" },
+            ),
+        );
+    }
+}
+
+/// Étape Sol : revêtements (bitume, gravier, dalles…) peints sur le terrain, au pinceau ou par zone.
 fn sol_outils(ui: &mut egui::Ui, edition: &mut Edition) {
     use mcf_carte::peinture::Surface;
-    ui.separator();
-    ui.strong("Peinture du sol");
     let actuel = match edition.outil {
         Outil::PeindreSol(s) | Outil::ZoneSol(s) => Some(s),
         _ => None,
     };
     let zone = matches!(edition.outil, Outil::ZoneSol(_));
-    ui.horizontal_wrapped(|ui| {
-        for s in Surface::TOUTES.into_iter().map(Some).chain([None]) {
-            let nom = s.map_or("Gomme", Surface::nom);
-            let pastille = s.map_or(egui::Color32::from_rgb(230, 80, 64), |s| {
-                let [r, g, b] = s.couleur_plan();
-                egui::Color32::from_rgb(r, g, b)
-            });
-            let texte = egui::RichText::new(nom).color(pastille);
-            if ui.selectable_label(actuel == Some(s), texte).clicked() {
-                edition.outil = if zone {
-                    Outil::ZoneSol(s)
-                } else {
-                    Outil::PeindreSol(s)
-                };
-            }
-        }
-    });
-    if let Some(s) = actuel {
-        ui.horizontal(|ui| {
-            if ui.selectable_label(!zone, "Pinceau").clicked() {
-                edition.outil = Outil::PeindreSol(s);
-                edition.points.clear();
-            }
-            if ui.selectable_label(zone, "Zone (contour)").clicked() {
-                edition.outil = Outil::ZoneSol(s);
-            }
-        });
-        if zone {
-            ui.add(
-                egui::Slider::new(&mut edition.sol_fondu, 0.0..=mcf_carte::peinture::FONDU_MAX_M)
-                    .text("fondu du bord (m)"),
-            );
-            aide(
-                ui,
-                &[
-                    "Clics : contour de la place ou du quai ; double-clic ou Entrée pour remplir, Retour arrière :                      retirer le dernier point.",
-                    "Le revêtement épouse le relief et les terrassements : peindre après avoir réglé le terrain.",
-                ],
-            );
+    theme::titre_section(
+        ui,
+        "Mode",
+        Some("Le revêtement épouse le relief et les terrassements : peindre après avoir réglé le terrain."),
+    );
+    let mut mode = zone;
+    if theme::segmente(
+        ui,
+        &mut mode,
+        &[
+            (false, "Pinceau", "Peindre à main levée, clic maintenu."),
+            (
+                true,
+                "Zone",
+                "Cliquer le contour d'une place ou d'un quai, puis remplir.",
+            ),
+        ],
+    ) {
+        let s = actuel.unwrap_or(Some(Surface::TOUTES[0]));
+        edition.outil = if mode {
+            Outil::ZoneSol(s)
         } else {
-            ui.add(
-                egui::Slider::new(
-                    &mut edition.sol_rayon,
-                    mcf_carte::peinture::RAYON_MIN_M * 2.0..=mcf_carte::peinture::RAYON_MAX_M,
-                )
-                .logarithmic(true)
-                .text("rayon (m)"),
-            );
-            ui.add(egui::Slider::new(&mut edition.sol_durete, 0.0..=1.0).text("dureté du bord"));
-            ui.add(egui::Slider::new(&mut edition.sol_debit, 0.05..=1.0).text("débit"));
-            aide(
-                ui,
-                &[
-                    "Clic maintenu : peindre (un geste = une annulation). Ctrl+clic : prendre le revêtement                      sous la souris.",
-                    "Un bord doux sème le revêtement (gravier qui déborde) ; un bord dur fait une limite nette.",
-                ],
-            );
+            Outil::PeindreSol(s)
+        };
+        edition.points.clear();
+    }
+    theme::titre_section(ui, "Revêtement", None);
+    ui.spacing_mut().item_spacing.y = 2.0;
+    for s in Surface::TOUTES.into_iter().map(Some).chain([None]) {
+        let (couleur, nom) = match s {
+            Some(s) => {
+                let [r, g, b] = s.couleur_plan();
+                (egui::Color32::from_rgb(r, g, b), s.nom())
+            }
+            None => (theme::couleur::CHAMP, "Gomme (retirer le revêtement)"),
+        };
+        if theme::choix_pastille(ui, couleur, nom, actuel == Some(s)).clicked() {
+            edition.outil = if mode {
+                Outil::ZoneSol(s)
+            } else {
+                Outil::PeindreSol(s)
+            };
         }
-    } else {
+    }
+    ui.spacing_mut().item_spacing.y = 6.0;
+    theme::titre_section(ui, "Réglages", None);
+    if mode {
+        theme::curseur(
+            ui,
+            "Fondu du bord",
+            &mut edition.sol_fondu,
+            0.0..=mcf_carte::peinture::FONDU_MAX_M,
+            "m",
+            false,
+        );
         aide(
             ui,
-            &["Choisissez un revêtement : pinceau ou zone, la peinture suit le relief."],
+            &[
+                "Clics : contour de la place ou du quai ; double-clic ou Entrée pour remplir, Retour arrière : retirer \
+                 le dernier point.",
+            ],
+        );
+        points_poses(ui, edition);
+    } else {
+        theme::curseur(
+            ui,
+            "Rayon",
+            &mut edition.sol_rayon,
+            mcf_carte::peinture::RAYON_MIN_M * 2.0..=mcf_carte::peinture::RAYON_MAX_M,
+            "m",
+            true,
+        );
+        theme::curseur(
+            ui,
+            "Dureté du bord",
+            &mut edition.sol_durete,
+            0.0..=1.0,
+            "",
+            false,
+        );
+        theme::curseur(ui, "Débit", &mut edition.sol_debit, 0.05..=1.0, "", false);
+        aide(
+            ui,
+            &[
+                "Clic maintenu : peindre (un geste = une annulation). Ctrl+clic : prendre le revêtement sous la \
+                 souris.",
+                "Un bord doux sème le revêtement (gravier qui déborde) ; un bord dur fait une limite nette.",
+            ],
         );
     }
 }
 
-/// Outils du paysage : rivières, cascades, grottes, marqueurs.
-fn paysage_outils(ui: &mut egui::Ui, edition: &mut Edition, pack: &super::marqueurs::CatalogueMarqueurs) {
-    ui.separator();
-    ui.strong("Eau, grottes et marqueurs");
-    ui.horizontal_wrapped(|ui| {
-        for (o, nom, bulle) in [
-            (
-                Outil::Riviere,
-                "🌊 Rivière",
-                "Clics de la source vers l'embouchure, double-clic ou Entrée pour finir.",
-            ),
-            (
-                Outil::Cascade,
-                "💧 Cascade",
-                "Clic sur une rivière : l'eau y chute de la hauteur choisie.",
-            ),
-            (
-                Outil::Grotte,
-                "⛏ Grotte / souterrain",
-                "Premier clic : l'entrée (au pied d'une pente) ; puis le chemin sous terre.",
-            ),
-            (Outil::Marqueur, "📍 Marqueur", "Clic : pose un marqueur nommé."),
-            (
-                Outil::Selection,
-                "⬉ Sélectionner",
-                "Choisir une rivière, une grotte ou un marqueur pour le régler.",
-            ),
-        ] {
-            if ui
-                .selectable_label(edition.outil == o, nom)
-                .on_hover_text(bulle)
-                .clicked()
-            {
-                edition.outil = o;
-                edition.points.clear();
-            }
-        }
-    });
-    match edition.outil {
-        Outil::Riviere => {
-            ui.add(
-                egui::Slider::new(&mut edition.largeur_riviere, 1.0..=200.0)
-                    .logarithmic(true)
-                    .text("largeur (m)"),
-            );
-            ui.add(
-                egui::Slider::new(&mut edition.profondeur_riviere, 0.2..=20.0)
-                    .logarithmic(true)
-                    .text("profondeur (m)"),
-            );
-            if !edition.points.is_empty() {
-                ui.label(format!("{} point(s) posé(s).", edition.points.len()));
-            }
-        }
-        Outil::Cascade => {
-            ui.add(
-                egui::Slider::new(&mut edition.hauteur_cascade, 0.5..=300.0)
-                    .logarithmic(true)
-                    .text("hauteur (m)"),
-            );
-        }
-        Outil::Grotte => souterrain_reglages(ui, edition),
-        Outil::Marqueur => {
-            ui.horizontal(|ui| {
-                ui.label("Nom");
-                ui.add(egui::TextEdit::singleline(&mut edition.nom_marqueur).char_limit(64));
-            });
-            let avant = pack.icone(&edition.icone_marqueur).map(|i| i.nom.clone());
-            let Edition {
-                selecteur_marqueur,
-                icone_marqueur,
-                couleur_marqueur,
-                ..
-            } = edition;
-            let (icone, _) =
-                super::marqueurs::choisir(ui, pack, selecteur_marqueur, icone_marqueur, couleur_marqueur);
-            if icone && let Some(i) = pack.icone(&edition.icone_marqueur) {
-                // Nom proposé = le nom de l'icône, tant qu'on ne l'a pas changé à la main.
-                if avant.as_deref().is_none_or(|a| a == edition.nom_marqueur) {
-                    edition.nom_marqueur = i.nom.clone();
-                }
-                // Couleur de la famille, tant qu'on garde la couleur par défaut.
-                if edition.couleur_marqueur == mcf_carte::paysage::COULEUR_DEFAUT {
-                    edition.couleur_marqueur = super::marqueurs::couleur_categorie(&i.categorie);
-                }
-            }
-        }
-        _ => {}
-    }
-    aide(
+/// Marqueurs (dans l'étape Bâti : un marqueur se pose à côté du lieu qu'il désigne).
+fn marqueur_outils(ui: &mut egui::Ui, edition: &mut Edition, pack: &super::marqueurs::CatalogueMarqueurs) {
+    theme::titre_section(
         ui,
-        &[
-            "Rivière : l'eau ne remonte jamais ; le lit est creusé sous le terrain sans toucher au relief sculpté \
-             (supprimer la rivière le rend). Toute chute raide de plus de 1,5 m devient une cascade.",
-            "Grotte : le terrain est percé là où il traverse la grotte. Promenade (P) : on entre à pied.",
-            "Sélection : glissez les points (le blanc est la source / l'entrée) ou un marqueur. Suppr : supprimer.",
-        ],
+        "Marqueurs",
+        Some("Clic : pose un marqueur nommé. Sélection : glisser un marqueur. Suppr : supprimer."),
     );
+    let actif = edition.outil == Outil::Marqueur;
+    if theme::bouton_outil(ui, crate::icones::MARQUEUR, "Poser un marqueur", actif).clicked() {
+        edition.outil = if actif { Outil::Selection } else { Outil::Marqueur };
+        edition.points.clear();
+    }
+    if !actif {
+        return;
+    }
+    theme::reglage(ui, "Nom", |ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut edition.nom_marqueur)
+                .char_limit(64)
+                .desired_width(f32::INFINITY),
+        )
+    });
+    let avant = pack.icone(&edition.icone_marqueur).map(|i| i.nom.clone());
+    let Edition {
+        selecteur_marqueur,
+        icone_marqueur,
+        couleur_marqueur,
+        ..
+    } = edition;
+    let (icone, _) =
+        super::marqueurs::choisir(ui, pack, selecteur_marqueur, icone_marqueur, couleur_marqueur);
+    if icone && let Some(i) = pack.icone(&edition.icone_marqueur) {
+        // Nom proposé = le nom de l'icône, tant qu'on ne l'a pas changé à la main.
+        if avant.as_deref().is_none_or(|a| a == edition.nom_marqueur) {
+            edition.nom_marqueur = i.nom.clone();
+        }
+        // Couleur de la famille, tant qu'on garde la couleur par défaut.
+        if edition.couleur_marqueur == mcf_carte::paysage::COULEUR_DEFAUT {
+            edition.couleur_marqueur = super::marqueurs::couleur_categorie(&i.categorie);
+        }
+    }
 }
 
 /// Réglages de l'outil souterrain : genre, mode (entrée à l'air libre ou enterré), section.
@@ -875,7 +1129,7 @@ fn inspecteur_paysage(
                 return;
             };
             let nom_icone = pack.icone(&m.icone).map_or("?", |i| i.nom.as_str()).to_owned();
-            ui.strong(format!("Marqueur · {nom_icone}"));
+            titre_inspecteur(ui, format!("Marqueur · {nom_icone}"));
             if let Some(nom) = nom_paysage(ui, edition, id, &m.nom) {
                 let r = projet.carte.modifier("Renommer un marqueur", |tx| {
                     let x = tx
@@ -990,7 +1244,7 @@ fn inspecteur_paysage(
             let Some(r) = projet.carte.paysage.rivieres.get(&id).cloned() else {
                 return;
             };
-            ui.strong("Rivière");
+            titre_inspecteur(ui, "Rivière");
             if let Some(nom) = nom_paysage(ui, edition, id, &r.nom) {
                 let res = projet.carte.modifier("Renommer une rivière", |tx| {
                     tx.paysage()
@@ -1189,7 +1443,7 @@ fn inspecteur_paysage(
             let Some(g) = projet.carte.paysage.grottes.get(&id).cloned() else {
                 return;
             };
-            ui.strong(g.genre.nom());
+            titre_inspecteur(ui, g.genre.nom());
             let mut genre = g.genre;
             egui::ComboBox::from_id_salt("genre_souterrain_insp")
                 .selected_text(genre.nom())
@@ -1334,7 +1588,7 @@ fn etape_reseau(ui: &mut egui::Ui, projet: &Projet, edition: &mut Edition) {
             edition.points.len()
         ));
     }
-    ui.strong("Classe de route");
+    theme::titre_section(ui, "Classe de route", None);
     let profils = projet.carte.manifeste.profils;
     for c in ClasseRoute::TOUTES {
         ui.horizontal_wrapped(|ui| {
@@ -1396,7 +1650,7 @@ fn etape_quartiers(ui: &mut egui::Ui, edition: &mut Edition) {
 }
 
 fn familles(ui: &mut egui::Ui, edition: &mut Edition) {
-    ui.strong("Famille");
+    theme::titre_section(ui, "Famille", None);
     for f in Famille::TOUTES {
         ui.horizontal_wrapped(|ui| {
             pastille(ui, f.couleur_plan());
@@ -1405,7 +1659,7 @@ fn familles(ui: &mut egui::Ui, edition: &mut Edition) {
             }
         });
     }
-    ui.strong("Densité");
+    theme::titre_section(ui, "Densité", None);
     ui.horizontal_wrapped(|ui| {
         for d in Densite::TOUTES {
             if ui.selectable_label(edition.densite == d, d.nom()).clicked() {
@@ -1461,7 +1715,8 @@ fn etape_bati(
              Ctrl+clic : sélection multiple. Glisser depuis un endroit vide : rectangle de sélection (Ctrl : \
              ajouter).",
             "Gizmo : flèche rouge = axe X, bleue = axe Z, carré = libre, anneau vert = tourner (crans de 5°, Alt : \
-             libre). R / Maj+R : tourner de 90°. G : afficher / masquer le gizmo (aussi sur les objets de décor).",
+             libre ; Maj : mouvement fin). R / Maj+R : tourner de 90°. G : afficher / masquer le gizmo (aussi sur les \
+             objets de décor).",
             "Suppr : supprimer. Verrou, position, cap et niveaux dans l'inspecteur.",
         ],
     );
@@ -1478,7 +1733,7 @@ fn pose(
     biblio: &super::bibliotheque::Catalogue,
     etat_biblio: &mut super::bibliotheque::Etat,
 ) {
-    ui.strong("Poser depuis la bibliothèque");
+    theme::titre_section(ui, "Poser depuis la bibliothèque", None);
     ui.horizontal_wrapped(|ui| {
         if ui
             .button("🏠 Bâtiments…")
@@ -1488,7 +1743,7 @@ fn pose(
             etat_biblio.ouvrir_sur("batiments");
         }
         if ui
-            .button("🪑 Décor…")
+            .button(format!("{}  Décor…", crate::icones::OBJET))
             .on_hover_text("Ouvre la bibliothèque : mobilier urbain, arbres, signalisation, barrières…")
             .clicked()
         {
@@ -1512,7 +1767,7 @@ fn pose(
             .biblio
             .as_ref()
             .and_then(|b| b.objet(place))
-            .map(|o| format!("🪑 {}", o.nom)),
+            .map(|o| format!("{}  {}", crate::icones::OBJET, o.nom)),
         _ => None,
     };
     match en_main {
@@ -1548,7 +1803,7 @@ fn pose(
 }
 
 fn etape_export(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition) {
-    ui.strong("Aperçu (PNG, ≤ 2048 px)");
+    theme::titre_section(ui, "Aperçu (PNG, ≤ 2048 px)", None);
     ui.horizontal_wrapped(|ui| {
         for (s, nom) in [(StylePlan::Complet, "Plan stylisé"), (StylePlan::Jeu, "Minimap")] {
             if ui.button(nom).clicked() {
@@ -1560,7 +1815,7 @@ fn etape_export(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition) {
         }
     });
     ui.separator();
-    ui.strong("Exports complets");
+    theme::titre_section(ui, "Exports complets", None);
     ui.checkbox(&mut edition.ecraser_export, "Remplacer un export existant");
     if ui.button("Plan en tuiles (0,5 m/px)").clicked() {
         let r = export::exporter(&mut projet.carte, 0.5, StylePlan::Complet, edition.ecraser_export);
@@ -1575,7 +1830,7 @@ fn etape_export(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition) {
         });
     }
     ui.separator();
-    ui.strong("Graphe routier (GPS, IA)");
+    theme::titre_section(ui, "Graphe routier (GPS, IA)", None);
     // Résumé du graphe recalculé seulement quand le réseau change (pas à chaque image).
     let rev = projet.carte.revisions.reseau;
     let resume = ui
@@ -1620,7 +1875,12 @@ fn inspecteur(
         }
         Selection::Objets(ids) => objets(ui, projet, edition, biblio, &ids),
         Selection::Rien => {
-            ui.label(egui::RichText::new("Rien de sélectionné.").weak());
+            theme::etat_vide(
+                ui,
+                crate::icones::SELECTION,
+                "Rien de sélectionné",
+                "Cliquez un élément de la carte, ou glissez depuis le vide pour en prendre plusieurs.",
+            );
         }
         Selection::Batiments(ids) if ids.len() == 1 => {
             let id = ids[0];
@@ -1633,8 +1893,8 @@ fn inspecteur(
                     .map_or_else(|| format!("{} (fiche absente)", m.fiche), |f| f.nom.clone())
             });
             match &fiche {
-                Some(nom) => ui.strong(format!("{nom} · {}", b.famille.nom())),
-                None => ui.strong(format!("Bâtiment · {}", b.famille.nom())),
+                Some(nom) => titre_inspecteur(ui, format!("{nom} · {}", b.famille.nom())),
+                None => titre_inspecteur(ui, format!("Bâtiment · {}", b.famille.nom())),
             };
             position_et_cap(ui, projet, id, &b);
             super::enseignes::inspecteur(ui, projet, edition, catalogue, id, &b);
@@ -1688,7 +1948,7 @@ fn inspecteur(
             }
         }
         Selection::Batiments(ids) => {
-            ui.strong(format!("{} bâtiments", ids.len()));
+            titre_inspecteur(ui, format!("{} bâtiments", ids.len()));
             ui.horizontal_wrapped(|ui| {
                 for (v, nom) in [(true, "Verrouiller"), (false, "Déverrouiller")] {
                     if ui.button(nom).clicked() {
@@ -1744,7 +2004,7 @@ fn inspecteur(
                 .get(&id)
                 .map(|g| g.longueur)
                 .unwrap_or(0.0);
-            ui.strong(format!("Tronçon · {}", t.classe.nom()));
+            titre_inspecteur(ui, format!("Tronçon · {}", t.classe.nom()));
             ui.label(format!(
                 "{:.1} m, {} point(s) de forme, emprise {} m",
                 longueur,
@@ -1844,7 +2104,7 @@ fn inspecteur(
                 .lignes_electriques
                 .get(&id)
                 .map_or(0, |l| l.points.len());
-            ui.strong("Ligne électrique");
+            theme::titre_section(ui, "Ligne électrique", None);
             ui.label(format!(
                 "{n} point(s). Un trait sur la carte : rien n'est généré."
             ));
@@ -1860,7 +2120,7 @@ fn inspecteur(
             } else {
                 return;
             };
-            ui.strong(if libre { "Zone libre" } else { "Îlot affecté" });
+            titre_inspecteur(ui, if libre { "Zone libre" } else { "Îlot affecté" });
             let (mut f, mut d) = (famille, densite);
             egui::ComboBox::from_label("Famille")
                 .selected_text(f.nom())
@@ -1937,7 +2197,7 @@ fn objets(
     };
     if ids.len() == 1 {
         let id = ids[0];
-        ui.strong(nom(&o.modele));
+        titre_inspecteur(ui, nom(&o.modele));
         ui.label(egui::RichText::new(&o.modele).monospace().weak());
         ui.add_enabled_ui(!o.verrou, |ui| {
             let (mut x, mut z) = (o.position[0], o.position[1]);
@@ -2057,7 +2317,7 @@ fn objets(
             });
         });
     } else {
-        ui.strong(format!("{} objets", ids.len()));
+        titre_inspecteur(ui, format!("{} objets", ids.len()));
     }
     niveau_objets(ui, projet, ids, &premiers);
     let mut echelle = o.echelle;
@@ -2441,7 +2701,7 @@ const PROMPT_CARTE_IA: &str = include_str!("../../../../../docs/PROMPT_CARTE_IA.
 /// Calques de référence : importer une image, la régler, la caler (spec §8). Les réglages s'affichent en direct et
 /// ne sont écrits (une étape d'historique) qu'avec « Appliquer ».
 fn calques_reference(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition, dialogue: &Dialogue) {
-    ui.strong("Calques de référence");
+    theme::titre_section(ui, "Calques de référence", None);
     ui.label(
         egui::RichText::new(
             "Une image (plan, satmap, croquis) posée dans le Plan pour décalquer routes, relief et bâti. \
@@ -2460,7 +2720,7 @@ fn calques_reference(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Editi
             dialogue.ouvrir(Cible::ImageReference);
         }
         if ui
-            .add_enabled(!ouvert, egui::Button::new("🪄 Convertir une carte…"))
+            .add_enabled(!ouvert, egui::Button::new(format!("{}  Convertir une carte…", crate::icones::ACTUALISER)))
             .on_hover_text(
                 "Vue satellite ou plan illustré → carte couleurs (aplats de la convention) + relief proposé (déduit, \
                  à vérifier). Les routes ne sont pas extraites.",
@@ -2693,7 +2953,7 @@ fn meme_calage(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition, id
 /// Applique le calque actif comme carte de relief en niveaux de gris (noir = bas, blanc = haut, transparent = rien).
 fn relief_depuis_calque(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition, id: mcf_carte::Id) {
     ui.add_space(4.0);
-    ui.strong("Relief depuis ce calque");
+    theme::titre_section(ui, "Relief depuis ce calque", None);
     ui.label(
         egui::RichText::new(
             "Image en niveaux de gris : noir = altitude du noir, blanc = altitude du blanc, transparent = relief \
@@ -2785,7 +3045,10 @@ fn relief_depuis_calque(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Ed
             edition.relief_lissage_m = conseille;
         }
     });
-    if ui.button("⛰ Appliquer comme relief").clicked() {
+    if ui
+        .button(format!("{}  Appliquer comme relief", crate::icones::RELIEF))
+        .clicked()
+    {
         let r = projet.carte.relief_depuis_reference(
             id,
             edition.relief_noir_m,

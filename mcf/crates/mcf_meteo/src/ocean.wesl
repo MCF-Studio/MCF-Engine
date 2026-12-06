@@ -35,7 +35,7 @@ struct ExtensionOcean {
     quads: f32,          // quads par côté
     ecume: f32,          // intensité de l'écume
     vent: f32,           // vitesse du vent (m/s)
-    amplitude_houle: f32, // amplitude crête totale de la houle (m)
+    amplitude_houle: f32, // amplitude crête de la houle de Gerstner (m)
     tailles: vec4<f32>,  // taille du motif de chaque cascade FFT (m), w = 1 si la FFT est active
     lod_proche: f32,
     lod_loin: f32,
@@ -44,6 +44,7 @@ struct ExtensionOcean {
     rivage: vec4<f32>,      // grille du rivage : origine x, origine z, côté (m), 1 si active
     bord: vec4<f32>,        // vagues de bord : amplitude, longueur d'onde, jet de rive, pulsation
     couleur_fond: vec4<f32>,
+    amplitude_mer_du_vent: f32, // amplitude crête de la mer du vent (cascades FFT, m)
 };
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> ocean: ExtensionOcean;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var deplacement_fft: texture_2d_array<f32>;
@@ -153,9 +154,11 @@ fn lire_rivage(xz: vec2<f32>) -> Rivage {
     return r;
 }
 
-fn attenuation_houle(profondeur: f32) -> f32 {
+// Atténuation en eau peu profonde d'une composante d'amplitude crête `amplitude` (copie de `rivage.rs`) : la
+// houle de Gerstner et la mer du vent ont chacune la leur.
+fn attenuation_houle(profondeur: f32, amplitude: f32) -> f32 {
     let rampe = 0.12 + 0.88 * saturate(profondeur / 6.0);
-    let limite = (0.35 * max(profondeur, 0.0) + 0.03) / max(ocean.amplitude_houle, 1e-3);
+    let limite = (0.35 * max(profondeur, 0.0) + 0.03) / max(amplitude, 1e-3);
     return saturate(min(rampe, limite));
 }
 
@@ -407,7 +410,9 @@ fn vertex(s: Sommet) -> VertexOutput {
     if (riv.poids > 0.0) {
         let profondeur = ocean.niveau - riv.fond;
         let b = vagues_bord(xz, riv, profondeur);
-        depl = depl * mix(1.0, attenuation_houle(profondeur), riv.poids) + b.deplacement;
+        depl = g.deplacement * mix(1.0, attenuation_houle(profondeur, ocean.amplitude_houle), riv.poids)
+            + fft * mix(1.0, attenuation_houle(profondeur, ocean.amplitude_mer_du_vent), riv.poids)
+            + b.deplacement;
         // Bouillonnement : la masse d'écume du rouleau est bosselée (grandes bosses seulement, à l'échelle de la
         // grille). Seulement à l'image : la bouée et le son suivent la vague lisse.
         depl.y += b.crete * 0.38 * (bruit_valeur(xz * 0.8 + vec2<f32>(0.0, ocean.temps * 1.5)) - 0.3);
@@ -500,6 +505,8 @@ fn fragment(
     let g = gerstner(repos);
     // Pente de la houle.
     var pente = vec2<f32>(-g.normale.x, -g.normale.z) / max(g.normale.y, 0.05);
+    // Pente des cascades FFT, gardée à part : en eau peu profonde, elle a sa propre atténuation.
+    var pente_fft = vec2<f32>(0.0);
     // Pentes des cascades FFT, les petites atténuées au loin (anti-crénelage).
     let w = poids_fft(distance);
     var ecume_fft = 0.0;
@@ -512,7 +519,7 @@ fn fragment(
         let s = n0.xy + n1.xy * f1 + n2.xy * f2;
         let jx = n0.z + n1.z * f1 + n2.z * f2;
         let jz = n0.w + n1.w * f1 + n2.w * f2;
-        pente += vec2<f32>(s.x / max(1.0 + jx, 0.2), s.y / max(1.0 + jz, 0.2)) * max(w.y, 0.35);
+        pente_fft = vec2<f32>(s.x / max(1.0 + jx, 0.2), s.y / max(1.0 + jz, 0.2)) * max(w.y, 0.35);
         ecume_fft = deplacement_cascades(repos, distance).w;
     }
     // Rivage : houle atténuée en eau peu profonde, pente et écume des vagues de bord.
@@ -523,7 +530,10 @@ fn fragment(
     if (riv.poids > 0.0) {
         let profondeur = ocean.niveau - riv.fond;
         let b = vagues_bord(repos, riv, profondeur);
-        pente = pente * mix(1.0, attenuation_houle(profondeur), riv.poids) + b.pente;
+        pente = pente * mix(1.0, attenuation_houle(profondeur, ocean.amplitude_houle), riv.poids)
+            + pente_fft * mix(1.0, attenuation_houle(profondeur, ocean.amplitude_mer_du_vent), riv.poids)
+            + b.pente;
+        pente_fft = vec2<f32>(0.0);
         // Relief de la masse d'écume du rouleau : elle est bosselée, pas lisse.
         // La masse d'écume est un nuage de bulles qui diffuse la lumière : elle reste claire même sur la face du
         // rouleau tournée à l'opposé du soleil. On l'éclaire comme une surface presque à plat, bosselée.
@@ -573,6 +583,8 @@ fn fragment(
     }
     // Pluie : ronds d'impact près de la caméra (au-delà, ils sont plus petits qu'un pixel : la rugosité prend
     // le relais, plus bas).
+    // Hors de la grille du rivage, la pente FFT n'a pas encore été ajoutée.
+    pente += pente_fft;
     let pres_pluie = ocean.pluie * (1.0 - smoothstep(18.0, 40.0, distance));
     if (pres_pluie > 0.01) {
         pente += ronds_pluie(monde.xz, ocean.temps) * pres_pluie * 0.9;
@@ -597,7 +609,8 @@ fn fragment(
         let soleil = lights.directional_lights[0];
         let L = soleil.direction_to_light;
         let V = normalize(view.world_position - monde);
-        let haut_vague = saturate((monde.y - ocean.niveau) / max(ocean.amplitude_houle, 0.3) * 0.5 + 0.5);
+        let haut_vague = saturate((monde.y - ocean.niveau)
+            / max(ocean.amplitude_houle + ocean.amplitude_mer_du_vent, 0.3) * 0.5 + 0.5);
         let vers_soleil = saturate(dot(normalize(-V.xz + vec2<f32>(1e-5)), normalize(L.xz + vec2<f32>(1e-5))));
         let face = saturate(dot(n, V));
         diffusion = haut_vague * haut_vague * (0.25 + 0.75 * pow(vers_soleil, 3.0)) * mix(0.4, 1.0, face)
@@ -616,7 +629,13 @@ fn fragment(
 
     // Écume : crêtes qui se replient (jacobien FFT, et compression de la houle), en motif de dentelle.
     let motif = bruit_valeur(monde.xz * 0.8 + ocean.temps * 0.05) * 0.6 + bruit_valeur(monde.xz * 3.1) * 0.4;
-    let ecume_houle = saturate((g.crete - 0.45) * 2.5) * smoothstep(4.0, 12.0, ocean.vent);
+    // Compression de la houle : la somme des Q k a des 4 vagues ne dépasse pas 0,6 (0,15 par vague) ; avec un vent
+    // de tempête (Q jusqu'à 2,5, voir `houle::raideur_max`), les plus hautes crêtes atteignent 0,25 à 0,4 et y
+    // déferlent : écume en tête de crête seulement (un seuil à 0,18 couvrait des plaques entières). Le seuil de 0,45 d'avant n'était jamais atteint (0,15 au plus, Q ≤ 1).
+    let ecume_houle = max(
+        saturate((g.crete - 0.45) * 2.5) * smoothstep(4.0, 12.0, ocean.vent),
+        saturate((g.crete - 0.24) * 6.0) * smoothstep(16.0, 26.0, ocean.vent),
+    );
     let uv_sillage = (monde.xz-zone_sillages.xy)*zone_sillages.z;
     var ecume_sillage = 0.0;
     if (zone_sillages.w>0.0 && all(uv_sillage>=vec2<f32>(0.0)) && all(uv_sillage<=vec2<f32>(1.0))) {

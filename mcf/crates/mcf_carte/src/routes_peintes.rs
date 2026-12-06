@@ -9,6 +9,19 @@ pub const BLANC: u8 = 9;
 /// Largeur des lignes (m). Indépendante de la grille de peinture manuelle.
 pub const LARGEUR_LIGNE_M: f64 = 0.12;
 
+/// Revêtement des trottoirs peints (E-16, retour d'Aroun 2026-12-05 : rues sans trottoir). La bordure
+/// surélevée en 3D viendra ensuite ; ici, seulement la couverture du sol.
+pub const TROTTOIR: Surface = Surface::Dalles;
+/// Priorité des trottoirs : sous toute chaussée (tronçons dès 10, carrefours 40), au-dessus du terrain.
+const PRIORITE_TROTTOIR: u32 = 5;
+/// Couleur des trottoirs sur le plan stylisé (sRGB).
+const COULEUR_TROTTOIR: [u8; 3] = [196, 192, 184];
+
+/// Le profil a des trottoirs revêtus (ruelle, rue, avenue par défaut).
+fn a_trottoir(profil: &ProfilRoute) -> bool {
+    profil.cote == mcf_geo::Cote::Trottoir && profil.revetement == Revetement::Revetu && profil.cote_m > 0.0
+}
+
 /// Un triangle de dessin dans le plan horizontal.
 #[derive(Debug, Clone)]
 pub struct TriangleRoute {
@@ -143,7 +156,7 @@ impl DessinRoutes {
         }
     }
 
-    /// Produit les chaussées, raccords de carrefours et lignes, indépendamment du relief.
+    /// Produit les chaussées, trottoirs, raccords de carrefours et lignes, indépendamment du relief.
     pub fn construire(reseau: &Reseau, geo: &GeoReseau, profils: &TableProfils) -> Self {
         let mut d = Self::default();
         let mut noeuds = std::collections::BTreeMap::<_, (ClasseRoute, Surface)>::new();
@@ -169,6 +182,16 @@ impl DessinRoutes {
                 .unwrap_or(0) as u32;
             if let Some(b) = g.bandes.first() {
                 d.bande(b, surface.code(), 10 + rang, profil.couleur_plan);
+            }
+            if a_trottoir(profil) {
+                for b in &g.bandes {
+                    if matches!(
+                        b.nature,
+                        mcf_geo::NatureBande::CoteGauche | mcf_geo::NatureBande::CoteDroit
+                    ) {
+                        d.bande(b, TROTTOIR.code(), PRIORITE_TROTTOIR, COULEUR_TROTTOIR);
+                    }
+                }
             }
             for b in &g.bandes {
                 if b.nature == mcf_geo::NatureBande::TerrePlein {
@@ -216,6 +239,15 @@ impl DessinRoutes {
         for (nid, n) in &geo.noeuds {
             if let Some(&(classe, surface)) = noeuds.get(nid) {
                 let profil = profils.get(classe);
+                // Coins de trottoir : l'emprise du carrefour (chaussée + côtés), sous la chaussée.
+                if a_trottoir(profil) {
+                    d.polygone(
+                        &n.carrefour.emprise,
+                        TROTTOIR.code(),
+                        PRIORITE_TROTTOIR,
+                        COULEUR_TROTTOIR,
+                    );
+                }
                 d.polygone(&n.carrefour.chaussee, surface.code(), 40, profil.couleur_plan);
                 d.polygone(&n.ilot, 0, 70, [118, 150, 104]);
             }
@@ -310,6 +342,36 @@ mod tests {
         assert_eq!(d.surface([0.0, 5.0]), None);
         c.annuler();
         assert_eq!(c.derive().terrain.h, avant);
+    }
+
+    #[test]
+    fn trottoirs_peints_le_long_des_rues_et_aux_carrefours() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("test", 256.0)).expect("carte");
+        c.tracer_route(ClasseRoute::Rue, &[[-70.0, 0.0], [70.0, 0.0]], 0.0)
+            .expect("rue");
+        c.tracer_route(ClasseRoute::Rue, &[[0.0, -70.0], [0.0, 0.0]], 0.0)
+            .expect("rue en T");
+        c.tracer_route(ClasseRoute::Route, &[[-70.0, 60.0], [70.0, 60.0]], 0.0)
+            .expect("route de campagne");
+        let g = c.derive().geo.clone();
+        let d = DessinRoutes::construire(&c.reseau, &g, &c.manifeste.profils);
+        let rue = c.manifeste.profils.rue;
+        let bord = rue.chaussee_m * 0.5;
+        let milieu_trottoir = bord + rue.cote_m * 0.5;
+        assert_eq!(d.surface([40.0, 0.0]), Some(Surface::Bitume.code()));
+        assert_eq!(d.surface([40.0, milieu_trottoir]), Some(TROTTOIR.code()));
+        assert_eq!(d.surface([40.0, -milieu_trottoir]), Some(TROTTOIR.code()));
+        assert_eq!(
+            d.surface([40.0, bord + rue.cote_m + 1.0]),
+            None,
+            "au-delà du trottoir : terrain"
+        );
+        // Coin du carrefour en T, côté nord (sans bras) : trottoir continu.
+        assert_eq!(d.surface([0.0, milieu_trottoir]), Some(TROTTOIR.code()));
+        // Route de campagne : accotement, pas de trottoir peint.
+        let route = c.manifeste.profils.route;
+        let accotement = route.chaussee_m * 0.5 + route.cote_m * 0.5;
+        assert_eq!(d.surface([40.0, 60.0 + accotement]), None);
     }
 
     #[test]

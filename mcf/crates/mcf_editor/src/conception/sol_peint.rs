@@ -32,8 +32,7 @@ use mcf_meteo::materiau_meteo::{COUCHES_SOL, MateriauMeteo, UniformesSol};
 use super::{COUCHE_PLAN, Projet, terrain_fin::TUILE};
 
 /// Morceau de terrain affiché (3D grossier, 3D fin ou Plan) : premier échantillon `(x0, z0)` de sa tuile.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct EmpriseTerrain(pub usize, pub usize);
+pub use mcf_monde::rendu::EmpriseTerrain;
 
 /// Réglages de rendu d'un revêtement : répétition de la texture (m), porosité (mouillé, 0 à 1) et relief (mélange
 /// par hauteur, 0 à 1 : à la jonction de deux revêtements, le plus en relief passe devant ; au bord de la peinture,

@@ -12,6 +12,8 @@ default = ["vehicule"]
 # Sol de la physique des véhicules (`mcf_vehicule::Sol`) : tire Bevy sans rendu (math, ECS). Un outil 2D s'en passe
 # avec `default-features = false`.
 vehicule = ["dep:mcf_vehicule", "dep:bevy"]
+# Rendu du terrain (maillages, tuiles fines autour de l'œil) : module `rendu`, étape 3 de la spec.
+rendu = ["dep:bevy", "bevy/3d_bevy_render"]
 
 [dependencies]
 mcf_carte.workspace = true

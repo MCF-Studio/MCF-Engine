@@ -125,3 +125,45 @@ fn luminance_plus_forte_par_beau_temps() {
     assert!(clair > tempete && tempete > 0.0);
     assert!(luminance_embruns(&PresetMeteo::Tempete.etat(), &r, Some(f32::NAN)).is_finite());
 }
+
+#[test]
+fn embruns_du_large_par_vent_de_tempete() {
+    use mcf_meteo::EtatMeteo;
+    use mcf_meteo::embruns::force_embruns_large;
+    use mcf_meteo::rivage::ParamsBord;
+    // Pleine mer, sans rivage : seules les crêtes arrachées par le vent font des embruns.
+    let large = |etat: EtatMeteo| {
+        let carte = CarteRivage::default();
+        let reglages = ReglagesEmbruns::default();
+        let mut ocean = Ocean::default();
+        let mut embruns = Embruns::default();
+        let dt = 1.0 / 60.0;
+        let mut nes_max = 0;
+        for _ in 0..(30.0 / dt) as usize {
+            ocean.avancer(&etat, dt);
+            embruns.avancer(dt, etat.vent(), ocean.niveau);
+            embruns.semer(
+                Vec2::ZERO,
+                dt,
+                &ocean,
+                None,
+                &carte,
+                &ParamsBord::default(),
+                etat.vent(),
+                &reglages,
+            );
+            nes_max = nes_max.max(embruns.bouffees().len());
+        }
+        nes_max
+    };
+    assert_eq!(force_embruns_large(11.0), 0.0);
+    assert_eq!(force_embruns_large(28.0), 1.0);
+    assert_eq!(
+        large(PresetMeteo::Pluie.etat()),
+        0,
+        "pas d'embruns du large sous la pluie (11 m/s)"
+    );
+    let grosse = large(EtatMeteo::tempete(1.0));
+    assert!(grosse > 20, "{grosse} bouffées au plus en grosse tempête");
+    assert!(grosse <= MAX_EMBRUNS);
+}

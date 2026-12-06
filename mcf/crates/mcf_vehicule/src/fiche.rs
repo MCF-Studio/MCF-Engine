@@ -7,6 +7,8 @@
 //! Repère du véhicule : Y en haut, **avant = −Z**, droite = +X, origine au sol sous le milieu des essieux (libre :
 //! le centre de gravité et les essieux sont donnés dans ce repère).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -18,6 +20,12 @@ pub const ESSIEUX_MAX: usize = 8;
 pub const RAPPORTS_MAX: usize = 24;
 /// Nombre maximal de points de la courbe de couple.
 pub const POINTS_COUPLE_MAX: usize = 64;
+/// Nombre maximal de portes d'entrée (un autocar en a 2 ou 3, un tramway plus).
+pub const PORTES_MAX: usize = 16;
+/// Nombre maximal de places desservies par une porte.
+pub const PLACES_PAR_PORTE_MAX: usize = 16;
+/// Place du conducteur (socket `SOCK_SIEGE_CONDUCTEUR`).
+pub const CONDUCTEUR: &str = "CONDUCTEUR";
 
 /// Fiche refusée.
 #[derive(Debug, Error, PartialEq)]
@@ -66,6 +74,103 @@ pub struct Fiche {
     pub freins: Freins,
     /// Résistance de l'air.
     pub aero: Aero,
+    /// Portes d'entrée → places qu'elles desservent. Clé : identifiant de porte (`SOCK_PORTE_G_1` → `G_1`).
+    /// Valeur : places (`SOCK_SIEGE_CONDUCTEUR` → `CONDUCTEUR`, `SOCK_SIEGE_2` → `SIEGE_2`). Correspondance exacte :
+    /// [`identifiants_des_sockets`].
+    /// Absent : règle par défaut de [`Fiche::portes_resolues`]. Une clé en double est refusée.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "portes_sans_double"
+    )]
+    pub portes: Option<BTreeMap<String, Vec<String>>>,
+}
+
+/// Lit `portes` en refusant une clé répétée (serde_json garderait la dernière en silence).
+fn portes_sans_double<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<BTreeMap<String, Vec<String>>>, D::Error> {
+    struct Visiteur;
+    impl<'de> serde::de::Visitor<'de> for Visiteur {
+        type Value = BTreeMap<String, Vec<String>>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("un objet porte → liste de places")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Self::Value, A::Error> {
+            let mut portes = BTreeMap::new();
+            while let Some(cle) = m.next_key::<String>()? {
+                if portes.len() >= PORTES_MAX {
+                    return Err(serde::de::Error::custom(format!("plus de {PORTES_MAX} portes")));
+                }
+                let places: Vec<String> = m.next_value()?;
+                if portes.insert(cle.clone(), places).is_some() {
+                    return Err(serde::de::Error::custom(format!("porte « {cle} » en double")));
+                }
+            }
+            Ok(portes)
+        }
+    }
+    d.deserialize_map(Visiteur).map(Some)
+}
+
+/// Numéro d'un identifiant `<préfixe><n>`, n de 1 à 99 sans zéro de tête ; `None` sinon.
+fn numero(id: &str, prefixe: &str) -> Option<u8> {
+    let n = id.strip_prefix(prefixe)?;
+    if n.is_empty() || n.len() > 2 || n.starts_with('0') || !n.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    n.parse().ok()
+}
+
+/// Clé de tri d'une porte (`G_1`, `D_1`, `G_2`…) : numéro, puis gauche avant droite. `None` : identifiant invalide.
+fn ordre_porte(id: &str) -> Option<(u8, u8)> {
+    numero(id, "G_")
+        .map(|n| (n, 0))
+        .or_else(|| numero(id, "D_").map(|n| (n, 1)))
+}
+
+/// Clé de tri d'une place : le conducteur d'abord, puis `SIEGE_<n>` par numéro. `None` : identifiant invalide.
+fn ordre_place(id: &str) -> Option<u8> {
+    if id == CONDUCTEUR {
+        Some(0)
+    } else {
+        numero(id, "SIEGE_")
+    }
+}
+
+/// Identifiants des portes et des places tirés des noms de nœuds d'un modèle :
+/// `SOCK_PORTE_G_1` → porte `G_1` ; `SOCK_SIEGE_CONDUCTEUR` → place `CONDUCTEUR` ; `SOCK_SIEGE_2` → place
+/// `SIEGE_2`. Les autres nœuds sont ignorés. Un nœud `SOCK_PORTE_…` ou `SOCK_SIEGE_…` mal formé est une erreur
+/// (jamais ignoré en silence : la porte ou la place serait muette).
+pub fn identifiants_des_sockets<'a>(
+    noeuds: impl IntoIterator<Item = &'a str>,
+) -> Result<(Vec<String>, Vec<String>), ErreurFiche> {
+    let mut portes = Vec::new();
+    let mut places = Vec::new();
+    for nom in noeuds {
+        if let Some(id) = nom.strip_prefix("SOCK_PORTE_") {
+            if ordre_porte(id).is_none() {
+                return Err(ErreurFiche::Invalide {
+                    champ: "sockets".into(),
+                    raison: format!("{nom} : attendu SOCK_PORTE_G_<n> ou SOCK_PORTE_D_<n>"),
+                });
+            }
+            portes.push(id.to_owned());
+        } else if let Some(id) = nom.strip_prefix("SOCK_SIEGE_") {
+            let place = if id == CONDUCTEUR {
+                CONDUCTEUR.to_owned()
+            } else if numero(id, "").is_some() {
+                format!("SIEGE_{id}")
+            } else {
+                return Err(ErreurFiche::Invalide {
+                    champ: "sockets".into(),
+                    raison: format!("{nom} : attendu SOCK_SIEGE_{CONDUCTEUR} ou SOCK_SIEGE_<n>"),
+                });
+            };
+            places.push(place);
+        }
+    }
+    Ok((portes, places))
 }
 
 /// Un essieu : deux roues (gauche et droite), ou une seule roue centrale si la voie est nulle (moto).
@@ -330,7 +435,172 @@ impl Fiche {
             1.0e6,
         );
         v.borne("aero.scx_m2", self.aero.scx_m2, 0.0, 20.0);
+        if let Some(portes) = &self.portes {
+            if portes.is_empty() {
+                v.erreur(
+                    "portes",
+                    "objet vide (retirer le champ pour la règle par défaut)".into(),
+                );
+            }
+            for (porte, places) in portes {
+                let c = format!("portes.{porte}");
+                if ordre_porte(porte).is_none() {
+                    v.erreur(&c, "identifiant attendu : G_<n> ou D_<n>, n de 1 à 99".into());
+                }
+                if places.is_empty() || places.len() > PLACES_PAR_PORTE_MAX {
+                    v.erreur(
+                        &c,
+                        format!("{} places (1 à {PLACES_PAR_PORTE_MAX})", places.len()),
+                    );
+                }
+                for (i, place) in places.iter().enumerate() {
+                    if ordre_place(place).is_none() {
+                        v.erreur(
+                            &format!("{c}[{i}]"),
+                            format!("« {place} » : attendu {CONDUCTEUR} ou SIEGE_<n>, n de 1 à 99"),
+                        );
+                    }
+                    if places[..i].contains(place) {
+                        v.erreur(&format!("{c}[{i}]"), format!("« {place} » en double"));
+                    }
+                }
+            }
+            if !portes.values().flatten().any(|p| p == CONDUCTEUR) {
+                v.erreur("portes", format!("aucune porte ne dessert {CONDUCTEUR}"));
+            }
+        }
         v.fin()
+    }
+
+    /// Comme [`Fiche::portes_resolues`], à partir des noms de nœuds du modèle (`SOCK_PORTE_G_1`,
+    /// `SOCK_SIEGE_CONDUCTEUR`, `SOCK_SIEGE_2`… ; les autres nœuds sont ignorés).
+    pub fn portes_du_modele<'a>(
+        &self,
+        noeuds: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Vec<(String, Vec<String>)>, ErreurFiche> {
+        let (portes, places) = identifiants_des_sockets(noeuds)?;
+        let portes: Vec<&str> = portes.iter().map(String::as_str).collect();
+        let places: Vec<&str> = places.iter().map(String::as_str).collect();
+        self.portes_resolues(&portes, &places)
+    }
+
+    /// Portes du modèle et places que chacune dessert, d'après ses sockets donnés en identifiants : `portes` =
+    /// `G_1`, `D_1`… ; `places` = `CONDUCTEUR`, `SIEGE_2`… (pas les noms de nœuds : voir
+    /// [`identifiants_des_sockets`] ou [`Fiche::portes_du_modele`], qui part des noms de nœuds). Portes triées par
+    /// numéro puis gauche avant droite ; places du conducteur d'abord, puis par numéro.
+    ///
+    /// Avec le champ `portes` : chaque porte et chaque place citée doit exister dans les sockets, chaque socket de
+    /// porte doit être cité, chaque place doit être desservie. Sans le champ (règle par défaut) : `G_1` dessert le
+    /// conducteur, chaque autre porte dessert toutes les places passagers (le jeu choisit la place libre), ou le
+    /// conducteur s'il n'y a aucune place passager ; s'il n'y a que `G_1`, elle dessert tout. Un écart est une
+    /// erreur, jamais une porte ou une place muette.
+    pub fn portes_resolues(
+        &self,
+        portes: &[&str],
+        places: &[&str],
+    ) -> Result<Vec<(String, Vec<String>)>, ErreurFiche> {
+        let invalide = |champ: &str, raison: String| ErreurFiche::Invalide {
+            champ: champ.to_owned(),
+            raison,
+        };
+        let mut sockets_portes: Vec<&str> = portes.to_vec();
+        for p in &sockets_portes {
+            if ordre_porte(p).is_none() {
+                return Err(invalide(
+                    "sockets",
+                    format!("SOCK_PORTE_{p} : identifiant invalide"),
+                ));
+            }
+        }
+        let mut sockets_places: Vec<&str> = places.to_vec();
+        for p in &sockets_places {
+            if ordre_place(p).is_none() {
+                return Err(invalide(
+                    "sockets",
+                    format!("SOCK_SIEGE_{p} : identifiant invalide"),
+                ));
+            }
+        }
+        sockets_portes.sort_by_key(|p| ordre_porte(p));
+        sockets_portes.dedup();
+        sockets_places.sort_by_key(|p| ordre_place(p));
+        sockets_places.dedup();
+        if !sockets_places.contains(&CONDUCTEUR) {
+            return Err(invalide("sockets", format!("SOCK_SIEGE_{CONDUCTEUR} absent")));
+        }
+        let trier = |mut v: Vec<String>| {
+            v.sort_by_key(|p| ordre_place(p));
+            v
+        };
+        let resolu: Vec<(String, Vec<String>)> = match &self.portes {
+            Some(table) => {
+                for (porte, servies) in table {
+                    if !sockets_portes.contains(&porte.as_str()) {
+                        return Err(invalide(
+                            &format!("portes.{porte}"),
+                            format!("pas de socket SOCK_PORTE_{porte}"),
+                        ));
+                    }
+                    for place in servies {
+                        if !sockets_places.contains(&place.as_str()) {
+                            return Err(invalide(
+                                &format!("portes.{porte}"),
+                                format!("pas de socket SOCK_SIEGE_{place}"),
+                            ));
+                        }
+                    }
+                }
+                if let Some(p) = sockets_portes.iter().find(|p| !table.contains_key(**p)) {
+                    return Err(invalide("portes", format!("SOCK_PORTE_{p} n'est pas citée")));
+                }
+                sockets_portes
+                    .iter()
+                    .map(|p| ((*p).to_owned(), trier(table[*p].clone())))
+                    .collect()
+            }
+            None => {
+                if !sockets_portes.contains(&"G_1") {
+                    return Err(invalide(
+                        "portes",
+                        "pas de SOCK_PORTE_G_1 : donner le champ « portes »".into(),
+                    ));
+                }
+                let passagers: Vec<String> = sockets_places
+                    .iter()
+                    .filter(|p| **p != CONDUCTEUR)
+                    .map(|p| (*p).to_owned())
+                    .collect();
+                let seule = sockets_portes.len() == 1;
+                sockets_portes
+                    .iter()
+                    .map(|p| {
+                        let servies = if *p == "G_1" {
+                            let mut v = vec![CONDUCTEUR.to_owned()];
+                            if seule {
+                                v.extend(passagers.iter().cloned());
+                            }
+                            v
+                        } else if passagers.is_empty() {
+                            // Monoplace avec plusieurs portes : chaque porte mène au conducteur.
+                            vec![CONDUCTEUR.to_owned()]
+                        } else {
+                            passagers.clone()
+                        };
+                        ((*p).to_owned(), servies)
+                    })
+                    .collect()
+            }
+        };
+        if let Some(p) = sockets_places
+            .iter()
+            .find(|p| !resolu.iter().any(|(_, servies)| servies.iter().any(|s| s == *p)))
+        {
+            return Err(invalide(
+                "portes",
+                format!("SOCK_SIEGE_{p} n'est desservie par aucune porte"),
+            ));
+        }
+        Ok(resolu)
     }
 
     /// Part du couple moteur reçue par l'essieu `i` (0 s'il n'est pas moteur).
@@ -501,6 +771,157 @@ mod tests {
     fn une_fiche_trop_grosse_est_refusee() {
         let gros = vec![b' '; TAILLE_MAX + 1];
         assert_eq!(Fiche::lire(&gros), Err(ErreurFiche::TropGrosse(TAILLE_MAX + 1)));
+    }
+
+    fn avec_portes(json: &str) -> Result<Fiche, ErreurFiche> {
+        let texte = BERLINE.replacen("\"nom\"", &format!("\"portes\": {json}, \"nom\""), 1);
+        Fiche::lire(texte.as_bytes())
+    }
+
+    fn noms(resolu: &[(String, Vec<String>)]) -> Vec<(&str, Vec<&str>)> {
+        resolu
+            .iter()
+            .map(|(p, v)| (p.as_str(), v.iter().map(String::as_str).collect()))
+            .collect()
+    }
+
+    #[test]
+    fn portes_de_l_aurex_lues_et_resolues() {
+        // Cas réel signalé par Game : le passager de l'Aurex S9-R est SOCK_SIEGE_2, pas SIEGE_1.
+        let f = avec_portes(r#"{ "G_1": ["CONDUCTEUR"], "D_1": ["SIEGE_2"] }"#).expect("valide");
+        let r = f
+            .portes_resolues(&["D_1", "G_1"], &["SIEGE_2", "CONDUCTEUR"])
+            .expect("résolue");
+        assert_eq!(
+            noms(&r),
+            vec![("G_1", vec!["CONDUCTEUR"]), ("D_1", vec!["SIEGE_2"])]
+        );
+        // La fiche relue après écriture est identique (le champ survit à un aller-retour).
+        let relue = Fiche::lire(serde_json::to_string(&f).expect("json").as_bytes()).expect("relue");
+        assert_eq!(relue, f);
+    }
+
+    #[test]
+    fn noms_de_noeuds_de_l_aurex() {
+        // Noms réels du GLB de l'Aurex S9-R (signalé par Game : « SOCK_SIEGE_2 » sans préfixe donnait « 2 »).
+        let noeuds = [
+            "Caisse",
+            "SOCK_SIEGE_CONDUCTEUR",
+            "SOCK_PORTE_G_1",
+            "SOCK_SIEGE_2",
+            "SOCK_PORTE_D_1",
+            "Caisse-col",
+        ];
+        let (portes, places) = identifiants_des_sockets(noeuds).expect("noms valides");
+        assert_eq!(portes, ["G_1", "D_1"]);
+        assert_eq!(places, ["CONDUCTEUR", "SIEGE_2"]);
+        let f = avec_portes(r#"{ "G_1": ["CONDUCTEUR"], "D_1": ["SIEGE_2"] }"#).expect("valide");
+        let r = f.portes_du_modele(noeuds).expect("résolue");
+        assert_eq!(
+            noms(&r),
+            vec![("G_1", vec!["CONDUCTEUR"]), ("D_1", vec!["SIEGE_2"])]
+        );
+        // Sans le champ : même résultat par la règle par défaut.
+        assert_eq!(berline().portes_du_modele(noeuds).expect("résolue"), r);
+        // Nœud de socket mal formé : erreur, jamais ignoré.
+        for faux in [
+            "SOCK_PORTE_X",
+            "SOCK_PORTE_G_0",
+            "SOCK_SIEGE_PILOTE",
+            "SOCK_SIEGE_02",
+            "SOCK_SIEGE_",
+        ] {
+            assert!(
+                identifiants_des_sockets([faux]).is_err(),
+                "accepté à tort : {faux}"
+            );
+        }
+    }
+
+    #[test]
+    fn regle_par_defaut_sans_le_champ() {
+        let f = berline();
+        assert_eq!(f.portes, None);
+        // Aurex sans le champ : D_1 trouve SIEGE_2 (toutes les places passagers).
+        let r = f
+            .portes_resolues(&["G_1", "D_1"], &["CONDUCTEUR", "SIEGE_2"])
+            .expect("résolue");
+        assert_eq!(
+            noms(&r),
+            vec![("G_1", vec!["CONDUCTEUR"]), ("D_1", vec!["SIEGE_2"])]
+        );
+        // Berline 4 portes : les portes arrière desservent aussi toutes les places passagers, triées.
+        let r = f
+            .portes_resolues(
+                &["D_2", "G_2", "D_1", "G_1"],
+                &["SIEGE_3", "SIEGE_1", "CONDUCTEUR", "SIEGE_2"],
+            )
+            .expect("résolue");
+        assert_eq!(r[0], ("G_1".into(), vec!["CONDUCTEUR".into()]));
+        assert_eq!(
+            r.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
+            ["G_1", "D_1", "G_2", "D_2"]
+        );
+        assert_eq!(r[3].1, ["SIEGE_1", "SIEGE_2", "SIEGE_3"]);
+        // Une seule porte : elle dessert tout.
+        let r = f
+            .portes_resolues(&["G_1"], &["CONDUCTEUR", "SIEGE_1"])
+            .expect("résolue");
+        assert_eq!(noms(&r), vec![("G_1", vec!["CONDUCTEUR", "SIEGE_1"])]);
+        // Pas de G_1 : erreur qui dit de donner le champ.
+        assert!(f.portes_resolues(&["D_1"], &["CONDUCTEUR"]).is_err());
+        // Pas de place du conducteur : erreur.
+        assert!(f.portes_resolues(&["G_1"], &["SIEGE_1"]).is_err());
+    }
+
+    #[test]
+    fn portes_invalides_refusees() {
+        // Syntaxe des identifiants.
+        for json in [
+            r#"{}"#,
+            r#"{ "X_1": ["CONDUCTEUR"] }"#,
+            r#"{ "G_0": ["CONDUCTEUR"] }"#,
+            r#"{ "G_01": ["CONDUCTEUR"] }"#,
+            r#"{ "G_100": ["CONDUCTEUR"] }"#,
+            r#"{ "G_1": [] }"#,
+            r#"{ "G_1": ["CONDUCTEUR", "PILOTE"] }"#,
+            r#"{ "G_1": ["CONDUCTEUR", "CONDUCTEUR"] }"#,
+            r#"{ "G_1": ["SIEGE_1"] }"#,
+        ] {
+            assert!(avec_portes(json).is_err(), "accepté à tort : {json}");
+        }
+        // Clé en double : refusée (serde_json garderait la dernière en silence).
+        assert!(matches!(
+            avec_portes(r#"{ "G_1": ["CONDUCTEUR"], "G_1": ["SIEGE_1"] }"#),
+            Err(ErreurFiche::Illisible(_))
+        ));
+        // Trop de portes.
+        let trop: Vec<String> = (1..=PORTES_MAX + 1)
+            .map(|n| format!("\"G_{n}\": [\"CONDUCTEUR\"]"))
+            .collect();
+        assert!(avec_portes(&format!("{{ {} }}", trop.join(", "))).is_err());
+        // Écarts avec les sockets du modèle.
+        let f = avec_portes(r#"{ "G_1": ["CONDUCTEUR"], "D_1": ["SIEGE_2"] }"#).expect("valide");
+        let places = ["CONDUCTEUR", "SIEGE_2"];
+        assert!(f.portes_resolues(&["G_1"], &places).is_err(), "D_1 sans socket");
+        assert!(
+            f.portes_resolues(&["G_1", "D_1", "G_2"], &places).is_err(),
+            "socket G_2 non citée"
+        );
+        assert!(
+            f.portes_resolues(&["G_1", "D_1"], &["CONDUCTEUR", "SIEGE_1"])
+                .is_err(),
+            "SIEGE_2 sans socket"
+        );
+        assert!(
+            f.portes_resolues(&["G_1", "D_1"], &["CONDUCTEUR", "SIEGE_2", "SIEGE_3"])
+                .is_err(),
+            "SIEGE_3 desservie par aucune porte"
+        );
+        assert!(
+            f.portes_resolues(&["G_1", "D_1", "Z"], &places).is_err(),
+            "socket de porte invalide"
+        );
     }
 
     #[test]

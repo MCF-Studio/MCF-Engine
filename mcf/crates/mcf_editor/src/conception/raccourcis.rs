@@ -1,4 +1,4 @@
-//! Aide des raccourcis de l'éditeur de carte : bouton « ⌨ Raccourcis (H) » de la barre du haut, ou touche H.
+//! Aide des raccourcis de l'éditeur de carte : bouton « ⌨ Raccourcis » de la barre d'outils, ou touche H.
 //!
 //! Les touches sont écrites telles qu'elles sont marquées sur un clavier AZERTY (celui de l'équipe) ; le code lit
 //! les touches physiques (`KeyCode`), donc Z / Q / S / D restent sous les doigts en QWERTY (W / A / S / D).
@@ -15,8 +15,8 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Y · Ctrl+Maj+Z", "refaire"),
             ("Ctrl+S", "enregistrer"),
             (
-                "1 … 6",
-                "aller à l'étape (Cadre, Relief, Réseau, Quartiers, Bâti, Exporter)",
+                "1 … 8",
+                "aller à l'étape (Cadre, Relief, Eau, Réseau, Sol, Quartiers, Bâti, Exporter)",
             ),
             ("²", "outil de sélection de l'étape"),
             (
@@ -40,7 +40,14 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
                 "Plan : clic droit / molette maintenus",
                 "déplacer la vue (aussi les flèches)",
             ),
-            ("3D : clic droit maintenu", "tourner autour de la cible"),
+            (
+                "3D : clic droit maintenu",
+                "regarder autour (la caméra tourne sur place)",
+            ),
+            (
+                "3D : Alt + clic droit maintenu",
+                "tourner autour du point sous la souris",
+            ),
             (
                 "Clic droit sans bouger",
                 "jouer d'ici, ou sélectionner les mêmes (à l'écran, dans un rayon)",
@@ -49,11 +56,14 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
                 "P · V · N",
                 "se promener · conduire · naviguer depuis le point sous la souris",
             ),
-            ("3D : clic molette maintenu", "déplacer la vue"),
-            ("3D : molette", "rapprocher / éloigner"),
+            ("3D : clic molette maintenu", "glisser la vue"),
+            (
+                "3D : molette",
+                "avancer vers le point sous la souris (jusqu'à 30 cm) / reculer",
+            ),
             (
                 "3D : Z Q S D",
-                "avancer, reculer, aller à gauche / à droite (Maj : plus vite)",
+                "se déplacer, vitesse selon la hauteur au-dessus du sol (Maj : ×4, Alt : ×¼)",
             ),
             ("3D : A / E", "monter / descendre"),
         ],
@@ -82,7 +92,11 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "Alt pendant le geste",
-                "sans crans (bouton 🧲 Aimant du bandeau : pas réglables)",
+                "sans crans (bouton ⊞ Aimant de la barre d'outils : pas réglables)",
+            ),
+            (
+                "Maj pendant le geste",
+                "mouvement fin : dix fois plus lent, pour placer au millimètre",
             ),
             ("Suppr", "supprimer la sélection"),
             ("Ctrl+C · Ctrl+X", "copier · couper la sélection"),
@@ -157,10 +171,9 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
 ];
 
 /// Bouton de la barre du haut.
-pub fn bouton(ui: &mut egui::Ui, ouverte: &mut bool) {
-    if ui
-        .selectable_label(*ouverte, "⌨ Raccourcis (H)")
-        .on_hover_text("Toutes les touches et gestes de l'éditeur.")
+pub fn bouton(ui: &mut egui::Ui, ouverte: &mut bool, compact: bool) {
+    if crate::theme::bouton_outil(ui, "⌨", if compact { "" } else { "Raccourcis" }, *ouverte)
+        .on_hover_text("Toutes les touches et gestes de l'éditeur (H).")
         .clicked()
     {
         *ouverte = !*ouverte;

@@ -35,7 +35,7 @@ use bevy::shader::load_shader_library;
 use crate::MiseAJourMeteo;
 use crate::etat::EtatMeteo;
 use crate::houle::Ocean;
-use crate::mer_du_vent::{ParamsSpectre, SuiviSpectre, seuil_ecume};
+use crate::mer_du_vent::{ParamsSpectre, SuiviSpectre, choppiness_bornee, seuil_ecume};
 
 pub use crate::mer_du_vent::{CASCADES, N_FFT, ReglagesFft, bandes};
 
@@ -152,6 +152,7 @@ impl TexturesOcean {
 /// Paramètres de l'image (fonction pure).
 pub fn calculer_params(etat: &EtatMeteo, ocean: &Ocean, reglages: &ReglagesFft, dt: f32) -> ParamsFft {
     let s = ParamsSpectre::depuis(etat, reglages);
+    let choppiness = choppiness_bornee(&s, reglages.choppiness);
     ParamsFft {
         tailles: Vec4::new(s.tailles[0], s.tailles[1], s.tailles[2], 0.0),
         k_min: Vec4::new(s.k_min[0], s.k_min[1], s.k_min[2], 0.0),
@@ -159,9 +160,9 @@ pub fn calculer_params(etat: &EtatMeteo, ocean: &Ocean, reglages: &ReglagesFft, 
         vent: s.vent,
         u10: s.u10,
         fetch: s.fetch,
-        choppiness: reglages.choppiness,
+        choppiness,
         decroissance_ecume: reglages.decroissance_ecume,
-        seuil_ecume: seuil_ecume(&s, reglages.choppiness, etat.vent_vitesse),
+        seuil_ecume: seuil_ecume(&s, choppiness, etat.vent_vitesse),
         temps: ocean.temps(),
         dt: if dt.is_finite() { dt.max(0.0) } else { 0.0 },
         ..default()

@@ -29,6 +29,14 @@ const RHO_AIR: f32 = 1.2;
 const EMBRAYAGE_COLLE_RAD_S: f32 = 0.1;
 /// Raideur (N/m) des butées de suspension et des contacts de la caisse avec le sol.
 const RAIDEUR_BUTEE: f32 = 400_000.0;
+/// Amortissement relatif (1 = critique) des butées et des contacts de la caisse, calculé pour un quart de la masse.
+/// Avant le 2026-12-05 : 4 000 N·s/m pour la caisse (≈ 0,18) et rien pour la butée, d'où des rebonds de 60 à 80 %
+/// de la vitesse d'impact (retour d'Aroun : « on rebondit dans tous les sens »).
+const AMORTI_CHOC: f32 = 1.0;
+/// Hauteur au-dessus d'un coin de caisse d'où part le lancer qui cherche le sol (m). Un obstacle plus haut que
+/// le coin de plus de cette valeur est un mur, pas un sol : il ne doit pas soulever la caisse (avant : 1 m, une
+/// bordure ou un muret enfonçait le coin d'un mètre et lançait la caisse en l'air).
+const SONDE_COIN_M: f32 = 0.5;
 /// Vitesse maximale admise (m/s) et vitesse angulaire maximale (rad/s) : au-delà, quelque chose a divergé.
 const VITESSE_MAX: f32 = 150.0;
 const ROTATION_MAX: f32 = 40.0;
@@ -133,6 +141,104 @@ pub struct Roue {
     pub charge: f32,
     /// Glissement normalisé du pneu (1 = pic) : fumée, crissement.
     pub glissement: f32,
+}
+
+/// Écart toléré sur la longueur de la rotation d'un [`EtatDynamique`] (quaternion unitaire).
+const TOLERANCE_ROTATION: f32 = 1e-3;
+
+/// Ce qui change pendant la simulation pour une roue (le reste, attache, essieu, côté, vient de la fiche).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct EtatRoue {
+    /// Vitesse de rotation (rad/s).
+    pub omega: f32,
+    /// Angle de rotation cumulé (rad).
+    pub angle: f32,
+    /// Braquage (rad).
+    pub braquage: f32,
+    /// Compression de la suspension (m).
+    pub compression: f32,
+    /// La roue touche le sol.
+    pub contact: bool,
+    /// Charge sur la roue (N).
+    pub charge: f32,
+    /// Glissement normalisé du pneu.
+    pub glissement: f32,
+}
+
+impl EtatRoue {
+    fn de(r: &Roue) -> Self {
+        Self {
+            omega: r.omega,
+            angle: r.angle,
+            braquage: r.braquage,
+            compression: r.compression,
+            contact: r.contact,
+            charge: r.charge,
+            glissement: r.glissement,
+        }
+    }
+
+    fn est_valide(&self) -> bool {
+        [
+            self.omega,
+            self.angle,
+            self.braquage,
+            self.compression,
+            self.charge,
+            self.glissement,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+    }
+
+    fn appliquer(&self, r: &mut Roue) {
+        r.omega = self.omega;
+        r.angle = self.angle;
+        r.braquage = self.braquage;
+        r.compression = self.compression;
+        r.contact = self.contact;
+        r.charge = self.charge;
+        r.glissement = self.glissement;
+    }
+}
+
+/// Instantané complet de l'état dynamique d'un [`Vehicule`] ([`Vehicule::etat_dynamique`],
+/// [`Vehicule::restaurer`]). Il ne contient pas la fiche : le véhicule qui le reçoit doit avoir la même.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EtatDynamique {
+    /// Centre de gravité (monde).
+    pub centre: Vec3,
+    /// Orientation (unitaire).
+    pub rotation: Quat,
+    /// Vitesse du centre de gravité (m/s).
+    pub vitesse: Vec3,
+    /// Vitesse angulaire (rad/s, monde).
+    pub vitesse_angulaire: Vec3,
+    /// Une entrée par roue, dans l'ordre de [`Vehicule::roues`].
+    pub roues: Vec<EtatRoue>,
+    /// Transmission complète, états internes compris (attente du changement de sens, délai entre passages).
+    pub transmission: Transmission,
+    /// Facteur de gaz de l'antipatinage, [0, 1].
+    pub antipatinage: f32,
+}
+
+/// Pourquoi [`Vehicule::restaurer`] refuse un état.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum EtatInvalide {
+    #[error("état de {recu} roues pour un véhicule de {attendu} roues")]
+    /// Le nombre de roues de l'état diffère de celui du véhicule (autre fiche).
+    NombreDeRoues {
+        /// Roues du véhicule.
+        attendu: usize,
+        /// Roues de l'état reçu.
+        recu: usize,
+    },
+    /// Valeur non finie ou hors de son domaine (nom du champ).
+    #[error("valeur non valide : {0}")]
+    NonFini(&'static str),
+    /// Rapport hors de la boîte, durée négative ou régime non fini.
+    #[error("transmission hors des rapports de la boîte ou valeur non finie")]
+    Transmission,
 }
 
 /// Un véhicule simulé.
@@ -247,6 +353,60 @@ impl Vehicule {
     /// Vitesse vers l'avant (m/s, négative en marche arrière).
     pub fn vitesse_avant(&self) -> f32 {
         self.vitesse.dot(self.avant())
+    }
+
+    /// Instantané complet de l'état qui change pendant la simulation (pour la réconciliation réseau : le client
+    /// remet l'état du serveur, puis rejoue ses entrées). `restaurer(etat_dynamique())` puis `avancer` donne le
+    /// même résultat, au bit près, que le véhicule d'origine.
+    pub fn etat_dynamique(&self) -> EtatDynamique {
+        EtatDynamique {
+            centre: self.centre,
+            rotation: self.rotation,
+            vitesse: self.vitesse,
+            vitesse_angulaire: self.vitesse_angulaire,
+            roues: self.roues.iter().map(EtatRoue::de).collect(),
+            transmission: self.transmission.clone(),
+            antipatinage: self.antipatinage,
+        }
+    }
+
+    /// Remet un état pris par [`Vehicule::etat_dynamique`] sur un véhicule de la même fiche. L'état peut venir du
+    /// réseau : il est validé en entier (nombre de roues, valeurs finies, rotation unitaire, rapports de la boîte)
+    /// avant toute écriture. Refusé = véhicule inchangé.
+    pub fn restaurer(&mut self, etat: &EtatDynamique) -> Result<(), EtatInvalide> {
+        if etat.roues.len() != self.roues.len() {
+            return Err(EtatInvalide::NombreDeRoues {
+                attendu: self.roues.len(),
+                recu: etat.roues.len(),
+            });
+        }
+        let vecteurs_finis =
+            etat.centre.is_finite() && etat.vitesse.is_finite() && etat.vitesse_angulaire.is_finite();
+        if !vecteurs_finis {
+            return Err(EtatInvalide::NonFini("centre, vitesse ou vitesse angulaire"));
+        }
+        if !(etat.rotation.is_finite() && (etat.rotation.length() - 1.0).abs() <= TOLERANCE_ROTATION) {
+            return Err(EtatInvalide::NonFini("rotation (finie et unitaire)"));
+        }
+        if !etat.roues.iter().all(EtatRoue::est_valide) {
+            return Err(EtatInvalide::NonFini("roue"));
+        }
+        if !(etat.antipatinage.is_finite() && (0.0..=1.0).contains(&etat.antipatinage)) {
+            return Err(EtatInvalide::NonFini("antipatinage (dans [0, 1])"));
+        }
+        if !etat.transmission.est_valide(&self.fiche.boite) {
+            return Err(EtatInvalide::Transmission);
+        }
+        self.centre = etat.centre;
+        self.rotation = etat.rotation;
+        self.vitesse = etat.vitesse;
+        self.vitesse_angulaire = etat.vitesse_angulaire;
+        for (roue, e) in self.roues.iter_mut().zip(&etat.roues) {
+            e.appliquer(roue);
+        }
+        self.transmission = etat.transmission.clone();
+        self.antipatinage = etat.antipatinage;
+        Ok(())
     }
 
     /// Centre de la roue `i` dans le repère du véhicule (suspension comprise), pour le rendu.
@@ -392,6 +552,8 @@ impl Vehicule {
 
         // Suspensions : lancer de rayon depuis la position de roue la plus comprimée.
         let n_roues = self.roues.len();
+        // Amortissement des chocs (butées, caisse) : critique pour un quart de la masse.
+        let amorti_choc = AMORTI_CHOC * 2.0 * ops::sqrt(RAIDEUR_BUTEE * fiche.masse_kg * 0.25);
         let mut fz = vec![0.0_f32; n_roues];
         let mut contacts = vec![None; n_roues];
         for (i, r) in self.roues.iter_mut().enumerate() {
@@ -409,7 +571,15 @@ impl Vehicule {
                     } else {
                         e.amortissement_detente
                     };
-                    let butee = (x - e.course_m).max(0.0) * RAIDEUR_BUTEE;
+                    // Butée : ressort raide amorti selon la vitesse du point de roue vers le sol (la compression,
+                    // bornée à la course, ne bouge plus une fois en butée).
+                    let butee = if x > e.course_m {
+                        let vn =
+                            (self.vitesse + self.vitesse_angulaire.cross(haut_roue - self.centre)).dot(haut);
+                        ((x - e.course_m) * RAIDEUR_BUTEE - amorti_choc * vn).max(0.0)
+                    } else {
+                        0.0
+                    };
                     fz[i] = (e.raideur_n_m * compression + amortissement * vitesse + butee).max(0.0);
                     r.compression = compression;
                     r.contact = true;
@@ -611,7 +781,8 @@ impl Vehicule {
             (0.5, hauteur, 0.5),
         ] {
             let coin = origine + self.rotation * Vec3::new(x * l, y, z * longueur);
-            let Some(contact) = sol.lancer(coin + Vec3::Y * 1.0, -Vec3::Y, 2.0) else {
+            let Some(contact) = sol.lancer(coin + Vec3::Y * SONDE_COIN_M, -Vec3::Y, SONDE_COIN_M + 1.0)
+            else {
                 continue;
             };
             let enfoncement = (contact.point - coin).dot(contact.normale);
@@ -620,7 +791,7 @@ impl Vehicule {
             }
             let v = self.vitesse + self.vitesse_angulaire.cross(coin - self.centre);
             let vn = v.dot(contact.normale);
-            let normal = (RAIDEUR_BUTEE * enfoncement - 4_000.0 * vn).max(0.0);
+            let normal = (RAIDEUR_BUTEE * enfoncement - amorti_choc * vn).max(0.0);
             let vt = v - contact.normale * vn;
             let frottement =
                 -vt.normalize_or_zero() * (0.6 * normal).min(vt.length() * fiche.masse_kg * 20.0);

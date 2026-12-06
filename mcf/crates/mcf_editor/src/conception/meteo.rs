@@ -3,8 +3,11 @@
 //!
 //! - Panneau « ☁ Météo » (barre du haut) : préréglages, durée de transition, état courant.
 //! - Raccourcis : F5 Clair, F6 Nuageux, F7 Pluie, F8 Tempête, F9 Neige.
+//! - Force de la tempête (curseur du panneau, 0 = petite tempête, 1 = très grosse tempête) : elle règle le vent et
+//!   le fetch, et la mer suit le vent (Hs ≈ 4,9 m à 0, 11,5 m à 1, voir `EtatMeteo::tempete`).
 //! - Variable d'environnement `MCF_METEO` (clair, nuageux, pluie, tempete, neige) : météo dès le lancement, sans
-//!   transition (démonstrations, captures par le pilotage `--remote`).
+//!   transition (démonstrations, captures par le pilotage `--remote`) ; `MCF_FORCE_TEMPETE` (0 à 1) : force de la
+//!   tempête.
 //! - Nuages volumétriques (`McfNuagesPlugin`) et leur ombre au sol : posés sur la caméra 3D seule
 //!   (`NuagesVolumetriques`, voir `camera`), couverture selon l'état météo (quelques cumulus par temps clair, ciel couvert en tempête).
 //! - La pluie et l'océan ne sont dessinés que par la caméra 3D (couche `COUCHE_3D`), jamais dans le Plan.
@@ -24,6 +27,8 @@ use mcf_meteo::{
     ChangerMeteo, EtatMeteo, McfMateriauMeteoPlugin, McfMeteoPlugin, McfNuagesPlugin, McfOceanPlugin,
     McfPrecipitationsPlugin, Ocean, PresetMeteo, SurfacesMeteo, TransitionMeteo,
     abris::CarteAbris,
+    etat::FORCE_TEMPETE_DEFAUT,
+    houle::{periode_pic, pic_jonswap},
     materiau_meteo::{MateriauMeteo, materiau_meteo},
     ocean::SurfaceOcean,
     precipitations::MateriauPrecipitations,
@@ -53,6 +58,8 @@ pub struct PanneauMeteo {
     pub duree_s: f32,
     /// Dernier préréglage demandé.
     pub actuel: PresetMeteo,
+    /// Force de la tempête appliquée par le préréglage Tempête, `[0, 1]`.
+    pub force_tempete: f32,
 }
 
 impl Default for PanneauMeteo {
@@ -61,6 +68,7 @@ impl Default for PanneauMeteo {
             ouvert: false,
             duree_s: 5.0,
             actuel: PresetMeteo::Clair,
+            force_tempete: FORCE_TEMPETE_DEFAUT,
         }
     }
 }
@@ -97,6 +105,7 @@ impl Plugin for MeteoPlugin {
                 brancher_materiaux,
                 rafraichir_materiaux,
                 fond_rivage,
+                embruns_camera,
             )
                 .in_set(crate::moteur::CARTE),
         );
@@ -124,6 +133,13 @@ fn meteo_de_depart(
         );
         return;
     };
+    if let Some(f) = std::env::var("MCF_FORCE_TEMPETE")
+        .ok()
+        .and_then(|f| f.trim().replace(',', ".").parse::<f32>().ok())
+        .filter(|f| f.is_finite())
+    {
+        panneau.force_tempete = f.clamp(0.0, 1.0);
+    }
     let duree = panneau.duree_s;
     panneau.duree_s = 0.0;
     changer(p, &mut panneau, &mut demandes, &mut notifications);
@@ -139,7 +155,7 @@ pub fn changer(
 ) {
     panneau.actuel = preset;
     demandes.write(ChangerMeteo {
-        cible: preset.etat(),
+        cible: etat_du_preset(preset, panneau.force_tempete),
         duree_s: panneau.duree_s,
     });
     notifications.pousser(
@@ -151,6 +167,14 @@ pub fn changer(
             format!("Transition météo sur {:.0} s.", panneau.duree_s)
         },
     );
+}
+
+/// État visé par un préréglage : la tempête prend la force réglée dans le panneau.
+pub fn etat_du_preset(preset: PresetMeteo, force_tempete: f32) -> EtatMeteo {
+    match preset {
+        PresetMeteo::Tempete => EtatMeteo::tempete(force_tempete),
+        p => p.etat(),
+    }
 }
 
 /// Icône d'un préréglage.
@@ -196,6 +220,16 @@ fn couche_3d(
 ) {
     for e in &nouveaux {
         commands.entity(e).insert(RenderLayers::layer(COUCHE_3D));
+    }
+}
+
+/// Embruns (vagues de bord qui cassent, crêtes arrachées par le vent de tempête) autour de la caméra 3D.
+fn embruns_camera(
+    mut commands: Commands,
+    cameras: Query<Entity, (With<mcf_meteo::CameraMeteo>, Without<mcf_meteo::EmbrunsVagues>)>,
+) {
+    for e in &cameras {
+        commands.entity(e).insert(mcf_meteo::EmbrunsVagues);
     }
 }
 
@@ -344,6 +378,19 @@ pub fn fenetre(
                     }
                 }
             });
+            let curseur = ui
+                .add(
+                    egui::Slider::new(&mut panneau.force_tempete, 0.0..=1.0)
+                        .text("force de la tempête")
+                        .fixed_decimals(2),
+                )
+                .on_hover_text(
+                    "0 : petite tempête (Beaufort 8, 19 m/s, Hs ≈ 5 m) ; 1 : très grosse tempête (Beaufort 11, 29 m/s, Hs ≈ 11,5 m, creux de plus de 10 m). Règle le vent et le fetch : la mer suit le vent. Lâcher le curseur applique la tempête.",
+                );
+            // Appliquée au lâcher (ou au clavier) : pas une transition par image pendant le glissement.
+            if curseur.drag_stopped() || (curseur.changed() && !curseur.dragged()) {
+                changer(PresetMeteo::Tempete, &mut panneau, &mut demandes, &mut notifications);
+            }
             ui.add(
                 egui::Slider::new(&mut panneau.duree_s, 0.0..=60.0)
                     .text("transition (s)")
@@ -370,8 +417,25 @@ pub fn fenetre(
                     ligne(
                         ui,
                         "Vent",
-                        format!("{:.1} m/s vers {:.0}°", etat.vent_vitesse, etat.vent_angle_deg),
+                        format!(
+                            "{:.1} m/s vers {:.0}° (Beaufort {:.1})",
+                            etat.vent_vitesse,
+                            etat.vent_angle_deg,
+                            etat.beaufort()
+                        ),
                     );
+                    let (longueur, hs) = pic_jonswap(etat.vent_vitesse, etat.fetch_km);
+                    ligne(
+                        ui,
+                        "Mer du vent",
+                        format!(
+                            "Hs {hs:.1} m · période {:.0} s · {longueur:.0} m",
+                            periode_pic(etat.vent_vitesse, etat.fetch_km)
+                        ),
+                    );
+                    if etat.force_tempete > 0.0 {
+                        ligne(ui, "Tempête", format!("force {:.2}", etat.force_tempete));
+                    }
                     ligne(ui, "Pluie", pourcent(etat.pluie()));
                     ligne(ui, "Neige", pourcent(etat.neige()));
                     ligne(ui, "Soleil", pourcent(etat.intensite_soleil));

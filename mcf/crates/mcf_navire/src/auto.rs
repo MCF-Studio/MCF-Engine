@@ -331,9 +331,36 @@ pub(crate) fn construire(
                 continue;
             };
             let index = voiles.len();
+            // Toile mesurée sur la voile entière (tous ses morceaux), puis répartie par maillage ; chaque maillage
+            // est copié (deux navires du même modèle ont chacun leur toile au vent).
+            let points: Vec<Vec3> = morceaux.iter().flat_map(|p| p.sommets.iter().copied()).collect();
+            let analyse = crate::toile::analyser(v.type_voile, &points);
+            let mut debut = 0;
             for p in morceaux {
                 let (lmin, lmax) = englobant(p.locaux.iter().copied());
-                rendus.push((p.entite, index, lmin, lmax, v.type_voile));
+                let fin = debut + p.sommets.len();
+                let toile = analyse.as_ref().and_then(|(params, sommets)| {
+                    let mesh = maillages.get(&maillages_q.get(p.entite).ok()?.0)?;
+                    let (_, gt, _, _) = noeuds.get(p.entite).ok()?;
+                    let n = p.locaux.len();
+                    let indices: Vec<u32> = match mesh.indices() {
+                        Some(i) => i.iter().map(|k| k as u32).collect(),
+                        None => (0..n as u32).collect(),
+                    };
+                    let triangles = indices.as_chunks::<3>().0.to_vec();
+                    let sommets = sommets.get(debut..fin)?.to_vec();
+                    (sommets.len() == n).then(|| {
+                        (
+                            *params,
+                            sommets,
+                            (inverse * gt.affine()).inverse(),
+                            mesh.clone(),
+                            triangles,
+                        )
+                    })
+                });
+                debut = fin;
+                rendus.push((p.entite, index, lmin, lmax, v.type_voile, toile));
             }
             voiles.push(v);
         }
@@ -451,7 +478,15 @@ pub(crate) fn construire(
                     .then(|| (*e, (inverse * gt.affine()).translation.into()))
             })
             .collect();
-        for (e, index, lmin, lmax, type_voile) in rendus {
+        for (e, index, lmin, lmax, type_voile, toile) in rendus {
+            if let Some((params, sommets, vers_maillage, copie, triangles)) = toile {
+                let h = maillages.add(copie);
+                commandes.entity(e).insert((
+                    Mesh3d(h.clone()),
+                    crate::toile::ToileVoile::nouvelle(params, sommets, vers_maillage, h, triangles),
+                    crate::toile::EtatToile::default(),
+                ));
+            }
             let v = &voiles[index];
             // Le nœud qui tourne : le parent du maillage (nœud glTF) ; son parent donne le repère.
             let noeud = noeuds

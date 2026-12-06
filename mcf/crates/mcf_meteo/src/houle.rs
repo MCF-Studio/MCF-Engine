@@ -30,18 +30,31 @@ pub struct VagueGerstner {
     pub omega: f32,
     /// Amplitude (m).
     pub amplitude: f32,
-    /// Raideur (0 = sinusoïde, 1 = crête pointue).
+    /// Raideur Q (0 = sinusoïde, 1 = trochoïde, jusqu'à 2,5 par vent de tempête : crête pointue, creux plat).
     pub raideur: f32,
     /// Déphasage (rad).
     pub phase: f32,
 }
 
+/// Pulsation du pic (rad/s) du spectre JONSWAP limité par le fetch, bornée par la mer pleinement développée
+/// (Pierson-Moskowitz : ωp = 0,855 g / U).
+pub fn pulsation_pic(vent_vitesse: f32, fetch_km: f32) -> f32 {
+    let u = vent_vitesse.max(0.5);
+    let f = (fetch_km * 1000.0).max(1000.0);
+    (22.0 * ops::cbrt(G * G / (u * f))).max(0.855 * G / u)
+}
+
+/// Période du pic (s), voir [`pulsation_pic`].
+pub fn periode_pic(vent_vitesse: f32, fetch_km: f32) -> f32 {
+    std::f32::consts::TAU / pulsation_pic(vent_vitesse, fetch_km)
+}
+
 /// Longueur d'onde du pic (m) et hauteur significative (m) du spectre JONSWAP limité par le fetch, borné par la mer
-/// pleinement développée.
+/// pleinement développée (Hs = 0,21 U² / g).
 pub fn pic_jonswap(vent_vitesse: f32, fetch_km: f32) -> (f32, f32) {
     let u = vent_vitesse.max(0.5);
     let f = (fetch_km * 1000.0).max(1000.0);
-    let wp = (22.0 * ops::cbrt(G * G / (u * f))).max(0.855 * G / u);
+    let wp = pulsation_pic(vent_vitesse, fetch_km);
     let longueur = 2.0 * std::f32::consts::PI * G / (wp * wp);
     let hs_fetch = 0.0016 * u * (f / G).sqrt();
     let hs_plein = 0.21 * u * u / G;
@@ -62,11 +75,24 @@ pub fn part_houle(etat: &EtatMeteo, variance_mer_du_vent: f32) -> f32 {
         .sqrt()
 }
 
+/// Raideur maximale (Q de Gerstner) d'une vague selon le vent : 1 (trochoïde) jusqu'à 14 m/s, puis jusqu'à 2,5 à
+/// 28 m/s : les crêtes d'une mer de tempête sont plus pointues et ses creux plus plats. La borne par vague de
+/// [`vagues`] (Q k a ≤ 0,15) garde la somme des 4 sous 0,6 : jamais de boucle dans la maille.
+pub fn raideur_max(vent_vitesse: f32) -> f32 {
+    let u = if vent_vitesse.is_finite() {
+        vent_vitesse
+    } else {
+        0.0
+    };
+    1.0 + 1.5 * ((u - 14.0) / 14.0).clamp(0.0, 1.0)
+}
+
 /// Les 4 vagues pour un état météo. `raideur` globale dans `[0, 1]`. `variance_mer_du_vent` : voir
 /// [`part_houle`].
 pub fn vagues(etat: &EtatMeteo, raideur: f32, variance_mer_du_vent: f32) -> [VagueGerstner; 4] {
     let (longueur_pic, hs) = pic_jonswap(etat.vent_vitesse, etat.fetch_km);
     let amplitude = 0.3 * hs * part_houle(etat, variance_mer_du_vent);
+    let q_max = raideur_max(etat.vent_vitesse);
     let vent = etat.direction_vent();
     let dv = Vec2::new(vent.x, vent.z).normalize_or(Vec2::NEG_Y);
     std::array::from_fn(|i| {
@@ -76,7 +102,7 @@ pub fn vagues(etat: &EtatMeteo, raideur: f32, variance_mer_du_vent: f32) -> [Vag
         let k = 2.0 * std::f32::consts::PI / l;
         let omega = quantifier_pulsation((G * k).sqrt());
         let a = amplitude * AMPLITUDES[i];
-        let q = (0.6 / (k * a * 4.0).max(1e-4)).min(1.0) * raideur.clamp(0.0, 1.0);
+        let q = (0.6 / (k * a * 4.0).max(1e-4)).min(q_max) * raideur.clamp(0.0, 1.0);
         VagueGerstner {
             direction,
             k,
@@ -156,11 +182,12 @@ impl Ocean {
 
     /// Hauteur de la houle seule à la verticale de (x, z), sans la mer du vent (pour la surface complète :
     /// [`crate::rivage::hauteur_eau`] avec la [`crate::MerDuVent`]). On inverse le déplacement horizontal des vagues de Gerstner par
-    /// itérations de point fixe (3 suffisent, la raideur étant bornée).
+    /// itérations de point fixe : la somme des Q k a reste sous 0,6 (voir [`raideur_max`]), 6 itérations suffisent
+    /// même aux crêtes pointues d'une tempête.
     pub fn hauteur(&self, x: f32, z: f32) -> f32 {
         let cible = Vec2::new(x, z);
         let mut repos = cible;
-        for _ in 0..3 {
+        for _ in 0..6 {
             let d = deplacement(&self.vagues, repos, self.temps);
             repos = cible - Vec2::new(d.x, d.z);
         }

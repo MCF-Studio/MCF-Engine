@@ -95,3 +95,23 @@ réapparition 30 à 7 200 s, dégâts 0 à 1.
 3. Démo : voiture de `mcf_vehicule` contre lampadaire, poubelle, banc, abri bus ; critère : le véhicule ne
    s'arrête pas net, l'objet vole, retour à la place d'origine hors vue.
 4. Éditeur (mode essai), puis serveur (autorité, réplication par zone).
+
+## Décisions d'Engine — réponses aux questions de Game (doc 22 du jeu, § 7), 2026-12-05
+
+| Question | Décision |
+|---|---|
+| Q-E1 modèle sans fiche | Classe **`fixe`** par défaut, avec un avertissement dans le catalogue de l'éditeur et au journal du serveur. Pas de refus : `fixe` est le cas sûr. |
+| Q-E2 lieu de la fiche | Fiche voisine du GLB dans la bibliothèque, une par modèle. Une instance de la carte **ne change pas** la classe : une variante = une autre entrée de catalogue (elle peut viser le même GLB). |
+| Q-E3 identité réseau | **Oui** : l'identifiant de la carte (`mcfdecor`, 16 caractères hexadécimaux). Il ne change pas quand l'objet change de tuile. `correspondances.json` sert aux renommages d'édition seulement. La position courante est un état du serveur, rattaché à la tuile du moment pour la zone d'intérêt. |
+| Q-E4 zone d'intérêt | Fournie par le **moteur** (`mcf_network`) : grille spatiale générique, rayons par catégorie réglés par le jeu. Défauts : personnages et véhicules 500 m, objets de décor 200 m, hystérésis 10 %. Sert aussi aux 32 joueurs. |
+| Q-E5 pas de temps | **Oui** : pas fixe au tick du serveur (30 par seconde), avec 2 sous-pas physiques (60 Hz) pour la stabilité des chocs à vitesse de véhicule. Même pas au client. |
+| Q-E6 prédiction du choc | Le client **prédit** le choc du véhicule qu'il conduit : l'objet bouge tout de suite chez lui, le conducteur sent le choc sans délai. Le serveur décide ; une correction est lissée sur 150 ms. Les autres joueurs voient l'objet interpolé. |
+| Q-E7 événement de casse | `ObjetCasse { id, tick, impulsion_ns, cause: Option<entité réseau>, position }`, horloge = tick du serveur. `cause` = le véhicule ou le personnage. **D'accord** : le jeu retrouve le conducteur depuis le véhicule (le moteur ne connaît pas les rôles RP). |
+| Q-E8 réparation | **Oui** : API serveur `remettre(id)` → état de la carte. Permise sous les yeux des joueurs quand le jeu l'appelle (métier). Le moteur refuse si la place n'est pas libre (code d'erreur au jeu). |
+| Q-E9 place libre | Vérifiée par le **moteur** (recouvrement de la forme avec personnages, véhicules et objets). Le jeu décide quand. Le moteur expose `nature_sol(x, z)` (`mcf_monde`, E-2) ; la règle « chaussée = retour plus tôt » est au jeu. |
+| Q-E10 piéton sur objet | Oui sur un objet dynamique immobile ou endormi (sol valide). Sur un objet qui bouge : pas de transport en v1, le piéton glisse ou tombe. Seuls les véhicules sont des plateformes porteuses. |
+| Q-E11 zone déchargée | L'état des objets modifiés (cassé, position, orientation) est gardé dans une table du serveur et rendu au rechargement de la tuile. Un objet en mouvement est mis en sommeil à sa dernière position. Table bornée à 20 000 entrées ; au-delà, les plus anciennes reviennent à l'état de la carte. Au redémarrage, tout revient (décision d'Aroun, G-35 du jeu). |
+| Q-E12 budget | Un objet réveillé compte **une fois**, attribué au joueur qui l'a réveillé. Budget global du serveur en plus : 1 024 corps réveillés. Un objet **n'est jamais figé en l'air** (défaut visible) : on endort d'abord les objets posés et lents les plus anciens, les morceaux hors de vue sont supprimés en premier, un objet en vol finit sa chute. L'état endormi est répliqué comme un sommeil normal. |
+| Q-E13 scène de recette | Modèles **fournis par le jeu** (porte qualité, lampadaire v0 remis au contrat). Engine monte la scène de recette dans une démo du moteur, avec des boîtes de remplacement tant que les modèles manquent. |
+| Q-E14 seuil de rupture | v1 : **un seul choc** (impulsion d'un contact, cumulée sur la durée de ce contact). Pas d'usure cumulée entre chocs (pas d'état de plus à répliquer). Un lampadaire heurté trois fois à 15 km/h ne casse pas. |
+| Q-E15 morceaux | Corps dynamiques : collision avec les véhicules et les piétons. Un véhicule les pousse selon leur masse (fiche, répartie entre les morceaux). Le piéton pousse avec une force bornée (300 N) : un mât de 7 m reste presque en place, le piéton l'enjambe s'il fait moins de 0,35 m (marche) ou le contourne. Morceaux supprimés 60 s après la sortie de la vue. |

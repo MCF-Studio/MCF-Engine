@@ -1,73 +1,20 @@
-//! Rendu des navires : voiles en tissu (gonflement selon la charge, faseyement, ondulation, ris), vergues qui
-//! tournent avec le réglage, sillage d'écume (sillage central + bras de Kelvin à l'étrave) posé sur la vraie houle.
+//! Rendu des navires : voiles en tissu (déploiement, creux au vent, faseyement, ondulations : voir [`crate::toile`]),
+//! vergues qui tournent avec le réglage, sillage d'écume (sillage central + bras de Kelvin à l'étrave) posé sur la
+//! vraie houle.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
-use bevy::asset::{AssetPath, RenderAssetUsages, embedded_asset, embedded_path};
+use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::NotShadowCaster;
 use bevy::math::Affine3A;
 use bevy::mesh::{Indices, PrimitiveTopology};
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat};
-use bevy::shader::ShaderRef;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use mcf_meteo::MateriauMeteo;
 
 use crate::physique::{Mouvement, Navire};
 use crate::voile::TypeVoile;
-
-/// Matériau des voiles : `StandardMaterial` + déformation du tissu dans le vertex shader.
-pub type MateriauVoile = ExtendedMaterial<StandardMaterial, ExtensionVoile>;
-
-/// Uniformes d'une voile (même ordre que `ExtensionVoile` dans `voile.wesl`).
-#[derive(ShaderType, Reflect, Debug, Clone, Copy, PartialEq, Default)]
-pub struct UniformesVoile {
-    /// Coin bas du maillage (repère du maillage).
-    pub min: Vec4,
-    /// Coin haut.
-    pub max: Vec4,
-    /// Gonflement (0 à 1).
-    pub gonflement: f32,
-    /// Faseyement (0 à 1).
-    pub faseyement: f32,
-    /// Côté gonflé (±1, le long de l'axe de la normale).
-    pub cote: f32,
-    /// Voilure établie (0 à 1) : au-dessous, la toile est serrée vers la vergue.
-    pub voilure: f32,
-    /// Axe de la normale de la voile dans le repère du maillage : 0 = x, 2 = z.
-    pub axe: f32,
-    /// Creux maximal (m) quand la voile est pleine.
-    pub creux: f32,
-    /// Déphasage propre (s), pour que deux voiles ne battent pas ensemble.
-    pub phase: f32,
-    /// Remplissage.
-    pub _r: f32,
-}
-
-/// Extension « voile ».
-#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
-pub struct ExtensionVoile {
-    /// Uniformes.
-    #[uniform(100)]
-    pub uniformes: UniformesVoile,
-}
-
-impl MaterialExtension for ExtensionVoile {
-    fn vertex_shader() -> ShaderRef {
-        ShaderRef::Path(AssetPath::from_path_buf(embedded_path!("voile.wesl")).with_source("embedded"))
-    }
-
-    // La déformation n'existe que dans la passe principale : ni prépasse ni ombres (elles montreraient la toile au
-    // repos).
-    fn enable_prepass() -> bool {
-        false
-    }
-
-    fn enable_shadows() -> bool {
-        false
-    }
-}
 
 /// Posé sur chaque maillage de voile par la construction automatique.
 #[derive(Component, Debug, Clone)]
@@ -257,10 +204,12 @@ pub struct McfNavireRenduPlugin;
 
 impl Plugin for McfNavireRenduPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "voile.wesl");
-        app.add_plugins(MaterialPlugin::<MateriauVoile>::default())
-            .add_message::<ImpactEtrave>()
-            .add_systems(FixedUpdate, detecter_impacts.after(crate::SimulationNavires))
+        app.add_message::<ImpactEtrave>()
+            .init_resource::<crate::toile::CoutToiles>()
+            .add_systems(
+                FixedUpdate,
+                (detecter_impacts, crate::toile::avancer_toiles).after(crate::SimulationNavires),
+            )
             .add_systems(Update, (projeter_etrave, mouiller_objectif))
             .add_systems(Startup, creer_ecume)
             .init_resource::<crate::pavillon::ReglagesPavillon>()
@@ -270,6 +219,7 @@ impl Plugin for McfNavireRenduPlugin {
                 (
                     crate::auto::construire,
                     voiles,
+                    crate::toile::deformer_toiles,
                     sillage.in_set(mcf_meteo::sillages::SystemeSillages::Emettre),
                     crate::pavillon::animer,
                     crate::pavillon::orienter_girouettes,
@@ -337,8 +287,23 @@ fn creer_ecume(mut commandes: Commands, mut images: ResMut<Assets<Image>>) {
     commandes.insert_resource(TextureEcume(texture));
 }
 
-/// Voiles : matériau de tissu à la première image, puis uniformes (gonflement, faseyement, ris) et rotation des
-/// vergues d'après la simulation.
+/// Toile double face, qui laisse passer un peu le jour.
+fn regler_toile(m: &mut StandardMaterial) {
+    m.double_sided = true;
+    m.cull_mode = None;
+    m.diffuse_transmission = 0.35;
+    m.perceptual_roughness = m.perceptual_roughness.max(0.8);
+}
+
+/// Matériaux de toile déjà faits, par matériau d'origine (une voile partage le sien avec ses sœurs).
+#[derive(Default)]
+struct MateriauxToile {
+    standards: HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial>>,
+    meteo: HashMap<AssetId<MateriauMeteo>, Handle<MateriauMeteo>>,
+}
+
+/// Voiles : matériau de toile (double face) à la première image, puis rotation des vergues d'après la simulation.
+/// La toile elle-même est déformée par [`crate::toile`].
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn voiles(
     mut commandes: Commands,
@@ -347,70 +312,59 @@ fn voiles(
         &mut VoileRendu,
         Option<&MeshMaterial3d<StandardMaterial>>,
         Option<&MeshMaterial3d<MateriauMeteo>>,
-        Option<&MeshMaterial3d<MateriauVoile>>,
     )>,
-    navires: Query<(&Navire, &crate::Barre)>,
-    standards: Res<Assets<StandardMaterial>>,
-    meteo: Option<Res<Assets<MateriauMeteo>>>,
-    mut materiaux: ResMut<Assets<MateriauVoile>>,
+    navires: Query<&Navire>,
+    mut standards: ResMut<Assets<StandardMaterial>>,
+    mut meteo: Option<ResMut<Assets<MateriauMeteo>>>,
+    mut faits: Local<MateriauxToile>,
     mut transforms: Query<&mut Transform>,
 ) {
-    for (e, mut r, std_mat, meteo_mat, voile_mat) in &mut voiles {
-        let Ok((navire, barre)) = navires.get(r.navire) else {
+    for (e, mut r, std_mat, meteo_mat) in &mut voiles {
+        let Ok(navire) = navires.get(r.navire) else {
             continue;
         };
         let Some(v) = navire.voiles.get(r.index) else {
             continue;
         };
-        let etendue = r.max - r.min;
-        let axe = if r.type_voile == TypeVoile::Carree {
-            0.0
-        } else {
-            2.0
-        };
-        let largeur = if r.type_voile == TypeVoile::Carree {
-            etendue.z
-        } else {
-            etendue.x
-        };
-        let u = UniformesVoile {
-            min: r.min.extend(0.0),
-            max: r.max.extend(0.0),
-            gonflement: v.gonflement,
-            faseyement: v.faseyement,
-            cote: v.cote,
-            voilure: barre.voilure.clamp(0.0, 1.0),
-            axe,
-            creux: 0.13 * largeur.min(etendue.y),
-            phase: r.index as f32 * 1.7,
-            _r: 0.0,
-        };
         if !r.pret {
-            // Base : le matériau d'origine (ou météo) ; toile double face, laisse passer un peu le jour.
-            let base = std_mat
-                .and_then(|m| standards.get(&m.0).cloned())
-                .or_else(|| meteo_mat.and_then(|m| meteo.as_ref()?.get(&m.0).map(|x| x.base.clone())));
-            let Some(mut base) = base else { continue };
-            base.double_sided = true;
-            base.cull_mode = None;
-            base.diffuse_transmission = 0.35;
-            base.perceptual_roughness = base.perceptual_roughness.max(0.8);
-            let h = materiaux.add(MateriauVoile {
-                base,
-                extension: ExtensionVoile { uniformes: u },
-            });
-            commandes
-                .entity(e)
-                .remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<MateriauMeteo>)>()
-                .insert((MeshMaterial3d(h), NotShadowCaster));
+            // Une seule fois, pas à chaque image : le matériau d'origine (ou météo, qui reste mouillé, enneigé)
+            // copié en toile double face.
+            if let Some(m) = std_mat {
+                let id = m.0.id();
+                let h = match faits.standards.get(&id) {
+                    Some(h) => h.clone(),
+                    None => {
+                        let Some(mut base) = standards.get(id).cloned() else {
+                            continue;
+                        };
+                        regler_toile(&mut base);
+                        let h = standards.add(base);
+                        faits.standards.insert(id, h.clone());
+                        h
+                    }
+                };
+                commandes.entity(e).insert(MeshMaterial3d(h));
+            } else if let Some(m) = meteo_mat
+                && let Some(assets) = meteo.as_deref_mut()
+            {
+                let id = m.0.id();
+                let h = match faits.meteo.get(&id) {
+                    Some(h) => h.clone(),
+                    None => {
+                        let Some(mut x) = assets.get(id).cloned() else {
+                            continue;
+                        };
+                        regler_toile(&mut x.base);
+                        let h = assets.add(x);
+                        faits.meteo.insert(id, h.clone());
+                        h
+                    }
+                };
+                commandes.entity(e).insert(MeshMaterial3d(h));
+            } else {
+                continue;
+            }
             r.pret = true;
-            continue;
-        }
-        if let Some(m) = voile_mat
-            && materiaux.get(&m.0).is_some_and(|x| x.extension.uniformes != u)
-            && let Some(mut x) = materiaux.get_mut(&m.0)
-        {
-            x.extension.uniformes = u;
         }
         // Vergue et voile carrée tournent autour du mât du réglage ; voile aurique, bôme et corne tournent autour
         // de leur mât de l'angle qui amène la corde modélisée sur la corde réglée.

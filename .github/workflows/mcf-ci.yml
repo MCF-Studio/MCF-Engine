@@ -45,6 +45,8 @@ jobs:
         run: cargo fmt --check  # sans --all : --all reformaterait aussi Bevy (dépendance par chemin)
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Véhicules sans rendu (serveur dédié, E-11)
+        run: cargo clippy -p mcf_vehicule --lib --no-default-features --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
 

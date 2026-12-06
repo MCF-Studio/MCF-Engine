@@ -210,6 +210,9 @@ pub fn monahan(u10: f32) -> f32 {
     (3.84e-6 * ops::powf(u10.max(0.0), 3.41)).min(1.0)
 }
 
+/// Couverture d'écume visée au plus (part de la surface), voir [`seuil_ecume`].
+pub const COUVERTURE_ECUME_MAX: f32 = 0.145;
+
 /// Rapport entre la couverture d'écume affichée et la part de surface visée sous le seuil (modèle gaussien du
 /// jacobien), selon la couverture de Monahan `w` visée. Le modèle gaussien se trompe loin dans la queue et
 /// l'écume persiste après le repliement : on corrige par une table mesurée avec l'exemple `mesurer_ecume`
@@ -265,6 +268,33 @@ pub fn ecart_type_divergence(p: &ParamsSpectre, cascade: usize, choppiness: f32)
     choppiness * variance.max(0.0).sqrt()
 }
 
+/// Écart type maximal de la divergence horizontale des 3 cascades réunies (le jacobien vaut environ 1 + cette
+/// divergence). Au-delà, le déplacement horizontal est réduit ([`choppiness_bornee`]) : sans borne, une mer de
+/// tempête replierait sa maille en boucles sur une grande part de la surface.
+pub const DIVERGENCE_MAX: f32 = 0.5;
+
+/// Déplacement horizontal effectif : `choppiness`, réduit si l'écart type de la divergence des 3 cascades
+/// dépasse [`DIVERGENCE_MAX`]. Le GPU ([`crate::ocean_fft`]) et la réplique CPU utilisent la même valeur.
+pub fn choppiness_bornee(p: &ParamsSpectre, choppiness: f32) -> f32 {
+    let c = if choppiness.is_finite() {
+        choppiness.max(0.0)
+    } else {
+        0.0
+    };
+    let s1 = (0..CASCADES as usize)
+        .map(|i| {
+            let s = ecart_type_divergence(p, i, 1.0);
+            s * s
+        })
+        .sum::<f32>()
+        .sqrt();
+    if s1 > 1e-6 && s1 * c > DIVERGENCE_MAX {
+        DIVERGENCE_MAX / s1
+    } else {
+        c
+    }
+}
+
 /// Fonction de répartition de la loi normale centrée réduite (erf d'Abramowitz et Stegun 7.1.26, erreur < 1,5e-7).
 fn repartition_normale(x: f32) -> f32 {
     let z = x.abs() / std::f32::consts::SQRT_2;
@@ -282,7 +312,9 @@ fn repartition_normale(x: f32) -> f32 {
 /// Seuil du jacobien sous lequel l'écume apparaît, choisi pour que la couverture d'écume suive la loi de Monahan
 /// (jacobien de chaque cascade supposé gaussien, de moyenne 1). Entre -1 (pas d'écume) et 1.
 pub fn seuil_ecume(p: &ParamsSpectre, choppiness: f32, u10: f32) -> f32 {
-    let w = monahan(u10);
+    // Couverture bornée au dernier point mesuré de la table de [`persistance_ecume`] (22 m/s) : au-delà, le modèle
+    // n'est pas calé, et la loi de Monahan (33 % à 28 m/s) couvrait toute la mer d'une nappe uniforme.
+    let w = monahan(u10).min(COUVERTURE_ECUME_MAX);
     let cible = (w / persistance_ecume(w)).min(0.5);
     if cible < 1e-5 {
         return -1.0;
@@ -515,7 +547,7 @@ impl MerDuVent {
         } else {
             1.0
         };
-        self.choppiness = reglages.choppiness;
+        self.choppiness = choppiness_bornee(&p, reglages.choppiness);
     }
 
     /// Déplacement de la surface au repos `xz` (m), comme le GPU (hors LOD).

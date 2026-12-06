@@ -311,7 +311,7 @@ fn onglets(
     let ctx = contexts.ctx_mut()?;
     if !*style_pose {
         *style_pose = true;
-        styler(ctx);
+        crate::theme::appliquer(ctx);
     }
     let mut racine = egui::Ui::new(
         ctx.clone(),
@@ -321,19 +321,17 @@ fn onglets(
             .max_rect(ctx.viewport_rect()),
     );
     egui::Panel::top("onglets_moteur")
-        .frame(
-            egui::Frame::new()
-                .fill(egui::Color32::from_rgb(16, 18, 22))
-                .inner_margin(egui::Margin::symmetric(10, 5)),
-        )
+        .frame(crate::theme::cadre_barre_haut())
+        .exact_size(crate::theme::HAUTEUR_BARRE_HAUT)
+        .show_separator_line(false)
         .show(&mut racine, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong("MCF Engine");
-                ui.separator();
+            crate::theme::rangee_barre(ui, crate::theme::HAUTEUR_BARRE_HAUT, |ui| {
+                crate::theme::marque(ui);
+                ui.add_space(crate::theme::espace::L);
+                ui.spacing_mut().item_spacing.x = 0.0;
                 for m in Module::TOUS {
                     let ouvert = *etat.get() == m;
-                    if ui
-                        .selectable_label(ouvert, m.nom())
+                    if crate::theme::onglet(ui, m.nom(), ouvert)
                         .on_hover_text(m.description())
                         .clicked()
                         && !ouvert
@@ -341,31 +339,9 @@ fn onglets(
                         suivant.set(m);
                     }
                 }
-                ui.separator();
-                ui.menu_button("Temps d’utilisation", |ui| {
-                    use mcf_core::utilisation::duree_lisible;
-                    let totaux = temps.totaux();
-                    ui.label(format!(
-                        "Total d’utilisation : {}",
-                        duree_lisible(totaux.editeur_secondes.saturating_add(totaux.jeu_secondes))
-                    ));
-                    ui.label(format!(
-                        "Éditeur (cumul) : {}",
-                        duree_lisible(totaux.editeur_secondes)
-                    ));
-                    ui.label(format!("Jeu (cumul) : {}", duree_lisible(totaux.jeu_secondes)));
-                    ui.separator();
-                    ui.label(format!(
-                        "Cette session : {}",
-                        duree_lisible(temps.session().as_secs())
-                    ));
-                    ui.small("Temps d’ouverture, arrière-plan compris. Aperçus inclus dans l’éditeur.");
-                    if let Some(erreur) = temps.erreur() {
-                        ui.colored_label(
-                            egui::Color32::YELLOW,
-                            format!("Sauvegarde indisponible : {erreur}"),
-                        );
-                    }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    temps_utilisation(ui, &temps);
                 });
             });
         });
@@ -374,30 +350,44 @@ fn onglets(
     Ok(())
 }
 
-/// Style commun à tous les modules.
-fn styler(ctx: &egui::Context) {
-    use egui::{FontFamily, FontId, TextStyle};
-    ctx.all_styles_mut(|s| {
-        s.text_styles = [
-            (TextStyle::Heading, FontId::new(21.0, FontFamily::Proportional)),
-            (TextStyle::Body, FontId::new(15.0, FontFamily::Proportional)),
-            (TextStyle::Button, FontId::new(15.0, FontFamily::Proportional)),
-            (TextStyle::Small, FontId::new(12.5, FontFamily::Proportional)),
-            (TextStyle::Monospace, FontId::new(14.0, FontFamily::Monospace)),
-        ]
-        .into();
-        s.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        s.spacing.button_padding = egui::vec2(8.0, 4.0);
-        let v = &mut s.visuals;
-        let accent = egui::Color32::from_rgb(214, 132, 52);
-        v.selection.bg_fill = accent;
-        v.selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
-        v.hyperlink_color = accent;
-        v.panel_fill = egui::Color32::from_rgb(24, 27, 33);
-        v.window_fill = egui::Color32::from_rgb(30, 34, 41);
-        v.widgets.inactive.weak_bg_fill = egui::Color32::from_rgb(44, 50, 60);
-        v.widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(64, 74, 90);
-        v.widgets.active.weak_bg_fill = accent;
+/// Menu du temps d'utilisation, à droite de la barre du haut.
+fn temps_utilisation(ui: &mut egui::Ui, temps: &mcf_core::utilisation::TempsUtilisation) {
+    use mcf_core::utilisation::duree_lisible;
+    let session = duree_lisible(temps.session().as_secs());
+    let rep = crate::theme::bouton_outil(ui, crate::icones::HORLOGE, &session, false)
+        .on_hover_text("Temps d’utilisation");
+    egui::Popup::menu(&rep).show(|ui| {
+        let totaux = temps.totaux();
+        crate::theme::titre_section(ui, "Temps d’utilisation", None);
+        egui::Grid::new("temps_utilisation")
+            .num_columns(2)
+            .spacing([16.0, 4.0])
+            .show(ui, |ui| {
+                for (libelle, secondes) in [
+                    ("Cette session", temps.session().as_secs()),
+                    ("Éditeur (cumul)", totaux.editeur_secondes),
+                    ("Jeu (cumul)", totaux.jeu_secondes),
+                    (
+                        "Total",
+                        totaux.editeur_secondes.saturating_add(totaux.jeu_secondes),
+                    ),
+                ] {
+                    ui.label(libelle);
+                    ui.monospace(duree_lisible(secondes));
+                    ui.end_row();
+                }
+            });
+        crate::theme::astuce(
+            ui,
+            "Temps d’ouverture, arrière-plan compris. Aperçus inclus dans l’éditeur.",
+        );
+        if let Some(erreur) = temps.erreur() {
+            crate::theme::message(
+                ui,
+                crate::theme::Sens::Attention,
+                format!("Sauvegarde indisponible : {erreur}"),
+            );
+        }
     });
 }
 

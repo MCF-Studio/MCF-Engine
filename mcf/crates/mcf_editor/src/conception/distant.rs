@@ -389,6 +389,7 @@ fn etat(
             "promenade": edition.promenade,
             "navigation": edition.navigation,
             "conduite": edition.conduite,
+            "vol": edition.vol,
             "conflits": edition.conflits.len(),
         },
         "message": { "texte": projet.message, "erreur": projet.erreur },
@@ -909,7 +910,9 @@ fn preparer_pose(
 ///   objet tourne sur lui-même ; `echelle` est absolue, le reste s'ajoute ;
 /// - `supprimer` {batiments?, objets?} (les éléments verrouillés restent) ;
 /// - `verrouiller_route` {troncon, verrou} ; `selectionner_route` {troncon} ;
-/// - `nommer` {troncon, nom} ; `annuler` ; `refaire` ; `enregistrer` (dossier du projet déjà ouvert seulement).
+/// - `nommer` {troncon, nom} ; `annuler` ; `refaire` ; `enregistrer` (dossier du projet déjà ouvert seulement) ;
+/// - `piloter` {position?, cap_deg?} : hélicoptère de test (comme Maj + V), rien n'est écrit dans la carte ;
+///   `quitter_conduite` : fin de la conduite ou du pilotage.
 fn commande(
     params: &Value,
     projet: &mut Projet,
@@ -1241,6 +1244,29 @@ fn commande(
                 Ok::<_, String>(())
             })?;
             Ok(json!({ "message": "voie nommée" }))
+        }
+        "piloter" => {
+            if edition.conduite {
+                return Err("conduite ou pilotage déjà en cours".into());
+            }
+            if let Some(p) = params.get("position") {
+                let p: [f64; 2] = serde_json::from_value(p.clone()).map_err(|e| format!("position : {e}"))?;
+                if !p.iter().all(|v| v.is_finite()) {
+                    return Err("position non finie".into());
+                }
+                let cap = nombre(params, "cap_deg")?.unwrap_or(0.0);
+                edition.depart = Some(super::depart::Depart {
+                    position: p,
+                    cap: cap.to_radians() as f32,
+                });
+            }
+            edition.vol = true;
+            edition.conduite = true;
+            Ok(json!({ "message": "pilotage demandé (voir etat : edition.conduite, edition.vol)" }))
+        }
+        "quitter_conduite" => {
+            edition.conduite = false;
+            Ok(json!({ "message": "conduite ou pilotage terminé" }))
         }
         "annuler" => {
             let l = projet.carte.annuler().ok_or("rien à annuler")?;
