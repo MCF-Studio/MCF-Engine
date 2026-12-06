@@ -44,6 +44,7 @@ mod sons;
 mod terrain_fin;
 mod textures;
 mod ui;
+mod vues_conduite;
 
 use std::path::PathBuf;
 
