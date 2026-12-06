@@ -15,6 +15,10 @@
 //! 4,6 fois plus forts pied au plancher qu'en ville) et le crissement, joué au départ quand les roues patinent, était
 //! une note pure (sifflement). Bruit du moteur et bruit d'air filtrés au second ordre, crissement fait de bruit
 //! filtré autour de sa note, sans note pure.
+//! Le 2026-12-06 (4e retour d'Aroun : « le souffle est toujours là dès qu'on accélère ») : le grondement du moteur
+//! était un bruit grave dont le volume suivait la charge (×3,8 pied au plancher). Le grondement est maintenant tonal
+//! (demi-ordre d'allumage, irrégularité d'un cycle à quatre temps) ; il reste un fond de bruit très bas, fixe, qui ne
+//! suit plus l'accélérateur ([`voix_moteur`]).
 
 use bevy::{
     audio::{AddAudioSource, ChannelCount, Decodable, SampleRate, Source},
@@ -103,6 +107,21 @@ fn lisse(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Fond de bruit grave du moteur : fixe, il ne suit pas l'accélérateur (4e retour d'Aroun, 2026-12-06). Avant :
+/// `1,4 × (0,18 + 0,5 × charge)`, soit 0,25 au ralenti et 0,95 pied au plancher.
+const FOND_MOTEUR: f32 = 0.2;
+
+/// Voix du moteur pour une phase d'allumage, une phase de demi-ordre (de 0 à 1), une charge (0 à 1) et un
+/// échantillon de bruit grave filtré : harmoniques d'allumage et grondement tonal qui montent avec la charge, fond de
+/// bruit fixe.
+pub fn voix_moteur(phase: f32, phase_demi: f32, charge: f32, bruit_grave: f32) -> f32 {
+    let a = phase * std::f32::consts::TAU;
+    let allumage =
+        (ops::sin(a) * 0.28 + ops::sin(a * 2.0) * 0.12 + ops::sin(a * 3.0) * 0.05) * (0.32 + charge * 0.68);
+    let grondement = ops::sin(phase_demi * std::f32::consts::TAU) * 0.09 * (0.4 + charge * 0.6);
+    allumage + grondement + bruit_grave * FOND_MOTEUR
+}
+
 /// Gain du bruit d'air : nul jusqu'à 15 km/h, puis croissant avec le carré de la vitesse au-delà (discret en ville,
 /// présent sur voie rapide), plafonné à 1,5 fois [`AIR_MAX`] ; réduit à [`AIR_HABITACLE`] dans l'habitacle.
 pub fn volume_air(vitesse: f32, interieur: f32) -> f32 {
@@ -139,6 +158,8 @@ fn borne(v: f32, max: f32) -> f32 {
 /// Synthétiseur réutilisable et testable sans périphérique sonore.
 pub struct SynthMobilite {
     phase: f32,
+    /// Phase du demi-ordre d'allumage (rotation du vilebrequin / 2 : un cycle complet à quatre temps).
+    phase_demi: f32,
     phase_coque: f32,
     phase_toile: f32,
     phase_clapot: f32,
@@ -166,6 +187,7 @@ impl Default for SynthMobilite {
     fn default() -> Self {
         Self {
             phase: 0.0,
+            phase_demi: 0.0,
             phase_coque: 0.0,
             phase_toile: 0.0,
             phase_clapot: 0.0,
@@ -236,12 +258,10 @@ impl SynthMobilite {
             self.doux2 += (self.doux - self.doux2) * 0.12;
             // Fréquence d'allumage d'un quatre cylindres quatre temps.
             self.phase = (self.phase + self.regime / 30.0 / FREQUENCE as f32).fract();
+            self.phase_demi = (self.phase_demi + self.regime / 60.0 / FREQUENCE as f32).fract();
             self.phase_coque = (self.phase_coque + (95.0 + roulis * 65.0) / FREQUENCE as f32).fract();
             self.phase_toile = (self.phase_toile + (3.0 + vent * 0.15) / FREQUENCE as f32).fract();
-            let a = self.phase * std::f32::consts::TAU;
-            let moteur = (ops::sin(a) * 0.28 + ops::sin(a * 2.0) * 0.12 + ops::sin(a * 3.0) * 0.05)
-                * (0.32 + charge * 0.68)
-                + self.grave2 * 1.4 * (0.18 + charge * 0.5);
+            let moteur = voix_moteur(self.phase, self.phase_demi, charge, self.grave2);
             // Air, pneus : chacun sa loi de volume (voir l'en-tête), lissée pour éviter les clics.
             self.air += (air - self.air) * 0.001;
             self.crisse += (crisse - self.crisse) * 0.001;
@@ -443,6 +463,18 @@ mod tests {
             let (total, aigu, _) = niveaux_voiture(e);
             assert!(aigu < 0.0012, "aigus {aigu} pour un total {total}");
             assert!(aigu < total * 0.012, "aigus {aigu} pour un total {total}");
+        }
+    }
+
+    /// Le bruit (souffle) du moteur ne suit pas l'accélérateur : seules les parties tonales montent avec la charge
+    /// (4e retour d'Aroun, 2026-12-06).
+    #[test]
+    fn souffle_du_moteur_independant_de_l_accelerateur() {
+        for (phase, demi, bruit) in [(0.1, 0.3, 0.5), (0.7, 0.05, -0.8), (0.33, 0.9, 0.2)] {
+            let part_bruit =
+                |charge: f32| voix_moteur(phase, demi, charge, bruit) - voix_moteur(phase, demi, charge, 0.0);
+            assert!((part_bruit(0.0) - part_bruit(1.0)).abs() < 1e-6);
+            assert!((part_bruit(1.0) - bruit * FOND_MOTEUR).abs() < 1e-6);
         }
     }
 
