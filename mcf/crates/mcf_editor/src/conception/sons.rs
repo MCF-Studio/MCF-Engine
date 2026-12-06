@@ -48,8 +48,10 @@ fn pneus(v: &Vehicule, monde: Option<&Monde>) -> (f32, f32, f32) {
 pub struct SonsPlugin;
 impl Plugin for SonsPlugin {
     fn build(&self, app: &mut App) {
+        // `Orbite` n'existe qu'après la première entrée dans la Carte : l'éditeur lancé sur Scènes ou Interfaces
+        // (`--scenes`, `--interfaces`) paniquait au démarrage sans cette condition.
         app.add_plugins(McfSonMobilitePlugin)
-            .add_systems(PostUpdate, transmettre);
+            .add_systems(PostUpdate, transmettre.run_if(resource_exists::<Orbite>));
     }
 }
 
