@@ -5861,6 +5861,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcf_vegetation"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "mcf_vehicule"
 version = "0.1.0"
 dependencies = [

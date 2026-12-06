@@ -1,0 +1,359 @@
+//! Génération d'une cellule : tirages, filtres (zone, bosquets, lisière, exclusions), puis espacement.
+//!
+//! Espacement (disque de Poisson sans ordre de calcul) : chaque tirage valide a une priorité (hachage). Un tirage
+//! est gardé si aucun tirage valide de priorité plus haute n'est trop près de lui, dans sa cellule ou dans les
+//! cellules voisines. La règle ne dépend que des tirages, jamais de l'ordre des cellules : une cellule se calcule
+//! seule, en parallèle, et donne le même résultat sur l'éditeur, le client et le serveur.
+
+use crate::bruit::bosquets;
+use crate::hachage::{Alea, combiner};
+use crate::obstacles::{Obstacles, ObstaclesLocaux, Terrain};
+use crate::prereglage::{Espece, Prereglage, Sorte};
+use crate::zone::{Cellule, Zone};
+use crate::{CM_PAR_CELLULE, ErreurVegetation, MAX_INSTANCES_CELLULE, Motif, SURFACE_CELLULE_HA};
+
+/// Identifiant stable d'une instance : zone, cellule, rang du tirage dans la cellule. Il ne change pas quand une
+/// autre instance disparaît (arbre abattu, route posée plus loin).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct IdInstance {
+    /// Zone.
+    pub zone: u32,
+    /// Cellule.
+    pub cellule: Cellule,
+    /// Rang du tirage dans la cellule.
+    pub rang: u16,
+}
+
+/// Une plante placée. Position quantifiée au centimètre (entiers : aucun écart de calcul entre machines).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Instance {
+    /// Identifiant stable.
+    pub id: IdInstance,
+    /// Rang de l'espèce dans le préréglage.
+    pub espece: u16,
+    /// Identifiant de l'espèce dans le catalogue.
+    pub catalogue: u32,
+    /// Position X, en centimètres.
+    pub x_cm: i32,
+    /// Position Z, en centimètres.
+    pub z_cm: i32,
+    /// Altitude du sol au pied, en mètres (donnée par le [`Terrain`]).
+    pub altitude_m: f32,
+    /// Échelle, en millièmes (1 000 = taille nominale).
+    pub echelle_milliemes: u16,
+    /// Rotation autour de Y (65 536 = un tour).
+    pub rotation: u16,
+    /// Inclinaison, en milliradians.
+    pub inclinaison_mrad: u16,
+    /// Direction de l'inclinaison autour de Y (65 536 = un tour).
+    pub inclinaison_direction: u16,
+}
+
+impl Instance {
+    /// Position (X, Y, Z), en mètres.
+    pub fn position_m(&self) -> [f32; 3] {
+        [
+            self.x_cm as f32 / 100.0,
+            self.altitude_m,
+            self.z_cm as f32 / 100.0,
+        ]
+    }
+
+    /// Échelle (1,0 = taille nominale).
+    pub fn echelle(&self) -> f32 {
+        f32::from(self.echelle_milliemes) / 1000.0
+    }
+
+    /// Rotation autour de Y, en radians.
+    pub fn rotation_rad(&self) -> f32 {
+        f32::from(self.rotation) * (std::f32::consts::TAU / 65_536.0)
+    }
+}
+
+/// Compteurs d'une génération (compteurs d'instances de l'éditeur, diagnostic des exclusions).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Bilan {
+    /// Tirages faits dans les cellules calculées.
+    pub tirages: u32,
+    /// Tirages refusés, par motif (indice = `Motif as usize`).
+    pub refus: [u32; Motif::NOMBRE],
+    /// Tirages valides retirés par l'espacement.
+    pub espacement: u32,
+    /// Instances gardées.
+    pub gardees: u32,
+}
+
+impl Bilan {
+    /// Tirages refusés pour ce motif.
+    pub fn refus(&self, m: Motif) -> u32 {
+        self.refus[m as usize]
+    }
+
+    /// Ajoute les compteurs d'un autre bilan.
+    pub fn ajouter(&mut self, autre: &Bilan) {
+        self.tirages += autre.tirages;
+        for (a, b) in self.refus.iter_mut().zip(autre.refus) {
+            *a += b;
+        }
+        self.espacement += autre.espacement;
+        self.gardees += autre.gardees;
+    }
+}
+
+struct Candidat {
+    instance: Instance,
+    priorite: u64,
+    espacement_cm: i64,
+}
+
+impl Candidat {
+    fn cle(&self) -> (u64, IdInstance) {
+        (self.priorite, self.instance.id)
+    }
+
+    fn trop_pres(&self, o: &Candidat) -> bool {
+        let dx = i64::from(self.instance.x_cm - o.instance.x_cm);
+        let dz = i64::from(self.instance.z_cm - o.instance.z_cm);
+        let s = self.espacement_cm + o.espacement_cm;
+        // distance < (sa + sb) / 2, sans division.
+        4 * (dx * dx + dz * dz) < s * s
+    }
+}
+
+/// Générateur d'une zone : zone + préréglage + obstacles + terrain.
+pub struct Generateur<'a> {
+    zone: &'a Zone,
+    prereglage: &'a Prereglage,
+    obstacles: &'a Obstacles,
+    terrain: &'a dyn Terrain,
+    tirages_par_cellule: u32,
+    espacement_max_cm: i32,
+    graine_bosquets: u64,
+}
+
+impl<'a> Generateur<'a> {
+    /// Prépare la génération. Valide le préréglage (donnée non fiable).
+    pub fn new(
+        zone: &'a Zone,
+        prereglage: &'a Prereglage,
+        obstacles: &'a Obstacles,
+        terrain: &'a dyn Terrain,
+    ) -> Result<Self, ErreurVegetation> {
+        prereglage.valider()?;
+        let tirages = (prereglage.densite_ha * zone.densite * SURFACE_CELLULE_HA).ceil() as u32;
+        Ok(Self {
+            zone,
+            prereglage,
+            obstacles,
+            terrain,
+            tirages_par_cellule: tirages.min(MAX_INSTANCES_CELLULE as u32),
+            espacement_max_cm: (prereglage.espacement_max_m() * 100.0).round() as i32,
+            graine_bosquets: combiner(zone.graine, 0x0B05_CE75),
+        })
+    }
+
+    /// Tirages par cellule (au plus [`MAX_INSTANCES_CELLULE`]).
+    pub fn tirages_par_cellule(&self) -> u32 {
+        self.tirages_par_cellule
+    }
+
+    /// Cellules à calculer pour couvrir la zone.
+    pub fn cellules(&self) -> impl Iterator<Item = Cellule> + use<'_> {
+        self.zone.cellules()
+    }
+
+    fn choisir_espece(&self, u: f32, t: f32) -> usize {
+        let especes = &self.prereglage.especes;
+        let melange = |e: &Espece| e.poids_coeur * t + e.poids_lisiere * (1.0 - t);
+        let somme: f32 = especes.iter().map(melange).sum();
+        let poids: &dyn Fn(&Espece) -> f32 = if somme > 0.0 {
+            &melange
+        } else {
+            &|e: &Espece| e.poids_coeur
+        };
+        let total: f32 = especes.iter().map(poids).sum();
+        let mut cible = u * total;
+        let mut dernier = 0;
+        for (i, e) in especes.iter().enumerate() {
+            let w = poids(e);
+            if w > 0.0 {
+                if cible < w {
+                    return i;
+                }
+                cible -= w;
+                dernier = i;
+            }
+        }
+        dernier
+    }
+
+    /// Évalue un tirage. `None` : hors du filtre (tirage d'une cellule voisine, trop loin pour compter).
+    fn evaluer(
+        &self,
+        cellule: Cellule,
+        rang: u16,
+        obst: &ObstaclesLocaux<'_>,
+        filtre: Option<[i32; 4]>,
+    ) -> Option<Result<Candidat, Motif>> {
+        // Ordre des tirages fixé par VERSION_ALGORITHME : ne pas le changer sans changer la version.
+        let graine = combiner(
+            combiner(
+                combiner(self.zone.graine, u64::from(cellule.x as u32)),
+                u64::from(cellule.z as u32),
+            ),
+            u64::from(rang),
+        );
+        let mut a = Alea::new(graine);
+        let [ox, oz] = cellule.origine_cm();
+        let x_cm = ox + (a.suivant() % CM_PAR_CELLULE as u64) as i32;
+        let z_cm = oz + (a.suivant() % CM_PAR_CELLULE as u64) as i32;
+        let priorite = a.suivant();
+        let u_densite = a.unite();
+        let u_espece = a.unite();
+        let u_echelle = a.unite();
+        let angles = a.suivant();
+        let u_inclinaison = a.unite();
+        if let Some([x0, z0, x1, z1]) = filtre
+            && (x_cm < x0 || x_cm >= x1 || z_cm < z0 || z_cm >= z1)
+        {
+            return None;
+        }
+        let p = [x_cm as f32 / 100.0, z_cm as f32 / 100.0];
+        if !self.zone.polygone.contient(p) {
+            return Some(Err(Motif::HorsZone));
+        }
+        // t = 0 au bord, 1 au cœur (au-delà de la bande de lisière).
+        let t = if self.zone.lisiere_m > 0.0 {
+            (self.zone.polygone.distance_bord(p) / self.zone.lisiere_m).min(1.0)
+        } else {
+            1.0
+        };
+        let b = &self.prereglage.bosquets;
+        let f_bosquets = if b.clairieres > 0.0 {
+            let v = bosquets(self.graine_bosquets, p[0], p[1], b.echelle_m);
+            let s = ((v - b.clairieres) / 0.12 + 0.5).clamp(0.0, 1.0);
+            let s = s * s * (3.0 - 2.0 * s);
+            b.densite_clairiere + (1.0 - b.densite_clairiere) * s
+        } else {
+            1.0
+        };
+        let f_lisiere = 0.35 + 0.65 * t;
+        if u_densite >= f_bosquets * f_lisiere {
+            return Some(Err(Motif::Densite));
+        }
+        let i_espece = self.choisir_espece(u_espece, t);
+        let e = &self.prereglage.especes[i_espece];
+        if let Some(m) = obst.exclut(p, e.sorte) {
+            return Some(Err(m));
+        }
+        let altitude = self.terrain.altitude(p[0], p[1]);
+        if altitude < self.obstacles.niveau_mer_m {
+            return Some(Err(Motif::Mer));
+        }
+        if self.terrain.sol_dur(p[0], p[1]) {
+            return Some(Err(Motif::SolDur));
+        }
+        let pente = self.terrain.pente(p[0], p[1]);
+        if pente.is_nan() || pente > e.pente_max {
+            return Some(Err(Motif::Pente));
+        }
+        if !(altitude >= e.altitude_min_m && altitude <= e.altitude_max_m) {
+            return Some(Err(Motif::Altitude));
+        }
+        let echelle = 1.0 + e.variation_echelle * (2.0 * u_echelle - 1.0);
+        let facteur_inclinaison = match e.sorte {
+            Sorte::Arbre => {
+                if pente > 0.35 {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            Sorte::Arbuste | Sorte::Herbe => pente.min(1.0),
+        };
+        let instance = Instance {
+            id: IdInstance {
+                zone: self.zone.id,
+                cellule,
+                rang,
+            },
+            espece: i_espece as u16,
+            catalogue: e.catalogue,
+            x_cm,
+            z_cm,
+            altitude_m: altitude,
+            echelle_milliemes: (echelle * 1000.0).round() as u16,
+            rotation: (angles & 0xFFFF) as u16,
+            inclinaison_mrad: (f32::from(e.inclinaison_max_mrad) * facteur_inclinaison * u_inclinaison)
+                .round() as u16,
+            inclinaison_direction: ((angles >> 16) & 0xFFFF) as u16,
+        };
+        Some(Ok(Candidat {
+            instance,
+            priorite,
+            espacement_cm: (e.espacement_m * 100.0).round() as i64,
+        }))
+    }
+
+    /// Calcule une cellule seule. Instances rangées par rang de tirage.
+    pub fn generer_cellule(&self, cellule: Cellule) -> (Vec<Instance>, Bilan) {
+        let mut bilan = Bilan::default();
+        let boite_zone = self.zone.polygone.boite();
+        if !boite_zone.recoupe(&cellule.boite()) {
+            return (Vec::new(), bilan);
+        }
+        let r = self.espacement_max_cm;
+        let [ox, oz] = cellule.origine_cm();
+        let filtre = [ox - r, oz - r, ox + CM_PAR_CELLULE + r, oz + CM_PAR_CELLULE + r];
+        let obst = self
+            .obstacles
+            .locaux((-1..=1).flat_map(|dz| (-1..=1).map(move |dx| cellule.decalee(dx, dz))));
+        let mut centre = Vec::new();
+        let mut voisins = Vec::new();
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let c = cellule.decalee(dx, dz);
+                let est_centre = dx == 0 && dz == 0;
+                if !est_centre && !boite_zone.recoupe(&c.boite()) {
+                    continue;
+                }
+                for rang in 0..self.tirages_par_cellule {
+                    match self.evaluer(c, rang as u16, &obst, (!est_centre).then_some(filtre)) {
+                        Some(Ok(cand)) if est_centre => centre.push(cand),
+                        Some(Ok(cand)) => voisins.push(cand),
+                        Some(Err(m)) if est_centre => bilan.refus[m as usize] += 1,
+                        None | Some(Err(_)) => {}
+                    }
+                }
+            }
+        }
+        bilan.tirages = self.tirages_par_cellule;
+        let mut sortie = Vec::with_capacity(centre.len());
+        for c in &centre {
+            let cle = c.cle();
+            if centre
+                .iter()
+                .chain(&voisins)
+                .any(|o| o.cle() > cle && c.trop_pres(o))
+            {
+                bilan.espacement += 1;
+            } else {
+                sortie.push(c.instance);
+            }
+        }
+        bilan.gardees = sortie.len() as u32;
+        (sortie, bilan)
+    }
+
+    /// Calcule toute la zone, cellule par cellule.
+    pub fn generer_zone(&self) -> (Vec<Instance>, Bilan) {
+        let mut tout = Vec::new();
+        let mut bilan = Bilan::default();
+        for c in self.cellules() {
+            let (i, b) = self.generer_cellule(c);
+            tout.extend(i);
+            bilan.ajouter(&b);
+        }
+        (tout, bilan)
+    }
+}
