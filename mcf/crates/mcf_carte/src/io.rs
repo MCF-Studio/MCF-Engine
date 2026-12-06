@@ -10,7 +10,8 @@
 //!          /references/r_<id>.png  leurs images, réencodées à l'import
 //!          /batiments/c_X_Z.json   bâti par cellule
 //!          /decor/c_X_Z.json       décor posé depuis la bibliothèque, par cellule (facultatif)
-//!          /relief/t_X_Z.png       heightmap source 16 bits par tuile (bords partagés)
+//!          /relief/page_X_Z.png    heightmap source 16 bits par page de 8 × 8 tuiles (v2, bords partagés)
+//!          /relief/t_X_Z.png       heightmap source 16 bits par tuile (v1 seulement, voir `relief_fichiers`)
 //!          /peinture/p_X_Z.png     peinture du sol par bloc de 64 m (facultatif, voir `peinture`)
 //!          /calques/<nom>.mcfmap   objets posés
 //!          /exports/               rendus (dérivés, régénérables)
@@ -19,11 +20,10 @@
 //! Menaces couvertes : fichiers piégés (taille plafonnée, champs inconnus refusés, validation complète avant
 //! usage), bombes PNG (dimensions vérifiées dans l'en-tête avant décodage), sortie du dossier (noms construits
 //! par le code, liens symboliques refusés), perte de données (écriture atomique, rien n'est écrit si la carte est
-//! invalide).
+//! invalide, manifeste écrit en dernier).
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -38,7 +38,7 @@ use crate::manifeste::{Manifeste, nom_sur};
 use crate::peinture::{self, Peinture};
 use crate::quartiers::Quartiers;
 use crate::references::{self, ImageRgba, References};
-use crate::relief::Relief;
+use crate::relief_fichiers;
 use crate::reseau::Reseau;
 
 /// Nom du manifeste.
@@ -61,16 +61,16 @@ pub const MAX_VEGETATION: u64 = 16 * 1024 * 1024;
 pub const MAX_REFERENCES_JSON: u64 = 1024 * 1024;
 /// Une cellule de bâti.
 pub const MAX_CELLULE: u64 = 32 * 1024 * 1024;
-/// Une tuile PNG.
-pub const MAX_TUILE: u64 = 16 * 1024 * 1024;
+/// Une tuile PNG (v1) et une page PNG (v2) : plafonds définis avec leur format.
+pub use crate::relief_fichiers::{MAX_PAGE, MAX_TUILE};
 /// Calques d'objets maximum.
 pub const MAX_CALQUES: usize = 256;
 
-fn erreur(chemin: &Path, e: impl std::fmt::Display) -> String {
+pub(crate) fn erreur(chemin: &Path, e: impl std::fmt::Display) -> String {
     format!("{} : {e}", chemin.display())
 }
 
-fn verifier_pas_lien(chemin: &Path) -> Result<(), String> {
+pub(crate) fn verifier_pas_lien(chemin: &Path) -> Result<(), String> {
     match fs::symlink_metadata(chemin) {
         Ok(m) if m.file_type().is_symlink() => Err(erreur(chemin, "lien symbolique refusé")),
         Ok(_) => Ok(()),
@@ -78,7 +78,7 @@ fn verifier_pas_lien(chemin: &Path) -> Result<(), String> {
     }
 }
 
-fn lire_borne(chemin: &Path, max: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn lire_borne(chemin: &Path, max: u64) -> Result<Vec<u8>, String> {
     verifier_pas_lien(chemin)?;
     let meta = fs::metadata(chemin).map_err(|e| erreur(chemin, e))?;
     if !meta.is_file() || meta.len() > max {
@@ -90,7 +90,7 @@ fn lire_borne(chemin: &Path, max: u64) -> Result<Vec<u8>, String> {
     fs::read(chemin).map_err(|e| erreur(chemin, e))
 }
 
-fn lire_json<T: DeserializeOwned>(chemin: &Path, max: u64) -> Result<T, String> {
+pub(crate) fn lire_json<T: DeserializeOwned>(chemin: &Path, max: u64) -> Result<T, String> {
     let octets = lire_borne(chemin, max)?;
     // serde_json garde la dernière valeur d'une clé répétée : une fusion Git mal résolue (deux éléments de même
     // identifiant dans un objet) remplacerait un élément en silence. Refus explicite avant la lecture typée.
@@ -174,81 +174,14 @@ pub fn lire_correspondances(dossier: &Path) -> Result<crate::correspondances::Co
     Ok(c)
 }
 
-fn ecrire_json<T: Serialize>(chemin: &Path, v: &T) -> Result<(), String> {
+pub(crate) fn ecrire_json<T: Serialize>(chemin: &Path, v: &T) -> Result<(), String> {
     let mut texte = serde_json::to_vec_pretty(v).map_err(|e| erreur(chemin, e))?;
     texte.push(b'\n');
     mcf_map::write_atomic(chemin, &texte).map_err(|e| erreur(chemin, e))
 }
 
-fn nom_tuile(x: usize, z: usize) -> String {
-    format!("t_{x:03}_{z:03}.png")
-}
-
 fn nom_cellule(x: usize, z: usize) -> String {
     format!("c_{x:03}_{z:03}.json")
-}
-
-/// Échantillons par côté de tuile (bords partagés compris).
-fn cote_tuile(m: &Manifeste) -> usize {
-    (f64::from(m.tuile_m) / m.resolution_relief_m).round() as usize + 1
-}
-
-fn encoder_tuile(r: &Relief, m: &Manifeste, tx: usize, tz: usize) -> Result<Vec<u8>, String> {
-    let n = cote_tuile(m);
-    let (x0, z0) = (tx * (n - 1), tz * (n - 1));
-    let (a, b) = (m.altitude_min_m, m.altitude_max_m);
-    let mut donnees = Vec::with_capacity(n * n * 2);
-    for iz in z0..z0 + n {
-        for ix in x0..x0 + n {
-            let h = f64::from(r.h[r.index(ix.min(r.nx - 1), iz.min(r.nz - 1))]);
-            let code = (((h - a) / (b - a)) * 65535.0).round().clamp(0.0, 65535.0) as u16;
-            donnees.extend_from_slice(&code.to_be_bytes());
-        }
-    }
-    let mut sortie = Vec::new();
-    {
-        let mut enc = png::Encoder::new(&mut sortie, n as u32, n as u32);
-        enc.set_color(png::ColorType::Grayscale);
-        enc.set_depth(png::BitDepth::Sixteen);
-        let mut w = enc.write_header().map_err(|e| e.to_string())?;
-        w.write_image_data(&donnees).map_err(|e| e.to_string())?;
-        w.finish().map_err(|e| e.to_string())?;
-    }
-    Ok(sortie)
-}
-
-fn decoder_tuile(octets: Vec<u8>, m: &Manifeste, r: &mut Relief, tx: usize, tz: usize) -> Result<(), String> {
-    let n = cote_tuile(m);
-    let mut dec = png::Decoder::new(Cursor::new(octets));
-    dec.set_limits(png::Limits {
-        bytes: n * n * 2 + 1024,
-    });
-    let mut lecteur = dec.read_info().map_err(|e| e.to_string())?;
-    let info = lecteur.info();
-    // Dimensions et format vérifiés AVANT de décoder les pixels.
-    if info.width as usize != n
-        || info.height as usize != n
-        || info.color_type != png::ColorType::Grayscale
-        || info.bit_depth != png::BitDepth::Sixteen
-    {
-        return Err(format!("tuile attendue : {n}×{n}, niveaux de gris 16 bits"));
-    }
-    let mut tampon = vec![0u8; n * n * 2];
-    lecteur.next_frame(&mut tampon).map_err(|e| e.to_string())?;
-    let (x0, z0) = (tx * (n - 1), tz * (n - 1));
-    let (a, b) = (m.altitude_min_m, m.altitude_max_m);
-    for dz in 0..n {
-        for dx in 0..n {
-            let (ix, iz) = (x0 + dx, z0 + dz);
-            if ix < r.nx && iz < r.nz {
-                let k = (dz * n + dx) * 2;
-                let code = u16::from_be_bytes([tampon[k], tampon[k + 1]]);
-                let i = r.index(ix, iz);
-                r.h[i] = (a + f64::from(code) / 65535.0 * (b - a)) as f32;
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Calques lus : placements des calques présents, leurs images, et calques dont l'image manque.
@@ -504,15 +437,7 @@ impl Carte {
                 }
             }
         }
-        let mut relief = Relief::plat(&manifeste, 0.0);
-        let (tx, tz) = manifeste.tuiles();
-        for z in 0..tz {
-            for x in 0..tx {
-                let chemin = dossier.join("relief").join(nom_tuile(x, z));
-                let octets = lire_borne(&chemin, MAX_TUILE)?;
-                decoder_tuile(octets, &manifeste, &mut relief, x, z).map_err(|e| erreur(&chemin, e))?;
-            }
-        }
+        let relief = relief_fichiers::lire_relief(dossier, &manifeste)?;
         let peinture = lire_peinture(dossier, &manifeste)?;
         let mut calques = BTreeMap::new();
         let dossier_calques = dossier.join("calques");
@@ -596,9 +521,9 @@ impl Carte {
         };
         fs::create_dir_all(&cible).map_err(|e| erreur(&cible, e))?;
         verifier_pas_lien(&cible)?;
-        if self.sale.manifeste {
-            ecrire_json(&cible.join(FICHIER_MANIFESTE), &self.manifeste)?;
-        }
+        // Ordre d'écriture (E-24, spec § 4 et § 5) : relief d'abord, puis le reste, puis le manifeste en dernier.
+        // Une coupure avant la fin laisse l'ancien manifeste, qui décrit toujours le format des fichiers.
+        relief_fichiers::ecrire_relief(&cible, &self.manifeste, &self.relief, &self.sale.relief)?;
         if self.sale.reseau {
             ecrire_json(&cible.join("reseau.json"), &self.reseau)?;
         }
@@ -673,14 +598,6 @@ impl Carte {
                 }
             }
         }
-        if !self.sale.relief.is_empty() {
-            let d = cible.join("relief");
-            fs::create_dir_all(&d).map_err(|e| erreur(&d, e))?;
-            for (x, z) in self.sale.relief.clone() {
-                let octets = encoder_tuile(&self.relief, &self.manifeste, x, z)?;
-                mcf_map::write_atomic(&d.join(nom_tuile(x, z)), &octets).map_err(|e| erreur(&d, e))?;
-            }
-        }
         if !self.sale.peinture.is_empty() {
             let d = cible.join("peinture");
             fs::create_dir_all(&d).map_err(|e| erreur(&d, e))?;
@@ -713,6 +630,9 @@ impl Carte {
                     }
                 }
             }
+        }
+        if self.sale.manifeste {
+            ecrire_json(&cible.join(FICHIER_MANIFESTE), &self.manifeste)?;
         }
         self.dossier = Some(cible);
         self.sale = Sale::default();
@@ -1171,7 +1091,7 @@ mod tests {
             let mut w = enc.write_header().expect("en-tête");
             w.write_image_data(&[0u8; 32]).expect("données");
         }
-        fs::write(d.join("relief").join(nom_tuile(0, 0)), petit).expect("écrire");
+        fs::write(d.join("relief").join(relief_fichiers::nom_page(0, 0)), petit).expect("écrire");
         assert!(Carte::ouvrir(&d).is_err());
         let _ = fs::remove_dir_all(&d);
     }

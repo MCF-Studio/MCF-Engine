@@ -601,14 +601,15 @@ fn fichiers_pieges_refuses() {
     assert!(!d.0.join("sortie.mcfmap").exists() && !d.0.join("calques").join("../sortie.mcfmap").exists());
 
     // PNG géant : l'en-tête annonce 65 535 × 65 535 pixels de 16 bits (8 Go) → refusé avant décodage.
-    let tuile = "relief/t_000_000.png";
+    // Carte v2 (relief en pages, E-24) : le piège vise la première page.
+    let tuile = "relief/page_00_00.png";
     let debut = std::time::Instant::now();
     pieger(&d.0, tuile, &png_geant(65_535, 65_535), "PNG géant (en-tête)");
     assert!(
         debut.elapsed().as_secs() < 10,
         "le refus doit être immédiat, pas après décodage"
     );
-    // Fichier de tuile plus gros que le plafond (16 Mio) → refusé sans être lu.
+    // Fichier de page plus gros que tout plafond (16 Mio) → refusé sans être lu.
     let gros = vec![0u8; mcf_carte::io::MAX_TUILE as usize + 1];
     pieger(&d.0, tuile, &gros, "tuile trop lourde");
 }

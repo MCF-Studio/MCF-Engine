@@ -1,7 +1,7 @@
 # E-24 — Relief en pages : regrouper les 15 625 tuiles de relief
 
 Spec d'Engine, 2026-12-06. Crate : `mcf_carte` (lecture et écriture du dossier de carte). Statut : **étape 0 faite
-(mesure, § 1 bis) : hypothèse confirmée, spec gardée** ; étape 1 à faire.
+(mesure, § 1 bis) : hypothèse confirmée, spec gardée** ; **étape 1 faite** (§ 7 bis) ; étape 2 à faire.
 
 ## 1. Problème mesuré
 
@@ -176,6 +176,28 @@ passe pas par `commun.py` est refusé sur une carte v2 (le lecteur Rust refuse l
 | 2 | Outil `migrer_relief` (`--essai`, `--finir`). Essai sur une **copie** de la carte du jeu. | Copie migrée : grille identique code par code. Temps et tailles bruts. |
 | 3 | Mesure avant / après sur la même machine, mêmes conditions. | Ouverture à froid divisée par 5 au moins. Ouverture à chaud mesurée (objectif : moins de 1 s, non bloquant). |
 | 4 | Mise en service (§ 5, ordre de mise en service). | Carte du jeu en v2, ouverte par l'éditeur, le client et le serveur du jeu. |
+
+## 7 bis. Étape 1 : ce qui est fait (2026-12-06, soir)
+
+Code : `mcf_carte/src/relief_fichiers.rs` (nouveau), `manifeste.rs`, `io.rs`.
+- `Manifeste::nouveau` crée une carte **v2** (`VERSION = VERSION_PAGES = 2`). `valider` accepte 1 et 2. Une carte
+  v1 reste v1 à l'enregistrement (`Carte::enregistrer` n'a pas de migration).
+- Lecture v1 et v2 par `relief_fichiers::lire_relief` (altitudes) et `lire_codes` (codes 16 bits). Lecture et
+  décodage sur `min(8, cœurs)` fils, file bornée vers le fil appelant. Les tampons en vol restent sous 96 Mio (une
+  très grande page réduit le nombre de fils).
+- Déterminisme : chaque fichier écrit seulement ses échantillons « possédés » (tout sauf son dernier rang et sa
+  dernière colonne, sauf en bord de carte). Le résultat est celui de l'ancien lecteur séquentiel (le dernier lu
+  gagne, ordre z puis x), quel que soit l'ordre de fin des fils. Un test le compare au lecteur séquentiel sur des
+  tuiles aux bords tous différents.
+- Plafond d'une page : `MAX_PAGE` (2 Mio) pour une page de 513 × 513 ou moins. Une page plus grande (tuiles de
+  128 m à 0,5 m, par exemple) reçoit un plafond de sa taille brute + 1/32 + 64 Kio. Écart avec le § 2 : sans ce
+  calcul, ces cartes ne s'ouvriraient pas.
+- `enregistrer` : relief d'abord (tuiles sales en v1, pages qui les contiennent en v2), puis le reste, puis le
+  manifeste **en dernier**, pour les deux versions.
+- Migration (fonctions de bibliothèque, l'outil vient à l'étape 2) : `ecrire_pages_verifiees` (étapes 1 à 3, aussi
+  pour `--essai` dans un autre dossier), `preparer_migration` (+ journal), `basculer` (manifeste v2),
+  `finir_migration` (contrôle SHA-256 puis suppression), `migrer` (tout). Empreintes : crate `sha2` 0.11, déjà dans
+  l'arbre de dépendances (rustls / spki), donc aucune nouvelle crate.
 
 ## 8. Mesure à froid
 
