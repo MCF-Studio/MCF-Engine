@@ -25,7 +25,13 @@ fn main() {
     let geo = geometrie::calculer(&carte.reseau, &profils);
     let t_geo = t.elapsed();
     let t = Instant::now();
-    let alt = relief::altitudes_reseau(&carte.reseau, &geo, &carte.relief, &profils);
+    let alt = relief::altitudes_reseau(
+        &carte.reseau,
+        &geo,
+        &carte.relief,
+        &profils,
+        carte.manifeste.niveau_eau_m,
+    );
     let t_alt = t.elapsed();
     let t = Instant::now();
     let _terrain = relief::terrain_final(&carte.relief, &geo, &alt, &profils);
