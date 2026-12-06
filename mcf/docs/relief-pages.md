@@ -207,7 +207,7 @@ qu'au § 1 bis. Valeurs brutes d'un seul passage chacune, données à chaud (la 
 | Mesure | Valeur |
 |---|---|
 | `--essai` sur la carte du jeu (lecture seule, pages dans `%TEMP%`, puis supprimées) | 17 172 ms, 0 écart |
-| Copie de `carte/` vers `I:\cargo-cibleselief-mesure\copie-carte-e24` | 15 625 fichiers de relief copiés |
+| Copie de `carte/` vers `I:\cargo-cibles\relief-mesure\copie-carte-e24` | 15 625 fichiers de relief copiés |
 | `--essai` sur la copie | 14 880 ms, 0 écart |
 | Migration réelle de la copie : lecture v1 de contrôle | 1 374 ms (grille 8 001 × 8 001) |
 | Étapes 1 à 4 (tuiles lues avec empreintes, 256 pages écrites, relues, comparées, journal) | 9 755 ms |
