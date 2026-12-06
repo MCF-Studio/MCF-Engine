@@ -5,7 +5,7 @@ végétation par zones et par règles, dans l'éditeur, et la même végétation
 client, collisions côté serveur). Carte cible : 32 × 32 km, proportions réelles, visée semi-réaliste
 (entre GTA IV et GTA V), **mid poly, pas de low poly**.
 
-État : spec, aucun code. Décisions prises par Engine (Aroun délègue, 2026-12-06). Rattachée à la phase 4 du
+État : V1 en revue (PR #114, crate `mcf_vegetation`, 11 tests, 0,14 ms par cellule en profil dev). V2 à V7 : à faire. Décisions prises par Engine (Aroun délègue, 2026-12-06). Rattachée à la phase 4 du
 `ROADMAP.md` (« herbe en instancing GPU avec densité peinte, arbres en instances + imposteurs »).
 
 ## Décisions
