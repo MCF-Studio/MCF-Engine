@@ -54,7 +54,7 @@ Un recalcul complet du relief réécrit tout dans les deux formats (≈ 28 Mo).
 | Acteur | Lit | Écrit |
 |---|---|---|
 | `mcf_carte::Carte::ouvrir` (éditeur, client, serveur du jeu, outils Rust) | v1 et v2 | — |
-| `Carte::enregistrer` | — | v2 seulement (une carte v1 enregistrée devient v2, § 5) |
+| `Carte::enregistrer` | — | le format de la carte ouverte : v1 reste v1, v2 reste v2. Jamais de migration à l'enregistrement (§ 5). |
 | Outil de migration `examples/migrer_relief.rs` | v1 et v2 | v2 |
 | Outils Python de la carte (`orchestre\carte\outils\commun.py`, `mcf/outils/kavala/*.py`) | **à adapter** (§ 6) | **à adapter** (§ 6) |
 | Anciens binaires (exe d'Aroun avant mise à jour, jeu non mis à jour) | v1 seulement : une carte v2 est **refusée** (le manifeste v2 échoue à `valider`), jamais lue à plat | — |
@@ -73,7 +73,8 @@ Les fichiers de carte sont **non fiables** (règle du moteur).
 | Mélange v1 / v2 (un outil écrit encore des `t_*.png` dans une carte v2) | Une carte v2 qui contient un fichier `relief/t_*.png` est **refusée**, avec un message qui nomme l'outil de migration (`--finir`). |
 | Sortie du dossier | Noms construits par le code. Liens symboliques refusés (`verifier_pas_lien`). Fichiers inconnus du dossier `relief/` ignorés, sauf `t_*.png` en v2. |
 | Perte de données pendant la migration | Ordre fixe (§ 5) : pages écrites puis relues et comparées, manifeste v2 écrit en dernier (point de bascule), tuiles supprimées seulement après. Copie de la carte avant la migration réelle (skill `mcf-carte`). |
-| Coupure pendant la migration | Avant le manifeste v2 : la carte reste v1 lisible (les pages en trop sont ignorées par le lecteur v1). Après : `migrer_relief --finir` vérifie les pages contre les tuiles, puis supprime les tuiles. |
+| Coupure pendant la migration | Avant le manifeste v2 : la carte reste v1 lisible (le lecteur v1 construit les noms `t_X_Z.png` et ne lit pas les pages). Après : `migrer_relief --finir` contrôle les tuiles restantes contre le journal `relief/migration.json`, puis supprime les tuiles. |
+| Coupure pendant un enregistrement v2 | Pages d'abord, manifeste en dernier (§ 5, ordre d'écriture). Aujourd'hui, `enregistrer` écrit le manifeste **en premier** (`io.rs`) : l'étape 1 inverse cet ordre. |
 | Lecture parallèle non déterministe | Chaque fil décode dans son tampon. Le fil principal recopie les pages dans un ordre fixe (z puis x). Même résultat à chaque ouverture. |
 | Mémoire | Tampons de décodage : 8 fils × 526 Ko. Grille de relief inchangée (8 001 × 8 001 × 4 o = 256 Mo, comme aujourd'hui). Migration : une grille de codes `u16` de plus (128 Mo). |
 
@@ -86,21 +87,32 @@ La migration travaille sur les **codes `u16`**, jamais sur les altitudes `f32`. 
 2. Écrire les 256 pages (écriture atomique, `mcf_map::write_atomic`).
 3. Relire les pages dans une deuxième grille. Comparer les deux grilles **code par code**. Un seul écart = arrêt,
    manifeste non touché.
-4. Écrire le manifeste avec `version: 2` (écriture atomique). C'est le point de bascule.
-5. Supprimer les fichiers `relief/t_*.png`, et seulement eux.
+4. Écrire le journal `relief/migration.json` (écriture atomique) : SHA-256 de chaque tuile lue à l'étape 1.
+5. Écrire le manifeste avec `version: 2` (écriture atomique). C'est le point de bascule.
+6. Supprimer les fichiers `relief/t_*.png`, et seulement eux, puis le journal.
 
-`Carte::enregistrer` sur une carte ouverte en v1 suit les mêmes étapes 2 à 5. La carte est donc migrée au premier
-enregistrement.
+**Pas de migration dans `Carte::enregistrer`** (décision de la relecture du 06/12). Raisons :
+- `enregistrer` n'a que la grille `f32` en mémoire, pas la grille de codes des tuiles : la comparaison de
+  l'étape 3 n'aurait pas de référence exacte ;
+- une coupure entre les étapes 5 et 6 rend la carte refusée à l'ouverture (mélange v1 / v2). Aroun ne doit pas
+  tomber sur ce cas pendant une séance d'édition.
+Une carte v1 reste donc v1 jusqu'à la migration par l'outil. L'écriture v1 actuelle (par tuile) reste dans le code.
+
+Ordre d'écriture de `enregistrer` en v2 : pages modifiées (une tuile sale → sa page, sans doublon), puis le reste,
+puis le manifeste **en dernier**.
 
 Outil : `cargo run -p mcf_carte --example migrer_relief -- <dossier> [--essai | --finir]`.
 - `--essai` : étapes 1 à 3 dans un dossier temporaire, rien n'est modifié dans la carte. Affiche les temps et les
   tailles.
-- `--finir` : reprise après une coupure entre les étapes 4 et 5. Vérifie les pages contre les tuiles restantes,
-  puis supprime les tuiles. Refuse si une tuile diffère de sa page (un outil a écrit dans les tuiles après la
-  migration) et donne la liste des tuiles en cause.
+- `--finir` : reprise après une coupure entre les étapes 5 et 6. Contrôle chaque tuile restante contre son SHA-256
+  dans le journal, puis supprime les tuiles et le journal. Refuse si une empreinte diffère (un outil a écrit dans
+  les tuiles après la migration) ou si le journal manque, et donne la liste des tuiles en cause.
+  Le contrôle ne compare pas les tuiles aux pages : deux tuiles voisines peuvent avoir des bords partagés
+  différents (la dernière lue gagne, étape 1). Une comparaison tuile par tuile refuserait alors une migration
+  correcte.
 
 Ordre de mise en service (rien avant l'étape précédente) :
-1. PR moteur fusionnée (lecture v1 + v2, écriture v2).
+1. PR moteur fusionnée (lecture v1 + v2, écriture dans le format de la carte ouverte).
 2. Game passe sa dépendance `mcf_*` à ce commit. Le client et le serveur du jeu lisent v2.
 3. Outils Python adaptés (§ 6).
 4. Exe de l'éditeur d'Aroun refait.
@@ -124,7 +136,7 @@ passe pas par `commun.py` est refusé sur une carte v2 (le lecteur Rust refuse l
 | Étape | Contenu | Critère de fin |
 |---|---|---|
 | 0 | Mesure seule, aucun changement de format. `examples/mesure_relief.rs` : temps de listage, de lecture des octets, de décodage, séparés. À froid et à chaud. | Tableau brut. Hypothèse du § 1 confirmée ou fausse. Si elle est fausse, revoir la spec avant l'étape 1. |
-| 1 | Lecture et écriture des pages, lecture v1 gardée, décodage sur 8 fils au plus (`std::thread::scope`). Tests : aller-retour v2, migration v1 → v2 exacte (code par code), pages piégées refusées (taille, en-tête, absente, mélange `t_*.png`), coupure simulée avant et après le manifeste. | `cargo test -p mcf_carte --lib`, clippy `-D warnings`, fmt verts. |
+| 1 | Lecture et écriture des pages, lecture v1 gardée, décodage sur 8 fils au plus (`std::thread::scope`). Tests : aller-retour v2, migration v1 → v2 exacte (code par code), pages piégées refusées (taille, en-tête, absente, mélange `t_*.png`), coupure simulée avant et après le manifeste, journal absent ou tuile modifiée refusés par `--finir`, ordre d'écriture de `enregistrer` (manifeste en dernier). | `cargo test -p mcf_carte --lib`, clippy `-D warnings`, fmt verts. |
 | 2 | Outil `migrer_relief` (`--essai`, `--finir`). Essai sur une **copie** de la carte du jeu. | Copie migrée : grille identique code par code. Temps et tailles bruts. |
 | 3 | Mesure avant / après sur la même machine, mêmes conditions. | Ouverture à froid divisée par 5 au moins. Ouverture à chaud mesurée (objectif : moins de 1 s, non bloquant). |
 | 4 | Mise en service (§ 5, ordre de mise en service). | Carte du jeu en v2, ouverte par l'éditeur, le client et le serveur du jeu. |
