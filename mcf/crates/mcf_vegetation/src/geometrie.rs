@@ -74,7 +74,9 @@ pub(crate) fn verifier_point(p: [f32; 2]) -> Result<(), ErreurVegetation> {
 
 /// Polygone simple validé (3 à [`MAX_POINTS_POLYGONE`] points, coordonnées finies et bornées, aire non nulle).
 /// Le sens de parcours est libre. Le dernier point est relié au premier.
-#[derive(Debug, Clone, PartialEq)]
+/// Dans un fichier : la liste des points `[[x, z], …]`, validée à la lecture.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "Vec<[f32; 2]>", into = "Vec<[f32; 2]>")]
 pub struct Polygone {
     points: Vec<[f32; 2]>,
     boite: Boite,
@@ -142,5 +144,19 @@ impl Polygone {
             d = d.min(distance_segment(p, self.points[i], self.points[(i + 1) % n]));
         }
         d
+    }
+}
+
+impl TryFrom<Vec<[f32; 2]>> for Polygone {
+    type Error = ErreurVegetation;
+
+    fn try_from(points: Vec<[f32; 2]>) -> Result<Self, Self::Error> {
+        Self::nouveau(points)
+    }
+}
+
+impl From<Polygone> for Vec<[f32; 2]> {
+    fn from(p: Polygone) -> Self {
+        p.points
     }
 }

@@ -5691,6 +5691,7 @@ version = "0.1.0"
 dependencies = [
  "mcf_geo",
  "mcf_map",
+ "mcf_vegetation",
  "png",
  "serde",
  "serde_json",
@@ -5864,6 +5865,8 @@ dependencies = [
 name = "mcf_vegetation"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

@@ -21,7 +21,7 @@ fn espece(catalogue: u32, sorte: Sorte, espacement_m: f32, poids_coeur: f32, poi
     }
 }
 
-fn pinede() -> Prereglage {
+pub(crate) fn pinede() -> Prereglage {
     Prereglage {
         nom: "Pinède".into(),
         couche: Couche::Foret,
@@ -45,7 +45,7 @@ fn carre(x0: f32, z0: f32, x1: f32, z1: f32) -> Polygone {
 }
 
 /// Zone concave (en L avec une pointe), coordonnées négatives comprises.
-fn zone_test(lisiere_m: f32) -> Zone {
+pub(crate) fn zone_test(lisiere_m: f32) -> Zone {
     let p = Polygone::nouveau(vec![
         [-40.0, -30.0],
         [320.0, -30.0],
@@ -58,7 +58,7 @@ fn zone_test(lisiere_m: f32) -> Zone {
     Zone::nouvelle(7, p, 0x00C0_FFEE, lisiere_m, 1.0).expect("zone valide")
 }
 
-fn triees(mut v: Vec<Instance>) -> Vec<Instance> {
+pub(crate) fn triees(mut v: Vec<Instance>) -> Vec<Instance> {
     v.sort_by_key(|i| i.id);
     v
 }

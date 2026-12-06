@@ -11,23 +11,29 @@
 //! Aucune dépendance de rendu : le serveur dédié l'utilise pour les collisions des troncs.
 
 mod bruit;
+pub mod fichier;
 mod generation;
 pub mod geometrie;
 pub mod hachage;
 pub mod obstacles;
+pub mod pinceau;
 pub mod prereglage;
 pub mod zone;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_v2;
 
+pub use fichier::{VegetationCarte, ZoneCarte};
 pub use generation::{Bilan, Generateur, IdInstance, Instance};
 pub use geometrie::{Boite, Polygone};
 pub use obstacles::{Obstacles, Terrain, TerrainPlat, Troncon};
+pub use pinceau::{PinceauDensite, Pinceaux};
 pub use prereglage::{Bosquets, Couche, Espece, Prereglage, Sorte};
 pub use zone::{Cellule, Zone, verifier_zones};
 
-/// Version de l'algorithme de placement. À écrire dans la carte (V2). Toute modification qui change une seule
+/// Version de l'algorithme de placement, écrite dans la carte (`vegetation.json`). Toute modification qui change une seule
 /// instance (ordre des tirages, bruit, règle d'espacement) change ce numéro.
 pub const VERSION_ALGORITHME: u32 = 1;
 /// Côté d'une cellule de calcul, en mètres.
@@ -130,4 +136,50 @@ pub enum ErreurVegetation {
     /// Obstacle qui couvre trop de cellules.
     #[error("obstacle trop grand")]
     ObstacleTropGrand,
+    /// Plus de [`pinceau::MAX_PINCEAUX`] pinceaux.
+    #[error("{pinceaux} pinceaux (maximum : {max})", max = pinceau::MAX_PINCEAUX)]
+    TropDePinceaux {
+        /// Nombre de pinceaux lus.
+        pinceaux: usize,
+    },
+    /// Plus de [`pinceau::MAX_PINCEAUX_CELLULE`] pinceaux sur une même cellule.
+    #[error("trop de pinceaux sur la cellule ({x}, {z})")]
+    PinceauxTropSerres {
+        /// Indice X de la cellule.
+        x: i32,
+        /// Indice Z de la cellule.
+        z: i32,
+    },
+    /// Champ `format` ou `version` du fichier non géré.
+    #[error("format de fichier de végétation non géré")]
+    Format,
+    /// Carte réglée avec une version de l'algorithme que ce code ne reproduit pas.
+    #[error("version {version} de l'algorithme non gérée (gérées : {gerees:?})", gerees = fichier::VERSIONS_ALGORITHME_LUES)]
+    VersionAlgorithme {
+        /// Version lue.
+        version: u32,
+    },
+    /// Plus de [`fichier::MAX_PREREGLAGES`] préréglages.
+    #[error("{prereglages} préréglages (maximum : {max})", max = fichier::MAX_PREREGLAGES)]
+    TropDePrereglages {
+        /// Nombre de préréglages lus.
+        prereglages: usize,
+    },
+    /// Nom de préréglage hors de `[a-z0-9_]`, vide ou trop long.
+    #[error("nom de préréglage invalide (1 à 64 caractères parmi a-z, 0-9, _)")]
+    IdentifiantInvalide,
+    /// Zone qui désigne un préréglage absent.
+    #[error("zone {zone} : préréglage inconnu")]
+    PrereglageInconnu {
+        /// Zone fautive.
+        zone: u32,
+    },
+    /// Erreur située (préréglage ou zone nommé).
+    #[error("{ou} : {erreur}")]
+    Dans {
+        /// Élément fautif.
+        ou: String,
+        /// Erreur.
+        erreur: Box<ErreurVegetation>,
+    },
 }

@@ -6,8 +6,10 @@
 //! seule, en parallèle, et donne le même résultat sur l'éditeur, le client et le serveur.
 
 use crate::bruit::bosquets;
+use crate::geometrie::Boite;
 use crate::hachage::{Alea, combiner};
 use crate::obstacles::{Obstacles, ObstaclesLocaux, Terrain};
+use crate::pinceau::{PinceauDensite, Pinceaux};
 use crate::prereglage::{Espece, Prereglage, Sorte};
 use crate::zone::{Cellule, Zone};
 use crate::{CM_PAR_CELLULE, ErreurVegetation, MAX_INSTANCES_CELLULE, Motif, SURFACE_CELLULE_HA};
@@ -126,6 +128,8 @@ pub struct Generateur<'a> {
     prereglage: &'a Prereglage,
     obstacles: &'a Obstacles,
     terrain: &'a dyn Terrain,
+    /// Pinceaux de la couche du préréglage qui touchent la zone (ordre de la carte gardé).
+    pinceaux: Vec<&'a PinceauDensite>,
     tirages_par_cellule: u32,
     espacement_max_cm: i32,
     graine_bosquets: u64,
@@ -146,10 +150,25 @@ impl<'a> Generateur<'a> {
             prereglage,
             obstacles,
             terrain,
+            pinceaux: Vec::new(),
             tirages_par_cellule: tirages.min(MAX_INSTANCES_CELLULE as u32),
             espacement_max_cm: (prereglage.espacement_max_m() * 100.0).round() as i32,
             graine_bosquets: combiner(zone.graine, 0x0B05_CE75),
         })
+    }
+
+    /// Ajoute les pinceaux de densité de la carte. Seuls comptent ceux de la couche du préréglage qui touchent la
+    /// zone (ou la marge d'espacement autour). Sans pinceau, le résultat est exactement celui de la V1.
+    pub fn avec_pinceaux(mut self, pinceaux: &'a Pinceaux) -> Self {
+        let couche = self.prereglage.couche;
+        let marge = self.espacement_max_cm as f32 / 100.0 + crate::TAILLE_CELLULE_M;
+        let boite = self.zone.polygone.boite().agrandie(marge);
+        self.pinceaux = pinceaux
+            .tous()
+            .iter()
+            .filter(|p| p.couche == couche && p.boite().recoupe(&boite))
+            .collect();
+        self
     }
 
     /// Tirages par cellule (au plus [`MAX_INSTANCES_CELLULE`]).
@@ -193,6 +212,7 @@ impl<'a> Generateur<'a> {
         cellule: Cellule,
         rang: u16,
         obst: &ObstaclesLocaux<'_>,
+        pinceaux: &[&PinceauDensite],
         filtre: Option<[i32; 4]>,
     ) -> Option<Result<Candidat, Motif>> {
         // Ordre des tirages fixé par VERSION_ALGORITHME : ne pas le changer sans changer la version.
@@ -238,7 +258,9 @@ impl<'a> Generateur<'a> {
             1.0
         };
         let f_lisiere = 0.35 + 0.65 * t;
-        if u_densite >= f_bosquets * f_lisiere {
+        // Produit dans l'ordre de la carte ; un pinceau loin du point vaut exactement 1 (sans effet sur l'arrondi).
+        let f_pinceaux = pinceaux.iter().fold(1.0, |f, pc| f * pc.facteur_en(p));
+        if u_densite >= f_bosquets * f_lisiere * f_pinceaux {
             return Some(Err(Motif::Densite));
         }
         let i_espece = self.choisir_espece(u_espece, t);
@@ -308,6 +330,17 @@ impl<'a> Generateur<'a> {
         let obst = self
             .obstacles
             .locaux((-1..=1).flat_map(|dz| (-1..=1).map(move |dx| cellule.decalee(dx, dz))));
+        // Pinceaux qui touchent la région des tirages évalués (cellule + marge d'espacement).
+        let region = Boite {
+            min: [filtre[0] as f32 / 100.0, filtre[1] as f32 / 100.0],
+            max: [filtre[2] as f32 / 100.0, filtre[3] as f32 / 100.0],
+        };
+        let pinceaux: Vec<&PinceauDensite> = self
+            .pinceaux
+            .iter()
+            .copied()
+            .filter(|p| p.boite().recoupe(&region))
+            .collect();
         let mut centre = Vec::new();
         let mut voisins = Vec::new();
         for dz in -1..=1 {
@@ -318,7 +351,7 @@ impl<'a> Generateur<'a> {
                     continue;
                 }
                 for rang in 0..self.tirages_par_cellule {
-                    match self.evaluer(c, rang as u16, &obst, (!est_centre).then_some(filtre)) {
+                    match self.evaluer(c, rang as u16, &obst, &pinceaux, (!est_centre).then_some(filtre)) {
                         Some(Ok(cand)) if est_centre => centre.push(cand),
                         Some(Ok(cand)) => voisins.push(cand),
                         Some(Err(m)) if est_centre => bilan.refus[m as usize] += 1,
