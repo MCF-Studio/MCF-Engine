@@ -263,6 +263,30 @@ chacun, données à chaud.
 - `Carte::ouvrir` de la copie v1 neuve : 10 673 ms au 1er passage (fichiers neufs), 1 499 ms au 2e.
 - Non testé : écriture coupée au milieu (l'écriture atomique repose sur `os.replace`).
 
+## 7 quinquies. Étape 4, point 2 : jeu sur le moteur E-24 (G-29 point 1, 2026-12-06, ≈ 20 h 20)
+
+Dépôt du jeu, commit e280321f (branche `socle/moteur-e24` : `Cargo.lock` sur main moteur 0ef6f511, `sha2` ajouté).
+Mesures de la session Game, `-j 2`, Blender, Brave et Discord ouverts :
+
+| Étape | Résultat | Durée | Mémoire libre min |
+|---|---|---|---|
+| `cargo clippy --workspace` | vert | — | — |
+| `cargo test` des crates carte, 1er essai | arrêté par manque de mémoire (pendant `bevy_reflect`) | — | — |
+| `cargo test -p rtl_mesure_carte` | compilé, 0 test dans la crate | 51 s | 4 855 Mo |
+| `cargo test -p rtl_carte` | compilé, 0 test dans la crate | 2 min 35 s | 4 733 Mo |
+| `cargo test -p rtl_monde` | arrêté par Claude Code (« system critically low on memory ») pendant `bevy_text` | > 15 min | 5 046 Mo (relevé) |
+| `cargo test -p rtl_terrain` | non lancé | — | — |
+
+- La mémoire physique libre est restée au-dessus de 4,7 Go. L'arrêt suit donc la mémoire engagée, pas la mémoire
+  libre : la garde du script (2 048 Mo libres) ne s'est pas déclenchée.
+- Relecture Engine : `rtl_carte`, `rtl_monde` et `rtl_mesure_carte` n'ont aucun `#[test]`. Les 4 tests de
+  `rtl_terrain` (`tests/terrain.rs`) créent la carte en mémoire (`Carte::nouvelle`) et ne lisent aucun fichier de
+  relief. Le format v2 n'est donc pas couvert par les tests du jeu. Les tests lib de `mcf_carte` le couvrent.
+- Décision Engine : la PR du `Cargo.lock` du jeu passe sur clippy vert. Les 4 tests de `rtl_terrain` restent à
+  lancer, `-j 1`, Blender et Brave fermés, avec l'accord d'Aroun (2 arrêts par manque de mémoire).
+- Non vérifié : lecture d'une carte v2 par le client et le serveur du jeu (critère de l'étape 4). À faire après la
+  migration de la carte du jeu.
+
 ## 8. Mesure à froid
 
 Mesure principale : après un redémarrage du PC, première ouverture (geste d'Aroun, regroupé avec ses autres
