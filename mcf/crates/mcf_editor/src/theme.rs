@@ -546,7 +546,7 @@ pub fn bouton_principal(ui: &mut Ui, texte: &str) -> Response {
 /// croix est cliquée : l'appelant retire alors le composant.
 pub fn carte_repliable(
     ui: &mut Ui,
-    id: impl std::hash::Hash,
+    id: impl egui::AsIdSalt,
     icone: &str,
     titre: &str,
     retirable: bool,
