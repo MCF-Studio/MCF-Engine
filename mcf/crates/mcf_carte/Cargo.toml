@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 mcf_geo.workspace = true
 mcf_map.workspace = true
+# Végétation de la carte (`vegetation.json`, E-23 V2) : format et bornes, pur Rust.
+mcf_vegetation.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Déjà présentes dans l'arbre de dépendances (Bevy) : aucune nouvelle crate.

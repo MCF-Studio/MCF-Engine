@@ -53,6 +53,10 @@ pub const MAX_QUARTIERS: u64 = 16 * 1024 * 1024;
 pub const MAX_CONTOURS: u64 = 16 * 1024 * 1024;
 /// Taille maximale de `paysage.json`.
 pub const MAX_PAYSAGE: u64 = 16 * 1024 * 1024;
+/// Fichier de la végétation (facultatif : absent = aucune végétation, cartes d'avant E-23 comprises).
+pub const FICHIER_VEGETATION: &str = "vegetation.json";
+/// Taille maximale de `vegetation.json`.
+pub const MAX_VEGETATION: u64 = 16 * 1024 * 1024;
 /// Poids maximal de `references.json` (octets).
 pub const MAX_REFERENCES_JSON: u64 = 1024 * 1024;
 /// Une cellule de bâti.
@@ -442,6 +446,12 @@ impl Carte {
         } else {
             crate::paysage::Paysage::default()
         };
+        let chemin_vegetation = dossier.join(FICHIER_VEGETATION);
+        let vegetation: mcf_vegetation::VegetationCarte = match fs::symlink_metadata(&chemin_vegetation) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => mcf_vegetation::VegetationCarte::default(),
+            Err(e) => return Err(erreur(&chemin_vegetation, e)),
+            Ok(_) => lire_json(&chemin_vegetation, MAX_VEGETATION)?,
+        };
         let (refs, images_refs, references_absentes) = lire_references(dossier, &manifeste)?;
         let references = (refs, images_refs);
         let mut tous = BTreeMap::new();
@@ -542,6 +552,7 @@ impl Carte {
         carte.decor = tout_decor;
         carte.references_absentes = references_absentes;
         carte.paysage = paysage;
+        carte.vegetation = vegetation;
         carte.peinture = peinture;
         carte.valider()?;
         Ok(carte)
@@ -570,6 +581,7 @@ impl Carte {
                     contours: true,
                     references: true,
                     paysage: true,
+                    vegetation: true,
                     batiments: true,
                     decor: true,
                     relief: (0..tz).flat_map(|z| (0..tx).map(move |x| (x, z))).collect(),
@@ -601,6 +613,16 @@ impl Carte {
         }
         if self.sale.paysage {
             ecrire_json(&cible.join("paysage.json"), &self.paysage)?;
+        }
+        if self.sale.vegetation {
+            // Végétation vide : pas de fichier (une carte sans végétation reste identique sur le disque).
+            let chemin = cible.join(FICHIER_VEGETATION);
+            if !self.vegetation.est_vide() {
+                ecrire_json(&chemin, &self.vegetation)?;
+            } else if fs::symlink_metadata(&chemin).is_ok() {
+                verifier_pas_lien(&chemin)?;
+                fs::remove_file(&chemin).map_err(|e| erreur(&chemin, e))?;
+            }
         }
         if self.sale.batiments {
             let d = cible.join("batiments");
@@ -734,6 +756,128 @@ mod tests {
         )
         .expect("écrire");
         assert!(Carte::ouvrir(&d).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    fn vegetation_essai() -> mcf_vegetation::VegetationCarte {
+        use mcf_vegetation::*;
+        let mut v = VegetationCarte::default();
+        v.prereglages.insert(
+            "pinede".into(),
+            Prereglage {
+                nom: "Pinède".into(),
+                couche: Couche::Foret,
+                densite_ha: 200.0,
+                especes: vec![Espece {
+                    catalogue: 1,
+                    sorte: Sorte::Arbre,
+                    espacement_m: 7.0,
+                    poids_coeur: 1.0,
+                    poids_lisiere: 0.2,
+                    pente_max: 0.8,
+                    altitude_min_m: -5.0,
+                    altitude_max_m: 500.0,
+                    variation_echelle: 0.2,
+                    inclinaison_max_mrad: 120,
+                }],
+                bosquets: Bosquets {
+                    echelle_m: 45.0,
+                    clairieres: 0.3,
+                    densite_clairiere: 0.1,
+                },
+            },
+        );
+        v.zones.push(ZoneCarte {
+            id: 1,
+            prereglage: "pinede".into(),
+            polygone: Polygone::nouveau(vec![[-100.0, -100.0], [100.0, -100.0], [0.5, 100.25]])
+                .expect("polygone"),
+            graine: 42,
+            lisiere_m: 15.0,
+            densite: 1.0,
+        });
+        v.pinceaux = Pinceaux::nouveaux(vec![
+            PinceauDensite::nouveau(Couche::Foret, [0.0, 0.0], 20.0, 0.0).expect("pinceau"),
+        ])
+        .expect("pinceaux");
+        v
+    }
+
+    /// Végétation (E-23 V2) : carte sans végétation inchangée sur le disque, aller-retour sans perte, annulation,
+    /// fichiers piégés refusés à l'ouverture.
+    #[test]
+    fn vegetation_aller_retour_absente_et_pieges() {
+        let d = dossier_test("vegetation");
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 512.0)).expect("carte");
+        c.enregistrer(Some(&d)).expect("enregistrer");
+        let chemin = d.join(FICHIER_VEGETATION);
+        assert!(!chemin.exists(), "carte sans végétation : aucun fichier");
+        assert!(Carte::ouvrir(&d).expect("ouvrir").vegetation.est_vide());
+
+        let v = vegetation_essai();
+        c.remplacer_vegetation(v.clone()).expect("végétation");
+        assert!(c.sale.vegetation);
+        c.enregistrer(None).expect("enregistrer");
+        let texte = fs::read_to_string(&chemin).expect("fichier écrit");
+        let r = Carte::ouvrir(&d).expect("ouvrir");
+        assert_eq!(r.vegetation, v);
+
+        // Annuler : végétation vide ; enregistrer retire le fichier.
+        assert!(c.annuler().is_some());
+        assert!(c.vegetation.est_vide());
+        c.enregistrer(None).expect("enregistrer");
+        assert!(!chemin.exists());
+        assert!(c.refaire().is_some());
+        assert_eq!(c.vegetation, v);
+
+        // Zone hors de la carte (512 m de côté) : refusée à la pose.
+        let mut hors = v.clone();
+        hors.zones[0].polygone =
+            mcf_vegetation::Polygone::nouveau(vec![[0.0, 0.0], [900.0, 0.0], [0.0, 900.0]])
+                .expect("polygone");
+        assert!(c.remplacer_vegetation(hors).is_err());
+        assert_eq!(c.vegetation, v, "refus : rien ne change");
+
+        // Fichiers piégés : chacun fait échouer l'ouverture.
+        let pieges = [
+            texte.replacen(
+                "\"zones\"",
+                "\"script\": 1,
+  \"zones\"",
+                1,
+            ),
+            texte.replacen(
+                "-100.0,
+",
+                "-9000.0,
+",
+                1,
+            ),
+            texte.replacen("\"version_algorithme\": 1", "\"version_algorithme\": 99", 1),
+            texte.replacen(
+                "\"prereglages\": {",
+                "\"prereglages\": {
+    \"pinede\": 1,",
+                1,
+            ),
+            texte.replacen("\"rayon_m\": 20.0", "\"rayon_m\": 0.1", 1),
+        ];
+        for (k, p) in pieges.iter().enumerate() {
+            assert_ne!(p, &texte, "piège {k} : motif absent");
+            fs::write(&chemin, p).expect("écrire");
+            assert!(Carte::ouvrir(&d).is_err(), "piège {k} accepté");
+        }
+        // Clé en double (fusion Git mal résolue) : refus explicite.
+        let e = {
+            fs::write(&chemin, &pieges[3]).expect("écrire");
+            Carte::ouvrir(&d).expect_err("doublon")
+        };
+        assert!(e.contains("clé en double"), "{e}");
+        // Fichier trop gros : refusé avant toute lecture JSON.
+        fs::write(&chemin, vec![b' '; MAX_VEGETATION as usize + 1]).expect("écrire");
+        assert!(Carte::ouvrir(&d).expect_err("trop gros").contains("trop gros"));
+        fs::write(&chemin, &texte).expect("écrire");
+        assert_eq!(Carte::ouvrir(&d).expect("ouvrir").vegetation, v);
         let _ = fs::remove_dir_all(&d);
     }
 

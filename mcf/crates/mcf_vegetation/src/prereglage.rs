@@ -1,9 +1,12 @@
 //! Préréglages : mélanges d'espèces avec leurs règles (espacement, pente, altitudes, lisière, bosquets).
 
+use serde::{Deserialize, Serialize};
+
 use crate::{ErreurVegetation, MAX_ESPECES, MAX_INSTANCES_CELLULE, SURFACE_CELLULE_HA};
 
 /// Sorte de plante : fixe les marges d'exclusion et la règle d'inclinaison.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Sorte {
     /// Arbre : tronc bloquant, marge de 3 m aux routes, inclinaison seulement en pente forte.
     Arbre,
@@ -25,7 +28,8 @@ impl Sorte {
 }
 
 /// Une espèce dans un préréglage.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Espece {
     /// Identifiant de l'espèce dans le catalogue (jamais un chemin de fichier).
     pub catalogue: u32,
@@ -50,7 +54,8 @@ pub struct Espece {
 }
 
 /// Bosquets et clairières : la densité suit un bruit à grande échelle (forêt naturelle, pas uniforme).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Bosquets {
     /// Taille des massifs, en mètres (8 à 500).
     pub echelle_m: f32,
@@ -61,7 +66,8 @@ pub struct Bosquets {
 }
 
 /// Couche de végétation : les zones d'une même couche partagent un usage (forêt, maquis, herbe).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Couche {
     /// Arbres, sous-bois et litière.
     Foret,
@@ -72,7 +78,8 @@ pub enum Couche {
 }
 
 /// Mélange d'espèces avec une densité cible et une règle de bosquets.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Prereglage {
     /// Nom affiché (« Pinède »).
     pub nom: String,
@@ -118,6 +125,12 @@ impl Prereglage {
         if self.especes.is_empty() || self.especes.len() > MAX_ESPECES {
             return Err(ErreurVegetation::NombreEspeces {
                 especes: self.especes.len(),
+            });
+        }
+        if self.nom.chars().any(char::is_control) {
+            return Err(ErreurVegetation::Parametre {
+                champ: "nom (caractère de contrôle)",
+                valeur: 0.0,
             });
         }
         if self.nom.len() > 128 {
