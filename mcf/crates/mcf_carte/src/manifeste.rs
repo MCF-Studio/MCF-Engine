@@ -7,8 +7,16 @@ use crate::gabarits::TableGabarits;
 
 /// Valeur du champ `format`.
 pub const FORMAT: &str = "mcfcarte";
-/// Version du format de projet.
-pub const VERSION: u32 = 1;
+/// Version 1 du projet : relief en tuiles (`relief/t_XXX_ZZZ.png`). Toujours lue et écrite telle quelle.
+pub const VERSION_TUILES: u32 = 1;
+/// Version 2 du projet : relief en pages de `PAGE_TUILES` × `PAGE_TUILES` tuiles (`relief/page_XX_ZZ.png`, E-24).
+pub const VERSION_PAGES: u32 = 2;
+/// Version d'une nouvelle carte.
+pub const VERSION: u32 = VERSION_PAGES;
+/// Versions lues.
+pub const VERSIONS_LUES: [u32; 2] = [VERSION_TUILES, VERSION_PAGES];
+/// Tuiles par côté d'une page de relief (v2). Fixe : une autre taille demande une nouvelle version.
+pub const PAGE_TUILES: usize = 8;
 /// Côté minimal et maximal de la carte (m).
 pub const TAILLE_MIN_M: f64 = 128.0;
 /// Côté maximal (32 km). Au-delà de 8 km, le relief d'une nouvelle carte passe à 2 puis 4 m par échantillon pour
@@ -122,10 +130,24 @@ impl Manifeste {
         (n(self.taille_m[0]), n(self.taille_m[1]))
     }
 
+    /// Nombre de pages de relief en X et Z (v2) : la dernière rangée et la dernière colonne peuvent être partielles.
+    pub fn pages(&self) -> (usize, usize) {
+        let (tx, tz) = self.tuiles();
+        (tx.div_ceil(PAGE_TUILES), tz.div_ceil(PAGE_TUILES))
+    }
+
+    /// Relief en pages (v2) ou en tuiles (v1) ?
+    pub fn relief_en_pages(&self) -> bool {
+        self.version == VERSION_PAGES
+    }
+
     /// Vérifie toutes les bornes (un manifeste est une donnée non fiable).
     pub fn valider(&self) -> Result<(), String> {
-        if self.format != FORMAT || self.version != VERSION {
-            return Err(format!("format attendu « {FORMAT} » en version {VERSION}"));
+        if self.format != FORMAT || !VERSIONS_LUES.contains(&self.version) {
+            return Err(format!(
+                "format attendu « {FORMAT} » en version {VERSION_TUILES} ou {VERSION_PAGES} (version {} lue)",
+                self.version
+            ));
         }
         if !nom_sur(&self.nom) {
             return Err("nom de carte invalide (a-z, 0-9, _ et -, 64 caractères au plus)".into());
@@ -170,6 +192,8 @@ mod tests {
         assert_eq!(m.valider(), Ok(()));
         assert_eq!(m.echantillons(), (1537, 1537));
         assert_eq!(m.tuiles(), (6, 6));
+        assert_eq!(m.pages(), (1, 1));
+        assert!(m.relief_en_pages());
         assert!(m.contient([768.0, -768.0]));
         assert!(!m.contient([769.0, 0.0]));
     }
@@ -195,6 +219,19 @@ mod tests {
             let m = Manifeste::nouveau("grande", cote);
             assert_eq!(m.resolution_relief_m, resolution, "côté {cote}");
             assert_eq!(m.valider(), Ok(()), "côté {cote}");
+        }
+    }
+
+    #[test]
+    fn versions_lues_et_pages() {
+        let mut m = Manifeste::nouveau("ok", 32_000.0);
+        assert_eq!((m.tuiles(), m.pages()), ((125, 125), (16, 16)));
+        m.version = VERSION_TUILES;
+        assert_eq!(m.valider(), Ok(()));
+        assert!(!m.relief_en_pages());
+        for v in [0, 3, 99] {
+            m.version = v;
+            assert!(m.valider().is_err(), "version {v}");
         }
     }
 

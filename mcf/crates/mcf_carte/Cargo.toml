@@ -17,6 +17,8 @@ serde.workspace = true
 serde_json.workspace = true
 # Déjà présentes dans l'arbre de dépendances (Bevy) : aucune nouvelle crate.
 png = "0.18"
+# Empreintes du journal de migration du relief (E-24). Déjà dans l'arbre (rustls / spki) : aucune nouvelle crate.
+sha2 = "0.11"
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 
 [lints]

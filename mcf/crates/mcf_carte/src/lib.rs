@@ -29,6 +29,7 @@ pub mod quartiers;
 pub mod references;
 pub mod releve;
 pub mod relief;
+pub mod relief_fichiers;
 pub mod relief_image;
 pub mod reseau;
 pub mod routes_peintes;

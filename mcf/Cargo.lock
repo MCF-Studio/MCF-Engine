@@ -5695,6 +5695,7 @@ dependencies = [
  "png",
  "serde",
  "serde_json",
+ "sha2",
  "tiny-skia",
 ]
 
