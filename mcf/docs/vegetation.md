@@ -5,7 +5,7 @@ végétation par zones et par règles, dans l'éditeur, et la même végétation
 client, collisions côté serveur). Carte cible : 32 × 32 km, proportions réelles, visée semi-réaliste
 (entre GTA IV et GTA V), **mid poly, pas de low poly**.
 
-État : V1 en revue (PR #114, crate `mcf_vegetation`, 11 tests, 0,14 ms par cellule en profil dev). V2 à V7 : à faire. Décisions prises par Engine (Aroun délègue, 2026-12-06). Rattachée à la phase 4 du
+État : V1 en revue (PR #114, crate `mcf_vegetation`, 11 tests, 0,14 ms par cellule en profil dev). V2 en revue (PR #115, `vegetation.json` + pinceaux, 18 + 127 tests ; relecture de la carte d'Aroun à faire). V3 à V7 : à faire. Décisions prises par Engine (Aroun délègue, 2026-12-06). Rattachée à la phase 4 du
 `ROADMAP.md` (« herbe en instancing GPU avec densité peinte, arbres en instances + imposteurs »).
 
 ## Décisions
@@ -88,6 +88,20 @@ espacement, pente et altitudes ; fichier de données validé, éditable dans l'�
   binaires hors git » : à corriger avant fusion.
 - Source des arbres à trancher à l'étape V3 : modèles CC0 existants s'ils tiennent le budget et le style, sinon
   création dans Blender (skills blender, porte qualité `blender-asset-qa`), livrés selon `mcf-livraison-asset`.
+
+### 8. Fichier de la carte (V2)
+- `vegetation.json` dans le dossier de la carte, à côté de `paysage.json`. **Facultatif** : absent = aucune
+  végétation ; une carte sans végétation n'écrit aucun fichier (les cartes d'avant E-23 restent identiques).
+- Contenu : `format` (`mcfvegetation`), `version` (1), `version_algorithme`, `prereglages` (par nom `[a-z0-9_]`,
+  64 octets au plus), `zones` (identifiant stable, nom du préréglage, polygone, graine, lisière, densité),
+  `pinceaux` (couche, centre, rayon 1 à 200 m, facteur 0 à 1).
+- Une carte réglée avec un algorithme plus récent que le code est **refusée** (sinon ses plantes changeraient sans
+  que personne ne le voie). Changer l'algorithme = nouvelle version + empreinte de référence mise à jour.
+- Pinceau de densité : il baisse la densité de sa couche (0 = clairière, gomme), jamais au-dessus de la zone.
+  Effet plein sur les trois quarts du rayon, fondu sur le quart extérieur. Plusieurs pinceaux : produit, dans
+  l'ordre de pose. Au plus 16 384 pinceaux, 64 par cellule de 64 m.
+- Lecture : 16 Mio au plus, liens symboliques refusés, clés en double refusées (fusion Git mal résolue), champs
+  inconnus refusés, zones et pinceaux dans les limites de la carte.
 
 ## Budgets (à valider par les bancs d'essai)
 - Arbres : 30 000 instances proches au départ, 100 000 au palier « stress » (`bancs-essai.md`) ; au-delà,
