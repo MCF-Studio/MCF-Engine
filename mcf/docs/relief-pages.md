@@ -223,7 +223,7 @@ qu'au § 1 bis. Valeurs brutes d'un seul passage chacune, données à chaud (la 
   fois : pas d'optimisation prévue.
 - Ce n'est pas la mesure à froid : elle vient à l'étape 3 (§ 8).
 
-## 7 quater. Étape 4, point 3 : outils Python adaptés (2026-12-06, ≈ 19 h 45)
+## 7 quater. Étape 4, point 3 : outils Python adaptés (2026-12-06, ≈ 19 h 25)
 
 `I:\Aa_MCF_Studio\orchestre\carte\outils\commun.py` (hors git ; ancienne version gardée à côté :
 `commun.v1-avant-e24.py`) :
