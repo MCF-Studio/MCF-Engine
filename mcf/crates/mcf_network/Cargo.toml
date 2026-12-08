@@ -44,6 +44,8 @@ insecure_dev = ["client"]
 [dev-dependencies]
 # Les tests couvrent tous les rôles.
 mcf_network = { path = ".", features = ["listen_host", "insecure_dev"] }
+# Mesure de la taille encodée (même encodage que replicon). Déjà dans l'arbre des dépendances (replicon).
+postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 
 [lints]
 workspace = true

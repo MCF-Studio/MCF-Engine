@@ -11,6 +11,7 @@
 //! - `cubes` (feature `server`) : la simulation qui fait autorité (hôte ou serveur dédié), avec validation des
 //!   demandes des clients ;
 //! - `pertinence` (feature `server`) : pertinence par client (grille spatiale, paliers de distance) ;
+//! - [`quantification`] : données répliquées en moins d'octets (position au centimètre) ;
 //! - [`session`] : assemblage des rôles (hôte joueur, invité, serveur dédié) dans une `App` Bevy ; chaque
 //!   projet y passe **son** protocole (le moteur ne connaît aucun type de jeu) ; transport UDP (hôte / invité).
 //!
@@ -26,6 +27,7 @@ pub mod cubes;
 #[cfg(feature = "server")]
 pub mod pertinence;
 pub mod protocole;
+pub mod quantification;
 pub mod session;
 
 /// lightyear, réexporté : un jeu utilise la même version que le moteur sans la déclarer (protocole, canaux,
