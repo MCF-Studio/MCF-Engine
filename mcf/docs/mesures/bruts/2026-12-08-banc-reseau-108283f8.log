@@ -1,0 +1,56 @@
+﻿[mcf-lancer] job détaché : 20261208T034535Z-MCF-Engine-108283f8 (le fermer côté PC ne l'arrête pas)
+[mcf-lancer] run 20261208T034535Z-MCF-Engine-108283f8, place slot1, 32 cœurs vus, CARGO_BUILD_JOBS=16
+[mcf-lancer] MCF-Engine = 108283f881d6a4fbcbb7e971eee8e143d509cab9
+[mcf-lancer] commande : cd mcf && git log -1 --oneline && cargo build -p mcf_network --example banc_charge --profile bench-release --locked 2>&1 | tail -1 && bash tools/banc-reseau/paliers.sh $CARGO_TARGET_DIR/bench-release/examples/banc_charge "32 60 64 80 128 256" "30 60" 30 12
+108283f88 Réseau : banc de charge, ticks hors budget et pires ticks ; clippy
+    Finished `bench-release` profile [optimized + debuginfo] target(s) in 1m 40s
+MATERIEL AMD EPYC 7452 32-Core Processor ; 32 cœurs vus ; 64 Go
+[serveur] 32 clients attendus, 30 ticks/s, port 7801
+[serveur] 32 clients connectés en 0.8 s
+RESULTAT clients=32 hz=30 duree_s=30.0 ticks=901 ticks_par_s=30.0 retards=9 tick_moy_ms=2.642 tick_p50_ms=2.305 tick_p99_ms=4.676 tick_max_ms=37.138 p99_budget_pct=14.0 hors_budget=9 pires_ms=37.1,36.5,36.3,35.8,35.4 instants_hors_budget_s=0.17,0.37,0.47,0.67,1.97,2.27,3.27,3.57,3.77 desc_ko_s_moy=12.51 desc_ko_s_min=12.50 desc_ko_s_max=12.51 desc_ip_ko_s_moy=13.35 mont_ko_s_moy=1.71 mont_ko_s_max=1.71 paquets_desc_s_moy=30.0 cpu_pct_1coeur=10.5 rss_mo=17.4 rss_max_mo=17.4 connectes_min=32 avatars=32 entrees=33518 rejetees=0
+BOTS clients=32 hz=30 crees=32 connectes=32 avatars_vus_min=32 avatars_vus_moy=32.0 avatars_vus_max=32 tours_fil_moy=1150 retards_pct=0.0
+[serveur] 60 clients attendus, 30 ticks/s, port 7802
+[serveur] 60 clients connectés en 0.7 s
+RESULTAT clients=60 hz=30 duree_s=30.0 ticks=901 ticks_par_s=30.0 retards=0 tick_moy_ms=3.577 tick_p50_ms=3.555 tick_p99_ms=5.227 tick_max_ms=7.030 p99_budget_pct=15.7 hors_budget=0 pires_ms=7.0,6.7,6.0,5.9,5.9 instants_hors_budget_s= desc_ko_s_moy=21.62 desc_ko_s_min=21.62 desc_ko_s_max=21.62 desc_ip_ko_s_moy=22.46 mont_ko_s_moy=1.72 mont_ko_s_max=1.72 paquets_desc_s_moy=30.0 cpu_pct_1coeur=14.6 rss_mo=22.2 rss_max_mo=22.2 connectes_min=60 avatars=60 entrees=63025 rejetees=0
+BOTS clients=60 hz=30 crees=60 connectes=60 avatars_vus_min=60 avatars_vus_moy=60.0 avatars_vus_max=60 tours_fil_moy=1148 retards_pct=0.0
+[serveur] 64 clients attendus, 30 ticks/s, port 7803
+[serveur] 64 clients connectés en 0.7 s
+RESULTAT clients=64 hz=30 duree_s=30.0 ticks=900 ticks_par_s=30.0 retards=0 tick_moy_ms=3.929 tick_p50_ms=3.863 tick_p99_ms=5.913 tick_max_ms=22.568 p99_budget_pct=17.7 hors_budget=0 pires_ms=22.6,22.5,7.0,6.6,6.5 instants_hors_budget_s= desc_ko_s_moy=23.08 desc_ko_s_min=23.08 desc_ko_s_max=23.08 desc_ip_ko_s_moy=23.92 mont_ko_s_moy=1.72 mont_ko_s_max=1.72 paquets_desc_s_moy=30.0 cpu_pct_1coeur=15.6 rss_mo=23.5 rss_max_mo=23.5 connectes_min=64 avatars=64 entrees=67124 rejetees=0
+BOTS clients=64 hz=30 crees=64 connectes=64 avatars_vus_min=64 avatars_vus_moy=64.0 avatars_vus_max=64 tours_fil_moy=1147 retards_pct=0.1
+[serveur] 80 clients attendus, 30 ticks/s, port 7804
+[serveur] 80 clients connectés en 0.7 s
+RESULTAT clients=80 hz=30 duree_s=30.0 ticks=901 ticks_par_s=30.0 retards=0 tick_moy_ms=4.825 tick_p50_ms=4.705 tick_p99_ms=6.895 tick_max_ms=21.639 p99_budget_pct=20.7 hors_budget=0 pires_ms=21.6,7.2,7.2,7.2,7.2 instants_hors_budget_s= desc_ko_s_moy=28.39 desc_ko_s_min=28.39 desc_ko_s_max=28.40 desc_ip_ko_s_moy=29.23 mont_ko_s_moy=1.72 mont_ko_s_max=1.72 paquets_desc_s_moy=30.0 cpu_pct_1coeur=19.4 rss_mo=27.6 rss_max_mo=27.6 connectes_min=80 avatars=80 entrees=83789 rejetees=0
+BOTS clients=80 hz=30 crees=80 connectes=80 avatars_vus_min=80 avatars_vus_moy=80.0 avatars_vus_max=80 tours_fil_moy=1149 retards_pct=0.0
+[serveur] 128 clients attendus, 30 ticks/s, port 7805
+[serveur] 128 clients connectés en 0.9 s
+RESULTAT clients=128 hz=30 duree_s=30.0 ticks=900 ticks_par_s=30.0 retards=0 tick_moy_ms=11.322 tick_p50_ms=10.830 tick_p99_ms=19.588 tick_max_ms=32.277 p99_budget_pct=58.8 hors_budget=0 pires_ms=32.3,31.3,21.7,21.3,21.1 instants_hors_budget_s= desc_ko_s_moy=45.72 desc_ko_s_min=45.67 desc_ko_s_max=45.84 desc_ip_ko_s_moy=47.40 mont_ko_s_moy=1.77 mont_ko_s_max=1.78 paquets_desc_s_moy=59.9 cpu_pct_1coeur=44.7 rss_mo=68.6 rss_max_mo=68.6 connectes_min=128 avatars=128 entrees=134181 rejetees=0
+BOTS clients=128 hz=30 crees=128 connectes=128 avatars_vus_min=128 avatars_vus_moy=128.0 avatars_vus_max=128 tours_fil_moy=1151 retards_pct=0.0
+[serveur] 256 clients attendus, 30 ticks/s, port 7806
+[serveur] 256 clients connectés en 1.7 s
+RESULTAT clients=256 hz=30 duree_s=30.0 ticks=900 ticks_par_s=30.0 retards=202 tick_moy_ms=26.925 tick_p50_ms=27.035 tick_p99_ms=39.964 tick_max_ms=69.599 p99_budget_pct=119.9 hors_budget=117 pires_ms=69.6,63.6,63.1,51.7,42.2 instants_hors_budget_s=10.88,11.48,11.95,12.11,12.35,12.65,12.69,12.75,12.82,12.98,13.11,13.31 desc_ko_s_moy=78.14 desc_ko_s_min=77.73 desc_ko_s_max=93.70 desc_ip_ko_s_moy=80.55 mont_ko_s_moy=1.72 mont_ko_s_max=1.80 paquets_desc_s_moy=85.9 cpu_pct_1coeur=112.8 rss_mo=284.5 rss_max_mo=284.5 connectes_min=234 avatars=234 entrees=236906 rejetees=0
+BOTS clients=256 hz=30 crees=256 connectes=256 avatars_vus_min=234 avatars_vus_moy=235.2 avatars_vus_max=256 tours_fil_moy=1094 retards_pct=0.0
+[serveur] 32 clients attendus, 60 ticks/s, port 7807
+[serveur] 32 clients connectés en 0.7 s
+RESULTAT clients=32 hz=60 duree_s=30.0 ticks=1801 ticks_par_s=60.0 retards=0 tick_moy_ms=2.143 tick_p50_ms=2.080 tick_p99_ms=3.585 tick_max_ms=6.789 p99_budget_pct=21.5 hors_budget=0 pires_ms=6.8,5.9,5.3,5.3,4.9 instants_hors_budget_s= desc_ko_s_moy=25.09 desc_ko_s_min=25.09 desc_ko_s_max=25.09 desc_ip_ko_s_moy=26.77 mont_ko_s_moy=3.29 mont_ko_s_max=3.29 paquets_desc_s_moy=60.0 cpu_pct_1coeur=18.6 rss_mo=18.1 rss_max_mo=18.1 connectes_min=32 avatars=32 entrees=67215 rejetees=0
+BOTS clients=32 hz=60 crees=32 connectes=32 avatars_vus_min=32 avatars_vus_moy=32.0 avatars_vus_max=32 tours_fil_moy=2292 retards_pct=0.0
+[serveur] 60 clients attendus, 60 ticks/s, port 7808
+[serveur] 60 clients connectés en 0.7 s
+RESULTAT clients=60 hz=60 duree_s=30.0 ticks=1801 ticks_par_s=60.0 retards=102 tick_moy_ms=4.561 tick_p50_ms=3.562 tick_p99_ms=49.438 tick_max_ms=55.696 p99_budget_pct=296.6 hors_budget=42 pires_ms=55.7,55.5,55.2,55.1,54.8 instants_hors_budget_s=13.40,13.50,13.60,13.90,14.20,16.09,16.20,16.30,16.40,16.50,16.60,16.69 desc_ko_s_moy=41.02 desc_ko_s_min=41.02 desc_ko_s_max=41.03 desc_ip_ko_s_moy=42.67 mont_ko_s_moy=3.27 mont_ko_s_max=3.27 paquets_desc_s_moy=58.7 cpu_pct_1coeur=30.6 rss_mo=26.9 rss_max_mo=26.9 connectes_min=60 avatars=60 entrees=121832 rejetees=0
+BOTS clients=60 hz=60 crees=60 connectes=60 avatars_vus_min=60 avatars_vus_moy=60.0 avatars_vus_max=60 tours_fil_moy=2291 retards_pct=1.4
+[serveur] 64 clients attendus, 60 ticks/s, port 7809
+[serveur] 64 clients connectés en 0.7 s
+RESULTAT clients=64 hz=60 duree_s=30.0 ticks=1801 ticks_par_s=60.0 retards=0 tick_moy_ms=3.688 tick_p50_ms=3.575 tick_p99_ms=6.699 tick_max_ms=15.728 p99_budget_pct=40.2 hors_budget=0 pires_ms=15.7,14.5,14.2,14.1,13.4 instants_hors_budget_s= desc_ko_s_moy=45.90 desc_ko_s_min=45.89 desc_ko_s_max=45.91 desc_ip_ko_s_moy=47.58 mont_ko_s_moy=3.29 mont_ko_s_max=3.29 paquets_desc_s_moy=60.0 cpu_pct_1coeur=29.5 rss_mo=26.9 rss_max_mo=26.9 connectes_min=64 avatars=64 entrees=133810 rejetees=0
+BOTS clients=64 hz=60 crees=64 connectes=64 avatars_vus_min=64 avatars_vus_moy=64.0 avatars_vus_max=64 tours_fil_moy=2291 retards_pct=0.0
+[serveur] 80 clients attendus, 60 ticks/s, port 7810
+[serveur] 80 clients connectés en 0.7 s
+RESULTAT clients=80 hz=60 duree_s=30.0 ticks=1801 ticks_par_s=60.0 retards=33 tick_moy_ms=4.739 tick_p50_ms=4.341 tick_p99_ms=14.033 tick_max_ms=54.257 p99_budget_pct=84.2 hors_budget=15 pires_ms=54.3,51.2,46.8,38.1,37.8 instants_hors_budget_s=0.87,0.96,1.06,2.46,2.57,2.77,3.07,3.16,4.56,5.76,5.96,7.36 desc_ko_s_moy=55.74 desc_ko_s_min=55.74 desc_ko_s_max=55.77 desc_ip_ko_s_moy=57.41 mont_ko_s_moy=3.28 mont_ko_s_max=3.29 paquets_desc_s_moy=59.6 cpu_pct_1coeur=35.0 rss_mo=28.4 rss_max_mo=28.4 connectes_min=80 avatars=80 entrees=164824 rejetees=0
+BOTS clients=80 hz=60 crees=80 connectes=80 avatars_vus_min=80 avatars_vus_moy=80.0 avatars_vus_max=80 tours_fil_moy=2292 retards_pct=0.8
+[serveur] 128 clients attendus, 60 ticks/s, port 7811
+[serveur] 128 clients connectés en 0.8 s
+RESULTAT clients=128 hz=60 duree_s=30.0 ticks=1762 ticks_par_s=58.7 retards=312 tick_moy_ms=13.080 tick_p50_ms=12.153 tick_p99_ms=34.905 tick_max_ms=74.643 p99_budget_pct=209.4 hors_budget=167 pires_ms=74.6,72.8,71.9,65.0,64.1 instants_hors_budget_s=1.94,2.01,2.04,2.11,2.91,2.94,3.91,3.96,4.06,4.14,4.16,4.89 desc_ko_s_moy=86.09 desc_ko_s_min=86.00 desc_ko_s_max=86.12 desc_ip_ko_s_moy=89.30 mont_ko_s_moy=3.33 mont_ko_s_max=3.36 paquets_desc_s_moy=114.7 cpu_pct_1coeur=100.4 rss_mo=80.5 rss_max_mo=80.5 connectes_min=128 avatars=128 entrees=258023 rejetees=0
+BOTS clients=128 hz=60 crees=128 connectes=128 avatars_vus_min=128 avatars_vus_moy=128.0 avatars_vus_max=128 tours_fil_moy=2298 retards_pct=1.1
+[serveur] 256 clients attendus, 60 ticks/s, port 7812
+[serveur] 256 clients connectés en 1.3 s
+RESULTAT clients=256 hz=60 duree_s=30.0 ticks=822 ticks_par_s=27.4 retards=822 tick_moy_ms=36.504 tick_p50_ms=36.130 tick_p99_ms=54.472 tick_max_ms=79.482 p99_budget_pct=326.8 hors_budget=822 pires_ms=79.5,78.7,62.1,61.3,60.1 instants_hors_budget_s=0.03,0.07,0.11,0.14,0.16,0.19,0.22,0.25,0.29,0.32,0.35,0.39 desc_ko_s_moy=84.82 desc_ko_s_min=83.52 desc_ko_s_max=87.11 desc_ip_ko_s_moy=87.12 mont_ko_s_moy=1.53 mont_ko_s_max=1.65 paquets_desc_s_moy=82.3 cpu_pct_1coeur=141.6 rss_mo=436.9 rss_max_mo=436.9 connectes_min=256 avatars=256 entrees=220503 rejetees=0
+BOTS clients=256 hz=60 crees=256 connectes=256 avatars_vus_min=256 avatars_vus_moy=256.0 avatars_vus_max=256 tours_fil_moy=2320 retards_pct=0.1
+[mcf-lancer] fin : code 0, durée 570 s, journal serveur /home/mcf-build/journaux/20261208T034535Z-MCF-Engine-108283f8.log

@@ -119,6 +119,21 @@ en ville dense, et meilleur que la solution réseau actuelle du jeu sous Godot s
 
 ## Résultats
 
+### 2026-12-08 — banc de charge réseau, test B **réduit** (serveur de build)
+
+1 serveur dédié + 32 à 256 bots UDP sur la même machine (EPYC 7452, pas le VPS, machine partagée), mouvement
+seulement, réplication tous-vers-tous, lightyear 0.31 (P0), commit `108283f88`. Détail, tableaux bruts et
+limites : [`mesures/2026-12-08-banc-reseau-charge.md`](mesures/2026-12-08-banc-reseau-charge.md).
+
+| Joueurs (30 Hz) | Tick p99 (ms) | p99 / budget | Desc. par client (ko/s) | Connectés à la fin |
+|---:|---:|---:|---:|---:|
+| 80 | 6,9 | 20,7 % | 28,4 | 80 / 80 |
+| 128 | 19,6 | 58,8 % | 45,7 | 128 / 128 |
+| 256 | 40,0 | 119,9 % | 78,1 | 234 / 256 |
+
+**Seuil du test B non atteint** dans cette configuration (sans interest management) ; la charge RP visée
+(80 joueurs, 30 Hz) passe. Test B complet (scénario RP, réseau dégradé, deux bibliothèques) : pas encore fait.
+
 ### 2026-12-04 — calibrage exploratoire de l’audit, hors tests A / B
 
 Trois passages en `bench-release`, 100 000 objets synthétiques, 20 modèles, huit matériaux, 200 lampes
@@ -138,7 +153,7 @@ pas un avant/après, aucune validation des tests A/B ni de la cible 32 km / 80 j
 Rapport détaillé, dépendances, limites et suite :
 [`audit-optimisation-2026-12-04.md`](audit-optimisation-2026-12-04.md).
 
-Les tests A et B n'ont pas encore été mesurés. Chaque campagne ajoute ici : date, commit, matériel, tableau brut,
+Les tests A et B complets n'ont pas encore été mesurés (test B réduit : 2026-12-08, ci-dessus). Chaque campagne ajoute ici : date, commit, matériel, tableau brut,
 conclusion.
 
 ### 2026-11-28 — module météo (`cargo bench-meteo`), hors tests A / B
