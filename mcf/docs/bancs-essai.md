@@ -134,6 +134,11 @@ Seuil du test B à 128 joueurs : **atteint pour des joueurs étalés** ; pour un
 et dans le bruit (le même palier sans pertinence a donné 142,9 % lors d'un passage de contrôle). 256 joueurs :
 denses hors budget ; étalés 53,7 % mais 9 déconnexions. Test B complet : pas encore fait.
 
+Suite (E31, commit `814497b6`) : foule dense de 128 joueurs, débit par client 45,8 → **16 ko/s** avec la
+pertinence, la position quantifiée au centimètre et des paliers longs (96 m : 1/6, 250 m : 1/12) ; CPU 40-50 %
+→ 30-32 % d'un cœur. p99 : non concluant (machine partagée, 39 à 138 % selon les autres jobs). Les
+déconnexions à 256 viennent du tampon UDP du serveur saturé (détail dans la page de mesures).
+
 ### 2026-12-08 — banc de charge réseau, test B **réduit** (serveur de build)
 
 1 serveur dédié + 32 à 256 bots UDP sur la même machine (EPYC 7452, pas le VPS, machine partagée), mouvement

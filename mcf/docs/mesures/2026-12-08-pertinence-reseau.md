@@ -100,6 +100,36 @@ compteur du noyau `RcvbufErrors` (datagrammes UDP jetés faute de place dans un 
   `UdpEndpoint`) ou transport UDP à nous ; grouper deux entrées par paquet (15 paquets/s par client au lieu
   de 30).
 
+## Foule dense : quantification et paliers longs (consigne E31, tâches 2 et 3)
+
+128 joueurs denses, 30 Hz, commit `814497b6`, deux tours de cinq variantes. Journal :
+[`bruts/2026-12-08-foule-dense-814497b6.log`](bruts/2026-12-08-foule-dense-814497b6.log).
+**Pas une machine au repos** : la campagne de fuzzing était finie, mais d'autres sessions avaient des jobs sur le
+serveur (charge 32 à 52 au tour 1, 22 à 26 au tour 2, notée par palier dans le journal).
+
+| Variante | Tour | Tick moy (ms) | p99 | p99 / budget | Hors budget | Desc moy (ko/s/client) | Desc max | CPU serveur | Pertes UDP du palier |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| A sans pertinence | 1 | 13,105 | 39,667 | 119,0 % | 18 | 43,82 | 43,90 | 50,3 % | 20 |
+| A sans pertinence | 2 | 10,164 | 12,950 | 38,9 % | 0 | 45,77 | 45,78 | 40,0 % | 0 |
+| B pertinence | 1 | 10,309 | 36,270 | 108,8 % | 18 | 31,57 | 38,35 | 35,1 % | 21 |
+| B pertinence | 2 | 10,329 | 16,860 | 50,6 % | 0 | 34,22 | 40,88 | 38,6 % | 18 |
+| C + quantification | 1 | 9,455 | 15,700 | 47,1 % | 0 | **18,97** | 22,44 | 35,1 % | 33 |
+| C + quantification | 2 | 9,257 | 21,847 | 65,5 % | 1 | **18,91** | 23,04 | 33,0 % | 35 |
+| D + paliers 32:1, 96:6, 250:12 | 1 | 9,772 | 35,186 | 105,6 % | 15 | 28,47 | 36,69 | 34,7 % | 0 |
+| D + paliers 32:1, 96:6, 250:12 | 2 | 8,345 | 13,598 | 40,8 % | 0 | 28,74 | 36,95 | 30,0 % | 32 |
+| E quantification + paliers longs | 1 | 8,990 | 30,341 | 91,0 % | 1 | **16,08** | 20,24 | 30,6 % | 0 |
+| E quantification + paliers longs | 2 | 9,577 | 45,950 | 137,9 % | 16 | **16,54** | 20,64 | 31,9 % | 276 |
+
+Lecture :
+- **Débit** (mesure stable d'un tour à l'autre) : 45,8 → 34 ko/s avec la pertinence, → **19 ko/s** avec la
+  quantification (−45 %), → 28,7 ko/s avec les paliers longs seuls, → **16 ko/s** avec les deux (−65 % par
+  rapport à A). Le seuil de 40 ko/s est tenu avec une marge large dès la quantification.
+- **CPU** : 40-50 % → 30-32 % d'un cœur avec E ; tick moyen 10-13 → 9 ms. Gain réel mais modeste : la
+  réplication de 128 × 128 paires reste le coût principal.
+- **p99** : ici, il dépend des autres jobs du serveur et non de la variante (A : 38,9 % puis 119 % ; E : 91 %
+  puis 138 %, avec 276 datagrammes perdus pendant ce palier). **Le critère p99 < 50 % n'est ni prouvé ni
+  réfuté** sur cette machine partagée ; il faut une mesure sur machine réservée (VPS ou serveur seul).
+
 ## Lecture
 
 - **Critère de E30 (128 joueurs, p99 < 50 % du budget, < 40 ko/s par client)** :
