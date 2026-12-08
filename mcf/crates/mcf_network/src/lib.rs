@@ -10,6 +10,7 @@
 //!   explicitement : seuls ces types circulent ;
 //! - `cubes` (feature `server`) : la simulation qui fait autorité (hôte ou serveur dédié), avec validation des
 //!   demandes des clients ;
+//! - `pertinence` (feature `server`) : pertinence par client (grille spatiale, paliers de distance) ;
 //! - [`session`] : assemblage des rôles (hôte joueur, invité, serveur dédié) dans une `App` Bevy ; chaque
 //!   projet y passe **son** protocole (le moteur ne connaît aucun type de jeu) ; transport UDP (hôte / invité).
 //!
@@ -22,6 +23,8 @@
 pub mod config;
 #[cfg(feature = "server")]
 pub mod cubes;
+#[cfg(feature = "server")]
+pub mod pertinence;
 pub mod protocole;
 pub mod session;
 
