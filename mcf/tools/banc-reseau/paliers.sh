@@ -10,6 +10,9 @@ HZS=${3:-"30 60"}
 DUREE=${4:-30}
 FILS=${5:-12}
 OPTIONS=${6:-}
+# Clé netcode du banc (serveur et bots) : tirée au hasard à chaque lancement, jamais écrite dans le dépôt.
+MCF_BANC_CLE=${MCF_BANC_CLE:-$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')}
+export MCF_BANC_CLE
 port=7800
 echo "MATERIEL $(lscpu | sed -n 's/^Model name:\s*//p') ; $(nproc) cœurs vus ; $(free -g | awk '/^Mem:/{print $2}') Go"
 for hz in $HZS; do

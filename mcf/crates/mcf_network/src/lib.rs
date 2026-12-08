@@ -11,19 +11,32 @@
 //! - `cubes` (feature `server`) : la simulation qui fait autorité (hôte ou serveur dédié), avec validation des
 //!   demandes des clients ;
 //! - `pertinence` (feature `server`) : pertinence par client (grille spatiale, paliers de distance) ;
+//! - [`jeton`] : jetons de connexion émis côté serveur (E-25) ; le client ne reçoit jamais la clé privée ;
 //! - [`quantification`] : données répliquées en moins d'octets (position au centimètre) ;
 //! - [`session`] : assemblage des rôles (hôte joueur, invité, serveur dédié) dans une `App` Bevy ; chaque
 //!   projet y passe **son** protocole (le moteur ne connaît aucun type de jeu) ; transport UDP (hôte / invité).
 //!
 //! Features : `client` (invité), `server` (serveur dédié), `listen_host` (hébergement par un joueur,
-//! implique les deux autres). Aucune par défaut.
+//! implique les deux autres), `emetteur` (émission de jetons, côté serveur seulement), `insecure_dev`
+//! (clé dans le client, profil de développement seulement). Aucune par défaut.
 //!
 //! Aucune dépendance au rendu : la crate est utilisable telle quelle par un serveur headless.
 //! Les noms et signatures pourront changer en P1 ; rien ici n'est encore une API stable.
 
+extern crate alloc;
+
+// E-25 : le mode `insecure_dev` donne la clé privée du serveur au client. Il est refusé à la compilation
+// hors profil de développement (`debug_assertions`), donc absent de tout binaire `--release` distribué.
+#[cfg(all(feature = "insecure_dev", not(debug_assertions)))]
+compile_error!(
+    "mcf_network : la feature `insecure_dev` (clé du serveur dans le client) est interdite hors profil de \
+     développement. Utiliser les jetons de connexion (module `jeton`, spec mcf/docs/reseau-jetons-connexion.md)."
+);
+
 pub mod config;
 #[cfg(feature = "server")]
 pub mod cubes;
+pub mod jeton;
 #[cfg(feature = "server")]
 pub mod pertinence;
 pub mod protocole;

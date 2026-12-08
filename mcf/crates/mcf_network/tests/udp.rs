@@ -1,5 +1,5 @@
-//! Transport UDP réel en boucle locale : un serveur (`demarrer_serveur_udp`) et un invité
-//! (`connecter_invite_udp`) dans deux `App`, de vraies sockets sur 127.0.0.1, puis un message de l'invité
+//! Transport UDP réel en boucle locale : un serveur (`demarrer_serveur_udp_jetons`) et un invité
+//! (`connecter_invite_udp_jeton`, jeton émis côté serveur) dans deux `App`, de vraies sockets sur 127.0.0.1, puis un message de l'invité
 //! reçu par l'autorité et l'état répliqué en retour. C'est le chemin d'un jeu « Héberger / Rejoindre ».
 
 use core::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -9,10 +9,11 @@ use bevy::prelude::*;
 use lightyear::prelude::*;
 use mcf_network::config::ConfigReseau;
 use mcf_network::cubes::{AutoriteCubesPlugin, StatsDemandes, creer_cubes};
+use mcf_network::jeton::EmetteurJetons;
 use mcf_network::protocole::{CanalEvenements, CouleurCube, DemandeCouleur, IdCube, ProtocolePlugin};
 use mcf_network::session::{
-    ParametresNetcode, ajouter_plugins_dedie, ajouter_plugins_invite, connecter_invite_udp,
-    demarrer_serveur_udp, duree_tick,
+    ParametresNetcode, ajouter_plugins_dedie, ajouter_plugins_invite, connecter_invite_udp_jeton,
+    demarrer_serveur_udp_jetons, duree_tick,
 };
 
 #[test]
@@ -46,8 +47,11 @@ fn hote_et_invite_sur_udp_local() {
         app.finish();
         app.cleanup();
     }
-    demarrer_serveur_udp(autorite.world_mut(), params, adresse);
-    let client = connecter_invite_udp(invite.world_mut(), params, adresse, 7).expect("client");
+    demarrer_serveur_udp_jetons(autorite.world_mut(), params, adresse, &[adresse]);
+    let (_, jeton) = EmetteurJetons::new(params, &[adresse])
+        .and_then(|e| e.emettre(b"joueur-7"))
+        .expect("jeton");
+    let client = connecter_invite_udp_jeton(invite.world_mut(), &jeton, adresse).expect("client");
 
     let mut connecte = false;
     for _ in 0..400 {

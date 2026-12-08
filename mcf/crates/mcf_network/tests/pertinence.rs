@@ -8,11 +8,12 @@ use core::time::Duration;
 use bevy::prelude::*;
 use lightyear::prelude::*;
 use mcf_network::config::ConfigReseau;
+use mcf_network::jeton::EmetteurJetons;
 use mcf_network::pertinence::{ObservateurPertinence, PertinencePlugin, PointPertinence, ReglagesPertinence};
 use mcf_network::protocole::{CouleurCube, IdCube, ProtocolePlugin};
 use mcf_network::session::{
-    ParametresNetcode, ajouter_plugins_dedie, ajouter_plugins_invite, connecter_invite_udp,
-    demarrer_serveur_udp, duree_tick,
+    ParametresNetcode, ajouter_plugins_dedie, ajouter_plugins_invite, connecter_invite_udp_jeton,
+    demarrer_serveur_udp_jetons, duree_tick,
 };
 
 fn cubes_vus(invite: &mut App) -> Vec<u16> {
@@ -81,8 +82,11 @@ fn l_invite_recoit_seulement_son_voisinage() {
     // Point d'observation du joueur (son avatar, ici non répliqué).
     let oeil = monde.spawn(PointPertinence(Vec3::ZERO)).id();
 
-    demarrer_serveur_udp(autorite.world_mut(), params, adresse);
-    let client = connecter_invite_udp(invite.world_mut(), params, adresse, 7).expect("client");
+    demarrer_serveur_udp_jetons(autorite.world_mut(), params, adresse, &[adresse]);
+    let (_, jeton) = EmetteurJetons::new(params, &[adresse])
+        .and_then(|e| e.emettre(b"joueur-7"))
+        .expect("jeton");
+    let client = connecter_invite_udp_jeton(invite.world_mut(), &jeton, adresse).expect("client");
     let mut lien = None;
     for _ in 0..400 {
         std::thread::sleep(Duration::from_millis(5));
