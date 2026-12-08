@@ -119,6 +119,21 @@ en ville dense, et meilleur que la solution réseau actuelle du jeu sous Godot s
 
 ## Résultats
 
+### 2026-12-08 — pertinence par client (interest management), test B **réduit** avant / après
+
+`mcf_network::pertinence` (grille XZ, plein débit ≤ 32 m, 1/3 ≤ 96 m, 1/6 ≤ 250 m, caché au-delà), même banc
+et même machine partagée que ci-dessous, 30 Hz, commits `edd01dfd` et `cdfc4a3e`. Détail, bruit et limites :
+[`mesures/2026-12-08-pertinence-reseau.md`](mesures/2026-12-08-pertinence-reseau.md).
+
+| 128 joueurs, 30 Hz | Tick p99 / budget | Desc. par client (ko/s) | Avatars vus par client |
+|---|---:|---:|---:|
+| Étalés sur 2 km, sans → avec | 43,2 % → **23,7 / 26,4 %** | 45,8 → **2,4 / 2,5** | 128 → 1 à 12 |
+| Foule dense, sans → avec | 47,4 % → 49,9 / 48,0 % | 45,6 → 33,7 / 32,8 | 128 → 128 (espacés) |
+
+Seuil du test B à 128 joueurs : **atteint pour des joueurs étalés** ; pour une foule dense, atteint de justesse
+et dans le bruit (le même palier sans pertinence a donné 142,9 % lors d'un passage de contrôle). 256 joueurs :
+denses hors budget ; étalés 53,7 % mais 9 déconnexions. Test B complet : pas encore fait.
+
 ### 2026-12-08 — banc de charge réseau, test B **réduit** (serveur de build)
 
 1 serveur dédié + 32 à 256 bots UDP sur la même machine (EPYC 7452, pas le VPS, machine partagée), mouvement

@@ -1,14 +1,18 @@
 //! Banc de charge réseau (test B **réduit**, voir `mcf/docs/bancs-essai.md`) : 1 serveur dédié et N bots
 //! headless sur UDP. Chaque bot pilote un avatar (marche, course, arrêt) ; le serveur valide les entrées,
-//! déplace les avatars et réplique la position de **chaque** avatar vers **tous** les clients (pas
-//! d'interest management : c'est le pire cas pour la bande passante).
+//! déplace les avatars et réplique leur position. Sans `--pertinence 1`, **chaque** avatar part vers **tous**
+//! les clients (pire cas). Avec `--pertinence 1`, la pertinence par client du moteur
+//! (`mcf_network::pertinence`, réglages par défaut) filtre et espace les envois selon la distance.
+//!
+//! Placement de départ : grille de 4 m autour de l'origine (place très chargée, défaut), ou
+//! `--etalement <m>` : positions pseudo-aléatoires dans un carré de ce côté.
 //!
 //! Ce banc ne couvre pas tout le test B : pas de conduite, de bâtiment, de chat ni d'échange d'objet, pas de
 //! réseau dégradé, une seule bibliothèque (`lightyear`). Il mesure le coût de base du serveur.
 //!
 //! Deux processus, sur la même machine :
 //! ```text
-//! cargo run -p mcf_network --example banc_charge --profile bench-release -- serveur --clients 32 --hz 30 --port 7777
+//! cargo run -p mcf_network --example banc_charge --profile bench-release -- serveur --clients 32 --hz 30 --port 7777 [--pertinence 1] [--etalement 2000]
 //! cargo run -p mcf_network --example banc_charge --profile bench-release -- bots --clients 32 --hz 30 --port 7777
 //! ```
 //! Le serveur attend les N clients, chauffe, mesure, écrit une ligne `RESULTAT` et s'arrête. Les bots
@@ -27,6 +31,9 @@ use lightyear::connection::ConnectionSystems;
 use lightyear::link::{Link, LinkSystems};
 use lightyear::prelude::*;
 use mcf_network::config::ConfigReseau;
+use mcf_network::pertinence::{
+    ObservateurPertinence, PertinencePlugin, PointPertinence, ReglagesPertinence, StatsPertinence,
+};
 use mcf_network::session::{
     ParametresNetcode, ajouter_plugins_dedie, ajouter_plugins_invite, connecter_invite_udp,
     demarrer_serveur_udp, duree_tick,
@@ -94,6 +101,8 @@ struct Args {
     attente_max: f64,
     duree_max: f64,
     fils: usize,
+    pertinence: bool,
+    etalement: f32,
 }
 
 fn lire_args() -> Result<Args, String> {
@@ -112,6 +121,8 @@ fn lire_args() -> Result<Args, String> {
         attente_max: 60.0,
         duree_max: 120.0,
         fils: 12,
+        pertinence: false,
+        etalement: 0.0,
     };
     while let Some(cle) = it.next() {
         let val = it.next().ok_or_else(|| format!("valeur manquante après {cle}"))?;
@@ -128,6 +139,8 @@ fn lire_args() -> Result<Args, String> {
             "--attente-max" => a.attente_max = nombre(&val)?,
             "--duree-max" => a.duree_max = nombre(&val)?,
             "--fils" => a.fils = nombre(&val)? as usize,
+            "--pertinence" => a.pertinence = nombre(&val)? != 0.0,
+            "--etalement" => a.etalement = nombre(&val)? as f32,
             _ => return Err(format!("option inconnue : {cle}")),
         }
     }
@@ -137,6 +150,13 @@ fn lire_args() -> Result<Args, String> {
     }
     if !(1.0..=240.0).contains(&a.hz) {
         return Err(format!("--hz : 1 à 240 (reçu {})", a.hz));
+    }
+    if !(0.0..=2.0 * DEMI_ZONE).contains(&a.etalement) {
+        return Err(format!(
+            "--etalement : 0 à {} m (reçu {})",
+            2.0 * DEMI_ZONE,
+            a.etalement
+        ));
     }
     a.fils = a.fils.clamp(1, a.clients);
     Ok(a)
@@ -200,6 +220,10 @@ struct StatsServeur {
 #[derive(Resource)]
 struct PasBanc(f32);
 
+/// Côté du carré de départ (m) ; 0 = grille de 4 m autour de l'origine.
+#[derive(Resource)]
+struct Etalement(f32);
+
 struct AutoriteBanc;
 
 impl Plugin for AutoriteBanc {
@@ -227,6 +251,7 @@ fn creer_avatar(
     trigger: On<Add<Connected>>,
     liens: Query<(), With<LinkOf>>,
     mut stats: ResMut<StatsServeur>,
+    etalement: Res<Etalement>,
     mut commands: Commands,
 ) {
     if !liens.contains(trigger.entity) {
@@ -234,17 +259,26 @@ fn creer_avatar(
     }
     let id = stats.prochain_id;
     stats.prochain_id += 1;
-    // Placement en grille de 4 m autour de l'origine : une place très chargée (pire cas du test B).
-    let x = (id % 16) as f32 * 4.0 - 32.0;
-    let z = (id / 16) as f32 * 4.0 - 32.0;
+    let (x, z) = if etalement.0 > 0.0 {
+        // Positions pseudo-aléatoires reproductibles dans le carré de départ.
+        let mut h = Hasard(0x51_7CC1_B727_220A ^ (u64::from(id) + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let u = |h: &mut Hasard| (h.suivant() % 1_000_000) as f32 / 1_000_000.0 - 0.5;
+        (u(&mut h) * etalement.0, u(&mut h) * etalement.0)
+    } else {
+        // Placement en grille de 4 m autour de l'origine : une place très chargée (pire cas du test B).
+        ((id % 16) as f32 * 4.0 - 32.0, (id / 16) as f32 * 4.0 - 32.0)
+    };
     let avatar = commands
         .spawn((
             IdAvatar(id),
             PositionBanc([x, 0.0, z]),
+            PointPertinence(Vec3::new(x, 0.0, z)),
             Replicate::to_clients(NetworkTarget::All),
         ))
         .id();
+    // L'observateur est ignoré sans `PertinencePlugin` (`--pertinence 0`).
     commands.entity(trigger.entity).insert((
+        ObservateurPertinence(avatar),
         AvatarDuLien(avatar),
         EntreeCourante::default(),
         Compteurs::default(),
@@ -278,11 +312,11 @@ fn lire_entrees(
 
 fn deplacer_avatars(
     liens: Query<(&AvatarDuLien, &EntreeCourante)>,
-    mut avatars: Query<&mut PositionBanc>,
+    mut avatars: Query<(&mut PositionBanc, &mut PointPertinence)>,
     pas: Res<PasBanc>,
 ) {
     for (avatar, entree) in &liens {
-        let Ok(mut position) = avatars.get_mut(avatar.0) else {
+        let Ok((mut position, mut point)) = avatars.get_mut(avatar.0) else {
             continue;
         };
         let [dx, dz] = entree.0.dir;
@@ -302,6 +336,7 @@ fn deplacer_avatars(
         let p = &mut position.0;
         p[0] = (p[0] + f32::from(dx) * vitesse * norme * pas.0).clamp(-DEMI_ZONE, DEMI_ZONE);
         p[2] = (p[2] + f32::from(dz) * vitesse * norme * pas.0).clamp(-DEMI_ZONE, DEMI_ZONE);
+        point.0 = Vec3::from_array(*p);
     }
 }
 
@@ -375,6 +410,7 @@ fn serveur(a: &Args) -> i32 {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins);
     app.insert_resource(PasBanc(pas.as_secs_f32()));
+    app.insert_resource(Etalement(a.etalement));
     if let Err(e) = ajouter_plugins_dedie(
         &mut app,
         &ConfigReseau::dedie_exclusif(),
@@ -383,6 +419,9 @@ fn serveur(a: &Args) -> i32 {
     ) {
         eprintln!("serveur : {e}");
         return 1;
+    }
+    if a.pertinence {
+        app.add_plugins(PertinencePlugin(ReglagesPertinence::default()));
     }
     app.finish();
     app.cleanup();
@@ -407,6 +446,8 @@ fn serveur(a: &Args) -> i32 {
     let mut cpu_debut = 0.0;
     let mut connectes_min = usize::MAX;
     let mut tour = 0u64;
+    // Paires (client, avatar) à portée et à plein débit, cumulées sur la mesure.
+    let (mut paires, mut paires_plein) = (0u64, 0u64);
     loop {
         prochaine += pas;
         let t0 = Instant::now();
@@ -450,6 +491,10 @@ fn serveur(a: &Args) -> i32 {
             }
             _ => {
                 durees_ms.push(d.as_secs_f64() * 1000.0);
+                if let Some(s) = app.world().get_resource::<StatsPertinence>() {
+                    paires += s.paires as u64;
+                    paires_plein += s.paires_plein_debit as u64;
+                }
                 if d > pas {
                     instants_hors_budget.push(debut_phase.elapsed().as_secs_f64());
                 }
@@ -515,15 +560,20 @@ fn serveur(a: &Args) -> i32 {
     let min = |v: &[f64]| v.iter().copied().fold(f64::NAN, f64::min);
     let avatars = app.world_mut().query::<&IdAvatar>().iter(app.world()).count();
     let stats = app.world().resource::<StatsServeur>();
+    let n_ticks = tries.len().max(1) as f64;
 
     println!(
-        "RESULTAT clients={} hz={} duree_s={:.1} ticks={} ticks_par_s={:.1} retards={} \
+        "RESULTAT clients={} hz={} pertinence={} etalement_m={} paires_moy={:.0} paires_plein_moy={:.0} duree_s={:.1} ticks={} ticks_par_s={:.1} retards={} \
          tick_moy_ms={:.3} tick_p50_ms={:.3} tick_p99_ms={:.3} tick_max_ms={:.3} p99_budget_pct={:.1} hors_budget={} pires_ms={} instants_hors_budget_s={} \
          desc_ko_s_moy={:.2} desc_ko_s_min={:.2} desc_ko_s_max={:.2} desc_ip_ko_s_moy={:.2} \
          mont_ko_s_moy={:.2} mont_ko_s_max={:.2} paquets_desc_s_moy={:.1} \
          cpu_pct_1coeur={:.1} rss_mo={:.1} rss_max_mo={:.1} connectes_min={} avatars={} entrees={} rejetees={}",
         a.clients,
         a.hz,
+        u8::from(a.pertinence),
+        a.etalement,
+        paires as f64 / n_ticks,
+        paires_plein as f64 / n_ticks,
         duree,
         tries.len(),
         tries.len() as f64 / duree,
