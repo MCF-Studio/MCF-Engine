@@ -1,0 +1,50 @@
+[mcf-lancer] les 2 places sont prises : attente de la première libre...
+[mcf-lancer] run 20261208T053207Z-MCF-Engine-cdfc4a3e, place slot2, 32 cœurs vus, CARGO_BUILD_JOBS=16
+[mcf-lancer] MCF-Engine = cdfc4a3e998fc8c26a910e705c0d02ce8b3e4317
+[mcf-lancer] commande : cd mcf && cargo fmt --check -p mcf_network && echo FMT_OK; cargo clippy -p mcf_network --all-targets -- -D warnings 2>&1 | grep -E "^error|-->" | head -20; cargo test -p mcf_network 2>&1 | grep -E "test result|FAILED|panicked" | head; cargo build -p mcf_network --example banc_charge --profile bench-release 2>&1 | tail -1; BIN=$CARGO_TARGET_DIR/bench-release/examples/banc_charge; uptime; for opt in "--pertinence 1" "--pertinence 1 --etalement 2000"; do echo "OPTIONS $opt"; bash tools/banc-reseau/paliers.sh $BIN "64 128 256" "30" 30 12 "$opt"; done; echo "OPTIONS --pertinence 0 (contrôle du bruit)"; bash tools/banc-reseau/paliers.sh $BIN "128" "30" 30 12 "--pertinence 0"; uptime
+FMT_OK
+  --> Cargo.toml:42:1
+  --> crates/mcf_paste/Cargo.toml
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.36s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+    Finished `bench-release` profile [optimized + debuginfo] target(s) in 31.47s
+ 05:52:16 up  3:16,  0 user,  load average: 24.98, 31.10, 30.89
+OPTIONS --pertinence 1
+MATERIEL AMD EPYC 7452 32-Core Processor ; 32 cœurs vus ; 64 Go
+[serveur] 64 clients attendus, 30 ticks/s, port 7801
+[serveur] 64 clients connectés en 0.7 s
+RESULTAT clients=64 hz=30 pertinence=1 etalement_m=0 paires_moy=4096 paires_plein_moy=2502 duree_s=30.0 ticks=901 ticks_par_s=30.0 retards=0 tick_moy_ms=3.786 tick_p50_ms=3.747 tick_p99_ms=5.619 tick_max_ms=6.309 p99_budget_pct=16.9 hors_budget=0 pires_ms=6.3,6.0,5.8,5.8,5.8 instants_hors_budget_s= desc_ko_s_moy=17.37 desc_ko_s_min=13.24 desc_ko_s_max=20.29 desc_ip_ko_s_moy=18.21 mont_ko_s_moy=1.72 mont_ko_s_max=1.72 paquets_desc_s_moy=30.0 cpu_pct_1coeur=14.9 rss_mo=23.4 rss_max_mo=23.4 connectes_min=64 avatars=64 entrees=67254 rejetees=0
+BOTS clients=64 hz=30 crees=64 connectes=64 avatars_vus_min=64 avatars_vus_moy=64.0 avatars_vus_max=64 tours_fil_moy=1148 retards_pct=0.0
+[serveur] 128 clients attendus, 30 ticks/s, port 7802
+[serveur] 128 clients connectés en 0.9 s
+RESULTAT clients=128 hz=30 pertinence=1 etalement_m=0 paires_moy=16384 paires_plein_moy=8759 duree_s=30.0 ticks=900 ticks_par_s=30.0 retards=1 tick_moy_ms=10.123 tick_p50_ms=9.806 tick_p99_ms=16.000 tick_max_ms=34.157 p99_budget_pct=48.0 hors_budget=1 pires_ms=34.2,26.4,21.1,16.7,16.6 instants_hors_budget_s=29.43 desc_ko_s_moy=32.81 desc_ko_s_min=18.99 desc_ko_s_max=39.75 desc_ip_ko_s_moy=33.90 mont_ko_s_moy=1.73 mont_ko_s_max=1.76 paquets_desc_s_moy=39.0 cpu_pct_1coeur=38.0 rss_mo=57.2 rss_max_mo=57.2 connectes_min=128 avatars=128 entrees=133240 rejetees=0
+BOTS clients=128 hz=30 crees=128 connectes=128 avatars_vus_min=128 avatars_vus_moy=128.0 avatars_vus_max=128 tours_fil_moy=1151 retards_pct=0.0
+[serveur] 256 clients attendus, 30 ticks/s, port 7803
+[serveur] 256 clients connectés en 1.9 s
+RESULTAT clients=256 hz=30 pertinence=1 etalement_m=0 paires_moy=65536 paires_plein_moy=26335 duree_s=30.0 ticks=890 ticks_par_s=29.7 retards=728 tick_moy_ms=32.587 tick_p50_ms=32.274 tick_p99_ms=49.603 tick_max_ms=60.265 p99_budget_pct=148.8 hors_budget=391 pires_ms=60.3,58.2,56.5,56.4,54.5 instants_hors_budget_s=0.04,0.14,0.24,0.54,0.94,1.64,1.94,2.04,2.24,2.94,3.14,3.24 desc_ko_s_moy=65.49 desc_ko_s_min=47.55 desc_ko_s_max=82.10 desc_ip_ko_s_moy=67.45 mont_ko_s_moy=1.54 mont_ko_s_max=1.68 paquets_desc_s_moy=69.9 cpu_pct_1coeur=123.1 rss_mo=268.0 rss_max_mo=268.0 connectes_min=256 avatars=256 entrees=226790 rejetees=0
+BOTS clients=256 hz=30 crees=256 connectes=256 avatars_vus_min=256 avatars_vus_moy=256.0 avatars_vus_max=256 tours_fil_moy=1179 retards_pct=0.0
+OPTIONS --pertinence 1 --etalement 2000
+MATERIEL AMD EPYC 7452 32-Core Processor ; 32 cœurs vus ; 64 Go
+[serveur] 64 clients attendus, 30 ticks/s, port 7801
+[serveur] 64 clients connectés en 0.7 s
+RESULTAT clients=64 hz=30 pertinence=1 etalement_m=2000 paires_moy=223 paires_plein_moy=67 duree_s=30.0 ticks=901 ticks_par_s=30.0 retards=0 tick_moy_ms=3.228 tick_p50_ms=2.930 tick_p99_ms=20.843 tick_max_ms=25.139 p99_budget_pct=62.5 hors_budget=0 pires_ms=25.1,24.5,22.6,22.5,22.1 instants_hors_budget_s= desc_ko_s_moy=2.16 desc_ko_s_min=1.79 desc_ko_s_max=2.44 desc_ip_ko_s_moy=3.00 mont_ko_s_moy=1.66 mont_ko_s_max=1.71 paquets_desc_s_moy=30.0 cpu_pct_1coeur=12.1 rss_mo=17.9 rss_max_mo=17.9 connectes_min=64 avatars=64 entrees=66986 rejetees=0
+BOTS clients=64 hz=30 crees=64 connectes=64 avatars_vus_min=1 avatars_vus_moy=3.4 avatars_vus_max=6 tours_fil_moy=1149 retards_pct=0.0
+[serveur] 128 clients attendus, 30 ticks/s, port 7802
+[serveur] 128 clients connectés en 0.9 s
+RESULTAT clients=128 hz=30 pertinence=1 etalement_m=2000 paires_moy=831 paires_plein_moy=138 duree_s=30.0 ticks=901 ticks_par_s=30.0 retards=0 tick_moy_ms=5.804 tick_p50_ms=5.789 tick_p99_ms=8.802 tick_max_ms=9.250 p99_budget_pct=26.4 hors_budget=0 pires_ms=9.2,9.1,9.0,9.0,8.9 instants_hors_budget_s= desc_ko_s_moy=2.52 desc_ko_s_min=1.97 desc_ko_s_max=3.16 desc_ip_ko_s_moy=3.35 mont_ko_s_moy=1.68 mont_ko_s_max=1.72 paquets_desc_s_moy=30.0 cpu_pct_1coeur=23.2 rss_mo=23.5 rss_max_mo=23.5 connectes_min=128 avatars=128 entrees=133004 rejetees=0
+BOTS clients=128 hz=30 crees=128 connectes=128 avatars_vus_min=1 avatars_vus_moy=6.5 avatars_vus_max=12 tours_fil_moy=1152 retards_pct=0.0
+[serveur] 256 clients attendus, 30 ticks/s, port 7803
+[serveur] 256 clients connectés en 1.4 s
+RESULTAT clients=256 hz=30 pertinence=1 etalement_m=2000 paires_moy=2980 paires_plein_moy=294 duree_s=30.0 ticks=900 ticks_par_s=30.0 retards=0 tick_moy_ms=12.619 tick_p50_ms=12.458 tick_p99_ms=17.904 tick_max_ms=32.644 p99_budget_pct=53.7 hors_budget=0 pires_ms=32.6,24.2,19.8,18.7,18.6 instants_hors_budget_s= desc_ko_s_moy=3.22 desc_ko_s_min=1.99 desc_ko_s_max=7.23 desc_ip_ko_s_moy=4.06 mont_ko_s_moy=1.59 mont_ko_s_max=1.72 paquets_desc_s_moy=29.9 cpu_pct_1coeur=49.4 rss_mo=40.0 rss_max_mo=40.0 connectes_min=247 avatars=247 entrees=244748 rejetees=0
+BOTS clients=256 hz=30 crees=256 connectes=256 avatars_vus_min=2 avatars_vus_moy=11.9 avatars_vus_max=23 tours_fil_moy=1165 retards_pct=0.0
+OPTIONS --pertinence 0 (contrôle du bruit)
+MATERIEL AMD EPYC 7452 32-Core Processor ; 32 cœurs vus ; 64 Go
+[serveur] 128 clients attendus, 30 ticks/s, port 7801
+[serveur] 128 clients connectés en 0.9 s
+RESULTAT clients=128 hz=30 pertinence=0 etalement_m=0 paires_moy=0 paires_plein_moy=0 duree_s=30.0 ticks=901 ticks_par_s=30.0 retards=35 tick_moy_ms=11.563 tick_p50_ms=10.173 tick_p99_ms=47.621 tick_max_ms=52.786 p99_budget_pct=142.9 hors_budget=35 pires_ms=52.8,52.6,49.4,49.1,48.7 instants_hors_budget_s=17.57,17.66,17.87,17.97,18.27,18.37,19.46,19.57,19.77,19.86,20.07,20.17 desc_ko_s_moy=44.01 desc_ko_s_min=43.98 desc_ko_s_max=44.10 desc_ip_ko_s_moy=45.65 mont_ko_s_moy=1.76 mont_ko_s_max=1.77 paquets_desc_s_moy=58.6 cpu_pct_1coeur=40.8 rss_mo=61.3 rss_max_mo=61.3 connectes_min=128 avatars=128 entrees=133709 rejetees=0
+BOTS clients=128 hz=30 crees=128 connectes=128 avatars_vus_min=128 avatars_vus_moy=128.0 avatars_vus_max=128 tours_fil_moy=1152 retards_pct=0.0
+ 05:56:52 up  3:21,  0 user,  load average: 25.25, 28.09, 29.62
+[mcf-lancer] fin : code 0, durée 318 s, journal serveur /home/mcf-build/journaux/20261208T053207Z-MCF-Engine-cdfc4a3e.log

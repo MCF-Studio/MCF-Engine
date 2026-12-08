@@ -1,0 +1,92 @@
+# 2026-12-08 — Pertinence par client (interest management), banc réseau avant / après
+
+Consigne C-2026-12-08-E30. Mesures brutes, même mauvaises. Journaux complets :
+[`bruts/2026-12-08-pertinence-edd01dfd.log`](bruts/2026-12-08-pertinence-edd01dfd.log) (passage 1) et
+[`bruts/2026-12-08-pertinence-cdfc4a3e.log`](bruts/2026-12-08-pertinence-cdfc4a3e.log) (passage 2).
+
+## Ce qui a changé
+
+`mcf_network::pertinence` (feature `server`) :
+- grille spatiale du plan XZ (cellules de 64 m) ; chaque lien client porte un `ObservateurPertinence` qui
+  pointe sur son avatar ;
+- paliers de distance : **plein débit jusqu'à 32 m, 1 tick sur 3 jusqu'à 96 m, 1 sur 6 jusqu'à 250 m, caché
+  au-delà** (l'entité est supprimée chez le client) ;
+- visibilité : filtre manuel de lightyear (`VisibilityExt`) ; période : priorité de replicon (`PriorityMap`
+  du lien, 1/période) ;
+- une entité nouvelle est cachée à tous les observateurs dès sa création, puis montrée à ceux qui sont à
+  portée ; un observateur nouveau ne reçoit d'abord rien, puis son voisinage ;
+- passage 2 (`cdfc4a3e`) : voisinage recalculé un tick sur 3 au lieu de chaque tick.
+
+Tests : 7 tests unitaires (entrée et sortie de zone, changement de palier, téléport de l'observateur et
+d'une entité, bord de cellule, positions absurdes, réglages invalides) et 1 test UDP de bout en bout
+(`tests/pertinence.rs` : l'invité reçoit son voisinage seulement, puis le nouveau après un téléport ; un cube
+créé loin n'arrive jamais).
+
+## Montage
+
+Même banc que [`2026-12-08-banc-reseau-charge.md`](2026-12-08-banc-reseau-charge.md) (test B **réduit** :
+mouvement seulement, 1 serveur + N bots UDP sur la même machine, 12 fils de bots, 5 s de chauffe, 30 s de
+mesure, 30 ticks/s), avec deux options nouvelles :
+- `--pertinence 0|1` : sans / avec la pertinence (même binaire pour l'avant et l'après) ;
+- `--etalement <m>` : 0 = grille de 4 m autour de l'origine (**foule dense** : tous les joueurs restent à
+  moins de 250 m les uns des autres pendant toute la mesure) ; 2000 = départ pseudo-aléatoire dans un
+  carré de 2 km (**joueurs étalés**).
+
+Machine : AMD EPYC 7452 (32 cœurs vus), 64 Go, serveur de build **partagé** (pas le VPS, pas au repos :
+charge système 25 à 32 pendant les mesures, avec la campagne de fuzzing sur 8 cœurs, d'autres builds et
+Blender). Profil `bench-release`.
+
+## Résultats bruts (30 ticks/s)
+
+«Paires» = paires (client, avatar) à portée, moyenne par tick ; «plein» = parmi elles, à plein débit.
+
+### Foule dense (étalement 0)
+
+| Joueurs | Pertinence | Passage | Tick moy (ms) | p99 | max | p99 / budget | Hors budget | Desc moy (ko/s/client) | Desc min / max | CPU serveur | RSS (Mo) | Paires / plein |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---|
+| 64 | non | 1 | 3,626 | 4,782 | 6,449 | 14,3 % | 0 | 23,07 | 23,05 / 23,14 | 14,4 % | 23,7 | — |
+| 64 | oui | 1 | 4,452 | 6,172 | 13,213 | 18,5 % | 0 | 18,09 | 12,21 / 20,80 | 17,3 % | 24,0 | 4096 / 2517 |
+| 64 | oui (1 sur 3) | 2 | 3,786 | 5,619 | 6,309 | 16,9 % | 0 | 17,37 | 13,24 / 20,29 | 14,9 % | 23,4 | 4096 / 2502 |
+| 128 | non | 1 | 10,597 | 15,787 | 20,397 | 47,4 % | 0 | **45,63** | 45,51 / 45,68 | 42,0 % | 72,5 | — |
+| 128 | oui | 1 | 10,450 | 16,617 | 31,971 | 49,9 % | 0 | 33,68 | 21,45 / 40,76 | 37,5 % | 60,5 | 16384 / 9057 |
+| 128 | oui (1 sur 3) | 2 | 10,123 | 16,000 | 34,157 | **48,0 %** | 1 | **32,81** | 18,99 / 39,75 | 38,0 % | 57,2 | 16384 / 8759 |
+| 256 | non | 1 | 31,152 | 53,462 | 72,964 | 160,4 % | 323 | 84,69 | 84,15 / 88,83 | 125,5 % | 330,2 | — |
+| 256 | oui | 1 | 40,997 | 56,018 | 77,473 | 168,1 % | 692 | 60,94 | 48,29 / 74,74 | 124,2 % | 312,6 | 65536 / 29014 |
+| 256 | oui (1 sur 3) | 2 | 32,587 | 49,603 | 60,265 | 148,8 % | 391 | 65,49 | 47,55 / 82,10 | 123,1 % | 268,0 | 65536 / 26335 |
+| 128 | non (contrôle du bruit) | 2 | 11,563 | 47,621 | 52,786 | **142,9 %** | 35 | 44,01 | 43,98 / 44,10 | 40,8 % | 61,3 | — |
+
+### Joueurs étalés (2 km)
+
+| Joueurs | Pertinence | Passage | Tick moy (ms) | p99 | max | p99 / budget | Hors budget | Desc moy (ko/s/client) | CPU serveur | Avatars vus par bot (min / moy / max) |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 64 | non | 1 | 3,611 | 4,843 | 5,577 | 14,5 % | 0 | 23,08 | 14,3 % | 64 / 64 / 64 |
+| 64 | oui | 1 | 3,359 | 4,167 | 4,795 | 12,5 % | 0 | 2,20 | 13,2 % | 1 / 3,4 / 6 |
+| 128 | non | 1 | 10,572 | 14,387 | 20,527 | 43,2 % | 0 | 45,80 | 42,2 % | 128 / 128 / 128 |
+| 128 | oui | 1 | 5,817 | 7,896 | 14,182 | **23,7 %** | 0 | **2,44** | 21,7 % | 1 / 6,7 / 12 |
+| 256 | non | 1 | 35,501 | 51,943 | 66,808 | 155,8 % | 580 | 83,27 | 143,1 % | 256 / 256 / 256 |
+| 256 | oui | 1 | **échec de connexion : 224 / 256 connectés après 60 s** (bots : 242 vus connectés) | | | | | | | |
+| 64 | oui (1 sur 3) | 2 | 3,228 | 20,843 | 25,139 | 62,5 % | 0 | 2,16 | 12,1 % | 1 / 3,4 / 6 |
+| 128 | oui (1 sur 3) | 2 | 5,804 | 8,802 | 9,250 | **26,4 %** | 0 | **2,52** | 23,2 % | 1 / 6,5 / 12 |
+| 256 | oui (1 sur 3) | 2 | 12,619 | 17,904 | 32,644 | 53,7 % | 0 | 3,22 | 49,4 % | 2 / 11,9 / 23 (247 connectés au minimum) |
+
+## Lecture
+
+- **Critère de E30 (128 joueurs, p99 < 50 % du budget, < 40 ko/s par client)** :
+  - joueurs étalés : **atteint largement** (p99 23,7 et 26,4 %, 2,4 à 2,5 ko/s ; avant : 43,2 %, 45,8 ko/s).
+    Chaque bot voit 1 à 12 avatars au lieu de 128 ;
+  - foule dense : **atteint de justesse, dans le bruit** (p99 49,9 puis 48,0 %, 33,7 puis 32,8 ko/s). Le débit
+    baisse d'un quart ; le CPU du serveur ne baisse presque pas (42 % → 38 % d'un cœur). Le contrôle du bruit
+    (même configuration sans pertinence, passage 2) donne 142,9 % à cause d'une rafale de ticks à 50 ms
+    pendant 3 s : sur ce serveur partagé, un p99 proche de 50 % n'est **pas** une preuve.
+- Dans la foule dense, tous les joueurs sont à moins de 250 m : la pertinence ne cache rien, elle espace
+  seulement les envois lointains. Le coût restant est la réplication elle-même (replicon et netcode
+  parcourent chaque paire client × entité à chaque tick). Recalculer le voisinage un tick sur 3 au lieu de
+  chaque tick ne change presque rien : ce calcul n'est pas le goulot.
+- 256 joueurs : denses, toujours hors budget (149 à 168 %, avant 160 %) ; étalés, 53,7 % et 3,2 ko/s, mais
+  9 clients sur 256 déconnectés (247 au minimum), et le passage 1 n'a pas réussi à connecter les 256 en 60 s
+  (224). Sans pertinence et étalés, les 256 se connectent. Cause non trouvée (connexions en rafale sur un
+  serveur chargé, ou coût de la vue initiale de chaque nouvel observateur) : à étudier avant de viser 256.
+- Pistes pour la foule dense, non faites : compression des positions (quantification, deltas), envoi
+  groupé des avatars proches, période plus longue au-delà de 32 m, mesure du coût de replicon par paire.
+- Pas mesuré : réseau dégradé, test B complet (conduite, bâtiments, chat), deuxième bibliothèque, VPS de
+  production, machine au repos.
