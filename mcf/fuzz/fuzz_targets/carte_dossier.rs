@@ -57,7 +57,9 @@ fn base() -> &'static Base {
         let modele = racine.join("modele");
         fs::create_dir_all(&modele).expect("dossier du modèle");
         let mut carte = mcf_carte::carte_de_test::construire().expect("carte de test");
-        carte.enregistrer(Some(&modele)).expect("enregistrer la carte de test");
+        carte
+            .enregistrer(Some(&modele))
+            .expect("enregistrer la carte de test");
         let mut fichiers = Vec::new();
         lister(&modele, &modele, &mut fichiers);
         assert!(!fichiers.is_empty(), "carte de test vide");
