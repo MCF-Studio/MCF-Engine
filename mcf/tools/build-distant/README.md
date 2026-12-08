@@ -12,9 +12,11 @@ Garder les deux identiques.
 |---|---|---|
 | `mcf-distant.ps1` | PC (PowerShell 5.1) | Pousse le commit exact vers le serveur, lance la commande, écrit le journal local. |
 | `serveur/mcf-lancer` | serveur (`~/bin/mcf-lancer`) | Se détache, prend une place libre, prépare l'arbre au commit voulu, lance la commande. |
+| `serveur/1-durcir.sh` … `4-blender.sh` | serveur (compte admin) | Réinstallation d'une instance neuve : durcissement SSH et compte `mcf-build`, outils, dépôts nus, Blender. Procédure : `serveur/README.md`. |
+| `serveur/essai-cycles-gpu.py` | serveur | Essai : Cycles voit-il le GPU, temps de rendu. |
+| `filet-rapatriement.ps1` | PC | Filet : copie les résultats du serveur vers le PC toutes les 10 min, jusqu'à l'heure de fin des crédits. |
 
-Pas encore versionnés (copie de travail seulement) : scripts d'installation du serveur `serveur/1-durcir.sh` à
-`4-blender.sh`, `filet-rapatriement.ps1`.
+`1-durcir.sh` contient la clé **publique** admin (pas un secret). L'adresse du serveur est remplacée par `<ip>`.
 
 ## Utilisation
 
