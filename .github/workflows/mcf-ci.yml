@@ -1,5 +1,6 @@
-# CI de MCF Engine : uniquement notre workspace (mcf/). La CI de Bevy a été retirée (énorme, et payante en
-# dépôt privé). Actions épinglées sur un commit (chaîne d'approvisionnement), version en commentaire.
+# CI de MCF Engine : uniquement notre workspace (mcf/). La CI de Bevy a été retirée (énorme, sans rapport avec
+# notre code). Dépôt PUBLIC : aucun secret, aucune clé (même de test) ni IP dans le dépôt ou les journaux de CI.
+# Actions épinglées sur un commit (chaîne d'approvisionnement), version en commentaire.
 name: MCF CI
 
 on:
