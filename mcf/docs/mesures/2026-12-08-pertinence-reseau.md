@@ -69,6 +69,31 @@ Blender). Profil `bench-release`.
 | 128 | oui (1 sur 3) | 2 | 5,804 | 8,802 | 9,250 | **26,4 %** | 0 | **2,52** | 23,2 % | 1 / 6,5 / 12 |
 | 256 | oui (1 sur 3) | 2 | 12,619 | 17,904 | 32,644 | 53,7 % | 0 | 3,22 | 49,4 % | 2 / 11,9 / 23 (247 connectés au minimum) |
 
+## Déconnexions à 256 joueurs (consigne E31, tâche 1)
+
+Diagnostic avec un journal de chaque déconnexion (instant, raison netcode, côté serveur et côté bot) et le
+compteur du noyau `RcvbufErrors` (datagrammes UDP jetés faute de place dans un tampon de réception). Journal :
+[`bruts/2026-12-08-deconnexions-3c6ff1e5.log`](bruts/2026-12-08-deconnexions-3c6ff1e5.log).
+
+- **Cause constatée : le tampon de réception UDP du serveur déborde.** `ss -u -m` pendant un palier de 256
+  joueurs : socket du serveur `rb212992` (208 Kio, valeur par défaut), **`d1971`** pertes en cours de palier ;
+  les 256 sockets des bots : 0 perte. `RcvbufErrors` du conteneur : +13 500 sur trois paliers de 256.
+  Ordre de grandeur : 256 clients × 30 paquets/s = 7 680 datagrammes/s, lus une fois par tick ; un tick de
+  33 ms (ou plus, quand le serveur prend du retard) laisse ~256 datagrammes en file, soit à peu près la
+  capacité du tampon (le noyau compte ~800 octets par datagramme, en-têtes compris).
+- Effet : des entrées perdues et des poignées de main netcode incomplètes. Le serveur coupe les liens dont il
+  ne reçoit plus rien pendant 10 s (`ByPeer`, liens avec 7 à 286 paquets reçus) ; 5 bots abandonnent la
+  poignée de main (`ChallengeResponseTimedOut`). Ce ne sont **pas** les bots en manque de CPU (0 % de
+  retard dans leurs fils) ni la file d'envoi du serveur.
+- **Non expliqué** : avec la pertinence, la connexion de 256 joueurs étalés échoue 3 fois sur 3 (224, 233,
+  227 connectés en 60 s) ; sans pertinence, 256 sur 256 se connectent (mais 17 avatars perdus pendant la
+  mesure). Le tampon déborde dans les deux cas ; le lien avec la pertinence reste à trouver.
+- **Correction** : pas simple dans ce conteneur. Le socket appartient à `lightyear_udp` (champ privé, pas
+  d'option de taille de tampon), et `net.core.rmem_default` / `rmem_max` ne sont pas réglables sans sudo.
+  Pour le VPS de production : `net.core.rmem_default` et `net.core.rmem_max` à 4 Mio au moins (réglage
+  système, aucun code). Pistes de code : demander à `lightyear_udp` une option `SO_RCVBUF`, ou grouper deux
+  entrées par paquet (15 paquets/s par client au lieu de 30).
+
 ## Lecture
 
 - **Critère de E30 (128 joueurs, p99 < 50 % du budget, < 40 ko/s par client)** :
