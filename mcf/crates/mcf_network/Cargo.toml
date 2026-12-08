@@ -37,13 +37,18 @@ server = ["lightyear/server"]
 # Hébergement par un joueur (listen server). Feature distincte pour **exclure** ce code des builds clients
 # qui ne l'autorisent pas (MCF RP : serveur dédié exclusif, jamais cette feature).
 listen_host = ["client", "server"]
-# ⚠️ Connexion d'invité avec la clé privée du serveur côté client (Authentication::Manual). Tests et dev
-# local uniquement : n'activer dans aucun build distribué. Disparaîtra avec les jetons de connexion (P1).
+# Émission de jetons de connexion (E-25) : tient la clé privée du serveur. Côté serveur ou passerelle
+# seulement, jamais dans le client distribué.
+emetteur = []
+# ⚠️ Connexion d'invité avec la clé privée du serveur côté client (Authentication::Manual). Dev local
+# uniquement : refusé à la compilation hors profil de développement (`compile_error!` dans lib.rs).
+# Pour des joueurs réels : jetons de connexion (module `jeton`).
 insecure_dev = ["client"]
 
 [dev-dependencies]
 # Les tests couvrent tous les rôles.
-mcf_network = { path = ".", features = ["listen_host", "insecure_dev"] }
+# Sans `insecure_dev` : les tests et le banc passent par les jetons, et le banc compile en `--release`.
+mcf_network = { path = ".", features = ["listen_host", "emetteur"] }
 # Mesure de la taille encodée (même encodage que replicon). Déjà dans l'arbre des dépendances (replicon).
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 

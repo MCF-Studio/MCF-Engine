@@ -38,17 +38,25 @@ fn assurer_etats(app: &mut App) {
     }
 }
 
-/// Paramètres netcode partagés par le serveur et ses clients.
+/// Paramètres netcode du serveur (et de l'émetteur de jetons, [`crate::jeton::EmetteurJetons`]).
 ///
-/// ⚠️ La clé privée est fournie directement aux deux côtés (`Authentication::Manual`), ce qui
-/// n'est acceptable qu'en test ou en partie entre amis non distribuée. L'émission de jetons de
-/// connexion est un chantier P1 (ADR-0002, « Points ouverts »).
+/// La clé privée reste **côté serveur** : le client reçoit un jeton de connexion
+/// ([`crate::jeton::JetonConnexion`]), jamais la clé. Seul le mode de développement `insecure_dev`
+/// la donne encore au client (interdit hors profil de développement, voir `lib.rs`). `Debug` masque la clé.
 #[derive(Clone, Copy)]
 pub struct ParametresNetcode {
     /// Identifiant du protocole : deux jeux ou deux versions différentes ne se connectent pas.
     pub protocol_id: u64,
     /// Clé privée du serveur.
     pub cle: Key,
+}
+
+impl core::fmt::Debug for ParametresNetcode {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ParametresNetcode")
+            .field("protocol_id", &self.protocol_id)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Plugins d'un hôte joueur : autorité + client local, puis `jeu` (protocole et simulation du projet).
@@ -103,7 +111,10 @@ pub fn ajouter_plugins_invite<M>(
 }
 
 #[cfg(feature = "server")]
-pub use autorite::{creer_serveur, demarrer_serveur_udp};
+pub use autorite::{
+    config_netcode_jetons, creer_serveur, creer_serveur_jetons, demarrer_serveur_udp,
+    demarrer_serveur_udp_jetons,
+};
 
 #[cfg(feature = "server")]
 mod autorite {
@@ -149,6 +160,9 @@ mod autorite {
     /// Crée et démarre un serveur netcode sur UDP, à l'écoute de `adresse` (p. ex. `0.0.0.0:7777`).
     /// La socket est ouverte au démarrage (`Start`) ; une erreur d'ouverture (port occupé) est signalée
     /// par lightyear dans le journal et le serveur reste non lié.
+    ///
+    /// ⚠️ Mode de développement : ni l'adresse du jeton ni le rejeu ne sont contrôlés. Pour des joueurs
+    /// réels : [`demarrer_serveur_udp_jetons`].
     pub fn demarrer_serveur_udp(world: &mut World, params: ParametresNetcode, adresse: SocketAddr) -> Entity {
         let serveur = creer_serveur(world, params, false);
         world
@@ -158,6 +172,106 @@ mod autorite {
         world.flush();
         serveur
     }
+
+    /// Crée l'entité serveur netcode du mode « jetons » (E-25), sans transport ; à démarrer avec `Start`.
+    ///
+    /// - `adresses_publiques` : adresses que les jetons désignent (celles que le client compose). Si elles
+    ///   sont données, un jeton émis pour une autre adresse est ignoré ; l'entité doit alors porter une
+    ///   `LocalAddr`. Liste vide = pas de contrôle d'adresse (transport sans adresse : crossbeam, tests).
+    /// - un identifiant de jeton qui a déjà donné une connexion est refusé (registre anti-rejeu,
+    ///   [`crate::jeton::RegistreJetons`], une ressource par `App`).
+    pub fn creer_serveur_jetons(
+        world: &mut World,
+        params: ParametresNetcode,
+        adresses_publiques: &[SocketAddr],
+    ) -> Entity {
+        let config = config_netcode_jetons(world, params, adresses_publiques);
+        world.spawn(NetcodeServer::new(config)).id()
+    }
+
+    /// Configuration netcode du mode « jetons », pour un projet qui crée lui-même son `NetcodeServer`
+    /// (réglages en plus : `max_clients`, délais…). Installe le registre anti-rejeu dans `world`, active le
+    /// contrôle d'adresse si `adresses_publiques` n'est pas vide (l'entité serveur doit alors porter une
+    /// `LocalAddr`). Ne pas remplacer ensuite `connection_request_handler` : ce serait retirer l'anti-rejeu.
+    pub fn config_netcode_jetons(
+        world: &mut World,
+        params: ParametresNetcode,
+        adresses_publiques: &[SocketAddr],
+    ) -> NetcodeConfig {
+        let registre = crate::jeton::registre::installer(world);
+        NetcodeConfig {
+            protocol_id: params.protocol_id,
+            private_key: params.cle,
+            server_addr_check: !adresses_publiques.is_empty(),
+            ..default()
+        }
+        .with_additional_expected_addresses(adresses_publiques.iter().copied())
+        .with_connection_request_handler(alloc::sync::Arc::new(registre))
+    }
+
+    /// Crée et démarre un serveur netcode sur UDP en mode « jetons » (E-25) : à l'écoute de `ecoute`
+    /// (p. ex. `0.0.0.0:7777`), il accepte seulement les jetons émis pour une de ses `adresses_publiques`
+    /// (au moins une), jamais deux fois le même. Voir [`creer_serveur_jetons`].
+    pub fn demarrer_serveur_udp_jetons(
+        world: &mut World,
+        params: ParametresNetcode,
+        ecoute: SocketAddr,
+        adresses_publiques: &[SocketAddr],
+    ) -> Entity {
+        let publiques: &[SocketAddr] = if adresses_publiques.is_empty() {
+            core::slice::from_ref(&ecoute)
+        } else {
+            adresses_publiques
+        };
+        let serveur = creer_serveur_jetons(world, params, publiques);
+        world.entity_mut(serveur).insert((LocalAddr(ecoute), ServerUdpIo));
+        world.trigger(Start { entity: serveur });
+        world.flush();
+        serveur
+    }
+}
+
+/// Crée un client invité qui se connectera avec un jeton émis par le serveur (sans transport).
+/// Le client ne connaît pas la clé du serveur. Un jeton sert **une seule fois** : pour se reconnecter,
+/// demander un jeton neuf.
+#[cfg(feature = "client")]
+pub fn creer_client_jeton(
+    world: &mut World,
+    jeton: &crate::jeton::JetonConnexion,
+) -> Result<Entity, crate::jeton::ErreurJeton> {
+    use lightyear::prelude::client::*;
+    use lightyear::prelude::*;
+    let auth = Authentication::Token(jeton.vers_netcode()?);
+    let netcode = NetcodeClient::new(auth, lightyear::netcode::client_plugin::NetcodeConfig::default())
+        .map_err(|e| crate::jeton::ErreurJeton::Netcode(e.to_string()))?;
+    Ok(world.spawn((Client, ReplicationReceiver, netcode)).id())
+}
+
+/// Crée un client invité sur UDP avec un jeton émis par le serveur, et lance la connexion vers
+/// `adresse_serveur` (une des adresses publiques du jeton).
+#[cfg(feature = "client")]
+pub fn connecter_invite_udp_jeton(
+    world: &mut World,
+    jeton: &crate::jeton::JetonConnexion,
+    adresse_serveur: core::net::SocketAddr,
+) -> Result<Entity, crate::jeton::ErreurJeton> {
+    let client = creer_client_jeton(world, jeton)?;
+    lancer_udp(world, client, adresse_serveur);
+    Ok(client)
+}
+
+/// Ajoute le transport UDP à un client et lance la connexion.
+#[cfg(feature = "client")]
+fn lancer_udp(world: &mut World, client: Entity, adresse_serveur: core::net::SocketAddr) {
+    use core::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use lightyear::prelude::*;
+    world.entity_mut(client).insert((
+        LocalAddr(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)),
+        PeerAddr(adresse_serveur),
+        UdpIo::default(),
+    ));
+    world.trigger(Connect { entity: client });
+    world.flush();
 }
 
 /// Crée le client local de l'hôte, relié au serveur de la même `App` (mode hôte de lightyear).
@@ -203,15 +317,7 @@ pub fn connecter_invite_udp(
     adresse_serveur: core::net::SocketAddr,
     id_client: u64,
 ) -> Result<Entity, lightyear::netcode::Error> {
-    use core::net::{IpAddr, Ipv4Addr, SocketAddr};
-    use lightyear::prelude::*;
     let client = creer_client_invite(world, params, adresse_serveur, id_client)?;
-    world.entity_mut(client).insert((
-        LocalAddr(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)),
-        PeerAddr(adresse_serveur),
-        UdpIo::default(),
-    ));
-    world.trigger(Connect { entity: client });
-    world.flush();
+    lancer_udp(world, client, adresse_serveur);
     Ok(client)
 }

@@ -18,7 +18,8 @@
 //! Le serveur attend les N clients, chauffe, mesure, écrit une ligne `RESULTAT` et s'arrête. Les bots
 //! s'arrêtent quand leur durée maximale est atteinte et écrivent une ligne `BOTS`.
 //!
-//! ⚠️ Clé netcode fixe partagée (`insecure_dev`) : banc local seulement, jamais dans un build distribué.
+//! Connexion par jetons (E-25), comme un vrai client. ⚠️ Le processus des bots tient aussi la clé fixe du banc
+//! pour émettre ses propres jetons (il joue le rôle de la passerelle) : banc local seulement.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -31,13 +32,14 @@ use lightyear::connection::ConnectionSystems;
 use lightyear::link::{Link, LinkSystems};
 use lightyear::prelude::*;
 use mcf_network::config::ConfigReseau;
+use mcf_network::jeton::{DUREE_JETON_MAX_S, EmetteurJetons};
 use mcf_network::pertinence::{
     ObservateurPertinence, Palier, PertinencePlugin, PointPertinence, ReglagesPertinence, StatsPertinence,
 };
 use mcf_network::quantification::PositionReseau;
 use mcf_network::session::{
-    ParametresNetcode, ajouter_plugins_dedie, ajouter_plugins_invite, connecter_invite_udp,
-    demarrer_serveur_udp, duree_tick,
+    ParametresNetcode, ajouter_plugins_dedie, ajouter_plugins_invite, connecter_invite_udp_jeton,
+    demarrer_serveur_udp_jetons, duree_tick,
 };
 use serde::{Deserialize, Serialize};
 
@@ -498,7 +500,7 @@ fn serveur(a: &Args) -> i32 {
     }
     app.finish();
     app.cleanup();
-    demarrer_serveur_udp(app.world_mut(), parametres(), adresse(a.port));
+    demarrer_serveur_udp_jetons(app.world_mut(), parametres(), adresse(a.port), &[adresse(a.port)]);
     let mut connectes_q = app
         .world_mut()
         .query_filtered::<(), (With<LinkOf>, With<Connected>)>();
@@ -730,7 +732,12 @@ fn creer_bot(a: &Args, id: u64) -> Option<Bot> {
             println!("DECONNEXION bot={id} t={:.2} raison={:?}", secondes(), d.reason);
         }
     });
-    let client = connecter_invite_udp(app.world_mut(), parametres(), adresse(a.port), id).ok()?;
+    // Jeton valable 5 min : la création de centaines de bots ne le fait pas expirer avant la connexion.
+    let (_, jeton) = EmetteurJetons::new(parametres(), &[adresse(a.port)])
+        .and_then(|e| e.duree(DUREE_JETON_MAX_S))
+        .and_then(|e| e.emettre(&id.to_le_bytes()))
+        .ok()?;
+    let client = connecter_invite_udp_jeton(app.world_mut(), &jeton, adresse(a.port)).ok()?;
     Some(Bot {
         app,
         client,

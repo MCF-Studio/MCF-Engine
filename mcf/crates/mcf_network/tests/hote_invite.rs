@@ -16,10 +16,11 @@ use lightyear::prelude::server::*;
 use lightyear::prelude::*;
 use mcf_network::config::{ConfigReseau, ErreurConfig};
 use mcf_network::cubes::{AutoriteCubesPlugin, StatsDemandes, TicksServeur, TicksSimules, creer_cubes};
+use mcf_network::jeton::EmetteurJetons;
 use mcf_network::protocole::{CanalEvenements, CouleurCube, DemandeCouleur, IdCube, ProtocolePlugin};
 use mcf_network::session::{
     ParametresNetcode, ajouter_plugins_dedie, ajouter_plugins_hote, ajouter_plugins_invite,
-    creer_client_hote, creer_client_invite, creer_serveur, duree_tick,
+    creer_client_hote, creer_client_jeton, creer_serveur_jetons, duree_tick,
 };
 
 const NOMBRE_CUBES: u16 = 4;
@@ -67,18 +68,22 @@ impl Banc {
             )
             .expect("dédié autorisé");
         }
-        let serveur = creer_serveur(autorite.world_mut(), params, false);
+        // Crossbeam n'a pas d'adresse : pas de contrôle d'adresse (liste vide), le reste du mode jetons s'applique.
+        let serveur = creer_serveur_jetons(autorite.world_mut(), params, &[]);
         let client_hote = hote.then(|| creer_client_hote(autorite.world_mut(), serveur));
 
         let mut invite = App::new();
         invite.add_plugins(MinimalPlugins);
         ajouter_plugins_invite(&mut invite, &config, pas, ProtocolePlugin).expect("client autorisé");
+        // Jeton émis pour `protocole_invite` : un protocole différent simule une autre version du jeu.
         let params_invite = ParametresNetcode {
             protocol_id: protocole_invite,
             cle,
         };
-        let client_invite = creer_client_invite(invite.world_mut(), params_invite, ADRESSE_FICTIVE, 1)
-            .expect("client netcode");
+        let (_, jeton) = EmetteurJetons::new(params_invite, &[ADRESSE_FICTIVE])
+            .and_then(|e| e.emettre(b"invite"))
+            .expect("jeton");
+        let client_invite = creer_client_jeton(invite.world_mut(), &jeton).expect("client netcode");
 
         let (io_client, io_serveur) = CrossbeamIo::new_pair();
         invite.world_mut().entity_mut(client_invite).insert(io_client);

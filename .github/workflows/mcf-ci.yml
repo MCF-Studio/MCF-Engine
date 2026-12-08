@@ -47,6 +47,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Véhicules sans rendu (serveur dédié, E-11)
         run: cargo clippy -p mcf_vehicule --lib --no-default-features --locked -- -D warnings
+      - name: Réseau, mode de développement (insecure_dev, profil dev seulement, E-25)
+        run: cargo clippy -p mcf_network --lib --features insecure_dev --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
 

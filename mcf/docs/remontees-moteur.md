@@ -40,7 +40,7 @@ Coordination avec Claude : [passation cartographie](passation-claude-cartographi
 | 3.2 | P2 | **Pas de physique générique** : le jeu a ses collisions (boîtes orientées, capsules, sol plan). | Décider : avian3d (vérifier licence + `cargo deny`) ou collisions MCF communes (extraire celles du jeu). |
 | 3.3 | P2 | **Pas de système de particules** : gouttes de peinture = petites sphères partagées. | Module de particules simple (instanciation GPU) dans le moteur. |
 | 3.4 | P2 | **Animation : pas de couches / masques d'os.** Le jeu impose la pose des bras (tenir l'arme) en écrasant les rotations après l'animation (`tenir_marqueur`), et l'ancien accroupi ajoutait des rotations par-dessus la marche (jambes qui moulinaient). | Graphe d'animation Bevy avec `AnimationMask` (haut / bas du corps) dans un module d'avatar commun du moteur. |
-| 3.5 | P1 | **MCF Network : jetons de connexion** absents (P1 de la spec). Le jeu a une clé netcode commune (`insecure_dev`) → interdit de distribuer le jeu. | Chantier MCF Network P1 (jetons émis par l'hôte / le serveur). |
+| 3.5 | P1 | **MCF Network : jetons de connexion** absents (P1 de la spec). Le jeu a une clé netcode commune (`insecure_dev`) → interdit de distribuer le jeu. | **Fait (E-25, 2026-12-08)** : jetons émis côté serveur, spec `mcf/docs/reseau-jetons-connexion.md`. Reste au jeu : passerelle d'émission, serveur et bots aux jetons. |
 | 3.6 | P3 | Pas de découverte LAN (les parties du réseau local n'apparaissent pas seules) ni d'instantané d'état pour un joueur qui arrive en cours de partie. | Découverte LAN dans `mcf_network` ; instantané segmenté borné (mécanisme générique, contenu fourni par le jeu). |
 
 ## 4. Dépendances (éditeur)
