@@ -1,0 +1,7 @@
+*.blend1
+*.log
+sauvegardes_locales/
+# Binaires hors git (règle du dépôt) : copie de référence dans I:/game_dev/assets/batiments/banque_centrale_tolosa/
+*.glb
+*.blend
+*.png

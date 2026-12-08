@@ -78,6 +78,19 @@
         "central",
         "centrale"
        ]
+      },
+      {
+       "id": "banque_centrale_tolosa",
+       "nom": "Banque centrale de Tolosa · 4 niveaux",
+       "fichier": "buildings/MCF/banque_centrale_tolosa/banque_centrale_tolosa.glb",
+       "mots": [
+        "banque",
+        "centrale",
+        "tolosa",
+        "mcf",
+        "sous-sol",
+        "tresorerie"
+       ]
       }
      ]
     },

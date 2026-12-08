@@ -30,6 +30,11 @@
 | 10 | **Transition du jeu** Godot → MCF Engine | ⬜ |
 
 Documents de référence :
+- **Banque centrale de Tolosa (2026-12-06, Codex, intégrée par Engine)** : bâtiment original 64 × 44 m, quatre
+  niveaux à −12 / −6 / 0 / +7 m, trois escaliers en U, collisions séparées, 83 658 triangles visuels. Fiche au
+  catalogue des bâtiments. Binaires hors git (`I:/game_dev/assets/batiments/banque_centrale_tolosa/`).
+  **Non mesuré** : coût en jeu (≈ 2 700 nœuds visuels, 796 collisions, 40 lumières), promenade, pose dans le
+  terrain, LOD. Détail : [`mcf/creation_assets/banque_centrale/README.md`](mcf/creation_assets/banque_centrale/README.md).
 - **Ambiance (décision d'Aroun, 2026-12-05)** : lumière, particules, feu et ville de nuit sont de premier rang
   (« l'ambiance va compter énormément »). Spec, scènes de recette et étapes : [`mcf/docs/ambiance.md`](mcf/docs/ambiance.md).
 - **Marche à bord (2026-12-04)** : depuis la navigation, P place le personnage sur le château arrière du

@@ -24,6 +24,9 @@ CATALOGUE = DEST / "catalogue.json"
 
 # (identifiant, nom, famille, fichier dans la bibliothèque, fichier dans batiments/)
 CHOIX = [
+    ("banque_centrale_tolosa", "Banque centrale de Tolosa", "services",
+     "buildings/MCF/banque_centrale_tolosa/banque_centrale_tolosa.glb",
+     "buildings/MCF/banque_centrale_tolosa/banque_centrale_tolosa.glb"),
     ("maison_a", "Maison A", "residentiel", "props/11_Batiments/Houses/House_A.glb", "11_Batiments/Houses/House_A.glb"),
     ("maison_b", "Maison B", "residentiel", "props/11_Batiments/Houses/House_B.glb", "11_Batiments/Houses/House_B.glb"),
     ("maison_c", "Maison C", "residentiel", "props/11_Batiments/Houses/House_C.glb", "11_Batiments/Houses/House_C.glb"),

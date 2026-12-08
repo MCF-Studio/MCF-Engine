@@ -326,6 +326,19 @@
         0.24,
         0.0
       ]
+    },
+    {
+      "id": "banque_centrale_tolosa",
+      "nom": "Banque centrale de Tolosa",
+      "famille": "services",
+      "fichier": "buildings/MCF/banque_centrale_tolosa/banque_centrale_tolosa.glb",
+      "largeur_m": 64.83,
+      "profondeur_m": 47.731,
+      "hauteur_m": 15.24,
+      "centre_m": [
+        0.0,
+        1.45
+      ]
     }
   ]
 }

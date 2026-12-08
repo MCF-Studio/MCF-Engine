@@ -23,6 +23,7 @@ import struct
 import sys
 from collections import Counter
 from pathlib import Path, PurePosixPath
+from installer_banque_centrale import ajouter_banque
 
 DEPOT = Path(__file__).resolve().parents[3]
 SRC = Path("I:/game_dev/Godot/mcf-2d-rp-/resources/models")
@@ -368,7 +369,7 @@ NOMS_CONTRIBUTIONS = {
 }
 
 
-def ajouter_contributions(catalogue: dict, dest: Path) -> list[str]:
+def ajouter_contributions(catalogue: dict, dest: Path, dry_run: bool = False) -> list[str]:
     """Range les modèles des contributeurs dans le catalogue (en remplaçant ceux d'un passage précédent)."""
     rapport = []
     sections = catalogue["sections"]
@@ -433,6 +434,7 @@ def ajouter_contributions(catalogue: dict, dest: Path) -> list[str]:
             section["familles"].append({"id": f"{sid}_{i:02}", "nom": fnom, "objets": sorted(objets, key=lambda o: o["nom"].lower())})
         # Section du contributeur en tête : ses objets se trouvent tout de suite.
         sections.insert(0, section)
+    rapport.extend(ajouter_banque(catalogue, dest, dry_run))
     return rapport
 
 
@@ -451,7 +453,7 @@ def main() -> int:
 
     if a.contributions:
         catalogue = json.loads(CATALOGUE.read_text(encoding="utf-8"))
-        for ligne in ajouter_contributions(catalogue, dest):
+        for ligne in ajouter_contributions(catalogue, dest, a.dry_run):
             print(ligne)
         if not a.dry_run:
             CATALOGUE.write_text(json.dumps(catalogue, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
@@ -564,7 +566,7 @@ def main() -> int:
             familles.append({"id": f"{sid}_{i:02}", "nom": fam["nom"], "objets": fam["objets"]})
         sortie_sections.append({"id": sid, "nom": s["nom"], "icone": s["icone"], "familles": familles})
     catalogue = {"format": "mcfbibliotheque", "version": 1, "sections": sortie_sections}
-    for ligne in ajouter_contributions(catalogue, dest):
+    for ligne in ajouter_contributions(catalogue, dest, a.dry_run):
         print(ligne)
 
     n_obj = sum(len(f["objets"]) for s in sortie_sections for f in s["familles"])
