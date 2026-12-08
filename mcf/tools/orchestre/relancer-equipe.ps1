@@ -1,4 +1,4 @@
-﻿# Relance l'équipe d'agents MCF (Engine, Game, tool character, app-rtl) après un plantage des terminaux, ou la
+﻿# Relance l'équipe d'agents MCF (Engine, Game, Tool, app-rtl) après un plantage des terminaux, ou la
 # recrée de zéro. Chaque session REPREND sa dernière conversation (claude --continue) dans son dossier, porte son nom
 # (titre du volet = nom ListAgents, exigé par le relais) et reçoit un premier message de reprise.
 # Skill : mcf-orchestre-terminaux. Aucun appel à un modèle ici : le script tape seulement des commandes.
@@ -24,12 +24,15 @@ $sessionMcf = Join-Path $ici 'session-mcf.ps1'
 $equipe = @(
     @{ Nom = 'Engine';         Dossier = 'G:\MCF-Engine' },
     @{ Nom = 'Game';           Dossier = 'G:\MCF-Remember-this-life' },
-    @{ Nom = 'tool character'; Dossier = 'I:\Aa_MCF_Studio\MCF Character Studio' },
-    @{ Nom = 'app-rtl';        Dossier = 'I:\Aa_MCF_Studio\MCF-app-RTL' },
+    # Tool (ex « tool character », 2026-12-08) : outil de création de persos, vêtements, animations.
+    @{ Nom = 'Tool';           Dossier = 'I:\Aa_MCF_Studio\MCF Character Studio' }
+    # En pause depuis le 2026-12-08 (équipe active : Engine, Game, Tool). Pour les remettre : décommenter
+    # (et ajouter une virgule après la ligne précédente).
+    # @{ Nom = 'app-rtl';        Dossier = 'I:\Aa_MCF_Studio\MCF-app-RTL' },
     # Session Blender d'un asset en cours (Aurex H-5 Sparrow, consigne C-2026-12-05-B2). Retirer quand l'asset est livré.
-    @{ Nom = 'blender';        Dossier = 'G:\MCF-Remember-this-life\assets\vehicles_plan\Aurex\Aurex_H5_Sparrow' },
+    # @{ Nom = 'blender';        Dossier = 'G:\MCF-Remember-this-life\assets\vehicles_plan\Aurex\Aurex_H5_Sparrow' },
     # Session carte (relief, puis pose d'objets) : demande d'Aroun du 2026-12-05, consigne C-2026-12-05-C1.
-    @{ Nom = 'carte';          Dossier = 'G:\MCF-Remember-this-life' }
+    # @{ Nom = 'carte';          Dossier = 'G:\MCF-Remember-this-life' }
 )
 
 function Get-SessionsVivantes {
