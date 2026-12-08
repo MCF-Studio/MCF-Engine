@@ -32,8 +32,9 @@ use lightyear::link::{Link, LinkSystems};
 use lightyear::prelude::*;
 use mcf_network::config::ConfigReseau;
 use mcf_network::pertinence::{
-    ObservateurPertinence, PertinencePlugin, PointPertinence, ReglagesPertinence, StatsPertinence,
+    ObservateurPertinence, Palier, PertinencePlugin, PointPertinence, ReglagesPertinence, StatsPertinence,
 };
+use mcf_network::quantification::PositionReseau;
 use mcf_network::session::{
     ParametresNetcode, ajouter_plugins_dedie, ajouter_plugins_invite, connecter_invite_udp,
     demarrer_serveur_udp, duree_tick,
@@ -90,6 +91,7 @@ impl Plugin for ProtocoleBanc {
             .add_direction(NetworkDirection::ClientToServer);
         app.component::<IdAvatar>().replicate();
         app.component::<PositionBanc>().replicate();
+        app.component::<PositionReseau>().replicate();
     }
 }
 
@@ -110,6 +112,8 @@ struct Args {
     fils: usize,
     pertinence: bool,
     etalement: f32,
+    quantification: bool,
+    paliers: Option<Vec<Palier>>,
 }
 
 fn lire_args() -> Result<Args, String> {
@@ -130,6 +134,8 @@ fn lire_args() -> Result<Args, String> {
         fils: 12,
         pertinence: false,
         etalement: 0.0,
+        quantification: false,
+        paliers: None,
     };
     while let Some(cle) = it.next() {
         let val = it.next().ok_or_else(|| format!("valeur manquante après {cle}"))?;
@@ -148,6 +154,21 @@ fn lire_args() -> Result<Args, String> {
             "--fils" => a.fils = nombre(&val)? as usize,
             "--pertinence" => a.pertinence = nombre(&val)? != 0.0,
             "--etalement" => a.etalement = nombre(&val)? as f32,
+            "--quantification" => a.quantification = nombre(&val)? != 0.0,
+            // « rayon:période,… », ex. 32:1,96:6,250:12
+            "--paliers" => {
+                let mut v = Vec::new();
+                for morceau in val.split(',') {
+                    let (r, p) = morceau.split_once(':').ok_or_else(|| {
+                        format!("--paliers : « rayon:période » attendu, reçu « {morceau} »")
+                    })?;
+                    v.push(Palier {
+                        rayon: nombre(r)? as f32,
+                        periode: nombre(p)? as u32,
+                    });
+                }
+                a.paliers = Some(v);
+            }
             _ => return Err(format!("option inconnue : {cle}")),
         }
     }
@@ -232,6 +253,10 @@ struct PasBanc(f32);
 #[derive(Resource)]
 struct Etalement(f32);
 
+/// Position répliquée quantifiée au centimètre (`--quantification 1`) au lieu de trois `f32`.
+#[derive(Resource)]
+struct Quantification(bool);
+
 struct AutoriteBanc;
 
 impl Plugin for AutoriteBanc {
@@ -261,6 +286,7 @@ fn creer_avatar(
     liens: Query<(), With<LinkOf>>,
     mut stats: ResMut<StatsServeur>,
     etalement: Res<Etalement>,
+    quantification: Res<Quantification>,
     mut commands: Commands,
 ) {
     if !liens.contains(trigger.entity) {
@@ -277,14 +303,17 @@ fn creer_avatar(
         // Placement en grille de 4 m autour de l'origine : une place très chargée (pire cas du test B).
         ((id % 16) as f32 * 4.0 - 32.0, (id / 16) as f32 * 4.0 - 32.0)
     };
-    let avatar = commands
-        .spawn((
-            IdAvatar(id),
-            PositionBanc([x, 0.0, z]),
-            PointPertinence(Vec3::new(x, 0.0, z)),
-            Replicate::to_clients(NetworkTarget::All),
-        ))
-        .id();
+    let mut avatar = commands.spawn((
+        IdAvatar(id),
+        PointPertinence(Vec3::new(x, 0.0, z)),
+        Replicate::to_clients(NetworkTarget::All),
+    ));
+    if quantification.0 {
+        avatar.insert(PositionReseau(Vec3::new(x, 0.0, z)));
+    } else {
+        avatar.insert(PositionBanc([x, 0.0, z]));
+    }
+    let avatar = avatar.id();
     // L'observateur est ignoré sans `PertinencePlugin` (`--pertinence 0`).
     commands.entity(trigger.entity).insert((
         ObservateurPertinence(avatar),
@@ -337,11 +366,16 @@ fn lire_entrees(
 
 fn deplacer_avatars(
     liens: Query<(&AvatarDuLien, &EntreeCourante)>,
-    mut avatars: Query<(&mut PositionBanc, &mut PointPertinence)>,
+    // `PointPertinence` porte l'état du serveur ; la position répliquée (l'une ou l'autre) en est la copie.
+    mut avatars: Query<(
+        &mut PointPertinence,
+        Option<&mut PositionBanc>,
+        Option<&mut PositionReseau>,
+    )>,
     pas: Res<PasBanc>,
 ) {
     for (avatar, entree) in &liens {
-        let Ok((mut position, mut point)) = avatars.get_mut(avatar.0) else {
+        let Ok((mut point, banc, reseau)) = avatars.get_mut(avatar.0) else {
             continue;
         };
         let [dx, dz] = entree.0.dir;
@@ -358,10 +392,15 @@ fn deplacer_avatars(
         } else {
             1.0
         };
-        let p = &mut position.0;
-        p[0] = (p[0] + f32::from(dx) * vitesse * norme * pas.0).clamp(-DEMI_ZONE, DEMI_ZONE);
-        p[2] = (p[2] + f32::from(dz) * vitesse * norme * pas.0).clamp(-DEMI_ZONE, DEMI_ZONE);
-        point.0 = Vec3::from_array(*p);
+        let p = &mut point.0;
+        p.x = (p.x + f32::from(dx) * vitesse * norme * pas.0).clamp(-DEMI_ZONE, DEMI_ZONE);
+        p.z = (p.z + f32::from(dz) * vitesse * norme * pas.0).clamp(-DEMI_ZONE, DEMI_ZONE);
+        if let Some(mut b) = banc {
+            b.0 = p.to_array();
+        }
+        if let Some(mut r) = reseau {
+            r.0 = *p;
+        }
     }
 }
 
@@ -436,6 +475,7 @@ fn serveur(a: &Args) -> i32 {
     app.add_plugins(MinimalPlugins);
     app.insert_resource(PasBanc(pas.as_secs_f32()));
     app.insert_resource(Etalement(a.etalement));
+    app.insert_resource(Quantification(a.quantification));
     if let Err(e) = ajouter_plugins_dedie(
         &mut app,
         &ConfigReseau::dedie_exclusif(),
@@ -446,7 +486,15 @@ fn serveur(a: &Args) -> i32 {
         return 1;
     }
     if a.pertinence {
-        app.add_plugins(PertinencePlugin(ReglagesPertinence::default()));
+        let mut reglages = ReglagesPertinence::default();
+        if let Some(p) = &a.paliers {
+            reglages.paliers = p.clone();
+        }
+        if let Err(e) = reglages.valider() {
+            eprintln!("serveur : {e}");
+            return 2;
+        }
+        app.add_plugins(PertinencePlugin(reglages));
     }
     app.finish();
     app.cleanup();
@@ -588,7 +636,7 @@ fn serveur(a: &Args) -> i32 {
     let n_ticks = tries.len().max(1) as f64;
 
     println!(
-        "RESULTAT clients={} hz={} pertinence={} etalement_m={} paires_moy={:.0} paires_plein_moy={:.0} duree_s={:.1} ticks={} ticks_par_s={:.1} retards={} \
+        "RESULTAT clients={} hz={} pertinence={} quantification={} paliers={} etalement_m={} paires_moy={:.0} paires_plein_moy={:.0} duree_s={:.1} ticks={} ticks_par_s={:.1} retards={} \
          tick_moy_ms={:.3} tick_p50_ms={:.3} tick_p99_ms={:.3} tick_max_ms={:.3} p99_budget_pct={:.1} hors_budget={} pires_ms={} instants_hors_budget_s={} \
          desc_ko_s_moy={:.2} desc_ko_s_min={:.2} desc_ko_s_max={:.2} desc_ip_ko_s_moy={:.2} \
          mont_ko_s_moy={:.2} mont_ko_s_max={:.2} paquets_desc_s_moy={:.1} \
@@ -596,6 +644,12 @@ fn serveur(a: &Args) -> i32 {
         a.clients,
         a.hz,
         u8::from(a.pertinence),
+        u8::from(a.quantification),
+        a.paliers.as_ref().map_or("defaut".to_string(), |v| v
+            .iter()
+            .map(|p| format!("{}:{}", p.rayon, p.periode))
+            .collect::<Vec<_>>()
+            .join(",")),
         a.etalement,
         paires as f64 / n_ticks,
         paires_plein as f64 / n_ticks,
