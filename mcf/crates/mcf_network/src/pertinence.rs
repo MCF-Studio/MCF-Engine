@@ -44,13 +44,19 @@ pub struct ReglagesPertinence {
     pub taille_cellule: f32,
     /// Paliers de distance, par rayon croissant.
     pub paliers: Vec<Palier>,
+    /// Le voisinage est recalculé un tick sur `intervalle` (1 = chaque tick). Entre deux calculs, une
+    /// entité **nouvelle** est quand même cachée tout de suite aux observateurs ; elle apparaît au
+    /// calcul suivant si elle est à portée.
+    pub intervalle: u32,
 }
 
 impl Default for ReglagesPertinence {
-    /// Plein débit jusqu'à 32 m, 1/3 jusqu'à 96 m, 1/6 jusqu'à 250 m, caché au-delà.
+    /// Plein débit jusqu'à 32 m, 1/3 jusqu'à 96 m, 1/6 jusqu'à 250 m, caché au-delà ; voisinage
+    /// recalculé un tick sur 3 (100 ms à 30 Hz).
     fn default() -> Self {
         Self {
             taille_cellule: 64.0,
+            intervalle: 3,
             paliers: vec![
                 Palier {
                     rayon: 32.0,
@@ -85,6 +91,9 @@ impl ReglagesPertinence {
 
     /// Contrôle des réglages : taille et rayons finis et positifs, rayons croissants.
     pub fn valider(&self) -> Result<(), String> {
+        if !(1..=60).contains(&self.intervalle) {
+            return Err(format!("intervalle : 1 à 60 ticks (reçu {})", self.intervalle));
+        }
         if !(self.taille_cellule.is_finite() && self.taille_cellule > 0.0) {
             return Err(format!("taille de cellule invalide : {}", self.taille_cellule));
         }
@@ -284,20 +293,35 @@ fn appliquer_pertinence(
     let tick = world.resource::<StatsPertinence>().ticks;
     let t = &mut *tampons;
 
-    t.points.clear();
-    t.points.extend(points_q.iter(world).map(|(e, p)| (e, p.0)));
-    t.grille
-        .remplir(reglages.taille_cellule, t.points.iter().copied());
     t.nouveaux.clear();
     t.nouveaux.extend(nouveaux_q.iter(world));
-
     let liens: Vec<(Entity, Entity)> = liens_q.iter(world).map(|(l, o)| (l, o.0)).collect();
+    let calcul = tick.is_multiple_of(u64::from(reglages.intervalle.max(1)));
+    // La grille sert aux ticks de calcul et aux observateurs nouveaux (vue initiale tout de suite).
+    if calcul
+        || liens
+            .iter()
+            .any(|(l, _)| world.get::<EtatPertinence>(*l).is_none())
+    {
+        t.points.clear();
+        t.points.extend(points_q.iter(world).map(|(e, p)| (e, p.0)));
+        t.grille
+            .remplir(reglages.taille_cellule, t.points.iter().copied());
+    }
+    let precedentes = *world.resource::<StatsPertinence>();
     let mut stats = StatsPertinence {
         ticks: tick + 1,
         ..default()
     };
     for (lien, point) in liens {
         let premier = world.get::<EtatPertinence>(lien).is_none();
+        if !calcul && !premier {
+            // Hors tick de calcul : seulement cacher les entités nouvelles.
+            for e in &t.nouveaux {
+                world.lose_visibility(*e, lien);
+            }
+            continue;
+        }
         let mut etat = world
             .entity_mut(lien)
             .take::<EtatPertinence>()
@@ -341,6 +365,13 @@ fn appliquer_pertinence(
         std::mem::swap(&mut etat.vue, &mut t.vue);
         world.entity_mut(lien).insert(etat);
     }
+    if !calcul {
+        // Les compteurs décrivent le dernier calcul.
+        stats = StatsPertinence {
+            ticks: tick + 1,
+            ..precedentes
+        };
+    }
     *world.resource_mut::<StatsPertinence>() = stats;
 }
 
@@ -369,6 +400,7 @@ mod tests {
     fn reglages() -> ReglagesPertinence {
         ReglagesPertinence {
             taille_cellule: 10.0,
+            intervalle: 1,
             paliers: vec![
                 Palier {
                     rayon: 10.0,
@@ -416,6 +448,9 @@ mod tests {
         assert!(mauvais.valider().is_err());
         let mut mauvais = r.clone();
         mauvais.taille_cellule = f32::NAN;
+        assert!(mauvais.valider().is_err());
+        let mut mauvais = r.clone();
+        mauvais.intervalle = 0;
         assert!(mauvais.valider().is_err());
         let mut mauvais = r;
         mauvais.taille_cellule = 0.5; // 60 cellules de rayon : parcours trop long
