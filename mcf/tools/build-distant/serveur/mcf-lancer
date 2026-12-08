@@ -1,0 +1,100 @@
+#!/bin/bash
+# mcf-lancer — exécute une commande de build sur un commit exact (serveur de build MCF).
+# Appelé par mcf-distant.ps1 (PC) : mcf-lancer <depot> <sha> [moteur=<sha>] [tissu=<sha>] -- <commande en base64>
+# Deux places (slot1, slot2). Chaque place garde ses arbres et sa cible : les chemins restent stables,
+# donc cargo recompile seulement ce qui change.
+set -euo pipefail
+ARGS_ORIG=("$@")
+
+DEPOTS=(MCF-Engine MCF-Remember-this-life MCF-Character-Studio MCF-Tissu)
+dossier_de() { # nom du dossier sur disque (les chemins relatifs des Cargo.toml en dépendent)
+  case "$1" in
+    MCF-Character-Studio) echo "MCF Character Studio" ;;
+    *) echo "$1" ;;
+  esac
+}
+erreur() { echo "mcf-lancer : $*" >&2; exit 2; }
+
+[[ $# -ge 4 ]] || erreur "usage : mcf-lancer <depot> <sha> [moteur=<sha>] [tissu=<sha>] -- <commande-base64>"
+depot=$1; sha=$2; shift 2
+[[ " ${DEPOTS[*]} " == *" $depot "* ]] || erreur "dépôt inconnu : $depot"
+[[ $sha =~ ^[0-9a-f]{40}$ ]] || erreur "sha invalide : $sha"
+moteur=""; tissu=""
+while [[ $# -gt 0 && $1 != -- ]]; do
+  case "$1" in
+    moteur=*) moteur=${1#moteur=} ;;
+    tissu=*) tissu=${1#tissu=} ;;
+    *) erreur "option inconnue : $1" ;;
+  esac
+  shift
+done
+[[ ${1:-} == -- ]] || erreur "-- manquant avant la commande"
+shift
+[[ $# -eq 1 ]] || erreur "la commande doit être un seul argument base64"
+commande=$(printf '%s' "$1" | base64 -d) || erreur "commande base64 illisible"
+for s in "$moteur" "$tissu"; do [[ -z $s || $s =~ ^[0-9a-f]{40}$ ]] || erreur "sha invalide : $s"; done
+
+mkdir -p ~/verrous ~/journaux ~/arbres ~/cibles
+
+# --- détacher : le job survit à une coupure du ssh (SIGHUP) ; le ssh ne fait que suivre le journal ---
+# Reprendre le suivi après une coupure : ssh mcf-build 'tail -n 40 ~/journaux/<run>.log; cat ~/journaux/<run>.code'
+if [[ -z ${MCF_JOURNAL:-} ]]; then
+  export MCF_RUN; MCF_RUN=$(date -u +%Y%m%dT%H%M%SZ)-$depot-${sha:0:8}
+  export MCF_JOURNAL=~/journaux/$MCF_RUN.log
+  : > "$MCF_JOURNAL"
+  echo "[mcf-lancer] job détaché : $MCF_RUN (le fermer côté PC ne l'arrête pas)"
+  setsid nohup bash -c '"$0" "$@"; echo $? > "${MCF_JOURNAL%.log}.code"' "$0" "${ARGS_ORIG[@]}" \
+    >>"$MCF_JOURNAL" 2>&1 </dev/null &
+  pid=$!
+  tail -n +1 -F --pid="$pid" "$MCF_JOURNAL" 2>/dev/null
+  while [[ ! -s ${MCF_JOURNAL%.log}.code ]]; do sleep 0.5; done
+  exit "$(cat "${MCF_JOURNAL%.log}.code")"
+fi
+
+# --- place libre (2 builds en même temps au plus) ---
+place=""; annonce=""
+while [[ -z $place ]]; do
+  for p in slot1 slot2; do
+    exec 9>~/verrous/$p
+    if flock -n 9; then place=$p; break; fi
+    exec 9>&-
+  done
+  if [[ -z $place ]]; then
+    [[ -z $annonce ]] && { echo "[mcf-lancer] les 2 places sont prises : attente de la première libre..."; annonce=1; }
+    sleep 2
+  fi
+done
+
+preparer() { # <depot> <sha> : arbre détaché au commit voulu, dans la place
+  local d=$1 s=$2 cible
+  cible=~/arbres/$place/$(dossier_de "$d")
+  git -C ~/depots/"$d".git cat-file -e "$s^{commit}" 2>/dev/null || erreur "commit $s absent de $d (pousser d'abord)"
+  if [[ ! -e $cible/.git ]]; then
+    mkdir -p ~/arbres/$place
+    git -C ~/depots/"$d".git worktree prune
+    git -C ~/depots/"$d".git worktree add --detach -q "$cible" "$s"
+  else
+    git -C "$cible" checkout --detach -q -f "$s"
+    git -C "$cible" clean -q -ffdx
+  fi
+  echo "[mcf-lancer] $d = $s"
+}
+
+echo "[mcf-lancer] run $MCF_RUN, place $place, $(nproc) cœurs vus, CARGO_BUILD_JOBS=16"
+preparer "$depot" "$sha"
+[[ -n $moteur ]] && preparer MCF-Engine "$moteur"
+[[ -n $tissu ]] && preparer MCF-Tissu "$tissu"
+echo "[mcf-lancer] commande : $commande"
+
+export CARGO_TARGET_DIR=~/cibles/$place/$depot
+export CARGO_BUILD_JOBS=16
+export CARGO_TERM_COLOR=never
+export PATH="$HOME/.cargo/bin:$PATH"
+cd ~/arbres/$place/"$(dossier_de "$depot")"
+debut=$(date +%s)
+set +e
+timeout 4h bash -c "$commande" 2>&1
+code=$?
+set -e
+echo "[mcf-lancer] fin : code $code, durée $(( $(date +%s) - debut )) s, journal serveur $MCF_JOURNAL"
+exit "$code"

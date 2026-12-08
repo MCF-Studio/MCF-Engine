@@ -1,0 +1,85 @@
+# Serveur de build distant
+
+Les builds de test et de clippy des dépôts MCF tournent sur un serveur Linux (32 cœurs, 64 Go), pas sur le PC.
+Le PC garde l'exe de l'éditeur d'Aroun, les essais à l'écran et Blender.
+
+Copie versionnée de l'outil. La copie de travail de l'équipe est `G:\Orchestre-MCFstudio\build-distant\`.
+Garder les deux identiques.
+
+## Fichiers
+
+| Fichier | Où il tourne | Rôle |
+|---|---|---|
+| `mcf-distant.ps1` | PC (PowerShell 5.1) | Pousse le commit exact vers le serveur, lance la commande, écrit le journal local. |
+| `serveur/mcf-lancer` | serveur (`~/bin/mcf-lancer`) | Se détache, prend une place libre, prépare l'arbre au commit voulu, lance la commande. |
+| `serveur/1-durcir.sh` … `4-blender.sh` | serveur (compte admin) | Réinstallation d'une instance neuve : durcissement SSH et compte `mcf-build`, outils, dépôts nus, Blender. Procédure : `serveur/README.md`. |
+| `serveur/essai-cycles-gpu.py` | serveur | Essai : Cycles voit-il le GPU, temps de rendu. |
+| `filet-rapatriement.ps1` | PC | Filet : copie les résultats du serveur vers le PC toutes les 10 min, jusqu'à l'heure de fin des crédits. |
+
+`1-durcir.sh` contient la clé **publique** admin (pas un secret). L'adresse du serveur est remplacée par `<ip>`.
+
+## Utilisation
+
+```powershell
+& G:\Orchestre-MCFstudio\build-distant\mcf-distant.ps1 -Depot MCF-Engine -Session Engine -Ref <commit> `
+  -Commande 'cd mcf && cargo clippy -p mcf_carte --all-targets -- -D warnings'
+```
+
+- **Seuls les commits sont testés.** Un changement non commité n'est pas sur le serveur.
+- `-Ref` accepte un commit d'un arbre de travail (`git worktree`) : les arbres partagent le même dépôt.
+  L'avertissement « changements non commités » regarde seulement `G:\MCF-Engine`, pas l'arbre de travail.
+- Jeu (`MCF-Remember-this-life`) : `-Moteur <commit>` choisit le commit du moteur (défaut : `main`).
+- Studio (`MCF-Character-Studio`) : `-Tissu <commit>` choisit le commit de MCF-Tissu (défaut : `HEAD`).
+- Journaux : local dans `I:\Aa_MCF_Studio\orchestre\build-distant\journaux\`, serveur dans `~/journaux/`.
+- **Job détaché** (`setsid nohup`) : un ssh coupé (PC en manque de mémoire, réseau) n'arrête pas le job. Le nom
+  du run s'affiche au départ (`job détaché : <run>`). Reprendre le suivi :
+  `ssh mcf-build 'tail -n 40 ~/journaux/<run>.log; cat ~/journaux/<run>.code'` (`.code` = code de sortie,
+  écrit à la fin).
+- Arrêter un job : fermer le ssh ne suffit plus. Trouver son PID (`ssh mcf-build 'ps -eo pid,etime,args | grep
+  mcf-lancer'`), contrôler la commande, puis `kill <pid>`. Arrêter seulement ses propres jobs.
+- `cargo-deny` n'est pas installé sur le serveur : lancer `cargo deny --all-features check` sur le PC
+  (pas de compilation).
+
+## Places et chemins
+
+- 2 builds en même temps au plus (`slot1`, `slot2`), 16 cœurs chacun (`CARGO_BUILD_JOBS=16`).
+  Si les 2 places sont prises, le build attend et prend la première place libre.
+- Arbres : `~/arbres/slot1|slot2/<dépôt>` ; cibles : `~/cibles/slot1|slot2/<dépôt>`.
+  Les chemins restent stables, donc cargo recompile seulement ce qui change.
+- Piège : `CARGO_MANIFEST_DIR` et les chemins compilés dans un binaire sont ceux du serveur
+  (`~/arbres/slotN/MCF-Engine`), pas ceux du PC. Un exe Windows croisé (`x86_64-pc-windows-gnu`, mingw-w64
+  installé) ne doit pas dépendre de ces chemins.
+- Exe croisé de l'éditeur (fait le 2026-12-08) : il cherche ses assets par `CARGO_MANIFEST_DIR`, donc dans
+  `G:\home\mcf-build\arbres\slotN\MCF-Engine\…` sur le PC. Les jonctions
+  `G:\home\mcf-build\arbres\slot1\MCF-Engine` et `slot2\MCF-Engine` → `G:\MCF-Engine-exe` doivent rester.
+  Commande : `cargo build --release --locked --target x86_64-pc-windows-gnu -p mcf_editor --features remote`
+  avec `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc`, `CARGO_PROFILE_RELEASE_LTO=false`,
+  `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16` (3 min), puis `x86_64-w64-mingw32-strip`, rapatriement par `scp`
+  et contrôle du SHA-256.
+- Délai maximal d'une commande : 4 h (`timeout 4h`).
+
+## Accès SSH (dans `~/.ssh/config` du PC, pas dans ce dépôt)
+
+| Alias | Compte | Usage |
+|---|---|---|
+| `mcf-build` | `mcf-build`, sans sudo | Builds. Utilisé par `mcf-distant.ps1`. |
+| `mcf-build-admin` | administrateur | Installation du serveur seulement (Boss). Jamais pour un build. |
+
+L'adresse, le port et les clés restent dans `~/.ssh/config` et `~/.ssh/` du PC.
+
+## Règles de sécurité
+
+- Connexion par clé seulement. Aucun mot de passe.
+- Aucun secret sur le serveur : pas de clé GitHub, pas de jeton, pas de webhook. Le serveur n'a pas accès à
+  GitHub : le PC pousse les commits dans `~/depots/<dépôt>.git` (branche `build/<Session>`).
+- Le compte `mcf-build` n'a pas de sudo. Ne pas en ajouter.
+- `mcf-lancer` refuse un dépôt inconnu, un sha qui n'a pas 40 caractères hexadécimaux et une option inconnue.
+  La commande arrive en base64, en un seul argument.
+- La commande s'exécute comme `mcf-build` sur un commit de nos dépôts : ne jamais lancer un commit qui vient
+  d'un tiers sans relecture (un `build.rs` exécute du code).
+- Aucune adresse ni clé dans ce dépôt.
+
+## Coût
+
+Le serveur consomme des crédits à l'heure. Pas de long build sans utilité : tester la crate visée, pas tout
+l'espace de travail, sauf avant une fusion importante.
