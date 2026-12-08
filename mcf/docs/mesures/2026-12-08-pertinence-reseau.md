@@ -91,8 +91,14 @@ compteur du noyau `RcvbufErrors` (datagrammes UDP jetés faute de place dans un 
 - **Correction** : pas simple dans ce conteneur. Le socket appartient à `lightyear_udp` (champ privé, pas
   d'option de taille de tampon), et `net.core.rmem_default` / `rmem_max` ne sont pas réglables sans sudo.
   Pour le VPS de production : `net.core.rmem_default` et `net.core.rmem_max` à 4 Mio au moins (réglage
-  système, aucun code). Pistes de code : demander à `lightyear_udp` une option `SO_RCVBUF`, ou grouper deux
-  entrées par paquet (15 paquets/s par client au lieu de 30).
+  système, aucun code ; retenu dans la checklist de déploiement par Boss). Essai de Boss avec sudo : impossible
+  aussi, `/proc/sys/net/core/rmem_*` n'existe pas dans le conteneur ; la mesure reste telle quelle.
+- `lightyear_udp` 0.31 n'accepte pas de socket fourni par nous : l'observateur `LinkStart` fait lui-même
+  `UdpSocket::bind`, le champ est privé, sans option de tampon. Même un `SO_RCVBUF` posé dans le code est
+  plafonné par `net.core.rmem_max` (seul `SO_RCVBUFFORCE` passe outre, avec `CAP_NET_ADMIN`) : le réglage
+  système reste nécessaire. Pistes de code, plus tard : PR amont à lightyear (taille de tampon sur
+  `UdpEndpoint`) ou transport UDP à nous ; grouper deux entrées par paquet (15 paquets/s par client au lieu
+  de 30).
 
 ## Lecture
 
