@@ -49,6 +49,13 @@ Garder les deux identiques.
 - Piège : `CARGO_MANIFEST_DIR` et les chemins compilés dans un binaire sont ceux du serveur
   (`~/arbres/slotN/MCF-Engine`), pas ceux du PC. Un exe Windows croisé (`x86_64-pc-windows-gnu`, mingw-w64
   installé) ne doit pas dépendre de ces chemins.
+- Exe croisé de l'éditeur (fait le 2026-12-08) : il cherche ses assets par `CARGO_MANIFEST_DIR`, donc dans
+  `G:\home\mcf-build\arbres\slotN\MCF-Engine\…` sur le PC. Les jonctions
+  `G:\home\mcf-build\arbres\slot1\MCF-Engine` et `slot2\MCF-Engine` → `G:\MCF-Engine-exe` doivent rester.
+  Commande : `cargo build --release --locked --target x86_64-pc-windows-gnu -p mcf_editor --features remote`
+  avec `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc`, `CARGO_PROFILE_RELEASE_LTO=false`,
+  `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16` (3 min), puis `x86_64-w64-mingw32-strip`, rapatriement par `scp`
+  et contrôle du SHA-256.
 - Délai maximal d'une commande : 4 h (`timeout 4h`).
 
 ## Accès SSH (dans `~/.ssh/config` du PC, pas dans ce dépôt)
