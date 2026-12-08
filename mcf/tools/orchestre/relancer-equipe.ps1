@@ -1,4 +1,4 @@
-﻿# Relance l'équipe d'agents MCF (Engine, Game, Tool, app-rtl) après un plantage des terminaux, ou la
+﻿# Relance l'équipe d'agents MCF (Engine, Game, Tool, Boss) après un plantage des terminaux, ou la
 # recrée de zéro. Chaque session REPREND sa dernière conversation (claude --continue) dans son dossier, porte son nom
 # (titre du volet = nom ListAgents, exigé par le relais) et reçoit un premier message de reprise.
 # Skill : mcf-orchestre-terminaux. Aucun appel à un modèle ici : le script tape seulement des commandes.
@@ -25,7 +25,9 @@ $equipe = @(
     @{ Nom = 'Engine';         Dossier = 'G:\MCF-Engine' },
     @{ Nom = 'Game';           Dossier = 'G:\MCF-Remember-this-life' },
     # Tool (ex « tool character », 2026-12-08) : outil de création de persos, vêtements, animations.
-    @{ Nom = 'Tool';           Dossier = 'I:\Aa_MCF_Studio\MCF Character Studio' }
+    @{ Nom = 'Tool';           Dossier = 'I:\Aa_MCF_Studio\MCF Character Studio' },
+    # Boss : chef d'orchestre depuis le 2026-12-08 (décision d'Aroun) ; Engine ne fait plus que le moteur.
+    @{ Nom = 'Boss';           Dossier = 'G:\' }
     # En pause depuis le 2026-12-08 (équipe active : Engine, Game, Tool). Pour les remettre : décommenter
     # (et ajouter une virgule après la ligne précédente).
     # @{ Nom = 'app-rtl';        Dossier = 'I:\Aa_MCF_Studio\MCF-app-RTL' },

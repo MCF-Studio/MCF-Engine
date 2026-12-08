@@ -8,12 +8,13 @@ Dernière mise à jour : 2026-12-06, ≈ 18 h (horloge du PC) (Engine : pile g13
 
 Relais des passations : `mcf/tools/orchestre/relais.ps1` (processus caché, journal `I:\Aa_MCF_Studio\orchestre\relais\relais.log`). Une session écrit son prompt de reprise dans `I:\Aa_MCF_Studio\orchestre\relais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
 
-Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les sessions absentes (reprise de leur conversation) et le relais (skill `mcf-orchestre-terminaux`). **Équipe active depuis le 2026-12-08 : Engine, Game, Tool** (app-rtl, blender, carte commentées dans `$equipe`). Dernière relance : 2026-12-05 vers 9 h 50 (Game, tool character, app-rtl ; blender laissé en congé ; rien de coupé). Avec `powershell -File`, `-Sauf A,B` arrive comme un seul nom : appeler le script par `&` pour exclure plusieurs sessions.
+Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les sessions absentes (reprise de leur conversation) et le relais (skill `mcf-orchestre-terminaux`). **Équipe active depuis le 2026-12-08 : Boss (chef), Engine (moteur seulement), Game, Tool** (app-rtl, blender, carte commentées dans `$equipe`). Dernière relance : 2026-12-05 vers 9 h 50 (Game, tool character, app-rtl ; blender laissé en congé ; rien de coupé). Avec `powershell -File`, `-Sauf A,B` arrive comme un seul nom : appeler le script par `&` pour exclure plusieurs sessions.
 
 ## Sessions
 
 | Session | Dépôt | Branche au 2026-12-04 |
 |---|---|---|
+| Boss | `G:\` | **chef d'orchestre depuis le 2026-12-08** (décision d'Aroun) : décide, répartit, écrit ce tableau, fusionne les PR du jeu et du Studio ; passation `I:\Aa_MCF_Studio\orchestre\chef\PASSATION-CHEF.md` |
 | Engine | `G:\MCF-Engine` | `codex/banque-centrale` (branche de Codex ; banque intégrée par #133, lot nature_rp refusé) |
 | Game | `G:\MCF-Remember-this-life` | `vehicule/b1-etape2-serveur` (2026-12-05 : B1 étape 2, code commité 6a59d5f, build dans le créneau Game à -j 4) |
 | Tool | `I:\Aa_MCF_Studio\MCF Character Studio`, `I:\Aa_MCF_Studio\MCF-Tissu` | `feat/cheveux-cartes` ; session relancée par Aroun le 2026-12-08 sous le nom **Tool** (ex « tool character ») |
