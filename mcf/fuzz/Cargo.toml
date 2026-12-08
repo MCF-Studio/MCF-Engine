@@ -1,0 +1,81 @@
+[package]
+name = "mcf_fuzz"
+description = "Fuzzing (cargo-fuzz) des lecteurs de fichiers non fiables : carte, .mcfmap, .mcf, .uimcf, catalogues, PNG"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Espace de travail à part : cargo-fuzz demande nightly et des drapeaux de sanitizer ; le moteur (mcf/) n'en
+# dépend pas et sa CI ne compile pas ce dossier.
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+mcf_carte = { path = "../crates/mcf_carte" }
+mcf_map = { path = "../crates/mcf_map" }
+mcf_scene = { path = "../crates/mcf_scene" }
+mcf_ui = { path = "../crates/mcf_ui" }
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "carte_dossier"
+path = "fuzz_targets/carte_dossier.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcfmap_texte"
+path = "fuzz_targets/mcfmap_texte.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "catalogue_batiments"
+path = "fuzz_targets/catalogue_batiments.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bibliotheque"
+path = "fuzz_targets/bibliotheque.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scene_mcf"
+path = "fuzz_targets/scene_mcf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "interface_uimcf"
+path = "fuzz_targets/interface_uimcf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "peinture_bloc"
+path = "fuzz_targets/peinture_bloc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "reference_png"
+path = "fuzz_targets/reference_png.rs"
+test = false
+doc = false
+bench = false
