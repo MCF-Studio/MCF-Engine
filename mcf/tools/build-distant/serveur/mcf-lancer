@@ -1,0 +1,84 @@
+#!/bin/bash
+# mcf-lancer — exécute une commande de build sur un commit exact (serveur de build MCF).
+# Appelé par mcf-distant.ps1 (PC) : mcf-lancer <depot> <sha> [moteur=<sha>] [tissu=<sha>] -- <commande en base64>
+# Deux places (slot1, slot2). Chaque place garde ses arbres et sa cible : les chemins restent stables,
+# donc cargo recompile seulement ce qui change.
+set -euo pipefail
+
+DEPOTS=(MCF-Engine MCF-Remember-this-life MCF-Character-Studio MCF-Tissu)
+dossier_de() { # nom du dossier sur disque (les chemins relatifs des Cargo.toml en dépendent)
+  case "$1" in
+    MCF-Character-Studio) echo "MCF Character Studio" ;;
+    *) echo "$1" ;;
+  esac
+}
+erreur() { echo "mcf-lancer : $*" >&2; exit 2; }
+
+[[ $# -ge 4 ]] || erreur "usage : mcf-lancer <depot> <sha> [moteur=<sha>] [tissu=<sha>] -- <commande-base64>"
+depot=$1; sha=$2; shift 2
+[[ " ${DEPOTS[*]} " == *" $depot "* ]] || erreur "dépôt inconnu : $depot"
+[[ $sha =~ ^[0-9a-f]{40}$ ]] || erreur "sha invalide : $sha"
+moteur=""; tissu=""
+while [[ $# -gt 0 && $1 != -- ]]; do
+  case "$1" in
+    moteur=*) moteur=${1#moteur=} ;;
+    tissu=*) tissu=${1#tissu=} ;;
+    *) erreur "option inconnue : $1" ;;
+  esac
+  shift
+done
+[[ ${1:-} == -- ]] || erreur "-- manquant avant la commande"
+shift
+[[ $# -eq 1 ]] || erreur "la commande doit être un seul argument base64"
+commande=$(printf '%s' "$1" | base64 -d) || erreur "commande base64 illisible"
+for s in "$moteur" "$tissu"; do [[ -z $s || $s =~ ^[0-9a-f]{40}$ ]] || erreur "sha invalide : $s"; done
+
+mkdir -p ~/verrous ~/journaux ~/arbres ~/cibles
+
+# --- place libre (2 builds en même temps au plus) ---
+exec 9>~/verrous/slot1
+if flock -n 9; then place=slot1; else
+  exec 9>~/verrous/slot2
+  if flock -n 9; then place=slot2; else
+    echo "[mcf-lancer] les 2 places sont prises : attente de slot1..."
+    exec 9>~/verrous/slot1; flock 9; place=slot1
+  fi
+fi
+
+preparer() { # <depot> <sha> : arbre détaché au commit voulu, dans la place
+  local d=$1 s=$2 cible
+  cible=~/arbres/$place/$(dossier_de "$d")
+  git -C ~/depots/"$d".git cat-file -e "$s^{commit}" 2>/dev/null || erreur "commit $s absent de $d (pousser d'abord)"
+  if [[ ! -e $cible/.git ]]; then
+    mkdir -p ~/arbres/$place
+    git -C ~/depots/"$d".git worktree prune
+    git -C ~/depots/"$d".git worktree add --detach -q "$cible" "$s"
+  else
+    git -C "$cible" checkout --detach -q -f "$s"
+    git -C "$cible" clean -q -ffdx
+  fi
+  echo "[mcf-lancer] $d = $s"
+}
+
+run=$(date -u +%Y%m%dT%H%M%SZ)-$depot-${sha:0:8}
+journal=~/journaux/$run.log
+{
+  echo "[mcf-lancer] run $run, place $place, $(nproc) cœurs vus, CARGO_BUILD_JOBS=16"
+  preparer "$depot" "$sha"
+  [[ -n $moteur ]] && preparer MCF-Engine "$moteur"
+  [[ -n $tissu ]] && preparer MCF-Tissu "$tissu"
+  echo "[mcf-lancer] commande : $commande"
+} 2>&1 | tee "$journal"
+
+export CARGO_TARGET_DIR=~/cibles/$place/$depot
+export CARGO_BUILD_JOBS=16
+export CARGO_TERM_COLOR=never
+export PATH="$HOME/.cargo/bin:$PATH"
+cd ~/arbres/$place/"$(dossier_de "$depot")"
+debut=$(date +%s)
+set +e
+timeout 4h bash -c "$commande" 2>&1 | tee -a "$journal"
+code=${PIPESTATUS[0]}
+set -e
+echo "[mcf-lancer] fin : code $code, durée $(( $(date +%s) - debut )) s, journal serveur $journal" | tee -a "$journal"
+exit "$code"
