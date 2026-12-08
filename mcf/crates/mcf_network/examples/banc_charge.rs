@@ -402,6 +402,7 @@ fn serveur(a: &Args) -> i32 {
     let mut debut_phase = Instant::now();
     let mut prochaine = Instant::now();
     let mut durees_ms: Vec<f64> = Vec::with_capacity((a.duree * a.hz * 1.2) as usize);
+    let mut instants_hors_budget: Vec<f64> = Vec::new();
     let mut retards = 0u64;
     let mut cpu_debut = 0.0;
     let mut connectes_min = usize::MAX;
@@ -449,6 +450,9 @@ fn serveur(a: &Args) -> i32 {
             }
             _ => {
                 durees_ms.push(d.as_secs_f64() * 1000.0);
+                if d > pas {
+                    instants_hors_budget.push(debut_phase.elapsed().as_secs_f64());
+                }
                 if let Some(n) = connectes {
                     connectes_min = connectes_min.min(n);
                 }
@@ -479,6 +483,14 @@ fn serveur(a: &Args) -> i32 {
     tries.sort_by(f64::total_cmp);
     let moyenne = tries.iter().sum::<f64>() / tries.len().max(1) as f64;
     let budget_ms = 1000.0 / a.hz;
+    let hors_budget = tries.iter().filter(|d| **d > budget_ms).count();
+    let pires: Vec<String> = tries.iter().rev().take(5).map(|d| format!("{d:.1}")).collect();
+    // Instants (s depuis le début de la mesure) des ticks hors budget : périodiques ou non ?
+    let instants: Vec<String> = instants_hors_budget
+        .iter()
+        .take(12)
+        .map(|s| format!("{s:.2}"))
+        .collect();
 
     let comptes: Vec<Compteurs> = compteurs_q.iter_mut(app.world_mut()).map(|c| *c).collect();
     let ko_s = |o: u64, p: u64, entetes: bool| {
@@ -506,7 +518,7 @@ fn serveur(a: &Args) -> i32 {
 
     println!(
         "RESULTAT clients={} hz={} duree_s={:.1} ticks={} ticks_par_s={:.1} retards={} \
-         tick_moy_ms={:.3} tick_p50_ms={:.3} tick_p99_ms={:.3} tick_max_ms={:.3} p99_budget_pct={:.1} \
+         tick_moy_ms={:.3} tick_p50_ms={:.3} tick_p99_ms={:.3} tick_max_ms={:.3} p99_budget_pct={:.1} hors_budget={} pires_ms={} instants_hors_budget_s={} \
          desc_ko_s_moy={:.2} desc_ko_s_min={:.2} desc_ko_s_max={:.2} desc_ip_ko_s_moy={:.2} \
          mont_ko_s_moy={:.2} mont_ko_s_max={:.2} paquets_desc_s_moy={:.1} \
          cpu_pct_1coeur={:.1} rss_mo={:.1} rss_max_mo={:.1} connectes_min={} avatars={} entrees={} rejetees={}",
@@ -521,6 +533,9 @@ fn serveur(a: &Args) -> i32 {
         centile(&tries, 0.99),
         tries.last().copied().unwrap_or(f64::NAN),
         centile(&tries, 0.99) / budget_ms * 100.0,
+        hors_budget,
+        pires.join(","),
+        instants.join(","),
         moy(&desc),
         min(&desc),
         max(&desc),
@@ -594,13 +609,13 @@ fn creer_bot(a: &Args, id: u64) -> Option<Bot> {
 fn piloter(bot: &mut Bot, t: f64) {
     if t >= bot.prochain_changement {
         let r = bot.hasard.suivant();
-        let arret = r % 5 == 0;
+        let arret = r.is_multiple_of(5);
         bot.entree.dir = if arret {
             [0, 0]
         } else {
             [((r >> 8) % 3) as i8 - 1, ((r >> 16) % 3) as i8 - 1]
         };
-        bot.entree.course = (r >> 24) % 4 == 0;
+        bot.entree.course = (r >> 24).is_multiple_of(4);
         bot.prochain_changement = t + 1.0 + ((r >> 32) % 3000) as f64 / 1000.0;
     }
     bot.entree.seq = bot.entree.seq.wrapping_add(1);
