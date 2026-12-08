@@ -10,16 +10,17 @@
 //! Ce banc ne couvre pas tout le test B : pas de conduite, de bâtiment, de chat ni d'échange d'objet, pas de
 //! réseau dégradé, une seule bibliothèque (`lightyear`). Il mesure le coût de base du serveur.
 //!
-//! Deux processus, sur la même machine :
+//! Deux processus, sur la même machine, avec la **même** clé tirée au hasard (`paliers.sh` le fait seul) :
 //! ```text
+//! export MCF_BANC_CLE=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
 //! cargo run -p mcf_network --example banc_charge --profile bench-release -- serveur --clients 32 --hz 30 --port 7777 [--pertinence 1] [--etalement 2000]
 //! cargo run -p mcf_network --example banc_charge --profile bench-release -- bots --clients 32 --hz 30 --port 7777
 //! ```
 //! Le serveur attend les N clients, chauffe, mesure, écrit une ligne `RESULTAT` et s'arrête. Les bots
 //! s'arrêtent quand leur durée maximale est atteinte et écrivent une ligne `BOTS`.
 //!
-//! Connexion par jetons (E-25), comme un vrai client. ⚠️ Le processus des bots tient aussi la clé fixe du banc
-//! pour émettre ses propres jetons (il joue le rôle de la passerelle) : banc local seulement.
+//! Connexion par jetons (E-25), comme un vrai client. ⚠️ Le processus des bots tient aussi la clé du banc pour
+//! émettre ses propres jetons (il joue le rôle de la passerelle) : banc local seulement.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -32,7 +33,7 @@ use lightyear::connection::ConnectionSystems;
 use lightyear::link::{Link, LinkSystems};
 use lightyear::prelude::*;
 use mcf_network::config::ConfigReseau;
-use mcf_network::jeton::{DUREE_JETON_MAX_S, EmetteurJetons};
+use mcf_network::jeton::{DUREE_JETON_MAX_S, EmetteurJetons, lire_cle_hex};
 use mcf_network::pertinence::{
     ObservateurPertinence, Palier, PertinencePlugin, PointPertinence, ReglagesPertinence, StatsPertinence,
 };
@@ -192,10 +193,13 @@ fn lire_args() -> Result<Args, String> {
     Ok(a)
 }
 
+/// Clé du banc, lue une fois dans `MCF_BANC_CLE` (64 chiffres hexadécimaux) : aucune clé dans le code.
+static CLE_BANC: OnceLock<lightyear::netcode::Key> = OnceLock::new();
+
 fn parametres() -> ParametresNetcode {
     ParametresNetcode {
         protocol_id: 0x4d43_465f_4241_4e43, // « MCF_BANC »
-        cle: [0x42; 32],
+        cle: *CLE_BANC.get().expect("clé du banc lue au démarrage"),
     }
 }
 
@@ -212,6 +216,20 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let cle = std::env::var("MCF_BANC_CLE")
+        .map_err(|e| e.to_string())
+        .and_then(|t| lire_cle_hex(&t).map_err(|e| e.to_string()));
+    match cle {
+        Ok(cle) => {
+            let _ = CLE_BANC.set(cle);
+        }
+        Err(e) => {
+            eprintln!(
+                "banc_charge : MCF_BANC_CLE (64 chiffres hexadécimaux, la même pour serveur et bots) : {e}"
+            );
+            std::process::exit(2);
+        }
+    }
     let code = if args.mode == "serveur" {
         serveur(&args)
     } else {

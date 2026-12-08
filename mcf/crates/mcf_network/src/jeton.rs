@@ -321,11 +321,11 @@ mod tests {
 
     #[test]
     fn cle_hex() {
-        let texte = "00112233445566778899aabbccddeeff00112233445566778899AABBCCDDEEFF\n";
-        let cle = lire_cle_hex(texte).expect("clé");
-        assert_eq!(cle[0], 0x00);
-        assert_eq!(cle[1], 0x11);
-        assert_eq!(cle[31], 0xff);
+        // Aucune clé en dur : une clé tirée au hasard, écrite en hexadécimal (majuscules, fin de ligne).
+        let cle = lightyear::netcode::generate_key();
+        let texte: String = cle.iter().map(|o| format!("{o:02X}")).collect::<String>() + "\n";
+        assert_eq!(lire_cle_hex(&texte).expect("clé"), cle);
+        assert_eq!(lire_cle_hex(&texte.to_lowercase()).expect("clé"), cle);
         assert!(matches!(
             lire_cle_hex(&"0".repeat(64)),
             Err(ErreurJeton::CleNulle)
@@ -369,7 +369,7 @@ mod tests {
         fn params() -> ParametresNetcode {
             ParametresNetcode {
                 protocol_id: 1,
-                cle: [7; 32],
+                cle: lightyear::netcode::generate_key(),
             }
         }
 
@@ -414,10 +414,13 @@ mod tests {
 
         #[test]
         fn debug_ne_montre_ni_cle_ni_jeton() {
-            let e = EmetteurJetons::new(params(), &[ADRESSE]).expect("émetteur");
+            let p = params();
+            let e = EmetteurJetons::new(p, &[ADRESSE]).expect("émetteur");
             let (_, jeton) = e.emettre(b"a").expect("jeton");
-            let texte = format!("{e:?} {jeton:?} {:?}", params());
-            assert!(!texte.contains("7, 7"), "clé visible : {texte}");
+            let texte = format!("{e:?} {jeton:?} {p:?}");
+            let debut_cle = format!("{:?}", &p.cle[..4]);
+            let debut_cle = debut_cle.trim_matches(['[', ']']);
+            assert!(!texte.contains(debut_cle), "clé visible : {texte}");
             assert!(texte.contains("JetonConnexion"));
             assert!(!texte.contains("octets"));
         }
