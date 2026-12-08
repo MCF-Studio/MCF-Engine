@@ -230,6 +230,30 @@ pub struct ImageRgba {
     pub rgba: Arc<Vec<u8>>,
 }
 
+/// Palette d'une image indexée : `png` 0.18.1 panique (au lieu de refuser) si `PLTE` n'est pas un multiple de
+/// 3 octets, dépasse 256 entrées, ou si `tRNS` a plus d'entrées que la palette (plantage trouvé par le fuzzing
+/// le 2026-12-08, cible `reference_png`). Ces cas sont refusés avant le décodage.
+fn verifier_palette(info: &png::Info) -> Result<(), String> {
+    if info.color_type != png::ColorType::Indexed {
+        return Ok(());
+    }
+    let palette = info
+        .palette
+        .as_deref()
+        .ok_or("PNG refusé : image indexée sans palette")?;
+    if palette.is_empty() || !palette.len().is_multiple_of(3) || palette.len() > 256 * 3 {
+        return Err(format!("PNG refusé : palette de {} octets", palette.len()));
+    }
+    let transparence = info.trns.as_deref().map_or(0, <[u8]>::len);
+    if transparence > palette.len() / 3 {
+        return Err(format!(
+            "PNG refusé : {transparence} transparences pour {} couleurs",
+            palette.len() / 3
+        ));
+    }
+    Ok(())
+}
+
 /// Décode un PNG non fiable en RGBA 8 bits. Les dimensions sont vérifiées dans l'en-tête avant tout décodage.
 pub fn decoder_png(octets: &[u8]) -> Result<ImageRgba, String> {
     if octets.len() as u64 > MAX_OCTETS {
@@ -245,6 +269,7 @@ pub fn decoder_png(octets: &[u8]) -> Result<ImageRgba, String> {
     if !(1..=MAX_COTE_PX).contains(&l) || !(1..=MAX_COTE_PX).contains(&h) {
         return Err(format!("image {l}×{h} : {MAX_COTE_PX} pixels de côté au plus"));
     }
+    verifier_palette(lecteur.info())?;
     let (couleur, profondeur) = lecteur.output_color_type();
     if profondeur != png::BitDepth::Eight {
         return Err("profondeur de couleur non gérée".into());
@@ -438,6 +463,70 @@ mod tests {
         let e = decoder_png(&octets).expect_err("doit être refusé");
         assert!(e.contains("100000") || e.contains("refusé"), "{e}");
         assert!(decoder_png(b"pas un png").is_err());
+    }
+
+    /// Remplace les données d'un bloc PNG (`PLTE`, `tRNS`…) et recalcule son CRC : un fichier piégé avec des
+    /// CRC valides, comme un attaquant le ferait (le build de fuzzing de `png` ignore les CRC).
+    fn remplacer_bloc(png: &[u8], nom: &[u8; 4], donnees: &[u8]) -> Vec<u8> {
+        let mut sortie = png[..8].to_vec();
+        let mut i = 8;
+        while i + 12 <= png.len() {
+            let n = u32::from_be_bytes(png[i..i + 4].try_into().expect("longueur")) as usize;
+            let genre = &png[i + 4..i + 8];
+            let contenu = if genre == nom {
+                donnees
+            } else {
+                &png[i + 8..i + 8 + n]
+            };
+            let mut bloc = genre.to_vec();
+            bloc.extend_from_slice(contenu);
+            sortie.extend_from_slice(&(contenu.len() as u32).to_be_bytes());
+            sortie.extend_from_slice(&bloc);
+            sortie.extend_from_slice(&crc32(&bloc).to_be_bytes());
+            i += 12 + n;
+        }
+        sortie
+    }
+
+    fn png_indexe(palette: &[u8], trns: Option<&[u8]>) -> Vec<u8> {
+        let mut octets = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut octets, 2, 1);
+            enc.set_color(png::ColorType::Indexed);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.set_palette(palette.to_vec());
+            if let Some(t) = trns {
+                enc.set_trns(t.to_vec());
+            }
+            let mut w = enc.write_header().expect("en-tête");
+            w.write_image_data(&[0, 1]).expect("données");
+        }
+        octets
+    }
+
+    #[test]
+    fn png_palette_piegee_refusee_sans_panique() {
+        // Plantage trouvé par le fuzzing (2026-12-08, entrée minimale de 62 octets) : `PLTE` de 4 octets.
+        // `png` 0.18.1 paniquait dans `create_rgba_palette`.
+        let valide = png_indexe(&[1, 2, 3, 4, 5, 6], None);
+        for palette in [&[0u8, 0, 0xb1, 0x8f][..], &[1, 2, 3, 4, 5]] {
+            let piege = remplacer_bloc(&valide, b"PLTE", palette);
+            let e = decoder_png(&piege).expect_err("doit être refusé");
+            assert!(e.contains("palette de"), "{} octets : {e}", palette.len());
+        }
+        // Plus de 256 couleurs : refusé (par `png` ou par nous), sans panique.
+        assert!(decoder_png(&remplacer_bloc(&valide, b"PLTE", &[7; 257 * 3])).is_err());
+        // tRNS plus long que la palette (2 couleurs, 3 transparences) : refusé.
+        let avec_trns = png_indexe(&[1, 2, 3, 4, 5, 6], Some(&[9]));
+        let piege = remplacer_bloc(&avec_trns, b"tRNS", &[9, 9, 9]);
+        let e = decoder_png(&piege).expect_err("doit être refusé");
+        assert!(e.contains("transparences"), "{e}");
+    }
+
+    #[test]
+    fn png_indexe_valide_developpe_en_rgba() {
+        let image = decoder_png(&png_indexe(&[1, 2, 3, 4, 5, 6], Some(&[128]))).expect("valide");
+        assert_eq!(*image.rgba, vec![1, 2, 3, 128, 4, 5, 6, 255]);
     }
 
     fn crc32(octets: &[u8]) -> u32 {
