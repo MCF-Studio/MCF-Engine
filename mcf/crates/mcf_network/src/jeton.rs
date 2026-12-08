@@ -16,6 +16,7 @@
 //! lisibles seulement par le serveur ([`lire_donnees`] sur `TokenUserData`).
 
 use core::fmt;
+#[cfg(feature = "emetteur")]
 use core::net::SocketAddr;
 
 use lightyear::netcode::{CONNECT_TOKEN_BYTES, ConnectToken, USER_DATA_BYTES};
