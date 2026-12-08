@@ -71,7 +71,7 @@ echo "CAMPAGNE finie en $(( $(date +%s) - debut )) s"
 
 # Bilan : exécutions, couverture, plantages (avec le message de panique ou le rapport ASan).
 for c in $CIBLES; do
-  stats=$(grep -E "^#[0-9]+.*(DONE|pulse|NEW)" "$F/journal_$c.txt" | tail -1 | cut -c1-160)
+  stats=$(grep -E "^#[0-9]+" "$F/journal_$c.txt" | tail -1 | cut -c1-200)
   echo "BILAN $c : corpus $(ls "$F/corpus/$c" | wc -l), plantages $(ls "$F/plantages/$c" | wc -l) ; $stats"
   for a in $(ls "$F/plantages/$c" | head -5); do
     echo "--- $c/$a ($(stat -c %s "$F/plantages/$c/$a") octets)"
