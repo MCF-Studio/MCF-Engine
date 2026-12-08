@@ -19,7 +19,7 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use bevy::ecs::schedule::{Schedules, SingleThreadedExecutor};
 use bevy::prelude::*;
@@ -115,7 +115,10 @@ fn lire_args() -> Result<Args, String> {
     };
     while let Some(cle) = it.next() {
         let val = it.next().ok_or_else(|| format!("valeur manquante après {cle}"))?;
-        let nombre = |v: &str| v.parse::<f64>().map_err(|_| format!("{cle} : nombre attendu, reçu « {v} »"));
+        let nombre = |v: &str| {
+            v.parse::<f64>()
+                .map_err(|_| format!("{cle} : nombre attendu, reçu « {v} »"))
+        };
         match cle.as_str() {
             "--clients" => a.clients = nombre(&val)? as usize,
             "--hz" => a.hz = nombre(&val)?,
@@ -158,7 +161,11 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let code = if args.mode == "serveur" { serveur(&args) } else { bots(&args) };
+    let code = if args.mode == "serveur" {
+        serveur(&args)
+    } else {
+        bots(&args)
+    };
     std::process::exit(code);
 }
 
@@ -282,28 +289,42 @@ fn deplacer_avatars(
         if dx == 0 && dz == 0 {
             continue;
         }
-        let vitesse = if entree.0.course { VITESSE_COURSE } else { VITESSE_MARCHE };
-        let norme = if dx != 0 && dz != 0 { core::f32::consts::FRAC_1_SQRT_2 } else { 1.0 };
+        let vitesse = if entree.0.course {
+            VITESSE_COURSE
+        } else {
+            VITESSE_MARCHE
+        };
+        let norme = if dx != 0 && dz != 0 {
+            core::f32::consts::FRAC_1_SQRT_2
+        } else {
+            1.0
+        };
         let p = &mut position.0;
         p[0] = (p[0] + f32::from(dx) * vitesse * norme * pas.0).clamp(-DEMI_ZONE, DEMI_ZONE);
         p[2] = (p[2] + f32::from(dz) * vitesse * norme * pas.0).clamp(-DEMI_ZONE, DEMI_ZONE);
     }
 }
 
-fn compter_reception(mut liens: Query<(&Link, &mut Compteurs), With<LinkOf>>) {
-    for (lien, mut c) in &mut liens {
-        for paquet in lien.recv.iter() {
+// `LinkReceiver::iter` / `LinkSender::iter` n'existent qu'avec la feature `test_utils` de lightyear : les
+// paquets sont retirés puis remis dans le même ordre (un tour complet de la file).
+fn compter_reception(mut liens: Query<(&mut Link, &mut Compteurs), With<LinkOf>>) {
+    for (mut lien, mut c) in &mut liens {
+        for _ in 0..lien.recv.len() {
+            let Some(paquet) = lien.recv.pop() else { break };
             c.octets_rec += paquet.len() as u64;
             c.paquets_rec += 1;
+            lien.recv.push_raw(paquet);
         }
     }
 }
 
-fn compter_envoi(mut liens: Query<(&Link, &mut Compteurs), With<LinkOf>>) {
-    for (lien, mut c) in &mut liens {
-        for paquet in lien.send.iter() {
+fn compter_envoi(mut liens: Query<(&mut Link, &mut Compteurs), With<LinkOf>>) {
+    for (mut lien, mut c) in &mut liens {
+        for _ in 0..lien.send.len() {
+            let Some(paquet) = lien.send.pop() else { break };
             c.octets_env += paquet.len() as u64;
             c.paquets_env += 1;
+            lien.send.push(paquet);
         }
     }
 }
@@ -464,15 +485,24 @@ fn serveur(a: &Args) -> i32 {
         let total = o + if entetes { p * ENTETES_IP_UDP } else { 0 };
         total as f64 / duree / 1000.0
     };
-    let desc: Vec<f64> = comptes.iter().map(|c| ko_s(c.octets_env, c.paquets_env, false)).collect();
-    let desc_ip: Vec<f64> = comptes.iter().map(|c| ko_s(c.octets_env, c.paquets_env, true)).collect();
-    let mont: Vec<f64> = comptes.iter().map(|c| ko_s(c.octets_rec, c.paquets_rec, false)).collect();
+    let desc: Vec<f64> = comptes
+        .iter()
+        .map(|c| ko_s(c.octets_env, c.paquets_env, false))
+        .collect();
+    let desc_ip: Vec<f64> = comptes
+        .iter()
+        .map(|c| ko_s(c.octets_env, c.paquets_env, true))
+        .collect();
+    let mont: Vec<f64> = comptes
+        .iter()
+        .map(|c| ko_s(c.octets_rec, c.paquets_rec, false))
+        .collect();
     let paquets_desc: Vec<f64> = comptes.iter().map(|c| c.paquets_env as f64 / duree).collect();
     let moy = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
     let max = |v: &[f64]| v.iter().copied().fold(f64::NAN, f64::max);
     let min = |v: &[f64]| v.iter().copied().fold(f64::NAN, f64::min);
-    let stats = app.world().resource::<StatsServeur>();
     let avatars = app.world_mut().query::<&IdAvatar>().iter(app.world()).count();
+    let stats = app.world().resource::<StatsServeur>();
 
     println!(
         "RESULTAT clients={} hz={} duree_s={:.1} ticks={} ticks_par_s={:.1} retards={} \
@@ -501,7 +531,11 @@ fn serveur(a: &Args) -> i32 {
         cpu_pct,
         rss,
         hwm,
-        if connectes_min == usize::MAX { 0 } else { connectes_min },
+        if connectes_min == usize::MAX {
+            0
+        } else {
+            connectes_min
+        },
         avatars,
         stats.entrees,
         stats.rejetees,
@@ -575,7 +609,10 @@ fn piloter(bot: &mut Bot, t: f64) {
     if !monde.entity(bot.client).contains::<Connected>() {
         return;
     }
-    if let Some(mut envoi) = monde.entity_mut(bot.client).get_mut::<MessageSender<EntreeBanc>>() {
+    if let Some(mut envoi) = monde
+        .entity_mut(bot.client)
+        .get_mut::<MessageSender<EntreeBanc>>()
+    {
         envoi.send::<CanalEntrees>(entree);
     }
 }
@@ -591,7 +628,9 @@ fn bots(a: &Args) -> i32 {
     );
     let mut fils = Vec::new();
     for f in 0..a.fils {
-        let ids: Vec<u64> = (0..a.clients as u64).filter(|i| (*i as usize) % a.fils == f).collect();
+        let ids: Vec<u64> = (0..a.clients as u64)
+            .filter(|i| (*i as usize) % a.fils == f)
+            .collect();
         let arret = arret.clone();
         let connectes = connectes.clone();
         let duree_max = a.duree_max;
