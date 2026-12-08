@@ -465,14 +465,28 @@ mod tests {
         assert!(decoder_png(b"pas un png").is_err());
     }
 
-    /// Entrée minimale du plantage trouvé par le fuzzing (2026-12-08) : image indexée 1 × 64, `PLTE` de 4
-    /// octets. `png` 0.18.1 paniquait dans `create_rgba_palette` ; elle doit être refusée.
-    const PLANTAGE_PALETTE: [u8; 62] = [
-        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00,
-        0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x40, 0x08, 0x03, 0x00, 0x00, 0x00, 0x9d, 0xb7, 0x81, 0xec, 0x00,
-        0x00, 0x00, 0x04, 0x50, 0x4c, 0x54, 0x45, 0x00, 0x00, 0xb1, 0x8f, 0xdd, 0xca, 0xd4, 0x6c, 0x00, 0x00,
-        0x00, 0x3c, 0x49, 0x44, 0x41, 0x54, 0x08, 0x99, 0x63, 0x66, 0x50,
-    ];
+    /// Remplace les données d'un bloc PNG (`PLTE`, `tRNS`…) et recalcule son CRC : un fichier piégé avec des
+    /// CRC valides, comme un attaquant le ferait (le build de fuzzing de `png` ignore les CRC).
+    fn remplacer_bloc(png: &[u8], nom: &[u8; 4], donnees: &[u8]) -> Vec<u8> {
+        let mut sortie = png[..8].to_vec();
+        let mut i = 8;
+        while i + 12 <= png.len() {
+            let n = u32::from_be_bytes(png[i..i + 4].try_into().expect("longueur")) as usize;
+            let genre = &png[i + 4..i + 8];
+            let contenu = if genre == nom {
+                donnees
+            } else {
+                &png[i + 8..i + 8 + n]
+            };
+            let mut bloc = genre.to_vec();
+            bloc.extend_from_slice(contenu);
+            sortie.extend_from_slice(&(contenu.len() as u32).to_be_bytes());
+            sortie.extend_from_slice(&bloc);
+            sortie.extend_from_slice(&crc32(&bloc).to_be_bytes());
+            i += 12 + n;
+        }
+        sortie
+    }
 
     fn png_indexe(palette: &[u8], trns: Option<&[u8]>) -> Vec<u8> {
         let mut octets = Vec::new();
@@ -492,10 +506,20 @@ mod tests {
 
     #[test]
     fn png_palette_piegee_refusee_sans_panique() {
-        let e = decoder_png(&PLANTAGE_PALETTE).expect_err("doit être refusé");
-        assert!(e.contains("palette"), "{e}");
+        // Plantage trouvé par le fuzzing (2026-12-08, entrée minimale de 62 octets) : `PLTE` de 4 octets.
+        // `png` 0.18.1 paniquait dans `create_rgba_palette`.
+        let valide = png_indexe(&[1, 2, 3, 4, 5, 6], None);
+        for palette in [&[0u8, 0, 0xb1, 0x8f][..], &[1, 2, 3, 4, 5]] {
+            let piege = remplacer_bloc(&valide, b"PLTE", palette);
+            let e = decoder_png(&piege).expect_err("doit être refusé");
+            assert!(e.contains("palette de"), "{} octets : {e}", palette.len());
+        }
+        // Plus de 256 couleurs : refusé (par `png` ou par nous), sans panique.
+        assert!(decoder_png(&remplacer_bloc(&valide, b"PLTE", &[7; 257 * 3])).is_err());
         // tRNS plus long que la palette (2 couleurs, 3 transparences) : refusé.
-        let e = decoder_png(&png_indexe(&[1, 2, 3, 4, 5, 6], Some(&[9, 9, 9]))).expect_err("refusé");
+        let avec_trns = png_indexe(&[1, 2, 3, 4, 5, 6], Some(&[9]));
+        let piege = remplacer_bloc(&avec_trns, b"tRNS", &[9, 9, 9]);
+        let e = decoder_png(&piege).expect_err("doit être refusé");
         assert!(e.contains("transparences"), "{e}");
     }
 
