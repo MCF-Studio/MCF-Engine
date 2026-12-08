@@ -1,0 +1,37 @@
+{
+  "nom": "Banque centrale de Tolosa",
+  "emprise_m": [
+    64,
+    44
+  ],
+  "altitudes_m": [
+    -12,
+    -6,
+    0,
+    7
+  ],
+  "toiture_m": 14,
+  "avant_blender": "-Y",
+  "avant_gltf": "+Z",
+  "objets": {
+    "BANK_EXT": 839,
+    "BANK_L00": 496,
+    "BANK_L01": 472,
+    "BANK_B01": 355,
+    "BANK_B02": 305,
+    "BANK_PROPS": 0,
+    "BANK_LIGHTS": 204,
+    "BANK_COLLISION": 796
+  },
+  "marches": {
+    "SS2_SS1": 36,
+    "SS1_RDC": 36,
+    "RDC_R1": 40
+  },
+  "source_plans": "G:/MCF-Remember-this-life/assets/bati_plan/banque_centrale_mcf",
+  "limites": [
+    "Circulations ajoutées à l'avant-projet, à valider en jeu",
+    "Pas de gameplay ni d'ascenseur fonctionnel",
+    "Pas de streaming ou LOD automatique ajouté"
+  ]
+}

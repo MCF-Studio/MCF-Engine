@@ -1,0 +1,23 @@
+{
+  "triangles_uniques_avec_collisions": 42878,
+  "triangles_visuels_instances": 83658,
+  "collisions": 796,
+  "marches": 112,
+  "echantillons_appui_et_hauteur_libre": 336,
+  "lumieres_normales": 40,
+  "materiaux": 16,
+  "bornes_gltf_m": [
+    [
+      -32.41499978303909,
+      -12.360000312328339,
+      -22.414999783039093
+    ],
+    [
+      32.41499978303909,
+      15.239999808371067,
+      25.315999547573213
+    ]
+  ],
+  "fichier_octets": 3467420,
+  "controles": "GLB autonome, données finies, indices, altitudes, axes, trémies, appuis et hauteur libre 1,95 m, entrée et trésorerie ouvertes"
+}
