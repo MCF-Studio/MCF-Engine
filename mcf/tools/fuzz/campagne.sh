@@ -17,7 +17,8 @@ echo "OUTILS $(rustc +nightly --version) ; $(cargo fuzz --version)"
 
 # Construction : release + assertions de débogage (-O), avec AddressSanitizer (défaut de cargo-fuzz).
 cargo +nightly fuzz build -O 2>&1 | grep -E "^(error|warning: unused)|Finished" | head -20
-B=$(ls -d fuzz/target/*/release 2>/dev/null | head -1)
+# cargo-fuzz compile pour la cible x86_64-unknown-linux-gnu, dans CARGO_TARGET_DIR s'il est défini (mcf-lancer).
+B=$(ls -d "${CARGO_TARGET_DIR:-fuzz/target}"/x86_64-unknown-linux-gnu/release 2>/dev/null | head -1)
 [[ -x $B/carte_dossier ]] || { echo "ECHEC construction"; exit 1; }
 
 # Graines : la carte de test (carte_dossier), puis les fichiers du dépôt de chaque format.
