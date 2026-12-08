@@ -11,7 +11,10 @@ Garder les deux identiques.
 | Fichier | Où il tourne | Rôle |
 |---|---|---|
 | `mcf-distant.ps1` | PC (PowerShell 5.1) | Pousse le commit exact vers le serveur, lance la commande, écrit le journal local. |
-| `serveur/mcf-lancer` | serveur (`~/bin/mcf-lancer`) | Prend une place libre, prépare l'arbre au commit voulu, lance la commande. |
+| `serveur/mcf-lancer` | serveur (`~/bin/mcf-lancer`) | Se détache, prend une place libre, prépare l'arbre au commit voulu, lance la commande. |
+
+Pas encore versionnés (copie de travail seulement) : scripts d'installation du serveur `serveur/1-durcir.sh` à
+`4-blender.sh`, `filet-rapatriement.ps1`.
 
 ## Utilisation
 
@@ -26,13 +29,19 @@ Garder les deux identiques.
 - Jeu (`MCF-Remember-this-life`) : `-Moteur <commit>` choisit le commit du moteur (défaut : `main`).
 - Studio (`MCF-Character-Studio`) : `-Tissu <commit>` choisit le commit de MCF-Tissu (défaut : `HEAD`).
 - Journaux : local dans `I:\Aa_MCF_Studio\orchestre\build-distant\journaux\`, serveur dans `~/journaux/`.
+- **Job détaché** (`setsid nohup`) : un ssh coupé (PC en manque de mémoire, réseau) n'arrête pas le job. Le nom
+  du run s'affiche au départ (`job détaché : <run>`). Reprendre le suivi :
+  `ssh mcf-build 'tail -n 40 ~/journaux/<run>.log; cat ~/journaux/<run>.code'` (`.code` = code de sortie,
+  écrit à la fin).
+- Arrêter un job : fermer le ssh ne suffit plus. Trouver son PID (`ssh mcf-build 'ps -eo pid,etime,args | grep
+  mcf-lancer'`), contrôler la commande, puis `kill <pid>`. Arrêter seulement ses propres jobs.
 - `cargo-deny` n'est pas installé sur le serveur : lancer `cargo deny --all-features check` sur le PC
   (pas de compilation).
 
 ## Places et chemins
 
 - 2 builds en même temps au plus (`slot1`, `slot2`), 16 cœurs chacun (`CARGO_BUILD_JOBS=16`).
-  Si les 2 places sont prises, le build attend `slot1`.
+  Si les 2 places sont prises, le build attend et prend la première place libre.
 - Arbres : `~/arbres/slot1|slot2/<dépôt>` ; cibles : `~/cibles/slot1|slot2/<dépôt>`.
   Les chemins restent stables, donc cargo recompile seulement ce qui change.
 - Piège : `CARGO_MANIFEST_DIR` et les chemins compilés dans un binaire sont ceux du serveur
