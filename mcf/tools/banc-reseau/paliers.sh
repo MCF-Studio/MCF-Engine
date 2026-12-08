@@ -15,6 +15,9 @@ echo "MATERIEL $(lscpu | sed -n 's/^Model name:\s*//p') ; $(nproc) cœurs vus ; 
 for hz in $HZS; do
   for n in $PALIERS; do
     port=$((port + 1))
+    # Datagrammes UDP perdus faute de place dans un tampon de réception (compteur du noyau, tout le
+    # conteneur) : écart avant / après le palier.
+    pertes_avant=$(awk '/^Udp:/{n++} /^Udp:/ && n==2{print $6}' /proc/net/snmp)
     serveur_log=$(mktemp)
     bots_log=$(mktemp)
     "$BIN" serveur --clients "$n" --hz "$hz" --port "$port" --chauffe 5 --duree "$DUREE" $OPTIONS >"$serveur_log" 2>&1 &
@@ -25,6 +28,8 @@ for hz in $HZS; do
     wait "$ps"
     code_serveur=$?
     wait "$pb"
+    pertes_apres=$(awk '/^Udp:/{n++} /^Udp:/ && n==2{print $6}' /proc/net/snmp)
+    echo "UDP_PERTES clients=$n hz=$hz rcvbuf_errors=$((pertes_apres - pertes_avant)) charge=$(cut -d' ' -f1-3 /proc/loadavg)"
     grep -h "RESULTAT\|BOTS\|DECONNEXION\|\[serveur\]\|panicked\|error" "$serveur_log" "$bots_log"
     [[ $code_serveur -ne 0 ]] && echo "PALIER clients=$n hz=$hz : serveur code $code_serveur" && tail -5 "$serveur_log"
     rm -f "$serveur_log" "$bots_log"
