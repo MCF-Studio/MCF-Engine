@@ -363,7 +363,7 @@ mod tests {
     use super::*;
 
     fn e(i: u32) -> Entity {
-        Entity::from_raw_u32(i).unwrap()
+        Entity::from_raw_u32(i).expect("indice valide")
     }
 
     fn reglages() -> ReglagesPertinence {

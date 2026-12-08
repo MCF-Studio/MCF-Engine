@@ -115,7 +115,11 @@ fn l_invite_recoit_seulement_son_voisinage() {
     assert_eq!(cubes_vus(&mut invite), vec![0, 1], "cube hors de portée reçu");
 
     // Téléport du point d'observation près du cube 2.
-    autorite.world_mut().get_mut::<PointPertinence>(oeil).unwrap().0 = Vec3::new(990.0, 0.0, 0.0);
+    autorite
+        .world_mut()
+        .get_mut::<PointPertinence>(oeil)
+        .expect("point d'observation")
+        .0 = Vec3::new(990.0, 0.0, 0.0);
     assert_eq!(attendre(&mut autorite, &mut invite, &[2]), vec![2]);
 
     // Cube créé loin de l'observateur : jamais reçu. Cube créé près : reçu.
