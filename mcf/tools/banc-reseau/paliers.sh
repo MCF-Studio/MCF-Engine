@@ -25,7 +25,7 @@ for hz in $HZS; do
     wait "$ps"
     code_serveur=$?
     wait "$pb"
-    grep -h "RESULTAT\|BOTS\|\[serveur\]\|panicked\|error" "$serveur_log" "$bots_log"
+    grep -h "RESULTAT\|BOTS\|DECONNEXION\|\[serveur\]\|panicked\|error" "$serveur_log" "$bots_log"
     [[ $code_serveur -ne 0 ]] && echo "PALIER clients=$n hz=$hz : serveur code $code_serveur" && tail -5 "$serveur_log"
     rm -f "$serveur_log" "$bots_log"
   done

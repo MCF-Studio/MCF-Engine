@@ -21,8 +21,8 @@
 //! ⚠️ Clé netcode fixe partagée (`insecure_dev`) : banc local seulement, jamais dans un build distribué.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use bevy::ecs::schedule::{Schedules, SingleThreadedExecutor};
@@ -39,6 +39,13 @@ use mcf_network::session::{
     demarrer_serveur_udp, duree_tick,
 };
 use serde::{Deserialize, Serialize};
+
+/// Début du processus : base des instants des journaux de déconnexion.
+static DEBUT: OnceLock<Instant> = OnceLock::new();
+
+fn secondes() -> f64 {
+    DEBUT.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
 
 /// En-têtes IPv4 (20 octets) + UDP (8 octets) par datagramme, non vus par `Link`.
 const ENTETES_IP_UDP: u64 = 28;
@@ -174,6 +181,7 @@ fn adresse(port: u16) -> SocketAddr {
 }
 
 fn main() {
+    let _ = secondes();
     let args = match lire_args() {
         Ok(a) => a,
         Err(e) => {
@@ -231,6 +239,7 @@ impl Plugin for AutoriteBanc {
         app.init_resource::<StatsServeur>()
             .add_observer(creer_avatar)
             .add_observer(retirer_avatar)
+            .add_observer(journal_deconnexion_serveur)
             .add_systems(Update, (lire_entrees, deplacer_avatars).chain())
             .add_systems(
                 PreUpdate,
@@ -283,6 +292,22 @@ fn creer_avatar(
         EntreeCourante::default(),
         Compteurs::default(),
     ));
+}
+
+/// Diagnostic : chaque lien client perdu, avec l'instant et la raison vue par le serveur.
+fn journal_deconnexion_serveur(
+    trigger: On<Add<Disconnected>>,
+    liens: Query<(Option<&Disconnected>, Option<&Compteurs>), With<LinkOf>>,
+) {
+    if let Ok((d, c)) = liens.get(trigger.entity) {
+        println!(
+            "DECONNEXION serveur t={:.2} lien={:?} raison={:?} paquets_rec={}",
+            secondes(),
+            trigger.entity,
+            d.map(|d| &d.reason),
+            c.map_or(0, |c| c.paquets_rec),
+        );
+    }
 }
 
 fn retirer_avatar(trigger: On<Remove<Connected>>, liens: Query<&AvatarDuLien>, mut commands: Commands) {
@@ -645,6 +670,12 @@ fn creer_bot(a: &Args, id: u64) -> Option<Bot> {
     for (_, schedule) in app.world_mut().resource_mut::<Schedules>().iter_mut() {
         schedule.set_executor(SingleThreadedExecutor::default());
     }
+    // Diagnostic : instant et raison de la déconnexion vue par le bot.
+    app.add_observer(move |trigger: On<Add<Disconnected>>, q: Query<&Disconnected>| {
+        if let Ok(d) = q.get(trigger.entity) {
+            println!("DECONNEXION bot={id} t={:.2} raison={:?}", secondes(), d.reason);
+        }
+    });
     let client = connecter_invite_udp(app.world_mut(), parametres(), adresse(a.port), id).ok()?;
     Some(Bot {
         app,
