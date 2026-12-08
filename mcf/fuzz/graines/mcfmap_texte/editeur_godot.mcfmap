@@ -1,0 +1,8 @@
+{
+	"author": "Pseudo", "catalog_version": 7.0, "created": "2026-11-20T18:00:00",
+	"format": "mcfmap", "layer": "ville_mobilier", "version": 1.0,
+	"items": [{ "uid": "c1f4a2b3", "catalog": "props/sign",
+		"transform": { "origin": [12.5, 3.12, -40.0], "basis": [[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]] },
+		"props": { "variant": 3.0 } }],
+	"roads": [], "junctions": []
+}
