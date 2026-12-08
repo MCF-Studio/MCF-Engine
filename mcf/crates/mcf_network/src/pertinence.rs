@@ -29,7 +29,9 @@ use lightyear::prelude::{PriorityMap, ReplicationSystems, VisibilityExt};
 /// Un palier de distance : jusqu'à `rayon` (m, plan XZ), l'entité est envoyée un tick sur `periode`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palier {
+    /// Distance maximale du palier (m, plan XZ).
     pub rayon: f32,
+    /// Un envoi tous les `periode` ticks (1 = chaque tick).
     pub periode: u32,
 }
 
@@ -40,6 +42,7 @@ pub struct ReglagesPertinence {
     /// Côté d'une cellule de la grille (m). De l'ordre du plus petit rayon : assez de cellules pour trier,
     /// pas trop pour parcourir.
     pub taille_cellule: f32,
+    /// Paliers de distance, par rayon croissant.
     pub paliers: Vec<Palier>,
 }
 
@@ -231,11 +234,15 @@ impl EtatPertinence {
 /// Compteurs du dernier tick (diagnostic et bancs).
 #[derive(Resource, Default, Clone, Copy, Debug)]
 pub struct StatsPertinence {
+    /// Ticks de pertinence depuis le démarrage.
     pub ticks: u64,
+    /// Liens observateurs traités au dernier tick.
     pub observateurs: usize,
-    /// Paires (client, entité) à portée, et parmi elles, à plein débit.
+    /// Paires (client, entité) à portée.
     pub paires: usize,
+    /// Paires à portée et à plein débit (période 1).
     pub paires_plein_debit: usize,
+    /// Changements de visibilité ou de période appliqués.
     pub changements: usize,
 }
 
