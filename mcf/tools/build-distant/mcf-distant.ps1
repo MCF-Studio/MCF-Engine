@@ -18,8 +18,9 @@ param(
     [Parameter(Mandatory)][ValidateSet('Boss', 'Engine', 'Game', 'Tool', 'app-rtl', 'carte', 'blender', 'Codex')]
     [string]$Session,
     [string]$Ref = 'HEAD',
-    # Jeu seulement : commit du moteur à utiliser (le jeu dépend de ../MCF-Engine). Par défaut : main du moteur.
-    [string]$Moteur = 'main',
+    # Jeu seulement : commit du moteur à utiliser (le jeu dépend de ../MCF-Engine).
+    # Par défaut : origin/main du moteur, récupéré juste avant (le main local de G:\MCF-Engine peut être en retard).
+    [string]$Moteur = 'origin/main',
     # Studio seulement : commit de MCF-Tissu (dépendance ../../../MCF-Tissu). Par défaut : HEAD de MCF-Tissu.
     [string]$Tissu = 'HEAD'
 )
@@ -56,6 +57,10 @@ if ($sale) { Write-Warning "$Depot a des changements non commités : ils ne sont
 $options = @()
 Send-Commit $Depot $sha
 if ($Depot -eq 'MCF-Remember-this-life') {
+    if ($Moteur -eq 'origin/main') {
+        # fetch seul : met à jour origin/main sans toucher à la branche ni aux fichiers de G:\MCF-Engine
+        git -C $chemins['MCF-Engine'] fetch --quiet origin main 2>&1 | Write-Host
+    }
     $m = Get-Commit 'MCF-Engine' $Moteur
     Send-Commit 'MCF-Engine' $m
     $options += "moteur=$m"

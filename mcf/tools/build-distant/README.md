@@ -3,8 +3,8 @@
 Les builds de test et de clippy des dépôts MCF tournent sur un serveur Linux (32 cœurs, 64 Go), pas sur le PC.
 Le PC garde l'exe de l'éditeur d'Aroun, les essais à l'écran et Blender.
 
-Copie versionnée de l'outil. La copie de travail de l'équipe est `G:\Orchestre-MCFstudio\build-distant\`.
-Garder les deux identiques.
+**Cette copie versionnée est la source** (depuis le 2026-12-08). `G:\Orchestre-MCFstudio\build-distant\` n'est
+plus éditée : y recopier une version fusionnée.
 
 ## Fichiers
 
@@ -28,7 +28,8 @@ Garder les deux identiques.
 - **Seuls les commits sont testés.** Un changement non commité n'est pas sur le serveur.
 - `-Ref` accepte un commit d'un arbre de travail (`git worktree`) : les arbres partagent le même dépôt.
   L'avertissement « changements non commités » regarde seulement `G:\MCF-Engine`, pas l'arbre de travail.
-- Jeu (`MCF-Remember-this-life`) : `-Moteur <commit>` choisit le commit du moteur (défaut : `main`).
+- Jeu (`MCF-Remember-this-life`) : `-Moteur <commit>` choisit le commit du moteur (défaut : `origin/main`,
+  après un `git fetch origin main` qui ne touche ni la branche ni les fichiers de `G:\MCF-Engine`).
 - Studio (`MCF-Character-Studio`) : `-Tissu <commit>` choisit le commit de MCF-Tissu (défaut : `HEAD`).
 - Journaux : local dans `I:\Aa_MCF_Studio\orchestre\build-distant\journaux\`, serveur dans `~/journaux/`.
 - **Job détaché** (`setsid nohup`) : un ssh coupé (PC en manque de mémoire, réseau) n'arrête pas le job. Le nom
