@@ -1565,8 +1565,9 @@ fn circulation_deterministe_valeur_de_reference() {
         )
     };
     assert_eq!(comptes(&g1), comptes(&g2));
-    // À prendre sur la CI Linux (aucun créneau de compilation sur le PC) ; le PC Windows doit donner la même.
-    const REFERENCE: u64 = 0;
+    // Prise sur la CI Linux (2026-12-09, run 48359341002, aucun créneau de compilation sur le PC) ; le PC Windows
+    // doit donner la même.
+    const REFERENCE: u64 = 0x379b_ad4f_59c2_058f;
     assert_eq!(
         e1, REFERENCE,
         "valeur de référence du graphe de circulation : {e1:#018x}"
