@@ -1218,6 +1218,9 @@ impl Carte {
                     couleur,
                     position,
                     note: String::new(),
+                    genre: String::new(),
+                    lacet_deg: 0.0,
+                    proprietes: BTreeMap::new(),
                 },
             );
             Ok(id)

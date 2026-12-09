@@ -556,6 +556,8 @@ impl Carte {
             self.ecrire_references(&cible)?;
         }
         if self.sale.paysage {
+            // Un paysage lu en v1 s'écrit en version courante (lecture v1 : sous-ensemble de la v2).
+            self.paysage.version = crate::paysage::VERSION;
             ecrire_json(&cible.join("paysage.json"), &self.paysage)?;
         }
         if self.sale.vegetation {

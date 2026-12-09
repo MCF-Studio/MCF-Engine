@@ -12,6 +12,7 @@ use mcf_carte::{Carte, EmpreinteContenu, Id, Manifeste};
 use mcf_geo::P2;
 
 use crate::eau::{Eau, GenreEau, RiviereMonde};
+use crate::marqueurs::MarqueurMonde;
 use crate::nature::NatureSol;
 use crate::routes::IndexRoutes;
 
@@ -149,6 +150,7 @@ pub struct Monde {
     ids: BTreeMap<Id, GenreId>,
     correspondances: BTreeMap<Id, Option<Id>>,
     empreinte: Option<EmpreinteContenu>,
+    marqueurs: Vec<MarqueurMonde>,
     revision: u64,
 }
 
@@ -238,6 +240,12 @@ impl Monde {
         let dessin = DessinRoutes::construire(&carte.reseau, &derive.geo, &carte.manifeste.profils);
         let (origine, _) = carte.manifeste.bornes();
         let routes = IndexRoutes::construire(dessin, origine, carte.manifeste.taille_m);
+        let marqueurs = carte
+            .paysage
+            .marqueurs
+            .iter()
+            .map(|(id, m)| MarqueurMonde::depuis(*id, m, &terrain))
+            .collect();
         Ok(Monde {
             manifeste: carte.manifeste.clone(),
             terrain,
@@ -247,6 +255,7 @@ impl Monde {
             ids,
             correspondances,
             empreinte: None,
+            marqueurs,
             revision: REVISION.fetch_add(1, Ordering::Relaxed) + 1,
         })
     }
@@ -275,6 +284,16 @@ impl Monde {
     /// différer du disque.
     pub fn empreinte_contenu(&self) -> Option<&EmpreinteContenu> {
         self.empreinte.as_ref()
+    }
+
+    /// Marqueurs de la carte, dans l'ordre croissant des identifiants (ordre stable).
+    pub fn marqueurs(&self) -> &[MarqueurMonde] {
+        &self.marqueurs
+    }
+
+    /// Marqueurs d'un type de jeu (`apparition_joueur`, `comptoir`…), dans l'ordre des identifiants.
+    pub fn marqueurs_de_type<'a>(&'a self, genre: &'a str) -> impl Iterator<Item = &'a MarqueurMonde> + 'a {
+        self.marqueurs.iter().filter(move |m| m.genre == genre)
     }
 
     /// Révision : différente pour chaque monde construit par ce processus.

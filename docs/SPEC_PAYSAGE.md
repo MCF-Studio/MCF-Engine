@@ -7,14 +7,20 @@
 ## 1. Données : `paysage.json` (source, dans le dossier de carte)
 
 ```text
-{ "format": "mcfpaysage", "version": 1,
-  "marqueurs": { "<id>": { "nom", "icone", "couleur": [r, v, b], "position": [x, z], "note"? } },
+{ "format": "mcfpaysage", "version": 2,
+  "marqueurs": { "<id>": { "nom", "icone", "couleur": [r, v, b], "position": [x, z], "note"?,
+                           "type"?, "lacet_deg"?, "proprietes"?: { "<clé>": "<valeur>" } } },
   "rivieres":  { "<id>": { "nom"?, "points": [[x, z]…], "largeur_m", "profondeur_m", "cascades"?: [{ "distance_m", "hauteur_m" }] } },
   "grottes":   { "<id>": { "nom", "points": [[x, z]…], "sols": [y…], "largeur_m", "hauteur_m" } } }
 ```
 
 - **Marqueur** : un point nommé (repère, apparition, info, danger, objectif, lieu) avec une note. Dessiné dans le Plan
-  et en 3D (éditeur seulement), exporté au jeu plus tard avec le reste de la carte.
+  et en 3D (éditeur seulement). **Version 2 (B-02, 2026-12-09)** : `type` de jeu (`apparition_joueur`, `comptoir`,
+  `garage`, ou un autre identifiant sûr de 32 octets au plus ; absent = simple repère), `lacet_deg` dans [0 ; 360[
+  (rotation autour de +Y, à 0 l'avant regarde vers +Z, comme le décor) et `proprietes` (32 au plus, clé = identifiant
+  sûr de 64 octets au plus, valeur de 256 octets au plus sans caractère de contrôle). Le jeu les lit par
+  `mcf_monde::Monde::marqueurs()` ; le moteur ne donne aucun sens aux propriétés. La v1 reste lue (sans ces champs) ;
+  la carte est réécrite en v2 au prochain enregistrement du paysage.
 - **Rivière** : un tracé cliqué de la source vers l'embouchure (le sens compte), arrondi comme une route. Le lit est
   **dérivé** : il creuse le **terrain final**, jamais le relief sculpté ; supprimer la rivière rend
   le terrain d'origine.

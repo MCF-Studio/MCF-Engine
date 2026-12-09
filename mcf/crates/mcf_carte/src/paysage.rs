@@ -1,6 +1,7 @@
 //! Paysage (`paysage.json`, `docs/SPEC_PAYSAGE.md`) : marqueurs, rivières (avec cascades) et grottes.
 //!
-//! - **Marqueur** : point nommé, posé sur la carte (repère, apparition, danger…).
+//! - **Marqueur** : point nommé, posé sur la carte (repère, apparition, danger…). Depuis la version 2 : type de jeu
+//!   (`apparition_joueur`, `comptoir`…), lacet et propriétés clé → valeur bornées, lus par le jeu (`mcf_monde`).
 //! - **Rivière** : tracé cliqué de la source vers l'embouchure. Son lit est **dérivé**, borné à sa profondeur :
 //!   il creuse le terrain final, jamais le relief sculpté. Le niveau d'eau se lit sur le relief **source**
 //!   (axe et berges hors du lit) et ne remonte jamais : le calcul est stable. Une chute raide devient une cascade.
@@ -20,8 +21,10 @@ use crate::relief::{BLOC_TERRAIN, Relief};
 
 /// Valeur du champ `format`.
 pub const FORMAT: &str = "mcfpaysage";
-/// Version écrite et lue.
-pub const VERSION: u32 = 1;
+/// Version écrite.
+pub const VERSION: u32 = 2;
+/// Versions lues (1 : marqueurs sans type, lacet ni propriétés).
+pub const VERSIONS_LUES: [u32; 2] = [1, 2];
 /// Marqueurs au plus.
 pub const MAX_MARQUEURS: usize = 10_000;
 /// Rivières au plus.
@@ -66,6 +69,17 @@ pub const CHUTE_CASCADE_M: f64 = 1.5;
 /// Roche gardée au-dessus de la voûte quand l'éditeur propose les sols d'une grotte (m).
 pub const COUVERTURE_M: f64 = 3.0;
 
+/// Longueur maximale du type d'un marqueur (octets, identifiant sûr).
+pub const MAX_TYPE: usize = 32;
+/// Propriétés au plus par marqueur.
+pub const MAX_PROPRIETES: usize = 32;
+/// Longueur maximale d'une clé de propriété (octets, identifiant sûr).
+pub const MAX_CLE: usize = 64;
+/// Longueur maximale d'une valeur de propriété (octets UTF-8, sans caractère de contrôle).
+pub const MAX_VALEUR: usize = 256;
+/// Types de marqueur connus du jeu (l'éditeur les propose ; un autre identifiant sûr reste accepté, pour les mods).
+pub const TYPES_CONNUS: [&str; 3] = ["apparition_joueur", "comptoir", "garage"];
+
 /// Icône proposée par défaut (pack de marqueurs de l'éditeur).
 pub const ICONE_DEFAUT: &str = "carte_repere";
 /// Couleur proposée par défaut (sRGB).
@@ -87,6 +101,28 @@ pub struct Marqueur {
     /// Note libre (texte, jamais interprété).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// Type de jeu (`apparition_joueur`, `comptoir`…) : identifiant sûr d'au plus [`MAX_TYPE`] octets ; vide : simple
+    /// repère de l'éditeur. Version 2.
+    #[serde(default, rename = "type", skip_serializing_if = "String::is_empty")]
+    pub genre: String,
+    /// Lacet (degrés, [0 ; 360[) : rotation autour de +Y, même convention que le cap du décor et des bâtiments
+    /// (à 0, l'avant regarde vers +Z, le sud). Version 2.
+    #[serde(default, skip_serializing_if = "est_nul")]
+    pub lacet_deg: f64,
+    /// Propriétés de jeu (`magasin`, `batiment`, `pnj`…) : au plus [`MAX_PROPRIETES`], clé = identifiant sûr d'au
+    /// plus [`MAX_CLE`] octets, valeur d'au plus [`MAX_VALEUR`] octets sans caractère de contrôle. Le moteur ne les
+    /// interprète pas : le jeu décide de leur sens. Version 2.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub proprietes: BTreeMap<String, String>,
+}
+
+fn est_nul(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// Identifiant sûr d'au plus `max` octets : minuscules ASCII, chiffres, `_`, `-`.
+fn identifiant_sur(s: &str, max: usize) -> bool {
+    s.len() <= max && crate::manifeste::nom_sur(s)
 }
 
 /// Une cascade posée sur une rivière.
@@ -300,7 +336,42 @@ impl Marqueur {
         if !self.position.iter().all(|c| c.is_finite()) || !m.contient(self.position) {
             return Err("position hors de la carte".into());
         }
+        if !self.genre.is_empty() && !identifiant_sur(&self.genre, MAX_TYPE) {
+            return Err(format!(
+                "type non sûr ou de plus de {MAX_TYPE} octets : {:?}",
+                self.genre
+            ));
+        }
+        if !(self.lacet_deg.is_finite() && (0.0..360.0).contains(&self.lacet_deg)) {
+            return Err("lacet hors de [0 ; 360[ degrés".into());
+        }
+        if self.proprietes.len() > MAX_PROPRIETES {
+            return Err(format!("plus de {MAX_PROPRIETES} propriétés"));
+        }
+        for (cle, valeur) in &self.proprietes {
+            if !identifiant_sur(cle, MAX_CLE) {
+                return Err(format!(
+                    "clé de propriété non sûre ou de plus de {MAX_CLE} octets"
+                ));
+            }
+            if valeur.len() > MAX_VALEUR || valeur.chars().any(char::is_control) {
+                return Err(format!(
+                    "propriété « {cle} » : valeur de plus de {MAX_VALEUR} octets ou avec des caractères de contrôle"
+                ));
+            }
+        }
         Ok(())
+    }
+
+    /// Le marqueur n'utilise-t-il que les champs de la version 1 ?
+    fn version_1(&self) -> bool {
+        self.genre.is_empty() && self.lacet_deg == 0.0 && self.proprietes.is_empty()
+    }
+
+    /// Avant du marqueur dans le plan `(x, z)` (vecteur unitaire), selon [`Marqueur::lacet_deg`].
+    pub fn direction(&self) -> P2 {
+        let a = self.lacet_deg.to_radians();
+        [a.sin(), a.cos()]
     }
 }
 
@@ -809,8 +880,13 @@ impl GeoGrotte {
 impl Paysage {
     /// Vérifie tout le paysage (donnée non fiable).
     pub fn valider(&self, m: &Manifeste) -> Result<(), String> {
-        if self.format != FORMAT || self.version != VERSION {
-            return Err(format!("format attendu « {FORMAT} » en version {VERSION}"));
+        if self.format != FORMAT || !VERSIONS_LUES.contains(&self.version) {
+            return Err(format!(
+                "format attendu « {FORMAT} » en version {VERSIONS_LUES:?}"
+            ));
+        }
+        if self.version == 1 && !self.marqueurs.values().all(Marqueur::version_1) {
+            return Err("paysage v1 avec des marqueurs typés (réservé à la v2)".into());
         }
         if self.marqueurs.len() > MAX_MARQUEURS {
             return Err("trop de marqueurs".into());
@@ -1064,6 +1140,9 @@ mod tests {
                 couleur: [230, 60, 50],
                 position: [0.0, 0.0],
                 note: "ligne 1\nligne 2".into(),
+                genre: String::new(),
+                lacet_deg: 0.0,
+                proprietes: BTreeMap::new(),
             },
         );
         p.valider(&m).expect("valide");
@@ -1096,6 +1175,96 @@ mod tests {
         assert!(q.valider(&m).is_err(), "sols incohérents");
         let json = r#"{"format":"mcfpaysage","version":1,"marqueurs":{},"pirate":1}"#;
         assert!(serde_json::from_str::<Paysage>(json).is_err(), "champ inconnu");
+    }
+
+    #[test]
+    fn marqueurs_types_bornes() {
+        let m = m();
+        let mut p = Paysage::default();
+        let id = Id::nouveau();
+        p.marqueurs.insert(
+            id,
+            Marqueur {
+                nom: "Épicerie".into(),
+                icone: ICONE_DEFAUT.into(),
+                couleur: COULEUR_DEFAUT,
+                position: [10.0, -5.0],
+                note: String::new(),
+                genre: "comptoir".into(),
+                lacet_deg: 90.0,
+                proprietes: [
+                    ("magasin".to_owned(), "epicerie_kavala".to_owned()),
+                    ("batiment".to_owned(), "0123456789abcdef".to_owned()),
+                    ("pnj".to_owned(), "vendeur_1".to_owned()),
+                ]
+                .into(),
+            },
+        );
+        p.valider(&m).expect("valide");
+        let d = p.marqueurs[&id].direction();
+        assert!((d[0] - 1.0).abs() < 1e-12 && d[1].abs() < 1e-12, "{d:?}");
+        // Aller-retour JSON : le type s'écrit `type`, les propriétés gardées.
+        let json = serde_json::to_string(&p).expect("json");
+        assert!(json.contains(r#""type":"comptoir""#), "{json}");
+        let relu: Paysage = serde_json::from_str(&json).expect("relu");
+        assert_eq!(relu, p);
+
+        let cas: [(&str, fn(&mut Marqueur)); 9] = [
+            ("valeur trop longue", |x| {
+                x.proprietes.insert("magasin".into(), "a".repeat(MAX_VALEUR + 1));
+            }),
+            ("valeur multi-octets trop longue", |x| {
+                x.proprietes
+                    .insert("magasin".into(), "é".repeat(MAX_VALEUR / 2 + 1));
+            }),
+            ("clé trop longue", |x| {
+                x.proprietes.insert("k".repeat(MAX_CLE + 1), "v".into());
+            }),
+            ("clé non sûre", |x| {
+                x.proprietes.insert("../x".into(), "v".into());
+            }),
+            ("valeur avec contrôle", |x| {
+                x.proprietes.insert("pnj".into(), "a\nb".into());
+            }),
+            ("trop de propriétés", |x| {
+                for i in 0..=MAX_PROPRIETES {
+                    x.proprietes.insert(format!("k{i}"), "v".into());
+                }
+            }),
+            ("type non sûr", |x| x.genre = "Comptoir!".into()),
+            ("type trop long", |x| x.genre = "a".repeat(MAX_TYPE + 1)),
+            ("lacet hors bornes", |x| x.lacet_deg = 360.0),
+        ];
+        for (quoi, piege) in cas {
+            let mut q = p.clone();
+            q.marqueurs.values_mut().for_each(piege);
+            assert!(q.valider(&m).is_err(), "{quoi}");
+        }
+        let mut q = p.clone();
+        q.marqueurs.values_mut().for_each(|x| x.lacet_deg = f64::NAN);
+        assert!(q.valider(&m).is_err(), "lacet NaN");
+        // Bornes exactes acceptées.
+        let mut q = p.clone();
+        q.marqueurs.values_mut().for_each(|x| {
+            x.genre = "a".repeat(MAX_TYPE);
+            x.proprietes.clear();
+            for i in 0..MAX_PROPRIETES - 1 {
+                x.proprietes.insert(format!("k{i}"), "v".into());
+            }
+            x.proprietes
+                .insert("k".repeat(MAX_CLE), "é".repeat(MAX_VALEUR / 2));
+        });
+        q.valider(&m).expect("bornes exactes");
+        // Un paysage v1 ne porte pas de marqueur typé ; un v1 simple reste lu.
+        let mut q = p.clone();
+        q.version = 1;
+        assert!(q.valider(&m).is_err(), "v1 typé");
+        q.marqueurs.values_mut().for_each(|x| {
+            x.genre.clear();
+            x.lacet_deg = 0.0;
+            x.proprietes.clear();
+        });
+        q.valider(&m).expect("v1 simple");
     }
 
     #[test]
