@@ -865,7 +865,12 @@ mod tests {
         assert_eq!(b[2].end_margin.end, 1400.0);
         for r in &b {
             assert!(r.start_margin.start <= r.start_margin.end);
-            assert!(r.start_margin.end <= r.end_margin.start, "{r:?}");
+            assert!(
+                r.start_margin.end <= r.end_margin.start,
+                "{:?} {:?}",
+                r.start_margin,
+                r.end_margin
+            );
             assert!(r.end_margin.start <= r.end_margin.end);
         }
         // Un seul niveau : la portée de fin, avec son fondu.
