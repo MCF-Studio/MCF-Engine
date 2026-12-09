@@ -5812,9 +5812,12 @@ name = "mcf_monde"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "libm",
  "mcf_carte",
  "mcf_geo",
  "mcf_vehicule",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

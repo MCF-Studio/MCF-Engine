@@ -583,7 +583,9 @@ fn valeur_de_reference_hauteurs_terrain() {
     assert_eq!(e, REFERENCE, "valeur de référence du terrain : 0x{e:016x}");
 }
 
-/// --ignored --nocapture carte_du_jeu`. Résultats bruts dans la sortie.
+/// Mesure sur la vraie carte du jeu : `MCF_CARTE_JEU=<dossier de la carte>` (et `MCF_MODELES_JEU=<racine du catalogue
+/// des bâtiments>` pour l'étape b de B-03) `cargo test -p mcf_monde --lib -j 2 -- --ignored --nocapture
+/// carte_du_jeu`. Résultats bruts dans la sortie.
 #[test]
 #[ignore = "lit la carte du jeu (hors dépôt), mesure manuelle"]
 fn carte_du_jeu() {
@@ -685,5 +687,92 @@ fn carte_du_jeu() {
         n * n,
         duree_sol.as_secs_f64() * 1e6 / (n * n) as f64,
         duree_rayon.as_secs_f64() * 1e6 / nr as f64,
+    );
+    drop(m);
+    // B-03 étape b : bâtiments modélisés (maillages `-col` des `.glb`).
+    let Some(racine) = std::env::var_os("MCF_MODELES_JEU") else {
+        eprintln!("MCF_MODELES_JEU absent : étape b non mesurée");
+        return;
+    };
+    let mut options = Options::default();
+    options.racine_modeles = Some(PathBuf::from(racine));
+    let t = std::time::Instant::now();
+    let m = Monde::depuis_carte(&mut carte, &options).expect("monde avec modèles");
+    let construction = t.elapsed();
+    let triangles_portes: usize = m.ouvrants().iter().map(|o| o.triangles.len()).sum();
+    eprintln!(
+        "étape b : monde {construction:?} ; {} triangles fixes, {} grands, {} portes ({triangles_portes} triangles), \
+         modèles en bloc {:?} ; index ≈ {:.2} Mo",
+        m.nb_triangles_collision(),
+        m.grands_triangles().len(),
+        m.ouvrants().len(),
+        m.modeles_en_bloc(),
+        m.octets_collisions() as f64 / 1e6,
+    );
+    let modelises: Vec<(Id, mcf_geo::P2)> = carte
+        .batiments
+        .iter()
+        .filter(|(_, b)| b.modele.is_some())
+        .map(|(id, b)| (*id, b.centre()))
+        .collect();
+    for (id, c) in &modelises {
+        let sol = m.hauteur(*c);
+        let dessous = m.sol_sous([c[0], sol + 1.5, c[1]], 4.0);
+        let murs: Vec<String> = (0..8)
+            .map(|k| {
+                let a = k as f64 * std::f64::consts::FRAC_PI_4;
+                let d = [a.cos(), 0.0, a.sin()];
+                match m.rayon([c[0], sol + 1.0, c[1]], d, 30.0, Roles::PAROI) {
+                    Some(i) if i.source == SourceSol::Batiment(*id) => format!("{:.1}", i.t),
+                    Some(i) => format!("{:.1}?", i.t),
+                    None => "-".into(),
+                }
+            })
+            .collect();
+        eprintln!(
+            "  bâtiment {id} ({:.0}, {:.0}) : sol sous le centre {:?}, terrain troué {}, murs (m, 8 directions) {}",
+            c[0],
+            c[1],
+            dessous.map(|s| (format!("{:.2}", s.y - sol), s.source)),
+            m.terrain_troue(*c),
+            murs.join(" "),
+        );
+    }
+    // Temps des requêtes autour des bâtiments modélisés (là où sont les triangles).
+    let par = 2_000usize;
+    let t = std::time::Instant::now();
+    let mut trouves = 0usize;
+    for (_, c) in &modelises {
+        for i in 0..par {
+            let p = [
+                c[0] - 15.0 + (i % 50) as f64 * 0.6,
+                c[1] - 15.0 + (i / 50) as f64 * 0.75,
+            ];
+            trouves += usize::from(m.sol_sous([p[0], m.hauteur(p) + 8.0, p[1]], 20.0).is_some());
+        }
+    }
+    let duree_sol = t.elapsed();
+    let t = std::time::Instant::now();
+    let mut touches = 0usize;
+    for (_, c) in &modelises {
+        for i in 0..par {
+            let a = i as f64 * 0.618_033_988_75 * std::f64::consts::TAU;
+            let o = [c[0] - 30.0 * a.cos(), m.hauteur(*c) + 1.7, c[1] - 30.0 * a.sin()];
+            let d = [a.cos(), -0.02, a.sin()];
+            let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            touches += usize::from(
+                m.rayon(o, [d[0] / l, d[1] / l, d[2] / l], 100.0, Roles::TOUS)
+                    .is_some(),
+            );
+        }
+    }
+    let duree_rayon = t.elapsed();
+    let nb = (modelises.len() * par).max(1);
+    eprintln!(
+        "étape b, autour de {} bâtiments modélisés : {nb} sol_sous en {duree_sol:?} ({:.2} µs, {trouves} trouvés) ; \
+         {nb} rayons de 100 m vers le bâtiment en {duree_rayon:?} ({:.2} µs, {touches} touchés)",
+        modelises.len(),
+        duree_sol.as_secs_f64() * 1e6 / nb as f64,
+        duree_rayon.as_secs_f64() * 1e6 / nb as f64,
     );
 }

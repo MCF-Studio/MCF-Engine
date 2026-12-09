@@ -66,12 +66,11 @@ impl Monde {
 }
 
 pub struct Options {
-    /// Charger les collisions des modèles glTF (lit les `.glb` du bâti et du décor ; inutile pour un outil 2D).
-    pub collisions_modeles: bool,
-    /// Dossier racine des modèles (bibliothèque du jeu), lu en lecture seule, chemins confinés à ce dossier.
-    pub racine_modeles: PathBuf,
-    /// Plafonds (taille de fichier, triangles par modèle, nombre d'objets) : refus explicite au-delà.
+    /// Plafonds (index des collisions, lecture des `.glb`) : refus explicite au-delà.
     pub limites: Limites,
+    /// Racine des modèles de bâtiments (`catalogue.json` + `.glb`), lecture seule, chemins confinés ; `None` : pas
+    /// de collision des modèles (outil 2D). Fait à l'étape b de B-03 (2026-12-09).
+    pub racine_modeles: Option<PathBuf>,
 }
 ```
 
@@ -143,7 +142,8 @@ seule et indexés par chemin confiné + hachage du contenu.
 
 ## Étape 2 / B-03 : sol à plusieurs niveaux et collisions (forme de l'API, à valider par Boss et Game)
 
-État : **étape a codée** (2026-12-09, voir « Étape a : ce qui est fait » plus bas) ; étapes b et c à venir. Besoin B-03 du doc 26 du jeu ; même index que l'étape 4 de E-8
+État : **étape a fusionnée** (#152) ; **étape b codée pour les bâtiments** (2026-12-09, voir « Étape b : ce qui est
+fait ») ; décor solide, promenade de l'éditeur et étape c à venir. Besoin B-03 du doc 26 du jeu ; même index que l'étape 4 de E-8
 (ponts, `ponts-conception.md` § 6.1), décision de Boss du 2026-12-09 : **un seul index de sol** pour les bâtiments,
 les souterrains et les ponts.
 
@@ -245,15 +245,20 @@ impl Monde {
 
 ### Options et plafonds
 
-`Options` (déjà `#[non_exhaustive]`) gagne :
-- `collisions_modeles: bool` (lire les `.glb` ; un outil 2D s'en passe) ;
-- `racine_modeles: PathBuf` (bibliothèque du jeu, lecture seule, chemins confinés) ;
-- `limites: Limites` : taille d'un `.glb` (64 Mio), triangles `-col` par modèle (20 000), triangles par bloc
-  (200 000), triangles au total (20 millions), entrées (cellule, triangle) au total ; refus explicite au-delà, jamais
-  de troncature silencieuse.
+`Options` (déjà `#[non_exhaustive]`) gagne (étape b, fait) :
+- `racine_modeles: Option<PathBuf>` (bibliothèque du jeu, lecture seule, chemins confinés ; `None` : un outil 2D
+  s'en passe). Un seul champ au lieu de `collisions_modeles: bool` + `racine_modeles` : pas d'état incohérent.
+- `limites: Limites` : triangles par bloc (200 000), triangles au total (20 millions, portes comprises), entrées
+  (cellule, triangle) au total, et `limites.glb` (`LimitesGlb`) : fichier (1 Gio, seuls l'en-tête, le JSON et les
+  plages des `-col` sont lus), JSON (16 Mio), nœuds (10 000), profondeur (64), sommets `-col` (60 000) et triangles
+  `-col` (20 000) par modèle ; refus explicite au-delà, jamais de troncature silencieuse. Le plafond de 64 Mio par
+  fichier prévu ici refusait les maisons « Panics » de la carte du jeu (75 Mo) : il borne maintenant ce qui est lu.
 
-Lecteur glTF : crate `gltf`, déjà dans l'arbre (Bevy). Avant de l'utiliser : licence et `cargo deny` (règle du
-projet). Lecture seule des positions et des indices des nœuds `-col` ; aucun nombre non fini accepté.
+Lecteur glTF : **pas la crate `gltf`** (décision Engine, 2026-12-09). Licence (MIT OR Apache-2.0) et maintenance
+(dépôt actif, dernier commit mai 2026) vérifiées, mais la dernière version publiée, 1.4.1 (2024), panique sur des
+fichiers malformés : le correctif amont (PR gltf-rs/gltf#471, « Fix panics », mai 2026 : `binary.rs`,
+`accessor/util.rs`, validation) n'est pas publié. Pour un fichier non fiable lu par le serveur, une panique est un
+déni de service. Lecteur à nous : `mcf_monde::glb`, sur `serde_json` (déjà dans l'arbre) ; aucune nouvelle crate.
 
 ### Modèle de permissions
 
@@ -335,6 +340,40 @@ avec **son** index ; le client s'en sert pour la prédiction et l'affichage, san
   (à refaire à l'étape b avec les `-col`).
 - Suivi de B-08 (demande de Boss) : au plus `MAX_GRANDS_QUARTIERS` = 256 quartiers dans la liste « grands » de
   l'index des quartiers, refus explicite au-delà (`ErreurMonde::Quartiers`), test de la carte piégée.
+
+### Étape b : ce qui est fait (2026-12-09, bâtiments modélisés)
+
+- **Lecteur** `mcf_monde::glb::lire_collisions` (et `lire_collisions_octets`) : conteneur GLB, JSON, arbre des
+  nœuds (un parent au plus par nœud, profondeur bornée), transformations (`matrix` ou `T · R · S`, en `f64`),
+  positions `VEC3`/`FLOAT` et indices `u8`/`u16`/`u32` des nœuds dont le nom contient `-col` (donc `-colonly`
+  aussi). Refusés : tampon externe ou `data:`, accesseur creux, mode autre que triangles, composante inattendue,
+  décalage ou pas hors bornes (arithmétique vérifiée), indice hors bornes, nombre non fini (avant et après
+  transformation). Sortie : `MaillageCol { nom, ouvrant, porte, triangles }` dans l'ordre fixe du parcours.
+  Fuzzing : cible `glb_collisions` dans `mcf/fuzz`.
+- **Bibliothèque** (`modeles.rs`) : `catalogue.json` de `racine_modeles` (plafond et validation de `mcf_carte`),
+  chaque fiche utilisée par la carte lue une fois ; aucun lien symbolique sous la racine, chemin résolu confiné.
+  Fiche inconnue ou modèle illisible : **le monde est refusé** (`ErreurMonde::Modeles`) : serveur et client ne
+  construisent jamais deux index différents en silence.
+- **Pose** : celle de l'éditeur (`modeles::placement`) : `Ry(cap) · Rx(tangage) · Rz(roulis)`, centre
+  d'encombrement de la fiche sur le centre de l'empreinte, au sol sous ce centre plus le décalage vertical. Sinus et
+  cosinus de `libm`. Nature `Beton`, source `Batiment(id)`, normales du fichier gardées (convention du noyau :
+  faces vers l'espace jouable).
+- **Portes et volets** (nom avec `door`, `shutter`, `porte`, `volet`, comme la promenade) : **hors de l'index
+  fixe**, dans `Monde::ouvrants()` (`OuvrantCollision { batiment, nom, porte, triangles }`, position fermée,
+  coordonnées du monde). `porte` = nœud parent animable (`extras` de mouvement) ; `None` = aucun geste ne l'ouvre.
+  Le jeu tient l'état et l'ajoute à ses collisions.
+- **Modèle sans `-col` fixe** : rangé **en bloc** (empreinte × hauteur, comme l'étape a) plutôt que sans collision ;
+  liste dans `Monde::modeles_en_bloc()`. Sur la carte du jeu : les 4 maisons « Panics » (aucun `-col`) ; à signaler
+  au jeu (asset à compléter).
+- **Cavité** : un `-col` dont un point descend à plus de 0,5 m sous le sol de son modèle (`PROFONDEUR_CAVITE_M`,
+  règle `PROFONDEUR_TROU` du noyau). Le terrain est percé là où son triangle a son centre au-dessus d'un sol de la
+  cavité. Écart avec le noyau : il perce par les contours ouverts du maillage au plan y = 0 (sol plat) ; ici le
+  terrain a du relief, donc la règle passe par les sols de la cavité.
+- **Pas fait dans cette PR** : décor solide (`-col` des objets de la bibliothèque, sinon boîte), promenade de
+  l'éditeur branchée sur `mcf_monde`, OBB, `murs_dans` (sans priorité). Étape c ensuite.
+- **Valeur de référence** des données de l'étape b : test `valeur_de_reference_modeles_identique_windows_linux`
+  (pose `libm`, cavité, portes, 10 000 `sol_sous` et rayons).
+- **Mesures** : voir « Mesures de l'étape b » (à remplir avec le créneau cargo de Boss).
 
 ## Réponses de Remember This Life (2026-12-05) et décisions Engine
 
