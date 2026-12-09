@@ -115,15 +115,20 @@ manifeste = refus du manifeste.
 
 ```
 ma_mission/
-  mission.json        manifeste : nom, version, auteur, capacites[], fichiers[]
+  mission.json        manifeste : nom, version, auteur, capacites[], fichiers[], donnees[]
   init.luau           point d'entrée (comme init.sqf)
   scripts/porte_piege.luau
   scripts/commun.luau
+  jeu.json            données du jeu (objets posés, empreinte de la carte…), listé dans donnees[]
 ```
 
 - Le paquet est **lu en entier en mémoire et validé** au chargement : taille, nombre de fichiers, chemins
   (relatifs, `[a-z0-9_/.-]`, ≤ 128 caractères, pas de `..`, pas de chemin absolu, extension `.luau`), UTF-8 valide.
   Ensuite, **aucun accès au disque** : `require` lit dans ce jeu de fichiers en mémoire.
+- `donnees[]` (décision Engine du 2026-12-09, doc 27 du jeu, E1) : fichiers de données d'un autre propriétaire
+  (le jeu : `jeu.json`). Mêmes règles de chemin, extension `.json`, 1 Mio au plus par fichier, lus en mémoire avec le
+  paquet. Le moteur ne les interprète pas et **aucun script ne peut les lire** (`require` ne voit que `fichiers[]`) :
+  il remet les octets à leur propriétaire, qui les valide (`deny_unknown_fields`, bornes).
 - Le manifeste suit la règle des fichiers de `mcf_carte` : lecture bornée en octets, `deny_unknown_fields`,
   nombres finis et bornés, textes sans caractères de contrôle.
 
@@ -135,7 +140,11 @@ ma_mission/
 3. **Compiler tous les fichiers** (texte seulement), avec le quota de compilation. Une erreur de syntaxe = mission
    refusée (l'auteur la voit dans l'éditeur).
 4. Exécuter `init.luau` avec le **quota d'init** (§ 6). Il enregistre ses écouteurs, minuteries, tâches.
-5. Poser les objets de la mission. Pour chaque objet avec un champ `script`, exécuter son script (§ 4.3).
+5. Le **jeu** pose les objets de la mission (décision du 2026-12-09, doc 27 du jeu, E2) : il lit et valide
+   `jeu.json`, crée les entités, puis appelle `executer_script_objet(domaine, chemin, handle, parametres)` pour
+   chaque objet qui a un `script` (§ 4.3). Appel permis seulement pendant le chargement, après `init.luau` et avant
+   le premier tick ; quota d'init par objet ; une erreur arrête le script de cet objet seul, l'objet reste. En v1, un
+   objet créé plus tard (`monde.creer`) n'a pas de script.
 
 ### 4.3 Script d'objet (comme Arma 3)
 
@@ -164,7 +173,9 @@ propres arguments : 100 portes piégées = 1 compilation, 100 petits états.
   commandes des joueurs, avant la simulation. Dans cette phase, le moteur distribue les événements du tick, puis
   les minuteries échues, puis reprend les tâches.
 - **Événements** : moteur (`interaction`, `zone_entree`, `zone_sortie`, `objet_detruit`, `joueur_connecte`,
-  `joueur_parti`, `mission_fin`), jeu (ajoutés par Game), et événements propres à la mission
+  `joueur_parti`, `mission_fin`), jeu (ajoutés par Game), et événements propres à la mission. Un événement du moteur
+  peut être **produit par le jeu** : `interaction` (appui sur E jugé par le serveur, objet rendu interactif par
+  `jeu.interactif`) arrive par `pousser_evenement` (§ 7.3)
   (`evenements.emettre`). Un écouteur s'exécute **jusqu'au bout sans pause**.
 - **Minuteries** : `minuterie.apres(s, f)`, `minuterie.chaque(s, f)`, période ≥ 0,1 s ; annulables.
 - **Tâches** (comme les scripts « planifiés » d'Arma) : `tache.lancer(f)` crée une coroutine gérée par le moteur ;
@@ -329,6 +340,13 @@ pub struct FonctionApi {
 ```
 
 - `ContexteScript` donne au jeu : la mission, le script appelant, ses quotas, la file de commandes différées.
+- Entrées du jeu vers le runtime (décisions du 2026-12-09, doc 27 du jeu, E2 et E3 ; noms finaux à l'étape 4) :
+  `donnees(domaine, chemin) -> &[u8]` (fichiers de `donnees[]`), `executer_script_objet(domaine, chemin, handle,
+  parametres: Valeur)` (§ 4.2 point 5) et `pousser_evenement(domaine, nom, Valeur)`. Seuls les noms d'événements
+  déclarés sont acceptés (ceux du moteur, plus ceux que le jeu déclare au démarrage) ; distribution dans la phase des
+  scripts du tick suivant, avec la profondeur de chaîne du § 6.
+- Capacités du jeu préfixées `jeu.` (`jeu.interaction`, `jeu.marqueur`, `jeu.pnj`, `jeu.vehicules`,
+  `jeu.joueurs.deplacer`, `jeu.argent`, doc 27 du jeu).
 - Le jeu ne reçoit jamais un objet Lua. Le runtime peut changer (hors processus, autre VM) sans toucher au jeu.
 - Les capacités de Game se déclarent dans la même table que celles du moteur ; un doublon de nom = panique au
   démarrage du serveur (erreur de programmation, pas de donnée externe).
