@@ -429,9 +429,11 @@ mod tests {
 
         /// Délai d'inactivité écrit dans le jeton (partie publique, après l'en-tête et la partie privée) :
         /// 13 (version) + 8 (protocole) + 8 + 8 (horodatages) + 24 (nonce) + 1024 (privée) = 1085.
+        /// Ordre des octets : big-endian (`lightyear_serde::writer::write_u32`, et non le little-endian de la
+        /// norme netcode.io ; constaté par la CI le 2026-12-09).
         fn delai_lu(jeton: &JetonConnexion) -> i32 {
             let o = jeton.octets();
-            i32::from_le_bytes([o[1085], o[1086], o[1087], o[1088]])
+            i32::from_be_bytes([o[1085], o[1086], o[1087], o[1088]])
         }
 
         #[test]
