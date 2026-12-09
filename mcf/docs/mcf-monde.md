@@ -656,3 +656,137 @@ CI verte ; tests sur `carte_de_test` : chemin trouvé entre deux trottoirs oppos
 traverse un bâtiment, aucun segment hors passage sur la chaussée (nature du sol `Asphalte`), déterminisme (valeur
 de référence), plafonds refusés, chemin borné. Mesures de temps et de mémoire sur la carte du jeu : **pas faites**
 (aucun créneau de compilation locale) ; à faire au prochain créneau.
+
+## B-06 : graphe de circulation (2026-12-09, besoin B-06 du doc 26 du jeu, consigne C-2026-12-09-E1 de Boss)
+
+But : le jeu fait rouler ses véhicules PNJ (agents de voie en 1D, doc 26 § 5 et § 6.2) sur des voies que le moteur
+dérive du réseau. Le serveur et le client construisent **le même graphe** depuis les mêmes fichiers. Le graphe ne
+simule rien : il dit où sont les voies, quels mouvements sont permis aux carrefours et qui a la priorité.
+
+### Périmètre de la v1
+
+- **Dans la v1** : voies par sens (défauts par classe, sens unique et nombre de voies lus dans la carte s'ils y
+  sont), courbe 3D de chaque voie, mouvements permis aux carrefours (droite, tout droit, gauche, demi-tour au bout
+  d'une impasse ou sur un rond-point) avec leur courbe, priorité par classe et par propriété de nœud, rattachement
+  des feux (`feu_tricolore` du décor) à un nœud, `Id` de voie stable, requêtes « voie la plus proche » et « voies
+  d'un bloc », plafonds.
+- **Hors de la v1** : voies de l'anneau d'un rond-point (un mouvement traverse l'anneau en un arc), voies de
+  tourne-à-gauche dédiées, interdictions de tourner posées à la main, stationnement, cycle des feux (le jeu le
+  calcule depuis l'heure du monde et l'`Id` du nœud, doc 26 § 5.1 ; le moteur donne seulement les phases),
+  saisie du sens unique, du nombre de voies et de la règle de nœud dans l'éditeur (le format les porte déjà).
+
+### Données de la carte (ajouts au format `reseau.json`, version inchangée)
+
+Champs facultatifs, absents par défaut : un fichier écrit avant B-06 se lit tel quel et un réseau sans ces champs
+s'écrit à l'octet près comme avant (empreinte B-01 inchangée).
+
+| Champ | Où | Valeurs | Défaut |
+| --- | --- | --- | --- |
+| `sens_unique` | tronçon | `true` : circulation de `de` vers `vers` seulement | `false` |
+| `voies` | tronçon | voies par sens (au total si sens unique), 1 à `MAX_VOIES_PAR_SENS` = 4 | défaut de la classe |
+| `regle` | nœud | `stop`, `cedez` | règle par défaut (classes) |
+
+Validation stricte (`Reseau::valider`) : `voies` hors bornes → carte refusée ; règle inconnue → refus de serde.
+Une scission de tronçon garde `sens_unique` et `voies` sur les deux moitiés.
+
+### Défauts par classe (`ReglesClasse`, dans `Options::circulation`, à revoir avec Game : G-58)
+
+| Classe | Voies par sens | km/h | Rang de priorité |
+| --- | --- | --- | --- |
+| `sentier` | 0 (aucune circulation) | — | 0 |
+| `chemin_terre` | 1 | 30 | 1 |
+| `ruelle` | 1 | 30 | 2 |
+| `rue` | 1 | 50 | 3 |
+| `route` | 1 | 80 | 4 |
+| `avenue` | 2 | 50 | 5 |
+| `voie_rapide` | 2 | 90 | 6 |
+| `autoroute` | 2 | 130 | 7 |
+
+Les valeurs du doc 26 (ruelle 30, voie rapide 90) sont reprises ; les autres sont des propositions d'Engine.
+
+### Construction
+
+- **Voies** : circulation à droite. Pour chaque tronçon d'une classe à voies, `n` voies par sens ; largeur d'une
+  voie = (chaussée − terre-plein) / voies au total. Rang 0 = la voie la plus à droite (côté trottoir). Courbe = axe
+  rogné du tronçon dans le sens de marche, décalé à droite (`mcf_geo::decaler`) ; un point au plus tous les
+  `PAS_VOIE_M` = 10 m sur les longs segments ; Y = profil en long + dévers (même calcul que les trottoirs de B-07).
+  Sens unique : `n` voies, toutes de `de` vers `vers`, réparties sur toute la chaussée.
+- **Mouvements** : à chaque nœud, les bras sont triés par angle (même tri que B-07). Pour chaque bras entrant et
+  chaque autre bras sortant, le virage est classé sans trigonométrie (produit scalaire et produit vectoriel des
+  directions) : |angle| ≤ 45° → tout droit, sinon droite ou gauche. Nœud de 2 bras : tout droit. Voies reliées :
+  droite = rang 0 → rang 0 ; gauche = dernier rang → dernier rang ; tout droit = rang `k` → rang `min(k, n − 1)`.
+  Demi-tour : seulement si le bras entrant n'a aucune autre sortie (impasse, route qui finit sur un sentier, sens
+  unique), et sur un rond-point.
+- **Courbe d'un mouvement** : courbe de Bézier cubique de la fin de la voie entrante au début de la voie sortante,
+  tangente aux deux voies (points de contrôle à 0,4 × la corde), 4 à 32 points ; Y linéaire entre les deux bouts.
+  Rond-point : arc autour du centre, au milieu de l'anneau, dans le sens de l'anneau (sens inverse des aiguilles
+  d'une montre vu de dessus, nord en haut), `libm` pour les angles.
+- **Priorité** (par bras entrant, copiée sur ses mouvements), dans cet ordre :
+  1. feux rattachés au nœud → `Feu { phase }` ; les bras à peu près opposés (écart > 135°) ont la même phase ;
+  2. rond-point → `Cede` à l'entrée (l'anneau est prioritaire) ;
+  3. nœud de 1 ou 2 bras → `Prioritaire` ;
+  4. règle `stop` (ou `cedez`) : les bras de classe inférieure à la plus haute classe du nœud ont `Stop` (ou `Cede`) ;
+     si tous les bras ont la même classe, `stop` donne `Stop` partout et `cedez` revient à la priorité à droite ;
+  5. sinon, par classe : les bras de la plus haute classe sont `Prioritaire` s'ils sont 1 ou 2, `PrioriteADroite`
+     s'ils sont 3 ou plus ; les autres bras ont `Cede`. Tous de même classe : `PrioriteADroite` partout.
+- **Feux** : un objet de décor dont le modèle est `feu_tricolore` (ou commence par `feu_tricolore_`) est rattaché au
+  nœud de 3 bras ou plus le plus proche, à moins de `RAYON_FEU_M` = 30 m (égalité : plus petit `Id`). Sinon, il
+  est compté orphelin dans le bilan, sans erreur.
+- **Voie orpheline** : voie sans mouvement entrant ou sans mouvement sortant ; comptée dans le bilan (le critère
+  sur la carte du jeu est 0).
+- **Déterminisme** : ordre fixe (tronçons, nœuds et objets dans l'ordre des `Id`), seulement `+ − × / sqrt` et
+  `libm`. Valeur de référence du graphe (forme canonique, indépendante des `Id`) vérifiée par un test.
+
+### Code partagé avec B-07 (module `commun`)
+
+Bras des nœuds et tri par angle, points d'une ligne décalée avec son Y (profil en long, dévers, terrain), index en
+grille d'éléments englobés (polygones des piétons, segments des voies, nœuds pour les feux), petites fonctions de
+géométrie. Le graphe des piétons garde sa valeur de référence (même calcul, au bit près).
+
+### API (sans rendu)
+
+```rust
+impl Monde { pub fn circulation(&self) -> &GrapheCirculation; }
+pub struct VoieId { pub troncon: Id, pub sens: Sens, pub rang: u8 }    // stable : ne dépend que de la carte
+impl GrapheCirculation {
+    pub fn voies(&self) -> &[Voie];               // id, classe, de, vers, largeur_m, vitesse_m_s, points, longueur_m
+    pub fn voie(&self, id: VoieId) -> Option<u32>;
+    pub fn mouvements(&self) -> &[Mouvement];     // de, vers (voies), noeud, genre, priorite, points, longueur_m
+    pub fn sortants(&self, voie: u32) -> impl Iterator<Item = u32>;   // mouvements qui partent de la voie
+    pub fn entrants(&self, voie: u32) -> impl Iterator<Item = u32>;
+    pub fn carrefour(&self, noeud: Id) -> Option<&CarrefourCirculation>; // regle, feux, priorité par bras
+    pub fn voie_proche(&self, p: [f64; 3], rayon_m: f64) -> Option<VoieProche>; // voie, abscisse_m, distance_m
+    pub fn voies_du_bloc(&self, bloc: BlocId) -> &[u32];
+    pub fn bilan(&self) -> &BilanCirculation;
+}
+impl Voie { pub fn point_a(&self, abscisse_m: f64) -> [f64; 3]; }
+```
+
+- Les numéros de voie et de mouvement valent pour **ce** monde (une retouche de la carte les change) ; `VoieId` ne
+  change pas tant que le tronçon et son nombre de voies ne changent pas.
+- `voie_proche` : distance 3D (un pont et la route dessous restent distincts), rayon borné à
+  `RAYON_PROCHE_MAX_M` = 256 m ; égalité : plus petit numéro de voie.
+
+### Modèle de permissions
+
+Comme le reste de `mcf_monde` : lecture seule, aucune donnée de joueur. Le graphe est une donnée publique de la
+carte (le client l'a aussi). Le serveur reste seul juge des positions des agents (doc 26, option B) : le graphe ne
+décide de rien, il répond à des requêtes. Les nouveaux champs de la carte sont écrits par l'éditeur seulement.
+
+### Menaces et mesures
+
+| Menace | Mesure |
+| --- | --- |
+| Carte piégée qui fait exploser le graphe (réseau énorme, `voies` énorme, segments très longs) | `voies` borné à 4 par la validation de `mcf_carte` ; plafonds `LimitesCirculation` (voies, mouvements, points, longueur totale, entrées des index) vérifiés **pendant** la construction : refus explicite `ErreurMonde::Circulation`, jamais de troncature |
+| Champ inconnu ou règle inconnue dans `reseau.json` | `deny_unknown_fields` et énumération fermée : refus à la lecture |
+| Requête coûteuse (voie la plus proche appelée par 1 000 agents) | rayon borné (256 m, au plus 17 × 17 cases de 32 m) ; numéros hors du graphe → `None` ou liste vide |
+| Feu posé n'importe où (loin de tout carrefour) | rattachement borné à 30 m, sinon orphelin compté ; aucun effet sur les voies |
+| Serveur et client qui divergent | ordre fixe, `libm`, valeur de référence ; `VoieId` tiré de la carte, numéros liés à l'empreinte du contenu (B-01) |
+
+### Critère de fin
+
+CI verte ; tests : carrefour en T de `carte_de_test` et carrefour en X d'une petite carte (mouvements attendus,
+priorités), même graphe avec des `Id` neufs (valeur de référence), plafonds refusés, sens unique et nombre de voies
+lus dans la carte, feu rattaché, voie la plus proche, voies d'un bloc. Test ignoré `carte_du_jeu_circulation`
+(0 voie orpheline, temps de construction) : **pas lancé** (aucun créneau de compilation locale) ; à faire au
+prochain créneau.
