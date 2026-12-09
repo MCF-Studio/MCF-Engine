@@ -1,10 +1,13 @@
 //! Rendu du monde (feature `rendu`, Bevy) — étape 3 de `mcf/docs/mcf-monde.md`.
 //!
-//! Cette partie : le terrain 3D (morceaux grossiers sur toute la carte, tuiles fines autour de l'œil). Le revêtement
-//! (routes, peinture du sol) reste pour l'instant un matériau de l'hôte, branché par l'emprise de chaque morceau
-//! ([`EmpriseTerrain`]) ; le bâti et le décor viennent à l'étape 4.
+//! - Le terrain 3D (morceaux grossiers sur toute la carte, tuiles fines autour de l'œil) : [`McfTerrainPlugin`].
+//! - Son revêtement (routes et peinture du sol, B-04) : fonctions de [`revetement`], partagées avec l'éditeur, et
+//!   [`McfRevetementPlugin`] pour le jeu. Les deux passent par le matériau météo de `mcf_meteo`, branché par
+//!   l'emprise de chaque morceau ([`EmpriseTerrain`]).
+//! - Le bâti et le décor viennent à l'étape 4 (B-05).
 
 mod maillage;
+pub mod revetement;
 mod terrain;
 
 use std::sync::Arc;
@@ -15,6 +18,7 @@ pub use maillage::{
     DecoupeMorceau, TUILE, echantillons, lin_f, maillage_morceau, maillage_morceau_3d, maillage_plan,
     morceaux_terrain, recentrer, rect_morceau, tangente, tangente_sol, teinte_terrain,
 };
+pub use revetement::{McfRevetementPlugin, ReglagesRevetement, RevetementJeu, mipmaps, tampon_routes};
 pub use terrain::{
     EmpriseTerrain, McfTerrainPlugin, MorceauGrossier, Oeil, PORTEE_FIN_M, SourceTerrain, TUILES_PAR_IMAGE,
     TerrainRendu, TerrainSet, TuileFine, VueTerrain, portee_grossier,

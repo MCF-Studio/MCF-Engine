@@ -36,7 +36,6 @@ mod promenade;
 mod raccourcis;
 mod references;
 mod releve;
-mod routes_peintes;
 mod scene;
 mod semblables;
 mod sol_peint;

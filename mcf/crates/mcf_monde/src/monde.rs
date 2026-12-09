@@ -443,6 +443,21 @@ impl Monde {
         self.routes.nb_triangles()
     }
 
+    /// Dessin routier complet (chaussées, carrefours, îlots et marquages), lu par le rendu (B-04).
+    pub fn dessin_routes(&self) -> &DessinRoutes {
+        self.routes.dessin()
+    }
+
+    /// Peinture du sol (revêtements peints à la main), lue par le rendu (B-04).
+    pub fn peinture(&self) -> &Peinture {
+        &self.peinture
+    }
+
+    /// Manifeste de la carte (bornes, résolutions, niveau de la mer, profils).
+    pub fn manifeste(&self) -> &Manifeste {
+        &self.manifeste
+    }
+
     // --- Sol
 
     /// Altitude du sol **affiché** en `p` (mêmes triangles que le maillage du terrain). Hors carte : bord prolongé.
