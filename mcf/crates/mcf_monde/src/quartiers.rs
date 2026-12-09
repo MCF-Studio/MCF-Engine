@@ -7,6 +7,10 @@
 //! [`MAX_CELLULES_PAR_QUARTIER`] cellules, ou qui ferait dépasser [`MAX_ENTREES_GRILLE`], va dans une liste
 //! « grands » parcourue à chaque requête (mémoire bornée, requête plus lente) ; un îlot ne garde que sa première
 //! affectation (plus petit `Id`), comme l'éditeur qui remplace l'affectation d'un îlot.
+//!
+//! Menace : liste « grands » énorme (20 000 zones géantes de 500 sommets : environ 10 millions de tests par
+//! requête, risque pour le processeur du serveur). Mesure : au plus [`MAX_GRANDS_QUARTIERS`] quartiers dans
+//! « grands », refus explicite de la carte au-delà (demande de Boss, 2026-12-09).
 
 use std::collections::BTreeMap;
 
@@ -21,6 +25,8 @@ pub const CELLULE_QUARTIERS_M: f64 = 256.0;
 pub const MAX_CELLULES_PAR_QUARTIER: usize = 64;
 /// Nombre total maximal d'entrées (cellule, quartier) de la grille.
 pub const MAX_ENTREES_GRILLE: usize = 1 << 21;
+/// Nombre maximal de quartiers dans la liste « grands » (parcourue à chaque requête) : refus explicite au-delà.
+pub const MAX_GRANDS_QUARTIERS: usize = 256;
 
 /// D'où vient un quartier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,8 +102,8 @@ pub(crate) struct IndexQuartiers {
 
 impl IndexQuartiers {
     /// Construit l'index. Une affectation dont le repère n'est plus dans aucun îlot (réseau retouché) est ignorée,
-    /// comme au lotissement de l'éditeur.
-    pub(crate) fn construire(q: &Quartiers, ilots_: &[Ilot], bornes_carte: [P2; 2]) -> Self {
+    /// comme au lotissement de l'éditeur. Refus si plus de [`MAX_GRANDS_QUARTIERS`] quartiers vont dans « grands ».
+    pub(crate) fn construire(q: &Quartiers, ilots_: &[Ilot], bornes_carte: [P2; 2]) -> Result<Self, String> {
         let mut quartiers = Vec::with_capacity(q.affectations.len() + q.zones.len());
         let mut ilots_vus = std::collections::BTreeSet::new();
         for (id, a) in &q.affectations {
@@ -158,6 +164,11 @@ impl IndexQuartiers {
             let ([c0, l0], [c1, l1]) = (index.cellule(x.bornes[0]), index.cellule(x.bornes[1]));
             let n = (c1 - c0 + 1) * (l1 - l0 + 1);
             if n > MAX_CELLULES_PAR_QUARTIER || entrees + n > MAX_ENTREES_GRILLE {
+                if index.grands.len() >= MAX_GRANDS_QUARTIERS {
+                    return Err(format!(
+                        "plus de {MAX_GRANDS_QUARTIERS} quartiers trop grands pour la grille"
+                    ));
+                }
                 index.grands.push(i as u32);
                 continue;
             }
@@ -168,7 +179,7 @@ impl IndexQuartiers {
                 }
             }
         }
-        index
+        Ok(index)
     }
 
     /// Cellule (colonne, ligne) d'un point, ramenée dans la grille.
@@ -225,5 +236,39 @@ impl IndexQuartiers {
     /// Tous les quartiers, par identifiant croissant.
     pub(crate) fn tous(&self) -> &[QuartierMonde] {
         &self.quartiers
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcf_carte::quartiers::ZoneLibre;
+
+    fn zone_geante(h: f64) -> ZoneLibre {
+        ZoneLibre {
+            polygone: vec![[-h, -h], [h, -h], [h, h], [-h, h]],
+            famille: Famille::Nature,
+            densite: Densite::Faible,
+            nom: String::new(),
+            genre: "piege".into(),
+            proprietes: BTreeMap::new(),
+        }
+    }
+
+    /// Carte piégée : une zone géante de plus que le plafond de la liste « grands » → refus explicite ; au plafond,
+    /// l'index se construit et trouve les zones hors de la grille.
+    #[test]
+    fn plafond_des_grands_quartiers() {
+        let bornes = [[-2048.0, -2048.0], [2048.0, 2048.0]];
+        let mut q = Quartiers::default();
+        for k in 0..MAX_GRANDS_QUARTIERS {
+            q.zones.insert(Id(k as u64 + 1), zone_geante(2000.0 - k as f64));
+        }
+        let index = IndexQuartiers::construire(&q, &[], bornes).expect("au plafond");
+        assert_eq!(index.grands.len(), MAX_GRANDS_QUARTIERS);
+        assert_eq!(index.zones_en([1500.0, -1500.0]).len(), MAX_GRANDS_QUARTIERS);
+        q.zones.insert(Id(100_000), zone_geante(1990.0));
+        let e = IndexQuartiers::construire(&q, &[], bornes).expect_err("au-delà du plafond");
+        assert!(e.contains("plus de 256 quartiers"), "{e}");
     }
 }
