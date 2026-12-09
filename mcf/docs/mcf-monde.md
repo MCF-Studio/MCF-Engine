@@ -276,3 +276,21 @@ et depuis la carte en cours d'édition pour l'éditeur. Grottes : à brancher qu
   appartient au jeu.
 - Éditeur : inspecteur du marqueur, partie « Jeu » : type, lacet, propriétés (modifier, retirer, ajouter ; pour un
   comptoir, boutons `+ magasin`, `+ batiment`, `+ pnj`). Chaque changement est une transaction validée (annulable).
+
+## B-08 : quartiers et zones typées (2026-12-09, besoin B-08 du doc 26 du jeu)
+
+- `quartiers.json` passe en **version 2** (v1 toujours lue) : `nom` facultatif (64 caractères au plus) sur les îlots
+  affectés et les zones libres ; `type` et `proprietes` sur les zones libres, avec les bornes des marqueurs
+  (validateurs communs `mcf_carte::paysage::valider_genre`, `valider_proprietes`, `valider_nom_facultatif`). Une v1
+  qui porte ces champs est refusée. Contours : règles existantes (500 sommets au plus, polygone simple, dans la carte),
+  plus strictes que les 4 096 sommets prévus le 2026-12-05.
+- `Monde::quartier_en(p) -> Option<&QuartierMonde>` : le **plus petit** contour qui contient `p` (une zone libre
+  dessinée dans un îlot l'emporte sur l'îlot ; à aire égale, le plus petit `Id`). Îlot affecté : contour de l'îlot
+  qui contient le repère, sur les axes des rues ; une affectation dont l'îlot n'existe plus est ignorée (comme le
+  lotissement). `QuartierMonde` : `id`, `origine` (`Ilot` / `ZoneLibre`), `famille`, `densite`, `nom`, `genre`,
+  `proprietes`, `contour`, `bornes`.
+- Zones typées = zones libres avec un `type` : `Monde::zones_en(p)` et `Monde::zones_dans(a, b)` (par `Id`).
+  `Monde::quartiers()` : tous les quartiers.
+- Index en grille de 256 m (`CELLULE_QUARTIERS_M`) : une requête ne teste que les quartiers de sa cellule.
+- Éditeur : inspecteur du quartier, champs « Nom » et, pour une zone libre, « Type de jeu ». Propriétés des zones :
+  pas encore de saisie dans l'éditeur (le format et le monde les portent déjà).
