@@ -291,6 +291,9 @@ et depuis la carte en cours d'édition pour l'éditeur. Grottes : à brancher qu
   `proprietes`, `contour`, `bornes`.
 - Zones typées = zones libres avec un `type` : `Monde::zones_en(p)` et `Monde::zones_dans(a, b)` (par `Id`).
   `Monde::quartiers()` : tous les quartiers.
-- Index en grille de 256 m (`CELLULE_QUARTIERS_M`) : une requête ne teste que les quartiers de sa cellule.
+- Index en grille de 256 m (`CELLULE_QUARTIERS_M`) : une requête ne teste que les quartiers de sa cellule. Mémoire
+  bornée contre une carte piégée : un quartier de plus de 64 cellules (`MAX_CELLULES_PAR_QUARTIER`), ou au-delà de
+  2 097 152 entrées (`MAX_ENTREES_GRILLE`), va dans une liste « grands » testée à chaque requête ; un îlot ne garde
+  que sa première affectation (plus petit `Id`).
 - Éditeur : inspecteur du quartier, champs « Nom » et, pour une zone libre, « Type de jeu ». Propriétés des zones :
   pas encore de saisie dans l'éditeur (le format et le monde les portent déjà).
