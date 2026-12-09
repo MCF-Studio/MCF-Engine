@@ -421,6 +421,66 @@ fn marqueur_comptoir_relu_avec_ses_proprietes() {
     let _ = fs::remove_dir_all(&d);
 }
 
+/// B-08 : un point dans un îlot affecté ou dans une zone libre donne la famille et la densité du quartier ; la zone
+/// dessinée dans l'îlot l'emporte ; les zones typées se trouvent par point et par rectangle, après enregistrement.
+#[test]
+fn quartier_en_et_zones_typees() {
+    use mcf_geo::ClasseRoute;
+    let mut c = Carte::nouvelle(Manifeste::nouveau("quartiers", 512.0)).expect("carte");
+    for k in [-100.0, 0.0, 100.0] {
+        c.tracer_route(ClasseRoute::Rue, &[[-100.0, k], [100.0, k]], 2.0)
+            .expect("rue est-ouest");
+        c.tracer_route(ClasseRoute::Rue, &[[k, -100.0], [k, 100.0]], 2.0)
+            .expect("rue nord-sud");
+    }
+    let ilot = c
+        .affecter([50.0, 50.0], Famille::Commerce, Densite::Forte)
+        .expect("affecter");
+    let zone = c
+        .ajouter_zone(
+            vec![[20.0, 20.0], [40.0, 20.0], [40.0, 40.0], [20.0, 40.0]],
+            Famille::Activite,
+            Densite::Faible,
+        )
+        .expect("zone");
+    c.modifier("Typer la zone", |tx| {
+        let q = tx.quartiers();
+        q.affectations.get_mut(&ilot).ok_or("îlot")?.nom = "Centre".into();
+        let z = q.zones.get_mut(&zone).ok_or("zone")?;
+        z.nom = "Port".into();
+        z.genre = "port".into();
+        z.proprietes.insert("peche".into(), "oui".into());
+        Ok(())
+    })
+    .expect("modifier");
+    let d = dossier_test("quartiers");
+    c.enregistrer(Some(&d)).expect("enregistrer");
+    let m = Monde::ouvrir(&d, &Options::default()).expect("monde");
+
+    let q = m.quartier_en([50.0, 50.0]).expect("îlot affecté");
+    assert_eq!((q.id, q.origine), (ilot, OrigineQuartier::Ilot));
+    assert_eq!((q.famille, q.densite), (Famille::Commerce, Densite::Forte));
+    assert_eq!(q.nom, "Centre");
+    let q = m.quartier_en([30.0, 30.0]).expect("zone dans l'îlot");
+    assert_eq!((q.id, q.origine), (zone, OrigineQuartier::ZoneLibre));
+    assert_eq!((q.famille, q.densite), (Famille::Activite, Densite::Faible));
+    assert_eq!(q.propriete("peche"), Some("oui"));
+    assert!(m.quartier_en([-50.0, -50.0]).is_none(), "îlot non affecté");
+    assert!(m.quartier_en([200.0, 200.0]).is_none(), "hors du réseau");
+    assert!(m.quartier_en([1e7, -1e7]).is_none(), "hors de la carte");
+
+    let ids = |v: Vec<&QuartierMonde>| v.into_iter().map(|x| x.id).collect::<Vec<_>>();
+    assert_eq!(ids(m.zones_en([30.0, 30.0])), vec![zone]);
+    assert!(
+        m.zones_en([50.0, 50.0]).is_empty(),
+        "l'îlot n'est pas une zone typée"
+    );
+    assert_eq!(ids(m.zones_dans([0.0, 0.0], [25.0, 25.0]).collect()), vec![zone]);
+    assert_eq!(m.zones_dans([60.0, 60.0], [90.0, 90.0]).count(), 0);
+    assert_eq!(m.quartiers().len(), 2);
+    let _ = fs::remove_dir_all(&d);
+}
+
 /// --ignored --nocapture carte_du_jeu`. Résultats bruts dans la sortie.
 #[test]
 #[ignore = "lit la carte du jeu (hors dépôt), mesure manuelle"]
