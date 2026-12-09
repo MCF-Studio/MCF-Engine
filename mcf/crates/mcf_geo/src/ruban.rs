@@ -35,7 +35,7 @@ pub fn decaler(axe: &[P2], d: f64) -> Vec<P2> {
             let normale = match (avant, apres) {
                 (Some(a), Some(b)) => {
                     let m = [a[0] + b[0], a[1] + b[1]];
-                    let l = m[0].hypot(m[1]);
+                    let l = (m[0] * m[0] + m[1] * m[1]).sqrt();
                     if l < 1e-12 {
                         a // demi-tour : on garde la normale entrante
                     } else {

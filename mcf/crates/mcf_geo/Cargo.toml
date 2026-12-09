@@ -10,6 +10,9 @@ publish.workspace = true
 # Volontairement sans Bevy ni rendu : le serveur et les outils en ligne de commande l'utilisent aussi.
 [dependencies]
 serde.workspace = true
+# Trigonométrie identique au bit près sur toutes les plateformes (tracés partagés client / serveur). MIT, projet
+# rust-lang, déjà dans l'arbre (glam, Bevy) : aucune crate nouvelle dans `Cargo.lock`.
+libm = "0.2.16"
 
 [dev-dependencies]
 serde_json.workspace = true

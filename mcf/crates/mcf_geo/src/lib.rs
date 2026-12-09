@@ -20,9 +20,12 @@ pub use trace::{ECART_CORDE_M, discretiser};
 /// Point du plan horizontal : `[x, z]` en mètres.
 pub type P2 = [f64; 2];
 
-/// Distance horizontale entre deux points.
+/// Distance horizontale entre deux points. Seulement `- × + sqrt` (exacts en IEEE 754) : le même résultat au bit
+/// près sur Windows et Linux, ce que `f64::hypot` (bibliothèque C du système) ne garantit pas. Les coordonnées
+/// d'une carte (quelques dizaines de kilomètres) ne débordent pas.
 pub fn distance(a: P2, b: P2) -> f64 {
-    (b[0] - a[0]).hypot(b[1] - a[1])
+    let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+    (dx * dx + dz * dz).sqrt()
 }
 
 /// Distance horizontale d'un point à un segment.
