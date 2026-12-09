@@ -481,6 +481,58 @@ fn quartier_en_et_zones_typees() {
     let _ = fs::remove_dir_all(&d);
 }
 
+/// B-08, carte piégée : une zone qui couvre toute la carte n'est pas copiée dans chaque cellule (elle reste trouvée) ;
+/// mille affectations dans le même îlot n'en donnent qu'un quartier, la première par `Id`.
+#[test]
+fn quartiers_pieges_memoire_bornee() {
+    use mcf_carte::quartiers::{Affectation, ZoneLibre};
+    use mcf_geo::ClasseRoute;
+    let mut c = Carte::nouvelle(Manifeste::nouveau("pieges", 4096.0)).expect("carte");
+    for k in [-100.0, 100.0] {
+        c.tracer_route(ClasseRoute::Rue, &[[-100.0, k], [100.0, k]], 2.0)
+            .expect("rue");
+        c.tracer_route(ClasseRoute::Rue, &[[k, -100.0], [k, 100.0]], 2.0)
+            .expect("rue");
+    }
+    c.modifier("Pièges", |tx| {
+        let q = tx.quartiers();
+        let h = 2040.0;
+        q.zones.insert(
+            Id::nouveau(),
+            ZoneLibre {
+                polygone: vec![[-h, -h], [h, -h], [h, h], [-h, h]],
+                famille: Famille::Nature,
+                densite: Densite::Faible,
+                nom: String::new(),
+                genre: "partout".into(),
+                proprietes: Default::default(),
+            },
+        );
+        for i in 0..1000 {
+            q.affectations.insert(
+                Id::nouveau(),
+                Affectation {
+                    repere: [f64::from(i % 50) * 3.0 - 75.0, f64::from(i / 50) * 3.0 - 30.0],
+                    famille: Famille::Residentiel,
+                    densite: Densite::Moyenne,
+                    nom: String::new(),
+                },
+            );
+        }
+        Ok(())
+    })
+    .expect("pièges");
+    let premiere = *c.quartiers.affectations.keys().next().expect("affectation");
+    let m = monde(&mut c);
+    assert_eq!(m.quartiers().len(), 2, "1 îlot + 1 zone");
+    assert_eq!(m.quartier_en([0.0, 0.0]).map(|q| q.id), Some(premiere));
+    assert_eq!(
+        m.zones_en([1500.0, -1500.0]).len(),
+        1,
+        "zone géante trouvée hors de la grille"
+    );
+}
+
 /// --ignored --nocapture carte_du_jeu`. Résultats bruts dans la sortie.
 #[test]
 #[ignore = "lit la carte du jeu (hors dépôt), mesure manuelle"]

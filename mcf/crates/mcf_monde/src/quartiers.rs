@@ -1,6 +1,12 @@
 //! Quartiers et zones typées (besoin B-08 du jeu) : famille et densité en un point (ambiance, PNJ), zones de jeu
 //! (port, zone de pêche…) avec type et propriétés bornées. Index en grille : une requête ne parcourt que les
 //! quartiers d'une cellule.
+//!
+//! Menace : carte piégée qui gonfle la mémoire de l'index (zones géantes copiées dans chaque cellule, ou milliers
+//! d'affectations dans le même îlot qui copient chacune son contour). Mesures : un quartier qui couvre plus de
+//! [`MAX_CELLULES_PAR_QUARTIER`] cellules, ou qui ferait dépasser [`MAX_ENTREES_GRILLE`], va dans une liste
+//! « grands » parcourue à chaque requête (mémoire bornée, requête plus lente) ; un îlot ne garde que sa première
+//! affectation (plus petit `Id`), comme l'éditeur qui remplace l'affectation d'un îlot.
 
 use std::collections::BTreeMap;
 
@@ -11,6 +17,10 @@ use mcf_geo::{P2, polygone};
 
 /// Côté d'une cellule de l'index des quartiers (m).
 pub const CELLULE_QUARTIERS_M: f64 = 256.0;
+/// Au-delà de ce nombre de cellules couvertes, un quartier n'est pas copié dans la grille (liste « grands »).
+pub const MAX_CELLULES_PAR_QUARTIER: usize = 64;
+/// Nombre total maximal d'entrées (cellule, quartier) de la grille.
+pub const MAX_ENTREES_GRILLE: usize = 1 << 21;
 
 /// D'où vient un quartier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +90,8 @@ pub(crate) struct IndexQuartiers {
     colonnes: usize,
     lignes: usize,
     cellules: Vec<Vec<u32>>,
+    /// Quartiers trop grands pour la grille, testés à chaque requête.
+    grands: Vec<u32>,
 }
 
 impl IndexQuartiers {
@@ -87,10 +99,15 @@ impl IndexQuartiers {
     /// comme au lotissement de l'éditeur.
     pub(crate) fn construire(q: &Quartiers, ilots_: &[Ilot], bornes_carte: [P2; 2]) -> Self {
         let mut quartiers = Vec::with_capacity(q.affectations.len() + q.zones.len());
+        let mut ilots_vus = std::collections::BTreeSet::new();
         for (id, a) in &q.affectations {
             let Some(ilot) = ilots::ilot_en(ilots_, a.repere) else {
                 continue;
             };
+            // Parcours par `Id` croissant : la première affectation d'un îlot l'emporte.
+            if !ilots_vus.insert(ilot.cle) {
+                continue;
+            }
             quartiers.push(QuartierMonde {
                 id: *id,
                 origine: OrigineQuartier::Ilot,
@@ -134,9 +151,17 @@ impl IndexQuartiers {
             colonnes,
             lignes,
             cellules: vec![Vec::new(); colonnes * lignes],
+            grands: Vec::new(),
         };
+        let mut entrees = 0usize;
         for (i, x) in index.quartiers.iter().enumerate() {
             let ([c0, l0], [c1, l1]) = (index.cellule(x.bornes[0]), index.cellule(x.bornes[1]));
+            let n = (c1 - c0 + 1) * (l1 - l0 + 1);
+            if n > MAX_CELLULES_PAR_QUARTIER || entrees + n > MAX_ENTREES_GRILLE {
+                index.grands.push(i as u32);
+                continue;
+            }
+            entrees += n;
             for l in l0..=l1 {
                 for c in c0..=c1 {
                     index.cellules[l * colonnes + c].push(i as u32);
@@ -166,6 +191,7 @@ impl IndexQuartiers {
         let [c, l] = self.cellule(p);
         self.cellules[l * self.colonnes + c]
             .iter()
+            .chain(&self.grands)
             .map(|i| &self.quartiers[*i as usize])
             .filter(move |x| x.contient(p))
     }
