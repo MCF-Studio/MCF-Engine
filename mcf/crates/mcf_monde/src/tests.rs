@@ -1341,9 +1341,10 @@ fn circulation_carrefour_en_x_regles_et_feux() {
         let (de, vers) = (&g.voies()[mv.de as usize], &g.voies()[mv.vers as usize]);
         assert_eq!(de.id.rang, vers.id.rang);
     }
-    // Avenue 2 × 2 voies, rue 2 × 1 voie, sur deux tronçons chacune ; 14 mouvements au X, 4 demi-tours.
+    // Avenue 2 × 2 voies, rue 2 × 1 voie, sur deux tronçons chacune ; 14 mouvements au X, 6 demi-tours (2 par bout
+    // d'avenue : chaque rang a le sien).
     let b = *g.bilan();
-    assert_eq!((b.voies, b.mouvements, b.voies_orphelines), (12, 18, 0), "{b:?}");
+    assert_eq!((b.voies, b.mouvements, b.voies_orphelines), (12, 20, 0), "{b:?}");
     let profil = c.manifeste.profils.avenue;
     let avenue = g
         .voies()

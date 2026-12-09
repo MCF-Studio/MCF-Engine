@@ -973,21 +973,20 @@ fn virage(sortie_entree: P2, sortie: P2) -> GenreMouvement {
     }
 }
 
-/// Voies reliées par un mouvement : droite = rang 0 → rang 0 ; gauche et demi-tour = dernier rang → dernier rang ;
-/// tout droit = rang `k` → rang `min(k, n − 1)`.
+/// Voies reliées par un mouvement : droite = rang 0 → rang 0 ; gauche = dernier rang → dernier rang ; tout droit et
+/// demi-tour = rang `k` → rang `k`, pour `k` jusqu'au plus grand des deux nombres de voies, ramené au dernier rang de
+/// chaque côté : chaque voie entrante a une sortie et chaque voie sortante une entrée (pas de voie orpheline quand
+/// le nombre de voies change, ni au bout d'une impasse à plusieurs voies).
 fn paires(genre: GenreMouvement, entrees: &[u32], sorties: &[u32]) -> Vec<(u32, u32)> {
-    let (Some(&e0), Some(&s0), Some(&en), Some(&sn)) =
-        (entrees.first(), sorties.first(), entrees.last(), sorties.last())
-    else {
+    let (ne, ns) = (entrees.len(), sorties.len());
+    if ne == 0 || ns == 0 {
         return Vec::new();
-    };
+    }
     match genre {
-        GenreMouvement::Droite => vec![(e0, s0)],
-        GenreMouvement::Gauche | GenreMouvement::DemiTour => vec![(en, sn)],
-        GenreMouvement::ToutDroit => entrees
-            .iter()
-            .enumerate()
-            .map(|(k, &v)| (v, sorties[k.min(sorties.len() - 1)]))
+        GenreMouvement::Droite => vec![(entrees[0], sorties[0])],
+        GenreMouvement::Gauche => vec![(entrees[ne - 1], sorties[ns - 1])],
+        GenreMouvement::ToutDroit | GenreMouvement::DemiTour => (0..ne.max(ns))
+            .map(|k| (entrees[k.min(ne - 1)], sorties[k.min(ns - 1)]))
             .collect(),
     }
 }

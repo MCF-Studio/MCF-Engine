@@ -716,7 +716,9 @@ Les valeurs du doc 26 (ruelle 30, voie rapide 90) sont reprises ; les autres son
 - **Mouvements** : à chaque nœud, les bras sont triés par angle (même tri que B-07). Pour chaque bras entrant et
   chaque autre bras sortant, le virage est classé sans trigonométrie (produit scalaire et produit vectoriel des
   directions) : |angle| ≤ 45° → tout droit, sinon droite ou gauche. Nœud de 2 bras : tout droit. Voies reliées :
-  droite = rang 0 → rang 0 ; gauche = dernier rang → dernier rang ; tout droit = rang `k` → rang `min(k, n − 1)`.
+  droite = rang 0 → rang 0 ; gauche = dernier rang → dernier rang ; tout droit et demi-tour = rang `k` → rang `k`
+  pour `k` jusqu'au plus grand des deux nombres de voies, ramené au dernier rang de chaque côté (aucune voie orpheline
+  quand le nombre de voies change, ni au bout d'une impasse à plusieurs voies).
   Demi-tour : seulement si le bras entrant n'a aucune autre sortie (impasse, route qui finit sur un sentier, sens
   unique), et sur un rond-point.
 - **Courbe d'un mouvement** : courbe de Bézier cubique de la fin de la voie entrante au début de la voie sortante,
