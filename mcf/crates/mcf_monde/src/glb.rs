@@ -467,10 +467,10 @@ impl<R: Read + Seek> Lecteur<'_, R> {
                     (0..pos.len() as u32).collect()
                 }
             };
-            if idx.len() % 3 != 0 {
+            if !idx.len().is_multiple_of(3) {
                 return Err(format!("maillage {mk} : indices non multiples de 3"));
             }
-            for t in idx.chunks_exact(3) {
+            for t in idx.as_chunks::<3>().0 {
                 let s = |i: u32| {
                     pos.get(i as usize)
                         .copied()
@@ -600,11 +600,11 @@ pub(crate) mod tests {
     /// Écrit un `.glb` : JSON (complété par des espaces) puis bloc binaire (complété par des zéros).
     pub(crate) fn glb(json: &str, bin: &[u8]) -> Vec<u8> {
         let mut j = json.as_bytes().to_vec();
-        while j.len() % 4 != 0 {
+        while !j.len().is_multiple_of(4) {
             j.push(b' ');
         }
         let mut b = bin.to_vec();
-        while b.len() % 4 != 0 {
+        while !b.len().is_multiple_of(4) {
             b.push(0);
         }
         let total = 12 + 8 + j.len() + if b.is_empty() { 0 } else { 8 + b.len() };
@@ -811,6 +811,21 @@ pub(crate) mod tests {
                 ),
             ),
             ("JSON", glb("{", &b)),
+            ("bloc JSON de longueur énorme", {
+                let mut o = glb(&ok, &b);
+                o[12..16].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
+                o
+            }),
+            ("longueur totale énorme", {
+                let mut o = glb(&ok, &b);
+                o[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+                o
+            }),
+            ("version 1", {
+                let mut o = glb(&ok, &b);
+                o[4] = 1;
+                o
+            }),
         ];
         for (nom, o) in cas {
             assert!(lire_collisions_octets(&o, &lim).is_err(), "{nom} accepté");

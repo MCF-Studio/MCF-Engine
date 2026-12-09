@@ -330,7 +330,7 @@ avec **son** index ; le client s'en sert pour la prédiction et l'affichage, san
   vérifie qu'elle donne les mêmes (condition de Boss avant É3 de Game : serveur Linux, client Windows).
   Commande : `cargo test -p mcf_monde --no-default-features --lib valeur_de_reference -j 2`.
 - **Plafonds** (`Limites`, refus explicite) : 200 000 triangles par bloc, 20 millions au total, 40 millions
-  d'entrées, 10 000 grands triangles, 20 millions de triangles de terrain examinés sous les grottes.
+  d'entrées, 256 grands triangles (10 000 avant l'étape b, voir ses mesures), 20 millions de triangles de terrain examinés sous les grottes.
 - **Mesures brutes sur la carte du jeu** (PC Windows, 2026-12-09 vers 2 h, test ignoré `carte_du_jeu`, profil
   test optimisé) : empreinte B-01 = 285 fichiers, 26 974 000 octets, **66,7 ms** ; `Monde::ouvrir` (2 empreintes
   comprises) 400,8 ms ; `depuis_carte` 35,2 ms. Index des collisions : **0 triangle**, car la carte n'a que 13
@@ -373,7 +373,25 @@ avec **son** index ; le client s'en sert pour la prédiction et l'affichage, san
   l'éditeur branchée sur `mcf_monde`, OBB, `murs_dans` (sans priorité). Étape c ensuite.
 - **Valeur de référence** des données de l'étape b : test `valeur_de_reference_modeles_identique_windows_linux`
   (pose `libm`, cavité, portes, 10 000 `sol_sous` et rayons).
-- **Mesures** : voir « Mesures de l'étape b » (à remplir avec le créneau cargo de Boss).
+- **Valeur prise sur le PC Windows** (2026-12-09, créneau cargo de Boss) : `0xe7a6e046dcbd6846` ; la CI Linux
+  vérifie la même.
+- **Fuzzing** : cible `glb_collisions`, graines dans `mcf/fuzz/graines/glb_collisions/` (modèle valide, en-tête
+  faux, version 1, bloc JSON de longueur énorme, longueur totale énorme, accesseur hors bornes, indice hors bornes,
+  NaN, pas énorme, boucle). Condition de Boss avant la fusion : un tour d'au moins 30 min sans plantage.
+
+### Mesures de l'étape b (PC Windows, 2026-12-09, profil de test, `mcf_monde` seule)
+
+- **Grands triangles** (test ignoré `mesure_grands_triangles`, 20 000 requêtes) : 10 000 → `sol_sous` 23,4 µs,
+  rayon de 100 m 92,4 µs ; 1 000 → 2,2 µs et 9,3 µs ; 256 → 0,62 µs et 2,59 µs. Au-delà de 10 µs avec la limite de
+  10 000 : **limite baissée à 256** (`Limites::grands_triangles`). Une carte normale n'en a aucun.
+- **Carte du jeu, 13 bâtiments modélisés** (test ignoré `carte_du_jeu`, `MCF_MODELES_JEU` = catalogue de
+  l'éditeur) : 4 604 triangles fixes, 0 grand, 68 portes et volets (5 258 triangles, hors index), 4 modèles en bloc
+  (les maisons « Panics », sans `-col`), index ≈ 0,97 Mo. `depuis_carte` avec modèles 61,6 ms (55,9 ms sans,
+  lecture des 7 `.glb` comprise). Autour des 13 bâtiments : 26 000 `sol_sous` à 0,60 µs, 26 000 rayons de 100 m
+  vers le bâtiment à 4,33 µs. Les 9 bâtiments avec `-col` donnent leur dalle sous le centre (0,16 à 0,53 m au-dessus
+  du terrain) et des murs dans les 8 directions (0,5 à 16 m) ; aucune cavité (terrain non troué).
+- Pas mesuré : mémoire réelle du processus (seulement l'estimation de l'index), carte avec beaucoup de bâtiments
+  modélisés.
 
 ## Réponses de Remember This Life (2026-12-05) et décisions Engine
 

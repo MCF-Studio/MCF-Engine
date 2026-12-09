@@ -694,8 +694,10 @@ fn carte_du_jeu() {
         eprintln!("MCF_MODELES_JEU absent : étape b non mesurée");
         return;
     };
-    let mut options = Options::default();
-    options.racine_modeles = Some(PathBuf::from(racine));
+    let options = Options {
+        racine_modeles: Some(PathBuf::from(racine)),
+        ..Options::default()
+    };
     let t = std::time::Instant::now();
     let m = Monde::depuis_carte(&mut carte, &options).expect("monde avec modèles");
     let construction = t.elapsed();

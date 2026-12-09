@@ -228,7 +228,9 @@ impl Default for Limites {
             triangles_par_bloc: 200_000,
             triangles_total: 20_000_000,
             entrees_total: 40_000_000,
-            grands_triangles: 10_000,
+            // 256 (mesure du 2026-12-09, profil de test) : 0,62 µs par `sol_sous`, 2,6 µs par rayon de 100 m ; à 10 000,
+            // 23 µs et 92 µs. Une carte normale n'en a aucun : la liste ne sert que contre une carte piégée.
+            grands_triangles: 256,
             triangles_perces: 20_000_000,
             glb: LimitesGlb::default(),
         }
@@ -1860,8 +1862,8 @@ mod tests {
                 e.source(i.source);
             }
         }
-        // À prendre sur le PC Windows et à vérifier en CI Linux (voir la passation).
-        const REFERENCE: u64 = 0;
+        // Prise sur le PC Windows (2026-12-09, créneau cargo de Boss) ; la CI Linux doit donner la même.
+        const REFERENCE: u64 = 0xe7a6_e046_dcbd_6846;
         assert_eq!(e.0, REFERENCE, "valeur de référence des modèles : 0x{:016x}", e.0);
     }
 
