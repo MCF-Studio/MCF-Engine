@@ -870,3 +870,296 @@ fn carte_du_jeu() {
         duree_rayon.as_secs_f64() * 1e6 / nb as f64,
     );
 }
+
+// --- B-07 : graphe des piétons
+
+/// Nœud du graphe le plus proche de `p` dans le plan (parcours complet : tests seulement).
+fn noeud_proche(g: &GraphePietons, p: mcf_geo::P2) -> u32 {
+    let mut meilleur = (f64::INFINITY, 0u32);
+    for (i, n) in g.noeuds().iter().enumerate() {
+        let d = mcf_geo::distance([n[0], n[2]], p);
+        if d < meilleur.0 {
+            meilleur = (d, i as u32);
+        }
+    }
+    meilleur.1
+}
+
+/// Points de l'arête dans le plan, tous les `pas` mètres au plus, bouts compris.
+fn echantillons(g: &GraphePietons, a: &AretePieton, pas: f64) -> Vec<mcf_geo::P2> {
+    let (pa, pb) = (g.noeuds()[a.a as usize], g.noeuds()[a.b as usize]);
+    let (pa, pb) = ([pa[0], pa[2]], [pb[0], pb[2]]);
+    let n = ((mcf_geo::distance(pa, pb) / pas).ceil() as usize).max(1);
+    (0..=n)
+        .map(|k| {
+            let t = k as f64 / n as f64;
+            [pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t]
+        })
+        .collect()
+}
+
+/// Forme canonique du graphe (arêtes triées par les bits de leurs bouts) : indépendante des `Id` et des numéros.
+fn empreinte_pietons(g: &GraphePietons) -> u64 {
+    let bits = |n: u32| g.noeuds()[n as usize].map(f64::to_bits);
+    let mut aretes: Vec<([u64; 3], [u64; 3], u8, u64)> = g
+        .aretes()
+        .iter()
+        .map(|a| {
+            let (pa, pb) = (bits(a.a), bits(a.b));
+            let (pa, pb) = if pa <= pb { (pa, pb) } else { (pb, pa) };
+            (pa, pb, a.genre as u8, a.longueur_m.to_bits())
+        })
+        .collect();
+    aretes.sort_unstable();
+    let mut e: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut octets = |o: &[u8]| {
+        for b in o {
+            e ^= u64::from(*b);
+            e = e.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    for (pa, pb, genre, l) in &aretes {
+        for v in pa.iter().chain(pb) {
+            octets(&v.to_le_bytes());
+        }
+        octets(&[*genre]);
+        octets(&l.to_le_bytes());
+    }
+    e
+}
+
+#[test]
+fn pietons_chemin_entre_trottoirs_opposes_par_un_passage() {
+    let mut c = carte_de_test::construire().expect("carte");
+    let m = monde(&mut c);
+    let g = m.pietons();
+    let b = g.bilan();
+    assert!(b.trottoirs >= 3 && b.passages > 0 && b.coins > 0, "{b:?}");
+    // Avenue : axe z = 20, chaussée de 19 m, trottoirs de 2,5 m → milieux des trottoirs en z = 9,25 et z = 30,75.
+    let nord = noeud_proche(g, [-60.0, 9.25]);
+    let sud = noeud_proche(g, [-60.0, 30.75]);
+    for (n, z) in [(nord, 9.25), (sud, 30.75)] {
+        let p = g.noeuds()[n as usize];
+        assert!(
+            (p[2] - z).abs() < 0.01 && (p[0] + 60.0).abs() <= PAS_TROTTOIR_M,
+            "nœud {p:?}"
+        );
+    }
+    let ch = g
+        .chemin(nord, sud, 2_000.0)
+        .expect("chemin entre les deux trottoirs");
+    assert_eq!(ch.noeuds.first(), Some(&nord));
+    assert_eq!(ch.noeuds.last(), Some(&sud));
+    assert_eq!(ch.aretes.len() + 1, ch.noeuds.len());
+    assert!(
+        ch.aretes
+            .iter()
+            .any(|&i| g.aretes()[i as usize].genre == GenreArete::Passage),
+        "le chemin prend un passage"
+    );
+    assert!(ch.longueur_m >= 21.5 - 1e-9, "{}", ch.longueur_m);
+    let somme: f64 = ch.aretes.iter().map(|&i| g.aretes()[i as usize].longueur_m).sum();
+    assert!((somme - ch.longueur_m).abs() < 1e-6);
+    // Chaque arête du chemin relie bien les nœuds successifs.
+    for (k, &i) in ch.aretes.iter().enumerate() {
+        assert_eq!(g.aretes()[i as usize].autre(ch.noeuds[k]), Some(ch.noeuds[k + 1]));
+    }
+    // Bornes : longueur trop courte, numéro hors du graphe, départ = arrivée.
+    assert!(g.chemin(nord, sud, ch.longueur_m * 0.5).is_none());
+    assert!(g.chemin(nord, u32::MAX, 1e9).is_none());
+    assert!(g.chemin(nord, sud, f64::NAN).is_none());
+    assert_eq!(g.chemin(nord, nord, 0.0).map(|c| c.noeuds), Some(vec![nord]));
+}
+
+#[test]
+fn pietons_aucune_arete_ne_traverse_un_batiment() {
+    let mut c = carte_de_test::construire().expect("carte");
+    let m = monde(&mut c);
+    let g = m.pietons();
+    assert!(g.aretes().len() > 50, "{} arêtes", g.aretes().len());
+    assert!(!c.batiments.is_empty());
+    for a in g.aretes() {
+        for p in echantillons(g, a, 0.1) {
+            for (id, b) in &c.batiments {
+                assert!(
+                    !mcf_geo::polygone::contient(&b.empreinte, p),
+                    "arête {a:?} dans le bâtiment {id}"
+                );
+            }
+        }
+    }
+    assert_eq!(g.bilan().retirees_bati, 0, "{:?}", g.bilan());
+}
+
+#[test]
+fn pietons_aucun_segment_sur_la_chaussee_hors_passage() {
+    let mut c = carte_de_test::construire().expect("carte");
+    let m = monde(&mut c);
+    let g = m.pietons();
+    let mut passages = 0;
+    // Oracle indépendant de la construction : la nature du sol (dessin des routes), `Asphalte` sur la chaussée.
+    for a in g.aretes() {
+        let sur_chaussee = echantillons(g, a, 0.25)
+            .into_iter()
+            .filter(|&p| m.nature_sol(p) == NatureSol::Asphalte)
+            .count();
+        if a.genre == GenreArete::Passage {
+            passages += 1;
+            assert!(sur_chaussee > 0, "un passage traverse la chaussée : {a:?}");
+        } else {
+            assert_eq!(sur_chaussee, 0, "arête {a:?} sur la chaussée");
+        }
+    }
+    assert!(passages > 0);
+}
+
+#[test]
+fn pietons_deterministes_valeur_de_reference() {
+    let g1 = monde(&mut carte_de_test::construire().expect("carte"));
+    let g2 = monde(&mut carte_de_test::construire().expect("carte"));
+    let e1 = empreinte_pietons(g1.pietons());
+    assert_eq!(
+        e1,
+        empreinte_pietons(g2.pietons()),
+        "même carte, identifiants neufs : même graphe"
+    );
+    // Comptes égaux (la longueur totale est une somme dans l'ordre des `Id` : arrondi différent permis).
+    let comptes = |m: &Monde| {
+        let b = m.pietons().bilan();
+        (
+            b.trottoirs,
+            b.coins,
+            b.coins_en_arc,
+            b.passages,
+            b.retirees_bati,
+            b.retirees_chaussee,
+        )
+    };
+    assert_eq!(comptes(&g1), comptes(&g2));
+    // Prise sur la CI Linux (2026-12-09, aucun créneau de compilation sur le PC) ; le PC Windows doit donner la même.
+    const REFERENCE: u64 = 0x9439_47b4_5b0e_c7e3;
+    assert_eq!(
+        e1, REFERENCE,
+        "valeur de référence du graphe des piétons : {e1:#018x}"
+    );
+}
+
+#[test]
+fn pietons_destination_tiree_d_une_graine() {
+    let mut c = carte_de_test::construire().expect("carte");
+    let m = monde(&mut c);
+    let g = m.pietons();
+    let depart = noeud_proche(g, [-60.0, 9.25]);
+    let mut vues = std::collections::BTreeSet::new();
+    for graine in 0..16u64 {
+        let d = g.destination(depart, graine, 120.0).expect("destination");
+        assert_eq!(
+            g.destination(depart, graine, 120.0),
+            Some(d),
+            "même graine, même destination"
+        );
+        assert_ne!(d, depart);
+        let ch = g
+            .chemin(depart, d, 120.0 + 1e-6)
+            .expect("destination dans le rayon");
+        assert!(ch.longueur_m <= 120.0 + 1e-6, "{}", ch.longueur_m);
+        vues.insert(d);
+    }
+    assert!(vues.len() > 4, "{vues:?}");
+    assert_eq!(g.destination(u32::MAX, 1, 120.0), None);
+    assert_eq!(g.destination(depart, 1, -1.0), None);
+}
+
+#[test]
+fn pietons_plafonds_refus_explicite() {
+    for (regler, mot) in [
+        (
+            (|o: &mut Options| o.pietons.noeuds = 10) as fn(&mut Options),
+            "nœuds",
+        ),
+        (|o: &mut Options| o.pietons.aretes = 10, "arêtes"),
+        (|o: &mut Options| o.pietons.longueur_totale_m = 10.0, "longueur"),
+        (|o: &mut Options| o.pietons.entrees_index = 10, "entrées"),
+    ] {
+        let mut c = carte_de_test::construire().expect("carte");
+        let mut o = Options::default();
+        regler(&mut o);
+        match Monde::depuis_carte(&mut c, &o) {
+            Err(ErreurMonde::Pietons(e)) => assert!(e.contains(mot), "{e}"),
+            Err(e) => panic!("refus attendu pour les piétons ({mot}), pas : {e}"),
+            Ok(_) => panic!("refus attendu pour les piétons ({mot})"),
+        }
+    }
+}
+
+#[test]
+fn pietons_suivent_le_profil_en_long() {
+    use mcf_geo::ClasseRoute;
+    let mut c = Carte::nouvelle(Manifeste::nouveau("pente", 512.0)).expect("carte");
+    c.pinceau(Pinceau::Lever, [0.0, 0.0], 120.0, 20.0, 0.0);
+    c.fin_trait();
+    c.tracer_route(ClasseRoute::Rue, &[[-200.0, 0.0], [200.0, 0.0]], 2.0)
+        .expect("rue");
+    let m = monde(&mut c);
+    let g = m.pietons();
+    assert!(g.noeuds().len() >= 80, "{} nœuds", g.noeuds().len());
+    let (mut bas, mut haut) = (f64::INFINITY, f64::NEG_INFINITY);
+    for n in g.noeuds() {
+        let ecart = (n[1] - m.hauteur([n[0], n[2]])).abs();
+        assert!(ecart < 0.75, "nœud {n:?} : {ecart} m du sol affiché");
+        bas = bas.min(n[1]);
+        haut = haut.max(n[1]);
+    }
+    assert!(haut - bas > 2.0, "le trottoir suit la bosse ({bas} → {haut})");
+    for a in g.aretes() {
+        if a.genre == GenreArete::Trottoir {
+            assert!(a.longueur_m <= PAS_TROTTOIR_M * 1.1, "{a:?}");
+        }
+    }
+    // Deux impasses : un passage à chaque bout, aucun ailleurs.
+    assert_eq!(g.bilan().passages, 2, "{:?}", g.bilan());
+}
+
+/// Mesure du graphe des piétons sur la carte du jeu : `MCF_CARTE_JEU=<dossier de la carte>`
+/// `cargo test -p mcf_monde --lib -j 2 -- --ignored --nocapture carte_du_jeu_pietons`. Résultats bruts.
+#[test]
+#[ignore = "lit la carte du jeu (hors dépôt), mesure manuelle"]
+fn carte_du_jeu_pietons() {
+    let Some(dossier) = std::env::var_os("MCF_CARTE_JEU") else {
+        eprintln!("MCF_CARTE_JEU absent : rien à mesurer");
+        return;
+    };
+    let mut carte = Carte::ouvrir(std::path::Path::new(&dossier)).expect("carte");
+    let _ = carte.derive();
+    let t = std::time::Instant::now();
+    let m = Monde::depuis_carte(&mut carte, &Options::default()).expect("monde");
+    let construction = t.elapsed();
+    let g = m.pietons();
+    let octets = std::mem::size_of_val(g.noeuds()) + std::mem::size_of_val(g.aretes()) + 8 * g.noeuds().len();
+    eprintln!(
+        "monde (graphe des piétons compris) en {construction:?} ; {} nœuds, {} arêtes, ≈ {} Kio ; {:?}",
+        g.noeuds().len(),
+        g.aretes().len(),
+        octets / 1024,
+        g.bilan()
+    );
+    let n = g.noeuds().len() as u32;
+    if n < 2 {
+        return;
+    }
+    let t = std::time::Instant::now();
+    let (mut trouves, mut total) = (0usize, 0.0);
+    for graine in 0..200u64 {
+        let depart = (graine.wrapping_mul(0x9e37_79b9_7f4a_7c15) % u64::from(n)) as u32;
+        if let Some(d) = g.destination(depart, graine, 300.0)
+            && let Some(ch) = g.chemin(depart, d, 300.0)
+        {
+            trouves += 1;
+            total += ch.longueur_m;
+        }
+    }
+    eprintln!(
+        "200 destinations (rayon 300 m) + chemins en {:?} : {trouves} trouvés, {total:.0} m au total",
+        t.elapsed()
+    );
+}

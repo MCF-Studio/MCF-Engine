@@ -17,8 +17,9 @@ const PRIORITE_TROTTOIR: u32 = 5;
 /// Couleur des trottoirs sur le plan stylisé (sRGB).
 const COULEUR_TROTTOIR: [u8; 3] = [196, 192, 184];
 
-/// Le profil a des trottoirs revêtus (ruelle, rue, avenue par défaut).
-fn a_trottoir(profil: &ProfilRoute) -> bool {
+/// Le profil a des trottoirs revêtus (ruelle, rue, avenue par défaut). Règle partagée avec le graphe des piétons de
+/// `mcf_monde` (B-07) : un piéton marche là où le trottoir est dessiné.
+pub fn a_trottoir(profil: &ProfilRoute) -> bool {
     profil.cote == mcf_geo::Cote::Trottoir && profil.revetement == Revetement::Revetu && profil.cote_m > 0.0
 }
 
