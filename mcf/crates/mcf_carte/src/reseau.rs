@@ -29,6 +29,18 @@ pub const ECART_MIN_M: f64 = 0.05;
 pub const MAX_LIGNES_ELECTRIQUES: usize = 10_000;
 /// Couleur des lignes électriques (sRGB) : orange, distinct des routes et de la sélection (jaune).
 pub const COULEUR_ELECTRIQUE: [u8; 3] = [235, 95, 20];
+/// Voies par sens au plus (champ `voies` d'un tronçon, B-06).
+pub const MAX_VOIES_PAR_SENS: u8 = 4;
+
+/// Règle de priorité posée sur un nœud (B-06) : remplace la règle par défaut (priorité par classe).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegleNoeud {
+    /// Les bras de classe inférieure marquent l'arrêt (tous si les classes sont égales).
+    Stop,
+    /// Les bras de classe inférieure cèdent le passage.
+    Cedez,
+}
 
 /// Rayon de courbure posé par défaut aux points cliqués d'une classe (m).
 pub const fn rayon_defaut(classe: ClasseRoute) -> f64 {
@@ -54,6 +66,9 @@ pub struct Noeud {
     /// Rond-point : rayon de l'îlot central (m).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rond_point_m: Option<f64>,
+    /// Règle de priorité (B-06) ; absente : priorité par classe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regle: Option<RegleNoeud>,
 }
 
 /// Un tronçon entre deux nœuds.
@@ -84,6 +99,12 @@ pub struct Troncon {
     /// Édition du tracé verrouillée ; les poignées et aides de calcul sont désactivées.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub verrou: bool,
+    /// Sens unique (B-06) : circulation de `de` vers `vers` seulement.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sens_unique: bool,
+    /// Voies par sens (au total si sens unique), de 1 à [`MAX_VOIES_PAR_SENS`] (B-06) ; absent : défaut de la classe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voies: Option<u8>,
 }
 
 fn marquages_defaut() -> bool {
@@ -244,6 +265,7 @@ impl Reseau {
             Noeud {
                 position: q,
                 rond_point_m: None,
+                regle: None,
             },
         );
         let rayon = |i: usize| t.rayons.get(i).copied().unwrap_or(0.0);
@@ -262,6 +284,8 @@ impl Reseau {
             surface: t.surface,
             marquages: t.marquages,
             verrou: t.verrou,
+            sens_unique: t.sens_unique,
+            voies: t.voies,
         };
         let b = Troncon {
             classe: t.classe,
@@ -273,6 +297,8 @@ impl Reseau {
             surface: t.surface,
             marquages: t.marquages,
             verrou: t.verrou,
+            sens_unique: t.sens_unique,
+            voies: t.voies,
         };
         self.troncons.insert(tid, a);
         self.troncons.insert(Id::nouveau(), b);
@@ -379,6 +405,7 @@ impl Reseau {
                             Noeud {
                                 position: p,
                                 rond_point_m: None,
+                                regle: None,
                             },
                         );
                         n
@@ -405,6 +432,8 @@ impl Reseau {
                             surface: None,
                             marquages: true,
                             verrou: false,
+                            sens_unique: false,
+                            voies: None,
                         },
                     );
                     crees.push(id);
@@ -686,6 +715,11 @@ impl Reseau {
             {
                 return Err(format!("tronçon {id} : nom invalide"));
             }
+            if t.voies.is_some_and(|v| !(1..=MAX_VOIES_PAR_SENS).contains(&v)) {
+                return Err(format!(
+                    "tronçon {id} : nombre de voies hors bornes (1 à {MAX_VOIES_PAR_SENS})"
+                ));
+            }
         }
         if self.lignes_electriques.len() > MAX_LIGNES_ELECTRIQUES {
             return Err("réseau électrique trop grand".into());
@@ -890,5 +924,52 @@ mod tests {
         assert!(r.noeuds.is_empty());
         let json = serde_json::to_string(&r).expect("json");
         assert!(serde_json::from_str::<Reseau>(&json.replace("\"version\"", "\"x\":0,\"version\"")).is_err());
+    }
+
+    #[test]
+    fn sens_unique_voies_et_regle_de_noeud() {
+        let mut r = Reseau::default();
+        let id = r
+            .tracer(ClasseRoute::Rue, &[[-100.0, 0.0], [100.0, 0.0]], 2.0, &m())
+            .expect("rue")[0];
+        // Absents : le fichier s'écrit comme avant B-06.
+        let avant = serde_json::to_string(&r).expect("json");
+        for champ in ["sens_unique", "voies", "regle"] {
+            assert!(!avant.contains(champ), "{champ} écrit sans valeur");
+        }
+        let t = r.troncons.get_mut(&id).expect("tronçon");
+        t.sens_unique = true;
+        t.voies = Some(2);
+        let n = t.de;
+        r.noeuds.get_mut(&n).expect("nœud").regle = Some(RegleNoeud::Stop);
+        assert_eq!(r.valider(&m()), Ok(()));
+        let texte = serde_json::to_string(&r).expect("json");
+        assert!(texte.contains("\"sens_unique\":true") && texte.contains("\"voies\":2"));
+        assert!(texte.contains("\"regle\":\"stop\""));
+        assert_eq!(serde_json::from_str::<Reseau>(&texte).expect("relu"), r);
+        // Règle inconnue : refus à la lecture.
+        assert!(serde_json::from_str::<Reseau>(&texte.replace("\"stop\"", "\"feu\"")).is_err());
+        // Une scission garde le sens unique et le nombre de voies.
+        r.tracer(ClasseRoute::Rue, &[[0.0, -50.0], [0.0, 50.0]], 2.0, &m())
+            .expect("croise");
+        let moities: Vec<&Troncon> = r
+            .troncons
+            .values()
+            .filter(|t| {
+                t.points.is_empty()
+                    && r.noeuds[&t.de].position[1] == 0.0
+                    && r.noeuds[&t.vers].position[1] == 0.0
+            })
+            .collect();
+        assert_eq!(moities.len(), 2);
+        assert!(moities.iter().all(|t| t.sens_unique && t.voies == Some(2)));
+        // Nombre de voies hors bornes : carte refusée.
+        for v in [0, MAX_VOIES_PAR_SENS + 1] {
+            let mut piege = r.clone();
+            if let Some(t) = piege.troncons.values_mut().next() {
+                t.voies = Some(v);
+            }
+            assert!(piege.valider(&m()).is_err(), "{v} voies acceptées");
+        }
     }
 }
