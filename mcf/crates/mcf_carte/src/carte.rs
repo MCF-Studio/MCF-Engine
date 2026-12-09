@@ -1345,6 +1345,7 @@ impl Carte {
                     repere,
                     famille,
                     densite,
+                    nom: String::new(),
                 },
             );
             Ok(id)
@@ -1366,6 +1367,9 @@ impl Carte {
                     polygone: polygone::oriente_positif(&polygone_),
                     famille,
                     densite,
+                    nom: String::new(),
+                    genre: String::new(),
+                    proprietes: BTreeMap::new(),
                 },
             );
             Ok(id)

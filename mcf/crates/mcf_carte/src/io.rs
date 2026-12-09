@@ -547,6 +547,8 @@ impl Carte {
             ecrire_json(&cible.join("reseau.json"), &self.reseau)?;
         }
         if self.sale.quartiers {
+            // Un fichier lu en v1 s'écrit en version courante (lecture v1 : sous-ensemble de la v2).
+            self.quartiers.version = crate::quartiers::VERSION;
             ecrire_json(&cible.join("quartiers.json"), &self.quartiers)?;
         }
         if self.sale.contours {

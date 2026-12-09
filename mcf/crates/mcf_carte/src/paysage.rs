@@ -125,6 +125,48 @@ fn identifiant_sur(s: &str, max: usize) -> bool {
     s.len() <= max && crate::manifeste::nom_sur(s)
 }
 
+/// Vérifie un type de jeu (marqueur, zone) : vide, ou identifiant sûr d'au plus [`MAX_TYPE`] octets.
+pub fn valider_genre(genre: &str) -> Result<(), String> {
+    if genre.is_empty() || identifiant_sur(genre, MAX_TYPE) {
+        Ok(())
+    } else {
+        Err(format!(
+            "type non sûr ou de plus de {MAX_TYPE} octets : {genre:?}"
+        ))
+    }
+}
+
+/// Vérifie des propriétés de jeu (marqueur, zone) : [`MAX_PROPRIETES`], [`MAX_CLE`], [`MAX_VALEUR`].
+pub fn valider_proprietes(proprietes: &BTreeMap<String, String>) -> Result<(), String> {
+    if proprietes.len() > MAX_PROPRIETES {
+        return Err(format!("plus de {MAX_PROPRIETES} propriétés"));
+    }
+    for (cle, valeur) in proprietes {
+        if !identifiant_sur(cle, MAX_CLE) {
+            return Err(format!(
+                "clé de propriété non sûre ou de plus de {MAX_CLE} octets"
+            ));
+        }
+        if valeur.len() > MAX_VALEUR || valeur.chars().any(char::is_control) {
+            return Err(format!(
+                "propriété « {cle} » : valeur de plus de {MAX_VALEUR} octets ou avec des caractères de contrôle"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Vérifie un nom facultatif (zone, quartier) : au plus [`MAX_NOM`] caractères, sans caractère de contrôle.
+pub fn valider_nom_facultatif(nom: &str) -> Result<(), String> {
+    if texte_valide(nom, MAX_NOM, false) {
+        Ok(())
+    } else {
+        Err(format!(
+            "nom de plus de {MAX_NOM} caractères ou avec des caractères de contrôle"
+        ))
+    }
+}
+
 /// Une cascade posée sur une rivière.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -336,31 +378,11 @@ impl Marqueur {
         if !self.position.iter().all(|c| c.is_finite()) || !m.contient(self.position) {
             return Err("position hors de la carte".into());
         }
-        if !self.genre.is_empty() && !identifiant_sur(&self.genre, MAX_TYPE) {
-            return Err(format!(
-                "type non sûr ou de plus de {MAX_TYPE} octets : {:?}",
-                self.genre
-            ));
-        }
+        valider_genre(&self.genre)?;
         if !(self.lacet_deg.is_finite() && (0.0..360.0).contains(&self.lacet_deg)) {
             return Err("lacet hors de [0 ; 360[ degrés".into());
         }
-        if self.proprietes.len() > MAX_PROPRIETES {
-            return Err(format!("plus de {MAX_PROPRIETES} propriétés"));
-        }
-        for (cle, valeur) in &self.proprietes {
-            if !identifiant_sur(cle, MAX_CLE) {
-                return Err(format!(
-                    "clé de propriété non sûre ou de plus de {MAX_CLE} octets"
-                ));
-            }
-            if valeur.len() > MAX_VALEUR || valeur.chars().any(char::is_control) {
-                return Err(format!(
-                    "propriété « {cle} » : valeur de plus de {MAX_VALEUR} octets ou avec des caractères de contrôle"
-                ));
-            }
-        }
-        Ok(())
+        valider_proprietes(&self.proprietes)
     }
 
     /// Le marqueur n'utilise-t-il que les champs de la version 1 ?

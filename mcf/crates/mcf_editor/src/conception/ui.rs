@@ -2248,13 +2248,14 @@ fn inspecteur(
             }
         }
         Selection::Quartier(id) => {
-            let (famille, densite, libre) = if let Some(a) = projet.carte.quartiers.affectations.get(&id) {
-                (a.famille, a.densite, false)
-            } else if let Some(z) = projet.carte.quartiers.zones.get(&id) {
-                (z.famille, z.densite, true)
-            } else {
-                return;
-            };
+            let (famille, densite, libre, nom, genre) =
+                if let Some(a) = projet.carte.quartiers.affectations.get(&id) {
+                    (a.famille, a.densite, false, a.nom.clone(), String::new())
+                } else if let Some(z) = projet.carte.quartiers.zones.get(&id) {
+                    (z.famille, z.densite, true, z.nom.clone(), z.genre.clone())
+                } else {
+                    return;
+                };
             titre_inspecteur(ui, if libre { "Zone libre" } else { "Îlot affecté" });
             let (mut f, mut d) = (famille, densite);
             egui::ComboBox::from_label("Famille")
@@ -2286,6 +2287,55 @@ fn inspecteur(
                 projet.resultat(r, |()| {
                     "Quartier modifié. « Lotir » pour régénérer son bâti.".into()
                 });
+            }
+            // Nom (et type de jeu d'une zone libre) : lus par le jeu (`mcf_monde::Monde::quartier_en`, B-08).
+            let saisie = |ui: &mut egui::Ui, etiquette: &str, sel: &str, actuel: &str, max: usize| {
+                let cle = egui::Id::new(("saisie_quartier", sel, id));
+                let mut texte =
+                    ui.data_mut(|d| d.get_temp_mut_or_insert_with(cle, || actuel.to_owned()).clone());
+                let r = ui
+                    .horizontal(|ui| {
+                        ui.label(etiquette);
+                        ui.add(egui::TextEdit::singleline(&mut texte).char_limit(max))
+                    })
+                    .inner;
+                if r.lost_focus() {
+                    ui.data_mut(|d| d.remove::<String>(cle));
+                    (texte.trim() != actuel).then(|| texte.trim().to_owned())
+                } else {
+                    if r.has_focus() {
+                        ui.data_mut(|d| d.insert_temp(cle, texte));
+                    } else {
+                        ui.data_mut(|d| d.remove::<String>(cle));
+                    }
+                    None
+                }
+            };
+            if let Some(n) = saisie(ui, "Nom", "nom", &nom, mcf_carte::paysage::MAX_NOM) {
+                let r = projet.carte.modifier("Nommer un quartier", |tx| {
+                    let q = tx.quartiers();
+                    if let Some(a) = q.affectations.get_mut(&id) {
+                        a.nom = n;
+                    } else if let Some(z) = q.zones.get_mut(&id) {
+                        z.nom = n;
+                    }
+                    Ok(())
+                });
+                projet.resultat(r, |()| "Quartier nommé.".into());
+            }
+            if libre {
+                if let Some(g) = saisie(ui, "Type de jeu", "type", &genre, mcf_carte::paysage::MAX_TYPE) {
+                    let r = projet.carte.modifier("Type d'une zone", |tx| {
+                        tx.quartiers().zones.get_mut(&id).ok_or("zone introuvable")?.genre = g;
+                        Ok(())
+                    });
+                    projet.resultat(r, |()| "Type de la zone changé.".into());
+                }
+                ui.label(
+                    egui::RichText::new("Type : minuscules, chiffres, _ ou - (vide : simple quartier).")
+                        .small()
+                        .weak(),
+                );
             }
             let n = projet
                 .carte

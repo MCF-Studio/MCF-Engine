@@ -14,6 +14,7 @@ use mcf_geo::P2;
 use crate::eau::{Eau, GenreEau, RiviereMonde};
 use crate::marqueurs::MarqueurMonde;
 use crate::nature::NatureSol;
+use crate::quartiers::{IndexQuartiers, QuartierMonde};
 use crate::routes::IndexRoutes;
 
 /// Au-delà de cette hauteur d'eau, la nature du sol est celle du fond (m).
@@ -151,6 +152,7 @@ pub struct Monde {
     correspondances: BTreeMap<Id, Option<Id>>,
     empreinte: Option<EmpreinteContenu>,
     marqueurs: Vec<MarqueurMonde>,
+    quartiers: IndexQuartiers,
     revision: u64,
 }
 
@@ -246,6 +248,8 @@ impl Monde {
             .iter()
             .map(|(id, m)| MarqueurMonde::depuis(*id, m, &terrain))
             .collect();
+        let (bas, haut) = carte.manifeste.bornes();
+        let quartiers = IndexQuartiers::construire(&carte.quartiers, &derive.ilots, [bas, haut]);
         Ok(Monde {
             manifeste: carte.manifeste.clone(),
             terrain,
@@ -256,6 +260,7 @@ impl Monde {
             correspondances,
             empreinte: None,
             marqueurs,
+            quartiers,
             revision: REVISION.fetch_add(1, Ordering::Relaxed) + 1,
         })
     }
@@ -294,6 +299,27 @@ impl Monde {
     /// Marqueurs d'un type de jeu (`apparition_joueur`, `comptoir`…), dans l'ordre des identifiants.
     pub fn marqueurs_de_type<'a>(&'a self, genre: &'a str) -> impl Iterator<Item = &'a MarqueurMonde> + 'a {
         self.marqueurs.iter().filter(move |m| m.genre == genre)
+    }
+
+    /// Quartier en `p` (famille, densité, nom) : le plus petit contour qui le contient (zone libre dans un îlot :
+    /// la zone). `None` hors de tout quartier. Une affectation dont l'îlot n'existe plus est ignorée.
+    pub fn quartier_en(&self, p: P2) -> Option<&QuartierMonde> {
+        self.quartiers.quartier_en(p)
+    }
+
+    /// Zones typées (zones libres avec un type de jeu) qui contiennent `p`, par identifiant croissant.
+    pub fn zones_en(&self, p: P2) -> Vec<&QuartierMonde> {
+        self.quartiers.zones_en(p)
+    }
+
+    /// Zones typées dont le rectangle englobant touche le rectangle de coins `a` et `b`, par identifiant croissant.
+    pub fn zones_dans(&self, a: P2, b: P2) -> impl Iterator<Item = &QuartierMonde> {
+        self.quartiers.zones_dans(a, b)
+    }
+
+    /// Tous les quartiers (îlots affectés et zones libres), par identifiant croissant.
+    pub fn quartiers(&self) -> &[QuartierMonde] {
+        self.quartiers.tous()
     }
 
     /// Révision : différente pour chaque monde construit par ce processus.
