@@ -51,7 +51,8 @@ pub fn calculer(reseau: &Reseau, geo: &GeoReseau, profils: &TableProfils) -> Vec
         let t = &reseau.troncons[id];
         let axe = &geo.troncons[id].axe;
         let n = axe.len();
-        let ang = |a: P2, b: P2| (b[1] - a[1]).atan2(b[0] - a[0]);
+        // `atan2` de `libm` : même ordre des demi-arêtes sous Windows et Linux (E-36).
+        let ang = |a: P2, b: P2| libm::atan2(b[1] - a[1], b[0] - a[0]);
         sortantes
             .entry(t.de)
             .or_default()

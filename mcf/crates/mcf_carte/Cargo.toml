@@ -20,6 +20,9 @@ png = "0.18"
 # Empreintes du journal de migration du relief (E-24). Déjà dans l'arbre (rustls / spki) : aucune nouvelle crate.
 sha2 = "0.11"
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+# Trigonométrie de la dérivation du terrain (cercles des nœuds, angles des îlots), identique au bit près sous Windows
+# et Linux (E-36). MIT, projet rust-lang, déjà dans l'arbre (mcf_geo, glam) : aucune crate nouvelle.
+libm = "0.2.16"
 
 [lints]
 workspace = true
