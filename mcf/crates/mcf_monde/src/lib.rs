@@ -5,7 +5,8 @@
 //! adhérence, blocs de la grille fixe, identifiants stables (unicité entre collections vérifiée au chargement, table
 //! des correspondances lue), sol des véhicules (feature `vehicule`, par défaut). Ensuite : empreinte du contenu
 //! (B-01), marqueurs de jeu (B-02), quartiers et zones typées (B-08), sol à plusieurs niveaux et collisions (B-03,
-//! étape a : `sol_sous`, `rayon`, `terrain_troue`, `collisions_bloc`).
+//! étape a : `sol_sous`, `rayon`, `terrain_troue`, `collisions_bloc` ; étape b : maillages `-col` des bâtiments modélisés,
+//! lus par [`glb`], portes à part avec `ouvrants`).
 //!
 //! Modèle de permissions : `mcf_monde` lit une carte (et son dossier) ; il n'écrit rien, n'ouvre aucune connexion et
 //! ne garde aucune donnée de joueur. Menaces : voir la spec (fichiers piégés : validation de `mcf_carte` reprise
@@ -13,7 +14,9 @@
 
 mod collisions;
 mod eau;
+pub mod glb;
 mod marqueurs;
+mod modeles;
 mod monde;
 mod nature;
 mod quartiers;
@@ -25,12 +28,14 @@ mod vehicule;
 
 pub use collisions::{
     CELLULE_COLLISION_M, COS_PENTE_SOL_MAX, CollisionsBloc, ContactSol, Impact, Limites, MARGE_PERCAGE_M,
-    MAX_BLOCS_PAR_TRIANGLE, Role, Roles, SourceSol, TriangleCollision,
+    MAX_BLOCS_PAR_TRIANGLE, OuvrantCollision, PROFONDEUR_CAVITE_M, Role, Roles, SourceSol, TriangleCollision,
 };
 pub use eau::{Eau, GenreEau};
+pub use glb::LimitesGlb;
 pub use marqueurs::MarqueurMonde;
 pub use mcf_carte::EmpreinteContenu;
 pub use mcf_carte::{Densite, Famille};
+pub use modeles::FICHIER_CATALOGUE;
 pub use monde::{
     BlocId, COUVERTURE_DOMINANTE, Correspondance, ErreurMonde, GenreId, Monde, Options,
     PROFONDEUR_PEU_PROFONDE_M,

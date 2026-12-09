@@ -3,7 +3,9 @@
 //! ([`crate::Monde::rayon`]) et les données de collision du jeu ([`crate::Monde::collisions_bloc`]).
 //!
 //! Sources de l'étape a : grottes et souterrains (sol, voûte, fond), bâti en bloc (toit, murs), terrain troué par
-//! les grottes (requête directe sur la grille, pas dans l'index). Étape b : maillages `-col` des `.glb`.
+//! les grottes (requête directe sur la grille, pas dans l'index). Étape b : maillages `-col` fixes des bâtiments
+//! modélisés (`.glb` lus par [`crate::glb`]), terrain troué sous leurs cavités ; portes et volets à part
+//! ([`OuvrantCollision`] : leur état ouvert ou fermé appartient au jeu).
 //!
 //! Déterminisme (principe 3 de la spec) : seulement `+ − × ÷ sqrt` en `f64` (exacts en IEEE 754), des constantes
 //! écrites en littéraux, un ordre fixe (numéro de triangle croissant, qui suit l'ordre des sources : grottes puis
@@ -14,9 +16,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mcf_carte::paysage::{GenreSouterrain, GeoGrotte};
 use mcf_carte::relief::Relief;
-use mcf_carte::{Batiment, Id};
+use mcf_carte::{Batiment, Fiche, Id, ModelePose};
 use mcf_geo::P2;
 
+use crate::glb::{LimitesGlb, MaillageCol};
+use crate::modeles::Modeles;
 use crate::monde::BlocId;
 use crate::nature::NatureSol;
 
@@ -30,6 +34,9 @@ pub const MARGE_PERCAGE_M: f64 = 0.3;
 /// Un triangle qui touche plus de blocs que ce nombre va dans la liste des grands triangles
 /// ([`crate::Monde::grands_triangles`]), testée à chaque requête, au lieu d'être copié dans chaque bloc.
 pub const MAX_BLOCS_PAR_TRIANGLE: usize = 16;
+/// Un maillage `-col` qui descend plus bas que cette profondeur sous le sol de son modèle est une cavité : il perce
+/// le terrain (règle `PROFONDEUR_TROU` du noyau du jeu, m).
+pub const PROFONDEUR_CAVITE_M: f64 = 0.5;
 /// Avancée de l'entrée d'une grotte hors de son premier point (m) : la même que le rendu (cache le bord du trou).
 const AVANCEE_ENTREE_M: f64 = 1.5;
 
@@ -209,8 +216,10 @@ pub struct Limites {
     pub entrees_total: usize,
     /// Grands triangles (plus de [`MAX_BLOCS_PAR_TRIANGLE`] blocs).
     pub grands_triangles: usize,
-    /// Triangles de terrain examinés pour le perçage par les grottes.
+    /// Triangles de terrain examinés pour le perçage (grottes, cavités des modèles).
     pub triangles_perces: usize,
+    /// Lecture d'un modèle `.glb` (étape b).
+    pub glb: LimitesGlb,
 }
 
 impl Default for Limites {
@@ -219,10 +228,28 @@ impl Default for Limites {
             triangles_par_bloc: 200_000,
             triangles_total: 20_000_000,
             entrees_total: 40_000_000,
-            grands_triangles: 10_000,
+            // 256 (mesure du 2026-12-09, profil de test) : 0,62 µs par `sol_sous`, 2,6 µs par rayon de 100 m ; à 10 000,
+            // 23 µs et 92 µs. Une carte normale n'en a aucun : la liste ne sert que contre une carte piégée.
+            grands_triangles: 256,
             triangles_perces: 20_000_000,
+            glb: LimitesGlb::default(),
         }
     }
+}
+
+/// Maillage `-col` d'une porte ou d'un volet d'un bâtiment modélisé, en coordonnées du monde, **position fermée**.
+/// Hors de l'index fixe : le jeu tient l'état (ouvert, fermé) et l'ajoute à ses collisions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OuvrantCollision {
+    /// Bâtiment.
+    pub batiment: Id,
+    /// Nom du nœud `-col` dans le modèle.
+    pub nom: String,
+    /// Nœud parent animable (mouvement décrit dans ses `extras`) ; `None` : aucun geste ne l'ouvre (la promenade
+    /// de l'éditeur le laisse traversable).
+    pub porte: Option<String>,
+    /// Triangles `[a, b, c]` (enroulement du fichier).
+    pub triangles: Vec<[[f64; 3]; 3]>,
 }
 
 /// Triangle de la grille de terrain : case `(x, z)` et moitié (`false` : sommets `(x0, z0)`, `(x1, z0)`, `(x0, z1)` ;
@@ -243,6 +270,9 @@ pub(crate) struct Collisions {
     grands: Vec<TriangleCollision>,
     perces: BTreeSet<CleTerrain>,
     nb_triangles: usize,
+    ouvrants: Vec<OuvrantCollision>,
+    /// Bâtiments modélisés sans `-col` fixe : rangés en bloc (empreinte × hauteur).
+    modeles_en_bloc: Vec<Id>,
 }
 
 // --- Petits calculs (déterministes)
@@ -426,6 +456,8 @@ fn perces_grotte(
 /// Côté vers lequel orienter la normale d'un triangle.
 #[derive(Clone, Copy)]
 enum Vers {
+    /// Garder l'enroulement donné (maillages `-col` : normales vers l'espace jouable, convention du noyau).
+    Garder,
     /// Direction donnée.
     Direction([f64; 3]),
     /// Vers un point (intérieur d'une grotte).
@@ -450,6 +482,7 @@ impl Ajout<'_> {
             return Ok(());
         };
         let attendu = match vers {
+            Vers::Garder => n,
             Vers::Direction(d) => d,
             Vers::Point(p) => {
                 let c = [
@@ -620,6 +653,125 @@ fn triangles_bati(id: Id, b: &Batiment, t: &Relief, aj: &mut Ajout<'_>) -> Resul
     Ok(())
 }
 
+/// Pose d'un bâtiment modélisé : rotation `Ry(cap) · Rx(tangage) · Rz(roulis)` puis translation, comme l'éditeur
+/// (`mcf_editor::conception::modeles::placement`) : le centre d'encombrement de la fiche tombe sur le centre de
+/// l'empreinte, au sol sous ce centre plus le décalage vertical. Sinus et cosinus de `libm` (mêmes bits partout).
+struct Pose {
+    r: [[f64; 3]; 3],
+    t: [f64; 3],
+}
+
+fn produit(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let mut m = [[0.0; 3]; 3];
+    for (i, ligne) in m.iter_mut().enumerate() {
+        for (j, v) in ligne.iter_mut().enumerate() {
+            *v = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
+        }
+    }
+    m
+}
+
+fn tourner(r: &[[f64; 3]; 3], p: [f64; 3]) -> [f64; 3] {
+    [
+        r[0][0] * p[0] + r[0][1] * p[1] + r[0][2] * p[2],
+        r[1][0] * p[0] + r[1][1] * p[1] + r[1][2] * p[2],
+        r[2][0] * p[0] + r[2][1] * p[1] + r[2][2] * p[2],
+    ]
+}
+
+impl Pose {
+    fn de(m: &ModelePose, fiche: &Fiche, b: &Batiment, terrain: &Relief) -> Pose {
+        let sc = |deg: f64| {
+            let a = deg * (std::f64::consts::PI / 180.0);
+            (libm::sin(a), libm::cos(a))
+        };
+        let ((sy, cy), (sx, cx), (sz, cz)) = (sc(m.cap_deg), sc(m.tangage_deg), sc(m.roulis_deg));
+        let ry = [[cy, 0.0, sy], [0.0, 1.0, 0.0], [-sy, 0.0, cy]];
+        let rx = [[1.0, 0.0, 0.0], [0.0, cx, -sx], [0.0, sx, cx]];
+        let rz = [[cz, -sz, 0.0], [sz, cz, 0.0], [0.0, 0.0, 1.0]];
+        let r = produit(&produit(&ry, &rx), &rz);
+        let c = b.centre();
+        let d = tourner(&r, [fiche.centre_m[0], 0.0, fiche.centre_m[1]]);
+        let ancre = [c[0], terrain.hauteur(c) + b.decalage_y_m, c[1]];
+        Pose {
+            r,
+            t: [ancre[0] - d[0], ancre[1] - d[1], ancre[2] - d[2]],
+        }
+    }
+
+    fn appliquer(&self, p: [f64; 3]) -> [f64; 3] {
+        let q = tourner(&self.r, p);
+        [q[0] + self.t[0], q[1] + self.t[1], q[2] + self.t[2]]
+    }
+
+    fn triangle(&self, s: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+        [self.appliquer(s[0]), self.appliquer(s[1]), self.appliquer(s[2])]
+    }
+}
+
+/// Le maillage descend-il de plus de [`PROFONDEUR_CAVITE_M`] sous le sol de son modèle (repère du modèle) ?
+fn cavite(col: &MaillageCol) -> bool {
+    col.triangles
+        .iter()
+        .flatten()
+        .any(|p| p[1] < -PROFONDEUR_CAVITE_M)
+}
+
+/// Triangles de terrain percés par le sol d'une cavité : ceux dont le centre est à la verticale d'un triangle `Sol`
+/// de la cavité qui passe sous lui (le sol de la cavité serait caché par le terrain).
+fn perces_cavite(
+    sols: &[TriangleCollision],
+    t: &Relief,
+    sortie: &mut BTreeSet<CleTerrain>,
+    examines: &mut usize,
+    limites: &Limites,
+) -> Result<(), String> {
+    if t.nx < 2 || t.nz < 2 {
+        return Ok(());
+    }
+    let (cx, cz) = ((t.nx - 1) as u32, (t.nz - 1) as u32);
+    for s in sols.iter().filter(|s| s.role == Role::Sol) {
+        let v = &s.sommets;
+        let (lo, hi) = (
+            [
+                v[0][0].min(v[1][0]).min(v[2][0]),
+                v[0][2].min(v[1][2]).min(v[2][2]),
+            ],
+            [
+                v[0][0].max(v[1][0]).max(v[2][0]),
+                v[0][2].max(v[1][2]).max(v[2][2]),
+            ],
+        );
+        let (x0, x1) = (
+            indice(lo[0], t.origine[0], t.resolution, cx),
+            indice(hi[0], t.origine[0], t.resolution, cx),
+        );
+        let (z0, z1) = (
+            indice(lo[1], t.origine[1], t.resolution, cz),
+            indice(hi[1], t.origine[1], t.resolution, cz),
+        );
+        for z in z0..=z1 {
+            for x in x0..=x1 {
+                for moitie in [false, true] {
+                    *examines += 1;
+                    if *examines > limites.triangles_perces {
+                        return Err(format!(
+                            "plus de {} triangles de terrain sous les cavités",
+                            limites.triangles_perces
+                        ));
+                    }
+                    let cle = (x, z, moitie);
+                    let (c, h) = centre_terrain(t, cle);
+                    if hauteur_sur(s, c).is_some_and(|y| y <= h) {
+                        sortie.insert(cle);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 // --- Requêtes sur un triangle
 
 /// Altitude du triangle `t` à la verticale de `p`, si `p` est dans sa projection (bords compris).
@@ -749,6 +901,7 @@ impl Collisions {
         nb_blocs: (u32, u32),
         grottes: &BTreeMap<Id, GeoGrotte>,
         batiments: &BTreeMap<Id, Batiment>,
+        modeles: Option<&Modeles>,
         limites: &Limites,
     ) -> Result<Collisions, String> {
         let par_bloc = ((cote_bloc / CELLULE_COLLISION_M).round().max(1.0)) as u32;
@@ -771,10 +924,60 @@ impl Collisions {
             perces_grotte(g, terrain, &mut c.perces, &mut examines, limites)
                 .map_err(|e| format!("grotte {id} : {e}"))?;
         }
+        let mut triangles_ouvrants = 0usize;
         for (id, b) in batiments {
-            // Bâtiment modélisé : ses `-col` à l'étape b (une boîte pleine fermerait un bâtiment visitable).
-            if b.modele.is_none() {
-                triangles_bati(*id, b, terrain, &mut aj).map_err(|e| format!("bâtiment {id} : {e}"))?;
+            let err = |e: String| format!("bâtiment {id} : {e}");
+            let (pose, fiche) = match (&b.modele, modeles) {
+                (None, _) => {
+                    triangles_bati(*id, b, terrain, &mut aj).map_err(err)?;
+                    continue;
+                }
+                // Sans bibliothèque de modèles (outil 2D, étape a) : rien (une boîte pleine fermerait un bâtiment
+                // visitable).
+                (Some(_), None) => continue,
+                (Some(m), Some(mods)) => (m, mods.fiche(&m.fiche)),
+            };
+            let (fiche, cols) = fiche.ok_or_else(|| err(format!("fiche {:?} non chargée", pose.fiche)))?;
+            let pose = Pose::de(pose, fiche, b, terrain);
+            let source = SourceSol::Batiment(*id);
+            if !cols.iter().any(|col| !col.ouvrant && !col.triangles.is_empty()) {
+                // Modèle sans `-col` fixe : le bloc plutôt que rien (on ne traverse pas les murs).
+                triangles_bati(*id, b, terrain, &mut aj).map_err(err)?;
+                c.modeles_en_bloc.push(*id);
+                continue;
+            }
+            for col in cols.iter() {
+                if col.ouvrant {
+                    triangles_ouvrants += col.triangles.len();
+                    if aj.triangles.len() + triangles_ouvrants > limites.triangles_total {
+                        return Err(err(format!(
+                            "plus de {} triangles de collision",
+                            limites.triangles_total
+                        )));
+                    }
+                    c.ouvrants.push(OuvrantCollision {
+                        batiment: *id,
+                        nom: col.nom.clone(),
+                        porte: col.porte.clone(),
+                        triangles: col.triangles.iter().map(|s| pose.triangle(s)).collect(),
+                    });
+                    continue;
+                }
+                let debut = aj.triangles.len();
+                for s in &col.triangles {
+                    aj.triangle(pose.triangle(s), Vers::Garder, source, NatureSol::Beton)
+                        .map_err(err)?;
+                }
+                if cavite(col) {
+                    perces_cavite(
+                        &aj.triangles[debut..],
+                        terrain,
+                        &mut c.perces,
+                        &mut examines,
+                        limites,
+                    )
+                    .map_err(err)?;
+                }
             }
         }
         c.nb_triangles = triangles.len();
@@ -911,6 +1114,27 @@ impl Collisions {
 
     pub(crate) fn nb_triangles(&self) -> usize {
         self.nb_triangles
+    }
+
+    pub(crate) fn ouvrants(&self) -> &[OuvrantCollision] {
+        &self.ouvrants
+    }
+
+    pub(crate) fn modeles_en_bloc(&self) -> &[Id] {
+        &self.modeles_en_bloc
+    }
+
+    /// Mémoire de l'index (octets, estimation : triangles, entrées, débuts de cellules, grands triangles, terrain
+    /// percé, portes), pour les mesures.
+    pub(crate) fn octets(&self) -> usize {
+        let t = std::mem::size_of::<TriangleCollision>();
+        let blocs: usize = self
+            .blocs
+            .values()
+            .map(|b| b.triangles.len() * t + (b.entrees.len() + b.debuts.len()) * 4)
+            .sum();
+        let ouvrants: usize = self.ouvrants.iter().map(|o| o.triangles.len() * 72).sum();
+        blocs + self.grands.len() * t + self.perces.len() * std::mem::size_of::<CleTerrain>() + ouvrants
     }
 
     /// Le terrain est-il percé par une grotte sous `p` ?
@@ -1137,7 +1361,7 @@ mod tests {
             ),
         );
         // Blocs de 32 m (8 échantillons × 4 m) : 4 × 4 blocs, deux cellules de 16 m par côté.
-        let c = Collisions::construire(&t, 32.0, (4, 4), &grottes, &batiments, &Limites::default())
+        let c = Collisions::construire(&t, 32.0, (4, 4), &grottes, &batiments, None, &Limites::default())
             .expect("index");
         (t, c)
     }
@@ -1260,14 +1484,14 @@ mod tests {
             triangles_total: 3,
             ..Limites::default()
         };
-        let e =
-            Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, &l).expect_err("plafond");
+        let e = Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, None, &l)
+            .expect_err("plafond");
         assert!(e.contains("plus de 3 triangles"), "{e}");
         let l = Limites {
             triangles_par_bloc: 2,
             ..Limites::default()
         };
-        assert!(Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, &l).is_err());
+        assert!(Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, None, &l).is_err());
     }
 
     /// FNV-1a 64 bits : suffit pour comparer deux plateformes (pas de sécurité ici).
@@ -1380,5 +1604,334 @@ mod tests {
             e.0,
             c.nb_triangles()
         );
+    }
+
+    // --- Étape b : bâtiments modélisés
+
+    use std::sync::Arc;
+
+    fn fiche(id: &str, centre: P2) -> Fiche {
+        Fiche {
+            materiaux_enseigne: Vec::new(),
+            id: id.into(),
+            nom: id.into(),
+            famille: Famille::Residentiel,
+            fichier: format!("{id}.glb"),
+            largeur_m: 10.0,
+            profondeur_m: 10.0,
+            hauteur_m: 3.0,
+            centre_m: centre,
+        }
+    }
+
+    fn col(nom: &str, porte: Option<&str>, triangles: Vec<[[f64; 3]; 3]>) -> MaillageCol {
+        MaillageCol {
+            nom: nom.into(),
+            ouvrant: crate::glb::ouvrant(nom),
+            porte: porte.map(Into::into),
+            triangles,
+        }
+    }
+
+    /// Pièce de 10 × 10 m centrée en (cx, cz) du modèle, sol à `y_sol` (normale vers le haut), quatre murs de 3 m
+    /// (normales vers l'intérieur : bâtiment visitable).
+    fn piece(cx: f64, cz: f64, y_sol: f64) -> Vec<[[f64; 3]; 3]> {
+        let (x0, x1, z0, z1, h) = (cx - 5.0, cx + 5.0, cz - 5.0, cz + 5.0, y_sol + 3.0);
+        let quad = |a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]| [[a, b, c], [a, c, d]];
+        let mut t = Vec::new();
+        t.extend(quad(
+            [x0, y_sol, z0],
+            [x0, y_sol, z1],
+            [x1, y_sol, z1],
+            [x1, y_sol, z0],
+        ));
+        t.extend(quad([x0, y_sol, z0], [x1, y_sol, z0], [x1, h, z0], [x0, h, z0]));
+        t.extend(quad([x1, y_sol, z1], [x0, y_sol, z1], [x0, h, z1], [x1, h, z1]));
+        t.extend(quad([x0, y_sol, z1], [x0, y_sol, z0], [x0, h, z0], [x0, h, z1]));
+        t.extend(quad([x1, y_sol, z0], [x1, y_sol, z1], [x1, h, z1], [x1, h, z0]));
+        t
+    }
+
+    fn modelise(empreinte: Vec<P2>, fiche: &str, cap: f64) -> Batiment {
+        Batiment {
+            modele: Some(ModelePose {
+                enseigne: None,
+                fiche: fiche.into(),
+                cap_deg: cap,
+                tangage_deg: 0.0,
+                roulis_deg: 0.0,
+            }),
+            ..bati(empreinte, 1, 0.0)
+        }
+    }
+
+    fn carre(cx: f64, cz: f64) -> Vec<P2> {
+        vec![
+            [cx - 5.0, cz - 5.0],
+            [cx + 5.0, cz - 5.0],
+            [cx + 5.0, cz + 5.0],
+            [cx - 5.0, cz + 5.0],
+        ]
+    }
+
+    fn index_modeles() -> (Relief, Collisions) {
+        let t = terrain();
+        let mut fiches = BTreeMap::new();
+        // « piece » : centre d'encombrement décalé (2, 1) dans le modèle, une porte animable et une porte morte.
+        let porte = vec![[[2.0, 0.0, -4.0], [3.0, 0.0, -4.0], [3.0, 2.0, -4.0]]];
+        fiches.insert(
+            "piece".to_string(),
+            (
+                fiche("piece", [2.0, 1.0]),
+                Arc::new(vec![
+                    col("Piece_Shell-col", None, piece(2.0, 1.0, 0.0)),
+                    col("Piece_Door_01-col", Some("Pivot_01"), porte.clone()),
+                    col("Piece_Door_02-col", None, porte),
+                ]),
+            ),
+        );
+        // « cave » : sous-sol 3 m sous le sol du modèle (cavité).
+        fiches.insert(
+            "cave".to_string(),
+            (
+                fiche("cave", [0.0, 0.0]),
+                Arc::new(vec![col("Cave-col", None, piece(0.0, 0.0, -3.0))]),
+            ),
+        );
+        // « vide » : une porte seulement, aucun `-col` fixe.
+        fiches.insert(
+            "vide".to_string(),
+            (
+                fiche("vide", [0.0, 0.0]),
+                Arc::new(vec![col(
+                    "Door-col",
+                    None,
+                    vec![[[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]],
+                )]),
+            ),
+        );
+        let modeles = Modeles::depuis(fiches);
+        let mut batiments = BTreeMap::new();
+        batiments.insert(Id(20), modelise(carre(28.0, -32.0), "piece", 90.0));
+        batiments.insert(Id(21), modelise(carre(-36.0, 30.0), "cave", 30.0));
+        batiments.insert(Id(22), modelise(carre(30.0, 30.0), "vide", 0.0));
+        let c = Collisions::construire(
+            &t,
+            32.0,
+            (4, 4),
+            &BTreeMap::new(),
+            &batiments,
+            Some(&modeles),
+            &Limites::default(),
+        )
+        .expect("index");
+        (t, c)
+    }
+
+    #[test]
+    fn batiment_modelise_sol_murs_et_portes_a_part() {
+        let (t, c) = index_modeles();
+        // Le centre d'encombrement tombe sur le centre de l'empreinte, au sol sous ce centre.
+        let sol = t.hauteur([28.0, -32.0]);
+        let (y, n, s, nature) = c.sol_sous(&t, [28.0, sol + 1.5, -32.0], 3.0).expect("sol");
+        assert_eq!(s, SourceSol::Batiment(Id(20)));
+        assert_eq!(nature, Some(NatureSol::Beton));
+        assert!((y - sol).abs() < 1e-9 && n[1] > 0.999, "{y} {sol} {n:?}");
+        // Murs à 5 m du centre dans les quatre directions (la pièce est carrée, quel que soit le cap).
+        for d in [
+            [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+        ] {
+            let i = c
+                .rayon(&t, [28.0, sol + 1.0, -32.0], d, 20.0, Roles::PAROI)
+                .expect("mur");
+            assert_eq!(i.source, SourceSol::Batiment(Id(20)));
+            assert!((i.t - 5.0).abs() < 1e-9 && i.role == Role::Paroi, "{d:?} {i:?}");
+        }
+        // Portes : hors de l'index, dans la liste à part, posées comme le bâtiment.
+        let portes: Vec<_> = c.ouvrants().iter().filter(|o| o.batiment == Id(20)).collect();
+        assert_eq!(portes.len(), 2);
+        assert_eq!(portes[0].porte.as_deref(), Some("Pivot_01"));
+        assert_eq!(portes[1].porte, None);
+        // Cap 90° : le point (2, 0, −4) du modèle, à (0, 0, −5) du centre d'encombrement, va à (−5, 0, 0) du centre.
+        let p = portes[0].triangles[0][0];
+        assert!((p[0] - 23.0).abs() < 1e-9 && (p[2] + 32.0).abs() < 1e-9, "{p:?}");
+        assert_eq!(c.modeles_en_bloc(), &[Id(22)]);
+        // Le modèle sans `-col` fixe garde son bloc : toit plat trouvé au-dessus.
+        let (_, _, s, _) = c.sol_sous(&t, [30.0, 100.0, 30.0], 200.0).expect("toit");
+        assert_eq!(s, SourceSol::Batiment(Id(22)));
+        // 10 triangles par pièce (sol + 4 murs) pour « piece » et « cave », 10 pour le bloc de « vide » (toit 2,
+        // murs 8).
+        assert_eq!(c.nb_triangles(), 10 + 10 + 10);
+    }
+
+    #[test]
+    fn cavite_perce_le_terrain_et_son_sol_est_trouve() {
+        let (t, c) = index_modeles();
+        let centre = [-36.0, 30.0];
+        let sol = t.hauteur(centre);
+        assert!(c.troue(&t, centre), "terrain non percé au-dessus de la cave");
+        assert!(!c.troue(&t, [28.0, -32.0]), "pièce de plain-pied : pas de cavité");
+        let (y, _, s, _) = c
+            .sol_sous(&t, [centre[0], sol + 0.5, centre[1]], 10.0)
+            .expect("sol de la cave");
+        assert_eq!(s, SourceSol::Batiment(Id(21)));
+        assert!((y - (sol - 3.0)).abs() < 1e-9, "{y} {sol}");
+    }
+
+    #[test]
+    fn plafond_des_triangles_compte_les_portes() {
+        let t = terrain();
+        let mut fiches = BTreeMap::new();
+        let porte = vec![[[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]; 5];
+        fiches.insert(
+            "p".to_string(),
+            (
+                fiche("p", [0.0, 0.0]),
+                Arc::new(vec![
+                    col("Mur-col", None, piece(0.0, 0.0, 0.0)),
+                    col("Door-col", None, porte),
+                ]),
+            ),
+        );
+        let modeles = Modeles::depuis(fiches);
+        let mut batiments = BTreeMap::new();
+        batiments.insert(Id(1), modelise(carre(5.0, 5.0), "p", 0.0));
+        let l = Limites {
+            triangles_total: 12,
+            ..Limites::default()
+        };
+        let e = Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, Some(&modeles), &l)
+            .expect_err("plafond");
+        assert!(e.contains("plus de 12 triangles"), "{e}");
+        // Fiche non chargée : refus explicite.
+        let vide = Modeles::default();
+        let l = Limites::default();
+        assert!(
+            Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, Some(&vide), &l).is_err()
+        );
+    }
+
+    /// Valeur de référence des données de l'étape b (bâtiments modélisés : pose avec `libm`, cavité, portes),
+    /// même principe que [`valeur_de_reference_identique_windows_linux`].
+    #[test]
+    fn valeur_de_reference_modeles_identique_windows_linux() {
+        let (t, c) = index_modeles();
+        let mut e = Empreinte(0xcbf2_9ce4_8422_2325);
+        for cb in c.blocs.values() {
+            for tr in cb.triangles() {
+                e.octets(&tr.numero.to_le_bytes());
+                tr.sommets.iter().for_each(|s| e.v3(*s));
+                e.v3(tr.normale);
+                e.octets(&[tr.role as u8]);
+                e.source(tr.source);
+            }
+        }
+        for o in c.ouvrants() {
+            o.triangles.iter().flatten().for_each(|s| e.v3(*s));
+        }
+        for (x, z, m) in &c.perces {
+            e.octets(&x.to_le_bytes());
+            e.octets(&z.to_le_bytes());
+            e.octets(&[u8::from(*m)]);
+        }
+        let mut graine: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut tirer = |min: f64, max: f64| {
+            graine = graine
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            min + (max - min) * ((graine >> 11) as f64 / (1u64 << 53) as f64)
+        };
+        for _ in 0..10_000 {
+            let p = [tirer(-63.0, 63.0), tirer(0.0, 30.0), tirer(-63.0, 63.0)];
+            match c.sol_sous(&t, p, 30.0) {
+                Some((y, n, s, _)) => {
+                    e.f(y);
+                    e.v3(n);
+                    e.source(s);
+                }
+                None => e.octets(&[0xee]),
+            }
+            let d = [tirer(-1.0, 1.0), tirer(-0.5, 0.5), tirer(-1.0, 1.0)];
+            let l = scalaire(d, d).sqrt();
+            if let Some(i) = c.rayon(&t, p, [d[0] / l, d[1] / l, d[2] / l], 100.0, Roles::TOUS) {
+                e.f(i.t);
+                e.v3(i.point);
+                e.source(i.source);
+            }
+        }
+        // Prise sur le PC Windows (2026-12-09, créneau cargo de Boss) ; la CI Linux doit donner la même.
+        const REFERENCE: u64 = 0xe7a6_e046_dcbd_6846;
+        assert_eq!(e.0, REFERENCE, "valeur de référence des modèles : 0x{:016x}", e.0);
+    }
+
+    /// Mesure (B-03 étape b, consigne de Boss) : temps de `sol_sous` et d'un rayon de 100 m avec `n` grands triangles
+    /// (testés à chaque requête). Commande : `cargo test -p mcf_monde --no-default-features --lib -j 2 --
+    /// --ignored --nocapture mesure_grands_triangles`.
+    #[test]
+    #[ignore = "mesure manuelle"]
+    fn mesure_grands_triangles() {
+        let t = terrain();
+        for n in [10_000usize, 1_000, 256] {
+            let mut c = Collisions {
+                origine: t.origine,
+                cellule: 16.0,
+                par_bloc: 2,
+                cellules: (8, 8),
+                ..Collisions::default()
+            };
+            for k in 0..n {
+                // Triangles géants (10 km) à des hauteurs différentes : sols horizontaux et parois verticales.
+                let y = (k % 97) as f64 * 0.25;
+                let s = if k % 3 == 0 {
+                    [[-5000.0, y, -5000.0], [-5000.0, y, 5000.0], [5000.0, y, -5000.0]]
+                } else {
+                    let z = 3.0 + k as f64 * 1e-3;
+                    [[-5000.0, y, z], [5000.0, y, z], [0.0, y + 50.0, z]]
+                };
+                let normale = normale_triangle(s).expect("normale");
+                let normale = if normale[1] < 0.0 {
+                    [-normale[0], -normale[1], -normale[2]]
+                } else {
+                    normale
+                };
+                c.grands.push(TriangleCollision {
+                    numero: k as u32,
+                    sommets: s,
+                    normale,
+                    role: Role::depuis_normale(normale),
+                    source: SourceSol::Batiment(Id(1)),
+                    nature: NatureSol::Beton,
+                });
+            }
+            let requetes = 20_000;
+            let debut = std::time::Instant::now();
+            let mut trouves = 0;
+            for i in 0..requetes {
+                let p = [-60.0 + (i % 120) as f64, 30.0, -50.0 + (i % 100) as f64];
+                if c.sol_sous(&t, p, 40.0).is_some() {
+                    trouves += 1;
+                }
+            }
+            let sol = debut.elapsed().as_secs_f64() * 1e6 / requetes as f64;
+            let d = [0.6, -0.1, 0.8];
+            let l = scalaire(d, d).sqrt();
+            let d = [d[0] / l, d[1] / l, d[2] / l];
+            let debut = std::time::Instant::now();
+            let mut touches = 0;
+            for i in 0..requetes {
+                let o = [-60.0 + (i % 120) as f64, 20.0, -50.0];
+                if c.rayon(&t, o, d, 100.0, Roles::TOUS).is_some() {
+                    touches += 1;
+                }
+            }
+            let rayon = debut.elapsed().as_secs_f64() * 1e6 / requetes as f64;
+            eprintln!(
+                "{n} grands triangles : sol_sous {sol:.2} µs ({trouves}/{requetes}), \
+                 rayon 100 m {rayon:.2} µs ({touches}/{requetes})"
+            );
+        }
     }
 }

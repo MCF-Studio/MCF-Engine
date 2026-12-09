@@ -1,0 +1,74 @@
+# Fuzzing des lecteurs de fichiers non fiables (mcf/fuzz, cargo-fuzz). Jamais sur chaque push : lancement manuel
+# (workflow_dispatch, depuis main) ou étiquette « fuzz » posée sur une PR (avant que ce fichier soit sur main, une PR
+# ne peut pas être fuzzée autrement). Dépôt PUBLIC : aucun secret, aucune clé ni IP dans ce fichier ou les journaux.
+# Actions épinglées sur un commit (chaîne d'approvisionnement), version en commentaire.
+name: MCF Fuzz
+
+on:
+  workflow_dispatch:
+    inputs:
+      cible:
+        description: Cible de mcf/fuzz/Cargo.toml
+        type: choice
+        default: glb_collisions
+        options:
+          - glb_collisions
+          - carte_dossier
+          - mcfmap_texte
+          - catalogue_batiments
+          - bibliotheque
+          - scene_mcf
+          - interface_uimcf
+          - peinture_bloc
+          - reference_png
+      duree_s:
+        description: Durée du tour (secondes)
+        type: choice
+        default: "1800"
+        options: ["300", "1800", "3600"]
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcf-fuzz-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    name: cargo fuzz
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'fuzz'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: mcf/fuzz
+    env:
+      # Valeurs des entrées par des variables d'environnement (jamais dans le script : pas d'injection) ; valeurs
+      # par défaut pour l'étiquette d'une PR.
+      CIBLE: ${{ inputs.cible || 'glb_collisions' }}
+      DUREE: ${{ inputs.duree_s || '1800' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (entrée : nightly)
+        with:
+          toolchain: nightly
+      - name: cargo-fuzz
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
+      - name: Fuzz
+        run: |
+          mkdir -p "corpus/$CIBLE"
+          if [ -d "graines/$CIBLE" ]; then cp graines/"$CIBLE"/* "corpus/$CIBLE/"; fi
+          cargo fuzz run "$CIBLE" "corpus/$CIBLE" -- -max_total_time="$DUREE" -rss_limit_mb=2048
+      - name: Corpus et plantages
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ env.CIBLE }}-${{ github.run_id }}
+          path: |
+            mcf/fuzz/corpus/
+            mcf/fuzz/artifacts/
+          if-no-files-found: ignore
+          retention-days: 14

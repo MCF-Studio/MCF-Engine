@@ -19,6 +19,10 @@ rendu = ["dep:bevy", "bevy/3d_bevy_render"]
 mcf_carte.workspace = true
 mcf_geo.workspace = true
 thiserror.workspace = true
+# Lecteur des `.glb` (`glb.rs`) et pose des modèles : déjà dans l'arbre de dépendances (aucune nouvelle crate).
+libm = "0.2.16"
+serde.workspace = true
+serde_json.workspace = true
 # Déjà dans l'arbre de dépendances : aucune nouvelle crate.
 bevy = { workspace = true, optional = true, features = ["std"] }
 mcf_vehicule = { workspace = true, optional = true }

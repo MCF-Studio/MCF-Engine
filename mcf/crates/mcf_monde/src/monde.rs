@@ -1,7 +1,7 @@
 //! [`Monde`] : construction depuis une carte et requêtes sans rendu.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -11,7 +11,9 @@ use mcf_carte::routes_peintes::DessinRoutes;
 use mcf_carte::{Carte, EmpreinteContenu, Id, Manifeste};
 use mcf_geo::P2;
 
-use crate::collisions::{Collisions, CollisionsBloc, ContactSol, Impact, Limites, Roles, TriangleCollision};
+use crate::collisions::{
+    Collisions, CollisionsBloc, ContactSol, Impact, Limites, OuvrantCollision, Roles, TriangleCollision,
+};
 use crate::eau::{Eau, GenreEau, RiviereMonde};
 use crate::marqueurs::MarqueurMonde;
 use crate::nature::NatureSol;
@@ -23,12 +25,16 @@ pub const PROFONDEUR_PEU_PROFONDE_M: f64 = 0.5;
 /// Couverture de peinture à partir de laquelle le revêtement peint donne la nature du sol.
 pub const COUVERTURE_DOMINANTE: f32 = 0.5;
 
-/// Réglages de construction. Étape b de B-03 : collisions des modèles glTF, racine des modèles.
+/// Réglages de construction.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct Options {
     /// Plafonds de l'index des collisions (refus explicite au-delà).
     pub limites: Limites,
+    /// Racine de la bibliothèque des modèles de bâtiments (`catalogue.json` et `.glb`, lecture seule) : les
+    /// maillages `-col` des bâtiments modélisés entrent dans l'index des collisions (B-03 étape b). `None` (outil
+    /// 2D) : un bâtiment modélisé n'a aucune collision.
+    pub racine_modeles: Option<PathBuf>,
 }
 
 /// Refus de construire un monde.
@@ -72,6 +78,9 @@ pub enum ErreurMonde {
     /// Index des collisions refusé (plafond de [`Limites`] dépassé).
     #[error("collisions refusées : {0}")]
     Collisions(String),
+    /// Bibliothèque des modèles refusée (catalogue, fiche inconnue, `.glb` illisible ou piégé).
+    #[error("modèles refusés : {0}")]
+    Modeles(String),
 }
 
 /// Collection d'un élément identifié de la carte.
@@ -267,12 +276,27 @@ impl Monde {
             terrain.nx.div_ceil(BLOC_TERRAIN) as u32,
             terrain.nz.div_ceil(BLOC_TERRAIN) as u32,
         );
+        let modeles = match &options.racine_modeles {
+            Some(racine) => Some(
+                crate::modeles::Modeles::charger(
+                    racine,
+                    carte
+                        .batiments
+                        .values()
+                        .filter_map(|b| b.modele.as_ref().map(|m| m.fiche.as_str())),
+                    &options.limites.glb,
+                )
+                .map_err(ErreurMonde::Modeles)?,
+            ),
+            None => None,
+        };
         let collisions = Collisions::construire(
             &terrain,
             cote_bloc,
             nb_blocs,
             &derive.grottes,
             &carte.batiments,
+            modeles.as_ref(),
             &options.limites,
         )
         .map_err(ErreurMonde::Collisions)?;
@@ -489,8 +513,9 @@ impl Monde {
         self.collisions.rayon(&self.terrain, o, d, t_max, filtre)
     }
 
-    /// Le terrain est-il percé en `p` (entrée d'une grotte) ? Le jeu ne pose alors aucun sol de terrain. Étape b :
-    /// aussi là où un `-col` descend d'au moins 0,5 m sous le sol (règle du noyau du jeu).
+    /// Le terrain est-il percé en `p` (entrée d'une grotte, ou au-dessus du sol d'une cavité : un `-col` qui descend
+    /// de plus de [`crate::PROFONDEUR_CAVITE_M`] sous le sol de son modèle) ? Le jeu ne pose alors aucun sol de
+    /// terrain.
     pub fn terrain_troue(&self, p: P2) -> bool {
         p[0].is_finite() && p[1].is_finite() && self.contient(p) && self.collisions.troue(&self.terrain, p)
     }
@@ -511,6 +536,22 @@ impl Monde {
     /// Nombre de triangles de collision (diagnostic ; un triangle à cheval sur des blocs compte une fois).
     pub fn nb_triangles_collision(&self) -> usize {
         self.collisions.nb_triangles()
+    }
+
+    /// Portes et volets des bâtiments modélisés (maillages `-col` ouvrants, position fermée), par bâtiment croissant
+    /// puis dans l'ordre du modèle. Hors de l'index : le jeu tient leur état et les ajoute à ses collisions.
+    pub fn ouvrants(&self) -> &[OuvrantCollision] {
+        self.collisions.ouvrants()
+    }
+
+    /// Bâtiments modélisés sans `-col` fixe : rangés en bloc (empreinte × hauteur) dans l'index (diagnostic).
+    pub fn modeles_en_bloc(&self) -> &[Id] {
+        self.collisions.modeles_en_bloc()
+    }
+
+    /// Mémoire estimée de l'index des collisions (octets, diagnostic).
+    pub fn octets_collisions(&self) -> usize {
+        self.collisions.octets()
     }
 
     // --- Blocs
