@@ -29,6 +29,14 @@ pub const DUREE_JETON_PAR_DEFAUT_S: i32 = 30;
 /// identifiant au moins aussi longtemps.
 pub const DUREE_JETON_MAX_S: i32 = 300;
 
+/// Délai d'inactivité par défaut d'une connexion, en secondes : sans paquet reçu pendant ce délai, le client et
+/// le serveur coupent la connexion. Écrit dans le jeton : netcode l'applique des deux côtés. 3 s comme avant
+/// E-25 (`Authentication::Manual`) ; sans lui, netcode prend 15 s et un client expulsé garde sa place 15 s.
+pub const DELAI_INACTIVITE_PAR_DEFAUT_S: i32 = 3;
+
+/// Délai d'inactivité maximal accepté par l'émetteur, en secondes. « Aucun délai » (négatif) est refusé.
+pub const DELAI_INACTIVITE_MAX_S: i32 = 60;
+
 /// Octets de données du jeu au plus dans un jeton (256 octets netcode, moins 2 octets de longueur).
 pub const DONNEES_MAX: usize = USER_DATA_BYTES - 2;
 
@@ -41,6 +49,9 @@ pub enum ErreurJeton {
     /// Durée de validité hors de `1..=DUREE_JETON_MAX_S`.
     #[error("durée de validité invalide : {0} s (attendu 1 à {DUREE_JETON_MAX_S})")]
     Duree(i32),
+    /// Délai d'inactivité hors de `1..=DELAI_INACTIVITE_MAX_S`.
+    #[error("délai d'inactivité invalide : {0} s (attendu 1 à {DELAI_INACTIVITE_MAX_S})")]
+    DelaiInactivite(i32),
     /// Données du jeu trop longues.
     #[error("données du jeton trop longues : {0} octets (au plus {DONNEES_MAX})")]
     DonneesTropLongues(usize),
@@ -143,6 +154,7 @@ pub struct EmetteurJetons {
     cle: lightyear::netcode::Key,
     adresses_publiques: Vec<SocketAddr>,
     duree_s: i32,
+    delai_inactivite_s: i32,
 }
 
 #[cfg(feature = "emetteur")]
@@ -152,6 +164,7 @@ impl fmt::Debug for EmetteurJetons {
             .field("protocol_id", &self.protocol_id)
             .field("adresses_publiques", &self.adresses_publiques)
             .field("duree_s", &self.duree_s)
+            .field("delai_inactivite_s", &self.delai_inactivite_s)
             .finish_non_exhaustive()
     }
 }
@@ -175,7 +188,18 @@ impl EmetteurJetons {
             cle: params.cle,
             adresses_publiques: adresses_publiques.to_vec(),
             duree_s: DUREE_JETON_PAR_DEFAUT_S,
+            delai_inactivite_s: DELAI_INACTIVITE_PAR_DEFAUT_S,
         })
+    }
+
+    /// Change le délai d'inactivité de la connexion (1 à [`DELAI_INACTIVITE_MAX_S`] secondes). Le client et le
+    /// serveur coupent la connexion après ce délai sans paquet reçu.
+    pub fn delai_inactivite(mut self, secondes: i32) -> Result<Self, ErreurJeton> {
+        if !(1..=DELAI_INACTIVITE_MAX_S).contains(&secondes) {
+            return Err(ErreurJeton::DelaiInactivite(secondes));
+        }
+        self.delai_inactivite_s = secondes;
+        Ok(self)
     }
 
     /// Change la durée de validité (1 à [`DUREE_JETON_MAX_S`] secondes).
@@ -208,6 +232,7 @@ impl EmetteurJetons {
             self.cle,
         )
         .expire_seconds(self.duree_s)
+        .timeout_seconds(self.delai_inactivite_s)
         .user_data(user_data)
         .generate()
         .map_err(|e| ErreurJeton::Netcode(e.to_string()))?;
@@ -400,6 +425,37 @@ mod tests {
                 e.emettre(&[0; DONNEES_MAX + 1]),
                 Err(ErreurJeton::DonneesTropLongues(_))
             ));
+        }
+
+        /// Délai d'inactivité écrit dans le jeton (partie publique, après l'en-tête et la partie privée) :
+        /// 13 (version) + 8 (protocole) + 8 + 8 (horodatages) + 24 (nonce) + 1024 (privée) = 1085.
+        fn delai_lu(jeton: &JetonConnexion) -> i32 {
+            let o = jeton.octets();
+            i32::from_le_bytes([o[1085], o[1086], o[1087], o[1088]])
+        }
+
+        #[test]
+        fn delai_inactivite_dans_le_jeton() {
+            let e = EmetteurJetons::new(params(), &[ADRESSE]).expect("émetteur");
+            let (_, jeton) = e.emettre(b"a").expect("jeton");
+            assert_eq!(
+                delai_lu(&jeton),
+                DELAI_INACTIVITE_PAR_DEFAUT_S,
+                "défaut de netcode (15 s) ?"
+            );
+            let e = EmetteurJetons::new(params(), &[ADRESSE])
+                .expect("émetteur")
+                .delai_inactivite(7)
+                .expect("délai");
+            let (_, jeton) = e.emettre(b"a").expect("jeton");
+            assert_eq!(delai_lu(&jeton), 7);
+            for faux in [0, -1, DELAI_INACTIVITE_MAX_S + 1] {
+                let e = EmetteurJetons::new(params(), &[ADRESSE]).expect("émetteur");
+                assert!(matches!(
+                    e.delai_inactivite(faux),
+                    Err(ErreurJeton::DelaiInactivite(x)) if x == faux
+                ));
+            }
         }
 
         #[test]

@@ -81,7 +81,11 @@ dans la connexion d'un autre. Isolation entre serveurs : un jeton désigne les a
 - **Durée du jeton : 30 s** (`DUREE_JETON_PAR_DEFAUT_S`), le temps de **commencer** la connexion. Maximum accepté
   par l'émetteur : 300 s (`DUREE_JETON_MAX_S`, banc de charge seulement). Une partie en cours n'est pas limitée
   par cette durée. La session longue est revalidée par le jeu avec un JWT neuf sur le canal fiable (A-04 § 5.6).
-- Délai d'inactivité de la connexion : celui de netcode (15 s par défaut, dans le jeton).
+- **Délai d'inactivité de la connexion : 3 s** (`DELAI_INACTIVITE_PAR_DEFAUT_S`, comme avant E-25), écrit dans le
+  jeton : netcode l'applique au client **et** au serveur (`server.rs:786` de `lightyear_netcode`). Réglable de 1 à
+  60 s (`EmetteurJetons::delai_inactivite`) ; « aucun délai » (négatif) est refusé : un client mort garderait sa
+  place. Avant le 2026-12-09, le jeton prenait le défaut de netcode (15 s) : un client expulsé ou muet gardait sa
+  place 15 s (remontée de Game, 4 tests de `serveur/tests/reseau.rs`).
 - **Adresse du serveur** : le jeton liste les adresses **publiques** du serveur (celles que le client compose).
   `demarrer_serveur_udp_jetons(ecoute, adresses_publiques)` active le contrôle d'adresse de netcode et accepte ces
   adresses en plus de l'adresse d'écoute (serveur derrière un NAT ou lié à `0.0.0.0`).
