@@ -108,6 +108,10 @@ impl Roles {
     pub const PAROI: Roles = Roles(2);
     /// Tout (caméra, balles).
     pub const TOUS: Roles = Roles(3);
+    /// Roues des véhicules (B-03, étape c) : les sols de l'index, et **tout** le terrain, même une pente raide
+    /// classée paroi. Vu d'en haut, le terrain porte toujours : une roue qui touche une pente raide ne passe pas au
+    /// travers (comportement d'avant l'étape c, où la roue suivait la hauteur du terrain).
+    pub const ROUES: Roles = Roles(1 | 4);
 
     /// Le rôle `r` est-il retenu ?
     pub fn contient(self, r: Role) -> bool {
@@ -116,6 +120,11 @@ impl Roles {
             Role::Paroi => 2,
         };
         self.0 & bit != 0
+    }
+
+    /// Le terrain est-il retenu quelle que soit sa pente ?
+    fn terrain_entier(self) -> bool {
+        self.0 & 4 != 0
     }
 }
 
@@ -202,6 +211,8 @@ pub struct Impact {
     pub role: Role,
     /// Source.
     pub source: SourceSol,
+    /// Nature de la surface (pneus, pas, sons). Terrain : [`crate::Monde::nature_sol`] au point touché.
+    pub nature: NatureSol,
 }
 
 /// Plafonds de l'index des collisions : au-delà, refus explicite à la construction du monde, jamais de troncature.
@@ -1201,6 +1212,7 @@ impl Collisions {
                     normale: t.normale,
                     role: t.role,
                     source: t.source,
+                    nature: t.nature,
                 });
             }
         };
@@ -1248,7 +1260,7 @@ impl Collisions {
                         let s = sommets_terrain(terrain, cle);
                         let Some(nt) = normale_triangle(s) else { continue };
                         let role = Role::depuis_normale(nt);
-                        if !filtre.contient(role) {
+                        if !(filtre.terrain_entier() || filtre.contient(role)) {
                             continue;
                         }
                         if let Some(t) = intersection(o, d, &s).filter(|t| *t <= t_max) {
@@ -1258,6 +1270,8 @@ impl Collisions {
                                 normale: nt,
                                 role,
                                 source: SourceSol::Terrain,
+                                // Le monde la remplace (`Monde::rayon`) : peinture, routes, eau.
+                                nature: NatureSol::Inconnu,
                             });
                         }
                     }

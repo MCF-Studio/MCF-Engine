@@ -1,17 +1,17 @@
-//! Sol de la physique des véhicules ([`mcf_vehicule::Sol`]) tiré du monde : même hauteur que le terrain affiché,
-//! adhérence selon la route, la peinture et le mouillage.
+//! Sol de la physique des véhicules ([`mcf_vehicule::Sol`]) tiré du monde : terrain affiché et sols posés (toits,
+//! dalles des bâtiments, sols des grottes et des tunnels ; ponts à l'étape 4 de E-8), adhérence selon la surface et
+//! le mouillage.
 
 use std::sync::Arc;
 
 use bevy::math::Vec3;
 use mcf_vehicule::{Contact, Sol};
 
-use crate::Monde;
+use crate::{Monde, Roles, SourceSol};
 
-/// Pas maximal de la marche le long d'un rayon, en fraction de la maille du terrain.
-const PAS_RELATIF: f64 = 0.5;
-/// Nombre maximal de pas d'un lancer (rayon très long) : au-delà, le lancer est refusé.
-const MAX_PAS: usize = 100_000;
+/// Longueur maximale d'un lancer, en mailles du terrain : au-delà, le lancer est refusé (borne du travail d'une
+/// requête, même borne qu'avant l'étape c de B-03).
+const LONGUEUR_MAX_MAILLES: f64 = 50_000.0;
 
 /// Sol des véhicules sur un monde partagé.
 #[derive(Debug, Clone)]
@@ -33,8 +33,15 @@ impl SolMonde {
 }
 
 impl Sol for SolMonde {
+    /// Premier sol le long du rayon ([`Monde::rayon`] avec [`Roles::ROUES`]) : une roue sous un tablier, une dalle
+    /// ou le terrain au-dessus d'un tunnel ne les touche pas, car le rayon part de la roue vers le bas. Adhérence :
+    /// routes, peinture et herbe sur le terrain ([`Monde::adherence`]), nature du triangle ailleurs.
     fn lancer(&self, origine: Vec3, direction: Vec3, longueur: f32) -> Option<Contact> {
         if !(origine.is_finite() && direction.is_finite() && longueur.is_finite()) || longueur < 0.0 {
+            return None;
+        }
+        let l = f64::from(longueur);
+        if l > self.monde.terrain().resolution * LONGUEUR_MAX_MAILLES {
             return None;
         }
         let o = [f64::from(origine.x), f64::from(origine.y), f64::from(origine.z)];
@@ -43,50 +50,16 @@ impl Sol for SolMonde {
             f64::from(direction.y),
             f64::from(direction.z),
         ];
-        let point = |t: f64| [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
-        let au_dessus = |t: f64| {
-            let p = point(t);
-            p[1] - self.monde.hauteur([p[0], p[2]])
+        let i = self.monde.rayon(o, d, l, Roles::ROUES)?;
+        let adherence = match i.source {
+            SourceSol::Terrain => self.monde.adherence([i.point[0], i.point[2]], self.mouillage),
+            _ => i.nature.adherence_a(self.mouillage),
         };
-        let l = f64::from(longueur);
-        if au_dessus(0.0) < 0.0 {
-            return None;
-        }
-        // Marche à pas de demi-maille : un rayon qui traverse une butte et ressort n'est pas manqué.
-        let pas_max = self.monde.terrain().resolution * PAS_RELATIF;
-        let n = ((l / pas_max).ceil() as usize).max(1);
-        if n > MAX_PAS {
-            return None;
-        }
-        let (mut a, mut b) = (0.0, l);
-        let mut trouve = false;
-        for k in 1..=n {
-            let t = l * k as f64 / n as f64;
-            if au_dessus(t) <= 0.0 {
-                (a, b) = (l * (k - 1) as f64 / n as f64, t);
-                trouve = true;
-                break;
-            }
-        }
-        if !trouve {
-            return None;
-        }
-        // Dichotomie : 30 itérations sur au plus une demi-maille, précision bien sous le millimètre.
-        for _ in 0..30 {
-            let m = 0.5 * (a + b);
-            if au_dessus(m) > 0.0 {
-                a = m;
-            } else {
-                b = m;
-            }
-        }
-        let p = point(b);
-        let n = self.monde.normale([p[0], p[2]]);
         Some(Contact {
-            distance: b as f32,
-            point: Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32),
-            normale: Vec3::new(n[0] as f32, n[1] as f32, n[2] as f32),
-            adherence: self.monde.adherence([p[0], p[2]], self.mouillage),
+            distance: i.t as f32,
+            point: Vec3::new(i.point[0] as f32, i.point[1] as f32, i.point[2] as f32),
+            normale: Vec3::new(i.normale[0] as f32, i.normale[1] as f32, i.normale[2] as f32),
+            adherence,
         })
     }
 }

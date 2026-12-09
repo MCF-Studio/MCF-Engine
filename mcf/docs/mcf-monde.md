@@ -142,8 +142,9 @@ seule et indexés par chemin confiné + hachage du contenu.
 
 ## Étape 2 / B-03 : sol à plusieurs niveaux et collisions (forme de l'API, à valider par Boss et Game)
 
-État : **étape a fusionnée** (#152) ; **étape b codée pour les bâtiments** (2026-12-09, voir « Étape b : ce qui est
-fait ») ; décor solide, promenade de l'éditeur et étape c à venir. Besoin B-03 du doc 26 du jeu ; même index que l'étape 4 de E-8
+État : **étape a fusionnée** (#152) ; **étape b fusionnée pour les bâtiments** (#153, voir « Étape b : ce qui est
+fait ») ; **étape c codée** (2026-12-09, voir « Étape c : ce qui est fait ») ; décor solide et promenade de
+l'éditeur à venir. Besoin B-03 du doc 26 du jeu ; même index que l'étape 4 de E-8
 (ponts, `ponts-conception.md` § 6.1), décision de Boss du 2026-12-09 : **un seul index de sol** pour les bâtiments,
 les souterrains et les ponts.
 
@@ -232,8 +233,9 @@ impl Monde {
 }
 ```
 
-- **`SolMonde`** (sol des véhicules, `mcf_vehicule::Sol`) passe de « terrain seul » à `rayon(…, Roles::SOL)` :
-  une roue sous un tablier ne le touche pas (premier contact sous l'origine du rayon).
+- **`SolMonde`** (sol des véhicules, `mcf_vehicule::Sol`) passe de « terrain seul » à `rayon(…, Roles::ROUES)`
+  (sols de l'index et tout le terrain, voir « Étape c ») : une roue sous un tablier ne le touche pas (premier
+  contact sous l'origine du rayon).
 - **Promenade de l'éditeur** : passe par `sol_sous` et `murs_dans` (le code de coupe des `-col` de
   `promenade.rs` va dans `mcf_monde` ; l'éditeur ne le garde pas en double).
 - **Décision finale de Boss (2026-12-09) : AUCUNE capsule dans `mcf_monde`.** Le noyau du jeu a déjà UNE fonction
@@ -396,6 +398,27 @@ avec **son** index ; le client s'en sert pour la prédiction et l'affichage, san
   du terrain) et des murs dans les 8 directions (0,5 à 16 m) ; aucune cavité (terrain non troué).
 - Pas mesuré : mémoire réelle du processus (seulement l'estimation de l'index), carte avec beaucoup de bâtiments
   modélisés.
+
+### Étape c : ce qui est fait (2026-12-09, `SolMonde` sur `rayon`)
+
+- `SolMonde::lancer` (sol des véhicules, `mcf_vehicule::Sol`) appelle `Monde::rayon(o, d, longueur,
+  Roles::ROUES)` au lieu de marcher sur la hauteur du terrain. La conduite voit les sols posés : toits et dalles des
+  bâtiments, sols des grottes et des tunnels ; les ponts entreront à l'étape 4 de E-8 sans autre changement. Le rayon
+  part de la roue vers le bas : un tablier, une dalle ou le terrain au-dessus de la roue ne sont pas touchés.
+- **`Roles::ROUES`** (nouveau, décision Engine) : les sols de l'index **et tout le terrain**, même une pente de plus
+  de 50° (paroi pour les piétons). Avec `Roles::SOL` seul, une roue passerait au travers d'une pente raide, alors
+  qu'elle la touchait avant l'étape c. Vu d'en haut, le terrain porte toujours. Les parois de l'index (murs) restent
+  hors du rayon des roues.
+- **`Impact::nature`** (nouveau champ) : nature de la surface touchée. Terrain : `Monde::nature_sol` au point touché.
+  Adhérence de `SolMonde` : `Monde::adherence` (routes, peinture, herbe) sur le terrain, `NatureSol::adherence_a`
+  ailleurs (béton d'un toit, par exemple).
+- Changement de comportement : une roue sous le terrain (dans un tunnel) a maintenant un contact, le sol du tunnel ;
+  avant, aucun. Un lancer de plus de 50 000 mailles reste refusé (même borne qu'avant).
+- Test `roues_portees_par_les_sols_poses_jamais_par_un_tablier` (`tests.rs`, sur `carte_de_test`) : roue sur la
+  dalle d'un bâtiment portée (béton, normale Y) ; sous la dalle, terrain seulement ; roue dans un tunnel enterré
+  portée par son sol (terrain 9 m au-dessus) ; pente raide : paroi pour `Roles::SOL`, contact pour la roue. Test
+  `sol_des_vehicules` (route, butte, mouillage) inchangé.
+- Pas mesuré : temps d'un lancer de roue avec l'index (rien compilé en local, pas de créneau PC).
 
 ## Réponses de Remember This Life (2026-12-05) et décisions Engine
 
