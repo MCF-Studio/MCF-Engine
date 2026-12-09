@@ -1037,7 +1037,7 @@ fn pietons_deterministes_valeur_de_reference() {
     };
     assert_eq!(comptes(&g1), comptes(&g2));
     // Prise sur la CI Linux (2026-12-09, aucun créneau de compilation sur le PC) ; le PC Windows doit donner la même.
-    const REFERENCE: u64 = 0;
+    const REFERENCE: u64 = 0x9439_47b4_5b0e_c7e3;
     assert_eq!(
         e1, REFERENCE,
         "valeur de référence du graphe des piétons : {e1:#018x}"
