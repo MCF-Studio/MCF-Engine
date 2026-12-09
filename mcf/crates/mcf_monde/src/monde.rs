@@ -18,6 +18,7 @@ use crate::collisions::{
 use crate::eau::{Eau, GenreEau, RiviereMonde};
 use crate::marqueurs::MarqueurMonde;
 use crate::nature::NatureSol;
+use crate::pietons::{Entrees as EntreesPietons, GraphePietons, LimitesPietons};
 use crate::quartiers::{IndexQuartiers, QuartierMonde};
 use crate::routes::IndexRoutes;
 
@@ -36,6 +37,8 @@ pub struct Options {
     /// maillages `-col` des bâtiments modélisés entrent dans l'index des collisions (B-03 étape b). `None` (outil
     /// 2D) : un bâtiment modélisé n'a aucune collision.
     pub racine_modeles: Option<PathBuf>,
+    /// Plafonds du graphe des piétons (B-07, refus explicite au-delà).
+    pub pietons: LimitesPietons,
 }
 
 /// Refus de construire un monde.
@@ -82,6 +85,9 @@ pub enum ErreurMonde {
     /// Bibliothèque des modèles refusée (catalogue, fiche inconnue, `.glb` illisible ou piégé).
     #[error("modèles refusés : {0}")]
     Modeles(String),
+    /// Graphe des piétons refusé (plafond de [`LimitesPietons`] dépassé, carte piégée).
+    #[error("graphe des piétons refusé : {0}")]
+    Pietons(String),
 }
 
 /// Collection d'un élément identifié de la carte.
@@ -174,6 +180,7 @@ pub struct Monde {
     marqueurs: Vec<MarqueurMonde>,
     quartiers: IndexQuartiers,
     collisions: Collisions,
+    pietons: GraphePietons,
     revision: u64,
 }
 
@@ -301,6 +308,18 @@ impl Monde {
             &options.limites,
         )
         .map_err(ErreurMonde::Collisions)?;
+        let pietons = GraphePietons::construire(
+            &EntreesPietons {
+                reseau: &carte.reseau,
+                geo: &derive.geo,
+                altitudes: &derive.altitudes,
+                profils: &carte.manifeste.profils,
+                batiments: &carte.batiments,
+                terrain: &terrain,
+            },
+            &options.pietons,
+        )
+        .map_err(ErreurMonde::Pietons)?;
         Ok(Monde {
             manifeste: carte.manifeste.clone(),
             terrain,
@@ -313,11 +332,17 @@ impl Monde {
             marqueurs,
             quartiers,
             collisions,
+            pietons,
             revision: REVISION.fetch_add(1, Ordering::Relaxed) + 1,
         })
     }
 
     // --- Informations
+
+    /// Graphe des piétons (B-07) : trottoirs, coins, passages ; plus court chemin et destination tirée d'une graine.
+    pub fn pietons(&self) -> &GraphePietons {
+        &self.pietons
+    }
 
     /// Coins `(x, z)` minimal et maximal de la carte (m).
     pub fn bornes(&self) -> [P2; 2] {

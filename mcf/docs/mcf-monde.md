@@ -576,3 +576,83 @@ et depuis la carte en cours d'édition pour l'éditeur. Grottes : à brancher qu
   que sa première affectation (plus petit `Id`).
 - Éditeur : inspecteur du quartier, champs « Nom » et, pour une zone libre, « Type de jeu ». Propriétés des zones :
   pas encore de saisie dans l'éditeur (le format et le monde les portent déjà).
+
+## B-07 : graphe des piétons (2026-12-09, besoin B-07 du doc 26 du jeu, consigne de Boss)
+
+But : le jeu fait marcher ses promeneurs (agents en 1D, doc 26 § 4.2 et § 6.2) sur un graphe que le moteur dérive
+du réseau. Le serveur et le client construisent **le même graphe** depuis les mêmes fichiers.
+
+### Périmètre de la v1 (accord de Boss)
+
+- **Dans la v1** : trottoirs des deux côtés des tronçons dont le profil a des trottoirs revêtus (la même règle que
+  le dessin des routes, `mcf_carte::routes_peintes::a_trottoir` : ruelle, rue, avenue par défaut) ; coins de
+  trottoir aux carrefours ; passages piétons ; plus court chemin ; tirage d'une destination depuis une graine.
+- **Hors de la v1** : places et zones piétonnes, sentiers (`sentier`), accotements (route de campagne), requêtes par
+  bloc, mobilier du trottoir (lampadaires, bancs : l'évitement local du jeu, B-11, s'en charge).
+
+### Construction
+
+- **Trottoir** : le milieu de chaque trottoir, décalé de `chaussée / 2 + côté / 2` de l'axe rogné du tronçon
+  (`mcf_geo::decaler`, mêmes points que l'axe). Un nœud au plus tous les [`PAS_TROTTOIR_M`] = 10 m (subdivision des
+  longs segments droits, pour que le Y suive la pente).
+- **Y d'un nœud** : profil en long du tronçon (`AltitudesReseau`, lien E-8) à l'abscisse du point, plus le dévers
+  au départ d'un carrefour incliné. Sans profil : hauteur du terrain final.
+- **Coins** : à chaque nœud du réseau, les bras sont triés par angle de leur direction sortante (`libm::atan2`, puis
+  `Id` du tronçon). Entre deux bras voisins qui ont tous les deux des trottoirs, une arête relie les deux bouts de
+  trottoir qui se font face. Si la corde touche une chaussée, le coin suit un arc autour du centre (ronds-points) ;
+  si l'arc la touche aussi, le coin est retiré et compté. Un bras sans trottoir coupe le coin : aucun piéton ne
+  longe une route de campagne ou une autoroute.
+- **Passages** : à un carrefour d'au moins 3 bras (ou un rond-point), chaque bras à trottoirs reçoit un passage à sa
+  coupe, d'un trottoir à l'autre. Au bout d'une impasse (1 bras), un passage relie les deux trottoirs.
+- **Règle de la chaussée** : seules les arêtes `Passage` peuvent couper une chaussée. Toute autre arête qui coupe la
+  chaussée d'un tronçon (sentiers exclus) ou d'un carrefour, à moins de 2 m de son altitude (un pont au-dessus ne
+  compte pas), est retirée et comptée (`BilanPietons::retirees_chaussee`).
+- **Bâti** : aucune arête ne coupe l'empreinte d'un bâtiment de la carte (test 2D) ; une arête qui la coupe est
+  retirée et comptée (`BilanPietons::retirees_bati`).
+- **Déterminisme** : ordre fixe (tronçons et nœuds dans l'ordre des `Id`), seulement `+ − × / sqrt` et `libm`.
+  Valeur de référence du graphe (forme canonique, indépendante des `Id`) vérifiée par un test.
+
+### API (sans rendu)
+
+```rust
+impl Monde { pub fn pietons(&self) -> &GraphePietons; }
+impl GraphePietons {
+    pub fn noeuds(&self) -> &[[f64; 3]];                 // [x, y, z], indice = numéro de nœud
+    pub fn aretes(&self) -> &[AretePieton];              // a, b, longueur_m (3D), genre, troncon, carrefour
+    pub fn aretes_de(&self, n: u32) -> impl Iterator<Item = u32>;
+    pub fn chemin(&self, de: u32, vers: u32, longueur_max_m: f64) -> Option<Chemin>; // A*, borné
+    pub fn destination(&self, depart: u32, graine: u64, rayon_m: f64) -> Option<u32>;
+    pub fn bilan(&self) -> &BilanPietons;
+}
+```
+
+- `GenreArete` : `Trottoir`, `Coin`, `Passage`. Les numéros de nœud et d'arête valent pour **ce** monde seulement
+  (une retouche de la carte les change) ; le serveur et le client les partagent parce qu'ils lisent les mêmes
+  fichiers (empreinte B-01).
+- `chemin` : A* (heuristique : distance 3D, admissible), arrêt au-delà de `longueur_max_m` : le coût d'un appel est
+  borné par le jeu. Égalités départagées par le numéro de nœud.
+- `destination` : nœuds à moins de `rayon_m` de chemin, triés par numéro, départ exclu ; choix par SplitMix64 de la
+  graine. Même graine, même départ, même monde → même destination.
+
+### Modèle de permissions
+
+Comme le reste de `mcf_monde` : lecture seule, aucune donnée de joueur. Le graphe est une donnée publique de la
+carte (le client l'a aussi). Le serveur reste seul juge des positions des agents (doc 26, option B) : le graphe ne
+décide de rien, il répond à des requêtes.
+
+### Menaces et mesures
+
+| Menace | Mesure |
+| --- | --- |
+| Carte piégée qui fait exploser le graphe (réseau énorme, segments très longs) | plafonds `LimitesPietons` (nœuds, arêtes, longueur totale, entrées des index) vérifiés **pendant** la construction : refus explicite `ErreurMonde::Pietons`, jamais de troncature |
+| Bâtiment géant (empreinte sur toute la carte) qui gonfle l'index | au-delà de 1 024 cases, liste « grands » testée à chaque arête, plafonnée (refus au-delà) |
+| Requête coûteuse (chemin sur toute la carte, appelé par 1 000 agents) | `chemin` et `destination` bornés par une longueur donnée par le jeu ; numéros hors du graphe → `None` |
+| Piéton sur la chaussée hors passage (agent écrasé, désordre) | règle de la chaussée ci-dessus, vérifiée à la construction et par un test sur `carte_de_test` (oracle indépendant : nature du sol) |
+| Serveur et client qui divergent | ordre fixe, `libm`, valeur de référence ; numéros liés à l'empreinte du contenu (B-01) |
+
+### Critère de fin
+
+CI verte ; tests sur `carte_de_test` : chemin trouvé entre deux trottoirs opposés par un passage, aucune arête qui
+traverse un bâtiment, aucun segment hors passage sur la chaussée (nature du sol `Asphalte`), déterminisme (valeur
+de référence), plafonds refusés, chemin borné. Mesures de temps et de mémoire sur la carte du jeu : **pas faites**
+(aucun créneau de compilation locale) ; à faire au prochain créneau.

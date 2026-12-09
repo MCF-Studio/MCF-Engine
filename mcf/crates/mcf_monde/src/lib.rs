@@ -6,7 +6,8 @@
 //! des correspondances lue), sol des véhicules (feature `vehicule`, par défaut). Ensuite : empreinte du contenu
 //! (B-01), marqueurs de jeu (B-02), quartiers et zones typées (B-08), sol à plusieurs niveaux et collisions (B-03,
 //! étape a : `sol_sous`, `rayon`, `terrain_troue`, `collisions_bloc` ; étape b : maillages `-col` des bâtiments modélisés,
-//! lus par [`glb`], portes à part avec `ouvrants`).
+//! lus par [`glb`], portes à part avec `ouvrants`), graphe des piétons (B-07 : trottoirs, coins, passages, plus court
+//! chemin, destination tirée d'une graine).
 //!
 //! Modèle de permissions : `mcf_monde` lit une carte (et son dossier) ; il n'écrit rien, n'ouvre aucune connexion et
 //! ne garde aucune donnée de joueur. Menaces : voir la spec (fichiers piégés : validation de `mcf_carte` reprise
@@ -19,6 +20,7 @@ mod marqueurs;
 mod modeles;
 mod monde;
 mod nature;
+mod pietons;
 mod quartiers;
 #[cfg(feature = "rendu")]
 pub mod rendu;
@@ -41,6 +43,10 @@ pub use monde::{
     PROFONDEUR_PEU_PROFONDE_M,
 };
 pub use nature::NatureSol;
+pub use pietons::{
+    AretePieton, BilanPietons, Chemin, GenreArete, GraphePietons, LimitesPietons, MARGE_NIVEAU_M,
+    PAS_TROTTOIR_M,
+};
 pub use quartiers::{CELLULE_QUARTIERS_M, MAX_GRANDS_QUARTIERS, OrigineQuartier, QuartierMonde};
 pub use routes::CELLULE_M;
 #[cfg(feature = "vehicule")]
