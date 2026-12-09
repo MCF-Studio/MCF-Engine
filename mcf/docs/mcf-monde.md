@@ -143,7 +143,7 @@ seule et indexés par chemin confiné + hachage du contenu.
 
 ## Étape 2 / B-03 : sol à plusieurs niveaux et collisions (forme de l'API, à valider par Boss et Game)
 
-État : **proposition, aucun code** (2026-12-09). Besoin B-03 du doc 26 du jeu ; même index que l'étape 4 de E-8
+État : **étape a codée** (2026-12-09, voir « Étape a : ce qui est fait » plus bas) ; étapes b et c à venir. Besoin B-03 du doc 26 du jeu ; même index que l'étape 4 de E-8
 (ponts, `ponts-conception.md` § 6.1), décision de Boss du 2026-12-09 : **un seul index de sol** pour les bâtiments,
 les souterrains et les ponts.
 
@@ -236,10 +236,12 @@ impl Monde {
   une roue sous un tablier ne le touche pas (premier contact sous l'origine du rayon).
 - **Promenade de l'éditeur** : passe par `sol_sous` et `murs_dans` (le code de coupe des `-col` de
   `promenade.rs` va dans `mcf_monde` ; l'éditeur ne le garde pas en double).
-- **Question à Game** : voulez-vous aussi un **déplacement de capsule** dans `mcf_monde`
-  (`glisser_capsule(position, deplacement, rayon, hauteur, marche_max) -> Glissement`, glissement le long des
-  parois, montée des marches ≤ `marche_max`) ? Avantage : le même code au serveur et au client, donc le même
-  résultat au bit près. Sinon, le noyau du jeu fait ce calcul avec `murs_dans` et `sol_sous`.
+- **Décision finale de Boss (2026-12-09) : AUCUNE capsule dans `mcf_monde`.** Le noyau du jeu a déjà UNE fonction
+  partagée solo / serveur / prédiction (`deplacer_corps`, `noyau/src/collision.rs` du jeu). Le moteur donne des
+  **données** identiques au bit près : `collisions_bloc(bloc)` (triangles 3D du monde en `f64`, ordre fixe, source
+  et nature par triangle ; OBB quand le `.glb` en a, étape b) et `terrain_troue(p)` (grottes ; à l'étape b aussi
+  là où un `-col` descend d'au moins 0,5 m sous le sol, règle du noyau). Test de valeur de référence Windows / Linux
+  sur ces données. `murs_dans` reste prévu, sans priorité (pas dans l'étape a).
 
 ### Options et plafonds
 
@@ -270,13 +272,69 @@ avec **son** index ; le client s'en sert pour la prédiction et l'affichage, san
 
 ### Étapes (une PR chacune) et critères
 
-- **a.** Index + `sol_sous`, `rayon`, `murs_dans` pour terrain, grottes, bâti en bloc ; test de valeur de référence
-  Windows / Linux. Mesures brutes : temps d'une requête (`sol_sous`, `rayon` de 100 m), mémoire de l'index.
+- **a.** Index + `sol_sous`, `rayon`, `terrain_troue`, `collisions_bloc` pour terrain, grottes, bâti en bloc ; test
+  de valeur de référence Windows / Linux. Mesures brutes : temps d'une requête (`sol_sous`, `rayon` de 100 m), mémoire de l'index.
 - **b.** Bâtiments modélisés et décor solide (`-col` des `.glb`) ; promenade de l'éditeur branchée.
   **Critère B-03** : le piéton du noyau est arrêté par le mur d'un bâtiment de la carte du jeu, au serveur et au
   client (test du jeu sur `Monde` ; test moteur : `murs_dans` et `rayon` sur un bâtiment modélisé de `carte_de_test`).
 - **c.** `SolMonde` sur `rayon(…, SOL)` : la conduite voit les sols posés.
 - **E-8 étape 4** : surfaces et obstacles des ponts dans le même index (tests de `ponts-conception.md`).
+
+### Étape a : ce qui est fait (2026-12-09)
+
+- Module `mcf_monde::collisions`. API de `Monde` : `sol_sous(p, descente_max) -> Option<ContactSol>`,
+  `rayon(o, d, t_max, Roles) -> Option<Impact>`, `terrain_troue(p) -> bool`, `collisions_bloc(BlocId) ->
+  Option<&CollisionsBloc>` (`triangles()` : `TriangleCollision { numero, sommets, normale, role, source, nature }`),
+  `grands_triangles()`, `nb_triangles_collision()`. `Options::limites` (`Limites`), erreur
+  `ErreurMonde::Collisions`.
+- **Index** : cellules de 16 m (le côté réel partage le bloc en parts égales), un bloc garde ses triangles par numéro
+  croissant et, par cellule, la liste de leurs indices. Un triangle à cheval sur plusieurs blocs est copié dans
+  chacun avec le même `numero` (le jeu retire les doublons par ce numéro). Un triangle qui touche plus de 16 blocs
+  va dans `grands_triangles()`, testée à chaque requête.
+- **Numéros** : grottes puis bâtiments, chacun par `Id` croissant ; dans une source, ordre de construction fixe.
+- **Grottes** : sol plat sur la largeur (rôle `Sol`), voûte en demi-ellipse de 14 facettes et fond fermé (parois),
+  entrée ouverte avancée de 1,5 m : la forme du rendu de l'éditeur, sans le bruit des parois rocheuses (± 0,18 m).
+  Nature : `Terre` (grotte, passage), `Asphalte` (tunnel), `Beton` (égout, métro, galerie). **Terrain troué** :
+  triangles de la grille dont le centre est dans le volume de la grotte (règle de `GeoGrotte::perce`, marge de
+  0,3 m, comme le rendu), calculés une fois à la construction ; `sol_sous` et `rayon` ne voient pas le terrain là.
+- **Bâti en bloc** : toit plat (sol, `Beton`) et murs (parois) posés comme le rendu (pieds au point le plus bas de
+  l'empreinte, décalage vertical compris). Le bloc est plein (pas de dalle). Bâtiment modélisé : rien à l'étape a
+  (ses `-col` à l'étape b ; une boîte pleine fermerait un bâtiment visitable).
+- **Rôle** : `Sol` si la composante Y de la normale est au moins `cos 50°`, sinon `Paroi` (terrain compris : une
+  pente raide est une paroi pour les roues). Normale stockée du côté praticable.
+- **Égalités** : `sol_sous` prend le plus haut sol sous `p` (bords des triangles compris) ; à égalité, le plus petit
+  numéro, puis un triangle avant le terrain. `rayon` prend le plus petit `t` ; à égalité, le plus petit numéro,
+  puis le terrain. Rayon : parcours des cellules dans l'ordre (index, puis grille du terrain), arrêt dès qu'une
+  cellule commence après le meilleur point.
+- **Déterminisme** : `+ − × ÷ sqrt`, constantes de la voûte en littéraux. Correctif dans `mcf_geo` : `distance`
+  par `sqrt(dx² + dz²)` au lieu de `hypot`, et les arcs des tracés (`discretiser` : axe des grottes, routes) par
+  `libm` (`acos`, `tan`, `sin`, `cos`) au lieu des fonctions de std. `libm` 0.2.16 : MIT, projet rust-lang, déjà dans
+  `Cargo.lock`. **Limite connue, suivi E-36 (terrain déterministe)** : la dérivation du terrain par `mcf_carte`
+  (relief, carrefours) utilise encore `sin`, `cos`, `atan2` de std, et le terrain sert à `sol_sous`. Correction
+  prévue : `libm` (ou équivalent) dans la dérivation. En attendant, le test `valeur_de_reference_hauteurs_terrain`
+  (`tests.rs` : altitudes de la grille dérivée, `hauteur`, `normale`, `nature_sol` sur une carte avec relief et
+  carrefour) dira si Windows et Linux diffèrent.
+- **Cartes déjà enregistrées** : rien ne change sur le disque. `Carte::enregistrer` n'écrit que les parties
+  modifiées, et le relief écrit est la source (traits du pinceau), pas le terrain dérivé ; ouvrir une carte n'écrit
+  rien. L'empreinte B-01 porte sur les fichiers : elle ne bouge pas. Seuls les dérivés recalculés à l'ouverture (axe
+  des grottes, routes) changent au dernier bit.
+- **Test de valeur de référence** (`collisions::tests::valeur_de_reference_identique_windows_linux`) : triangles,
+  entrées des cellules, terrain percé, 10 000 `sol_sous` et 10 000 rayons sur un terrain et des sources construits
+  dans le test (grotte coudée, bâtiment concave, bâtiment sur quatre blocs). Valeurs prises sur le PC Windows
+  (2026-12-09, créneau cargo de Boss) : collisions `0x4757d38078739895`, terrain `0xfa04319abcc1c95a` ; la CI Linux
+  vérifie qu'elle donne les mêmes (condition de Boss avant É3 de Game : serveur Linux, client Windows).
+  Commande : `cargo test -p mcf_monde --no-default-features --lib valeur_de_reference -j 2`.
+- **Plafonds** (`Limites`, refus explicite) : 200 000 triangles par bloc, 20 millions au total, 40 millions
+  d'entrées, 10 000 grands triangles, 20 millions de triangles de terrain examinés sous les grottes.
+- **Mesures brutes sur la carte du jeu** (PC Windows, 2026-12-09 vers 2 h, test ignoré `carte_du_jeu`, profil
+  test optimisé) : empreinte B-01 = 285 fichiers, 26 974 000 octets, **66,7 ms** ; `Monde::ouvrir` (2 empreintes
+  comprises) 400,8 ms ; `depuis_carte` 35,2 ms. Index des collisions : **0 triangle**, car la carte n'a que 13
+  bâtiments, tous modélisés (étape b), et aucune grotte. Donc les temps suivants mesurent le chemin du terrain
+  seul : 160 000 `sol_sous` en 45,6 ms (**0,28 µs**, tous trouvés) ; 20 000 rayons de 100 m en 15,8 ms
+  (**0,79 µs**, 18 842 touchés). Temps et mémoire avec des triangles : **pas encore mesurés** sur une vraie carte
+  (à refaire à l'étape b avec les `-col`).
+- Suivi de B-08 (demande de Boss) : au plus `MAX_GRANDS_QUARTIERS` = 256 quartiers dans la liste « grands » de
+  l'index des quartiers, refus explicite au-delà (`ErreurMonde::Quartiers`), test de la carte piégée.
 
 ## Réponses de Remember This Life (2026-12-05) et décisions Engine
 

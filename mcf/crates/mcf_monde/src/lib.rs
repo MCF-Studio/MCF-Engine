@@ -4,12 +4,14 @@
 //! Étape 1 (cette version, sans rendu) : hauteur et normale du sol affiché, eau (mer, rivières), nature du sol,
 //! adhérence, blocs de la grille fixe, identifiants stables (unicité entre collections vérifiée au chargement, table
 //! des correspondances lue), sol des véhicules (feature `vehicule`, par défaut). Ensuite : empreinte du contenu
-//! (B-01), marqueurs de jeu (B-02), quartiers et zones typées (B-08).
+//! (B-01), marqueurs de jeu (B-02), quartiers et zones typées (B-08), sol à plusieurs niveaux et collisions (B-03,
+//! étape a : `sol_sous`, `rayon`, `terrain_troue`, `collisions_bloc`).
 //!
 //! Modèle de permissions : `mcf_monde` lit une carte (et son dossier) ; il n'écrit rien, n'ouvre aucune connexion et
 //! ne garde aucune donnée de joueur. Menaces : voir la spec (fichiers piégés : validation de `mcf_carte` reprise
 //! telle quelle, clés JSON en double refusées, plafonds de la table des correspondances).
 
+mod collisions;
 mod eau;
 mod marqueurs;
 mod monde;
@@ -21,6 +23,10 @@ mod routes;
 #[cfg(feature = "vehicule")]
 mod vehicule;
 
+pub use collisions::{
+    CELLULE_COLLISION_M, COS_PENTE_SOL_MAX, CollisionsBloc, ContactSol, Impact, Limites, MARGE_PERCAGE_M,
+    MAX_BLOCS_PAR_TRIANGLE, Role, Roles, SourceSol, TriangleCollision,
+};
 pub use eau::{Eau, GenreEau};
 pub use marqueurs::MarqueurMonde;
 pub use mcf_carte::EmpreinteContenu;
@@ -30,7 +36,7 @@ pub use monde::{
     PROFONDEUR_PEU_PROFONDE_M,
 };
 pub use nature::NatureSol;
-pub use quartiers::{CELLULE_QUARTIERS_M, OrigineQuartier, QuartierMonde};
+pub use quartiers::{CELLULE_QUARTIERS_M, MAX_GRANDS_QUARTIERS, OrigineQuartier, QuartierMonde};
 pub use routes::CELLULE_M;
 #[cfg(feature = "vehicule")]
 pub use vehicule::SolMonde;

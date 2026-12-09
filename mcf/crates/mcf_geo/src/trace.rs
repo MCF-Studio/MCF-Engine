@@ -1,5 +1,7 @@
 //! Tracé d'axe : points cliqués + rayon de courbure à chaque sommet intérieur, discrétisés en polyligne. La même
-//! polyligne sert à la vue Plan, à la 3D, au jeu et au serveur.
+//! polyligne sert à la vue Plan, à la 3D, au jeu et au serveur : elle doit être identique au bit près sur Windows et
+//! Linux (collisions des grottes, B-03). Les fonctions trigonométriques viennent donc de `libm` (calcul logiciel,
+//! le même partout), pas de `f64::sin` / `cos` / `tan` / `acos` (bibliothèque C du système).
 
 use crate::P2;
 
@@ -64,11 +66,11 @@ fn arrondi(a: P2, b: P2, c: P2, r: f64, ecart: f64) -> Option<Vec<P2>> {
     let (d1, l1) = unitaire(a, b)?;
     let (d2, l2) = unitaire(b, c)?;
     let croix = d1[0] * d2[1] - d1[1] * d2[0];
-    let theta = (d1[0] * d2[0] + d1[1] * d2[1]).clamp(-1.0, 1.0).acos(); // angle de virage
+    let theta = libm::acos((d1[0] * d2[0] + d1[1] * d2[1]).clamp(-1.0, 1.0)); // angle de virage
     if theta < 1e-6 || theta > std::f64::consts::PI - 1e-6 {
         return None;
     }
-    let tan = (theta * 0.5).tan();
+    let tan = libm::tan(theta * 0.5);
     let t = (r * tan).min(l1 * 0.5).min(l2 * 0.5);
     let r = t / tan;
     let t1 = [b[0] - d1[0] * t, b[1] - d1[1] * t];
@@ -83,7 +85,7 @@ fn arrondi(a: P2, b: P2, c: P2, r: f64, ecart: f64) -> Option<Vec<P2>> {
     let pas_max = if ecart >= r {
         theta
     } else {
-        2.0 * (1.0 - ecart / r).acos()
+        2.0 * libm::acos(1.0 - ecart / r)
     };
     let pas = ((theta / pas_max).ceil() as usize).clamp(1, 4096);
     let signe = if croix > 0.0 { 1.0 } else { -1.0 };
@@ -92,7 +94,7 @@ fn arrondi(a: P2, b: P2, c: P2, r: f64, ecart: f64) -> Option<Vec<P2>> {
     arc.push(t1);
     for k in 1..pas {
         let ang = signe * theta * k as f64 / pas as f64;
-        let (s, co) = ang.sin_cos();
+        let (s, co) = (libm::sin(ang), libm::cos(ang));
         arc.push([centre[0] + v[0] * co - v[1] * s, centre[1] + v[0] * s + v[1] * co]);
     }
     arc.push(t2);

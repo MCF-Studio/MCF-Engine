@@ -46,7 +46,11 @@ impl MarqueurMonde {
         self.proprietes.get(cle).map(String::as_str)
     }
 
-    /// Avant du marqueur dans le plan `(x, z)` (vecteur unitaire).
+    /// Avant du marqueur dans le plan `(x, z)` (vecteur unitaire), pour l'affichage et les outils.
+    ///
+    /// **Pas pour une décision du serveur** : `sin` et `cos` de std viennent de la bibliothèque C du système et
+    /// peuvent différer au dernier bit entre Windows et Linux. Le serveur garde `lacet_deg` (valeur de la carte,
+    /// identique partout) ou calcule avec une fonction déterministe (`libm`).
     pub fn direction(&self) -> P2 {
         let a = self.lacet_deg.to_radians();
         [a.sin(), a.cos()]

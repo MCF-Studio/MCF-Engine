@@ -1,0 +1,1384 @@
+//! Index des collisions (B-03, étape a ; spec : `mcf/docs/mcf-monde.md`, « Étape 2 / B-03 ») : triangles 3D en `f64`
+//! rangés par bloc puis en cellules, pour le sol à plusieurs niveaux ([`crate::Monde::sol_sous`]), les rayons
+//! ([`crate::Monde::rayon`]) et les données de collision du jeu ([`crate::Monde::collisions_bloc`]).
+//!
+//! Sources de l'étape a : grottes et souterrains (sol, voûte, fond), bâti en bloc (toit, murs), terrain troué par
+//! les grottes (requête directe sur la grille, pas dans l'index). Étape b : maillages `-col` des `.glb`.
+//!
+//! Déterminisme (principe 3 de la spec) : seulement `+ − × ÷ sqrt` en `f64` (exacts en IEEE 754), des constantes
+//! écrites en littéraux, un ordre fixe (numéro de triangle croissant, qui suit l'ordre des sources : grottes puis
+//! bâtiments, chacun par `Id` croissant). Aucun `sin`, `cos`, `atan2` de std. Mêmes résultats au bit près sur
+//! Windows et Linux : test de valeur de référence en bas de ce fichier.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use mcf_carte::paysage::{GenreSouterrain, GeoGrotte};
+use mcf_carte::relief::Relief;
+use mcf_carte::{Batiment, Id};
+use mcf_geo::P2;
+
+use crate::monde::BlocId;
+use crate::nature::NatureSol;
+
+/// Cosinus de la pente maximale d'un sol (50°) : un triangle dont la normale a une composante Y plus petite est une
+/// paroi.
+pub const COS_PENTE_SOL_MAX: f64 = 0.642_787_609_686_539_3;
+/// Côté visé d'une cellule de l'index (m). Le côté réel partage le bloc en parts égales (16 m sur la carte du jeu).
+pub const CELLULE_COLLISION_M: f64 = 16.0;
+/// Marge du perçage du terrain par une grotte (m) : la même que le rendu.
+pub const MARGE_PERCAGE_M: f64 = 0.3;
+/// Un triangle qui touche plus de blocs que ce nombre va dans la liste des grands triangles
+/// ([`crate::Monde::grands_triangles`]), testée à chaque requête, au lieu d'être copié dans chaque bloc.
+pub const MAX_BLOCS_PAR_TRIANGLE: usize = 16;
+/// Avancée de l'entrée d'une grotte hors de son premier point (m) : la même que le rendu (cache le bord du trou).
+const AVANCEE_ENTREE_M: f64 = 1.5;
+
+/// Voûte : cosinus et sinus de `π·k/14`, k = 0..=14 (14 facettes, comme le rendu). Littéraux symétriques : aucune
+/// fonction trigonométrique à l'exécution.
+const ARC: usize = 14;
+const COS_ARC: [f64; ARC + 1] = [
+    1.0,
+    0.974_927_912_181_823_6,
+    0.900_968_867_902_419_1,
+    0.781_831_482_468_029_8,
+    0.623_489_801_858_733_6,
+    0.433_883_739_117_558_2,
+    0.222_520_933_956_314_45,
+    0.0,
+    -0.222_520_933_956_314_45,
+    -0.433_883_739_117_558_2,
+    -0.623_489_801_858_733_6,
+    -0.781_831_482_468_029_8,
+    -0.900_968_867_902_419_1,
+    -0.974_927_912_181_823_6,
+    -1.0,
+];
+const SIN_ARC: [f64; ARC + 1] = [
+    0.0,
+    0.222_520_933_956_314_4,
+    0.433_883_739_117_558_1,
+    0.623_489_801_858_733_5,
+    0.781_831_482_468_029_8,
+    0.900_968_867_902_419_1,
+    0.974_927_912_181_823_6,
+    1.0,
+    0.974_927_912_181_823_6,
+    0.900_968_867_902_419_1,
+    0.781_831_482_468_029_8,
+    0.623_489_801_858_733_5,
+    0.433_883_739_117_558_1,
+    0.222_520_933_956_314_4,
+    0.0,
+];
+
+/// Rôle d'un triangle, tiré de sa normale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Role {
+    /// Normale vers le haut, pente d'au plus 50° : on s'y tient, une roue y roule.
+    Sol,
+    /// Le reste : murs, plafonds, voûtes, dessous.
+    Paroi,
+}
+
+impl Role {
+    fn depuis_normale(n: [f64; 3]) -> Role {
+        if n[1] >= COS_PENTE_SOL_MAX {
+            Role::Sol
+        } else {
+            Role::Paroi
+        }
+    }
+}
+
+/// Rôles retenus par un rayon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Roles(u8);
+
+impl Roles {
+    /// Sols seulement (roues).
+    pub const SOL: Roles = Roles(1);
+    /// Parois seulement.
+    pub const PAROI: Roles = Roles(2);
+    /// Tout (caméra, balles).
+    pub const TOUS: Roles = Roles(3);
+
+    /// Le rôle `r` est-il retenu ?
+    pub fn contient(self, r: Role) -> bool {
+        let bit = match r {
+            Role::Sol => 1,
+            Role::Paroi => 2,
+        };
+        self.0 & bit != 0
+    }
+}
+
+/// D'où vient une surface de collision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum SourceSol {
+    /// Terrain (grille de relief).
+    Terrain,
+    /// Bâtiment (en bloc à l'étape a ; modélisé à l'étape b).
+    Batiment(Id),
+    /// Objet de décor solide (étape b).
+    Decor(Id),
+    /// Grotte ou souterrain.
+    Grotte(Id),
+    /// Pont (E-8, étape 4).
+    Pont(Id),
+}
+
+/// Triangle de collision, en coordonnées du monde (m, `f64`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TriangleCollision {
+    /// Numéro dans ce monde (ordre fixe des sources). Un triangle qui touche plusieurs blocs est copié dans chacun
+    /// avec le même numéro : il sert à retirer les doublons.
+    pub numero: u32,
+    /// Sommets `[x, y, z]`.
+    pub sommets: [[f64; 3]; 3],
+    /// Normale unitaire, du côté praticable (vers le haut pour un sol, vers l'intérieur d'une grotte, vers
+    /// l'extérieur d'un bâtiment).
+    pub normale: [f64; 3],
+    /// Sol ou paroi (tiré de la normale).
+    pub role: Role,
+    /// Source.
+    pub source: SourceSol,
+    /// Nature de la surface (pas, pneus, sons).
+    pub nature: NatureSol,
+}
+
+/// Triangles de collision d'un bloc, par numéro croissant, rangés en cellules pour les requêtes.
+#[derive(Debug, Clone, Default)]
+pub struct CollisionsBloc {
+    triangles: Vec<TriangleCollision>,
+    /// Début de chaque cellule dans `entrees` (cellules du bloc ligne par ligne, puis la fin).
+    debuts: Vec<u32>,
+    /// Indices dans `triangles`, croissants dans chaque cellule.
+    entrees: Vec<u32>,
+}
+
+impl CollisionsBloc {
+    /// Triangles du bloc, par numéro croissant (sans les grands triangles, communs à tous les blocs).
+    pub fn triangles(&self) -> &[TriangleCollision] {
+        &self.triangles
+    }
+
+    fn cellule(&self, k: usize) -> impl Iterator<Item = &TriangleCollision> {
+        let (a, b) = (self.debuts[k] as usize, self.debuts[k + 1] as usize);
+        self.entrees[a..b].iter().map(|&i| &self.triangles[i as usize])
+    }
+}
+
+/// Contact avec un sol ([`crate::Monde::sol_sous`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContactSol {
+    /// Altitude du sol (m).
+    pub y: f64,
+    /// Normale unitaire, vers le haut du sol.
+    pub normale: [f64; 3],
+    /// Nature du sol.
+    pub nature: NatureSol,
+    /// Source.
+    pub source: SourceSol,
+}
+
+/// Point touché par un rayon ([`crate::Monde::rayon`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Impact {
+    /// Paramètre du rayon (`o + t·d` ; distance en mètres si `d` est unitaire).
+    pub t: f64,
+    /// Point touché.
+    pub point: [f64; 3],
+    /// Normale unitaire de la surface touchée, du côté praticable (pas retournée vers le rayon).
+    pub normale: [f64; 3],
+    /// Rôle de la surface.
+    pub role: Role,
+    /// Source.
+    pub source: SourceSol,
+}
+
+/// Plafonds de l'index des collisions : au-delà, refus explicite à la construction du monde, jamais de troncature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Limites {
+    /// Triangles dans un bloc.
+    pub triangles_par_bloc: usize,
+    /// Triangles au total.
+    pub triangles_total: usize,
+    /// Entrées (cellule, triangle) au total.
+    pub entrees_total: usize,
+    /// Grands triangles (plus de [`MAX_BLOCS_PAR_TRIANGLE`] blocs).
+    pub grands_triangles: usize,
+    /// Triangles de terrain examinés pour le perçage par les grottes.
+    pub triangles_perces: usize,
+}
+
+impl Default for Limites {
+    fn default() -> Self {
+        Limites {
+            triangles_par_bloc: 200_000,
+            triangles_total: 20_000_000,
+            entrees_total: 40_000_000,
+            grands_triangles: 10_000,
+            triangles_perces: 20_000_000,
+        }
+    }
+}
+
+/// Triangle de la grille de terrain : case `(x, z)` et moitié (`false` : sommets `(x0, z0)`, `(x1, z0)`, `(x0, z1)` ;
+/// `true` : `(x1, z1)`, `(x0, z1)`, `(x1, z0)`), comme `Relief::hauteur_maillage`.
+type CleTerrain = (u32, u32, bool);
+
+/// Index des collisions d'un monde (immuable).
+#[derive(Debug, Default)]
+pub(crate) struct Collisions {
+    origine: P2,
+    /// Côté d'une cellule (m).
+    cellule: f64,
+    /// Cellules par côté de bloc.
+    par_bloc: u32,
+    /// Cellules de la grille entière (x, z).
+    cellules: (u32, u32),
+    blocs: BTreeMap<BlocId, CollisionsBloc>,
+    grands: Vec<TriangleCollision>,
+    perces: BTreeSet<CleTerrain>,
+    nb_triangles: usize,
+}
+
+// --- Petits calculs (déterministes)
+
+fn sous(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn croix(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn scalaire(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// Normale unitaire de `a, b, c` (sens direct) ; `None` si le triangle est dégénéré.
+fn normale_triangle(s: [[f64; 3]; 3]) -> Option<[f64; 3]> {
+    let n = croix(sous(s[1], s[0]), sous(s[2], s[0]));
+    let l = scalaire(n, n).sqrt();
+    (l > 1e-12 && l.is_finite()).then(|| [n[0] / l, n[1] / l, n[2] / l])
+}
+
+/// Projection de `p` sur le segment `[a, b]` : point et paramètre dans [0 ; 1].
+fn projection(p: P2, a: P2, b: P2) -> (P2, f64) {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let l2 = d[0] * d[0] + d[1] * d[1];
+    let t = if l2 > 0.0 {
+        (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    ([a[0] + d[0] * t, a[1] + d[1] * t], t)
+}
+
+fn distance(a: P2, b: P2) -> f64 {
+    let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+    (dx * dx + dz * dz).sqrt()
+}
+
+/// Indice de case d'une grille (origine `o`, pas `pas`, `n` cases), borné à la grille.
+fn indice(v: f64, o: f64, pas: f64, n: u32) -> u32 {
+    let f = ((v - o) / pas).floor();
+    if f.is_nan() || f < 0.0 {
+        0
+    } else if f >= f64::from(n) {
+        n - 1
+    } else {
+        f as u32
+    }
+}
+
+/// Nature du sol d'un souterrain.
+fn nature_souterrain(g: GenreSouterrain) -> NatureSol {
+    if g.rocheux() {
+        NatureSol::Terre
+    } else if g == GenreSouterrain::Tunnel {
+        NatureSol::Asphalte
+    } else {
+        NatureSol::Beton
+    }
+}
+
+// --- Terrain
+
+/// Case et moitié du triangle de terrain sous `p` (mêmes triangles que `Relief::hauteur_maillage`).
+fn cle_terrain(t: &Relief, p: P2) -> CleTerrain {
+    let fx = ((p[0] - t.origine[0]) / t.resolution).clamp(0.0, (t.nx - 1) as f64);
+    let fz = ((p[1] - t.origine[1]) / t.resolution).clamp(0.0, (t.nz - 1) as f64);
+    let (x0, z0) = (
+        (fx.floor() as usize).min(t.nx - 2),
+        (fz.floor() as usize).min(t.nz - 2),
+    );
+    let (tx, tz) = (fx - x0 as f64, fz - z0 as f64);
+    (x0 as u32, z0 as u32, tx + tz > 1.0)
+}
+
+/// Sommets du triangle de terrain `cle`, en coordonnées du monde, sens qui donne une normale vers le haut.
+fn sommets_terrain(t: &Relief, (x, z, moitie): CleTerrain) -> [[f64; 3]; 3] {
+    let (x, z) = (x as usize, z as usize);
+    let s = |ix: usize, iz: usize| {
+        [
+            t.origine[0] + ix as f64 * t.resolution,
+            f64::from(t.h[t.index(ix, iz)]),
+            t.origine[1] + iz as f64 * t.resolution,
+        ]
+    };
+    // Vue de dessus (x vers la droite, z vers le bas), (x0, z1) puis (x1, z0) tourne vers +Y.
+    if moitie {
+        [s(x + 1, z + 1), s(x + 1, z), s(x, z + 1)]
+    } else {
+        [s(x, z), s(x, z + 1), s(x + 1, z)]
+    }
+}
+
+/// Centre `(x, z)` et altitude moyenne d'un triangle de terrain (test de perçage, comme le rendu).
+fn centre_terrain(t: &Relief, cle: CleTerrain) -> (P2, f64) {
+    let s = sommets_terrain(t, cle);
+    let c = [
+        (s[0][0] + s[1][0] + s[2][0]) / 3.0,
+        (s[0][1] + s[1][1] + s[2][1]) / 3.0,
+        (s[0][2] + s[1][2] + s[2][2]) / 3.0,
+    ];
+    ([c[0], c[2]], c[1])
+}
+
+/// Triangles de terrain percés par la grotte `g` (même règle que `GeoGrotte::perce` avec la marge du rendu, au
+/// centre de chaque triangle). Pour chaque triangle proche, le point de l'axe le plus proche est cherché parmi les
+/// segments dont l'emprise élargie le contient : si le plus proche de tout l'axe est hors de ces segments, il est à
+/// plus de `demi-largeur + marge`, et le triangle n'est percé dans aucun des deux cas.
+fn perces_grotte(
+    g: &GeoGrotte,
+    t: &Relief,
+    sortie: &mut BTreeSet<CleTerrain>,
+    examines: &mut usize,
+    limites: &Limites,
+) -> Result<(), String> {
+    let n = g.axe.len();
+    if n < 2 || g.sols.len() != n || t.nx < 2 || t.nz < 2 {
+        return Ok(());
+    }
+    let r = g.demi_largeur + MARGE_PERCAGE_M;
+    let (cx, cz) = ((t.nx - 1) as u32, (t.nz - 1) as u32);
+    let mut meilleur: BTreeMap<CleTerrain, (f64, f64)> = BTreeMap::new();
+    for i in 0..n - 1 {
+        let (a, b) = (g.axe[i], g.axe[i + 1]);
+        let lo = [a[0].min(b[0]) - r, a[1].min(b[1]) - r];
+        let hi = [a[0].max(b[0]) + r, a[1].max(b[1]) + r];
+        let (x0, x1) = (
+            indice(lo[0], t.origine[0], t.resolution, cx),
+            indice(hi[0], t.origine[0], t.resolution, cx),
+        );
+        let (z0, z1) = (
+            indice(lo[1], t.origine[1], t.resolution, cz),
+            indice(hi[1], t.origine[1], t.resolution, cz),
+        );
+        for z in z0..=z1 {
+            for x in x0..=x1 {
+                for moitie in [false, true] {
+                    let cle = (x, z, moitie);
+                    let (c, _) = centre_terrain(t, cle);
+                    let (q, s) = projection(c, a, b);
+                    let ecart = distance(c, q);
+                    if ecart > r {
+                        continue;
+                    }
+                    let sol = g.sols[i] + (g.sols[i + 1] - g.sols[i]) * s;
+                    // Segments parcourus dans l'ordre de l'axe : à égalité, le premier reste (comme `proche`).
+                    let garder = meilleur.get(&cle).is_none_or(|(e, _)| ecart < *e);
+                    if garder && meilleur.insert(cle, (ecart, sol)).is_none() {
+                        *examines += 1;
+                        if *examines > limites.triangles_perces {
+                            return Err(format!(
+                                "plus de {} triangles de terrain sous les grottes",
+                                limites.triangles_perces
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let dl = g.demi_largeur.max(1e-6);
+    for (cle, (ecart, sol)) in meilleur {
+        let (_, h) = centre_terrain(t, cle);
+        let u = (ecart.min(g.demi_largeur) / dl).clamp(0.0, 1.0);
+        let voute = g.hauteur * (1.0 - u * u).sqrt();
+        if (sol - MARGE_PERCAGE_M..=sol + voute + MARGE_PERCAGE_M).contains(&h) {
+            sortie.insert(cle);
+        }
+    }
+    Ok(())
+}
+
+// --- Construction des triangles
+
+/// Côté vers lequel orienter la normale d'un triangle.
+#[derive(Clone, Copy)]
+enum Vers {
+    /// Direction donnée.
+    Direction([f64; 3]),
+    /// Vers un point (intérieur d'une grotte).
+    Point([f64; 3]),
+}
+
+struct Ajout<'a> {
+    triangles: &'a mut Vec<TriangleCollision>,
+    max: usize,
+}
+
+impl Ajout<'_> {
+    /// Ajoute un triangle, normale orientée vers `vers` ; un triangle dégénéré est ignoré.
+    fn triangle(
+        &mut self,
+        mut s: [[f64; 3]; 3],
+        vers: Vers,
+        source: SourceSol,
+        nature: NatureSol,
+    ) -> Result<(), String> {
+        let Some(mut n) = normale_triangle(s) else {
+            return Ok(());
+        };
+        let attendu = match vers {
+            Vers::Direction(d) => d,
+            Vers::Point(p) => {
+                let c = [
+                    (s[0][0] + s[1][0] + s[2][0]) / 3.0,
+                    (s[0][1] + s[1][1] + s[2][1]) / 3.0,
+                    (s[0][2] + s[1][2] + s[2][2]) / 3.0,
+                ];
+                sous(p, c)
+            }
+        };
+        if scalaire(n, attendu) < 0.0 {
+            s.swap(1, 2);
+            n = [-n[0], -n[1], -n[2]];
+        }
+        if self.triangles.len() >= self.max {
+            return Err(format!("plus de {} triangles de collision", self.max));
+        }
+        self.triangles.push(TriangleCollision {
+            numero: self.triangles.len() as u32,
+            sommets: s,
+            normale: n,
+            role: Role::depuis_normale(n),
+            source,
+            nature,
+        });
+        Ok(())
+    }
+
+    fn quad(
+        &mut self,
+        q: [[f64; 3]; 4],
+        vers: Vers,
+        source: SourceSol,
+        nature: NatureSol,
+    ) -> Result<(), String> {
+        self.triangle([q[0], q[1], q[2]], vers, source, nature)?;
+        self.triangle([q[0], q[2], q[3]], vers, source, nature)
+    }
+}
+
+/// Grotte : sol plat sur la largeur, voûte en demi-ellipse (14 facettes), fond fermé, entrée ouverte et avancée de
+/// 1,5 m (comme le rendu de l'éditeur, sans le bruit des parois rocheuses, ± 0,18 m).
+fn triangles_grotte(id: Id, g: &GeoGrotte, aj: &mut Ajout<'_>) -> Result<(), String> {
+    let n = g.axe.len();
+    if n < 2 || g.sols.len() != n {
+        return Ok(());
+    }
+    let (w, h) = (g.demi_largeur, g.hauteur);
+    let source = SourceSol::Grotte(id);
+    let nature = nature_souterrain(g.genre);
+    // Gauche de la marche au point i (direction de i − 1 à i + 1, comme le rendu).
+    let gauche = |i: usize| -> P2 {
+        let (a, b) = (g.axe[i.saturating_sub(1)], g.axe[(i + 1).min(n - 1)]);
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let l = (d[0] * d[0] + d[1] * d[1]).sqrt();
+        if l > 0.0 {
+            [d[1] / l, -d[0] / l]
+        } else {
+            [0.0, 0.0]
+        }
+    };
+    // Anneaux : centre au sol et gauche.
+    let mut anneaux: Vec<([f64; 3], P2)> = Vec::with_capacity(n + 1);
+    let g0 = gauche(0);
+    let avant = [-g0[1], g0[0]];
+    anneaux.push((
+        [
+            g.axe[0][0] - avant[0] * AVANCEE_ENTREE_M,
+            g.sols[0],
+            g.axe[0][1] - avant[1] * AVANCEE_ENTREE_M,
+        ],
+        g0,
+    ));
+    for (i, (p, s)) in g.axe.iter().zip(&g.sols).enumerate() {
+        anneaux.push(([p[0], *s, p[1]], gauche(i)));
+    }
+    let arc = |c: [f64; 3], l: P2, k: usize| {
+        [
+            c[0] - l[0] * w * COS_ARC[k],
+            c[1] + h * SIN_ARC[k],
+            c[2] - l[1] * w * COS_ARC[k],
+        ]
+    };
+    let bord = |c: [f64; 3], l: P2, cote: f64| [c[0] + l[0] * w * cote, c[1], c[2] + l[1] * w * cote];
+    for paire in anneaux.windows(2) {
+        let ((cp, lp), (c, l)) = (paire[0], paire[1]);
+        let interieur = [
+            (cp[0] + c[0]) * 0.5,
+            (cp[1] + c[1]) * 0.5 + h * 0.4,
+            (cp[2] + c[2]) * 0.5,
+        ];
+        for k in 0..ARC {
+            aj.quad(
+                [arc(cp, lp, k), arc(cp, lp, k + 1), arc(c, l, k + 1), arc(c, l, k)],
+                Vers::Point(interieur),
+                source,
+                nature,
+            )?;
+        }
+        aj.quad(
+            [
+                bord(cp, lp, -1.0),
+                bord(cp, lp, 1.0),
+                bord(c, l, 1.0),
+                bord(c, l, -1.0),
+            ],
+            Vers::Direction([0.0, 1.0, 0.0]),
+            source,
+            nature,
+        )?;
+    }
+    // Fond : éventail depuis le milieu de la dernière section, normale vers l'avant-dernier anneau.
+    let (c, l) = anneaux[anneaux.len() - 1];
+    let (cp, _) = anneaux[anneaux.len() - 2];
+    let milieu = [c[0], c[1] + h * 0.4, c[2]];
+    let vers = Vers::Point([cp[0], cp[1] + h * 0.4, cp[2]]);
+    for k in 0..ARC {
+        aj.triangle([milieu, arc(c, l, k), arc(c, l, k + 1)], vers, source, nature)?;
+    }
+    aj.triangle([milieu, bord(c, l, -1.0), bord(c, l, 1.0)], vers, source, nature)
+}
+
+/// Bâtiment en bloc : toit plat (sol) et murs (parois), posés comme le rendu de l'éditeur (pieds enterrés jusqu'au
+/// point le plus bas de l'empreinte, décalage vertical compris). Pas de dalle dessous : le bloc est plein.
+fn triangles_bati(id: Id, b: &Batiment, t: &Relief, aj: &mut Ajout<'_>) -> Result<(), String> {
+    let e = &b.empreinte;
+    if e.len() < 3 {
+        return Ok(());
+    }
+    let source = SourceSol::Batiment(id);
+    let nature = NatureSol::Beton;
+    let bas = e.iter().map(|p| t.hauteur(*p)).fold(f64::INFINITY, f64::min) - 0.3 + b.decalage_y_m.min(0.0);
+    let sol = t.hauteur(b.centre()).max(bas + 0.3) + b.decalage_y_m;
+    let haut = sol + b.hauteur();
+    let haut3 = |p: P2| [p[0], haut, p[1]];
+    for k in mcf_geo::polygone::trianguler(e) {
+        aj.triangle(
+            [haut3(e[k[0]]), haut3(e[k[1]]), haut3(e[k[2]])],
+            Vers::Direction([0.0, 1.0, 0.0]),
+            source,
+            nature,
+        )?;
+    }
+    // Aire signée dans (x, z) : son signe donne l'extérieur de chaque mur.
+    let n = e.len();
+    let aire: f64 = (0..n)
+        .map(|k| {
+            let (p, q) = (e[k], e[(k + 1) % n]);
+            p[0] * q[1] - q[0] * p[1]
+        })
+        .sum();
+    let signe = if aire >= 0.0 { 1.0 } else { -1.0 };
+    for k in 0..n {
+        let (a, c) = (e[k], e[(k + 1) % n]);
+        let exterieur = [(c[1] - a[1]) * signe, 0.0, -(c[0] - a[0]) * signe];
+        aj.quad(
+            [
+                [a[0], bas, a[1]],
+                [c[0], bas, c[1]],
+                [c[0], haut, c[1]],
+                [a[0], haut, a[1]],
+            ],
+            Vers::Direction(exterieur),
+            source,
+            nature,
+        )?;
+    }
+    Ok(())
+}
+
+// --- Requêtes sur un triangle
+
+/// Altitude du triangle `t` à la verticale de `p`, si `p` est dans sa projection (bords compris).
+fn hauteur_sur(t: &TriangleCollision, p: P2) -> Option<f64> {
+    let [a, b, c] = t.sommets;
+    let bord = |u: [f64; 3], v: [f64; 3]| (v[0] - u[0]) * (p[1] - u[2]) - (v[2] - u[2]) * (p[0] - u[0]);
+    let (e0, e1, e2) = (bord(a, b), bord(b, c), bord(c, a));
+    let dedans = (e0 >= 0.0 && e1 >= 0.0 && e2 >= 0.0) || (e0 <= 0.0 && e1 <= 0.0 && e2 <= 0.0);
+    if !dedans || t.normale[1] <= 0.0 {
+        return None;
+    }
+    Some(a[1] - (t.normale[0] * (p[0] - a[0]) + t.normale[2] * (p[1] - a[2])) / t.normale[1])
+}
+
+/// Paramètre `t ≥ 0` où le rayon `o + t·d` touche le triangle (deux faces, bords compris).
+fn intersection(o: [f64; 3], d: [f64; 3], s: &[[f64; 3]; 3]) -> Option<f64> {
+    let (e1, e2) = (sous(s[1], s[0]), sous(s[2], s[0]));
+    let pv = croix(d, e2);
+    let det = scalaire(e1, pv);
+    if det == 0.0 {
+        return None;
+    }
+    let inv = 1.0 / det;
+    let tv = sous(o, s[0]);
+    let u = scalaire(tv, pv) * inv;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let qv = croix(tv, e1);
+    let v = scalaire(d, qv) * inv;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = scalaire(e2, qv) * inv;
+    (t >= 0.0).then_some(t)
+}
+
+/// Garde `(t, numéro)` le plus petit.
+fn meilleur_impact(
+    meilleur: &mut Option<(f64, u32, Impact)>,
+    t: f64,
+    numero: u32,
+    impact: impl FnOnce() -> Impact,
+) {
+    if meilleur.is_none_or(|(tm, nm, _)| t < tm || (t == tm && numero < nm)) {
+        *meilleur = Some((t, numero, impact()));
+    }
+}
+
+/// Cases d'une grille (origine, pas, `n` cases par côté) traversées par `o + t·d`, `t` dans [0 ; `t_max`], dans
+/// l'ordre ; `visiter(x, z, t_entree)` rend `false` pour arrêter. Bornes recalculées à chaque pas (pas de cumul).
+fn parcourir_grille(
+    o: P2,
+    d: P2,
+    t_max: f64,
+    origine: P2,
+    pas: f64,
+    n: (u32, u32),
+    mut visiter: impl FnMut(u32, u32, f64) -> bool,
+) {
+    if n.0 == 0 || n.1 == 0 {
+        return;
+    }
+    let nb = [i64::from(n.0), i64::from(n.1)];
+    let fin = [origine[0] + pas * n.0 as f64, origine[1] + pas * n.1 as f64];
+    let (mut t0, mut t1) = (0.0f64, t_max);
+    for k in 0..2 {
+        if d[k] == 0.0 {
+            if !(origine[k]..=fin[k]).contains(&o[k]) {
+                return;
+            }
+        } else {
+            let (ta, tb) = ((origine[k] - o[k]) / d[k], (fin[k] - o[k]) / d[k]);
+            t0 = t0.max(ta.min(tb));
+            t1 = t1.min(ta.max(tb));
+        }
+    }
+    if t0 > t1 {
+        return;
+    }
+    let p = [o[0] + d[0] * t0, o[1] + d[1] * t0];
+    let mut c = [
+        i64::from(indice(p[0], origine[0], pas, n.0)),
+        i64::from(indice(p[1], origine[1], pas, n.1)),
+    ];
+    let sens = |v: f64| -> i64 {
+        if v > 0.0 {
+            1
+        } else if v < 0.0 {
+            -1
+        } else {
+            0
+        }
+    };
+    let pas_c = [sens(d[0]), sens(d[1])];
+    let suivant = |c: [i64; 2], k: usize| -> f64 {
+        if pas_c[k] == 0 {
+            return f64::INFINITY;
+        }
+        let bord = if pas_c[k] > 0 { c[k] + 1 } else { c[k] };
+        (origine[k] + bord as f64 * pas - o[k]) / d[k]
+    };
+    let mut t_entree = t0;
+    for _ in 0..(nb[0] + nb[1] + 2) {
+        if !visiter(c[0] as u32, c[1] as u32, t_entree) {
+            return;
+        }
+        let (tx, tz) = (suivant(c, 0), suivant(c, 1));
+        let k = if tx <= tz { 0 } else { 1 };
+        let tk = tx.min(tz);
+        if tk > t1 {
+            return;
+        }
+        t_entree = t_entree.max(tk);
+        c[k] += pas_c[k];
+        if !(0..nb[k]).contains(&c[k]) {
+            return;
+        }
+    }
+}
+
+impl Collisions {
+    /// Construit l'index. `cote_bloc` : côté d'un bloc (m) ; `nb_blocs` : blocs de la grille (x, z).
+    pub(crate) fn construire(
+        terrain: &Relief,
+        cote_bloc: f64,
+        nb_blocs: (u32, u32),
+        grottes: &BTreeMap<Id, GeoGrotte>,
+        batiments: &BTreeMap<Id, Batiment>,
+        limites: &Limites,
+    ) -> Result<Collisions, String> {
+        let par_bloc = ((cote_bloc / CELLULE_COLLISION_M).round().max(1.0)) as u32;
+        let mut c = Collisions {
+            origine: terrain.origine,
+            cellule: cote_bloc / f64::from(par_bloc),
+            par_bloc,
+            cellules: (nb_blocs.0 * par_bloc, nb_blocs.1 * par_bloc),
+            ..Collisions::default()
+        };
+        // Triangles, dans l'ordre fixe des sources.
+        let mut triangles = Vec::new();
+        let mut aj = Ajout {
+            triangles: &mut triangles,
+            max: limites.triangles_total,
+        };
+        let mut examines = 0;
+        for (id, g) in grottes {
+            triangles_grotte(*id, g, &mut aj).map_err(|e| format!("grotte {id} : {e}"))?;
+            perces_grotte(g, terrain, &mut c.perces, &mut examines, limites)
+                .map_err(|e| format!("grotte {id} : {e}"))?;
+        }
+        for (id, b) in batiments {
+            // Bâtiment modélisé : ses `-col` à l'étape b (une boîte pleine fermerait un bâtiment visitable).
+            if b.modele.is_none() {
+                triangles_bati(*id, b, terrain, &mut aj).map_err(|e| format!("bâtiment {id} : {e}"))?;
+            }
+        }
+        c.nb_triangles = triangles.len();
+        // Répartition par bloc (numéros croissants), grands triangles à part.
+        let mut par_bloc_num: BTreeMap<BlocId, Vec<u32>> = BTreeMap::new();
+        for t in &triangles {
+            let ([gx0, gz0], [gx1, gz1]) = c.plage_cellules(&t.sommets);
+            let (bx0, bx1, bz0, bz1) = (gx0 / par_bloc, gx1 / par_bloc, gz0 / par_bloc, gz1 / par_bloc);
+            let nb = (bx1 - bx0 + 1) as usize * (bz1 - bz0 + 1) as usize;
+            if nb > MAX_BLOCS_PAR_TRIANGLE {
+                if c.grands.len() >= limites.grands_triangles {
+                    return Err(format!(
+                        "plus de {} grands triangles de collision",
+                        limites.grands_triangles
+                    ));
+                }
+                c.grands.push(t.clone());
+                continue;
+            }
+            for z in bz0..=bz1 {
+                for x in bx0..=bx1 {
+                    par_bloc_num.entry(BlocId { x, z }).or_default().push(t.numero);
+                }
+            }
+        }
+        let mut entrees_total = 0usize;
+        let pb = par_bloc as usize;
+        for (bloc, numeros) in par_bloc_num {
+            if numeros.len() > limites.triangles_par_bloc {
+                return Err(format!(
+                    "bloc ({}, {}) : plus de {} triangles de collision",
+                    bloc.x, bloc.z, limites.triangles_par_bloc
+                ));
+            }
+            let tris: Vec<TriangleCollision> =
+                numeros.iter().map(|&k| triangles[k as usize].clone()).collect();
+            // Cellules du bloc touchées par chaque triangle (emprise du triangle, bornée au bloc).
+            let (cx0, cz0) = (bloc.x * par_bloc, bloc.z * par_bloc);
+            let plages: Vec<[u32; 4]> = tris
+                .iter()
+                .map(|t| {
+                    let ([gx0, gz0], [gx1, gz1]) = c.plage_cellules(&t.sommets);
+                    [
+                        gx0.max(cx0) - cx0,
+                        gx1.min(cx0 + par_bloc - 1) - cx0,
+                        gz0.max(cz0) - cz0,
+                        gz1.min(cz0 + par_bloc - 1) - cz0,
+                    ]
+                })
+                .collect();
+            let mut comptes = vec![0u32; pb * pb + 1];
+            for [x0, x1, z0, z1] in &plages {
+                for z in *z0..=*z1 {
+                    for x in *x0..=*x1 {
+                        comptes[z as usize * pb + x as usize + 1] += 1;
+                    }
+                }
+            }
+            let mut cumul = 0u32;
+            for v in &mut comptes {
+                cumul += *v;
+                *v = cumul;
+            }
+            let total = comptes[pb * pb] as usize;
+            entrees_total += total;
+            if entrees_total > limites.entrees_total {
+                return Err(format!(
+                    "plus de {} entrées dans l'index des collisions",
+                    limites.entrees_total
+                ));
+            }
+            let mut entrees = vec![0u32; total];
+            let mut curseur = comptes.clone();
+            for (i, [x0, x1, z0, z1]) in plages.iter().enumerate() {
+                for z in *z0..=*z1 {
+                    for x in *x0..=*x1 {
+                        let k = z as usize * pb + x as usize;
+                        entrees[curseur[k] as usize] = i as u32;
+                        curseur[k] += 1;
+                    }
+                }
+            }
+            c.blocs.insert(
+                bloc,
+                CollisionsBloc {
+                    triangles: tris,
+                    debuts: comptes,
+                    entrees,
+                },
+            );
+        }
+        Ok(c)
+    }
+
+    /// Cellules (globales) couvertes par l'emprise `(x, z)` d'un triangle, bornées à la grille.
+    fn plage_cellules(&self, s: &[[f64; 3]; 3]) -> ([u32; 2], [u32; 2]) {
+        let lo = [
+            s[0][0].min(s[1][0]).min(s[2][0]),
+            s[0][2].min(s[1][2]).min(s[2][2]),
+        ];
+        let hi = [
+            s[0][0].max(s[1][0]).max(s[2][0]),
+            s[0][2].max(s[1][2]).max(s[2][2]),
+        ];
+        (
+            [
+                indice(lo[0], self.origine[0], self.cellule, self.cellules.0),
+                indice(lo[1], self.origine[1], self.cellule, self.cellules.1),
+            ],
+            [
+                indice(hi[0], self.origine[0], self.cellule, self.cellules.0),
+                indice(hi[1], self.origine[1], self.cellule, self.cellules.1),
+            ],
+        )
+    }
+
+    /// Triangles de la cellule globale `(gx, gz)`.
+    fn triangles_cellule(&self, gx: u32, gz: u32) -> impl Iterator<Item = &TriangleCollision> {
+        let bloc = BlocId {
+            x: gx / self.par_bloc,
+            z: gz / self.par_bloc,
+        };
+        let k = ((gz % self.par_bloc) * self.par_bloc + gx % self.par_bloc) as usize;
+        self.blocs.get(&bloc).into_iter().flat_map(move |b| b.cellule(k))
+    }
+
+    pub(crate) fn bloc(&self, b: BlocId) -> Option<&CollisionsBloc> {
+        self.blocs.get(&b)
+    }
+
+    pub(crate) fn grands(&self) -> &[TriangleCollision] {
+        &self.grands
+    }
+
+    pub(crate) fn nb_triangles(&self) -> usize {
+        self.nb_triangles
+    }
+
+    /// Le terrain est-il percé par une grotte sous `p` ?
+    pub(crate) fn troue(&self, terrain: &Relief, p: P2) -> bool {
+        !self.perces.is_empty() && self.perces.contains(&cle_terrain(terrain, p))
+    }
+
+    /// Premier sol sous `p`, entre `p.y − descente_max` et `p.y` : `(y, normale, source, nature)` ; nature `None`
+    /// pour le terrain (le monde la donne). Égalité : le triangle de plus petit numéro, puis un triangle avant le
+    /// terrain. L'appelant a vérifié que `p` est dans la carte et que les nombres sont finis.
+    pub(crate) fn sol_sous(
+        &self,
+        terrain: &Relief,
+        p: [f64; 3],
+        descente_max: f64,
+    ) -> Option<(f64, [f64; 3], SourceSol, Option<NatureSol>)> {
+        let p2 = [p[0], p[2]];
+        let y_min = p[1] - descente_max;
+        let mut meilleur: Option<(f64, &TriangleCollision)> = None;
+        let gx = indice(p2[0], self.origine[0], self.cellule, self.cellules.0);
+        let gz = indice(p2[1], self.origine[1], self.cellule, self.cellules.1);
+        for t in self.triangles_cellule(gx, gz).chain(self.grands.iter()) {
+            if t.role != Role::Sol {
+                continue;
+            }
+            let Some(y) = hauteur_sur(t, p2) else { continue };
+            if (y_min..=p[1]).contains(&y)
+                && meilleur.is_none_or(|(ym, tm)| y > ym || (y == ym && t.numero < tm.numero))
+            {
+                meilleur = Some((y, t));
+            }
+        }
+        let mut resultat = meilleur.map(|(y, t)| (y, t.normale, t.source, Some(t.nature)));
+        if !self.troue(terrain, p2) {
+            let y = terrain.hauteur_maillage(p2);
+            if (y_min..=p[1]).contains(&y) && resultat.is_none_or(|(ym, ..)| y > ym) {
+                let n = normale_triangle(sommets_terrain(terrain, cle_terrain(terrain, p2)))
+                    .unwrap_or([0.0, 1.0, 0.0]);
+                resultat = Some((y, n, SourceSol::Terrain, None));
+            }
+        }
+        resultat
+    }
+
+    /// Premier point touché par `o + t·d`, `t` dans [0 ; `t_max`] (rôles de `filtre`). Égalité : le plus petit numéro
+    /// de triangle, puis le terrain. L'appelant a vérifié les nombres (finis, `d` non nul, `t_max ≥ 0`).
+    pub(crate) fn rayon(
+        &self,
+        terrain: &Relief,
+        o: [f64; 3],
+        d: [f64; 3],
+        t_max: f64,
+        filtre: Roles,
+    ) -> Option<Impact> {
+        let mut meilleur: Option<(f64, u32, Impact)> = None;
+        let tester = |t: &TriangleCollision, meilleur: &mut Option<(f64, u32, Impact)>| {
+            if !filtre.contient(t.role) {
+                return;
+            }
+            if let Some(s) = intersection(o, d, &t.sommets).filter(|s| *s <= t_max) {
+                meilleur_impact(meilleur, s, t.numero, || Impact {
+                    t: s,
+                    point: [o[0] + d[0] * s, o[1] + d[1] * s, o[2] + d[2] * s],
+                    normale: t.normale,
+                    role: t.role,
+                    source: t.source,
+                });
+            }
+        };
+        for t in &self.grands {
+            tester(t, &mut meilleur);
+        }
+        let (o2, d2) = ([o[0], o[2]], [d[0], d[2]]);
+        parcourir_grille(
+            o2,
+            d2,
+            t_max,
+            self.origine,
+            self.cellule,
+            self.cellules,
+            |gx, gz, t_entree| {
+                if meilleur.is_some_and(|(s, ..)| s < t_entree) {
+                    return false;
+                }
+                for t in self.triangles_cellule(gx, gz) {
+                    tester(t, &mut meilleur);
+                }
+                true
+            },
+        );
+        // Terrain : les deux triangles de chaque case traversée, sauf ceux percés par une grotte. Numéro u32::MAX :
+        // à distance égale, un triangle de l'index passe avant.
+        if terrain.nx >= 2 && terrain.nz >= 2 {
+            let n = ((terrain.nx - 1) as u32, (terrain.nz - 1) as u32);
+            parcourir_grille(
+                o2,
+                d2,
+                t_max,
+                terrain.origine,
+                terrain.resolution,
+                n,
+                |x, z, t_entree| {
+                    if meilleur.is_some_and(|(s, ..)| s < t_entree) {
+                        return false;
+                    }
+                    for moitie in [false, true] {
+                        let cle = (x, z, moitie);
+                        if self.perces.contains(&cle) {
+                            continue;
+                        }
+                        let s = sommets_terrain(terrain, cle);
+                        let Some(nt) = normale_triangle(s) else { continue };
+                        let role = Role::depuis_normale(nt);
+                        if !filtre.contient(role) {
+                            continue;
+                        }
+                        if let Some(t) = intersection(o, d, &s).filter(|t| *t <= t_max) {
+                            meilleur_impact(&mut meilleur, t, u32::MAX, || Impact {
+                                t,
+                                point: [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t],
+                                normale: nt,
+                                role,
+                                source: SourceSol::Terrain,
+                            });
+                        }
+                    }
+                    true
+                },
+            );
+        }
+        meilleur.map(|(.., i)| i)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcf_carte::paysage::Grotte;
+    use mcf_carte::{Famille, Origine};
+
+    /// Terrain 33 × 33 (pas de 4 m, origine (−64, −64)) : pente douce + bosses, valeurs exactes en `f32`.
+    fn terrain() -> Relief {
+        let (nx, nz) = (33usize, 33usize);
+        let h = (0..nx * nz)
+            .map(|i| {
+                let (x, z) = ((i % nx) as f32, (i / nx) as f32);
+                10.0 + x * 0.25 + ((i * 7) % 13) as f32 * 0.125 - z * 0.125
+            })
+            .collect();
+        Relief {
+            nx,
+            nz,
+            resolution: 4.0,
+            origine: [-64.0, -64.0],
+            h,
+        }
+    }
+
+    fn grotte_test() -> GeoGrotte {
+        let t = terrain();
+        let points = vec![[-40.0, 4.0], [-10.0, 6.0], [10.0, 30.0], [40.0, 34.0]];
+        // Entrée au niveau du terrain, puis descente : le terrain est percé à l'entrée seulement.
+        let s0 = t.hauteur(points[0]) - 1.0;
+        Grotte {
+            nom: String::new(),
+            genre: GenreSouterrain::Grotte,
+            sols: vec![s0, s0 - 3.0, s0 - 9.0, s0 - 10.0],
+            points,
+            largeur_m: 6.0,
+            hauteur_m: 4.5,
+        }
+        .geo()
+    }
+
+    fn bati(empreinte: Vec<P2>, niveaux: u32, decalage: f64) -> Batiment {
+        Batiment {
+            empreinte,
+            niveaux,
+            hauteur_niveau_m: 3.0,
+            famille: Famille::Residentiel,
+            origine: Origine::Manuel,
+            verrou: false,
+            affectation: None,
+            modele: None,
+            decalage_y_m: decalage,
+        }
+    }
+
+    fn index() -> (Relief, Collisions) {
+        let t = terrain();
+        let mut grottes = BTreeMap::new();
+        grottes.insert(Id(7), grotte_test());
+        let mut batiments = BTreeMap::new();
+        // Carré, L concave (sens horaire), long bâtiment à cheval sur quatre blocs.
+        batiments.insert(
+            Id(11),
+            bati(
+                vec![[20.0, -40.0], [36.0, -40.0], [36.0, -24.0], [20.0, -24.0]],
+                3,
+                0.0,
+            ),
+        );
+        batiments.insert(
+            Id(12),
+            bati(
+                vec![
+                    [-50.0, -50.0],
+                    [-50.0, -30.0],
+                    [-42.0, -30.0],
+                    [-42.0, -42.0],
+                    [-30.0, -42.0],
+                    [-30.0, -50.0],
+                ],
+                2,
+                1.5,
+            ),
+        );
+        batiments.insert(
+            Id(13),
+            bati(
+                vec![[-6.0, -60.0], [6.0, -60.0], [6.0, -8.0], [-6.0, -8.0]],
+                5,
+                -2.0,
+            ),
+        );
+        // Blocs de 32 m (8 échantillons × 4 m) : 4 × 4 blocs, deux cellules de 16 m par côté.
+        let c = Collisions::construire(&t, 32.0, (4, 4), &grottes, &batiments, &Limites::default())
+            .expect("index");
+        (t, c)
+    }
+
+    #[test]
+    fn toit_puis_terrain_premier_sol_sous_le_point() {
+        let (t, c) = index();
+        let p = [28.0, 500.0, -32.0];
+        let (y, n, s, nature) = c.sol_sous(&t, p, 1000.0).expect("toit");
+        assert_eq!(s, SourceSol::Batiment(Id(11)));
+        assert_eq!(nature, Some(NatureSol::Beton));
+        assert_eq!(n, [0.0, 1.0, 0.0]);
+        // Sous le toit (dans le bloc plein) : le terrain.
+        let (yt, _, st, _) = c.sol_sous(&t, [28.0, y - 0.5, -32.0], 1000.0).expect("terrain");
+        assert_eq!(st, SourceSol::Terrain);
+        assert_eq!(yt, t.hauteur_maillage([28.0, -32.0]));
+        // Descente trop courte : rien.
+        assert!(c.sol_sous(&t, [28.0, y + 2.0, -32.0], 1.0).is_none());
+    }
+
+    #[test]
+    fn grotte_perce_le_terrain_a_l_entree_et_porte_le_pieton() {
+        let (t, c) = index();
+        let g = grotte_test();
+        assert!(
+            g.axe[..4].iter().any(|p| c.troue(&t, *p)),
+            "le terrain est percé à l'entrée"
+        );
+        // Plus loin, la grotte passe sous le terrain : non percé, deux sols empilés.
+        let loin = g.axe[g.axe.len() / 2];
+        assert!(!c.troue(&t, loin));
+        let sol_grotte = g.sols[g.axe.len() / 2];
+        let (y, _, s, nature) = c
+            .sol_sous(&t, [loin[0], sol_grotte + 1.0, loin[1]], 5.0)
+            .expect("sol de la grotte");
+        assert_eq!(s, SourceSol::Grotte(Id(7)));
+        assert_eq!(nature, Some(NatureSol::Terre));
+        assert!((y - sol_grotte).abs() < 0.05, "{y} contre {sol_grotte}");
+        let (_, _, s, _) = c
+            .sol_sous(&t, [loin[0], 500.0, loin[1]], 1000.0)
+            .expect("terrain au-dessus");
+        assert_eq!(s, SourceSol::Terrain);
+    }
+
+    #[test]
+    fn rayon_horizontal_arrete_par_un_mur_et_filtre_des_roles() {
+        let (t, c) = index();
+        let y = t.hauteur([28.0, -32.0]) + 3.0;
+        let i = c
+            .rayon(&t, [10.0, y, -32.0], [1.0, 0.0, 0.0], 100.0, Roles::TOUS)
+            .expect("mur");
+        assert_eq!(i.source, SourceSol::Batiment(Id(11)));
+        assert_eq!(i.role, Role::Paroi);
+        assert!((i.t - 10.0).abs() < 1e-9 && (i.point[0] - 20.0).abs() < 1e-9);
+        assert_eq!(i.normale, [-1.0, 0.0, 0.0], "normale vers l'extérieur");
+        // Roues : le mur ne compte pas ; le rayon horizontal finit dans le terrain qui monte, ou rien.
+        let roue = c.rayon(&t, [10.0, y, -32.0], [1.0, 0.0, 0.0], 100.0, Roles::SOL);
+        assert!(roue.is_none_or(|i| i.source == SourceSol::Terrain));
+        // Rayon vertical vers le bas sur le toit.
+        let i = c
+            .rayon(&t, [28.0, 500.0, -32.0], [0.0, -1.0, 0.0], 1000.0, Roles::SOL)
+            .expect("toit");
+        assert_eq!(i.source, SourceSol::Batiment(Id(11)));
+        assert_eq!(i.role, Role::Sol);
+    }
+
+    #[test]
+    fn grand_batiment_reparti_dans_les_blocs_et_bati_concave_oriente() {
+        let (_, c) = index();
+        // Bâtiment 13 : de z = −60 à −8, x de −6 à 6 → blocs x 1..=2, z 0..=1.
+        let n: usize = c
+            .blocs
+            .values()
+            .map(|b| {
+                b.triangles()
+                    .iter()
+                    .filter(|t| t.source == SourceSol::Batiment(Id(13)))
+                    .count()
+            })
+            .sum();
+        assert!(n > 10);
+        assert!(c.grands().is_empty());
+        for b in c.blocs.values() {
+            assert!(
+                b.triangles().windows(2).all(|w| w[0].numero < w[1].numero),
+                "ordre fixe"
+            );
+        }
+        // L concave : chaque mur regarde vers l'extérieur (le milieu du mur décalé selon la normale sort du L).
+        for b in c.blocs.values() {
+            for t in b
+                .triangles()
+                .iter()
+                .filter(|t| t.source == SourceSol::Batiment(Id(12)) && t.role == Role::Paroi)
+            {
+                let m = [
+                    (t.sommets[0][0] + t.sommets[1][0] + t.sommets[2][0]) / 3.0 + t.normale[0] * 0.5,
+                    (t.sommets[0][2] + t.sommets[1][2] + t.sommets[2][2]) / 3.0 + t.normale[2] * 0.5,
+                ];
+                let dans_l = (-50.0..=-42.0).contains(&m[0]) && (-50.0..=-30.0).contains(&m[1])
+                    || (-50.0..=-30.0).contains(&m[0]) && (-50.0..=-42.0).contains(&m[1]);
+                assert!(!dans_l, "mur tourné vers l'intérieur en {m:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn plafonds_refus_explicite() {
+        let t = terrain();
+        let mut batiments = BTreeMap::new();
+        batiments.insert(
+            Id(11),
+            bati(
+                vec![[20.0, -40.0], [36.0, -40.0], [36.0, -24.0], [20.0, -24.0]],
+                3,
+                0.0,
+            ),
+        );
+        let l = Limites {
+            triangles_total: 3,
+            ..Limites::default()
+        };
+        let e =
+            Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, &l).expect_err("plafond");
+        assert!(e.contains("plus de 3 triangles"), "{e}");
+        let l = Limites {
+            triangles_par_bloc: 2,
+            ..Limites::default()
+        };
+        assert!(Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, &l).is_err());
+    }
+
+    /// FNV-1a 64 bits : suffit pour comparer deux plateformes (pas de sécurité ici).
+    struct Empreinte(u64);
+
+    impl Empreinte {
+        fn octets(&mut self, o: &[u8]) {
+            for b in o {
+                self.0 ^= u64::from(*b);
+                self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        fn f(&mut self, v: f64) {
+            self.octets(&v.to_bits().to_le_bytes());
+        }
+        fn v3(&mut self, v: [f64; 3]) {
+            v.iter().for_each(|x| self.f(*x));
+        }
+        fn source(&mut self, s: SourceSol) {
+            let (k, id) = match s {
+                SourceSol::Terrain => (0u8, 0),
+                SourceSol::Batiment(i) => (1, i.0),
+                SourceSol::Decor(i) => (2, i.0),
+                SourceSol::Grotte(i) => (3, i.0),
+                SourceSol::Pont(i) => (4, i.0),
+            };
+            self.octets(&[k]);
+            self.octets(&id.to_le_bytes());
+        }
+    }
+
+    /// Valeur de référence (principe 3) : triangles de l'index, terrain percé, 10 000 `sol_sous` et 10 000 rayons
+    /// sur des points tirés par un générateur entier (exacts en `f64`). La même valeur doit sortir sur le PC Windows
+    /// et en CI Linux. Si elle change, c'est que la géométrie ou les calculs ont changé : vérifier pourquoi avant de
+    /// remplacer la valeur.
+    #[test]
+    fn valeur_de_reference_identique_windows_linux() {
+        let (t, c) = index();
+        let mut e = Empreinte(0xcbf2_9ce4_8422_2325);
+        for (b, cb) in &c.blocs {
+            e.octets(&b.x.to_le_bytes());
+            e.octets(&b.z.to_le_bytes());
+            for tr in cb.triangles() {
+                e.octets(&tr.numero.to_le_bytes());
+                tr.sommets.iter().for_each(|s| e.v3(*s));
+                e.v3(tr.normale);
+                e.octets(&[tr.role as u8, tr.nature as u8]);
+                e.source(tr.source);
+            }
+            for k in &cb.entrees {
+                e.octets(&k.to_le_bytes());
+            }
+        }
+        for (x, z, m) in &c.perces {
+            e.octets(&x.to_le_bytes());
+            e.octets(&z.to_le_bytes());
+            e.octets(&[u8::from(*m)]);
+        }
+        let mut graine: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut tirer = |min: f64, max: f64| {
+            graine = graine
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            min + (max - min) * ((graine >> 11) as f64 / (1u64 << 53) as f64)
+        };
+        let (mut sols, mut impacts) = (0, 0);
+        for _ in 0..10_000 {
+            let p = [tirer(-63.0, 63.0), tirer(-5.0, 40.0), tirer(-63.0, 63.0)];
+            match c.sol_sous(&t, p, tirer(0.0, 30.0)) {
+                Some((y, n, s, nature)) => {
+                    sols += 1;
+                    e.f(y);
+                    e.v3(n);
+                    e.source(s);
+                    e.octets(&[nature.map_or(255, |x| x as u8)]);
+                }
+                None => e.octets(&[0xee]),
+            }
+            e.octets(&[u8::from(c.troue(&t, [p[0], p[2]]))]);
+            let d = [tirer(-1.0, 1.0), tirer(-1.0, 0.3), tirer(-1.0, 1.0)];
+            let l = scalaire(d, d).sqrt();
+            let d = [d[0] / l, d[1] / l, d[2] / l];
+            let filtre = if tirer(0.0, 1.0) < 0.5 {
+                Roles::TOUS
+            } else {
+                Roles::SOL
+            };
+            match c.rayon(&t, p, d, 100.0, filtre) {
+                Some(i) => {
+                    impacts += 1;
+                    e.f(i.t);
+                    e.v3(i.point);
+                    e.v3(i.normale);
+                    e.octets(&[i.role as u8]);
+                    e.source(i.source);
+                }
+                None => e.octets(&[0xdd]),
+            }
+        }
+        // Les requêtes doivent toucher quelque chose assez souvent pour que la valeur ait un sens.
+        assert!(sols > 2_000 && impacts > 2_000, "sols {sols}, impacts {impacts}");
+        assert!(c.nb_triangles() > 200, "{} triangles", c.nb_triangles());
+        assert!(!c.perces.is_empty());
+        // Prise sur le PC Windows (2026-12-09) ; la CI Linux doit donner la même.
+        const REFERENCE: u64 = 0x4757_d380_7873_9895;
+        assert_eq!(
+            e.0,
+            REFERENCE,
+            "valeur de référence : 0x{:016x} ({} triangles)",
+            e.0,
+            c.nb_triangles()
+        );
+    }
+}
