@@ -295,6 +295,70 @@ fn sol_des_vehicules() {
 }
 
 /// Mesure sur la vraie carte du jeu (32 km) : `MCF_CARTE_JEU=<dossier> cargo test -p mcf_monde --lib -j 6 --
+/// B-01 : la carte enregistrée puis rouverte pour le jeu porte l'empreinte du dossier ; les pièges posés dans
+/// `references/` et `exports/` ne sont pas lus (l'ouverture de l'éditeur, elle, tombe dessus) et ne changent pas
+/// l'empreinte ; un octet changé dans un fichier lu la change.
+#[test]
+fn empreinte_du_contenu_et_dossiers_exclus_jamais_lus() {
+    let mut c = carte_de_test::construire().expect("carte");
+    assert!(
+        monde(&mut c).empreinte_contenu().is_none(),
+        "carte en mémoire : pas d'empreinte"
+    );
+    let image = mcf_carte::ImageRgba {
+        largeur: 4,
+        hauteur: 4,
+        rgba: std::sync::Arc::new(vec![200; 4 * 4 * 4]),
+    };
+    let png = mcf_carte::references::encoder_png(&image).expect("png");
+    let calque = c.importer_reference("Calage", &png).expect("calque");
+    let d = dossier_test("empreinte");
+    c.enregistrer(Some(&d)).expect("enregistrer");
+    let image_calque = d
+        .join("references")
+        .join(mcf_carte::references::nom_fichier(calque));
+    assert!(image_calque.is_file());
+
+    let m = Monde::ouvrir(&d, &Options::default()).expect("monde");
+    let e0 = *m.empreinte_contenu().expect("empreinte");
+    assert_eq!(e0, mcf_carte::empreinte_dossier(&d).expect("empreinte"));
+    assert_eq!(e0.hex().len(), 64);
+    assert!(e0.fichiers > 0);
+
+    // Pièges : image de calque illisible, fichiers de carte factices dans les dossiers exclus.
+    fs::write(&image_calque, b"pas un png").expect("piege");
+    for exclu in ["references", "exports"] {
+        for nom in ["carte.mcfcarte.json", "reseau.json", "correspondances.json"] {
+            fs::create_dir_all(d.join(exclu)).expect("dossier");
+            fs::write(d.join(exclu).join(nom), b"{ piege").expect("piege");
+        }
+    }
+    assert!(
+        Carte::ouvrir(&d).is_err(),
+        "l'éditeur lit les images des calques : le piège est bien posé"
+    );
+    let m = Monde::ouvrir(&d, &Options::default()).expect("le jeu ne lit pas les dossiers exclus");
+    assert_eq!(*m.empreinte_contenu().expect("empreinte"), e0);
+    assert_eq!(
+        Carte::ouvrir_pour_jeu(&d)
+            .expect("carte")
+            .references_absentes
+            .keys()
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![calque]
+    );
+
+    // Un octet changé dans un fichier lu (espace ajoutée au réseau, JSON toujours valide).
+    let reseau = d.join("reseau.json");
+    let mut octets = fs::read(&reseau).expect("lire");
+    octets.push(b' ');
+    fs::write(&reseau, octets).expect("écrire");
+    let m = Monde::ouvrir(&d, &Options::default()).expect("monde");
+    assert_ne!(m.empreinte_contenu().expect("empreinte").sha256, e0.sha256);
+    let _ = fs::remove_dir_all(&d);
+}
+
 /// --ignored --nocapture carte_du_jeu`. Résultats bruts dans la sortie.
 #[test]
 #[ignore = "lit la carte du jeu (hors dépôt), mesure manuelle"]
@@ -303,6 +367,18 @@ fn carte_du_jeu() {
         eprintln!("MCF_CARTE_JEU absent : rien à mesurer");
         return;
     };
+    let t = std::time::Instant::now();
+    let empreinte = mcf_carte::empreinte_dossier(std::path::Path::new(&dossier)).expect("empreinte");
+    let duree_empreinte = t.elapsed();
+    eprintln!(
+        "empreinte {empreinte} : {} fichiers, {} octets, {duree_empreinte:?}",
+        empreinte.fichiers, empreinte.octets
+    );
+    let t = std::time::Instant::now();
+    let pour_jeu = Monde::ouvrir(std::path::Path::new(&dossier), &Options::default()).expect("monde");
+    eprintln!("Monde::ouvrir (2 empreintes comprises) {:?}", t.elapsed());
+    assert_eq!(pour_jeu.empreinte_contenu(), Some(&empreinte));
+    drop(pour_jeu);
     let t = std::time::Instant::now();
     let mut carte = Carte::ouvrir(std::path::Path::new(&dossier)).expect("carte");
     let ouverture = t.elapsed();

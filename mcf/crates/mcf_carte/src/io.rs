@@ -194,14 +194,19 @@ type CalquesLus = (
 /// `references.json` (facultatif : absent dans les projets antérieurs) et ses images, validés. Une image **absente**
 /// (calque hors git, par exemple sur un serveur ou en CI) n'est pas une erreur : le calque est mis à part
 /// (`Carte::references_absentes`, à signaler par l'appelant). Une image présente mais illisible, trop grosse ou de
-/// mauvaise taille reste une erreur.
-fn lire_references(dossier: &Path, m: &Manifeste) -> Result<CalquesLus, String> {
+/// mauvaise taille reste une erreur. Sans `images` (ouverture pour le jeu), le dossier `references/` n'est pas touché :
+/// tous les calques sont mis à part comme absents.
+fn lire_references(dossier: &Path, m: &Manifeste, images: bool) -> Result<CalquesLus, String> {
     let chemin = dossier.join("references.json");
     if !chemin.exists() {
         return Ok((References::default(), BTreeMap::new(), BTreeMap::new()));
     }
     let mut refs: References = lire_json(&chemin, MAX_REFERENCES_JSON)?;
     refs.valider(m).map_err(|e| erreur(&chemin, e))?;
+    if !images {
+        let absentes = std::mem::take(&mut refs.references);
+        return Ok((refs, BTreeMap::new(), absentes));
+    }
     let d = dossier.join("references");
     let manquantes: Vec<Id> = refs
         .references
@@ -367,6 +372,19 @@ impl Carte {
 
     /// Ouvre un projet de carte. Tout est validé avant d'être rendu ; un fichier refusé fait échouer l'ouverture.
     pub fn ouvrir(dossier: &Path) -> Result<Carte, String> {
+        Self::ouvrir_avec(dossier, true)
+    }
+
+    /// Ouvre un projet de carte pour le jeu (client, serveur) : comme [`Carte::ouvrir`], mais rien n'est lu dans les
+    /// dossiers exclus de l'empreinte ([`crate::empreinte::DOSSIERS_EXCLUS`]) : les images des calques de
+    /// référence (`references/`, outil de calage de l'éditeur, hors git) ne sont ni lues ni décodées, et leurs
+    /// calques sont mis à part dans [`Carte::references_absentes`] (un enregistrement les garde). `exports/` n'est
+    /// lu par aucune ouverture.
+    pub fn ouvrir_pour_jeu(dossier: &Path) -> Result<Carte, String> {
+        Self::ouvrir_avec(dossier, false)
+    }
+
+    fn ouvrir_avec(dossier: &Path, images_references: bool) -> Result<Carte, String> {
         verifier_pas_lien(dossier)?;
         let manifeste: Manifeste = lire_json(&dossier.join(FICHIER_MANIFESTE), MAX_MANIFESTE)?;
         manifeste.valider().map_err(|e| format!("manifeste : {e}"))?;
@@ -385,7 +403,8 @@ impl Carte {
             Err(e) => return Err(erreur(&chemin_vegetation, e)),
             Ok(_) => lire_json(&chemin_vegetation, MAX_VEGETATION)?,
         };
-        let (refs, images_refs, references_absentes) = lire_references(dossier, &manifeste)?;
+        let (refs, images_refs, references_absentes) =
+            lire_references(dossier, &manifeste, images_references)?;
         let references = (refs, images_refs);
         let mut tous = BTreeMap::new();
         let dossier_bat = dossier.join("batiments");
