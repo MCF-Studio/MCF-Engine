@@ -1,13 +1,19 @@
 //! Dessin vectoriel dérivé des routes : aplats et lignes, sans altitude, terrassement ni objet de rendu.
 //! Les triangles sont des données de couverture du matériau du terrain, jamais des maillages superposés.
 
-use crate::{geometrie::GeoReseau, peinture::Surface, reseau::Reseau};
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::{geometrie::GeoReseau, ids::Id, peinture::Surface, reseau::Reseau};
 use mcf_geo::{Bande, ClasseRoute, P2, ProfilRoute, Revetement, TableProfils};
 
 /// Code de la peinture blanche des marquages (les revêtements gardent les codes de `peinture`).
 pub const BLANC: u8 = 9;
 /// Largeur des lignes (m). Indépendante de la grille de peinture manuelle.
 pub const LARGEUR_LIGNE_M: f64 = 0.12;
+
+/// Coude que les lignes traversent sans coupure : angle d'au moins 120° entre les deux bras (cosinus ≤ −0,5).
+/// En dessous (épingle), le raccord du nœud garde ses lignes rognées : un onglet sortirait de la chaussée.
+const COS_COUDE_MAX: f64 = -0.5;
 
 /// Revêtement des trottoirs peints (E-16, retour d'Aroun 2026-12-05 : rues sans trottoir). La bordure
 /// surélevée en 3D viendra ensuite ; ici, seulement la couverture du sol.
@@ -157,10 +163,170 @@ impl DessinRoutes {
         }
     }
 
+    /// Lignes de rive, de terre-plein et d'axe, sur des chaînes de tronçons.
+    ///
+    /// Un nœud à deux bras de même classe et de même revêtement (un simple coude, souvent laissé par
+    /// l'import OSM) ne coupe pas les lignes. Sinon le raccord de ce nœud rogne les rives de quelques mètres
+    /// de chaque côté, et une suite de coudes rapprochés donne des rives en pointillés (E-38, carte du jeu :
+    /// 19 coudes de 143° à 176° sur la route du nord-ouest de Kavala, parfois à 5 m l'un de l'autre).
+    /// Les lignes suivent alors l'axe complet à travers le coude, en onglet. Elles restent rognées aux vrais
+    /// carrefours (trois bras et plus), aux impasses, aux ronds-points et quand la classe ou le revêtement
+    /// change. Une chaîne d'un seul tronçon donne exactement les lignes d'avant (axe rogné, phase des tirets
+    /// sur l'abscisse de l'axe complet).
+    fn marquages(
+        &mut self,
+        reseau: &Reseau,
+        geo: &GeoReseau,
+        profils: &TableProfils,
+        marques: &BTreeMap<Id, (ClasseRoute, Surface)>,
+    ) {
+        let mut bras = BTreeMap::<Id, Vec<Id>>::new();
+        for id in geo.troncons.keys() {
+            if let Some(t) = reseau.troncons.get(id) {
+                bras.entry(t.de).or_default().push(*id);
+                bras.entry(t.vers).or_default().push(*id);
+            }
+        }
+        // Direction du bras `id` en sortant du nœud `n`.
+        let direction = |id: Id, n: Id| -> Option<P2> {
+            let a = &geo.troncons.get(&id)?.axe;
+            if a.len() < 2 {
+                return None;
+            }
+            let (p, q) = if reseau.troncons.get(&id)?.de == n {
+                (a[0], a[1])
+            } else {
+                (a[a.len() - 1], a[a.len() - 2])
+            };
+            let l = mcf_geo::distance(p, q);
+            (l > 1e-9).then(|| [(q[0] - p[0]) / l, (q[1] - p[1]) / l])
+        };
+        // Tronçon qui prolonge `id` au nœud `n` sans couper les lignes.
+        let suite = |n: Id, id: Id| -> Option<Id> {
+            let l = bras.get(&n)?;
+            if l.len() != 2 || reseau.noeuds.get(&n).is_none_or(|x| x.rond_point_m.is_some()) {
+                return None;
+            }
+            let autre = if l[0] == id { l[1] } else { l[0] };
+            if autre == id || marques.get(&autre) != marques.get(&id) {
+                return None;
+            }
+            let (d, e) = (direction(id, n)?, direction(autre, n)?);
+            (d[0] * e[0] + d[1] * e[1] <= COS_COUDE_MAX).then_some(autre)
+        };
+        // Sens de parcours : `true` = de `de` vers `vers`.
+        let entree = |id: Id, avant: bool| {
+            let t = &reseau.troncons[&id];
+            if avant { t.de } else { t.vers }
+        };
+        let sortie = |id: Id, avant: bool| entree(id, !avant);
+        let mut vus = BTreeSet::<Id>::new();
+        for (&depart, &(classe, _)) in marques {
+            if vus.contains(&depart) {
+                continue;
+            }
+            // Remonter au début de la chaîne. Une boucle fermée commence à `depart`, sans recul.
+            let mut debut = (depart, true);
+            let mut boucle = false;
+            for _ in 0..marques.len() {
+                let n = entree(debut.0, debut.1);
+                let Some(p) = suite(n, debut.0) else {
+                    break;
+                };
+                if p == depart {
+                    boucle = true;
+                    debut = (depart, true);
+                    break;
+                }
+                debut = (p, reseau.troncons[&p].vers == n);
+            }
+            // Parcourir la chaîne et mettre bout à bout les axes complets.
+            let (mut id, mut avant) = debut;
+            let mut axe = Vec::<P2>::new();
+            let (mut recul_debut, mut recul_fin) = (0.0, 0.0);
+            for k in 0..marques.len() {
+                vus.insert(id);
+                let g = &geo.troncons[&id];
+                let (r_entree, r_sortie) = if avant {
+                    (g.recul_debut, g.recul_fin)
+                } else {
+                    (g.recul_fin, g.recul_debut)
+                };
+                if k == 0 {
+                    recul_debut = r_entree;
+                }
+                recul_fin = r_sortie;
+                let morceau: Vec<P2> = if avant {
+                    g.axe.clone()
+                } else {
+                    g.axe.iter().rev().copied().collect()
+                };
+                let deja = axe
+                    .last()
+                    .zip(morceau.first())
+                    .is_some_and(|(a, b)| mcf_geo::distance(*a, *b) < 1e-6);
+                axe.extend(morceau.into_iter().skip(usize::from(deja)));
+                let n = sortie(id, avant);
+                match suite(n, id) {
+                    Some(p) if !vus.contains(&p) => {
+                        avant = reseau.troncons[&p].de == n;
+                        id = p;
+                    }
+                    _ => break,
+                }
+            }
+            if boucle {
+                (recul_debut, recul_fin) = (0.0, 0.0);
+            }
+            let axe = mcf_geo::rogner(&axe, recul_debut, recul_fin);
+            self.lignes(&axe, recul_debut, profils.get(classe));
+        }
+    }
+
+    /// Lignes d'un axe déjà rogné ; `recul_debut` place la phase des tirets sur l'abscisse de l'axe complet.
+    fn lignes(&mut self, axe: &[P2], recul_debut: f64, profil: &ProfilRoute) {
+        if axe.len() < 2 {
+            return;
+        }
+        let demi = profil.chaussee_m * 0.5;
+        for offset in [-demi + 0.20, demi - 0.20] {
+            self.tracer_ligne(axe, offset);
+        }
+        let terre_plein = profil.terre_plein_m * 0.5;
+        if terre_plein > 0.0 {
+            for o in [-terre_plein - 0.2, terre_plein + 0.2] {
+                self.tracer_ligne(axe, o);
+            }
+        }
+        let offsets: Vec<f64> = if profil.chaussee_m >= 11.0 {
+            vec![-(demi + terre_plein) * 0.5, (demi + terre_plein) * 0.5]
+        } else if terre_plein == 0.0 && profil.chaussee_m >= 5.0 {
+            vec![0.0]
+        } else {
+            Vec::new()
+        };
+        let longueur = mcf_geo::longueur(axe);
+        // Traits de 3 m, cycle de 12 m ; la phase suit l'abscisse de l'axe complet.
+        let mut s = -(recul_debut % 12.0);
+        while s < longueur {
+            let a = s.max(0.0);
+            let b = (s + 3.0).min(longueur);
+            if b > a {
+                let tiret = mcf_geo::rogner(axe, a, longueur - b);
+                for &o in &offsets {
+                    self.tracer_ligne(&tiret, o);
+                }
+            }
+            s += 12.0;
+        }
+    }
+
     /// Produit les chaussées, trottoirs, raccords de carrefours et lignes, indépendamment du relief.
     pub fn construire(reseau: &Reseau, geo: &GeoReseau, profils: &TableProfils) -> Self {
         let mut d = Self::default();
-        let mut noeuds = std::collections::BTreeMap::<_, (ClasseRoute, Surface)>::new();
+        let mut noeuds = BTreeMap::<_, (ClasseRoute, Surface)>::new();
+        // Tronçons qui portent des lignes. Une ligne passe d'un tronçon à l'autre si leurs valeurs sont égales.
+        let mut marques = BTreeMap::<Id, (ClasseRoute, Surface)>::new();
         for (id, g) in &geo.troncons {
             let Some(t) = reseau.troncons.get(id) else {
                 continue;
@@ -199,44 +365,14 @@ impl DessinRoutes {
                     d.bande(b, 0, 60, [118, 150, 104]);
                 }
             }
-            if !t.marquages
-                || !matches!(surface, Surface::Bitume | Surface::Beton | Surface::Paves)
-                || profil.chaussee_m < 4.0
+            if t.marquages
+                && matches!(surface, Surface::Bitume | Surface::Beton | Surface::Paves)
+                && profil.chaussee_m >= 4.0
             {
-                continue;
-            }
-            let demi = profil.chaussee_m * 0.5;
-            for offset in [-demi + 0.20, demi - 0.20] {
-                d.tracer_ligne(&g.axe_rogne, offset);
-            }
-            let terre_plein = profil.terre_plein_m * 0.5;
-            if terre_plein > 0.0 {
-                for o in [-terre_plein - 0.2, terre_plein + 0.2] {
-                    d.tracer_ligne(&g.axe_rogne, o);
-                }
-            }
-            let offsets: Vec<f64> = if profil.chaussee_m >= 11.0 {
-                vec![-(demi + terre_plein) * 0.5, (demi + terre_plein) * 0.5]
-            } else if terre_plein == 0.0 && profil.chaussee_m >= 5.0 {
-                vec![0.0]
-            } else {
-                Vec::new()
-            };
-            let longueur = mcf_geo::longueur(&g.axe_rogne);
-            // Traits de 3 m, cycle de 12 m ; la phase suit l'abscisse de l'axe complet.
-            let mut s = -(g.recul_debut % 12.0);
-            while s < longueur {
-                let a = s.max(0.0);
-                let b = (s + 3.0).min(longueur);
-                if b > a {
-                    let axe = mcf_geo::rogner(&g.axe_rogne, a, longueur - b);
-                    for &o in &offsets {
-                        d.tracer_ligne(&axe, o);
-                    }
-                }
-                s += 12.0;
+                marques.insert(*id, (g.classe, surface));
             }
         }
+        d.marquages(reseau, geo, profils, &marques);
         for (nid, n) in &geo.noeuds {
             if let Some(&(classe, surface)) = noeuds.get(nid) {
                 let profil = profils.get(classe);
@@ -451,5 +587,49 @@ mod tests {
                 assert!(d.surface(*p).is_some(), "trou à {p:?}");
             }
         }
+    }
+
+    /// E-38 : un simple coude (nœud à deux bras de même classe) ne coupe plus les rives.
+    /// Un vrai carrefour les coupe toujours.
+    #[test]
+    fn rives_continues_dans_un_coude() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("test", 512.0)).expect("carte");
+        c.tracer_route(ClasseRoute::Route, &[[-70.0, 0.0], [0.0, 0.0]], 0.0)
+            .expect("premier tronçon");
+        // Coude d'environ 160° entre les deux bras, accroché au nœud (0, 0).
+        c.tracer_route(ClasseRoute::Route, &[[0.0, 0.0], [70.0, 25.0]], 2.0)
+            .expect("second tronçon");
+        assert_eq!(
+            c.reseau.noeuds.len(),
+            3,
+            "le second tronçon doit partir du nœud (0, 0)"
+        );
+        let g = c.derive().geo.clone();
+        let recul = g
+            .troncons
+            .values()
+            .map(|t| t.recul_debut.max(t.recul_fin))
+            .fold(0.0, f64::max);
+        assert!(
+            recul > 3.0,
+            "le coude a un raccord de {recul} m : le test ne prouve rien"
+        );
+        let d = DessinRoutes::construire(&c.reseau, &g, &c.manifeste.profils);
+        let rive = c.manifeste.profils.route.chaussee_m * 0.5 - 0.2;
+        // Dans le recul du raccord, sur le premier bras (droit jusqu'au coude) : les deux rives sont peintes.
+        for x in [-recul + 0.5, -2.0, -1.0] {
+            assert_eq!(d.surface([x, rive]), Some(BLANC), "rive coupée à x = {x}");
+            assert_eq!(d.surface([x, -rive]), Some(BLANC), "rive coupée à x = {x}");
+        }
+        // Un troisième bras fait un vrai carrefour : les rives s'arrêtent à son raccord.
+        c.tracer_route(ClasseRoute::Route, &[[0.0, 0.0], [0.0, -70.0]], 2.0)
+            .expect("troisième bras");
+        let g = c.derive().geo.clone();
+        let d = DessinRoutes::construire(&c.reseau, &g, &c.manifeste.profils);
+        assert_ne!(
+            d.surface([-1.0, -rive]),
+            Some(BLANC),
+            "rive peinte dans le carrefour"
+        );
     }
 }
