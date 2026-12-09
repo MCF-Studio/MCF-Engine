@@ -1163,3 +1163,491 @@ fn carte_du_jeu_pietons() {
         t.elapsed()
     );
 }
+
+// --- B-06 : graphe de circulation
+
+/// Cap d'une voie près du carrefour (fin de la voie entrante, début de la voie sortante) : E, O, N (−Z) ou S (+Z).
+fn cap(v: &Voie, fin: bool) -> char {
+    let n = v.points.len();
+    let (a, b) = if fin {
+        (v.points[n - 2], v.points[n - 1])
+    } else {
+        (v.points[0], v.points[1])
+    };
+    let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+    if dx.abs() >= dz.abs() {
+        if dx > 0.0 { 'E' } else { 'O' }
+    } else if dz > 0.0 {
+        'S'
+    } else {
+        'N'
+    }
+}
+
+/// Mouvements du nœud : (cap d'arrivée, cap de sortie, nature), triés.
+fn mouvements_du_noeud(g: &GrapheCirculation, noeud: Id) -> Vec<(char, char, GenreMouvement)> {
+    let mut v: Vec<_> = g
+        .mouvements()
+        .iter()
+        .filter(|m| m.noeud == noeud)
+        .map(|m| {
+            (
+                cap(&g.voies()[m.de as usize], true),
+                cap(&g.voies()[m.vers as usize], false),
+                m.genre,
+            )
+        })
+        .collect();
+    v.sort_unstable();
+    v
+}
+
+fn attendus(mut v: Vec<(char, char, GenreMouvement)>) -> Vec<(char, char, GenreMouvement)> {
+    v.sort_unstable();
+    v
+}
+
+/// Priorité de chaque bras du carrefour, par classe du tronçon.
+fn priorites_par_classe(c: &Carte, car: &CarrefourCirculation) -> Vec<(mcf_geo::ClasseRoute, Priorite)> {
+    let mut v: Vec<_> = car
+        .bras
+        .iter()
+        .map(|b| (c.reseau.troncons[&b.troncon].classe, b.priorite))
+        .collect();
+    v.sort_unstable();
+    v
+}
+
+/// Petite carte en X : rue est-ouest, avenue nord-sud, un carrefour en (0, 0).
+fn carte_en_x() -> Carte {
+    use mcf_geo::ClasseRoute;
+    let mut c = Carte::nouvelle(Manifeste::nouveau("croix", 512.0)).expect("carte");
+    c.tracer_route(ClasseRoute::Rue, &[[-200.0, 0.0], [200.0, 0.0]], 2.0)
+        .expect("rue");
+    c.tracer_route(ClasseRoute::Avenue, &[[0.0, -200.0], [0.0, 200.0]], 2.0)
+        .expect("avenue");
+    c
+}
+
+#[test]
+fn circulation_carrefour_en_t() {
+    use GenreMouvement::*;
+    use mcf_geo::ClasseRoute;
+    let mut c = carte_de_test::construire().expect("carte");
+    let m = monde(&mut c);
+    let g = m.circulation();
+    let t = c.reseau.noeud_proche([50.0, 20.0], 3.0).expect("nœud du T");
+    let car = g.carrefour(t).expect("carrefour du T");
+    assert_eq!(car.bras.len(), 3);
+    // L'avenue, seule de sa classe, est prioritaire ; les deux bras de la rue cèdent.
+    assert_eq!(
+        priorites_par_classe(&c, car),
+        vec![
+            (ClasseRoute::Rue, Priorite::Cede),
+            (ClasseRoute::Rue, Priorite::Cede),
+            (ClasseRoute::Avenue, Priorite::Prioritaire),
+        ]
+    );
+    // Avenue vers l'est (2 voies) ; rue : N = vers le coin du L, S = vers le bout sud.
+    assert_eq!(
+        mouvements_du_noeud(g, t),
+        attendus(vec![
+            ('E', 'N', Gauche),
+            ('E', 'S', Droite),
+            ('S', 'S', ToutDroit),
+            ('S', 'O', Droite),
+            ('N', 'N', ToutDroit),
+            ('N', 'O', Gauche),
+        ])
+    );
+    for mv in g.mouvements().iter().filter(|mv| mv.noeud == t) {
+        let (de, vers) = (&g.voies()[mv.de as usize], &g.voies()[mv.vers as usize]);
+        assert_eq!(mv.points.first(), de.points.last());
+        assert_eq!(mv.points.first().copied(), Some(de.point_a(de.longueur_m)));
+        assert_eq!(mv.points.last(), vers.points.first());
+        assert!((4..=32).contains(&mv.points.len()), "{}", mv.points.len());
+        assert!(mv.longueur_m > 0.0);
+        let attendue = if de.classe == ClasseRoute::Avenue {
+            Priorite::Prioritaire
+        } else {
+            Priorite::Cede
+        };
+        assert_eq!(mv.priorite, attendue);
+        assert!(g.sortants(mv.de).any(|i| g.mouvements()[i as usize] == *mv));
+    }
+    // Bouts d'impasse : demi-tour ; aucune voie orpheline.
+    let b = g.bilan();
+    assert_eq!(b.voies_orphelines, 0, "{b:?}");
+    assert!(g.mouvements().iter().any(|mv| mv.genre == DemiTour));
+    assert_eq!(b.carrefours, 2, "{b:?}");
+    assert_eq!(b.voies, g.voies().len());
+    for (i, v) in g.voies().iter().enumerate() {
+        assert_eq!(g.voie(v.id), Some(i as u32));
+        assert!(v.points.len() >= 2 && v.longueur_m > 0.0);
+        assert!(
+            g.entrants(i as u32)
+                .all(|k| g.mouvements()[k as usize].vers == i as u32)
+        );
+    }
+    assert_eq!(g.sortants(u32::MAX).count(), 0);
+}
+
+#[test]
+fn circulation_carrefour_en_x_regles_et_feux() {
+    use GenreMouvement::*;
+    use mcf_carte::ObjetDecor;
+    use mcf_carte::reseau::RegleNoeud;
+    use mcf_geo::ClasseRoute;
+    let mut c = carte_en_x();
+    let x = c.reseau.noeud_proche([0.0, 0.0], 3.0).expect("nœud du X");
+    let m = monde(&mut c);
+    let g = m.circulation();
+    let car = g.carrefour(x).expect("carrefour du X");
+    assert_eq!(car.bras.len(), 4);
+    assert_eq!(
+        priorites_par_classe(&c, car),
+        vec![
+            (ClasseRoute::Rue, Priorite::Cede),
+            (ClasseRoute::Rue, Priorite::Cede),
+            (ClasseRoute::Avenue, Priorite::Prioritaire),
+            (ClasseRoute::Avenue, Priorite::Prioritaire),
+        ]
+    );
+    assert_eq!(
+        mouvements_du_noeud(g, x),
+        attendus(vec![
+            ('S', 'S', ToutDroit),
+            ('S', 'S', ToutDroit),
+            ('S', 'O', Droite),
+            ('S', 'E', Gauche),
+            ('N', 'N', ToutDroit),
+            ('N', 'N', ToutDroit),
+            ('N', 'E', Droite),
+            ('N', 'O', Gauche),
+            ('E', 'E', ToutDroit),
+            ('E', 'S', Droite),
+            ('E', 'N', Gauche),
+            ('O', 'O', ToutDroit),
+            ('O', 'N', Droite),
+            ('O', 'S', Gauche),
+        ])
+    );
+    // Tout droit sur l'avenue : rang k → rang k.
+    for mv in g
+        .mouvements()
+        .iter()
+        .filter(|mv| mv.noeud == x && mv.genre == ToutDroit)
+    {
+        let (de, vers) = (&g.voies()[mv.de as usize], &g.voies()[mv.vers as usize]);
+        assert_eq!(de.id.rang, vers.id.rang);
+    }
+    // Avenue 2 × 2 voies, rue 2 × 1 voie, sur deux tronçons chacune ; 14 mouvements au X, 4 demi-tours.
+    let b = *g.bilan();
+    assert_eq!((b.voies, b.mouvements, b.voies_orphelines), (12, 18, 0), "{b:?}");
+    let profil = c.manifeste.profils.avenue;
+    let avenue = g
+        .voies()
+        .iter()
+        .find(|v| v.classe == ClasseRoute::Avenue)
+        .expect("voie");
+    assert!((avenue.largeur_m - (profil.chaussee_m - profil.terre_plein_m) / 4.0).abs() < 1e-12);
+    assert!((avenue.vitesse_m_s - 50.0 / 3.6).abs() < 1e-12);
+
+    // Règles posées sur le nœud.
+    for (regle, attendue) in [
+        (RegleNoeud::Stop, Priorite::Stop),
+        (RegleNoeud::Cedez, Priorite::Cede),
+    ] {
+        let mut c2 = carte_en_x();
+        let x2 = c2.reseau.noeud_proche([0.0, 0.0], 3.0).expect("nœud");
+        c2.modifier("règle", |tx| {
+            tx.reseau().noeuds.get_mut(&x2).expect("nœud").regle = Some(regle);
+            Ok(())
+        })
+        .expect("règle");
+        let m2 = monde(&mut c2);
+        let car2 = m2.circulation().carrefour(x2).expect("carrefour");
+        assert_eq!(car2.regle, Some(regle));
+        assert_eq!(
+            priorites_par_classe(&c2, car2),
+            vec![
+                (ClasseRoute::Rue, attendue),
+                (ClasseRoute::Rue, attendue),
+                (ClasseRoute::Avenue, Priorite::Prioritaire),
+                (ClasseRoute::Avenue, Priorite::Prioritaire),
+            ]
+        );
+    }
+
+    // Feux : un rattaché au X, un orphelin (trop loin), un objet qui n'est pas un feu.
+    let feu = Id::nouveau();
+    c.modifier("feux", |tx| {
+        tx.poser_objet(feu, ObjetDecor::nouveau(MODELE_FEU, [6.0, 6.0], 0.0));
+        tx.poser_objet(
+            Id::nouveau(),
+            ObjetDecor::nouveau("feu_tricolore_haut", [120.0, 120.0], 0.0),
+        );
+        tx.poser_objet(
+            Id::nouveau(),
+            ObjetDecor::nouveau("feu_tricolorex", [2.0, 2.0], 0.0),
+        );
+        Ok(())
+    })
+    .expect("feux");
+    let m = monde(&mut c);
+    let g = m.circulation();
+    let b = g.bilan();
+    assert_eq!((b.feux_rattaches, b.feux_orphelins), (1, 1), "{b:?}");
+    let car = g.carrefour(x).expect("carrefour");
+    assert_eq!(car.feux, vec![feu]);
+    assert_eq!(car.phases, 2);
+    let phase = |classe: ClasseRoute| {
+        let v: Vec<_> = priorites_par_classe(&c, car)
+            .into_iter()
+            .filter(|(k, _)| *k == classe)
+            .map(|(_, p)| p)
+            .collect();
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0], v[1], "bras opposés : même phase");
+        v[0]
+    };
+    let (rue, avenue) = (phase(ClasseRoute::Rue), phase(ClasseRoute::Avenue));
+    assert!(matches!(rue, Priorite::Feu { .. }) && matches!(avenue, Priorite::Feu { .. }));
+    assert_ne!(rue, avenue);
+}
+
+#[test]
+fn circulation_sens_unique_et_voies_lus_dans_la_carte() {
+    let mut c = carte_en_x();
+    let (est, _) = c.reseau.troncon_proche([100.0, 0.0], 5.0).expect("rue est");
+    c.modifier("sens unique", |tx| {
+        let t = tx.reseau().troncons.get_mut(&est).expect("tronçon");
+        t.sens_unique = true;
+        t.voies = Some(2);
+        Ok(())
+    })
+    .expect("sens unique");
+    let m = monde(&mut c);
+    let g = m.circulation();
+    let t = &c.reseau.troncons[&est];
+    let voies: Vec<&Voie> = g.voies().iter().filter(|v| v.id.troncon == est).collect();
+    assert_eq!(voies.len(), 2);
+    let largeur = c.manifeste.profils.rue.chaussee_m / 2.0;
+    for (k, v) in voies.iter().enumerate() {
+        assert_eq!(v.id.sens, Sens::Direct);
+        assert_eq!(usize::from(v.id.rang), k);
+        assert_eq!((v.de, v.vers), (t.de, t.vers));
+        assert!((v.largeur_m - largeur).abs() < 1e-12);
+    }
+    // Rang 0 à droite du sens de marche.
+    let (p0, p1) = (voies[0].point_a(50.0), voies[1].point_a(50.0));
+    let d = voies[0].point_a(51.0);
+    let marche = [d[0] - p0[0], d[2] - p0[2]];
+    let vers_1 = [p1[0] - p0[0], p1[2] - p0[2]];
+    assert!(
+        marche[0] * vers_1[1] - marche[1] * vers_1[0] < 0.0,
+        "la voie 1 est à gauche de la voie 0"
+    );
+    // Le bout du sens unique n'a pas de sortie : ses deux voies sont orphelines (aucun demi-tour possible).
+    assert_eq!(g.bilan().voies_orphelines, 2, "{:?}", g.bilan());
+    // Une valeur hors bornes est refusée par la validation de la carte.
+    let refus = c.modifier("voies", |tx| {
+        tx.reseau().troncons.get_mut(&est).expect("tronçon").voies = Some(9);
+        Ok(())
+    });
+    assert!(refus.is_err());
+}
+
+#[test]
+fn circulation_voie_proche_et_voies_d_un_bloc() {
+    use mcf_geo::ClasseRoute;
+    let mut c = carte_en_x();
+    let m = monde(&mut c);
+    let g = m.circulation();
+    let (i, v) = g
+        .voies()
+        .iter()
+        .enumerate()
+        .find(|(_, v)| v.classe == ClasseRoute::Avenue && v.id.rang == 1)
+        .expect("voie de l'avenue");
+    let s = v.longueur_m * 0.5;
+    let p = v.point_a(s);
+    let vp = g.voie_proche(p, 5.0).expect("voie proche");
+    assert_eq!(vp.voie, i as u32);
+    assert!(vp.distance_m < 1e-9 && (vp.abscisse_m - s).abs() < 1e-6, "{vp:?}");
+    // Distance 3D : 10 m au-dessus, rien à 5 m.
+    assert_eq!(g.voie_proche([p[0], p[1] + 10.0, p[2]], 5.0), None);
+    assert!(
+        g.voie_proche([p[0], p[1] + 10.0, p[2]], 1e9).is_some(),
+        "rayon borné, pas refusé"
+    );
+    assert_eq!(g.voie_proche(p, f64::NAN), None);
+    assert_eq!(g.voie_proche(p, -1.0), None);
+    assert_eq!(g.voie_proche([f64::NAN, 0.0, 0.0], 5.0), None);
+    // Bornes de `point_a`.
+    assert_eq!(v.point_a(-5.0), v.points[0]);
+    assert_eq!(v.point_a(f64::INFINITY), *v.points.last().expect("point"));
+    // Voies d'un bloc.
+    let bloc = m.bloc_de([p[0], p[2]]).expect("bloc");
+    let liste = g.voies_du_bloc(bloc);
+    assert!(liste.contains(&(i as u32)), "{liste:?}");
+    assert!(liste.windows(2).all(|w| w[0] < w[1]), "numéros croissants");
+    assert!(g.voies_du_bloc(BlocId { x: 100_000, z: 0 }).is_empty());
+}
+
+/// Forme canonique du graphe (voies et mouvements triés par les bits de leurs points) : indépendante des `Id`.
+fn empreinte_circulation(g: &GrapheCirculation) -> u64 {
+    let bits = |p: &[[f64; 3]]| -> Vec<u64> { p.iter().flatten().map(|v| v.to_bits()).collect() };
+    let code = |p: Priorite| -> u16 {
+        match p {
+            Priorite::Prioritaire => 0,
+            Priorite::PrioriteADroite => 1,
+            Priorite::Cede => 2,
+            Priorite::Stop => 3,
+            Priorite::Feu { phase } => 16 + u16::from(phase),
+        }
+    };
+    let mut voies: Vec<(Vec<u64>, u64, u64)> = g
+        .voies()
+        .iter()
+        .map(|v| (bits(&v.points), v.largeur_m.to_bits(), v.vitesse_m_s.to_bits()))
+        .collect();
+    voies.sort_unstable();
+    let mut mouvements: Vec<(Vec<u64>, u8, u16)> = g
+        .mouvements()
+        .iter()
+        .map(|m| (bits(&m.points), m.genre as u8, code(m.priorite)))
+        .collect();
+    mouvements.sort_unstable();
+    let mut e: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut octets = |o: &[u8]| {
+        for b in o {
+            e ^= u64::from(*b);
+            e = e.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    for (p, l, s) in &voies {
+        for v in p.iter().chain([l, s]) {
+            octets(&v.to_le_bytes());
+        }
+    }
+    for (p, genre, priorite) in &mouvements {
+        for v in p {
+            octets(&v.to_le_bytes());
+        }
+        octets(&[*genre]);
+        octets(&priorite.to_le_bytes());
+    }
+    e
+}
+
+#[test]
+fn circulation_deterministe_valeur_de_reference() {
+    let g1 = monde(&mut carte_de_test::construire().expect("carte"));
+    let g2 = monde(&mut carte_de_test::construire().expect("carte"));
+    let e1 = empreinte_circulation(g1.circulation());
+    assert_eq!(
+        e1,
+        empreinte_circulation(g2.circulation()),
+        "même carte, identifiants neufs : même graphe"
+    );
+    let comptes = |m: &Monde| {
+        let b = m.circulation().bilan();
+        (
+            b.voies,
+            b.mouvements,
+            b.carrefours,
+            b.feux_rattaches,
+            b.feux_orphelins,
+            b.voies_orphelines,
+            b.points,
+        )
+    };
+    assert_eq!(comptes(&g1), comptes(&g2));
+    // À prendre sur la CI Linux (aucun créneau de compilation sur le PC) ; le PC Windows doit donner la même.
+    const REFERENCE: u64 = 0;
+    assert_eq!(
+        e1, REFERENCE,
+        "valeur de référence du graphe de circulation : {e1:#018x}"
+    );
+}
+
+#[test]
+fn circulation_plafonds_et_regles_refus_explicite() {
+    for (regler, mot) in [
+        (
+            (|o: &mut Options| o.circulation.limites.voies = 1) as fn(&mut Options),
+            "voies",
+        ),
+        (
+            |o: &mut Options| o.circulation.limites.mouvements = 1,
+            "mouvements",
+        ),
+        (|o: &mut Options| o.circulation.limites.points = 10, "points"),
+        (
+            |o: &mut Options| o.circulation.limites.longueur_totale_m = 10.0,
+            "longueur",
+        ),
+        (
+            |o: &mut Options| o.circulation.limites.entrees_index = 1,
+            "entrées",
+        ),
+        (
+            |o: &mut Options| o.circulation.regles.rue.voies_par_sens = 9,
+            "voies par sens",
+        ),
+        (
+            |o: &mut Options| o.circulation.regles.avenue.vitesse_kmh = f64::NAN,
+            "vitesse",
+        ),
+    ] {
+        let mut c = carte_de_test::construire().expect("carte");
+        let mut o = Options::default();
+        regler(&mut o);
+        match Monde::depuis_carte(&mut c, &o) {
+            Err(ErreurMonde::Circulation(e)) => assert!(e.contains(mot), "{e}"),
+            Err(e) => panic!("refus attendu pour la circulation ({mot}), pas : {e}"),
+            Ok(_) => panic!("refus attendu pour la circulation ({mot})"),
+        }
+    }
+}
+
+/// Mesure du graphe de circulation sur la carte du jeu : `MCF_CARTE_JEU=<dossier de la carte>`
+/// `cargo test -p mcf_monde --lib -j 2 -- --ignored --nocapture carte_du_jeu_circulation`. Résultats bruts ; critère :
+/// 0 voie orpheline.
+#[test]
+#[ignore = "lit la carte du jeu (hors dépôt), mesure manuelle"]
+fn carte_du_jeu_circulation() {
+    let Some(dossier) = std::env::var_os("MCF_CARTE_JEU") else {
+        eprintln!("MCF_CARTE_JEU absent : rien à mesurer");
+        return;
+    };
+    let mut carte = Carte::ouvrir(std::path::Path::new(&dossier)).expect("carte");
+    let _ = carte.derive();
+    let t = std::time::Instant::now();
+    let m = Monde::depuis_carte(&mut carte, &Options::default()).expect("monde");
+    let construction = t.elapsed();
+    let g = m.circulation();
+    let points: usize = g.voies().iter().map(|v| v.points.len()).sum::<usize>()
+        + g.mouvements().iter().map(|mv| mv.points.len()).sum::<usize>();
+    eprintln!(
+        "monde (graphe de circulation compris) en {construction:?} ; {} voies, {} mouvements, {points} points \
+         (≈ {} Kio) ; {:?}",
+        g.voies().len(),
+        g.mouvements().len(),
+        points * 24 / 1024,
+        g.bilan()
+    );
+    let t = std::time::Instant::now();
+    let mut trouvees = 0usize;
+    for (k, v) in g.voies().iter().enumerate().step_by(97).take(1000) {
+        let p = v.point_a(v.longueur_m * 0.5);
+        if g.voie_proche([p[0] + 1.0, p[1], p[2]], 50.0)
+            .is_some_and(|vp| vp.voie == k as u32)
+        {
+            trouvees += 1;
+        }
+    }
+    eprintln!("voie_proche : {trouvees} retrouvées en {:?}", t.elapsed());
+    assert_eq!(g.bilan().voies_orphelines, 0, "{:?}", g.bilan());
+}

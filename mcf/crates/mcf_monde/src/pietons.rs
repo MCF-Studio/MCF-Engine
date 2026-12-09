@@ -9,6 +9,11 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap, HashMap};
 use std::f64::consts::TAU;
 
+use crate::commun::{
+    BrasOriente, Grille, PlafondsGrille, bras_des_noeuds, bras_tries, distance3, lerp, parcourir_ligne,
+    splitmix64,
+};
+
 use mcf_carte::Id;
 use mcf_carte::batiments::Batiment;
 use mcf_carte::geometrie::GeoReseau;
@@ -26,15 +31,9 @@ pub const MARGE_NIVEAU_M: f64 = 2.0;
 const PAS_ARC_M: f64 = 2.0;
 /// Points au plus par arc de coin.
 const MAX_POINTS_ARC: usize = 64;
-/// Côté d'une case des index de polygones (m).
-const CELLULE_M: f64 = 32.0;
 /// Longueur maximale d'un morceau de chaussée dans l'index (m) : un long quadrilatère droit est coupé, pour que son
 /// rectangle englobant reste petit.
 const MORCEAU_CHAUSSEE_M: f64 = 16.0;
-/// Au-delà de ce nombre de cases, un polygone va dans la liste « grands », testée à chaque arête.
-const MAX_CASES_PAR_POLYGONE: u128 = 1024;
-/// Distance sous laquelle deux points successifs d'un trottoir sont confondus (m).
-const CONFONDUS_M: f64 = 0.01;
 
 /// Plafonds du graphe des piétons : au-delà, refus explicite à la construction du monde, jamais de troncature.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -313,7 +312,7 @@ impl GraphePietons {
             bati: IndexPolygones::default(),
             chaussee: IndexPolygones::default(),
         };
-        let bras = bras_des_noeuds(e);
+        let bras = bras_des_noeuds(e.reseau, e.geo);
         c.indexer(e, &bras)?;
 
         // Trottoirs : bouts[(tronçon, départ ?)] = [nœud du trottoir de gauche, nœud du trottoir de droite].
@@ -344,40 +343,14 @@ impl GraphePietons {
                 continue;
             };
             let rond_point = e.reseau.noeuds.get(nid).is_some_and(|n| n.rond_point_m.is_some());
-            let mut tries: Vec<BrasTrie> = liste
-                .iter()
-                .filter_map(|&(tid, depart)| {
-                    let axe = &e.geo.troncons.get(&tid)?.axe_rogne;
-                    let (i, j) = if depart {
-                        (0, 1)
-                    } else {
-                        (axe.len() - 1, axe.len() - 2)
-                    };
-                    let o = direction(axe[i], axe[j])?;
-                    // Bas : côté des angles décroissants ; haut : côté des angles croissants (produit vectoriel > 0).
-                    let bouts = bouts.get(&(tid, depart)).map(|&[gauche, droite]| {
-                        let p = c.noeuds[gauche as usize];
-                        let q = [p[0] - axe[i][0], p[2] - axe[i][1]];
-                        if o[0] * q[1] - o[1] * q[0] > 0.0 {
-                            (droite, gauche)
-                        } else {
-                            (gauche, droite)
-                        }
-                    });
-                    Some(BrasTrie {
-                        troncon: tid,
-                        depart,
-                        angle: libm::atan2(o[1], o[0]),
-                        bouts,
-                    })
+            // Bas : côté des angles décroissants ; haut : côté des angles croissants (produit vectoriel > 0).
+            let tries: Vec<BrasTrie> = bras_tries(liste, e.geo)
+                .into_iter()
+                .map(|b| BrasTrie {
+                    bouts: bouts_du_bras(&b, &bouts, &c.noeuds, e.geo),
+                    bras: b,
                 })
                 .collect();
-            tries.sort_by(|a, b| {
-                a.angle
-                    .total_cmp(&b.angle)
-                    .then(a.troncon.cmp(&b.troncon))
-                    .then(a.depart.cmp(&b.depart))
-            });
             let n = tries.len();
             if n >= 2 {
                 for (k, bi) in tries.iter().enumerate() {
@@ -389,7 +362,7 @@ impl GraphePietons {
             if n >= 3 || n == 1 || rond_point {
                 for b in &tries {
                     if let Some((bas, haut)) = b.bouts
-                        && c.arete(bas, haut, GenreArete::Passage, Some(b.troncon), Some(*nid))?
+                        && c.arete(bas, haut, GenreArete::Passage, Some(b.bras.troncon), Some(*nid))?
                     {
                         c.bilan.passages += 1;
                     }
@@ -400,25 +373,30 @@ impl GraphePietons {
     }
 }
 
-/// Bras d'un nœud du réseau, trié par angle de sa direction sortante.
+/// Bras d'un nœud du réseau, trié par angle de sa direction sortante, avec les bouts de ses trottoirs.
 struct BrasTrie {
-    troncon: Id,
-    depart: bool,
-    angle: f64,
+    bras: BrasOriente,
     /// `(bas, haut)` : bouts des deux trottoirs à cette extrémité (`None` : bras sans trottoir).
     bouts: Option<(u32, u32)>,
 }
 
-/// Bras de chaque nœud du réseau : (tronçon, départ ?), dans l'ordre des tronçons.
-fn bras_des_noeuds(e: &Entrees<'_>) -> BTreeMap<Id, Vec<(Id, bool)>> {
-    let mut bras: BTreeMap<Id, Vec<(Id, bool)>> = BTreeMap::new();
-    for (id, t) in &e.reseau.troncons {
-        if e.geo.troncons.get(id).is_some_and(|g| g.axe_rogne.len() >= 2) {
-            bras.entry(t.de).or_default().push((*id, true));
-            bras.entry(t.vers).or_default().push((*id, false));
-        }
-    }
-    bras
+/// `(bas, haut)` du bras : bouts de ses trottoirs, le bas du côté des angles décroissants.
+fn bouts_du_bras(
+    b: &BrasOriente,
+    bouts: &BTreeMap<(Id, bool), [u32; 2]>,
+    noeuds: &[[f64; 3]],
+    geo: &GeoReseau,
+) -> Option<(u32, u32)> {
+    let &[gauche, droite] = bouts.get(&(b.troncon, b.depart))?;
+    let origine = *geo.troncons.get(&b.troncon)?.axe_rogne.get(b.bout)?;
+    let p = noeuds[gauche as usize];
+    let q = [p[0] - origine[0], p[2] - origine[1]];
+    let o = b.direction;
+    Some(if o[0] * q[1] - o[1] * q[0] > 0.0 {
+        (droite, gauche)
+    } else {
+        (gauche, droite)
+    })
 }
 
 /// Ce qui empêche une arête.
@@ -530,30 +508,19 @@ impl Constructeur<'_> {
         terrain: &Relief,
         troncon: Id,
     ) -> Result<(u32, u32), String> {
-        let y = |p: P2, a: f64| match profil {
-            Some(pl) => pl.altitude(a) + pl.devers(p),
-            None => terrain.hauteur_maillage(p),
-        };
-        let n = ligne.len().min(abscisses.len());
-        let mut prec = self.noeud(point3(ligne[0], y(ligne[0], abscisses[0])))?;
-        let premier = prec;
-        for i in 0..n.saturating_sub(1) {
-            let (p0, p1) = (ligne[i], ligne[i + 1]);
-            let l = mcf_geo::distance(p0, p1);
-            if l.is_nan() || l < CONFONDUS_M {
-                continue;
-            }
-            let m = ((l / PAS_TROTTOIR_M).ceil() as usize).clamp(1, 1 << 20);
-            for k in 1..=m {
-                let t = k as f64 / m as f64;
-                let p = lerp(p0, p1, t);
-                let a = abscisses[i] + (abscisses[i + 1] - abscisses[i]) * t;
-                let suivant = self.noeud(point3(p, y(p, a)))?;
-                self.arete(prec, suivant, GenreArete::Trottoir, Some(troncon), None)?;
-                prec = suivant;
-            }
-        }
-        Ok((premier, prec))
+        let mut bouts: Option<(u32, u32)> = None;
+        parcourir_ligne(ligne, abscisses, profil, terrain, PAS_TROTTOIR_M, |p| {
+            let suivant = self.noeud(p)?;
+            bouts = Some(match bouts {
+                None => (suivant, suivant),
+                Some((premier, prec)) => {
+                    self.arete(prec, suivant, GenreArete::Trottoir, Some(troncon), None)?;
+                    (premier, suivant)
+                }
+            });
+            Ok(())
+        })?;
+        bouts.ok_or_else(|| format!("trottoir vide (tronçon {troncon})"))
     }
 
     fn obstacle(&self, a: [f64; 3], b: [f64; 3], passage: bool) -> Option<Obstacle> {
@@ -709,28 +676,12 @@ impl Constructeur<'_> {
     }
 }
 
-/// Index en grille de polygones, avec leur intervalle d'altitude.
+/// Index en grille de polygones, avec leur intervalle d'altitude. Le numéro d'un polygone est celui de la grille.
 #[derive(Default)]
 struct IndexPolygones {
+    grille: Grille,
     polygones: Vec<Vec<P2>>,
-    bornes: Vec<[P2; 2]>,
     niveaux: Vec<[f64; 2]>,
-    cases: HashMap<(i64, i64), Vec<u32>>,
-    grands: Vec<u32>,
-    entrees: usize,
-}
-
-fn case(p: P2) -> (i64, i64) {
-    (
-        (p[0] / CELLULE_M).floor() as i64,
-        (p[1] / CELLULE_M).floor() as i64,
-    )
-}
-
-fn nb_cases(c0: (i64, i64), c1: (i64, i64)) -> u128 {
-    let nx = (i128::from(c1.0) - i128::from(c0.0) + 1).max(0) as u128;
-    let nz = (i128::from(c1.1) - i128::from(c0.1) + 1).max(0) as u128;
-    nx * nz
 }
 
 impl IndexPolygones {
@@ -739,30 +690,14 @@ impl IndexPolygones {
             return Ok(());
         }
         let (a, b) = polygone::englobant(&poly);
-        if ![a[0], a[1], b[0], b[1]].iter().all(|v| v.is_finite()) {
-            return Err("polygone aux coordonnées non finies".into());
-        }
-        let i = self.polygones.len() as u32;
-        let (c0, c1) = (case(a), case(b));
-        let nb = nb_cases(c0, c1);
-        if nb > MAX_CASES_PAR_POLYGONE {
-            if self.grands.len() >= limites.grands_polygones {
-                return Err(format!("plus de {} grands polygones", limites.grands_polygones));
-            }
-            self.grands.push(i);
-        } else {
-            self.entrees += nb as usize;
-            if self.entrees > limites.entrees_index {
-                return Err(format!("index : plus de {} entrées", limites.entrees_index));
-            }
-            for x in c0.0..=c1.0 {
-                for z in c0.1..=c1.1 {
-                    self.cases.entry((x, z)).or_default().push(i);
-                }
-            }
-        }
+        let plafonds = PlafondsGrille {
+            entrees: limites.entrees_index,
+            grands: limites.grands_polygones,
+        };
+        self.grille
+            .ajouter(a, b, plafonds)
+            .map_err(|e| format!("polygones : {e}"))?;
         self.polygones.push(poly);
-        self.bornes.push([a, b]);
         self.niveaux.push(niveau);
         Ok(())
     }
@@ -771,35 +706,14 @@ impl IndexPolygones {
     fn coupe(&self, a: P2, b: P2, h: [f64; 2]) -> bool {
         let bas = [a[0].min(b[0]), a[1].min(b[1])];
         let haut = [a[0].max(b[0]), a[1].max(b[1])];
-        let teste = |i: u32| -> bool {
+        self.grille.trouve(bas, haut, |i| {
             let i = i as usize;
-            let [pa, pb] = self.bornes[i];
-            if pb[0] < bas[0] || pa[0] > haut[0] || pb[1] < bas[1] || pa[1] > haut[1] {
-                return false;
-            }
             let [h0, h1] = self.niveaux[i];
             if h[1] < h0 - MARGE_NIVEAU_M || h[0] > h1 + MARGE_NIVEAU_M {
                 return false;
             }
             segment_coupe_polygone(a, b, &self.polygones[i])
-        };
-        if self.grands.iter().any(|&i| teste(i)) {
-            return true;
-        }
-        let (c0, c1) = (case(bas), case(haut));
-        if nb_cases(c0, c1) > MAX_CASES_PAR_POLYGONE {
-            return (0..self.polygones.len() as u32).any(teste);
-        }
-        for x in c0.0..=c1.0 {
-            for z in c0.1..=c1.1 {
-                if let Some(v) = self.cases.get(&(x, z))
-                    && v.iter().any(|&i| teste(i))
-                {
-                    return true;
-                }
-            }
-        }
-        false
+        })
     }
 }
 
@@ -826,33 +740,6 @@ fn niveaux_profil(p: &ProfilLong, a0: f64, a1: f64) -> [f64; 2] {
         }
     }
     [bas, haut]
-}
-
-fn direction(a: P2, b: P2) -> Option<P2> {
-    let l = mcf_geo::distance(a, b);
-    (l > 1e-9).then(|| [(b[0] - a[0]) / l, (b[1] - a[1]) / l])
-}
-
-fn lerp(a: P2, b: P2, t: f64) -> P2 {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
-}
-
-fn point3(p: P2, y: f64) -> [f64; 3] {
-    [p[0], y, p[1]]
-}
-
-/// Distance 3D. Seulement `- × + sqrt` : mêmes bits sous Windows et Linux.
-fn distance3(a: [f64; 3], b: [f64; 3]) -> f64 {
-    let (dx, dy, dz) = (b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-    (dx * dx + dy * dy + dz * dz).sqrt()
-}
-
-/// SplitMix64 : un tirage déterministe par graine.
-fn splitmix64(graine: u64) -> u64 {
-    let mut z = graine.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
 }
 
 /// Entrée du tas des recherches : la plus petite clé sort la première, puis le plus petit numéro de nœud.

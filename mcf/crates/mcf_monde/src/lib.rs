@@ -7,13 +7,16 @@
 //! (B-01), marqueurs de jeu (B-02), quartiers et zones typées (B-08), sol à plusieurs niveaux et collisions (B-03,
 //! étape a : `sol_sous`, `rayon`, `terrain_troue`, `collisions_bloc` ; étape b : maillages `-col` des bâtiments modélisés,
 //! lus par [`glb`], portes à part avec `ouvrants`), graphe des piétons (B-07 : trottoirs, coins, passages, plus court
-//! chemin, destination tirée d'une graine).
+//! chemin, destination tirée d'une graine), graphe de circulation (B-06 : voies par sens, mouvements aux carrefours,
+//! priorités, feux, voie la plus proche, voies d'un bloc).
 //!
 //! Modèle de permissions : `mcf_monde` lit une carte (et son dossier) ; il n'écrit rien, n'ouvre aucune connexion et
 //! ne garde aucune donnée de joueur. Menaces : voir la spec (fichiers piégés : validation de `mcf_carte` reprise
 //! telle quelle, clés JSON en double refusées, plafonds de la table des correspondances).
 
+mod circulation;
 mod collisions;
+mod commun;
 mod eau;
 pub mod glb;
 mod marqueurs;
@@ -28,6 +31,11 @@ mod routes;
 #[cfg(feature = "vehicule")]
 mod vehicule;
 
+pub use circulation::{
+    BilanCirculation, BrasCirculation, CarrefourCirculation, GenreMouvement, GrapheCirculation,
+    LimitesCirculation, MODELE_FEU, Mouvement, OptionsCirculation, PAS_VOIE_M, Priorite, RAYON_FEU_M,
+    RAYON_PROCHE_MAX_M, RegleClasse, ReglesClasse, Sens, Voie, VoieId, VoieProche,
+};
 pub use collisions::{
     CELLULE_COLLISION_M, COS_PENTE_SOL_MAX, CollisionsBloc, ContactSol, Impact, Limites, MARGE_PERCAGE_M,
     MAX_BLOCS_PAR_TRIANGLE, OuvrantCollision, PROFONDEUR_CAVITE_M, Role, Roles, SourceSol, TriangleCollision,

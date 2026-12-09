@@ -11,6 +11,7 @@ use mcf_carte::routes_peintes::DessinRoutes;
 use mcf_carte::{Carte, EmpreinteContenu, Id, Manifeste};
 use mcf_geo::P2;
 
+use crate::circulation::{Entrees as EntreesCirculation, GrapheCirculation, OptionsCirculation};
 use crate::collisions::{
     Collisions, CollisionsBloc, ContactSol, Impact, Limites, OuvrantCollision, Roles, SourceSol,
     TriangleCollision,
@@ -39,6 +40,8 @@ pub struct Options {
     pub racine_modeles: Option<PathBuf>,
     /// Plafonds du graphe des piétons (B-07, refus explicite au-delà).
     pub pietons: LimitesPietons,
+    /// Graphe de circulation (B-06) : plafonds (refus explicite au-delà) et règles par classe.
+    pub circulation: OptionsCirculation,
 }
 
 /// Refus de construire un monde.
@@ -88,6 +91,9 @@ pub enum ErreurMonde {
     /// Graphe des piétons refusé (plafond de [`LimitesPietons`] dépassé, carte piégée).
     #[error("graphe des piétons refusé : {0}")]
     Pietons(String),
+    /// Graphe de circulation refusé (règle invalide, plafond de [`crate::LimitesCirculation`] dépassé).
+    #[error("graphe de circulation refusé : {0}")]
+    Circulation(String),
 }
 
 /// Collection d'un élément identifié de la carte.
@@ -181,6 +187,7 @@ pub struct Monde {
     quartiers: IndexQuartiers,
     collisions: Collisions,
     pietons: GraphePietons,
+    circulation: GrapheCirculation,
     revision: u64,
 }
 
@@ -320,6 +327,21 @@ impl Monde {
             &options.pietons,
         )
         .map_err(ErreurMonde::Pietons)?;
+        let circulation = GrapheCirculation::construire(
+            &EntreesCirculation {
+                reseau: &carte.reseau,
+                geo: &derive.geo,
+                altitudes: &derive.altitudes,
+                profils: &carte.manifeste.profils,
+                decor: &carte.decor,
+                terrain: &terrain,
+                origine: terrain.origine,
+                cote_bloc_m: cote_bloc,
+                nb_blocs,
+            },
+            &options.circulation,
+        )
+        .map_err(ErreurMonde::Circulation)?;
         Ok(Monde {
             manifeste: carte.manifeste.clone(),
             terrain,
@@ -333,11 +355,18 @@ impl Monde {
             quartiers,
             collisions,
             pietons,
+            circulation,
             revision: REVISION.fetch_add(1, Ordering::Relaxed) + 1,
         })
     }
 
     // --- Informations
+
+    /// Graphe de circulation (B-06) : voies, mouvements aux carrefours, priorités, feux ; voie la plus proche et
+    /// voies d'un bloc.
+    pub fn circulation(&self) -> &GrapheCirculation {
+        &self.circulation
+    }
 
     /// Graphe des piétons (B-07) : trottoirs, coins, passages ; plus court chemin et destination tirée d'une graine.
     pub fn pietons(&self) -> &GraphePietons {

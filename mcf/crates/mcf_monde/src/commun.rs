@@ -147,16 +147,6 @@ pub(crate) fn nb_cases(c0: (i64, i64), c1: (i64, i64)) -> u128 {
 }
 
 impl Grille {
-    /// Nombre d'éléments.
-    pub(crate) fn len(&self) -> usize {
-        self.bornes.len()
-    }
-
-    /// Rectangle englobant de l'élément `i`.
-    pub(crate) fn bornes(&self, i: u32) -> [P2; 2] {
-        self.bornes[i as usize]
-    }
-
     /// Ajoute un élément de rectangle `[bas, haut]` ; renvoie son numéro. Refus si une coordonnée n'est pas finie
     /// ou si un plafond est dépassé.
     pub(crate) fn ajouter(&mut self, bas: P2, haut: P2, plafonds: PlafondsGrille) -> Result<u32, String> {
@@ -207,7 +197,7 @@ impl Grille {
         }
         let (c0, c1) = (case(bas), case(haut));
         if nb_cases(c0, c1) > MAX_CASES_PAR_ELEMENT {
-            return (0..self.bornes.len() as u32).any(filtre);
+            return (0..self.bornes.len() as u32).any(&mut filtre);
         }
         for x in c0.0..=c1.0 {
             for z in c0.1..=c1.1 {

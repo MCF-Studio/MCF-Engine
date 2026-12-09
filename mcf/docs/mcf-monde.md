@@ -689,7 +689,9 @@ s'écrit à l'octet près comme avant (empreinte B-01 inchangée).
 Validation stricte (`Reseau::valider`) : `voies` hors bornes → carte refusée ; règle inconnue → refus de serde.
 Une scission de tronçon garde `sens_unique` et `voies` sur les deux moitiés.
 
-### Défauts par classe (`ReglesClasse`, dans `Options::circulation`, à revoir avec Game : G-58)
+### Défauts par classe (`ReglesClasse`, dans `Options::circulation.regles`, à revoir avec Game : G-58)
+
+Les plafonds sont dans `Options::circulation.limites` (`LimitesCirculation`).
 
 | Classe | Voies par sens | km/h | Rang de priorité |
 | --- | --- | --- | --- |
@@ -754,7 +756,8 @@ impl GrapheCirculation {
     pub fn mouvements(&self) -> &[Mouvement];     // de, vers (voies), noeud, genre, priorite, points, longueur_m
     pub fn sortants(&self, voie: u32) -> impl Iterator<Item = u32>;   // mouvements qui partent de la voie
     pub fn entrants(&self, voie: u32) -> impl Iterator<Item = u32>;
-    pub fn carrefour(&self, noeud: Id) -> Option<&CarrefourCirculation>; // regle, feux, priorité par bras
+    pub fn carrefour(&self, noeud: Id) -> Option<&CarrefourCirculation>; // regle, feux, phases, priorité par bras
+    pub fn carrefours(&self) -> impl Iterator<Item = &CarrefourCirculation>; // ordre des `Id`
     pub fn voie_proche(&self, p: [f64; 3], rayon_m: f64) -> Option<VoieProche>; // voie, abscisse_m, distance_m
     pub fn voies_du_bloc(&self, bloc: BlocId) -> &[u32];
     pub fn bilan(&self) -> &BilanCirculation;
