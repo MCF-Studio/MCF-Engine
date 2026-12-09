@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use mcf_carte::peinture::{Peinture, Surface};
 use mcf_carte::relief::{BLOC_TERRAIN, Relief};
 use mcf_carte::routes_peintes::DessinRoutes;
-use mcf_carte::{Carte, Id, Manifeste};
+use mcf_carte::{Carte, EmpreinteContenu, Id, Manifeste};
 use mcf_geo::P2;
 
 use crate::eau::{Eau, GenreEau, RiviereMonde};
@@ -53,6 +53,13 @@ pub enum ErreurMonde {
     /// Dérivés de la carte non calculés (ne doit pas arriver : `depuis_carte` les calcule).
     #[error("dérivés de la carte absents")]
     DerivesAbsents,
+    /// Empreinte du dossier impossible à calculer (lien, nom non portable, plafond, lecture).
+    #[error("{0}")]
+    Empreinte(String),
+    /// Le dossier a changé pendant l'ouverture (éditeur qui enregistre en même temps) : le monde chargé ne
+    /// correspondrait pas à son empreinte.
+    #[error("carte modifiée pendant l'ouverture : recommencer quand l'enregistrement est fini")]
+    CarteModifiee,
 }
 
 /// Collection d'un élément identifié de la carte.
@@ -141,6 +148,7 @@ pub struct Monde {
     rivieres: Vec<RiviereMonde>,
     ids: BTreeMap<Id, GenreId>,
     correspondances: BTreeMap<Id, Option<Id>>,
+    empreinte: Option<EmpreinteContenu>,
     revision: u64,
 }
 
@@ -189,11 +197,20 @@ fn recenser_ids(carte: &Carte) -> Result<BTreeMap<Id, GenreId>, ErreurMonde> {
 }
 
 impl Monde {
-    /// Ouvre un dossier de projet (validation stricte de `mcf_carte`, table des correspondances comprise) et
-    /// construit le monde.
+    /// Ouvre un dossier de projet pour le jeu (validation stricte de `mcf_carte`, table des correspondances
+    /// comprise), construit le monde et calcule son empreinte ([`Monde::empreinte_contenu`]). Rien n'est lu dans
+    /// `exports/` ni `references/` (`Carte::ouvrir_pour_jeu`). L'empreinte est calculée avant et après la lecture :
+    /// si le dossier a changé entre les deux, refus ([`ErreurMonde::CarteModifiee`]).
     pub fn ouvrir(dossier: &Path, options: &Options) -> Result<Monde, ErreurMonde> {
-        let mut carte = Carte::ouvrir(dossier).map_err(ErreurMonde::Carte)?;
-        Self::depuis_carte(&mut carte, options)
+        let avant = mcf_carte::empreinte_dossier(dossier).map_err(ErreurMonde::Empreinte)?;
+        let mut carte = Carte::ouvrir_pour_jeu(dossier).map_err(ErreurMonde::Carte)?;
+        let mut monde = Self::depuis_carte(&mut carte, options)?;
+        let apres = mcf_carte::empreinte_dossier(dossier).map_err(ErreurMonde::Empreinte)?;
+        if apres != avant {
+            return Err(ErreurMonde::CarteModifiee);
+        }
+        monde.empreinte = Some(avant);
+        Ok(monde)
     }
 
     /// Construit depuis une carte déjà ouverte (l'éditeur : pas de relecture du disque, sauf la table des
@@ -229,6 +246,7 @@ impl Monde {
             rivieres,
             ids,
             correspondances,
+            empreinte: None,
             revision: REVISION.fetch_add(1, Ordering::Relaxed) + 1,
         })
     }
@@ -249,6 +267,14 @@ impl Monde {
     /// Niveau de la mer (m), s'il y en a une.
     pub fn niveau_eau(&self) -> Option<f64> {
         self.manifeste.niveau_eau_m
+    }
+
+    /// Empreinte du contenu de la carte (SHA-256, format v1 de `mcf_carte::empreinte`), comparée par le client et
+    /// le serveur à la connexion. `Some` pour un monde ouvert depuis le disque ([`Monde::ouvrir`]) ; `None` pour un
+    /// monde construit depuis une carte en mémoire ([`Monde::depuis_carte`], l'éditeur), dont le contenu peut
+    /// différer du disque.
+    pub fn empreinte_contenu(&self) -> Option<&EmpreinteContenu> {
+        self.empreinte.as_ref()
     }
 
     /// Révision : différente pour chaque monde construit par ce processus.

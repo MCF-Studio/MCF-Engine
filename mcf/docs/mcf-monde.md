@@ -214,7 +214,7 @@ Changements dans `mcf_carte` :
   rivière, grotte, bâtiment, décor) et `Id` nul refusés à la construction du monde, pas à l'ouverture de la carte
   (l'éditeur ouvre toujours une carte ancienne).
 
-Pas fait à l'étape 1 : `empreinte_contenu()` (hachage du projet, avec le serveur à l'étape 5), tests de la règle 1
+Pas fait à l'étape 1 : `empreinte_contenu()` (fait ensuite, voir « B-01 » plus bas), tests de la règle 1
 pour chaque opération de l'éditeur, index des rivières (parcours linéaire, peu de rivières aujourd'hui), objets des
 calques `.mcfmap`.
 
@@ -240,3 +240,24 @@ Mesures brutes (carte du jeu, 32 × 32 km, pas de 4 m, profil dev `opt-level = 1
 Reste pour la partie 2 : revêtement des routes et peinture du sol dans `mcf_monde::rendu` (tableaux de textures,
 tampon des routes par tuile, carte de peinture, matériau `mcf_meteo::MateriauMeteo`), lus depuis `Monde` pour le jeu
 et depuis la carte en cours d'édition pour l'éditeur. Grottes : à brancher quand `Monde` les porte (étape 2).
+
+## B-01 : empreinte du contenu (2026-12-09, besoin B-01 du doc 26 du jeu)
+
+- `mcf_carte::empreinte_dossier(dossier) -> EmpreinteContenu { sha256, fichiers, octets }` (module
+  `mcf_carte::empreinte`, `sha2` déjà dans l'arbre). `hex()` / `Display` : 64 caractères hexadécimaux minuscules.
+- Format v1, le même sur Windows et Linux : tous les fichiers du dossier sauf les dossiers de premier niveau
+  `exports/` et `references/` (sans casse ASCII) et les fichiers du système (`Thumbs.db`, `desktop.ini`,
+  `.DS_Store`) ; dossiers vides ignorés ; chemin relatif UTF-8 avec `/`, ordre des octets du chemin ; octets hachés :
+  `b"mcfempreinte v1 "` puis, par fichier, longueur du chemin (u64 LE), chemin, longueur du contenu (u64 LE),
+  contenu. Valeur de référence calculée par un script indépendant et vérifiée par un test (PC Windows et CI Linux).
+- Refus explicites : lien symbolique, nom non UTF-8 ou non portable, deux chemins qui ne diffèrent que par la casse,
+  plus de 200 000 fichiers, plus de 8 niveaux, plus de 64 Gio, fichier modifié pendant la lecture. Lecture en flux.
+- `Monde::ouvrir` (client, serveur) : empreinte calculée **avant et après** la lecture de la carte ; si elles
+  diffèrent, `ErreurMonde::CarteModifiee` (éditeur qui enregistre en même temps). `Monde::empreinte_contenu()` :
+  `Some` après `ouvrir`, `None` après `depuis_carte` (carte en mémoire, peut différer du disque).
+- Condition de Boss (rien d'exclu n'est lu pour le jeu) : `Monde::ouvrir` passe par `Carte::ouvrir_pour_jeu`, qui ne
+  touche pas `references/` (calques mis à part comme absents) ; `exports/` n'est lu par aucune ouverture. Test :
+  pièges dans `references/` et `exports/` → `Carte::ouvrir` (éditeur) échoue, `Monde::ouvrir` réussit avec la même
+  empreinte.
+- L'empreinte sert à la **cohérence**, pas à la sécurité (doc 26 du jeu, § 3.2) : le protocole (message d'accueil)
+  est côté jeu.

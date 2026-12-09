@@ -19,6 +19,7 @@ mod routes;
 mod vehicule;
 
 pub use eau::{Eau, GenreEau};
+pub use mcf_carte::EmpreinteContenu;
 pub use monde::{
     BlocId, COUVERTURE_DOMINANTE, Correspondance, ErreurMonde, GenreId, Monde, Options,
     PROFONDEUR_PEU_PROFONDE_M,
