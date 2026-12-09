@@ -1158,23 +1158,24 @@ fn jeu_marqueur(ui: &mut egui::Ui, projet: &mut Projet, id: mcf_carte::Id, m: &m
             modifier_marqueur(projet, id, "Type d'un marqueur", |x| x.genre = genre);
         }
     });
-    let _ = ui.horizontal(|ui| {
-        ui.label("Lacet");
-        if let Some(l) = reglage(
-            ui,
-            egui::Id::new(("lacet_marqueur", id)),
-            m.lacet_deg,
-            0.0..=359.99,
-            " °",
-            1.0,
-        ) {
-            modifier_marqueur(projet, id, "Lacet d'un marqueur", |x| {
-                x.lacet_deg = l.rem_euclid(360.0);
-            });
-        }
-    })
-    .response
-    .on_hover_text("Rotation autour de la verticale ; à 0 °, l'avant regarde vers le sud (+Z).");
+    let _ = ui
+        .horizontal(|ui| {
+            ui.label("Lacet");
+            if let Some(l) = reglage(
+                ui,
+                egui::Id::new(("lacet_marqueur", id)),
+                m.lacet_deg,
+                0.0..=359.99,
+                " °",
+                1.0,
+            ) {
+                modifier_marqueur(projet, id, "Lacet d'un marqueur", |x| {
+                    x.lacet_deg = l.rem_euclid(360.0);
+                });
+            }
+        })
+        .response
+        .on_hover_text("Rotation autour de la verticale ; à 0 °, l'avant regarde vers le sud (+Z).");
     ui.label(format!("Propriétés ({}/{MAX_PROPRIETES})", m.proprietes.len()));
     for (cle, valeur) in &m.proprietes {
         ui.horizontal(|ui| {
