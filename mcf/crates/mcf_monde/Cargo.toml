@@ -14,7 +14,8 @@ default = ["vehicule"]
 vehicule = ["dep:mcf_vehicule", "dep:bevy"]
 # Rendu du terrain (maillages, tuiles fines autour de l'œil) et de son revêtement (routes, peinture : matériau
 # météo de `mcf_meteo`, le même que l'éditeur) : module `rendu`, étape 3 de la spec.
-rendu = ["dep:bevy", "bevy/3d_bevy_render", "dep:mcf_meteo", "mcf_meteo/rendu"]
+# jpeg : textures .jpg du décor et des bâtiments (Poly Haven), refusées sans elle (constaté sur la carte du jeu).
+rendu = ["dep:bevy", "bevy/3d_bevy_render", "bevy/jpeg", "dep:mcf_meteo", "mcf_meteo/rendu"]
 
 [dependencies]
 mcf_carte.workspace = true
@@ -33,6 +34,8 @@ mcf_meteo = { workspace = true, optional = true }
 [dev-dependencies]
 # Exemple `voir_monde` (fenêtre, lumière, capture).
 bevy = { workspace = true, features = ["3d"] }
+# Exemple `voir_monde` : somme des triangles des diagnostics de rendu (crate du dépôt, déjà dans l'arbre).
+mcf_bench = { workspace = true }
 
 [[example]]
 name = "voir_monde"

@@ -24,7 +24,7 @@ pub(crate) struct Modeles {
     fiches: BTreeMap<String, (Fiche, Arc<Vec<MaillageCol>>)>,
 }
 
-fn pas_lien(chemin: &Path) -> Result<std::fs::Metadata, String> {
+pub(crate) fn pas_lien(chemin: &Path) -> Result<std::fs::Metadata, String> {
     let m = std::fs::symlink_metadata(chemin).map_err(|e| format!("{} : {e}", chemin.display()))?;
     if m.file_type().is_symlink() {
         return Err(format!("{} : lien symbolique refusé", chemin.display()));
@@ -80,15 +80,20 @@ impl Modeles {
     pub(crate) fn fiche(&self, id: &str) -> Option<&(Fiche, Arc<Vec<MaillageCol>>)> {
         self.fiches.get(id)
     }
+
+    /// Fiches lues (celles de la carte), sans leurs maillages : gardées par le monde pour le rendu (B-05).
+    pub(crate) fn fiches(&self) -> BTreeMap<String, Fiche> {
+        self.fiches
+            .iter()
+            .map(|(id, (f, _))| (id.clone(), f.clone()))
+            .collect()
+    }
 }
 
-/// Lit les `-col` du modèle `fichier` (chemin `fichier_sur`, validé par le catalogue).
-fn lire_modele(
-    racine: &Path,
-    racine_reelle: &Path,
-    fichier: &str,
-    limites: &LimitesGlb,
-) -> Result<Vec<MaillageCol>, String> {
+/// Fichier `fichier` (chemin relatif déjà validé : segments sûrs, séparés par `/`) sous `racine` : aucun segment
+/// n'est un lien, le dernier est un fichier ordinaire, et le chemin résolu reste dans `racine_reelle` (la racine
+/// résolue). Rend le chemin résolu. La racine elle-même est donnée par l'hôte : elle peut être un lien.
+pub(crate) fn fichier_confine(racine: &Path, racine_reelle: &Path, fichier: &str) -> Result<PathBuf, String> {
     let mut chemin = PathBuf::from(racine);
     let mut meta = None;
     for segment in fichier.split('/') {
@@ -104,6 +109,18 @@ fn lire_modele(
     if !reel.starts_with(racine_reelle) {
         return Err(format!("{} : hors de la racine des modèles", chemin.display()));
     }
+    Ok(reel)
+}
+
+/// Lit les `-col` du modèle `fichier` (chemin `fichier_sur`, validé par le catalogue).
+fn lire_modele(
+    racine: &Path,
+    racine_reelle: &Path,
+    fichier: &str,
+    limites: &LimitesGlb,
+) -> Result<Vec<MaillageCol>, String> {
+    let reel = fichier_confine(racine, racine_reelle, fichier)?;
+    let chemin = &reel;
     let mut f = std::fs::File::open(&reel).map_err(|e| format!("{} : {e}", chemin.display()))?;
     let taille = f
         .metadata()

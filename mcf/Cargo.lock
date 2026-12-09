@@ -5814,6 +5814,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "libm",
+ "mcf_bench",
  "mcf_carte",
  "mcf_geo",
  "mcf_meteo",

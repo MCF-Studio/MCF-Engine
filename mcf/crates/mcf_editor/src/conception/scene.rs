@@ -15,17 +15,16 @@ use bevy::{
 };
 use mcf_carte::{
     Revisions,
-    gabarits::Famille,
     relief::{self, Relief},
 };
-use mcf_geo::{Maillage, P2, polygone};
+use mcf_geo::{Maillage, P2};
 // Maillage du terrain : celui de `mcf_monde` (la 3D du terrain est dessinée par `mcf_monde::rendu`, le Plan ici).
 #[cfg(any(test, feature = "mesures"))]
 pub use mcf_monde::rendu::maillage_morceau_3d;
 pub use mcf_monde::rendu::recentrer;
 #[cfg(any(test, feature = "mesures"))]
 use mcf_monde::rendu::teinte_terrain;
-use mcf_monde::rendu::{self as monde_rendu, lin_f, tangente, tangente_sol};
+use mcf_monde::rendu::{self as monde_rendu, lin_f, tangente_sol};
 
 use super::{COUCHE_3D, COUCHE_PLAN, Edition, Projet, textures::Surfaces};
 
@@ -91,8 +90,8 @@ struct Tampon {
 
 /// Côté des morceaux du bâti (m).
 const MORCEAU_BATI_M: f64 = 512.0;
-/// Distance au-delà de laquelle la 3D ne dessine plus le bâti en blocs (m).
-pub const PORTEE_BATI_M: f32 = 4500.0;
+/// Distance au-delà de laquelle la 3D ne dessine plus le bâti en blocs (m) : la même que le jeu.
+pub const PORTEE_BATI_M: f32 = monde_rendu::bati::PORTEE_BLOC_M;
 
 /// Couleur sRGB 8 bits → couleur linéaire de sommet.
 fn lin(c: [u8; 3], a: f32) -> [f32; 4] {
@@ -545,20 +544,13 @@ pub fn maillage_morceau(
     })
 }
 
-/// Teinte des façades d'une famille (multiplie l'enduit) : la couleur du plan, désaturée et éclaircie en pastel pour
-/// rester lisible sans écraser la texture.
-fn teinte_3d(f: Famille) -> [f32; 4] {
-    let c = f.couleur_plan().map(|x| f32::from(x) / 255.0);
-    let gris = (c[0] + c[1] + c[2]) / 3.0;
-    lin_f(c.map(|x| 0.45 + 0.55 * (gris * 0.4 + x * 0.6)))
-}
-
-/// Un bloc : toit à plat + murs, posé sur le terrain (pieds enterrés jusqu'au point le plus bas).
 /// Écrase un maillage du Plan à quelques mètres d'épaisseur et le pose à `y` (l'ordre relatif est gardé).
 fn plan_au_dessus(y: f32) -> Transform {
     Transform::from_translation(Vec3::Y * y).with_scale(Vec3::new(1.0, 0.001, 1.0))
 }
 
+/// Un bloc : toit à plat + murs, posé sur le terrain (pieds enterrés jusqu'au point le plus bas). Géométrie partagée
+/// avec le jeu : `mcf_monde::rendu::bati::geometrie_bloc`.
 fn bloc(
     plan: &mut Tampon,
     toits: &mut Tampon,
@@ -567,52 +559,25 @@ fn bloc(
     terrain: &Relief,
     en_3d: bool,
 ) {
-    if b.empreinte.len() < 3 {
+    let Some(g) = monde_rendu::bati::geometrie_bloc(b, terrain) else {
         return;
-    }
-    let hs: Vec<f64> = b.empreinte.iter().map(|p| terrain.hauteur(*p)).collect();
-    // Décalage vertical : socle (vers le haut) ou bâtiment enfoncé (vers le bas, murs prolongés d'autant).
-    let bas = hs.iter().copied().fold(f64::INFINITY, f64::min) - 0.3 + b.decalage_y_m.min(0.0);
-    let sol = terrain.hauteur(b.centre()).max(bas + 0.3) + b.decalage_y_m;
-    let haut = sol + b.hauteur();
-    let toit = mcf_geo::maillage_polygone(&b.empreinte, |_| haut);
-    plan.ajouter(&toit, lin([150, 140, 132], 1.0));
+    };
+    plan.ajouter(&g.toit, lin([150, 140, 132], 1.0));
     if !en_3d {
         return;
     }
-    toits.ajouter(&toit, lin([200, 198, 194], 1.0));
-    let c = polygone::centroide(&b.empreinte);
-    let mur = teinte_3d(b.famille);
-    let n = b.empreinte.len();
-    let mut u_mur = 0.0f32;
-    for k in 0..n {
-        let (a, bb): (P2, P2) = (b.empreinte[k], b.empreinte[(k + 1) % n]);
-        let (dx, dz) = ((bb[0] - a[0]) as f32, (bb[1] - a[1]) as f32);
-        let mut normale = Vec3::new(dz, 0.0, -dx).normalize_or_zero();
-        let milieu = Vec3::new(
-            ((a[0] + bb[0]) * 0.5 - c[0]) as f32,
-            0.0,
-            ((a[1] + bb[1]) * 0.5 - c[1]) as f32,
-        );
-        if normale.dot(milieu) < 0.0 {
-            normale = -normale;
-        }
-        let p = |q: P2, y: f64| Vec3::new(q[0] as f32, y as f32, q[1] as f32);
-        let quad = [p(a, bas), p(bb, bas), p(bb, haut), p(a, haut)];
-        // Texture : u le long du mur (continu d'un mur au suivant), v vers le bas (haut de l'image en haut du mur).
-        let (u0, u1) = (u_mur, u_mur + Vec2::new(dx, dz).length());
-        u_mur = u1;
-        let (vb, vh) = (-(bas as f32), -(haut as f32));
-        let uv = [
-            Vec2::new(u0, vb),
-            Vec2::new(u1, vb),
-            Vec2::new(u1, vh),
-            Vec2::new(u0, vh),
-        ];
-        let tan = tangente(normale, (quad[1] - quad[0]).normalize_or_zero(), Vec3::NEG_Y);
+    toits.ajouter(&g.toit, lin([200, 198, 194], 1.0));
+    let teinte = monde_rendu::bati::teinte_facade(b.famille);
+    for mur in &g.murs {
         for k in [[0, 1, 2], [0, 2, 3]] {
             // Murs : 3D seulement (vus de dessus, ils n'ont pas d'épaisseur).
-            murs.triangle(k.map(|i| quad[i]), k.map(|i| uv[i]), normale, tan, mur);
+            murs.triangle(
+                k.map(|i| mur.coins[i]),
+                k.map(|i| mur.uv[i]),
+                mur.normale,
+                mur.tangente,
+                teinte,
+            );
         }
     }
 }

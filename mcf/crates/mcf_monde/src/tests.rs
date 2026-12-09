@@ -156,6 +156,55 @@ fn identifiants_uniques_entre_collections() {
 }
 
 #[test]
+fn bati_et_decor_gardes_pour_le_rendu() {
+    let mut c = carte_de_test::construire().expect("carte");
+    let (a, b) = c.manifeste.bornes();
+    let centre = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+    let (chene, inconnu) = (Id::nouveau(), Id::nouveau());
+    c.decor
+        .insert(chene, mcf_carte::ObjetDecor::nouveau("chene", centre, 30.0));
+    c.decor
+        .insert(inconnu, mcf_carte::ObjetDecor::nouveau("inconnu", centre, 0.0));
+    // Sans racines : bâti et décor gardés tels quels, aucun modèle connu.
+    let m = monde(&mut c);
+    assert_eq!(m.batiments(), &c.batiments);
+    assert_eq!(m.decor(), &c.decor);
+    assert_eq!(m.fichier_decor("chene"), None);
+    assert!(m.modeles_decor_absents().is_empty());
+    assert!(m.fiche("maison_a").is_none());
+    // Avec la bibliothèque du décor : le modèle présent est trouvé, l'inconnu est listé sans refuser le monde.
+    let d = dossier_test("decor");
+    fs::create_dir_all(d.join(DOSSIER_BIBLIOTHEQUE).join("arbres")).expect("dossier");
+    fs::write(
+        d.join(FICHIER_BIBLIOTHEQUE),
+        r#"{"format":"mcfbibliotheque","version":1,"sections":[{"id":"nature","nom":"Nature","icone":"",
+        "familles":[{"id":"arbres","nom":"Arbres","objets":[{"id":"chene","nom":"Chêne",
+        "fichier":"arbres/chene.glb","mots":[]}]}]}]}"#,
+    )
+    .expect("catalogue");
+    fs::write(
+        d.join(DOSSIER_BIBLIOTHEQUE).join("arbres").join("chene.glb"),
+        b"x",
+    )
+    .expect("modèle");
+    let options = Options {
+        racine_decor: Some(d.clone()),
+        ..Options::default()
+    };
+    let m = Monde::depuis_carte(&mut c, &options).expect("monde avec décor");
+    assert_eq!(m.fichier_decor("chene"), Some("arbres/chene.glb"));
+    assert_eq!(m.fichier_decor("inconnu"), None);
+    assert!(m.modeles_decor_absents().contains("inconnu"));
+    // Catalogue illisible : refus explicite.
+    fs::write(d.join(FICHIER_BIBLIOTHEQUE), "{").expect("catalogue");
+    assert!(matches!(
+        Monde::depuis_carte(&mut c, &options),
+        Err(ErreurMonde::Decor(_))
+    ));
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
 fn correspondances_lues_et_suivies() {
     let mut c = carte_de_test::construire().expect("carte");
     let d = dossier_test("correspondances");

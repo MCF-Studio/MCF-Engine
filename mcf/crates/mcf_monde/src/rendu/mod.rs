@@ -4,8 +4,10 @@
 //! - Son revêtement (routes et peinture du sol, B-04) : fonctions de [`revetement`], partagées avec l'éditeur, et
 //!   [`McfRevetementPlugin`] pour le jeu. Les deux passent par le matériau météo de `mcf_meteo`, branché par
 //!   l'emprise de chaque morceau ([`EmpriseTerrain`]).
-//! - Le bâti et le décor viennent à l'étape 4 (B-05).
+//! - Le bâti et le décor (B-05) : pose et géométrie des blocs dans [`bati`], partagées avec l'éditeur, et
+//!   [`McfBatiPlugin`] pour le jeu (blocs, modèles des bâtiments et du décor autour de l'œil du terrain).
 
+pub mod bati;
 mod maillage;
 pub mod revetement;
 mod terrain;
@@ -14,6 +16,7 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 
+pub use bati::{BatiJeu, FiltreBati, McfBatiPlugin, ReglagesBati};
 pub use maillage::{
     DecoupeMorceau, TUILE, echantillons, lin_f, maillage_morceau, maillage_morceau_3d, maillage_plan,
     morceaux_terrain, recentrer, rect_morceau, tangente, tangente_sol, teinte_terrain,

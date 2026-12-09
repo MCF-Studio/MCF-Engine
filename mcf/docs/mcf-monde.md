@@ -540,6 +540,56 @@ et depuis la carte en cours d'édition pour l'éditeur. Grottes : à brancher qu
 - **Exemple** : `cargo run -p mcf_monde --features rendu --example voir_monde -- <carte> --cible x,z --capture f.png`
   (carte en lecture seule, caméra fixe, capture puis sortie).
 
+## Étape 4 / B-05 : bâti et décor (2026-12-09)
+
+- **Données** (`mcf_monde`, sans rendu) : `Monde::batiments()`, `Monde::decor()` (par identifiant croissant),
+  `Monde::fiche(id)` (fiches lues avec `Options::racine_modeles`, seulement celles de la carte),
+  `Monde::fichier_decor(modele)` et `Monde::modeles_decor_absents()`. Nouvelle option `Options::racine_decor` :
+  dossier qui porte `bibliotheque.json` et `bibliotheque/` (la disposition des `assets` de l'éditeur).
+- **Module `mcf_monde::rendu::bati`** : pose (`rotation`, `placement_batiment`, `placement_decor`) et géométrie
+  des blocs (`geometrie_bloc`, `teinte_facade`), reprises de l'éditeur (`modeles.rs`, `decor.rs`, `scene.rs`) et
+  partagées : l'éditeur les appelle, aucun changement de comportement attendu.
+- **Jeu** : `McfBatiPlugin` (avec `McfTerrainPlugin<MondeCharge>` et `mcf_meteo::McfMateriauMeteoPlugin`).
+  - Blocs de tous les bâtiments, par cases de 512 m (un maillage de toits et un de murs par case), jusqu'à 4 500 m.
+  - Modèles `.glb` des bâtiments modélisés jusqu'à 1 400 m, puis leur bloc (fondu de 200 m entre les deux).
+  - Modèles du décor jusqu'à 600 m (fondu de 80 m).
+  - Les modèles sont créés et retirés autour de l'œil du terrain, quand il change de case (200 m pour le bâti,
+    100 m pour le décor), comme dans l'éditeur. Maillages `-col` cachés. Matériaux convertis par `mcf_meteo`.
+  - Réglages : `ReglagesBati` (dossiers des modèles et des textures dans les assets de l'hôte, filtre des mesures).
+- **Niveaux de détail** : un nœud `…_LOD1`, `…_LOD2` (jusqu'à `_LOD4`) prend sa bande de distance (bandes égales,
+  fondu croisé de 10 %). Relevé du 2026-12-09 : 892 `.glb` dans les assets de l'éditeur, seulement deux modèles
+  (les maisons Panics) ont un nœud `_LOD0`, aucun n'a de `_LOD1`. Donc aujourd'hui : distance de fin seule.
+- **Pas encore dans le jeu** : enseignes personnalisées (l'éditeur dessine le texte avec egui) : le modèle garde son
+  matériau d'origine.
+- **Exemple** : `voir_monde --assets <dossier> --bati tout|aucun|fiche:<texte>` : compte les triangles (diagnostics
+  de rendu, Vulkan et DX12), les maillages visibles et les maillages distincts visibles. Bevy ne compte pas les draw
+  calls : les maillages visibles en sont une borne haute.
+- **Modèle de permissions** : inchangé. `mcf_monde` lit la carte, la racine des modèles et la racine du décor ; il
+  n'écrit rien. Le décor n'a pas de collision : il n'entre pas dans ce que le serveur fait autorité.
+- **Menaces et mesures** :
+
+| Menace | Mesure |
+| --- | --- |
+| Catalogue de la bibliothèque piégé (énorme, chemins hors du dossier) | fichier ordinaire, pas un lien, 8 Mio au plus ; validation de `mcf_carte::Bibliotheque` (bornes, `chemin_sur`) ; refus explicite du monde (`ErreurMonde::Decor`) |
+| Modèle de décor qui sort du dossier (lien, jonction, `..`) | chaque segment sous `bibliotheque/` vérifié (pas un lien), chemin résolu confiné ; sinon le modèle est absent (listé), le monde s'ouvre |
+| Modèle de décor absent ou inconnu | l'objet n'est pas affiché, l'identifiant est listé (`modeles_decor_absents`) : pas de refus, car le décor n'a pas de collision |
+| `.glb` piégé chargé par Bevy pour l'affichage | même lecteur glTF de Bevy que l'éditeur ; les collisions ne passent jamais par lui (`mcf_monde::glb`, plafonné) |
+
+- **Mesures brutes (2026-12-09, PC d'Aroun : Ryzen 7 3700X, RTX 3060 Ti, Vulkan ; `voir_monde` release, 19cff6092)** :
+  carte du jeu, place de Kavala (`--cible -11145,8371 --recul 150 --hauteur 70`), image 600, moyenne des 120
+  dernières images. Monde ouvert en 0,45 s ; 13 bâtiments (tous modélisés), 303 objets de décor (0 modèle absent).
+
+| `--bati` | Temps d'image | Triangles | Maillages visibles (distincts) | Pic mémoire du processus |
+| --- | --- | --- | --- | --- |
+| `aucun` | 6,95 ms | 75 933 | 11 (11) | non mesuré |
+| `tout` (13 modèles, 303 décors) | 9,22 ms | 354 760 | 1 295 (311) | 512 Mo (relevé toutes les 2 s, sans doute sous-estimé) |
+| `fiche:panics` (4 maisons Panics) | 6,94 ms | 197 931 | 296 (144) | 1 955 Mo |
+
+  Limite : 6,95 ms ≈ 144 images/s, la fréquence de l'écran (synchronisation verticale probable) : un coût sous ce
+  plafond ne se voit pas (cas `aucun` et `fiche:panics`). Le pic de `tout` (512 Mo) est plus bas que celui de
+  `fiche:panics` (1 955 Mo) qui en est une partie : le relevé toutes les 2 s a manqué le pic, chiffre peu fiable.
+  Défaut corrigé pendant la mesure : textures `.jpg` du décor refusées sans la feature `jpeg` de Bevy (5f96701b4).
+
 ## B-01 : empreinte du contenu (2026-12-09, besoin B-01 du doc 26 du jeu)
 
 - `mcf_carte::empreinte_dossier(dossier) -> EmpreinteContenu { sha256, fichiers, octets }` (module

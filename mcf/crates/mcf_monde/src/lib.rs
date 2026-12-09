@@ -8,7 +8,8 @@
 //! étape a : `sol_sous`, `rayon`, `terrain_troue`, `collisions_bloc` ; étape b : maillages `-col` des bâtiments modélisés,
 //! lus par [`glb`], portes à part avec `ouvrants`), graphe des piétons (B-07 : trottoirs, coins, passages, plus court
 //! chemin, destination tirée d'une graine), graphe de circulation (B-06 : voies par sens, mouvements aux carrefours,
-//! priorités, feux, voie la plus proche, voies d'un bloc).
+//! priorités, feux, voie la plus proche, voies d'un bloc), bâti et décor pour le rendu (B-05 : `batiments`, `decor`,
+//! `fiche`, `fichier_decor`).
 //!
 //! Modèle de permissions : `mcf_monde` lit une carte (et son dossier) ; il n'écrit rien, n'ouvre aucune connexion et
 //! ne garde aucune donnée de joueur. Menaces : voir la spec (fichiers piégés : validation de `mcf_carte` reprise
@@ -17,6 +18,7 @@
 mod circulation;
 mod collisions;
 mod commun;
+mod decor;
 mod eau;
 pub mod glb;
 mod marqueurs;
@@ -40,6 +42,7 @@ pub use collisions::{
     CELLULE_COLLISION_M, COS_PENTE_SOL_MAX, CollisionsBloc, ContactSol, Impact, Limites, MARGE_PERCAGE_M,
     MAX_BLOCS_PAR_TRIANGLE, OuvrantCollision, PROFONDEUR_CAVITE_M, Role, Roles, SourceSol, TriangleCollision,
 };
+pub use decor::{DOSSIER_BIBLIOTHEQUE, FICHIER_BIBLIOTHEQUE};
 pub use eau::{Eau, GenreEau};
 pub use glb::LimitesGlb;
 pub use marqueurs::MarqueurMonde;

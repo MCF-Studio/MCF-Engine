@@ -1,6 +1,6 @@
 //! [`Monde`] : construction depuis une carte et requêtes sans rendu.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use mcf_carte::peinture::{Peinture, Surface};
 use mcf_carte::relief::{BLOC_TERRAIN, Relief};
 use mcf_carte::routes_peintes::DessinRoutes;
-use mcf_carte::{Carte, EmpreinteContenu, Id, Manifeste};
+use mcf_carte::{Batiment, Carte, EmpreinteContenu, Fiche, Id, Manifeste, ObjetDecor};
 use mcf_geo::P2;
 
 use crate::circulation::{Entrees as EntreesCirculation, GrapheCirculation, OptionsCirculation};
@@ -42,6 +42,10 @@ pub struct Options {
     pub pietons: LimitesPietons,
     /// Graphe de circulation (B-06) : plafonds (refus explicite au-delà) et règles par classe.
     pub circulation: OptionsCirculation,
+    /// Racine de la bibliothèque du décor ([`crate::FICHIER_BIBLIOTHEQUE`] et dossier
+    /// [`crate::DOSSIER_BIBLIOTHEQUE`], lecture seule) : chemin du modèle de chaque objet de décor, pour le rendu
+    /// (B-05). `None` : aucun modèle de décor connu ([`Monde::fichier_decor`] rend `None`).
+    pub racine_decor: Option<PathBuf>,
 }
 
 /// Refus de construire un monde.
@@ -94,6 +98,9 @@ pub enum ErreurMonde {
     /// Graphe de circulation refusé (règle invalide, plafond de [`crate::LimitesCirculation`] dépassé).
     #[error("graphe de circulation refusé : {0}")]
     Circulation(String),
+    /// Bibliothèque du décor refusée (catalogue absent, illisible ou piégé). Un modèle absent ne refuse rien.
+    #[error("bibliothèque du décor refusée : {0}")]
+    Decor(String),
 }
 
 /// Collection d'un élément identifié de la carte.
@@ -188,6 +195,10 @@ pub struct Monde {
     collisions: Collisions,
     pietons: GraphePietons,
     circulation: GrapheCirculation,
+    batiments: BTreeMap<Id, Batiment>,
+    decor: BTreeMap<Id, ObjetDecor>,
+    fiches: BTreeMap<String, Fiche>,
+    modeles_decor: crate::decor::ModelesDecor,
     revision: u64,
 }
 
@@ -342,6 +353,12 @@ impl Monde {
             &options.circulation,
         )
         .map_err(ErreurMonde::Circulation)?;
+        let fiches = modeles.as_ref().map(|m| m.fiches()).unwrap_or_default();
+        let modeles_decor = match &options.racine_decor {
+            Some(racine) => crate::decor::charger(racine, carte.decor.values().map(|o| o.modele.as_str()))
+                .map_err(ErreurMonde::Decor)?,
+            None => crate::decor::ModelesDecor::default(),
+        };
         Ok(Monde {
             manifeste: carte.manifeste.clone(),
             terrain,
@@ -356,6 +373,10 @@ impl Monde {
             collisions,
             pietons,
             circulation,
+            batiments: carte.batiments.clone(),
+            decor: carte.decor.clone(),
+            fiches,
+            modeles_decor,
             revision: REVISION.fetch_add(1, Ordering::Relaxed) + 1,
         })
     }
@@ -456,6 +477,36 @@ impl Monde {
     /// Manifeste de la carte (bornes, résolutions, niveau de la mer, profils).
     pub fn manifeste(&self) -> &Manifeste {
         &self.manifeste
+    }
+
+    // --- Bâti et décor (B-05)
+
+    /// Bâtiments de la carte, par identifiant croissant (lus par le rendu).
+    pub fn batiments(&self) -> &BTreeMap<Id, Batiment> {
+        &self.batiments
+    }
+
+    /// Objets du décor, par identifiant croissant (lus par le rendu).
+    pub fn decor(&self) -> &BTreeMap<Id, ObjetDecor> {
+        &self.decor
+    }
+
+    /// Fiche du catalogue des modèles de bâtiments : seulement celles que la carte utilise, et seulement si le monde
+    /// est construit avec [`Options::racine_modeles`]. Chemin du modèle : `fiche.fichier`, relatif à cette racine.
+    pub fn fiche(&self, id: &str) -> Option<&Fiche> {
+        self.fiches.get(id)
+    }
+
+    /// Chemin du modèle de décor `modele` (identifiant de la bibliothèque), relatif au dossier
+    /// [`crate::DOSSIER_BIBLIOTHEQUE`] (séparateur `/`). `None` : modèle inconnu, fichier absent ou refusé, ou monde
+    /// construit sans [`Options::racine_decor`].
+    pub fn fichier_decor(&self, modele: &str) -> Option<&str> {
+        self.modeles_decor.chemins.get(modele).map(String::as_str)
+    }
+
+    /// Modèles de décor demandés par la carte et introuvables (diagnostic ; vide sans [`Options::racine_decor`]).
+    pub fn modeles_decor_absents(&self) -> &BTreeSet<String> {
+        &self.modeles_decor.absents
     }
 
     // --- Sol

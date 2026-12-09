@@ -23,7 +23,7 @@ use super::{
 };
 
 /// Distance de l'œil au-delà de laquelle les modèles du décor ne sont plus affichés (m) : ce sont de petits objets.
-pub const PORTEE_DECOR_M: f32 = 600.0;
+pub const PORTEE_DECOR_M: f32 = mcf_monde::rendu::bati::PORTEE_DECOR_M;
 /// Case du chargement par zone (m).
 const PAS_ZONE_M: f32 = 100.0;
 /// Marques du Plan dessinées au plus par image.
@@ -61,7 +61,10 @@ impl Modeles {
                 .flat_map(|f| &f.objets)
                 .find(|o| o.id == id)?;
             let racine = bibliotheque::racine_assets().join(bibliotheque::DOSSIER);
-            present(&racine, &o.fichier).then(|| format!("{}/{}", bibliotheque::DOSSIER, o.fichier))
+            // Le chemin rendu est lu par `AssetServer::load` comme du texte : un `#` y ouvrirait une étiquette et Bevy
+            // chargerait un autre fichier que celui vérifié (`:` est déjà refusé par `chemin_sur`).
+            (!o.fichier.contains('#') && present(&racine, &o.fichier))
+                .then(|| format!("{}/{}", bibliotheque::DOSSIER, o.fichier))
         });
         self.0.insert(id.to_owned(), chemin.clone());
         chemin
@@ -87,23 +90,15 @@ struct Instances(HashMap<Id, (Entity, String)>);
 struct ModeleDecor;
 
 /// Rotation d'un objet : cap, puis tangage (axe X de l'objet), puis roulis (axe Z), comme les bâtiments modélisés.
+/// Code partagé avec le jeu : `mcf_monde::rendu::bati::rotation_decor`.
 pub fn rotation(o: &ObjetDecor) -> Quat {
-    let r = |deg: f64| (deg as f32).to_radians();
-    Quat::from_rotation_y(r(o.cap_deg))
-        * Quat::from_rotation_x(r(o.tangage_deg))
-        * Quat::from_rotation_z(r(o.roulis_deg))
+    mcf_monde::rendu::bati::rotation_decor(o)
 }
 
 /// Place d'un objet : posé au sol sous sa position, plus son décalage ; tourné de son cap et incliné autour de son
-/// origine (pied de l'objet) ; mis à l'échelle.
+/// origine (pied de l'objet) ; mis à l'échelle. Code partagé avec le jeu : `mcf_monde::rendu::bati::placement_decor`.
 pub fn placement(o: &ObjetDecor, sol: f64) -> Transform {
-    Transform::from_xyz(
-        o.position[0] as f32,
-        (sol + o.decalage_y_m) as f32,
-        o.position[1] as f32,
-    )
-    .with_rotation(rotation(o))
-    .with_scale(Vec3::splat(o.echelle as f32))
+    mcf_monde::rendu::bati::placement_decor(o, sol)
 }
 
 /// Œil de la caméra 3D au sol et sa hauteur.

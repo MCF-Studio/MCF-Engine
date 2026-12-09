@@ -1,0 +1,936 @@
+//! Bâti et décor (B-05, étape 4 de `mcf/docs/mcf-monde.md`).
+//!
+//! - Pose et géométrie, partagées avec l'éditeur (mêmes positions au bit près) : [`rotation`], [`placement_batiment`],
+//!   [`placement_decor`], [`geometrie_bloc`], [`teinte_facade`].
+//! - [`McfBatiPlugin`] (jeu) : blocs de tous les bâtiments, par cases de [`MORCEAU_BATI_M`], jusqu'à
+//!   [`PORTEE_BLOC_M`] ; modèles `.glb` des bâtiments modélisés jusqu'à [`PORTEE_MODELE_M`] (au-delà, leur bloc, avec
+//!   un fondu entre les deux) ; modèles du décor jusqu'à [`PORTEE_DECOR_M`]. Les modèles sont créés et retirés
+//!   autour de l'œil du terrain ([`TerrainRendu::oeil`]), comme dans l'éditeur.
+//! - Niveaux de détail : un modèle qui a des nœuds `…_LOD1` (et `…_LOD2`…) montre chaque niveau dans sa bande de
+//!   distance ([`bandes_lod`]). Sans ces nœuds (tous les modèles au 2026-12-09 : seulement `…_LOD0`), le modèle
+//!   entier disparaît à sa distance de fin.
+//! - Pas encore dans le jeu : les enseignes personnalisées (`conception/enseignes.rs` de l'éditeur, texte dessiné
+//!   par egui) ; le modèle garde son matériau d'origine.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
+use std::path::PathBuf;
+
+use bevy::{
+    asset::{AssetPath, RenderAssetUsages},
+    camera::visibility::VisibilityRange,
+    image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor},
+    math::Affine2,
+    mesh::{Indices, PrimitiveTopology},
+    prelude::*,
+    render::render_resource::TextureFormat,
+    world_serialization::WorldInstanceReady,
+};
+use mcf_carte::relief::Relief;
+use mcf_carte::{Batiment, Famille, Fiche, Id, ModelePose, ObjetDecor};
+use mcf_geo::{Maillage, P2, polygone};
+
+use super::{MondeCharge, TerrainRendu, TerrainSet, lin_f, mipmaps, recentrer, tangente, tangente_sol};
+
+/// Distance au-delà de laquelle un bâtiment modélisé laisse place à son bloc (m).
+pub const PORTEE_MODELE_M: f32 = 1400.0;
+/// Fondu entre le modèle d'un bâtiment et son bloc (m, avant [`PORTEE_MODELE_M`]).
+pub const FONDU_MODELE_M: f32 = 200.0;
+/// Distance au-delà de laquelle les modèles du décor ne sont plus affichés (m) : ce sont de petits objets.
+pub const PORTEE_DECOR_M: f32 = 600.0;
+/// Fondu de sortie des modèles du décor (m, avant [`PORTEE_DECOR_M`]).
+pub const FONDU_DECOR_M: f32 = 80.0;
+/// Distance au-delà de laquelle les blocs du bâti ne sont plus dessinés (m).
+pub const PORTEE_BLOC_M: f32 = 4500.0;
+/// Fondu de sortie des blocs (m, avant [`PORTEE_BLOC_M`]).
+pub const FONDU_BLOC_M: f32 = 400.0;
+/// Côté des cases du bâti en blocs (m) : un maillage de toits et un de murs par case.
+pub const MORCEAU_BATI_M: f64 = 512.0;
+/// Case du chargement des modèles de bâtiments (m) : la liste est refaite quand l'œil en change.
+pub const PAS_ZONE_BATI_M: f32 = 200.0;
+/// Case du chargement des modèles du décor (m).
+pub const PAS_ZONE_DECOR_M: f32 = 100.0;
+/// Niveau de détail le plus haut lu dans les noms des nœuds (`…_LOD4`) ; au-delà, le nom est ignoré.
+pub const MAX_LOD: u8 = 4;
+
+// --- Pose et géométrie (partagées avec l'éditeur)
+
+/// Orientation d'un modèle posé : cap autour de +Y, puis tangage autour de son axe X, puis roulis autour de son axe
+/// Z (`Ry · Rx · Rz`), en degrés.
+pub fn rotation(cap_deg: f64, tangage_deg: f64, roulis_deg: f64) -> Quat {
+    let r = |deg: f64| (deg as f32).to_radians();
+    Quat::from_rotation_y(r(cap_deg))
+        * Quat::from_rotation_x(r(tangage_deg))
+        * Quat::from_rotation_z(r(roulis_deg))
+}
+
+/// Orientation d'un bâtiment modélisé ([`rotation`]).
+pub fn rotation_modele(m: &ModelePose) -> Quat {
+    rotation(m.cap_deg, m.tangage_deg, m.roulis_deg)
+}
+
+/// Orientation d'un objet du décor ([`rotation`]).
+pub fn rotation_decor(o: &ObjetDecor) -> Quat {
+    rotation(o.cap_deg, o.tangage_deg, o.roulis_deg)
+}
+
+/// `Transform` du bâtiment modélisé `b` (fiche `fiche`), le sol sous son centre étant à `sol` : le centre de
+/// l'encombrement du modèle tombe sur le centre de l'empreinte, au sol plus le décalage vertical. `None` : bâtiment
+/// sans modèle.
+pub fn placement_batiment(fiche: &Fiche, b: &Batiment, sol: f64) -> Option<Transform> {
+    let rot = rotation_modele(b.modele.as_ref()?);
+    let c = b.centre();
+    let decal = rot * Vec3::new(fiche.centre_m[0] as f32, 0.0, fiche.centre_m[1] as f32);
+    let ancre = Vec3::new(c[0] as f32, (sol + b.decalage_y_m) as f32, c[1] as f32);
+    Some(Transform::from_translation(ancre - decal).with_rotation(rot))
+}
+
+/// `Transform` d'un objet du décor : posé au sol `sol` sous sa position, plus son décalage ; tourné et incliné autour
+/// de son origine (pied de l'objet) ; mis à l'échelle.
+pub fn placement_decor(o: &ObjetDecor, sol: f64) -> Transform {
+    Transform::from_xyz(
+        o.position[0] as f32,
+        (sol + o.decalage_y_m) as f32,
+        o.position[1] as f32,
+    )
+    .with_rotation(rotation_decor(o))
+    .with_scale(Vec3::splat(o.echelle as f32))
+}
+
+/// Teinte des façades d'une famille (multiplie l'enduit) : la couleur du plan, désaturée et éclaircie en pastel pour
+/// rester lisible sans écraser la texture.
+pub fn teinte_facade(f: Famille) -> [f32; 4] {
+    let c = f.couleur_plan().map(|x| f32::from(x) / 255.0);
+    let gris = (c[0] + c[1] + c[2]) / 3.0;
+    lin_f(c.map(|x| 0.45 + 0.55 * (gris * 0.4 + x * 0.6)))
+}
+
+/// Un mur d'un bloc : quadrilatère (bas gauche, bas droit, haut droit, haut gauche), coordonnées de texture (m, `u`
+/// le long du mur, `v` vers le bas), normale vers l'extérieur et tangente.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MurBloc {
+    /// Coins.
+    pub coins: [Vec3; 4],
+    /// Coordonnées de texture des coins.
+    pub uv: [Vec2; 4],
+    /// Normale (horizontale, vers l'extérieur).
+    pub normale: Vec3,
+    /// Tangente (`w` : sens de la bitangente).
+    pub tangente: [f32; 4],
+}
+
+/// Géométrie d'un bloc : toit plat et murs.
+#[derive(Debug, Clone)]
+pub struct GeometrieBloc {
+    /// Toit à plat (en haut du bâtiment).
+    pub toit: Maillage,
+    /// Murs, du bas (pieds enterrés jusqu'au point le plus bas de l'empreinte) au toit.
+    pub murs: Vec<MurBloc>,
+}
+
+/// Bloc d'un bâtiment (toit à plat et murs) posé sur `terrain` : pieds enterrés jusqu'au point le plus bas de
+/// l'empreinte, décalage vertical compris. `None` : empreinte de moins de 3 points.
+pub fn geometrie_bloc(b: &Batiment, terrain: &Relief) -> Option<GeometrieBloc> {
+    if b.empreinte.len() < 3 {
+        return None;
+    }
+    let hs: Vec<f64> = b.empreinte.iter().map(|p| terrain.hauteur(*p)).collect();
+    // Décalage vertical : socle (vers le haut) ou bâtiment enfoncé (vers le bas, murs prolongés d'autant).
+    let bas = hs.iter().copied().fold(f64::INFINITY, f64::min) - 0.3 + b.decalage_y_m.min(0.0);
+    let sol = terrain.hauteur(b.centre()).max(bas + 0.3) + b.decalage_y_m;
+    let haut = sol + b.hauteur();
+    let toit = mcf_geo::maillage_polygone(&b.empreinte, |_| haut);
+    let c = polygone::centroide(&b.empreinte);
+    let n = b.empreinte.len();
+    let mut murs = Vec::with_capacity(n);
+    let mut u_mur = 0.0f32;
+    for k in 0..n {
+        let (a, bb): (P2, P2) = (b.empreinte[k], b.empreinte[(k + 1) % n]);
+        let (dx, dz) = ((bb[0] - a[0]) as f32, (bb[1] - a[1]) as f32);
+        let mut normale = Vec3::new(dz, 0.0, -dx).normalize_or_zero();
+        let milieu = Vec3::new(
+            ((a[0] + bb[0]) * 0.5 - c[0]) as f32,
+            0.0,
+            ((a[1] + bb[1]) * 0.5 - c[1]) as f32,
+        );
+        if normale.dot(milieu) < 0.0 {
+            normale = -normale;
+        }
+        let p = |q: P2, y: f64| Vec3::new(q[0] as f32, y as f32, q[1] as f32);
+        let coins = [p(a, bas), p(bb, bas), p(bb, haut), p(a, haut)];
+        // Texture : u le long du mur (continu d'un mur au suivant), v vers le bas (haut de l'image en haut du mur).
+        let (u0, u1) = (u_mur, u_mur + Vec2::new(dx, dz).length());
+        u_mur = u1;
+        let (vb, vh) = (-(bas as f32), -(haut as f32));
+        murs.push(MurBloc {
+            coins,
+            uv: [
+                Vec2::new(u0, vb),
+                Vec2::new(u1, vb),
+                Vec2::new(u1, vh),
+                Vec2::new(u0, vh),
+            ],
+            normale,
+            tangente: tangente(normale, (coins[1] - coins[0]).normalize_or_zero(), Vec3::NEG_Y),
+        });
+    }
+    Some(GeometrieBloc { toit, murs })
+}
+
+// --- Niveaux de détail
+
+/// Niveau de détail d'un nœud d'après son nom : `…_LOD<n>` (casse indifférente), suivi au plus d'un suffixe `.<…>`
+/// (doublon de Blender, `maison_LOD1.001`). `None` : pas de niveau, ou niveau au-delà de [`MAX_LOD`].
+pub fn niveau_lod(nom: &str) -> Option<u8> {
+    let haut = nom.to_ascii_uppercase();
+    let i = haut.rfind("_LOD")?;
+    let reste = &haut[i + 4..];
+    let fin = reste.find(|c: char| !c.is_ascii_digit()).unwrap_or(reste.len());
+    let (chiffres, suite) = reste.split_at(fin);
+    if chiffres.is_empty() || chiffres.len() > 2 || !(suite.is_empty() || suite.starts_with('.')) {
+        return None;
+    }
+    chiffres.parse::<u8>().ok().filter(|n| *n <= MAX_LOD)
+}
+
+/// Bandes de distance des niveaux `0..=max` d'un modèle visible jusqu'à `portee` (m), avec un fondu de `fondu` m à
+/// la fin : bandes de même longueur, fondu croisé de 10 % de la bande à chaque passage d'un niveau au suivant.
+pub fn bandes_lod(portee: f32, fondu: f32, max: u8) -> Vec<VisibilityRange> {
+    let n = f32::from(max) + 1.0;
+    let bande = portee / n;
+    let croise = bande * 0.1;
+    (0..=max)
+        .map(|k| {
+            let debut = bande * f32::from(k);
+            let fin = bande * (f32::from(k) + 1.0);
+            let start_margin: Range<f32> = if k == 0 {
+                0.0..0.0
+            } else {
+                (debut - croise)..(debut + croise)
+            };
+            let end_margin = if k == max {
+                (portee - fondu.min(bande - croise)).max(debut + croise)..portee
+            } else {
+                (fin - croise)..(fin + croise)
+            };
+            VisibilityRange {
+                start_margin,
+                end_margin,
+                use_aabb: false,
+            }
+        })
+        .collect()
+}
+
+// --- Plugin du jeu
+
+/// Ce que le jeu affiche du bâti et du décor (mesures : avec et sans bâti, une famille de modèles seule).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum FiltreBati {
+    /// Tout : blocs, modèles des bâtiments, décor.
+    #[default]
+    Tout,
+    /// Rien.
+    Aucun,
+    /// Seulement les bâtiments modélisés dont l'identifiant de fiche contient l'un de ces textes (modèle et bloc
+    /// lointain), sans décor.
+    Fiches(Vec<String>),
+}
+
+impl FiltreBati {
+    /// Le bâtiment est-il affiché ?
+    pub fn batiment(&self, b: &Batiment) -> bool {
+        match self {
+            Self::Tout => true,
+            Self::Aucun => false,
+            Self::Fiches(f) => b
+                .modele
+                .as_ref()
+                .is_some_and(|m| f.iter().any(|x| m.fiche.contains(x.as_str()))),
+        }
+    }
+
+    /// Le décor est-il affiché ?
+    pub fn decor(&self) -> bool {
+        *self == Self::Tout
+    }
+}
+
+/// Réglages du bâti et du décor dans le jeu. Changer ces réglages refait tout.
+#[derive(Resource, Debug, Clone)]
+pub struct ReglagesBati {
+    /// Dossier des modèles de bâtiments dans les assets de l'hôte (chemins `fiche.fichier` relatifs à ce dossier ;
+    /// le même que [`crate::Options::racine_modeles`]). L'éditeur : `batiments`.
+    pub dossier_batiments: String,
+    /// Dossier des modèles du décor dans les assets de l'hôte (le dossier [`crate::DOSSIER_BIBLIOTHEQUE`] de
+    /// [`crate::Options::racine_decor`]). L'éditeur : `bibliotheque`.
+    pub dossier_decor: String,
+    /// Dossier des textures des blocs : `<dossier>/{facade,toit}/{diff,nor_gl,arm}.png`. L'éditeur : `textures`.
+    pub dossier_textures: String,
+    /// Ce qui est affiché.
+    pub filtre: FiltreBati,
+}
+
+impl Default for ReglagesBati {
+    fn default() -> Self {
+        Self {
+            dossier_batiments: "batiments".into(),
+            dossier_decor: crate::DOSSIER_BIBLIOTHEQUE.into(),
+            dossier_textures: "textures".into(),
+            filtre: FiltreBati::Tout,
+        }
+    }
+}
+
+/// État du bâti et du décor du jeu (diagnostic).
+#[derive(Resource, Default)]
+pub struct BatiJeu {
+    /// Révision du monde dont les blocs sont faits.
+    revision: Option<u64>,
+    /// Génération : croît à chaque reconstruction.
+    generation: u64,
+    materiaux: Option<MateriauxBati>,
+    /// Images en attente de mipmaps, avec le matériau à rafraîchir ensuite.
+    images: Vec<(Handle<Image>, Handle<StandardMaterial>)>,
+    zone_bati: Option<(i64, i64)>,
+    zone_decor: Option<(i64, i64)>,
+    modeles: HashMap<Id, Entity>,
+    decor: HashMap<Id, Entity>,
+    /// Modèles créés dont la scène n'est pas encore prête.
+    en_attente: HashSet<Entity>,
+    nb_blocs: usize,
+    nb_cases: usize,
+}
+
+impl BatiJeu {
+    /// Bâtiments dessinés en bloc (tous ceux du filtre : un bâtiment modélisé a aussi son bloc lointain).
+    pub fn nb_blocs(&self) -> usize {
+        self.nb_blocs
+    }
+
+    /// Cases du bâti en blocs (deux maillages au plus par case et par sorte : toits, murs).
+    pub fn nb_cases(&self) -> usize {
+        self.nb_cases
+    }
+
+    /// Modèles de bâtiments créés autour de l'œil.
+    pub fn nb_modeles_bati(&self) -> usize {
+        self.modeles.len()
+    }
+
+    /// Modèles du décor créés autour de l'œil.
+    pub fn nb_modeles_decor(&self) -> usize {
+        self.decor.len()
+    }
+
+    /// Blocs faits et scènes de tous les modèles créés prêtes.
+    pub fn pret(&self) -> bool {
+        self.revision.is_some() && self.en_attente.is_empty()
+    }
+}
+
+#[derive(Clone)]
+struct MateriauxBati {
+    toit: Handle<StandardMaterial>,
+    facade: Handle<StandardMaterial>,
+}
+
+/// Entité du bâti ou du décor du jeu (retirée quand le monde ou les réglages changent).
+#[derive(Component, Debug, Clone, Copy)]
+pub struct PartieBati;
+
+/// Racine d'un modèle posé : distance de fin et fondu.
+#[derive(Component, Debug, Clone, Copy)]
+struct ModeleMonde {
+    portee: f32,
+    fondu: f32,
+}
+
+/// Bâti et décor du jeu, lus dans [`MondeCharge`] (monde construit avec [`crate::Options::racine_modeles`] et
+/// [`crate::Options::racine_decor`] pour les modèles ; sans elles, des blocs seulement). L'hôte ajoute aussi
+/// `mcf_meteo::McfMateriauMeteoPlugin` (les modèles portent `mcf_meteo::ObjetMeteo`, comme dans l'éditeur) et
+/// [`super::McfTerrainPlugin`]`<MondeCharge>` (l'œil du terrain place les modèles).
+pub struct McfBatiPlugin;
+
+impl Plugin for McfBatiPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<ReglagesBati>()
+            .init_resource::<BatiJeu>()
+            .add_systems(
+                Update,
+                (materiaux, completer_mipmaps, construire, synchroniser)
+                    .chain()
+                    .after(TerrainSet),
+            );
+    }
+}
+
+/// Matériaux texturés des blocs (ceux de l'éditeur : façade répétée tous les 3 m, toit tous les 4 m).
+fn materiaux(
+    assets: Res<AssetServer>,
+    reglages: Res<ReglagesBati>,
+    mut etat: ResMut<BatiJeu>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    if etat.materiaux.is_some() {
+        return;
+    }
+    let mut attente = Vec::new();
+    let mut faire = |role: &str, repetition_m: f32| -> Handle<StandardMaterial> {
+        let image = |carte: &str, srgb: bool| -> Handle<Image> {
+            assets
+                .load_builder()
+                .with_settings(move |s: &mut ImageLoaderSettings| {
+                    s.is_srgb = srgb;
+                    s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                        address_mode_u: ImageAddressMode::Repeat,
+                        address_mode_v: ImageAddressMode::Repeat,
+                        mag_filter: ImageFilterMode::Linear,
+                        min_filter: ImageFilterMode::Linear,
+                        mipmap_filter: ImageFilterMode::Linear,
+                        anisotropy_clamp: 8,
+                        ..default()
+                    });
+                })
+                .load(format!("{}/{role}/{carte}.png", reglages.dossier_textures))
+        };
+        let (diff, nor, arm) = (image("diff", true), image("nor_gl", false), image("arm", false));
+        let mat = materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(diff.clone()),
+            normal_map_texture: Some(nor.clone()),
+            // ARM = occlusion (R), rugosité (G), métal (B) : la convention glTF que suit Bevy.
+            metallic_roughness_texture: Some(arm.clone()),
+            occlusion_texture: Some(arm.clone()),
+            perceptual_roughness: 1.0,
+            metallic: 0.0,
+            uv_transform: Affine2::from_scale(Vec2::splat(1.0 / repetition_m)),
+            ..default()
+        });
+        for i in [diff, nor, arm] {
+            attente.push((i, mat.clone()));
+        }
+        mat
+    };
+    let facade = faire("facade", 3.0);
+    let toit = faire("toit", 4.0);
+    etat.images = attente;
+    etat.materiaux = Some(MateriauxBati { toit, facade });
+}
+
+/// Ajoute les mipmaps aux images chargées (les PNG n'en ont pas), puis marque leur matériau modifié.
+fn completer_mipmaps(
+    mut etat: ResMut<BatiJeu>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    if etat.images.is_empty() {
+        return;
+    }
+    let mut a_rafraichir = Vec::new();
+    etat.images.retain(|(h, mat)| {
+        let Some(mut image) = images.get_mut(h) else {
+            return true;
+        };
+        let srgb = match image.texture_descriptor.format {
+            TextureFormat::Rgba8UnormSrgb => true,
+            TextureFormat::Rgba8Unorm => false,
+            autre => {
+                warn!(
+                    "bâti : texture {:?} au format {autre:?}, pas de mipmaps",
+                    h.path()
+                );
+                return false;
+            }
+        };
+        let (l, hp) = (image.width(), image.height());
+        if image.texture_descriptor.mip_level_count == 1
+            && let Some(data) = image.data.as_ref()
+            && let Some((chaine, niveaux)) = mipmaps(data, l, hp, srgb)
+        {
+            image.data = Some(chaine);
+            image.texture_descriptor.mip_level_count = niveaux;
+            a_rafraichir.push(mat.clone());
+        }
+        false
+    });
+    for mat in a_rafraichir {
+        // Accès mutable = événement « modifié » : le groupe de liaison du matériau est refait.
+        let _ = materials.get_mut(&mat);
+    }
+}
+
+/// Tampon de maillage à couleurs par sommet (toits ou murs d'une case).
+#[derive(Default)]
+struct TamponBloc {
+    pos: Vec<[f32; 3]>,
+    nor: Vec<[f32; 3]>,
+    col: Vec<[f32; 4]>,
+    /// Coordonnées de texture en mètres.
+    uv: Vec<[f32; 2]>,
+    tan: Vec<[f32; 4]>,
+    idx: Vec<u32>,
+}
+
+impl TamponBloc {
+    /// Toit : plaquage vu du dessus, comme l'éditeur.
+    fn toit(&mut self, m: &Maillage, couleur: [f32; 4]) {
+        let base = self.pos.len() as u32;
+        self.pos.extend(m.positions.iter().map(|p| p.map(|c| c as f32)));
+        let normales: Vec<[f32; 3]> = if m.normales.len() == m.positions.len() {
+            m.normales.iter().map(|n| n.map(|c| c as f32)).collect()
+        } else {
+            vec![[0.0, 1.0, 0.0]; m.positions.len()]
+        };
+        self.tan
+            .extend(normales.iter().map(|n| tangente_sol(Vec3::from_array(*n))));
+        self.nor.extend(normales);
+        self.uv
+            .extend(m.positions.iter().map(|p| [p[0] as f32, p[2] as f32]));
+        self.col.extend(std::iter::repeat_n(couleur, m.positions.len()));
+        self.idx.extend(m.indices.iter().map(|i| i + base));
+    }
+
+    /// Mur : deux triangles orientés vers sa normale.
+    fn mur(&mut self, mur: &MurBloc, couleur: [f32; 4]) {
+        for k in [[0, 1, 2], [0, 2, 3]] {
+            let p = k.map(|i| mur.coins[i]);
+            let base = self.pos.len() as u32;
+            let direct = (p[1] - p[0]).cross(p[2] - p[0]).dot(mur.normale) >= 0.0;
+            for i in k {
+                self.pos.push(mur.coins[i].to_array());
+                self.nor.push(mur.normale.to_array());
+                self.uv.push(mur.uv[i].to_array());
+                self.tan.push(mur.tangente);
+                self.col.push(couleur);
+            }
+            if direct {
+                self.idx.extend([base, base + 1, base + 2]);
+            } else {
+                self.idx.extend([base, base + 2, base + 1]);
+            }
+        }
+    }
+
+    fn vide(&self) -> bool {
+        self.idx.is_empty()
+    }
+
+    fn maillage(self) -> Mesh {
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.nor)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.col)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, self.tan)
+            .with_inserted_indices(Indices::U32(self.idx))
+    }
+}
+
+/// Case du bâti en blocs qui contient `p`.
+fn case_de(p: P2) -> (i64, i64) {
+    (
+        (p[0] / MORCEAU_BATI_M).floor() as i64,
+        (p[1] / MORCEAU_BATI_M).floor() as i64,
+    )
+}
+
+/// Refait les blocs (une fois par monde ou par changement des réglages) et retire tous les modèles.
+fn construire(
+    mut commands: Commands,
+    monde: Option<Res<MondeCharge>>,
+    reglages: Res<ReglagesBati>,
+    mut etat: ResMut<BatiJeu>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    parties: Query<Entity, With<PartieBati>>,
+) {
+    let Some(monde) = monde else {
+        return;
+    };
+    let Some(mats) = etat.materiaux.clone() else {
+        return;
+    };
+    let m = &monde.0;
+    if etat.revision == Some(m.revision()) && !reglages.is_changed() {
+        return;
+    }
+    for e in &parties {
+        commands.entity(e).despawn();
+    }
+    etat.modeles.clear();
+    etat.decor.clear();
+    etat.en_attente.clear();
+    etat.zone_bati = None;
+    etat.zone_decor = None;
+    etat.generation += 1;
+    etat.revision = Some(m.revision());
+    let relief = m.terrain();
+    let mut cases: BTreeMap<(i64, i64), Vec<&Batiment>> = BTreeMap::new();
+    for b in m.batiments().values().filter(|b| reglages.filtre.batiment(b)) {
+        cases.entry(case_de(b.centre())).or_default().push(b);
+    }
+    // Bâtiment modélisé : de près le modèle, de loin son bloc (fondu entre les deux), comme l'éditeur.
+    let portee = VisibilityRange {
+        start_margin: 0.0..0.0,
+        end_margin: (PORTEE_BLOC_M - FONDU_BLOC_M)..PORTEE_BLOC_M,
+        use_aabb: true,
+    };
+    let portee_lod = VisibilityRange {
+        start_margin: (PORTEE_MODELE_M - FONDU_MODELE_M)..PORTEE_MODELE_M,
+        ..portee.clone()
+    };
+    let (mut nb_blocs, nb_cases) = (0usize, cases.len());
+    for liste in cases.into_values() {
+        let mut lots: [(TamponBloc, TamponBloc); 2] = Default::default();
+        for b in liste {
+            let Some(g) = geometrie_bloc(b, relief) else {
+                continue;
+            };
+            let modele = b.modele.as_ref().is_some_and(|p| m.fiche(&p.fiche).is_some());
+            let (toits, murs) = &mut lots[usize::from(modele)];
+            toits.toit(&g.toit, lin_f([200.0 / 255.0, 198.0 / 255.0, 194.0 / 255.0]));
+            let teinte = teinte_facade(b.famille);
+            for mur in &g.murs {
+                murs.mur(mur, teinte);
+            }
+            nb_blocs += 1;
+        }
+        for (modele, (toits, murs)) in lots.into_iter().enumerate() {
+            for (lot, mat) in [(toits, &mats.toit), (murs, &mats.facade)] {
+                if lot.vide() {
+                    continue;
+                }
+                let (mesh, transform) = recentrer(lot.maillage());
+                let portee = if modele == 1 {
+                    portee_lod.clone()
+                } else {
+                    portee.clone()
+                };
+                commands.spawn((
+                    PartieBati,
+                    Mesh3d(meshes.add(mesh)),
+                    MeshMaterial3d(mat.clone()),
+                    transform,
+                    portee,
+                ));
+            }
+        }
+    }
+    etat.nb_blocs = nb_blocs;
+    etat.nb_cases = nb_cases;
+}
+
+/// Case de chargement de l'œil (`None` : œil plus haut que la portée, aucun modèle).
+fn zone(sol: Vec3, hauteur: f32, pas: f32, portee: f32) -> Option<(i64, i64)> {
+    (hauteur < portee).then(|| ((sol.x / pas).floor() as i64, (sol.z / pas).floor() as i64))
+}
+
+/// Crée et retire les modèles autour de l'œil du terrain, quand il change de case de chargement.
+fn synchroniser(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    monde: Option<Res<MondeCharge>>,
+    reglages: Res<ReglagesBati>,
+    terrain: Res<TerrainRendu>,
+    mut etat: ResMut<BatiJeu>,
+) {
+    let Some(monde) = monde else {
+        return;
+    };
+    let m = &monde.0;
+    if etat.revision != Some(m.revision()) {
+        return;
+    }
+    let (sol, hauteur) = terrain
+        .oeil
+        .as_ref()
+        .map_or((Vec3::ZERO, f32::INFINITY), |o| (o.sol, o.hauteur));
+    let relief = m.terrain();
+    let etat = &mut *etat;
+
+    let zb = zone(sol, hauteur, PAS_ZONE_BATI_M, PORTEE_MODELE_M);
+    if zb != etat.zone_bati {
+        etat.zone_bati = zb;
+        let rayon = PORTEE_MODELE_M + PAS_ZONE_BATI_M * 1.5;
+        let mut gardes = HashSet::new();
+        for (id, b) in m.batiments() {
+            if zb.is_none() || !reglages.filtre.batiment(b) {
+                continue;
+            }
+            let Some(pose) = &b.modele else { continue };
+            let Some(fiche) = m.fiche(&pose.fiche) else {
+                continue;
+            };
+            let c = b.centre();
+            if Vec2::new(c[0] as f32 - sol.x, c[1] as f32 - sol.z).length() >= rayon {
+                continue;
+            }
+            let Some(t) = placement_batiment(fiche, b, relief.hauteur(c)) else {
+                continue;
+            };
+            gardes.insert(*id);
+            if etat.modeles.contains_key(id) {
+                continue;
+            }
+            let chemin = chemin_modele(&reglages.dossier_batiments, &fiche.fichier);
+            let e = poser(
+                &mut commands,
+                &assets,
+                chemin,
+                t,
+                ModeleMonde {
+                    portee: PORTEE_MODELE_M,
+                    fondu: FONDU_MODELE_M,
+                },
+            );
+            etat.modeles.insert(*id, e);
+            etat.en_attente.insert(e);
+        }
+        retirer(&mut commands, &mut etat.modeles, &mut etat.en_attente, &gardes);
+    }
+
+    let zd = if reglages.filtre.decor() {
+        zone(sol, hauteur, PAS_ZONE_DECOR_M, PORTEE_DECOR_M)
+    } else {
+        None
+    };
+    if zd != etat.zone_decor {
+        etat.zone_decor = zd;
+        let rayon = PORTEE_DECOR_M + PAS_ZONE_DECOR_M * 1.5;
+        let mut gardes = HashSet::new();
+        if zd.is_some() {
+            for (id, o) in m.decor() {
+                if Vec2::new(o.position[0] as f32 - sol.x, o.position[1] as f32 - sol.z).length() >= rayon {
+                    continue;
+                }
+                let Some(fichier) = m.fichier_decor(&o.modele) else {
+                    continue;
+                };
+                gardes.insert(*id);
+                if etat.decor.contains_key(id) {
+                    continue;
+                }
+                let t = placement_decor(o, relief.hauteur(o.position));
+                let chemin = chemin_modele(&reglages.dossier_decor, fichier);
+                let e = poser(
+                    &mut commands,
+                    &assets,
+                    chemin,
+                    t,
+                    ModeleMonde {
+                        portee: PORTEE_DECOR_M,
+                        fondu: FONDU_DECOR_M,
+                    },
+                );
+                etat.decor.insert(*id, e);
+                etat.en_attente.insert(e);
+            }
+        }
+        retirer(&mut commands, &mut etat.decor, &mut etat.en_attente, &gardes);
+    }
+}
+
+/// Chemin d'asset du modèle `fichier` (chemin vérifié sur le disque) dans le dossier `dossier` des assets de l'hôte.
+/// Construit comme un chemin de fichier, **sans analyse du texte** : un `#` ou un `://` dans le nom reste dans le
+/// nom (une chaîne passée à `AssetServer::load` serait coupée en source, chemin et étiquette, et Bevy chargerait un
+/// autre fichier que celui vérifié).
+pub fn chemin_modele(dossier: &str, fichier: &str) -> AssetPath<'static> {
+    AssetPath::from_path_buf(PathBuf::from(format!("{dossier}/{fichier}")))
+}
+
+/// Crée la racine d'un modèle (scène 0 du `.glb` `chemin`, dans les assets de l'hôte).
+fn poser(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    chemin: AssetPath<'static>,
+    t: Transform,
+    modele: ModeleMonde,
+) -> Entity {
+    let scene = assets.load(GltfAssetLabel::Scene(0).from_asset(chemin));
+    commands
+        .spawn((
+            PartieBati,
+            modele,
+            WorldAssetRoot(scene),
+            // Mouillé, neige sur le dessus, givre : matériaux du modèle convertis par mcf_meteo.
+            mcf_meteo::ObjetMeteo,
+            t,
+        ))
+        .observe(preparer)
+        .id()
+}
+
+/// Retire les modèles qui ne sont pas dans `gardes`.
+fn retirer(
+    commands: &mut Commands,
+    modeles: &mut HashMap<Id, Entity>,
+    en_attente: &mut HashSet<Entity>,
+    gardes: &HashSet<Id>,
+) {
+    modeles.retain(|id, e| {
+        let garder = gardes.contains(id);
+        if !garder {
+            en_attente.remove(e);
+            commands.entity(*e).despawn();
+        }
+        garder
+    });
+}
+
+/// Scène d'un modèle prête : portée de visibilité sur toute la hiérarchie (bandes des niveaux de détail s'il en a),
+/// maillages de collision `-col` cachés.
+fn preparer(
+    pret: On<WorldInstanceReady>,
+    mut commands: Commands,
+    racines: Query<&ModeleMonde>,
+    enfants: Query<&Children>,
+    noms: Query<&Name>,
+    mut etat: ResMut<BatiJeu>,
+) {
+    let racine = pret.event_target();
+    etat.en_attente.remove(&racine);
+    let Ok(modele) = racines.get(racine) else {
+        return;
+    };
+    let fin = VisibilityRange {
+        start_margin: 0.0..0.0,
+        end_margin: (modele.portee - modele.fondu)..modele.portee,
+        use_aabb: false,
+    };
+    let mut lods = Vec::new();
+    for e in enfants.iter_descendants(racine) {
+        let mut ec = commands.entity(e);
+        ec.insert(fin.clone());
+        let nom = noms.get(e).ok().map(Name::as_str);
+        if nom.is_some_and(|n| n.contains("-col")) {
+            ec.insert(Visibility::Hidden);
+        }
+        if let Some(n) = nom.and_then(niveau_lod) {
+            lods.push((e, n));
+        }
+    }
+    let max = lods.iter().map(|(_, n)| *n).max().unwrap_or(0);
+    if max == 0 {
+        return;
+    }
+    // Chaque nœud `…_LOD<n>` et ses descendants prennent la bande de leur niveau (insertion après la portée de fin :
+    // elle la remplace).
+    let bandes = bandes_lod(modele.portee, modele.fondu, max);
+    for (e, n) in lods {
+        let bande = bandes[usize::from(n)].clone();
+        commands.entity(e).insert(bande.clone());
+        for d in enfants.iter_descendants(e) {
+            commands.entity(d).insert(bande.clone());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn chemin_de_modele_sans_analyse_du_texte() {
+        let p = chemin_modele("bibliotheque", "arbres/chene#Mesh0.glb");
+        assert_eq!(p.path(), Path::new("bibliotheque/arbres/chene#Mesh0.glb"));
+        assert!(p.label().is_none(), "le # reste dans le nom du fichier");
+        assert!(matches!(p.source(), bevy::asset::io::AssetSourceId::Default));
+        let p = GltfAssetLabel::Scene(0).from_asset(chemin_modele("batiments", "a b/maison.glb"));
+        assert_eq!(p.path(), Path::new("batiments/a b/maison.glb"));
+        assert_eq!(p.label(), Some("Scene0"));
+    }
+
+    #[test]
+    fn niveaux_lus_dans_les_noms() {
+        assert_eq!(niveau_lod("maison_plein_pied_LOD0"), Some(0));
+        assert_eq!(niveau_lod("maison_LOD1"), Some(1));
+        assert_eq!(niveau_lod("maison_lod2.001"), Some(2));
+        assert_eq!(niveau_lod("Mur_LOD4"), Some(4));
+        assert_eq!(niveau_lod("Mur_LOD5"), None, "au-delà de MAX_LOD");
+        assert_eq!(niveau_lod("maison"), None);
+        assert_eq!(niveau_lod("maison_LOD"), None);
+        assert_eq!(niveau_lod("maison_LOD1x"), None);
+        assert_eq!(niveau_lod("maison_LOD123"), None);
+    }
+
+    #[test]
+    fn bandes_contigues_avec_fondu_croise() {
+        let b = bandes_lod(1400.0, 200.0, 2);
+        assert_eq!(b.len(), 3);
+        assert_eq!(b[0].start_margin, 0.0..0.0);
+        // Le niveau suivant entre pendant que le précédent sort : mêmes marges.
+        assert_eq!(b[0].end_margin, b[1].start_margin);
+        assert_eq!(b[1].end_margin, b[2].start_margin);
+        assert_eq!(b[2].end_margin.end, 1400.0);
+        for r in &b {
+            assert!(r.start_margin.start <= r.start_margin.end);
+            assert!(
+                r.start_margin.end <= r.end_margin.start,
+                "{:?} {:?}",
+                r.start_margin,
+                r.end_margin
+            );
+            assert!(r.end_margin.start <= r.end_margin.end);
+        }
+        // Un seul niveau : la portée de fin, avec son fondu.
+        let b = bandes_lod(600.0, 80.0, 0);
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].end_margin, 520.0..600.0);
+    }
+
+    #[test]
+    fn filtre_des_mesures() {
+        let mut b = mcf_carte::carte_de_test::construire()
+            .expect("carte")
+            .batiments
+            .into_values()
+            .next()
+            .expect("bâtiment");
+        b.modele = None;
+        assert!(FiltreBati::Tout.batiment(&b));
+        assert!(!FiltreBati::Aucun.batiment(&b));
+        let panics = FiltreBati::Fiches(vec!["panics".into()]);
+        assert!(!panics.batiment(&b), "bâtiment sans modèle");
+        b.modele = Some(ModelePose {
+            enseigne: None,
+            fiche: "panics_maison_surelevee".into(),
+            cap_deg: 0.0,
+            tangage_deg: 0.0,
+            roulis_deg: 0.0,
+        });
+        assert!(panics.batiment(&b));
+        assert!(!panics.decor());
+        assert!(FiltreBati::Tout.decor());
+    }
+
+    #[test]
+    fn placement_du_modele_au_centre_de_l_empreinte() {
+        let mut b = mcf_carte::carte_de_test::construire()
+            .expect("carte")
+            .batiments
+            .into_values()
+            .next()
+            .expect("bâtiment");
+        b.decalage_y_m = 1.5;
+        b.modele = Some(ModelePose {
+            enseigne: None,
+            fiche: "boite".into(),
+            cap_deg: 90.0,
+            tangage_deg: 0.0,
+            roulis_deg: 0.0,
+        });
+        let fiche: Fiche = serde_json::from_str(
+            r#"{"id":"boite","nom":"Boîte","famille":"residentiel","fichier":"boite.glb","largeur_m":2.0,
+            "profondeur_m":2.0,"hauteur_m":3.0,"centre_m":[1.0,0.0]}"#,
+        )
+        .expect("fiche");
+        let t = placement_batiment(&fiche, &b, 10.0).expect("placement");
+        let c = b.centre();
+        // Le centre du modèle (1, 0, 0 dans son repère) tombe sur le centre de l'empreinte, à 10 + 1,5 m.
+        let centre_modele = t.transform_point(Vec3::new(1.0, 0.0, 0.0));
+        assert!((centre_modele - Vec3::new(c[0] as f32, 11.5, c[1] as f32)).length() < 1e-3);
+        b.modele = None;
+        assert!(placement_batiment(&fiche, &b, 10.0).is_none());
+    }
+}
