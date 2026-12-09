@@ -575,6 +575,21 @@ et depuis la carte en cours d'édition pour l'éditeur. Grottes : à brancher qu
 | Modèle de décor absent ou inconnu | l'objet n'est pas affiché, l'identifiant est listé (`modeles_decor_absents`) : pas de refus, car le décor n'a pas de collision |
 | `.glb` piégé chargé par Bevy pour l'affichage | même lecteur glTF de Bevy que l'éditeur ; les collisions ne passent jamais par lui (`mcf_monde::glb`, plafonné) |
 
+- **Mesures brutes (2026-12-09, PC d'Aroun : Ryzen 7 3700X, RTX 3060 Ti, Vulkan ; `voir_monde` release, 19cff6092)** :
+  carte du jeu, place de Kavala (`--cible -11145,8371 --recul 150 --hauteur 70`), image 600, moyenne des 120
+  dernières images. Monde ouvert en 0,45 s ; 13 bâtiments (tous modélisés), 303 objets de décor (0 modèle absent).
+
+| `--bati` | Temps d'image | Triangles | Maillages visibles (distincts) | Pic mémoire du processus |
+| --- | --- | --- | --- | --- |
+| `aucun` | 6,95 ms | 75 933 | 11 (11) | non mesuré |
+| `tout` (13 modèles, 303 décors) | 9,22 ms | 354 760 | 1 295 (311) | 512 Mo (relevé toutes les 2 s, sans doute sous-estimé) |
+| `fiche:panics` (4 maisons Panics) | 6,94 ms | 197 931 | 296 (144) | 1 955 Mo |
+
+  Limite : 6,95 ms ≈ 144 images/s, la fréquence de l'écran (synchronisation verticale probable) : un coût sous ce
+  plafond ne se voit pas (cas `aucun` et `fiche:panics`). Le pic de `tout` (512 Mo) est plus bas que celui de
+  `fiche:panics` (1 955 Mo) qui en est une partie : le relevé toutes les 2 s a manqué le pic, chiffre peu fiable.
+  Défaut corrigé pendant la mesure : textures `.jpg` du décor refusées sans la feature `jpeg` de Bevy (5f96701b4).
+
 ## B-01 : empreinte du contenu (2026-12-09, besoin B-01 du doc 26 du jeu)
 
 - `mcf_carte::empreinte_dossier(dossier) -> EmpreinteContenu { sha256, fichiers, octets }` (module
