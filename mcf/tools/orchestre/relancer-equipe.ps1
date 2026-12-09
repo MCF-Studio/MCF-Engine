@@ -27,7 +27,9 @@ $equipe = @(
     # Tool (ex « tool character », 2026-12-08) : outil de création de persos, vêtements, animations.
     @{ Nom = 'Tool';           Dossier = 'I:\Aa_MCF_Studio\MCF Character Studio' },
     # Boss : chef d'orchestre depuis le 2026-12-08 (décision d'Aroun) ; Engine ne fait plus que le moteur.
-    @{ Nom = 'Boss';           Dossier = 'G:\' }
+    @{ Nom = 'Boss';           Dossier = 'G:\' },
+    # Launcher : lanceur du jeu (nouvelle session depuis le 2026-12-09, 19 h, décision de Boss).
+    @{ Nom = 'Launcher';       Dossier = 'G:\MCF-Launcher' }
     # En pause depuis le 2026-12-08 (équipe active : Engine, Game, Tool). Pour les remettre : décommenter
     # (et ajouter une virgule après la ligne précédente).
     # @{ Nom = 'app-rtl';        Dossier = 'I:\Aa_MCF_Studio\MCF-app-RTL' },
