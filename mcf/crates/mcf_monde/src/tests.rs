@@ -636,4 +636,54 @@ fn carte_du_jeu() {
         n * n,
         requetes.as_secs_f64() * 1e6 / (n * n) as f64
     );
+    // B-03 étape a : index des collisions (triangles copiés par bloc ; les entrées des cellules ne sont pas comptées).
+    let (mut copies, mut blocs) = (0usize, 0usize);
+    for bloc in m.blocs_dans(a, b) {
+        if let Some(c) = m.collisions_bloc(bloc) {
+            copies += c.triangles().len();
+            blocs += 1;
+        }
+    }
+    let t = std::time::Instant::now();
+    let (mut trouves, mut sous_batiment) = (0usize, 0usize);
+    for i in 0..n {
+        for k in 0..n {
+            let p = [
+                a[0] + (b[0] - a[0]) * (i as f64 + 0.5) / n as f64,
+                a[1] + (b[1] - a[1]) * (k as f64 + 0.5) / n as f64,
+            ];
+            if let Some(c) = m.sol_sous([p[0], m.hauteur(p) + 60.0, p[1]], 200.0) {
+                trouves += 1;
+                sous_batiment += usize::from(matches!(c.source, SourceSol::Batiment(_)));
+            }
+        }
+    }
+    let duree_sol = t.elapsed();
+    let t = std::time::Instant::now();
+    let mut touches = 0usize;
+    let nr = 20_000;
+    for i in 0..nr {
+        let u = i as f64 / nr as f64;
+        let p = [
+            a[0] + (b[0] - a[0]) * u,
+            a[1] + (b[1] - a[1]) * ((u * 7.31) % 1.0),
+        ];
+        let (dx, dz) = ((u * 61.7) % 2.0 - 1.0, (u * 13.3) % 2.0 - 1.0);
+        let l = (dx * dx + 0.04 + dz * dz).sqrt();
+        let o = [p[0], m.hauteur(p) + 1.7, p[1]];
+        touches += usize::from(
+            m.rayon(o, [dx / l, -0.2 / l, dz / l], 100.0, Roles::TOUS)
+                .is_some(),
+        );
+    }
+    let duree_rayon = t.elapsed();
+    eprintln!(
+        "collisions : {} triangles ({copies} copies dans {blocs} blocs, {} grands), triangles ≈ {:.1} Mo ; {} sol_sous en {duree_sol:?} ({:.2} µs, {trouves} trouvés, {sous_batiment} toits) ; {nr} rayons de 100 m en {duree_rayon:?} ({:.2} µs, {touches} touchés)",
+        m.nb_triangles_collision(),
+        m.grands_triangles().len(),
+        (copies * std::mem::size_of::<TriangleCollision>()) as f64 / 1e6,
+        n * n,
+        duree_sol.as_secs_f64() * 1e6 / (n * n) as f64,
+        duree_rayon.as_secs_f64() * 1e6 / nr as f64,
+    );
 }

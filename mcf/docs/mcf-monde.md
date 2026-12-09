@@ -326,8 +326,13 @@ avec **son** index ; le client s'en sert pour la prédiction et l'affichage, san
   Commande : `cargo test -p mcf_monde --no-default-features --lib valeur_de_reference -j 2`.
 - **Plafonds** (`Limites`, refus explicite) : 200 000 triangles par bloc, 20 millions au total, 40 millions
   d'entrées, 10 000 grands triangles, 20 millions de triangles de terrain examinés sous les grottes.
-- **Pas mesuré** : temps d'une requête et mémoire de l'index sur la carte du jeu (cargo interdit sur le PC) ; à
-  faire avec la mesure de B-01.
+- **Mesures brutes sur la carte du jeu** (PC Windows, 2026-12-09 vers 2 h, test ignoré `carte_du_jeu`, profil
+  test optimisé) : empreinte B-01 = 285 fichiers, 26 974 000 octets, **66,7 ms** ; `Monde::ouvrir` (2 empreintes
+  comprises) 400,8 ms ; `depuis_carte` 35,2 ms. Index des collisions : **0 triangle**, car la carte n'a que 13
+  bâtiments, tous modélisés (étape b), et aucune grotte. Donc les temps suivants mesurent le chemin du terrain
+  seul : 160 000 `sol_sous` en 45,6 ms (**0,28 µs**, tous trouvés) ; 20 000 rayons de 100 m en 15,8 ms
+  (**0,79 µs**, 18 842 touchés). Temps et mémoire avec des triangles : **pas encore mesurés** sur une vraie carte
+  (à refaire à l'étape b avec les `-col`).
 - Suivi de B-08 (demande de Boss) : au plus `MAX_GRANDS_QUARTIERS` = 256 quartiers dans la liste « grands » de
   l'index des quartiers, refus explicite au-delà (`ErreurMonde::Quartiers`), test de la carte piégée.
 
