@@ -5816,6 +5816,7 @@ dependencies = [
  "libm",
  "mcf_carte",
  "mcf_geo",
+ "mcf_meteo",
  "mcf_vehicule",
  "serde",
  "serde_json",

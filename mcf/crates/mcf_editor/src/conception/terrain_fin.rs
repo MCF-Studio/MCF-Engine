@@ -13,7 +13,7 @@ use mcf_monde::rendu::{McfTerrainPlugin, Oeil, SourceTerrain, TerrainRendu, Terr
 
 use super::{COUCHE_3D, Projet, camera::Orbite, textures::Surfaces};
 
-pub use mcf_monde::rendu::{TUILE, portee_grossier};
+pub use mcf_monde::rendu::portee_grossier;
 
 impl SourceTerrain for Projet {
     fn terrain(&self) -> Option<VueTerrain<'_>> {

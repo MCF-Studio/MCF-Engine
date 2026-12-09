@@ -12,8 +12,9 @@ default = ["vehicule"]
 # Sol de la physique des véhicules (`mcf_vehicule::Sol`) : tire Bevy sans rendu (math, ECS). Un outil 2D s'en passe
 # avec `default-features = false`.
 vehicule = ["dep:mcf_vehicule", "dep:bevy"]
-# Rendu du terrain (maillages, tuiles fines autour de l'œil) : module `rendu`, étape 3 de la spec.
-rendu = ["dep:bevy", "bevy/3d_bevy_render"]
+# Rendu du terrain (maillages, tuiles fines autour de l'œil) et de son revêtement (routes, peinture : matériau
+# météo de `mcf_meteo`, le même que l'éditeur) : module `rendu`, étape 3 de la spec.
+rendu = ["dep:bevy", "bevy/3d_bevy_render", "dep:mcf_meteo", "mcf_meteo/rendu"]
 
 [dependencies]
 mcf_carte.workspace = true
@@ -26,6 +27,16 @@ serde_json.workspace = true
 # Déjà dans l'arbre de dépendances : aucune nouvelle crate.
 bevy = { workspace = true, optional = true, features = ["std"] }
 mcf_vehicule = { workspace = true, optional = true }
+# Crate du dépôt (déjà dans l'arbre) : matériau météo du terrain, qui dessine routes et peinture (feature `rendu`).
+mcf_meteo = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Exemple `voir_monde` (fenêtre, lumière, capture).
+bevy = { workspace = true, features = ["3d"] }
+
+[[example]]
+name = "voir_monde"
+required-features = ["rendu"]
 
 [lints]
 workspace = true

@@ -1,8 +1,11 @@
 //! Affichage de la peinture du sol (`mcf_carte::peinture`) : bitume, gravier, dalles… peints sur le terrain.
 //!
+//! Le calcul des données (tampon des routes, images de peinture, tableaux de textures) est partagé avec le jeu :
+//! `mcf_monde::rendu::revetement`. Ce module garde la mise à jour incrémentale et le Plan, propres à l'éditeur.
+//!
 //! - Les huit revêtements (Poly Haven, CC0, `assets/textures/sol/`) sont assemblés en trois tableaux de textures
 //!   (couleur, normales, ARM), une couche par code de surface.
-//! - Chaque morceau de terrain (même découpage en tuiles de `terrain_fin::TUILE` échantillons pour le terrain fin, le
+//! - Chaque morceau de terrain (même découpage en tuiles de `mcf_monde::rendu::TUILE` échantillons pour le terrain fin, le
 //!   terrain grossier et le Plan) qui contient de la peinture reçoit une petite image de peinture (2 octets par texel
 //!   de 0,5 m, 2 Mio pour une tuile de 512 m) et ses propres matériaux : en 3D le matériau météo du terrain avec la
 //!   peinture active (l'eau et la neige se posent ensuite sur le revêtement), dans le Plan un aplat de couleur par
@@ -12,44 +15,26 @@
 //!   que les tuiles touchées ; ceux du réseau reprennent les anciennes et nouvelles tuiles routières.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset, embedded_path},
     camera::visibility::RenderLayers,
-    image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor},
+    image::ImageLoaderSettings,
     pbr::{ExtendedMaterial, MaterialExtension},
     prelude::*,
-    render::render_resource::{
-        AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, TextureViewDescriptor,
-        TextureViewDimension,
-    },
+    render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat},
     render::storage::ShaderBuffer,
     shader::ShaderRef,
 };
-use mcf_carte::peinture::{self, NB_SURFACES, Surface};
-use mcf_meteo::materiau_meteo::{COUCHES_SOL, MateriauMeteo, UniformesSol};
+use mcf_carte::peinture::{NB_SURFACES, Surface};
+use mcf_meteo::materiau_meteo::{COUCHES_SOL, MateriauMeteo};
+use mcf_monde::rendu::revetement;
 
-use super::{COUCHE_PLAN, Projet, terrain_fin::TUILE};
+use super::{COUCHE_PLAN, Projet};
 
 /// Morceau de terrain affiché (3D grossier, 3D fin ou Plan) : premier échantillon `(x0, z0)` de sa tuile.
 pub use mcf_monde::rendu::EmpriseTerrain;
-
-/// Réglages de rendu d'un revêtement : répétition de la texture (m), porosité (mouillé, 0 à 1) et relief (mélange
-/// par hauteur, 0 à 1 : à la jonction de deux revêtements, le plus en relief passe devant ; au bord de la peinture,
-/// ses reliefs débordent sur le terrain) et absence de motif (texture relue tournée par plaques contre la répétition
-/// visible ; pas pour les pavés, dalles, plaques de béton ni pierres de quai, dont les joints doivent rester alignés).
-fn reglage(s: Surface) -> (f32, f32, f32, bool) {
-    match s {
-        Surface::Bitume => (3.0, 0.6, 0.1, true),
-        Surface::Gravier => (2.0, 1.0, 0.5, true),
-        Surface::Dalles => (2.5, 0.35, 0.4, false),
-        Surface::Paves => (2.0, 0.45, 0.6, false),
-        Surface::Beton => (3.0, 0.5, 0.15, false),
-        Surface::Terre => (3.0, 1.0, 0.3, true),
-        Surface::Sable => (3.0, 1.0, 0.25, true),
-        Surface::Quai => (3.0, 0.4, 0.4, false),
-    }
-}
 
 /// Matériau du Plan pour un morceau peint : le matériau du terrain du Plan (aplat, couleurs de sommet) et la peinture.
 pub type MateriauPlanPeint = ExtendedMaterial<StandardMaterial, ExtensionPlanPeint>;
@@ -57,7 +42,7 @@ pub type MateriauPlanPeint = ExtendedMaterial<StandardMaterial, ExtensionPlanPei
 /// Uniformes de l'extension du Plan (même ordre que dans `plan_peint.wesl`).
 #[derive(ShaderType, Reflect, Debug, Clone, Copy, PartialEq, Default)]
 pub struct UniformesPlanPeint {
-    /// Comme [`UniformesSol::peinture`].
+    /// Comme [`mcf_meteo::materiau_meteo::UniformesSol::peinture`].
     pub peinture: Vec4,
     /// Couleur (linéaire) de chaque couche.
     pub couleurs: [Vec4; COUCHES_SOL],
@@ -201,7 +186,7 @@ fn assembler(mut textures: ResMut<TexturesSol>, mut images: ResMut<Assets<Image>
             .iter()
             .filter_map(|s| images.get(&s[carte]))
             .collect();
-        match tableau(&couches, carte == 0) {
+        match revetement::tableau_textures(&couches, carte == 0) {
             Ok(t) => tableaux.push(images.add(t)),
             Err(e) => {
                 error!("peinture du sol : textures refusées ({e}), revêtements non affichés");
@@ -214,106 +199,10 @@ fn assembler(mut textures: ResMut<TexturesSol>, mut images: ResMut<Assets<Image>
     textures.tableaux = tableaux.try_into().ok();
 }
 
-/// Tableau de textures (couches de même taille, RGBA 8 bits), mipmaps comprises.
-fn tableau(couches: &[&Image], srgb: bool) -> Result<Image, String> {
-    let premiere = couches.first().ok_or("aucune couche")?;
-    let (l, h) = (premiere.width(), premiere.height());
-    let format = if srgb {
-        TextureFormat::Rgba8UnormSrgb
-    } else {
-        TextureFormat::Rgba8Unorm
-    };
-    let mut donnees = Vec::new();
-    let mut niveaux = 1;
-    for c in couches {
-        if c.width() != l || c.height() != h || c.texture_descriptor.format != format {
-            return Err(format!(
-                "couches de tailles ou formats différents ({}×{} {:?})",
-                c.width(),
-                c.height(),
-                c.texture_descriptor.format
-            ));
-        }
-        let data = c.data.as_ref().ok_or("image sans données")?;
-        let (chaine, n) = super::textures::mipmaps(data, l, h, srgb).ok_or("taille incohérente")?;
-        donnees.extend_from_slice(&chaine);
-        niveaux = n;
-    }
-    // `Image::new` vérifie la taille du seul niveau 0 : l'image est créée vide, puis reçoit la chaîne complète.
-    let mut image = Image::new_uninit(
-        Extent3d {
-            width: l,
-            height: h,
-            depth_or_array_layers: couches.len() as u32,
-        },
-        TextureDimension::D2,
-        format,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    image.data = Some(donnees);
-    image.texture_descriptor.mip_level_count = niveaux;
-    image.texture_view_descriptor = Some(TextureViewDescriptor {
-        dimension: Some(TextureViewDimension::D2Array),
-        ..default()
-    });
-    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::Repeat,
-        address_mode_v: ImageAddressMode::Repeat,
-        mag_filter: ImageFilterMode::Linear,
-        min_filter: ImageFilterMode::Linear,
-        mipmap_filter: ImageFilterMode::Linear,
-        anisotropy_clamp: 8,
-        ..default()
-    });
-    Ok(image)
-}
-
-/// Rectangle de texels globaux couvert par l'image d'une tuile : premier texel, largeur, hauteur (un texel de marge
-/// tout autour, pour l'interpolation au bord).
-fn texels_tuile(projet: &mut Projet, k: (usize, usize)) -> ((i64, i64), usize, usize) {
-    let m = projet.carte.manifeste.clone();
-    let t = &projet.carte.derive().terrain;
-    let a = t.position(k.0, k.1);
-    let b = t.position((k.0 + TUILE).min(t.nx - 1), (k.1 + TUILE).min(t.nz - 1));
-    let (ta, tb) = (peinture::texel_de(&m, a), peinture::texel_de(&m, b));
-    let premier = (ta.0 - 1, ta.1 - 1);
-    (
-        premier,
-        (tb.0 - premier.0 + 2) as usize,
-        (tb.1 - premier.1 + 2) as usize,
-    )
-}
-
 /// Tuiles de terrain (premier échantillon) qui touchent un bloc de peinture.
 fn tuiles_du_bloc(projet: &mut Projet, k: (usize, usize)) -> Vec<(usize, usize)> {
     let m = projet.carte.manifeste.clone();
-    let t = &projet.carte.derive().terrain;
-    if t.nx < 2 || t.nz < 2 {
-        return Vec::new();
-    }
-    let a = peinture::position_texel(
-        &m,
-        (
-            (k.0 * peinture::COTE_BLOC) as i64,
-            (k.1 * peinture::COTE_BLOC) as i64,
-        ),
-    );
-    let cote_tuile = TUILE as f64 * t.resolution;
-    // Une marge d'un texel : l'image d'une tuile déborde d'un texel sur ses voisines.
-    let marge = peinture::RESOLUTION_M;
-    let i =
-        |v: f64, o: f64, n: usize| (((v - o) / cote_tuile).floor().max(0.0) as usize).min((n - 2) / TUILE);
-    let (i0, i1) = (
-        i(a[0] - marge, t.origine[0], t.nx),
-        i(a[0] + peinture::COTE_BLOC_M + marge, t.origine[0], t.nx),
-    );
-    let (j0, j1) = (
-        i(a[1] - marge, t.origine[1], t.nz),
-        i(a[1] + peinture::COTE_BLOC_M + marge, t.origine[1], t.nz),
-    );
-    (j0..=j1)
-        .flat_map(|j| (i0..=i1).map(move |i| (i * TUILE, j * TUILE)))
-        .collect()
+    revetement::tuiles_du_bloc(&m, &projet.carte.derive().terrain, k)
 }
 
 /// Refait uniquement les tuiles touchées par la peinture ou le dessin routier.
@@ -350,10 +239,8 @@ fn tuiles(
                 .collect()
         }
     };
-    let terrain = &projet.carte.derive().terrain;
-    let origine = terrain.origine;
-    let cote = TUILE as f64 * terrain.resolution;
-    let dimensions = ((terrain.nx - 1).div_ceil(TUILE), (terrain.nz - 1).div_ceil(TUILE));
+    let terrain = Arc::clone(&projet.carte.derive().terrain);
+    let cote = revetement::cote_tuile(&terrain);
     if routes_change {
         a_refaire.extend(etat.routes_tuiles.iter().copied());
         let geo = projet.carte.derive().geo.clone();
@@ -362,58 +249,29 @@ fn tuiles(
             &geo,
             &projet.carte.manifeste.profils,
         );
-        etat.index_routes = etat
-            .dessin
-            .tuiles(origine, cote, dimensions)
-            .into_iter()
-            .map(|((x, z), ids)| ((x * TUILE, z * TUILE), ids))
-            .collect();
+        etat.index_routes = revetement::routes_par_tuile(&etat.dessin, &terrain);
         etat.routes_tuiles = etat.index_routes.keys().copied().collect();
         a_refaire.extend(etat.routes_tuiles.iter().copied());
         etat.routes_vues = Some(revision_routes);
     }
     etat.vu = Some((version, manifeste, resolution));
     for k in a_refaire {
-        let (premier, mut l, mut h) = texels_tuile(&mut projet, k);
-        let mut texels = vec![[0u8; 2]; l * h];
-        projet.carte.peinture.remplir(premier, l, h, &mut texels);
-        let peint = texels.iter().any(|t| t[1] != 0);
+        let im = revetement::image_peinture(&projet.carte.peinture, &projet.carte.manifeste, &terrain, k);
         let ids = etat.index_routes.get(&k);
-        if !peint && ids.is_none() {
+        if !im.peint && ids.is_none() {
             etat.tuiles.remove(&k);
             continue;
         }
-        let coin = peinture::position_texel(&projet.carte.manifeste, premier);
-        let placement = if peint {
-            Vec4::new(
-                coin[0] as f32,
-                coin[1] as f32,
-                (1.0 / peinture::RESOLUTION_M) as f32,
-                1.0,
-            )
-        } else {
-            l = 1;
-            h = 1;
-            texels = vec![[0, 0]];
-            Vec4::ZERO
-        };
-        let coin_routes = [
-            origine[0] + k.0 as f64 / TUILE as f64 * cote,
-            origine[1] + k.1 as f64 / TUILE as f64 * cote,
-        ];
+        let (l, h, placement) = (im.largeur, im.hauteur, im.placement);
+        let coin_routes = revetement::coin_tuile(&terrain, k);
         let (routes, routes_zone) = if !routes_change && etat.tuiles.contains_key(&k) {
             let t = &etat.tuiles[&k];
             (t.routes.clone(), t.routes_zone)
         } else if let Some(ids) = ids {
-            match super::routes_peintes::tampon(&etat.dessin, ids, coin_routes, cote) {
+            match revetement::tampon_routes(&etat.dessin, ids, coin_routes, cote) {
                 Ok(data) => (
                     tampons.add(ShaderBuffer::from(data)),
-                    Vec4::new(
-                        coin_routes[0] as f32,
-                        coin_routes[1] as f32,
-                        (cote / super::routes_peintes::CELLULES as f64) as f32,
-                        super::routes_peintes::CELLULES as f32,
-                    ),
+                    revetement::zone_routes(coin_routes, cote),
                 ),
                 Err(e) => {
                     projet.echec(e);
@@ -425,7 +283,7 @@ fn tuiles(
         };
         etat.generation += 1;
         let generation = etat.generation;
-        let donnees = texels.as_flattened().to_vec();
+        let donnees = im.texels.as_flattened().to_vec();
         let compatible = etat
             .tuiles
             .get(&k)
@@ -441,7 +299,7 @@ fn tuiles(
             t.routes_zone = routes_zone;
             t.generation = generation;
             if let Some(mut m) = t.mat_3d.as_ref().and_then(|h| mats_3d.get_mut(h)) {
-                m.extension.sol = uniformes_sol(placement);
+                m.extension.sol = revetement::uniformes_sol(placement);
                 m.extension.routes = t.routes.clone();
                 m.extension.routes_zone = routes_zone;
             }
@@ -476,28 +334,6 @@ fn tuiles(
             );
         }
     }
-}
-
-/// Uniformes des couches (répétition, porosité, relief, absence de motif).
-fn uniformes_sol(placement: Vec4) -> UniformesSol {
-    let mut u = UniformesSol {
-        peinture: placement,
-        ..default()
-    };
-    for (i, s) in Surface::TOUTES
-        .into_iter()
-        .enumerate()
-        .take(COUCHES_SOL.min(NB_SURFACES))
-    {
-        let (repetition, porosite, relief, sans_motif) = reglage(s);
-        u.couches[i] = Vec4::new(
-            1.0 / repetition,
-            porosite,
-            relief,
-            f32::from(u8::from(sans_motif)),
-        );
-    }
-    u
 }
 
 fn uniformes_plan(placement: Vec4) -> UniformesPlanPeint {
@@ -619,7 +455,7 @@ fn poser_materiaux(
                     m.extension.sol_couleur = Some(couleur.clone());
                     m.extension.sol_normale = Some(normale.clone());
                     m.extension.sol_arm = Some(arm.clone());
-                    m.extension.sol = uniformes_sol(t.placement);
+                    m.extension.sol = revetement::uniformes_sol(t.placement);
                     m.extension.routes = t.routes.clone();
                     m.extension.routes_zone = t.routes_zone;
                     let h = mats_3d.add(m);

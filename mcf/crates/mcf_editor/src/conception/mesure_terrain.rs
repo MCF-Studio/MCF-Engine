@@ -10,7 +10,8 @@ use std::{
 
 use mcf_carte::Carte;
 
-use super::{scene, terrain_fin::TUILE};
+use super::scene;
+use mcf_monde::rendu::TUILE;
 
 /// Compare une référence figée et les deux représentations, avec équivalence complète des maillages.
 pub fn mesurer(dossier: &Path) -> Result<(), String> {

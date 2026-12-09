@@ -516,9 +516,29 @@ Mesures brutes (carte du jeu, 32 × 32 km, pas de 4 m, profil dev `opt-level = 1
 - Preuve : captures avant / après identiques dans l'éditeur (vue large, ville, ras du sol, Plan) ; clippy
   `-D warnings` et tests de `mcf_monde` (avec et sans `rendu`) et de `mcf_editor` verts.
 
-Reste pour la partie 2 : revêtement des routes et peinture du sol dans `mcf_monde::rendu` (tableaux de textures,
+Partie 2 faite (B-04, section suivante). Texte d'origine : revêtement des routes et peinture du sol dans `mcf_monde::rendu` (tableaux de textures,
 tampon des routes par tuile, carte de peinture, matériau `mcf_meteo::MateriauMeteo`), lus depuis `Monde` pour le jeu
 et depuis la carte en cours d'édition pour l'éditeur. Grottes : à brancher quand `Monde` les porte (étape 2).
+
+## Étape 3, partie 2 / B-04 : revêtement des routes et peinture du sol (2026-12-09)
+
+- **Données** : `Monde` garde le dessin routier complet (marquages compris) ; `Monde::dessin_routes()`,
+  `Monde::peinture()` et `Monde::manifeste()` le donnent au rendu. L'index de la nature du sol garde ses seuls
+  triangles de chaussée (indices dans le dessin complet, aucune copie de plus).
+- **Module `mcf_monde::rendu::revetement`** : code repris de l'éditeur (`sol_peint.rs`, `routes_peintes.rs`,
+  `textures::mipmaps`), maintenant partagé. Tampon des routes d'une tuile (`tampon_routes`, plafond 16 Mio, refus
+  explicite), image de peinture (`image_peinture`), tableaux de textures (`tableau_textures`), uniformes des
+  couches (`uniformes_sol`). Le shader est celui de `mcf_meteo` (`MateriauMeteo`, `routes_peintes.wesl`) : le jeu et
+  l'éditeur dessinent les routes avec le même code de bout en bout.
+- **Jeu** : `McfRevetementPlugin` (avec `McfTerrainPlugin<MondeCharge>`, `mcf_meteo::McfMeteoPlugin` et
+  `McfMateriauMeteoPlugin`). Toutes les tuiles sont faites une fois par monde (monde immuable). Chaque morceau de
+  terrain passe au matériau météo de sa tuile dès son apparition. Réglages : `ReglagesRevetement` (dossier des
+  textures, portée du dessin routier : 2 000 m comme l'éditeur).
+- **Éditeur** : garde sa mise à jour incrémentale et le Plan ; il appelle les fonctions partagées (aucun
+  changement de comportement attendu).
+- **Nouvelle dépendance** : `mcf_monde` (feature `rendu`) → `mcf_meteo` (crate du dépôt, déjà dans l'arbre).
+- **Exemple** : `cargo run -p mcf_monde --features rendu --example voir_monde -- <carte> --cible x,z --capture f.png`
+  (carte en lecture seule, caméra fixe, capture puis sortie).
 
 ## B-01 : empreinte du contenu (2026-12-09, besoin B-01 du doc 26 du jeu)
 
