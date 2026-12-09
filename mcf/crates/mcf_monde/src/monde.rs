@@ -11,6 +11,7 @@ use mcf_carte::routes_peintes::DessinRoutes;
 use mcf_carte::{Carte, EmpreinteContenu, Id, Manifeste};
 use mcf_geo::P2;
 
+use crate::collisions::{Collisions, CollisionsBloc, ContactSol, Impact, Limites, Roles, TriangleCollision};
 use crate::eau::{Eau, GenreEau, RiviereMonde};
 use crate::marqueurs::MarqueurMonde;
 use crate::nature::NatureSol;
@@ -22,10 +23,13 @@ pub const PROFONDEUR_PEU_PROFONDE_M: f64 = 0.5;
 /// Couverture de peinture à partir de laquelle le revêtement peint donne la nature du sol.
 pub const COUVERTURE_DOMINANTE: f32 = 0.5;
 
-/// Réglages de construction. Étape 2 : collisions des modèles glTF, racine des modèles, plafonds.
+/// Réglages de construction. Étape b de B-03 : collisions des modèles glTF, racine des modèles.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
-pub struct Options {}
+pub struct Options {
+    /// Plafonds de l'index des collisions (refus explicite au-delà).
+    pub limites: Limites,
+}
 
 /// Refus de construire un monde.
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -62,6 +66,12 @@ pub enum ErreurMonde {
     /// correspondrait pas à son empreinte.
     #[error("carte modifiée pendant l'ouverture : recommencer quand l'enregistrement est fini")]
     CarteModifiee,
+    /// Index des quartiers refusé (carte piégée : trop de zones géantes).
+    #[error("quartiers refusés : {0}")]
+    Quartiers(String),
+    /// Index des collisions refusé (plafond de [`Limites`] dépassé).
+    #[error("collisions refusées : {0}")]
+    Collisions(String),
 }
 
 /// Collection d'un élément identifié de la carte.
@@ -153,6 +163,7 @@ pub struct Monde {
     empreinte: Option<EmpreinteContenu>,
     marqueurs: Vec<MarqueurMonde>,
     quartiers: IndexQuartiers,
+    collisions: Collisions,
     revision: u64,
 }
 
@@ -219,7 +230,7 @@ impl Monde {
 
     /// Construit depuis une carte déjà ouverte (l'éditeur : pas de relecture du disque, sauf la table des
     /// correspondances du dossier de la carte s'il existe). Le terrain final est partagé avec la carte, sans copie.
-    pub fn depuis_carte(carte: &mut Carte, _options: &Options) -> Result<Monde, ErreurMonde> {
+    pub fn depuis_carte(carte: &mut Carte, options: &Options) -> Result<Monde, ErreurMonde> {
         let ids = recenser_ids(carte)?;
         let table = match &carte.dossier {
             Some(d) => mcf_carte::io::lire_correspondances(d)
@@ -249,7 +260,22 @@ impl Monde {
             .map(|(id, m)| MarqueurMonde::depuis(*id, m, &terrain))
             .collect();
         let (bas, haut) = carte.manifeste.bornes();
-        let quartiers = IndexQuartiers::construire(&carte.quartiers, &derive.ilots, [bas, haut]);
+        let quartiers = IndexQuartiers::construire(&carte.quartiers, &derive.ilots, [bas, haut])
+            .map_err(ErreurMonde::Quartiers)?;
+        let cote_bloc = BLOC_TERRAIN as f64 * terrain.resolution;
+        let nb_blocs = (
+            terrain.nx.div_ceil(BLOC_TERRAIN) as u32,
+            terrain.nz.div_ceil(BLOC_TERRAIN) as u32,
+        );
+        let collisions = Collisions::construire(
+            &terrain,
+            cote_bloc,
+            nb_blocs,
+            &derive.grottes,
+            &carte.batiments,
+            &options.limites,
+        )
+        .map_err(ErreurMonde::Collisions)?;
         Ok(Monde {
             manifeste: carte.manifeste.clone(),
             terrain,
@@ -261,6 +287,7 @@ impl Monde {
             empreinte: None,
             marqueurs,
             quartiers,
+            collisions,
             revision: REVISION.fetch_add(1, Ordering::Relaxed) + 1,
         })
     }
@@ -428,6 +455,62 @@ impl Monde {
                 s.adherence_a(mouillage)
             });
         self.peinture.adherence(&self.manifeste, p, base, mouillage)
+    }
+
+    // --- Sol à plusieurs niveaux et collisions (B-03, étape a)
+
+    /// Premier sol sous `p` (x, y, z), à `descente_max` m au plus sous `p` : toit, sol de grotte, terrain (sauf là où
+    /// une grotte le perce). Un sol au-dessus de `p` (étage, tablier, plafond) n'est pas vu. `None` : rien dessous,
+    /// hors carte, ou nombres non finis. Égalité de hauteur : le triangle de plus petit numéro, puis le terrain.
+    /// Résultat identique au bit près sur Windows et Linux.
+    pub fn sol_sous(&self, p: [f64; 3], descente_max: f64) -> Option<ContactSol> {
+        if !(p.iter().all(|v| v.is_finite()) && descente_max.is_finite() && descente_max >= 0.0)
+            || !self.contient([p[0], p[2]])
+        {
+            return None;
+        }
+        let (y, normale, source, nature) = self.collisions.sol_sous(&self.terrain, p, descente_max)?;
+        Some(ContactSol {
+            y,
+            normale,
+            nature: nature.unwrap_or_else(|| self.nature_sol([p[0], p[2]])),
+            source,
+        })
+    }
+
+    /// Premier point touché (terrain, sols, parois des rôles de `filtre`) par le rayon `o + t·d`, `t` dans
+    /// [0 ; `t_max`] ; `d` unitaire pour que `t` soit une distance. Les roues prennent [`Roles::SOL`], la caméra et
+    /// les balles [`Roles::TOUS`]. `None` : rien touché, ou nombres non finis, `d` nul, `t_max` négatif.
+    pub fn rayon(&self, o: [f64; 3], d: [f64; 3], t_max: f64, filtre: Roles) -> Option<Impact> {
+        let finis = o.iter().chain(d.iter()).all(|v| v.is_finite()) && t_max.is_finite();
+        if !finis || t_max < 0.0 || d == [0.0; 3] {
+            return None;
+        }
+        self.collisions.rayon(&self.terrain, o, d, t_max, filtre)
+    }
+
+    /// Le terrain est-il percé en `p` (entrée d'une grotte) ? Le jeu ne pose alors aucun sol de terrain. Étape b :
+    /// aussi là où un `-col` descend d'au moins 0,5 m sous le sol (règle du noyau du jeu).
+    pub fn terrain_troue(&self, p: P2) -> bool {
+        p[0].is_finite() && p[1].is_finite() && self.contient(p) && self.collisions.troue(&self.terrain, p)
+    }
+
+    /// Triangles de collision d'un bloc, en coordonnées du monde (`f64`, ordre fixe par numéro), avec leur source
+    /// et leur nature : les données du noyau de collision du jeu (même code au serveur et au client). Les
+    /// [`Monde::grands_triangles`] s'y ajoutent pour tous les blocs. `None` : bloc sans triangle.
+    pub fn collisions_bloc(&self, bloc: BlocId) -> Option<&CollisionsBloc> {
+        self.collisions.bloc(bloc)
+    }
+
+    /// Triangles qui touchent plus de [`crate::MAX_BLOCS_PAR_TRIANGLE`] blocs : communs à tous les blocs (vide sur
+    /// une carte normale).
+    pub fn grands_triangles(&self) -> &[TriangleCollision] {
+        self.collisions.grands()
+    }
+
+    /// Nombre de triangles de collision (diagnostic ; un triangle à cheval sur des blocs compte une fois).
+    pub fn nb_triangles_collision(&self) -> usize {
+        self.collisions.nb_triangles()
     }
 
     // --- Blocs
