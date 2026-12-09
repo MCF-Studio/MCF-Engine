@@ -143,7 +143,8 @@ for ($i = 0; $i -lt $manquantes.Count; $i++) {
             [McfCtrlC]::Envoyer(); Start-Sleep -Milliseconds 400
             if ($actif) { try { $actif.SetFocus() } catch { } }; [McfClavier]::Activer($avant)
         }
-        Send-DansVolet $cible @((Get-CommandeSession $s)) -Effacer
+        $envoi = Send-DansVolet $cible @((Get-CommandeSession $s)) -Effacer
+        if (-not $envoi.Ok) { Write-Host "$($s.Nom) : focus perdu pendant la frappe ($($envoi.Essais) essais)." }
         Start-Sleep -Seconds 12
         if (Test-ClaudeDansVolet $cible.Volet) { Write-Host "$($s.Nom) : lancée (essai $tentative)."; break }
         if ($tentative -eq 2) { Write-Host "$($s.Nom) : ÉCHEC, claude absent du volet. Lancer à la main : $(Get-CommandeSession $s)" }
