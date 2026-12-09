@@ -309,14 +309,21 @@ avec **son** index ; le client s'en sert pour la prédiction et l'affichage, san
 - **Déterminisme** : `+ − × ÷ sqrt`, constantes de la voûte en littéraux. Correctif dans `mcf_geo` : `distance`
   par `sqrt(dx² + dz²)` au lieu de `hypot`, et les arcs des tracés (`discretiser` : axe des grottes, routes) par
   `libm` (`acos`, `tan`, `sin`, `cos`) au lieu des fonctions de std. `libm` 0.2.16 : MIT, projet rust-lang, déjà dans
-  `Cargo.lock`. **Limite connue** : la dérivation du terrain par `mcf_carte` (relief, carrefours) utilise encore
-  des fonctions trigonométriques de std ; le test de référence couvre l'index sur un terrain donné, pas cette
-  dérivation. À traiter si une mesure montre une différence.
+  `Cargo.lock`. **Limite connue, suivi E-36 (terrain déterministe)** : la dérivation du terrain par `mcf_carte`
+  (relief, carrefours) utilise encore `sin`, `cos`, `atan2` de std, et le terrain sert à `sol_sous`. Correction
+  prévue : `libm` (ou équivalent) dans la dérivation. En attendant, le test `valeur_de_reference_hauteurs_terrain`
+  (`tests.rs` : altitudes de la grille dérivée, `hauteur`, `normale`, `nature_sol` sur une carte avec relief et
+  carrefour) dira si Windows et Linux diffèrent.
+- **Cartes déjà enregistrées** : rien ne change sur le disque. `Carte::enregistrer` n'écrit que les parties
+  modifiées, et le relief écrit est la source (traits du pinceau), pas le terrain dérivé ; ouvrir une carte n'écrit
+  rien. L'empreinte B-01 porte sur les fichiers : elle ne bouge pas. Seuls les dérivés recalculés à l'ouverture (axe
+  des grottes, routes) changent au dernier bit.
 - **Test de valeur de référence** (`collisions::tests::valeur_de_reference_identique_windows_linux`) : triangles,
   entrées des cellules, terrain percé, 10 000 `sol_sous` et 10 000 rayons sur un terrain et des sources construits
-  dans le test (grotte coudée, bâtiment concave, bâtiment sur six blocs). Valeur vérifiée en CI Linux ; **Windows :
-  pas encore vérifié** (aucun cargo sur le PC pendant le build d'É1 de Game) : à lancer sur le PC dès que cargo est
-  permis (`cargo test -p mcf_monde --no-default-features --lib collisions -j 2`).
+  dans le test (grotte coudée, bâtiment concave, bâtiment sur six blocs). Valeur prise en CI Linux. **Pas vérifié
+  sous Windows** (aucun cargo sur le PC pendant le build d'É1 de Game). Condition de Boss : test Windows
+  **obligatoire avant que Game s'en serve pour É3** (serveur Linux, client Windows) ; premier test du prochain
+  créneau cargo : `cargo test -p mcf_monde --no-default-features --lib valeur_de_reference -j 2` (les deux valeurs).
 - **Plafonds** (`Limites`, refus explicite) : 200 000 triangles par bloc, 20 millions au total, 40 millions
   d'entrées, 10 000 grands triangles, 20 millions de triangles de terrain examinés sous les grottes.
 - **Pas mesuré** : temps d'une requête et mémoire de l'index sur la carte du jeu (cargo interdit sur le PC) ; à

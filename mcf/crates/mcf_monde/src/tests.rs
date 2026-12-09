@@ -533,6 +533,55 @@ fn quartiers_pieges_memoire_bornee() {
     );
 }
 
+/// Valeur de référence des hauteurs du terrain **dérivé** (suivi E-36, demande de Boss) : relief levé au pinceau,
+/// deux rues qui se croisent (carrefour, terrain aplani sous la chaussée), puis toutes les altitudes de la grille,
+/// 2 000 `hauteur` / `normale` / `nature_sol`. La dérivation de `mcf_carte` utilise encore `sin`, `cos`, `atan2` de
+/// std : ce test dira si Windows et Linux donnent le même terrain. Première valeur prise en CI Linux ; à vérifier sur
+/// le PC Windows. Si elle change, vérifier pourquoi avant de remplacer la valeur.
+#[test]
+fn valeur_de_reference_hauteurs_terrain() {
+    use mcf_geo::ClasseRoute;
+    let mut c = Carte::nouvelle(Manifeste::nouveau("reference", 512.0)).expect("carte");
+    c.pinceau(Pinceau::Lever, [-60.0, 40.0], 80.0, 12.0, 0.0);
+    c.fin_trait();
+    c.pinceau(Pinceau::Lever, [90.0, -70.0], 50.0, 6.0, 0.0);
+    c.fin_trait();
+    c.tracer_route(
+        ClasseRoute::Rue,
+        &[[-200.0, -150.0], [0.0, 10.0], [180.0, 120.0]],
+        2.0,
+    )
+    .expect("rue");
+    c.tracer_route(
+        ClasseRoute::Rue,
+        &[[-150.0, 150.0], [10.0, 0.0], [150.0, -150.0]],
+        2.0,
+    )
+    .expect("rue");
+    let m = monde(&mut c);
+    let mut e: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut octets = |o: &[u8]| {
+        for b in o {
+            e ^= u64::from(*b);
+            e = e.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    for h in &m.terrain().h {
+        octets(&h.to_bits().to_le_bytes());
+    }
+    for k in 0..2_000u32 {
+        let p = [f64::from(k % 50) * 9.75 - 240.0, f64::from(k / 50) * 11.5 - 230.0];
+        octets(&m.hauteur(p).to_bits().to_le_bytes());
+        for v in m.normale(p) {
+            octets(&v.to_bits().to_le_bytes());
+        }
+        octets(&[m.nature_sol(p) as u8]);
+    }
+    assert!(m.nb_triangles_routes() > 0, "les rues sont dans le monde");
+    const REFERENCE: u64 = 0;
+    assert_eq!(e, REFERENCE, "valeur de référence du terrain : 0x{e:016x}");
+}
+
 /// --ignored --nocapture carte_du_jeu`. Résultats bruts dans la sortie.
 #[test]
 #[ignore = "lit la carte du jeu (hors dépôt), mesure manuelle"]
