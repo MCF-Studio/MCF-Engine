@@ -42,8 +42,9 @@ pub const RECUL_LIMITE_M: f64 = 80.0;
 /// Points par arrondi de bordure.
 const PAS_ARRONDI: usize = 8;
 
+/// Angle de `d` pour trier les bras. `atan2` de `libm` : même ordre sous Windows et Linux (E-36).
 fn angle(d: P2) -> f64 {
-    d[1].atan2(d[0])
+    libm::atan2(d[1], d[0])
 }
 
 /// Calcule le carrefour au point `centre`. `rayon_bordure` : rayon des arrondis entre bras (m).

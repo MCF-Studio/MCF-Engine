@@ -94,12 +94,14 @@ pub struct GeoReseau {
     pub noeuds: BTreeMap<Id, GeoNoeud>,
 }
 
+/// Cercle de `r` autour de `c`. Sinus et cosinus de `libm` : mêmes bits sous Windows et Linux (E-36, le terrain
+/// dérivé sert au serveur).
 fn cercle(c: P2, r: f64) -> Vec<P2> {
     let n = ((TAU * r / 1.5).ceil() as usize).clamp(16, 128);
     (0..n)
         .map(|k| {
             let a = TAU * k as f64 / n as f64;
-            [c[0] + r * a.cos(), c[1] + r * a.sin()]
+            [c[0] + r * libm::cos(a), c[1] + r * libm::sin(a)]
         })
         .collect()
 }

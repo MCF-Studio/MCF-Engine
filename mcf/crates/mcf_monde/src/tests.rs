@@ -535,9 +535,9 @@ fn quartiers_pieges_memoire_bornee() {
 
 /// Valeur de référence des hauteurs du terrain **dérivé** (suivi E-36, demande de Boss) : relief levé au pinceau,
 /// deux rues qui se croisent (carrefour, terrain aplani sous la chaussée), puis toutes les altitudes de la grille,
-/// 2 000 `hauteur` / `normale` / `nature_sol`. La dérivation de `mcf_carte` utilise encore `sin`, `cos`, `atan2` de
-/// std : ce test dira si Windows et Linux donnent le même terrain. Première valeur prise en CI Linux ; à vérifier sur
-/// le PC Windows. Si elle change, vérifier pourquoi avant de remplacer la valeur.
+/// 2 000 `hauteur` / `normale` / `nature_sol`. La dérivation de `mcf_carte` passe par `libm` (E-36 : cercles des
+/// nœuds, angles des îlots et des carrefours) : Windows et Linux doivent donner le même terrain. Si la valeur change,
+/// vérifier pourquoi avant de la remplacer.
 #[test]
 fn valeur_de_reference_hauteurs_terrain() {
     use mcf_geo::ClasseRoute;

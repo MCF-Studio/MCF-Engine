@@ -314,11 +314,15 @@ avec **son** index ; le client s'en sert pour la prédiction et l'affichage, san
 - **Déterminisme** : `+ − × ÷ sqrt`, constantes de la voûte en littéraux. Correctif dans `mcf_geo` : `distance`
   par `sqrt(dx² + dz²)` au lieu de `hypot`, et les arcs des tracés (`discretiser` : axe des grottes, routes) par
   `libm` (`acos`, `tan`, `sin`, `cos`) au lieu des fonctions de std. `libm` 0.2.16 : MIT, projet rust-lang, déjà dans
-  `Cargo.lock`. **Limite connue, suivi E-36 (terrain déterministe)** : la dérivation du terrain par `mcf_carte`
-  (relief, carrefours) utilise encore `sin`, `cos`, `atan2` de std, et le terrain sert à `sol_sous`. Correction
-  prévue : `libm` (ou équivalent) dans la dérivation. En attendant, le test `valeur_de_reference_hauteurs_terrain`
-  (`tests.rs` : altitudes de la grille dérivée, `hauteur`, `normale`, `nature_sol` sur une carte avec relief et
-  carrefour) dira si Windows et Linux diffèrent.
+  `Cargo.lock`. **Terrain dérivé (E-36, fait)** : la dérivation par `mcf_carte` utilisait encore trois fonctions
+  de std. Elles passent par `libm` : `geometrie::cercle` (`sin`, `cos` : nœuds ronds), `ilots::calculer` (`atan2` :
+  ordre des demi-arêtes), `mcf_geo::carrefour::angle` (`atan2` : ordre des bras). Relevé fait sur tout le chemin de
+  `Carte::derive` (relief, rivières, grottes, réseau, îlots) : plus aucun `sin`, `cos`, `tan`, `atan2`, `exp`,
+  `powf`, `hypot` de std hors des tests. Le test `valeur_de_reference_hauteurs_terrain` (`tests.rs` : altitudes de
+  la grille dérivée, `hauteur`, `normale`, `nature_sol` sur une carte avec relief et carrefour) doit garder la
+  même valeur sous Windows et Linux. Hors terrain, std reste dans des fonctions d'affichage ou d'édition :
+  `batiments::tourner` (pose à l'édition, valeur écrite dans la carte), `Marqueur::direction` (affichage),
+  `conversion`, `releve`, `references`, `ligne_objets`.
 - **Cartes déjà enregistrées** : rien ne change sur le disque. `Carte::enregistrer` n'écrit que les parties
   modifiées, et le relief écrit est la source (traits du pinceau), pas le terrain dérivé ; ouvrir une carte n'écrit
   rien. L'empreinte B-01 porte sur les fichiers : elle ne bouge pas. Seuls les dérivés recalculés à l'ouverture (axe

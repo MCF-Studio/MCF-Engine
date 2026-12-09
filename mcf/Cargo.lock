@@ -5701,6 +5701,7 @@ dependencies = [
 name = "mcf_carte"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "mcf_geo",
  "mcf_map",
  "mcf_vegetation",
