@@ -248,7 +248,7 @@ et depuis la carte en cours d'édition pour l'éditeur. Grottes : à brancher qu
 - Format v1, le même sur Windows et Linux : tous les fichiers du dossier sauf les dossiers de premier niveau
   `exports/` et `references/` (sans casse ASCII) et les fichiers du système (`Thumbs.db`, `desktop.ini`,
   `.DS_Store`) ; dossiers vides ignorés ; chemin relatif UTF-8 avec `/`, ordre des octets du chemin ; octets hachés :
-  `b"mcfempreinte v1 "` puis, par fichier, longueur du chemin (u64 LE), chemin, longueur du contenu (u64 LE),
+  `b"mcfempreinte\0v1\0"` puis, par fichier, longueur du chemin (u64 LE), chemin, longueur du contenu (u64 LE),
   contenu. Valeur de référence calculée par un script indépendant et vérifiée par un test (PC Windows et CI Linux).
 - Refus explicites : lien symbolique, nom non UTF-8 ou non portable, deux chemins qui ne diffèrent que par la casse,
   plus de 200 000 fichiers, plus de 8 niveaux, plus de 64 Gio, fichier modifié pendant la lecture. Lecture en flux.
