@@ -1,18 +1,18 @@
 //! Jetons de connexion (E-25, spec `mcf/docs/reseau-jetons-connexion.md`).
 //!
-//! Le client ne reÃ§oit **jamais** la clÃ© privÃ©e du serveur. Il reÃ§oit un [`JetonConnexion`] opaque
-//! (2048 octets, format netcode.io 1.02) Ã©mis par un [`EmetteurJetons`] qui tient la clÃ©, cÃ´tÃ© serveur :
+//! Le client ne reçoit **jamais** la clé privée du serveur. Il reçoit un [`JetonConnexion`] opaque
+//! (2048 octets, format netcode.io 1.02) émis par un [`EmetteurJetons`] qui tient la clé, côté serveur :
 //!
-//! - la partie privÃ©e du jeton est chiffrÃ©e et authentifiÃ©e (XChaCha20-Poly1305) avec la clÃ© du serveur :
-//!   sans la clÃ©, un jeton forgÃ© ou modifiÃ© est refusÃ© ;
-//! - chaque jeton porte deux clÃ©s de session tirÃ©es au hasard : un joueur ne peut pas dÃ©chiffrer le trafic
+//! - la partie privée du jeton est chiffrée et authentifiée (XChaCha20-Poly1305) avec la clé du serveur :
+//!   sans la clé, un jeton forgé ou modifié est refusé ;
+//! - chaque jeton porte deux clés de session tirées au hasard : un joueur ne peut pas déchiffrer le trafic
 //!   d'un autre ;
-//! - le jeton expire vite ([`DUREE_JETON_PAR_DEFAUT_S`]) et dÃ©signe l'adresse publique du serveur : il est
-//!   refusÃ© par un autre serveur ;
-//! - chaque jeton a son propre identifiant de connexion, tirÃ© au hasard : le registre du serveur
-//!   (`RegistreJetons`, feature `server`) refuse un jeton dÃ©jÃ  utilisÃ© une fois (rejeu).
+//! - le jeton expire vite ([`DUREE_JETON_PAR_DEFAUT_S`]) et désigne l'adresse publique du serveur : il est
+//!   refusé par un autre serveur ;
+//! - chaque jeton a son propre identifiant de connexion, tiré au hasard : le registre du serveur
+//!   (`RegistreJetons`, feature `server`) refuse un jeton déjà utilisé une fois (rejeu).
 //!
-//! L'identitÃ© du joueur (p. ex. le `sub` du compte) voyage dans les donnÃ©es du jeton ([`EmetteurJetons::emettre`]),
+//! L'identité du joueur (p. ex. le `sub` du compte) voyage dans les données du jeton ([`EmetteurJetons::emettre`]),
 //! lisibles seulement par le serveur ([`lire_donnees`] sur `TokenUserData`).
 
 use core::fmt;
@@ -21,45 +21,56 @@ use core::net::SocketAddr;
 
 use lightyear::netcode::{CONNECT_TOKEN_BYTES, ConnectToken, USER_DATA_BYTES};
 
-/// DurÃ©e de validitÃ© par dÃ©faut d'un jeton, en secondes : le temps de **commencer** la connexion. Une
-/// partie en cours n'est pas limitÃ©e par cette durÃ©e.
+/// Durée de validité par défaut d'un jeton, en secondes : le temps de **commencer** la connexion. Une
+/// partie en cours n'est pas limitée par cette durée.
 pub const DUREE_JETON_PAR_DEFAUT_S: i32 = 30;
 
-/// DurÃ©e de validitÃ© maximale acceptÃ©e par l'Ã©metteur, en secondes. Le registre anti-rejeu garde chaque
+/// Durée de validité maximale acceptée par l'émetteur, en secondes. Le registre anti-rejeu garde chaque
 /// identifiant au moins aussi longtemps.
 pub const DUREE_JETON_MAX_S: i32 = 300;
 
-/// Octets de donnÃ©es du jeu au plus dans un jeton (256 octets netcode, moins 2 octets de longueur).
+/// Délai d'inactivité par défaut d'une connexion, en secondes : sans paquet reçu pendant ce délai, le client et
+/// le serveur coupent la connexion. Écrit dans le jeton : netcode l'applique des deux côtés. 3 s comme avant
+/// E-25 (`Authentication::Manual`) ; sans lui, netcode prend 15 s et un client expulsé garde sa place 15 s.
+pub const DELAI_INACTIVITE_PAR_DEFAUT_S: i32 = 3;
+
+/// Délai d'inactivité maximal accepté par l'émetteur, en secondes. « Aucun délai » (négatif) est refusé.
+pub const DELAI_INACTIVITE_MAX_S: i32 = 60;
+
+/// Octets de données du jeu au plus dans un jeton (256 octets netcode, moins 2 octets de longueur).
 pub const DONNEES_MAX: usize = USER_DATA_BYTES - 2;
 
-/// Erreur d'Ã©mission ou de lecture d'un jeton.
+/// Erreur d'émission ou de lecture d'un jeton.
 #[derive(Debug, thiserror::Error)]
 pub enum ErreurJeton {
     /// Aucune adresse publique, ou plus de 32.
-    #[error("adresses publiques du serveur : 1 Ã  32 attendues, {0} reÃ§ues")]
+    #[error("adresses publiques du serveur : 1 à 32 attendues, {0} reçues")]
     Adresses(usize),
-    /// DurÃ©e de validitÃ© hors de `1..=DUREE_JETON_MAX_S`.
-    #[error("durÃ©e de validitÃ© invalide : {0} s (attendu 1 Ã  {DUREE_JETON_MAX_S})")]
+    /// Durée de validité hors de `1..=DUREE_JETON_MAX_S`.
+    #[error("durée de validité invalide : {0} s (attendu 1 à {DUREE_JETON_MAX_S})")]
     Duree(i32),
-    /// DonnÃ©es du jeu trop longues.
-    #[error("donnÃ©es du jeton trop longues : {0} octets (au plus {DONNEES_MAX})")]
+    /// Délai d'inactivité hors de `1..=DELAI_INACTIVITE_MAX_S`.
+    #[error("délai d'inactivité invalide : {0} s (attendu 1 à {DELAI_INACTIVITE_MAX_S})")]
+    DelaiInactivite(i32),
+    /// Données du jeu trop longues.
+    #[error("données du jeton trop longues : {0} octets (au plus {DONNEES_MAX})")]
     DonneesTropLongues(usize),
-    /// ClÃ© nulle : refusÃ©e, c'est presque toujours une clÃ© oubliÃ©e dans la configuration.
-    #[error("clÃ© du serveur nulle")]
+    /// Clé nulle : refusée, c'est presque toujours une clé oubliée dans la configuration.
+    #[error("clé du serveur nulle")]
     CleNulle,
-    /// ClÃ© du serveur mal Ã©crite (64 chiffres hexadÃ©cimaux attendus).
-    #[error("clÃ© du serveur invalide : 64 chiffres hexadÃ©cimaux attendus")]
+    /// Clé du serveur mal écrite (64 chiffres hexadécimaux attendus).
+    #[error("clé du serveur invalide : 64 chiffres hexadécimaux attendus")]
     CleInvalide,
-    /// Octets reÃ§us qui ne forment pas un jeton netcode.
+    /// Octets reçus qui ne forment pas un jeton netcode.
     #[error("jeton illisible : {0}")]
     Illisible(String),
-    /// Erreur de netcode Ã  la crÃ©ation du jeton ou du client.
+    /// Erreur de netcode à la création du jeton ou du client.
     #[error("netcode : {0}")]
     Netcode(String),
 }
 
-/// Lit une clÃ© de serveur Ã©crite en 64 chiffres hexadÃ©cimaux (fichier de secret, variable
-/// d'environnement). Refuse une clÃ© nulle. La clÃ© ne va jamais dans le dÃ©pÃ´t ni dans le client.
+/// Lit une clé de serveur écrite en 64 chiffres hexadécimaux (fichier de secret, variable
+/// d'environnement). Refuse une clé nulle. La clé ne va jamais dans le dépôt ni dans le client.
 pub fn lire_cle_hex(texte: &str) -> Result<lightyear::netcode::Key, ErreurJeton> {
     let texte = texte.trim();
     if texte.len() != 64 || !texte.is_ascii() {
@@ -75,8 +86,8 @@ pub fn lire_cle_hex(texte: &str) -> Result<lightyear::netcode::Key, ErreurJeton>
     Ok(cle)
 }
 
-/// Jeton de connexion opaque, remis au client par un canal chiffrÃ© (HTTPS). Le client ne peut ni le lire
-/// ni le modifier ; il le prÃ©sente tel quel au serveur. `Debug` masque le contenu (il porte les clÃ©s de
+/// Jeton de connexion opaque, remis au client par un canal chiffré (HTTPS). Le client ne peut ni le lire
+/// ni le modifier ; il le présente tel quel au serveur. `Debug` masque le contenu (il porte les clés de
 /// session du client).
 #[derive(Clone)]
 pub struct JetonConnexion {
@@ -85,18 +96,18 @@ pub struct JetonConnexion {
 }
 
 impl JetonConnexion {
-    /// Les 2048 octets Ã  transmettre au client.
+    /// Les 2048 octets à transmettre au client.
     pub fn octets(&self) -> &[u8; CONNECT_TOKEN_BYTES] {
         &self.octets
     }
 
-    /// Fin de validitÃ©, en secondes depuis l'Ã©poque Unix (horloge de l'Ã©metteur).
+    /// Fin de validité, en secondes depuis l'époque Unix (horloge de l'émetteur).
     pub fn expiration(&self) -> u64 {
         self.expiration
     }
 
-    /// Relit un jeton reÃ§u (cÃ´tÃ© client). VÃ©rifie seulement la forme : la validitÃ© (clÃ©, expiration,
-    /// adresse, rejeu) est jugÃ©e par le serveur.
+    /// Relit un jeton reçu (côté client). Vérifie seulement la forme : la validité (clé, expiration,
+    /// adresse, rejeu) est jugée par le serveur.
     pub fn depuis_octets(octets: &[u8]) -> Result<Self, ErreurJeton> {
         if octets.len() != CONNECT_TOKEN_BYTES {
             return Err(ErreurJeton::Illisible(format!(
@@ -128,21 +139,22 @@ impl fmt::Debug for JetonConnexion {
     }
 }
 
-/// Lit les donnÃ©es du jeu placÃ©es dans le jeton par [`EmetteurJetons::emettre`] (cÃ´tÃ© serveur : contenu de
-/// `TokenUserData`). `None` si l'en-tÃªte de longueur est incohÃ©rent.
+/// Lit les données du jeu placées dans le jeton par [`EmetteurJetons::emettre`] (côté serveur : contenu de
+/// `TokenUserData`). `None` si l'en-tête de longueur est incohérent.
 pub fn lire_donnees(donnees: &[u8; USER_DATA_BYTES]) -> Option<&[u8]> {
     let longueur = u16::from_le_bytes([donnees[0], donnees[1]]) as usize;
     donnees.get(2..2 + longueur).filter(|_| longueur <= DONNEES_MAX)
 }
 
-/// Ã‰metteur de jetons : **cÃ´tÃ© serveur seulement** (serveur de jeu ou passerelle qui a vÃ©rifiÃ© l'identitÃ©
-/// du joueur). Tient la clÃ© privÃ©e ; `Debug` la masque. N'existe qu'avec la feature `emetteur`.
+/// Émetteur de jetons : **côté serveur seulement** (serveur de jeu ou passerelle qui a vérifié l'identité
+/// du joueur). Tient la clé privée ; `Debug` la masque. N'existe qu'avec la feature `emetteur`.
 #[cfg(feature = "emetteur")]
 pub struct EmetteurJetons {
     protocol_id: u64,
     cle: lightyear::netcode::Key,
     adresses_publiques: Vec<SocketAddr>,
     duree_s: i32,
+    delai_inactivite_s: i32,
 }
 
 #[cfg(feature = "emetteur")]
@@ -152,14 +164,15 @@ impl fmt::Debug for EmetteurJetons {
             .field("protocol_id", &self.protocol_id)
             .field("adresses_publiques", &self.adresses_publiques)
             .field("duree_s", &self.duree_s)
+            .field("delai_inactivite_s", &self.delai_inactivite_s)
             .finish_non_exhaustive()
     }
 }
 
 #[cfg(feature = "emetteur")]
 impl EmetteurJetons {
-    /// Ã‰metteur pour le serveur joignable aux `adresses_publiques` (celles que le client compose ; 1 Ã  32).
-    /// Refuse une clÃ© nulle.
+    /// Émetteur pour le serveur joignable aux `adresses_publiques` (celles que le client compose ; 1 à 32).
+    /// Refuse une clé nulle.
     pub fn new(
         params: crate::session::ParametresNetcode,
         adresses_publiques: &[SocketAddr],
@@ -175,10 +188,21 @@ impl EmetteurJetons {
             cle: params.cle,
             adresses_publiques: adresses_publiques.to_vec(),
             duree_s: DUREE_JETON_PAR_DEFAUT_S,
+            delai_inactivite_s: DELAI_INACTIVITE_PAR_DEFAUT_S,
         })
     }
 
-    /// Change la durÃ©e de validitÃ© (1 Ã  [`DUREE_JETON_MAX_S`] secondes).
+    /// Change le délai d'inactivité de la connexion (1 à [`DELAI_INACTIVITE_MAX_S`] secondes). Le client et le
+    /// serveur coupent la connexion après ce délai sans paquet reçu.
+    pub fn delai_inactivite(mut self, secondes: i32) -> Result<Self, ErreurJeton> {
+        if !(1..=DELAI_INACTIVITE_MAX_S).contains(&secondes) {
+            return Err(ErreurJeton::DelaiInactivite(secondes));
+        }
+        self.delai_inactivite_s = secondes;
+        Ok(self)
+    }
+
+    /// Change la durée de validité (1 à [`DUREE_JETON_MAX_S`] secondes).
     pub fn duree(mut self, secondes: i32) -> Result<Self, ErreurJeton> {
         if !(1..=DUREE_JETON_MAX_S).contains(&secondes) {
             return Err(ErreurJeton::Duree(secondes));
@@ -187,8 +211,8 @@ impl EmetteurJetons {
         Ok(self)
     }
 
-    /// Ã‰met un jeton neuf. `donnees` (au plus [`DONNEES_MAX`] octets) = identitÃ© du joueur pour le jeu,
-    /// chiffrÃ©e dans le jeton. Rend l'identifiant de connexion (tirÃ© au hasard, Ã  usage unique) et le jeton.
+    /// Émet un jeton neuf. `donnees` (au plus [`DONNEES_MAX`] octets) = identité du joueur pour le jeu,
+    /// chiffrée dans le jeton. Rend l'identifiant de connexion (tiré au hasard, à usage unique) et le jeton.
     pub fn emettre(&self, donnees: &[u8]) -> Result<(u64, JetonConnexion), ErreurJeton> {
         if donnees.len() > DONNEES_MAX {
             return Err(ErreurJeton::DonneesTropLongues(donnees.len()));
@@ -196,7 +220,7 @@ impl EmetteurJetons {
         let mut user_data = [0u8; USER_DATA_BYTES];
         user_data[..2].copy_from_slice(&(donnees.len() as u16).to_le_bytes());
         user_data[2..2 + donnees.len()].copy_from_slice(donnees);
-        // Identifiant Ã  usage unique : 64 bits tirÃ©s du gÃ©nÃ©rateur du systÃ¨me (via netcode).
+        // Identifiant à usage unique : 64 bits tirés du générateur du système (via netcode).
         let alea = lightyear::netcode::try_generate_key().map_err(|e| ErreurJeton::Netcode(e.to_string()))?;
         let mut id = [0u8; 8];
         id.copy_from_slice(&alea[..8]);
@@ -208,6 +232,7 @@ impl EmetteurJetons {
             self.cle,
         )
         .expire_seconds(self.duree_s)
+        .timeout_seconds(self.delai_inactivite_s)
         .user_data(user_data)
         .generate()
         .map_err(|e| ErreurJeton::Netcode(e.to_string()))?;
@@ -241,20 +266,20 @@ pub(crate) mod registre {
 
     use super::DUREE_JETON_MAX_S;
 
-    /// DurÃ©e de garde d'un identifiant consommÃ© : durÃ©e maximale d'un jeton + 60 s d'Ã©cart d'horloge.
+    /// Durée de garde d'un identifiant consommé : durée maximale d'un jeton + 60 s d'écart d'horloge.
     const GARDE: Duration = Duration::from_secs(DUREE_JETON_MAX_S as u64 + 60);
 
-    /// Registre anti-rejeu du serveur : un identifiant de jeton qui a donnÃ© **une** connexion est refusÃ©
-    /// ensuite (`DeniedReason::TokenAlreadyUsed`), pendant toute la durÃ©e de vie possible du jeton.
+    /// Registre anti-rejeu du serveur : un identifiant de jeton qui a donné **une** connexion est refusé
+    /// ensuite (`DeniedReason::TokenAlreadyUsed`), pendant toute la durée de vie possible du jeton.
     ///
-    /// Les renvois de la demande de connexion pendant la poignÃ©e de main restent acceptÃ©s : l'identifiant
-    /// est consommÃ© Ã  la connexion Ã©tablie (`Connected`), pas Ã  la premiÃ¨re demande. Deux connexions
-    /// simultanÃ©es avec un mÃªme identifiant sont impossibles (netcode : une entrÃ©e par identifiant).
+    /// Les renvois de la demande de connexion pendant la poignée de main restent acceptés : l'identifiant
+    /// est consommé à la connexion établie (`Connected`), pas à la première demande. Deux connexions
+    /// simultanées avec un même identifiant sont impossibles (netcode : une entrée par identifiant).
     #[derive(Resource, Clone, Debug, Default)]
     pub struct RegistreJetons(Arc<Mutex<HashMap<u64, Instant>>>);
 
     impl RegistreJetons {
-        /// Marque `id` comme consommÃ©. Rend `false` s'il l'Ã©tait dÃ©jÃ .
+        /// Marque `id` comme consommé. Rend `false` s'il l'était déjà.
         pub fn consommer(&self, id: u64) -> bool {
             let maintenant = Instant::now();
             let mut table = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -262,18 +287,18 @@ pub(crate) mod registre {
             table.insert(id, maintenant).is_none()
         }
 
-        /// `id` a-t-il dÃ©jÃ  donnÃ© une connexion (pendant la garde) ?
+        /// `id` a-t-il déjà donné une connexion (pendant la garde) ?
         pub fn est_consomme(&self, id: u64) -> bool {
             let table = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             table.get(&id).is_some_and(|instant| instant.elapsed() < GARDE)
         }
 
-        /// Nombre d'identifiants gardÃ©s.
+        /// Nombre d'identifiants gardés.
         pub fn len(&self) -> usize {
             self.0.lock().unwrap_or_else(PoisonError::into_inner).len()
         }
 
-        /// Aucun identifiant gardÃ© ?
+        /// Aucun identifiant gardé ?
         pub fn is_empty(&self) -> bool {
             self.len() == 0
         }
@@ -288,8 +313,8 @@ pub(crate) mod registre {
         }
     }
 
-    /// Installe le registre dans l'`App` (une fois) et l'observateur qui consomme l'identifiant Ã  chaque
-    /// connexion netcode Ã©tablie. Rend le registre Ã  donner Ã  `NetcodeConfig::connection_request_handler`.
+    /// Installe le registre dans l'`App` (une fois) et l'observateur qui consomme l'identifiant à chaque
+    /// connexion netcode établie. Rend le registre à donner à `NetcodeConfig::connection_request_handler`.
     pub(crate) fn installer(world: &mut World) -> RegistreJetons {
         if let Some(registre) = world.get_resource::<RegistreJetons>() {
             return registre.clone();
@@ -307,10 +332,10 @@ pub(crate) mod registre {
         registre: Res<RegistreJetons>,
     ) {
         if let Ok(RemoteId(PeerId::Netcode(id))) = liens.get(trigger.entity) {
-            // Un doublon ici est impossible (netcode refuse un identifiant dÃ©jÃ  connectÃ©, et la demande
-            // d'un identifiant consommÃ©) : on le journalise seulement.
+            // Un doublon ici est impossible (netcode refuse un identifiant déjà connecté, et la demande
+            // d'un identifiant consommé) : on le journalise seulement.
             if !registre.consommer(*id) {
-                error!(id, "identifiant de jeton consommÃ© deux fois");
+                error!(id, "identifiant de jeton consommé deux fois");
             }
         }
     }
@@ -400,6 +425,39 @@ mod tests {
                 e.emettre(&[0; DONNEES_MAX + 1]),
                 Err(ErreurJeton::DonneesTropLongues(_))
             ));
+        }
+
+        /// Délai d'inactivité écrit dans le jeton (partie publique, après l'en-tête et la partie privée) :
+        /// 13 (version) + 8 (protocole) + 8 + 8 (horodatages) + 24 (nonce) + 1024 (privée) = 1085.
+        /// Ordre des octets : big-endian (`lightyear_serde::writer::write_u32`, et non le little-endian de la
+        /// norme netcode.io ; constaté par la CI le 2026-12-09).
+        fn delai_lu(jeton: &JetonConnexion) -> i32 {
+            let o = jeton.octets();
+            i32::from_be_bytes([o[1085], o[1086], o[1087], o[1088]])
+        }
+
+        #[test]
+        fn delai_inactivite_dans_le_jeton() {
+            let e = EmetteurJetons::new(params(), &[ADRESSE]).expect("émetteur");
+            let (_, jeton) = e.emettre(b"a").expect("jeton");
+            assert_eq!(
+                delai_lu(&jeton),
+                DELAI_INACTIVITE_PAR_DEFAUT_S,
+                "défaut de netcode (15 s) ?"
+            );
+            let e = EmetteurJetons::new(params(), &[ADRESSE])
+                .expect("émetteur")
+                .delai_inactivite(7)
+                .expect("délai");
+            let (_, jeton) = e.emettre(b"a").expect("jeton");
+            assert_eq!(delai_lu(&jeton), 7);
+            for faux in [0, -1, DELAI_INACTIVITE_MAX_S + 1] {
+                let e = EmetteurJetons::new(params(), &[ADRESSE]).expect("émetteur");
+                assert!(matches!(
+                    e.delai_inactivite(faux),
+                    Err(ErreurJeton::DelaiInactivite(x)) if x == faux
+                ));
+            }
         }
 
         #[test]
