@@ -294,6 +294,98 @@ fn sol_des_vehicules() {
     assert!(c2.adherence < 1.0);
 }
 
+/// B-03, étape c : `SolMonde` passe par `rayon(…, Roles::ROUES)`. Une roue sur la dalle d'un bâtiment (toit du bloc)
+/// est portée, avec l'adhérence du béton ; sous la dalle, elle ne la touche pas. Une roue dans un tunnel enterré
+/// roule sur son sol : le terrain au-dessus (comme un tablier) n'est pas touché ; avant l'étape c, la roue sous le
+/// terrain n'avait aucun contact. Une pente raide (paroi pour les piétons) porte toujours la roue.
+#[cfg(feature = "vehicule")]
+#[test]
+fn roues_portees_par_les_sols_poses_jamais_par_un_tablier() {
+    use bevy::math::Vec3;
+    use mcf_carte::paysage::GenreSouterrain;
+    use mcf_vehicule::Sol;
+    use std::sync::Arc;
+
+    let mut c = carte_de_test::construire().expect("carte");
+    // Tunnel enterré sous l'herbe (voûte à 4 m sous le terrain) et butte très raide, loin du bâti et des rues.
+    let tunnel = c
+        .creuser_grotte(
+            &[[60.0, 110.0], [120.0, 110.0]],
+            GenreSouterrain::Tunnel,
+            (8.0, 5.0),
+            Some(4.0),
+        )
+        .expect("tunnel");
+    c.pinceau(Pinceau::Lever, [80.0, -20.0], 6.0, 25.0, 0.0);
+    c.fin_trait();
+    let m = Arc::new(monde(&mut c));
+    let sol = SolMonde::new(Arc::clone(&m));
+
+    // Dalle : toit d'un bâtiment de la carte.
+    let (&id, b) = c.batiments.iter().next().expect("bâtiment");
+    let centre = b.centre();
+    let toit = m
+        .sol_sous([centre[0], 1_000.0, centre[1]], 2_000.0)
+        .expect("toit");
+    assert_eq!(toit.source, SourceSol::Batiment(id));
+    let (x, y, z) = (centre[0] as f32, toit.y as f32, centre[1] as f32);
+    let terrain = m.hauteur(centre) as f32;
+    assert!(y - terrain > 2.0, "dalle au-dessus du terrain : {y} / {terrain}");
+    let sur = sol
+        .lancer(Vec3::new(x, y + 0.5, z), Vec3::NEG_Y, 1.0)
+        .expect("roue portée par la dalle");
+    assert!((sur.point.y - y).abs() < 1e-3, "{sur:?}");
+    assert!((sur.distance - 0.5).abs() < 1e-3);
+    assert_eq!(sur.normale, Vec3::Y);
+    assert_eq!(sur.adherence, NatureSol::Beton.adherence_a(0.0));
+    // Sous la dalle : le terrain, jamais la dalle.
+    let sous = sol
+        .lancer(Vec3::new(x, y - 0.5, z), Vec3::NEG_Y, y - terrain)
+        .expect("terrain sous la dalle");
+    assert!((sous.point.y - terrain).abs() < 1e-3, "{sous:?}");
+    assert!(
+        sol.lancer(Vec3::new(x, y - 0.5, z), Vec3::NEG_Y, 1.0).is_none(),
+        "la dalle au-dessus de la roue n'est pas touchée"
+    );
+
+    // Tunnel : la roue roule sur le sol du tunnel, sous le terrain.
+    let p = [90.0, 110.0];
+    let h = m.hauteur(p);
+    let fond = m.sol_sous([p[0], h - 5.0, p[1]], 10.0).expect("sol du tunnel");
+    assert_eq!(fond.source, SourceSol::Grotte(tunnel));
+    assert!(h - fond.y > 8.0, "terrain au-dessus du tunnel : {h} / {}", fond.y);
+    let roue = Vec3::new(p[0] as f32, (fond.y + 0.5) as f32, p[1] as f32);
+    let contact = sol
+        .lancer(roue, Vec3::NEG_Y, 1.0)
+        .expect("roue portée par le sol du tunnel");
+    assert!((f64::from(contact.point.y) - fond.y).abs() < 1e-3, "{contact:?}");
+    assert_eq!(contact.normale, Vec3::Y);
+
+    // Pente raide : paroi pour un rayon `Roles::SOL`, mais la roue la touche (terrain toujours porteur).
+    let mut parois = 0;
+    for k in 0..48 {
+        let q = [80.0 + 0.25 * f64::from(k), -20.0];
+        let o = [q[0], m.hauteur(q) + 1.0, q[1]];
+        let Some(i) = m.rayon(o, [0.0, -1.0, 0.0], 5.0, Roles::TOUS) else {
+            continue;
+        };
+        if i.role != Role::Paroi || i.source != SourceSol::Terrain {
+            continue;
+        }
+        parois += 1;
+        assert!(
+            m.rayon(o, [0.0, -1.0, 0.0], 5.0, Roles::SOL)
+                .is_none_or(|s| s.t > i.t),
+            "Roles::SOL ne voit pas la paroi"
+        );
+        let r = sol
+            .lancer(Vec3::new(o[0] as f32, o[1] as f32, o[2] as f32), Vec3::NEG_Y, 5.0)
+            .expect("roue sur la pente raide");
+        assert!((f64::from(r.point.y) - i.point[1]).abs() < 1e-3, "{r:?} {i:?}");
+    }
+    assert!(parois > 0, "la butte a des pentes de plus de 50°");
+}
+
 /// Mesure sur la vraie carte du jeu (32 km) : `MCF_CARTE_JEU=<dossier> cargo test -p mcf_monde --lib -j 6 --
 /// B-01 : la carte enregistrée puis rouverte pour le jeu porte l'empreinte du dossier ; les pièges posés dans
 /// `references/` et `exports/` ne sont pas lus (l'ouverture de l'éditeur, elle, tombe dessus) et ne changent pas

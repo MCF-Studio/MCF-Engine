@@ -12,7 +12,8 @@ use mcf_carte::{Carte, EmpreinteContenu, Id, Manifeste};
 use mcf_geo::P2;
 
 use crate::collisions::{
-    Collisions, CollisionsBloc, ContactSol, Impact, Limites, OuvrantCollision, Roles, TriangleCollision,
+    Collisions, CollisionsBloc, ContactSol, Impact, Limites, OuvrantCollision, Roles, SourceSol,
+    TriangleCollision,
 };
 use crate::eau::{Eau, GenreEau, RiviereMonde};
 use crate::marqueurs::MarqueurMonde;
@@ -503,14 +504,19 @@ impl Monde {
     }
 
     /// Premier point touché (terrain, sols, parois des rôles de `filtre`) par le rayon `o + t·d`, `t` dans
-    /// [0 ; `t_max`] ; `d` unitaire pour que `t` soit une distance. Les roues prennent [`Roles::SOL`], la caméra et
-    /// les balles [`Roles::TOUS`]. `None` : rien touché, ou nombres non finis, `d` nul, `t_max` négatif.
+    /// [0 ; `t_max`] ; `d` unitaire pour que `t` soit une distance. Les roues prennent [`Roles::ROUES`] (sols et
+    /// terrain : [`crate::SolMonde`]), la caméra et les balles [`Roles::TOUS`]. Nature d'un point du terrain :
+    /// [`Monde::nature_sol`]. `None` : rien touché, ou nombres non finis, `d` nul, `t_max` négatif.
     pub fn rayon(&self, o: [f64; 3], d: [f64; 3], t_max: f64, filtre: Roles) -> Option<Impact> {
         let finis = o.iter().chain(d.iter()).all(|v| v.is_finite()) && t_max.is_finite();
         if !finis || t_max < 0.0 || d == [0.0; 3] {
             return None;
         }
-        self.collisions.rayon(&self.terrain, o, d, t_max, filtre)
+        let mut i = self.collisions.rayon(&self.terrain, o, d, t_max, filtre)?;
+        if i.source == SourceSol::Terrain {
+            i.nature = self.nature_sol([i.point[0], i.point[2]]);
+        }
+        Some(i)
     }
 
     /// Le terrain est-il percé en `p` (entrée d'une grotte, ou au-dessus du sol d'une cavité : un `-col` qui descend
