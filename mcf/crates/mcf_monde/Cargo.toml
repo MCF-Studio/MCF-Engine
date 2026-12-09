@@ -33,6 +33,8 @@ mcf_meteo = { workspace = true, optional = true }
 [dev-dependencies]
 # Exemple `voir_monde` (fenêtre, lumière, capture).
 bevy = { workspace = true, features = ["3d"] }
+# Exemple `voir_monde` : somme des triangles des diagnostics de rendu (crate du dépôt, déjà dans l'arbre).
+mcf_bench = { workspace = true }
 
 [[example]]
 name = "voir_monde"

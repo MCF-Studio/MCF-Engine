@@ -1,34 +1,47 @@
-//! Affiche un monde (`mcf_monde`) comme le jeu le voit : terrain et revêtement (routes, peinture du sol, B-04).
+//! Affiche un monde (`mcf_monde`) comme le jeu le voit : terrain, revêtement (routes, peinture du sol, B-04), bâti
+//! et décor (B-05).
 //!
 //! ```text
 //! cargo run -p mcf_monde --features rendu --example voir_monde -- <dossier de carte> \
-//!     [--cible x,z] [--recul m] [--hauteur m] [--cap degrés] [--capture fichier.png] [--images n]
+//!     [--cible x,z] [--recul m] [--hauteur m] [--cap degrés] [--capture fichier.png] [--images n] \
+//!     [--assets dossier] [--bati tout|aucun|fiche:<texte>]
 //! ```
 //!
 //! - La carte est ouverte en lecture seule (`Monde::ouvrir`, validation de `mcf_carte`) : rien n'est écrit.
 //! - Caméra fixe : elle regarde le point `--cible` (m, défaut : centre de la carte) depuis `--recul` m en arrière et
 //!   `--hauteur` m au-dessus du sol, cap `--cap` (0 = vers le nord, −Z).
-//! - `--capture` : enregistre l'image après `--images` images (défaut 600) et quand le revêtement est posé, puis
-//!   quitte. Le temps moyen d'image des 120 dernières images est écrit dans la console.
-//! - Textures : celles de l'éditeur (`mcf_editor/assets`, Poly Haven, CC0), sans copie.
+//! - `--capture` : enregistre l'image après `--images` images (défaut 600), quand le revêtement est posé et les
+//!   modèles prêts (au plus tard après 3 × `--images` images), puis quitte. Toutes les 120 images, et à la capture :
+//!   temps moyen d'image (120 dernières images), triangles (diagnostics de rendu, Vulkan et DX12 seulement),
+//!   maillages visibles et maillages distincts visibles. Bevy ne compte pas les draw calls : les maillages visibles
+//!   en donnent une borne haute (rendu indirect regroupé : souvent bien moins d'appels réels).
+//! - `--assets` : dossier des assets (défaut : `mcf_editor/assets` de ce dépôt) : textures (Poly Haven, CC0), modèles
+//!   des bâtiments (`batiments/`, catalogue et `.glb`) et du décor (`bibliotheque.json`, `bibliotheque/`). Les `.glb`
+//!   ne sont pas dans git : donner le dossier qui les porte.
+//! - `--bati` : `tout` (défaut), `aucun` (ni blocs ni modèles : le monde est ouvert sans les modèles), ou
+//!   `fiche:<texte>` (seulement les bâtiments modélisés dont la fiche contient le texte, sans décor : mesure d'une
+//!   famille de modèles seule).
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use bevy::asset::AssetPlugin;
 use bevy::camera::Exposure;
+use bevy::diagnostic::DiagnosticsStore;
 use bevy::image::{
     ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor,
 };
 use bevy::light::light_consts::lux;
 use bevy::math::Affine2;
 use bevy::prelude::*;
+use bevy::render::diagnostic::RenderDiagnosticsPlugin;
 use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use mcf_monde::rendu::{
-    McfRevetementPlugin, McfTerrainPlugin, MondeCharge, Oeil, RevetementJeu, TerrainRendu, TerrainSet,
-    mipmaps,
+    BatiJeu, FiltreBati, McfBatiPlugin, McfRevetementPlugin, McfTerrainPlugin, MondeCharge, Oeil,
+    ReglagesBati, RevetementJeu, TerrainRendu, TerrainSet, mipmaps,
 };
 use mcf_monde::{Monde, Options};
 
@@ -42,6 +55,8 @@ struct Args {
     cap_deg: f32,
     capture: Option<PathBuf>,
     images: u32,
+    assets: PathBuf,
+    bati: FiltreBati,
 }
 
 fn lire_args() -> Result<Args, String> {
@@ -54,6 +69,8 @@ fn lire_args() -> Result<Args, String> {
         cap_deg: 0.0,
         capture: None,
         images: 600,
+        assets: PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../mcf_editor/assets")),
+        bati: FiltreBati::Tout,
     };
     let nombre = |v: Option<String>, nom: &str| -> Result<f32, String> {
         v.ok_or(format!("{nom} : valeur attendue"))?
@@ -77,6 +94,18 @@ fn lire_args() -> Result<Args, String> {
             "--cap" => a.cap_deg = nombre(it.next(), "--cap")?,
             "--capture" => a.capture = Some(it.next().ok_or("--capture : fichier attendu")?.into()),
             "--images" => a.images = nombre(it.next(), "--images")?.max(1.0) as u32,
+            "--assets" => a.assets = it.next().ok_or("--assets : dossier attendu")?.into(),
+            "--bati" => {
+                let v = it.next().ok_or("--bati : tout, aucun ou fiche:<texte> attendu")?;
+                a.bati = match v.as_str() {
+                    "tout" => FiltreBati::Tout,
+                    "aucun" => FiltreBati::Aucun,
+                    autre => match autre.strip_prefix("fiche:") {
+                        Some(t) if !t.is_empty() => FiltreBati::Fiches(vec![t.to_owned()]),
+                        _ => return Err("--bati : tout, aucun ou fiche:<texte> attendu".into()),
+                    },
+                };
+            }
             autre if autre.starts_with("--") => return Err(format!("option inconnue : {autre}")),
             dossier => a.carte = dossier.into(),
         }
@@ -96,7 +125,12 @@ fn main() -> AppExit {
         }
     };
     let debut = Instant::now();
-    let monde = match Monde::ouvrir(&args.carte, &Options::default()) {
+    let mut options = Options::default();
+    if args.bati != FiltreBati::Aucun {
+        options.racine_modeles = Some(args.assets.join("batiments"));
+        options.racine_decor = Some(args.assets.clone());
+    }
+    let monde = match Monde::ouvrir(&args.carte, &options) {
         Ok(m) => m,
         Err(e) => {
             eprintln!("voir_monde : {e}");
@@ -104,23 +138,36 @@ fn main() -> AppExit {
         }
     };
     println!(
-        "monde ouvert en {:.2} s : {} triangles de routes (dessin complet {}), {} blocs de peinture",
+        "monde ouvert en {:.2} s : {} triangles de routes (dessin complet {}), {} blocs de peinture, {} bâtiments \
+         ({} modélisés), {} objets de décor ({} modèles introuvables : {:?})",
         debut.elapsed().as_secs_f64(),
         monde.nb_triangles_routes(),
         monde.dessin_routes().triangles.len(),
-        monde.peinture().blocs().count()
+        monde.peinture().blocs().count(),
+        monde.batiments().len(),
+        monde.batiments().values().filter(|b| b.modele.is_some()).count(),
+        monde.decor().len(),
+        monde.modeles_decor_absents().len(),
+        monde.modeles_decor_absents()
     );
+    let reglages_bati = ReglagesBati {
+        filtre: args.bati.clone(),
+        ..default()
+    };
     App::new()
         .add_plugins(DefaultPlugins.set(AssetPlugin {
-            file_path: concat!(env!("CARGO_MANIFEST_DIR"), "/../mcf_editor/assets").into(),
+            file_path: args.assets.to_string_lossy().into_owned(),
             ..default()
         }))
         .add_plugins((
+            RenderDiagnosticsPlugin,
             mcf_meteo::McfMeteoPlugin,
             mcf_meteo::McfMateriauMeteoPlugin,
             McfTerrainPlugin::<MondeCharge>::default(),
             McfRevetementPlugin,
+            McfBatiPlugin,
         ))
+        .insert_resource(reglages_bati)
         .insert_resource(MondeCharge(Arc::new(monde)))
         .insert_resource(args)
         .init_resource::<Herbe>()
@@ -266,7 +313,29 @@ fn oeil(
     }
 }
 
-/// Temps d'image (120 dernières images), état du revêtement et capture.
+/// Triangles (somme des passes, diagnostics de rendu), maillages visibles et maillages distincts visibles.
+fn compter(diagnostics: Option<&DiagnosticsStore>, maillages: &Query<(&ViewVisibility, &Mesh3d)>) -> String {
+    let triangles = diagnostics
+        .map(|store| {
+            mcf_bench::aggregate_render(store.iter().filter_map(|d| Some((d.path().as_str(), d.value()?))))
+        })
+        .and_then(|t| t.triangles);
+    let mut visibles = 0usize;
+    let mut distincts = HashSet::new();
+    for (vu, mesh) in maillages {
+        if vu.get() {
+            visibles += 1;
+            distincts.insert(mesh.0.id());
+        }
+    }
+    format!(
+        "{} triangles, {visibles} maillages visibles ({} distincts)",
+        triangles.map_or_else(|| "n/d".to_owned(), |t| format!("{t:.0}")),
+        distincts.len()
+    )
+}
+
+/// Temps d'image (120 dernières images), état du revêtement et du bâti, compteurs de rendu et capture.
 #[allow(clippy::too_many_arguments)]
 fn mesure(
     mut commands: Commands,
@@ -274,6 +343,9 @@ fn mesure(
     args: Res<Args>,
     revetement: Res<RevetementJeu>,
     terrain: Res<TerrainRendu>,
+    bati: Res<BatiJeu>,
+    diagnostics: Option<Res<DiagnosticsStore>>,
+    maillages: Query<(&ViewVisibility, &Mesh3d)>,
     mut images: Local<u32>,
     mut fenetre: Local<Vec<f32>>,
     mut capture_faite: Local<Option<u32>>,
@@ -294,24 +366,43 @@ fn mesure(
     if images.is_multiple_of(120) {
         let moyenne = fenetre.iter().sum::<f32>() / fenetre.len() as f32;
         println!(
-            "image {} : {moyenne:.2} ms en moyenne, revêtement {} ({} tuiles, {} Kio), {} tuiles fines",
+            "image {} : {moyenne:.2} ms en moyenne, revêtement {} ({} tuiles, {} Kio), {} tuiles fines ; bâti {} \
+             ({} blocs en {} cases, {} modèles de bâtiments, {} modèles de décor) ; {}",
             *images,
             if revetement.pret() { "prêt" } else { "en attente" },
             revetement.nb_tuiles(),
             revetement.octets() / 1024,
-            terrain.nb_tuiles_fines()
+            terrain.nb_tuiles_fines(),
+            if bati.pret() { "prêt" } else { "en attente" },
+            bati.nb_blocs(),
+            bati.nb_cases(),
+            bati.nb_modeles_bati(),
+            bati.nb_modeles_decor(),
+            compter(diagnostics.as_deref(), &maillages)
         );
     }
     let Some(chemin) = &args.capture else {
         return;
     };
-    if *images >= args.images && revetement.pret() {
+    // Modèles qui ne se chargent pas (fichier refusé par Bevy) : capture quand même, au plus tard à 3 × `--images`.
+    let bati_pret = bati.pret() || *images >= args.images.saturating_mul(3);
+    if *images >= args.images && revetement.pret() && bati_pret {
         let moyenne = fenetre.iter().sum::<f32>() / fenetre.len() as f32;
         println!(
-            "capture {} : image {}, {moyenne:.2} ms en moyenne sur {} images",
+            "capture {} : image {}, {moyenne:.2} ms en moyenne sur {} images ; bâti {} ({} blocs, {} modèles de \
+             bâtiments, {} modèles de décor) ; {}",
             chemin.display(),
             *images,
-            fenetre.len()
+            fenetre.len(),
+            if bati.pret() {
+                "prêt"
+            } else {
+                "PAS PRÊT (délai dépassé)"
+            },
+            bati.nb_blocs(),
+            bati.nb_modeles_bati(),
+            bati.nb_modeles_decor(),
+            compter(diagnostics.as_deref(), &maillages)
         );
         commands
             .spawn(Screenshot::primary_window())

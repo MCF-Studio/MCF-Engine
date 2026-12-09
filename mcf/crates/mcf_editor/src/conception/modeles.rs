@@ -21,8 +21,8 @@ use super::{COUCHE_3D, Edition, Projet};
 
 /// Dossier du catalogue, relatif au dossier `assets` de l'éditeur.
 pub const DOSSIER: &str = "batiments";
-/// Distance au-delà de laquelle un bâtiment modélisé laisse place à son bloc (m).
-pub const PORTEE_MODELE_M: f32 = 1400.0;
+/// Distance au-delà de laquelle un bâtiment modélisé laisse place à son bloc (m) : la même que le jeu.
+pub const PORTEE_MODELE_M: f32 = mcf_monde::rendu::bati::PORTEE_MODELE_M;
 /// Case du chargement par zone (m) : les modèles sont recalculés quand l'œil en change.
 const PAS_ZONE_M: f32 = 200.0;
 /// Fichier du catalogue dans ce dossier.
@@ -140,21 +140,16 @@ struct ModeleBatiment;
 /// Orientation d'un modèle posé : cap autour de +Y, puis tangage autour de son axe X, puis roulis autour de son axe
 /// Z (`Ry · Rx · Rz`) ; tourner autour de l'axe X du modèle ajoute donc exactement au tangage, et de même pour le
 /// roulis (anneaux du gizmo).
+/// Code partagé avec le jeu : `mcf_monde::rendu::bati::rotation_modele`.
 pub fn rotation(m: &ModelePose) -> Quat {
-    let r = |deg: f64| (deg as f32).to_radians();
-    Quat::from_rotation_y(r(m.cap_deg))
-        * Quat::from_rotation_x(r(m.tangage_deg))
-        * Quat::from_rotation_z(r(m.roulis_deg))
+    mcf_monde::rendu::bati::rotation_modele(m)
 }
 
 /// Place des modèles : `Transform` du bâtiment modélisé `b` (fiche `fiche`), le sol sous son centre étant à `sol`.
-/// Le centre de l'encombrement du modèle tombe sur le centre de l'empreinte, au sol plus le décalage vertical.
+/// Le centre de l'encombrement du modèle tombe sur le centre de l'empreinte, au sol plus le décalage vertical. Code
+/// partagé avec le jeu : `mcf_monde::rendu::bati::placement_batiment`.
 pub fn placement(fiche: &Fiche, b: &Batiment, sol: f64) -> Option<Transform> {
-    let rot = rotation(b.modele.as_ref()?);
-    let c = b.centre();
-    let decal = rot * Vec3::new(fiche.centre_m[0] as f32, 0.0, fiche.centre_m[1] as f32);
-    let ancre = Vec3::new(c[0] as f32, (sol + b.decalage_y_m) as f32, c[1] as f32);
-    Some(Transform::from_translation(ancre - decal).with_rotation(rot))
+    mcf_monde::rendu::bati::placement_batiment(fiche, b, sol)
 }
 
 /// Garde les modèles en accord avec la carte (pose, retrait, déplacement) et montre l'aperçu d'un geste en cours.
