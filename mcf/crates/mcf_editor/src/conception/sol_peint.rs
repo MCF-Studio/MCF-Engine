@@ -5,7 +5,7 @@
 //!
 //! - Les huit revêtements (Poly Haven, CC0, `assets/textures/sol/`) sont assemblés en trois tableaux de textures
 //!   (couleur, normales, ARM), une couche par code de surface.
-//! - Chaque morceau de terrain (même découpage en tuiles de `terrain_fin::TUILE` échantillons pour le terrain fin, le
+//! - Chaque morceau de terrain (même découpage en tuiles de `mcf_monde::rendu::TUILE` échantillons pour le terrain fin, le
 //!   terrain grossier et le Plan) qui contient de la peinture reçoit une petite image de peinture (2 octets par texel
 //!   de 0,5 m, 2 Mio pour une tuile de 512 m) et ses propres matériaux : en 3D le matériau météo du terrain avec la
 //!   peinture active (l'eau et la neige se posent ensuite sur le revêtement), dans le Plan un aplat de couleur par

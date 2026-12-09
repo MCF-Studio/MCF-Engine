@@ -215,7 +215,8 @@ fn scene(mut commands: Commands, args: Res<Args>, monde: Res<MondeCharge>) {
     let cible = Vec3::new(cible[0] as f32, sol, cible[1] as f32);
     // Cap 0 = regarder vers le nord (−Z) : la caméra est au sud de la cible.
     let cap = args.cap_deg.to_radians();
-    let arriere = Vec3::new(-cap.sin(), 0.0, cap.cos());
+    let (sin, cos) = bevy::math::ops::sin_cos(cap);
+    let arriere = Vec3::new(-sin, 0.0, cos);
     let mut oeil = cible + arriere * args.recul;
     let sol_oeil = monde.0.hauteur([f64::from(oeil.x), f64::from(oeil.z)]) as f32;
     oeil.y = sol_oeil.max(sol) + args.hauteur;
@@ -290,7 +291,7 @@ fn mesure(
         }
         return;
     }
-    if *images % 120 == 0 {
+    if images.is_multiple_of(120) {
         let moyenne = fenetre.iter().sum::<f32>() / fenetre.len() as f32;
         println!(
             "image {} : {moyenne:.2} ms en moyenne, revêtement {} ({} tuiles, {} Kio), {} tuiles fines",
