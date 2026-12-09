@@ -61,7 +61,10 @@ impl Modeles {
                 .flat_map(|f| &f.objets)
                 .find(|o| o.id == id)?;
             let racine = bibliotheque::racine_assets().join(bibliotheque::DOSSIER);
-            present(&racine, &o.fichier).then(|| format!("{}/{}", bibliotheque::DOSSIER, o.fichier))
+            // Le chemin rendu est lu par `AssetServer::load` comme du texte : un `#` y ouvrirait une étiquette et Bevy
+            // chargerait un autre fichier que celui vérifié (`:` est déjà refusé par `chemin_sur`).
+            (!o.fichier.contains('#') && present(&racine, &o.fichier))
+                .then(|| format!("{}/{}", bibliotheque::DOSSIER, o.fichier))
         });
         self.0.insert(id.to_owned(), chemin.clone());
         chemin

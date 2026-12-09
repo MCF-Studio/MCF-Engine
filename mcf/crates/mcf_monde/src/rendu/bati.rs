@@ -14,9 +14,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
+use std::path::PathBuf;
 
 use bevy::{
-    asset::RenderAssetUsages,
+    asset::{AssetPath, RenderAssetUsages},
     camera::visibility::VisibilityRange,
     image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor},
     math::Affine2,
@@ -671,7 +672,7 @@ fn synchroniser(
             if etat.modeles.contains_key(id) {
                 continue;
             }
-            let chemin = format!("{}/{}", reglages.dossier_batiments, fiche.fichier);
+            let chemin = chemin_modele(&reglages.dossier_batiments, &fiche.fichier);
             let e = poser(
                 &mut commands,
                 &assets,
@@ -710,7 +711,7 @@ fn synchroniser(
                     continue;
                 }
                 let t = placement_decor(o, relief.hauteur(o.position));
-                let chemin = format!("{}/{fichier}", reglages.dossier_decor);
+                let chemin = chemin_modele(&reglages.dossier_decor, fichier);
                 let e = poser(
                     &mut commands,
                     &assets,
@@ -729,11 +730,19 @@ fn synchroniser(
     }
 }
 
+/// Chemin d'asset du modèle `fichier` (chemin vérifié sur le disque) dans le dossier `dossier` des assets de l'hôte.
+/// Construit comme un chemin de fichier, **sans analyse du texte** : un `#` ou un `://` dans le nom reste dans le
+/// nom (une chaîne passée à `AssetServer::load` serait coupée en source, chemin et étiquette, et Bevy chargerait un
+/// autre fichier que celui vérifié).
+pub fn chemin_modele(dossier: &str, fichier: &str) -> AssetPath<'static> {
+    AssetPath::from_path_buf(PathBuf::from(format!("{dossier}/{fichier}")))
+}
+
 /// Crée la racine d'un modèle (scène 0 du `.glb` `chemin`, dans les assets de l'hôte).
 fn poser(
     commands: &mut Commands,
     assets: &AssetServer,
-    chemin: String,
+    chemin: AssetPath<'static>,
     t: Transform,
     modele: ModeleMonde,
 ) -> Entity {
@@ -819,6 +828,18 @@ fn preparer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn chemin_de_modele_sans_analyse_du_texte() {
+        let p = chemin_modele("bibliotheque", "arbres/chene#Mesh0.glb");
+        assert_eq!(p.path(), Path::new("bibliotheque/arbres/chene#Mesh0.glb"));
+        assert!(p.label().is_none(), "le # reste dans le nom du fichier");
+        assert!(matches!(p.source(), bevy::asset::io::AssetSourceId::Default));
+        let p = GltfAssetLabel::Scene(0).from_asset(chemin_modele("batiments", "a b/maison.glb"));
+        assert_eq!(p.path(), Path::new("batiments/a b/maison.glb"));
+        assert_eq!(p.label(), Some("Scene0"));
+    }
 
     #[test]
     fn niveaux_lus_dans_les_noms() {
