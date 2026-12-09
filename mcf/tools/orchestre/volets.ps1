@@ -26,6 +26,11 @@ public static class McfClavier {
         SendInput((uint)l.Count, l.ToArray(), Marshal.SizeOf(typeof(INPUT)));
     }
     public static void Entree() { var t = new[] { Touche(0x0D, 0, 0), Touche(0x0D, 0, 2) }; SendInput(2, t, Marshal.SizeOf(typeof(INPUT))); }
+    public static void Retour(int n) {
+        var l = new List<INPUT>();
+        for (int k = 0; k < n; k++) { l.Add(Touche(0x08, 0, 0)); l.Add(Touche(0x08, 0, 2)); }
+        if (l.Count > 0) SendInput((uint)l.Count, l.ToArray(), Marshal.SizeOf(typeof(INPUT)));
+    }
     public static void Activer(IntPtr h) {
         if (IsIconic(h)) ShowWindow(h, 9);
         keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero);  // Alt : autorise le premier plan
@@ -93,10 +98,6 @@ function Find-VoletInvite([string]$dossier) {
     return $null
 }
 
-# Tape les lignes dans le volet (Entrée après chacune, pause entre les lignes), puis rend le premier plan.
-# -Effacer : une Entrée seule avant la première ligne (invite PowerShell : envoie les restes, ex. signaux de focus
-# « [I[O », sur une ligne jetée). Seuls le texte et Entrée passent intacts quand un claude arrêté de force a laissé
-# ses modes de terminal (rapport de focus, encodage des touches) : jamais Échap ni Ctrl+C.
 # Temps écoulé depuis la dernière frappe ou le dernier mouvement de souris d'Aroun (GetLastInputInfo, en ms).
 if (-not ('McfInactivite' -as [type])) {
     Add-Type @"
@@ -116,30 +117,94 @@ function Wait-UtilisateurInactif([int]$ms = 2000) {
     while ([McfInactivite]::Ms() -lt $ms -and (Get-Date) -lt $limite) { Start-Sleep -Milliseconds 250 }
 }
 
-function Send-DansVolet($cible, [string[]]$lignes, [int]$pauseMs = 2500, [switch]$Effacer) {
-    Wait-UtilisateurInactif 2000
-    $avant = [McfClavier]::GetForegroundWindow()
+# Frappes isolées dans des fonctions : le test hors ligne (volets.essai.ps1) les remplace, sans rien taper.
+function Send-Texte([string]$texte) { [McfClavier]::Texte($texte) }
+function Send-Entree { [McfClavier]::Entree() }
+function Send-Retour([int]$n) { [McfClavier]::Retour($n) }
+
+function Set-FocusVolet($cible) {
     [McfClavier]::Activer($cible.Fenetre)
     Start-Sleep -Milliseconds 150
     try { $cible.Volet.SetFocus() } catch { }
-    Start-Sleep -Milliseconds 150
-    if ($Effacer) { [McfClavier]::Entree(); Start-Sleep -Milliseconds 400 }
-    for ($i = 0; $i -lt $lignes.Count; $i++) {
+    Start-Sleep -Milliseconds 200   # le titre de la fenêtre suit le volet actif après un court délai
+}
+
+# Le volet cible a-t-il le clavier ? Les 4 sessions sont des volets d'UNE fenêtre : la fenêtre au premier plan ne
+# suffit pas (le 2026-12-09, deux fins de ligne de reprise tapées dans le volet de Boss, 19:57 et 20:44). Contrôles :
+# fenêtre au premier plan, titre de la fenêtre (= titre du volet actif) si $nom est connu, focus clavier du volet.
+function Test-FocusVolet($cible, [string]$nom) {
+    if ([McfClavier]::GetForegroundWindow() -ne $cible.Fenetre) { return $false }
+    if ($nom -and -not (Test-TitreSession ([McfClavier]::Titre($cible.Fenetre)) $nom)) { return $false }
+    try { return [bool]$cible.Volet.Current.HasKeyboardFocus } catch { return $false }
+}
+
+# Tape une ligne par morceaux de $morceau caractères, avec le contrôle du focus avant chaque morceau et avant Entrée.
+# Si le focus part pendant un morceau, ce morceau seulement peut aller ailleurs (8 caractères au plus par défaut).
+# Renvoie @{ Ok ; Tapes = caractères tapés dans le volet cible, à effacer si Ok est faux }.
+function Send-LigneSurveillee($cible, [string]$ligne, [string]$nom, [int]$morceau) {
+    $tapes = 0
+    while ($tapes -lt $ligne.Length) {
+        if (-not (Test-FocusVolet $cible $nom)) { return @{ Ok = $false; Tapes = $tapes } }
+        $n = [Math]::Min($morceau, $ligne.Length - $tapes)
+        Send-Texte $ligne.Substring($tapes, $n)
+        $tapes += $n
+        Start-Sleep -Milliseconds 40
+    }
+    Start-Sleep -Milliseconds 120
+    if (-not (Test-FocusVolet $cible $nom)) { return @{ Ok = $false; Tapes = $tapes } }
+    Send-Entree
+    return @{ Ok = $true; Tapes = $tapes }
+}
+
+# Tape les lignes dans le volet (Entrée après chacune, pause entre les lignes), puis rend le premier plan.
+# -Effacer : une Entrée seule avant la première ligne (invite PowerShell : envoie les restes, ex. signaux de focus
+# « [I[O », sur une ligne jetée). Seuls le texte et Entrée passent intacts quand un claude arrêté de force a laissé
+# ses modes de terminal (rapport de focus, encodage des touches) : jamais Échap ni Ctrl+C. Retour arrière (effacement
+# après une perte de focus) n'est pas vérifié dans ce cas : la 1re ligne de la relance coupe justement ces modes.
+# $Nom : titre attendu du volet (session Claude Code) ; vide pour un volet revenu à l'invite PowerShell.
+# Focus perdu pendant une ligne : la frappe s'arrête, puis, après $AttenteReprise ms sans frappe ni souris d'Aroun,
+# le relais reprend le focus, efface ce qu'il a tapé dans le volet (Retour arrière, jamais Échap ni Ctrl+C) et
+# retape la même ligne. Les lignes déjà envoyées ne sont pas retapées. $Essais essais au plus pour l'ensemble.
+# Renvoie @{ Ok ; Essais ; Ligne = index de la ligne non envoyée si Ok est faux ; AEffacer = caractères restés
+# dans le volet cible }.
+function Send-DansVolet($cible, [string[]]$lignes, [int]$pauseMs = 2500, [switch]$Effacer, [string]$Nom = '',
+                        [int]$Essais = 3, [int]$AttenteReprise = 20000, [int]$Morceau = 8) {
+    Wait-UtilisateurInactif 2000
+    $avant = [McfClavier]::GetForegroundWindow()
+    Set-FocusVolet $cible
+    if ($Effacer -and (Test-FocusVolet $cible $Nom)) { Send-Entree; Start-Sleep -Milliseconds 400 }
+    $essai = 1
+    $i = 0
+    $aEffacer = 0   # caractères d'une ligne interrompue, encore dans le volet cible
+    while ($i -lt $lignes.Count) {
         if ($i -gt 0) {
             Start-Sleep -Milliseconds $pauseMs
             Wait-UtilisateurInactif 1500
-            # Reprendre le focus seulement s'il a été perdu (chaque changement de focus envoie des signaux au terminal).
-            if ([McfClavier]::GetForegroundWindow() -ne $cible.Fenetre) {
-                [McfClavier]::Activer($cible.Fenetre)
-                try { $cible.Volet.SetFocus() } catch { }
-                Start-Sleep -Milliseconds 100
-            }
         }
-        [McfClavier]::Texte($lignes[$i])
-        Start-Sleep -Milliseconds 120
-        [McfClavier]::Entree()
+        # Reprendre le focus seulement s'il a été perdu (chaque changement de focus envoie des signaux au terminal).
+        if (-not (Test-FocusVolet $cible $Nom)) { Set-FocusVolet $cible }
+        if ($aEffacer -gt 0 -and (Test-FocusVolet $cible $Nom)) {
+            Send-Retour $aEffacer
+            $aEffacer = 0
+            Start-Sleep -Milliseconds 150
+        }
+        if ($aEffacer -gt 0) {
+            $r = @{ Ok = $false; Tapes = 0 }   # focus non repris : ne rien taper par-dessus
+        } else {
+            $r = Send-LigneSurveillee $cible $lignes[$i] $Nom $Morceau
+        }
+        if ($r.Ok) { $i++; continue }
+        $aEffacer += $r.Tapes
+        if ($essai -ge $Essais) { return @{ Ok = $false; Essais = $essai; Ligne = $i; AEffacer = $aEffacer } }
+        $essai++
+        # Laisser la main à Aroun ; la ligne commencée est effacée au tour suivant, puis retapée.
+        Wait-UtilisateurInactif $AttenteReprise
     }
     Start-Sleep -Milliseconds 150
-    if ($cible.Actif) { try { $cible.Actif.SetFocus() } catch { } }
-    if ($avant -ne [IntPtr]::Zero) { [McfClavier]::Activer($avant) }
+    # Rendre le premier plan seulement si le relais l'a encore : ne jamais reprendre la main à Aroun.
+    if ([McfClavier]::GetForegroundWindow() -eq $cible.Fenetre) {
+        if ($cible.Actif) { try { $cible.Actif.SetFocus() } catch { } }
+        if ($avant -ne [IntPtr]::Zero) { [McfClavier]::Activer($avant) }
+    }
+    return @{ Ok = $true; Essais = $essai; Ligne = $lignes.Count; AEffacer = 0 }
 }

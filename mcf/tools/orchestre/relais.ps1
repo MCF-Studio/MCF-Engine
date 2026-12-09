@@ -8,6 +8,9 @@
 #   3. Il trouve le volet Windows Terminal dont le titre est le nom de la session (volets.ps1), prend le focus un
 #      instant (accord d'Aroun), tape « /clear » puis la ligne de reprise, et rend le premier plan.
 #      Une session sans nom (titre = résumé de conversation) n'est pas trouvée : « /rename <Nom> » une fois.
+#      Avant chaque morceau de 8 caractères et avant Entrée : contrôle que le volet cible a le clavier (fenêtre, titre,
+#      focus du volet). Sinon : arrêt, 20 s sans frappe d'Aroun, effacement de la ligne commencée, nouvelle frappe ;
+#      3 essais au plus, puis « focus perdu » au journal (prompt à donner à la main). Essai : volets.essai.ps1.
 #   4. Si claude ne tourne plus : relance dans le volet revenu à l'invite PowerShell ; sinon, dernier recours, un
 #      nouvel onglet (session-mcf.ps1).
 # Lancement (une seule instance) :
@@ -69,6 +72,19 @@ function Get-ArchivePrompt([System.IO.FileInfo]$fichier, [string]$nom) {
     return $dest
 }
 
+# Résultat d'une frappe dans un volet (Send-DansVolet). Focus perdu 3 fois : le prompt reste dans l'archive, à
+# donner à la main ; il n'est pas remis en attente (sinon le relais retaperait en boucle dans un volet disputé).
+function Write-Envoi([string]$nom, $r, [string]$archive, [string]$fait) {
+    if ($r.Ok) {
+        $reprises = if ($r.Essais -gt 1) { " après $($r.Essais) essais (focus perdu puis repris)" } else { '' }
+        Write-Journal "$nom : $fait$reprises ($archive)"
+    } else {
+        Write-Journal ("$nom : focus perdu, $($r.Essais) essais, ligne $($r.Ligne + 1) non envoyée" +
+            "$(if ($r.AEffacer -gt 0) { ", $($r.AEffacer) caractères restés dans le volet" }). " +
+            "Prompt à donner à la main : $archive")
+    }
+}
+
 function Write-JournalUneFois([string]$cle, [string]$texte) {
     if (-not $signales[$cle]) { Write-Journal $texte; $signales[$cle] = $true }
 }
@@ -89,8 +105,9 @@ while ($true) {
             # Session vivante : attendre qu'elle soit inactive, puis taper /clear et le prompt dans SON volet.
             $depuis = ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [int64]$s.statusUpdatedAt) / 1000
             if ($s.status -ne 'idle' -or $depuis -lt $AttenteIdle) { return }
-            $cibles = Find-VoletsSession $s.name
-            if ($cibles.Count -eq 0 -and $s.name -ne $nom) { $cibles = Find-VoletsSession $nom }
+            $titre = $s.name
+            $cibles = Find-VoletsSession $titre
+            if ($cibles.Count -eq 0 -and $s.name -ne $nom) { $titre = $nom; $cibles = Find-VoletsSession $titre }
             if ($cibles.Count -eq 0) {
                 Write-JournalUneFois "$nom-volet" "$nom : volet introuvable (titre du terminal différent du nom). Taper « /rename $nom » dans son terminal. Prompt en attente."
                 return
@@ -101,16 +118,16 @@ while ($true) {
             }
             $cible = $cibles[0]
             $archive = Get-ArchivePrompt $fichier $nom
-            Send-DansVolet $cible @('/clear', "Prompt de reprise de la session précédente : lire le fichier $archive et l'exécuter tel quel.")
-            Write-Journal "$nom : /clear et prompt de reprise tapés dans son volet ($archive)"
+            $r = Send-DansVolet $cible @('/clear', "Prompt de reprise de la session précédente : lire le fichier $archive et l'exécuter tel quel.") -Nom $titre
+            Write-Envoi $nom $r $archive '/clear et prompt de reprise tapés dans son volet'
         } else {
             # claude ne tourne plus : relancer dans le volet revenu à l'invite PowerShell, sinon nouvel onglet.
             $cible = Find-VoletInvite $s.cwd
             $archive = Get-ArchivePrompt $fichier $nom
             if ($cible) {
                 # claude arrêté de force laisse ses modes de terminal (focus, encodage des touches) : les couper d'abord.
-                Send-DansVolet $cible -Effacer -pauseMs 600 @('[Console]::Write([char]27 + ''[?1004l'' + [char]27 + ''[<u'' + [char]27 + ''[?9001l'')', "claude -n `"$nom`" `"Prompt de reprise de la session précédente : lire le fichier $archive et l'exécuter tel quel.`"")
-                Write-Journal "$nom : claude relancé dans son ancien volet ($archive)"
+                $r = Send-DansVolet $cible -Effacer -pauseMs 600 @('[Console]::Write([char]27 + ''[?1004l'' + [char]27 + ''[<u'' + [char]27 + ''[?9001l'')', "claude -n `"$nom`" `"Prompt de reprise de la session précédente : lire le fichier $archive et l'exécuter tel quel.`"")
+                Write-Envoi $nom $r $archive 'claude relancé dans son ancien volet'
             } else {
                 Copy-Item -LiteralPath $archive -Destination (Join-Path $Relais "$nom.relance.md") -Force
                 Open-OngletSession $nom $s.cwd
