@@ -359,6 +359,68 @@ fn empreinte_du_contenu_et_dossiers_exclus_jamais_lus() {
     let _ = fs::remove_dir_all(&d);
 }
 
+/// B-02 : un marqueur `comptoir` posé, enregistré puis relu par le jeu avec ses propriétés, son lacet et l'altitude
+/// du sol ; une propriété trop longue fait refuser la carte.
+#[test]
+fn marqueur_comptoir_relu_avec_ses_proprietes() {
+    let mut c = carte_de_test::construire().expect("carte");
+    let comptoir = c
+        .poser_marqueur("Épicerie", ("carte_repere", [240, 200, 40]), [30.0, -20.0])
+        .expect("marqueur");
+    let apparition = c
+        .poser_marqueur("Départ", ("carte_repere", [240, 200, 40]), [-40.0, 10.0])
+        .expect("marqueur");
+    c.modifier("Typer les marqueurs", |tx| {
+        let p = tx.paysage();
+        let x = p.marqueurs.get_mut(&comptoir).ok_or("absent")?;
+        x.genre = "comptoir".into();
+        x.lacet_deg = 270.0;
+        x.proprietes = [
+            ("magasin", "epicerie_kavala"),
+            ("batiment", "c0ffee0123456789"),
+            ("pnj", "vendeur_1"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        p.marqueurs.get_mut(&apparition).ok_or("absent")?.genre = "apparition_joueur".into();
+        Ok(())
+    })
+    .expect("modifier");
+    let d = dossier_test("marqueurs");
+    c.enregistrer(Some(&d)).expect("enregistrer");
+
+    let m = Monde::ouvrir(&d, &Options::default()).expect("monde");
+    let x = m.marqueurs_de_type("comptoir").next().expect("comptoir relu");
+    assert_eq!(x.id, comptoir);
+    assert_eq!(x.propriete("magasin"), Some("epicerie_kavala"));
+    assert_eq!(x.propriete("batiment"), Some("c0ffee0123456789"));
+    assert_eq!(x.propriete("pnj"), Some("vendeur_1"));
+    assert_eq!(x.propriete("absente"), None);
+    assert_eq!(x.lacet_deg, 270.0);
+    let dir = x.direction();
+    assert!((dir[0] + 1.0).abs() < 1e-12 && dir[1].abs() < 1e-9, "{dir:?}");
+    assert_eq!(x.altitude, m.hauteur([30.0, -20.0]));
+    assert_eq!(m.marqueurs_de_type("apparition_joueur").count(), 1);
+    assert_eq!(m.marqueurs_de_type("garage").count(), 0);
+    let ids: Vec<Id> = m.marqueurs().iter().map(|x| x.id).collect();
+    assert!(ids.windows(2).all(|w| w[0] < w[1]), "ordre des identifiants");
+
+    // Propriété trop longue écrite à la main dans le fichier : la carte est refusée, sans panique.
+    let chemin = d.join("paysage.json");
+    let texte = fs::read_to_string(&chemin).expect("lire");
+    assert!(
+        texte.contains("\"version\": 2") || texte.contains("\"version\":2"),
+        "{texte}"
+    );
+    let piege = texte.replace("vendeur_1", &"v".repeat(mcf_carte::paysage::MAX_VALEUR + 1));
+    assert_ne!(piege, texte);
+    fs::write(&chemin, piege).expect("écrire");
+    let e = Monde::ouvrir(&d, &Options::default()).expect_err("propriété trop longue");
+    assert!(matches!(e, ErreurMonde::Carte(ref t) if t.contains("pnj")), "{e}");
+    let _ = fs::remove_dir_all(&d);
+}
+
 /// --ignored --nocapture carte_du_jeu`. Résultats bruts dans la sortie.
 #[test]
 #[ignore = "lit la carte du jeu (hors dépôt), mesure manuelle"]

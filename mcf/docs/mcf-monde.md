@@ -398,3 +398,18 @@ et depuis la carte en cours d'édition pour l'éditeur. Grottes : à brancher qu
   empreinte.
 - L'empreinte sert à la **cohérence**, pas à la sécurité (doc 26 du jeu, § 3.2) : le protocole (message d'accueil)
   est côté jeu.
+
+## B-02 : marqueurs de jeu (2026-12-09, besoin B-02 du doc 26 du jeu)
+
+- `paysage.json` passe en **version 2** (v1 toujours lue) : `Marqueur` gagne `type` (champ Rust `genre`), `lacet_deg`
+  et `proprietes`, bornés par `mcf_carte::paysage` (`MAX_TYPE` 32 octets, `MAX_PROPRIETES` 32, `MAX_CLE` 64 octets,
+  `MAX_VALEUR` 256 octets, identifiants sûrs, pas de caractère de contrôle, lacet dans [0 ; 360[). Refus explicite au
+  chargement, jamais de troncature. Une v1 qui porte ces champs est refusée.
+- `Monde::marqueurs() -> &[MarqueurMonde]` (ordre des `Id`) et `Monde::marqueurs_de_type(genre)`. `MarqueurMonde` :
+  `id`, `genre`, `nom`, `position`, `altitude` (sol affiché, comme `hauteur`), `lacet_deg`, `proprietes`,
+  `propriete(clé)`, `direction()` (avant dans le plan `(x, z)`).
+- Types proposés par l'éditeur : `mcf_carte::paysage::TYPES_CONNUS` (`apparition_joueur`, `comptoir`, `garage`) ;
+  un autre identifiant sûr reste accepté (mods). Le sens des propriétés (`magasin`, `batiment`, `pnj` du comptoir)
+  appartient au jeu.
+- Éditeur : inspecteur du marqueur, partie « Jeu » : type, lacet, propriétés (modifier, retirer, ajouter ; pour un
+  comptoir, boutons `+ magasin`, `+ batiment`, `+ pnj`). Chaque changement est une transaction validée (annulable).

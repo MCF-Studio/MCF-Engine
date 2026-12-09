@@ -1117,6 +1117,140 @@ fn nom_paysage(ui: &mut egui::Ui, edition: &mut Edition, id: mcf_carte::Id, actu
     None
 }
 
+/// Applique `f` au marqueur `id` dans une transaction (validée : bornes de `mcf_carte::paysage`).
+fn modifier_marqueur(
+    projet: &mut Projet,
+    id: mcf_carte::Id,
+    libelle: &str,
+    f: impl FnOnce(&mut mcf_carte::paysage::Marqueur),
+) {
+    let r = projet.carte.modifier(libelle, |tx| {
+        f(tx.paysage()
+            .marqueurs
+            .get_mut(&id)
+            .ok_or("marqueur introuvable")?);
+        Ok(())
+    });
+    projet.resultat(r, |()| format!("{libelle} : fait."));
+}
+
+/// Partie « jeu » d'un marqueur (B-02) : type, lacet et propriétés, lus par le jeu (`mcf_monde::Monde::marqueurs`).
+fn jeu_marqueur(ui: &mut egui::Ui, projet: &mut Projet, id: mcf_carte::Id, m: &mcf_carte::paysage::Marqueur) {
+    use mcf_carte::paysage::{MAX_CLE, MAX_PROPRIETES, MAX_VALEUR, TYPES_CONNUS};
+    ui.separator();
+    ui.label(egui::RichText::new("Jeu").strong());
+    ui.horizontal(|ui| {
+        ui.label("Type");
+        let mut genre = m.genre.clone();
+        egui::ComboBox::from_id_salt(("type_marqueur", id))
+            .selected_text(if genre.is_empty() {
+                "aucun (repère)"
+            } else {
+                genre.as_str()
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut genre, String::new(), "aucun (repère)");
+                for t in TYPES_CONNUS {
+                    ui.selectable_value(&mut genre, t.to_owned(), t);
+                }
+            });
+        if genre != m.genre {
+            modifier_marqueur(projet, id, "Type d'un marqueur", |x| x.genre = genre);
+        }
+    });
+    let _ = ui
+        .horizontal(|ui| {
+            ui.label("Lacet");
+            if let Some(l) = reglage(
+                ui,
+                egui::Id::new(("lacet_marqueur", id)),
+                m.lacet_deg,
+                0.0..=359.99,
+                " °",
+                1.0,
+            ) {
+                modifier_marqueur(projet, id, "Lacet d'un marqueur", |x| {
+                    x.lacet_deg = l.rem_euclid(360.0);
+                });
+            }
+        })
+        .response
+        .on_hover_text("Rotation autour de la verticale ; à 0 °, l'avant regarde vers le sud (+Z).");
+    ui.label(format!("Propriétés ({}/{MAX_PROPRIETES})", m.proprietes.len()));
+    for (cle, valeur) in &m.proprietes {
+        ui.horizontal(|ui| {
+            ui.label(cle);
+            let cle_saisie = egui::Id::new(("valeur_marqueur", id, cle.as_str()));
+            let mut texte = ui.data_mut(|d| {
+                d.get_temp_mut_or_insert_with(cle_saisie, || valeur.clone())
+                    .clone()
+            });
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut texte)
+                    .char_limit(MAX_VALEUR)
+                    .desired_width(140.0),
+            );
+            if r.lost_focus() {
+                ui.data_mut(|d| d.remove::<String>(cle_saisie));
+                if texte != *valeur {
+                    let cle = cle.clone();
+                    modifier_marqueur(projet, id, "Propriété d'un marqueur", |x| {
+                        x.proprietes.insert(cle, texte);
+                    });
+                }
+            } else if r.has_focus() {
+                ui.data_mut(|d| d.insert_temp(cle_saisie, texte));
+            } else {
+                ui.data_mut(|d| d.remove::<String>(cle_saisie));
+            }
+            if ui
+                .small_button("✕")
+                .on_hover_text("Retirer la propriété")
+                .clicked()
+            {
+                let cle = cle.clone();
+                modifier_marqueur(projet, id, "Retirer une propriété", |x| {
+                    x.proprietes.remove(&cle);
+                });
+            }
+        });
+    }
+    // Propriétés attendues par le jeu pour un comptoir (doc 26 du jeu, B-02) : ajout en un clic.
+    if m.genre == "comptoir" {
+        ui.horizontal(|ui| {
+            for cle in ["magasin", "batiment", "pnj"] {
+                if !m.proprietes.contains_key(cle) && ui.small_button(format!("+ {cle}")).clicked() {
+                    modifier_marqueur(projet, id, "Ajouter une propriété", |x| {
+                        x.proprietes.insert(cle.to_owned(), String::new());
+                    });
+                }
+            }
+        });
+    }
+    ui.horizontal(|ui| {
+        let cle_saisie = egui::Id::new(("nouvelle_cle_marqueur", id));
+        let mut nouvelle = ui.data_mut(|d| d.get_temp_mut_or_default::<String>(cle_saisie).clone());
+        ui.add(
+            egui::TextEdit::singleline(&mut nouvelle)
+                .char_limit(MAX_CLE)
+                .hint_text("nouvelle clé")
+                .desired_width(120.0),
+        );
+        ui.data_mut(|d| d.insert_temp(cle_saisie, nouvelle.clone()));
+        let cle = nouvelle.trim().to_owned();
+        if ui
+            .add_enabled(!cle.is_empty(), egui::Button::new("Ajouter"))
+            .on_hover_text("Clé : minuscules, chiffres, _ ou -")
+            .clicked()
+        {
+            ui.data_mut(|d| d.remove::<String>(cle_saisie));
+            modifier_marqueur(projet, id, "Ajouter une propriété", |x| {
+                x.proprietes.entry(cle).or_default();
+            });
+        }
+    });
+}
+
 fn inspecteur_paysage(
     ui: &mut egui::Ui,
     projet: &mut Projet,
@@ -1203,6 +1337,7 @@ fn inspecteur_paysage(
                     projet.resultat(r, |()| "Marqueur déplacé.".into());
                 }
             });
+            jeu_marqueur(ui, projet, id, &m);
             ui.label("Note");
             let mut note = match &edition.note_saisie {
                 Some((i, t)) if *i == id => t.clone(),
