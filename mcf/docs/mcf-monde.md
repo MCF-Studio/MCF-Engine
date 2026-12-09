@@ -320,10 +320,10 @@ avec **son** index ; le client s'en sert pour la prédiction et l'affichage, san
   des grottes, routes) changent au dernier bit.
 - **Test de valeur de référence** (`collisions::tests::valeur_de_reference_identique_windows_linux`) : triangles,
   entrées des cellules, terrain percé, 10 000 `sol_sous` et 10 000 rayons sur un terrain et des sources construits
-  dans le test (grotte coudée, bâtiment concave, bâtiment sur six blocs). Valeur prise en CI Linux. **Pas vérifié
-  sous Windows** (aucun cargo sur le PC pendant le build d'É1 de Game). Condition de Boss : test Windows
-  **obligatoire avant que Game s'en serve pour É3** (serveur Linux, client Windows) ; premier test du prochain
-  créneau cargo : `cargo test -p mcf_monde --no-default-features --lib valeur_de_reference -j 2` (les deux valeurs).
+  dans le test (grotte coudée, bâtiment concave, bâtiment sur quatre blocs). Valeurs prises sur le PC Windows
+  (2026-12-09, créneau cargo de Boss) : collisions `0x4757d38078739895`, terrain `0xfa04319abcc1c95a` ; la CI Linux
+  vérifie qu'elle donne les mêmes (condition de Boss avant É3 de Game : serveur Linux, client Windows).
+  Commande : `cargo test -p mcf_monde --no-default-features --lib valeur_de_reference -j 2`.
 - **Plafonds** (`Limites`, refus explicite) : 200 000 triangles par bloc, 20 millions au total, 40 millions
   d'entrées, 10 000 grands triangles, 20 millions de triangles de terrain examinés sous les grottes.
 - **Pas mesuré** : temps d'une requête et mémoire de l'index sur la carte du jeu (cargo interdit sur le PC) ; à

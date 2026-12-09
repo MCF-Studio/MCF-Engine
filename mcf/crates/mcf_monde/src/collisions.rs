@@ -1131,7 +1131,7 @@ mod tests {
         batiments.insert(
             Id(13),
             bati(
-                vec![[-6.0, -20.0], [6.0, -20.0], [6.0, 52.0], [-6.0, 52.0]],
+                vec![[-6.0, -60.0], [6.0, -60.0], [6.0, -8.0], [-6.0, -8.0]],
                 5,
                 -2.0,
             ),
@@ -1187,14 +1187,14 @@ mod tests {
         let (t, c) = index();
         let y = t.hauteur([28.0, -32.0]) + 3.0;
         let i = c
-            .rayon(&t, [0.0, y, -32.0], [1.0, 0.0, 0.0], 100.0, Roles::TOUS)
+            .rayon(&t, [10.0, y, -32.0], [1.0, 0.0, 0.0], 100.0, Roles::TOUS)
             .expect("mur");
         assert_eq!(i.source, SourceSol::Batiment(Id(11)));
         assert_eq!(i.role, Role::Paroi);
-        assert!((i.t - 20.0).abs() < 1e-9 && (i.point[0] - 20.0).abs() < 1e-9);
+        assert!((i.t - 10.0).abs() < 1e-9 && (i.point[0] - 20.0).abs() < 1e-9);
         assert_eq!(i.normale, [-1.0, 0.0, 0.0], "normale vers l'extérieur");
         // Roues : le mur ne compte pas ; le rayon horizontal finit dans le terrain qui monte, ou rien.
-        let roue = c.rayon(&t, [0.0, y, -32.0], [1.0, 0.0, 0.0], 100.0, Roles::SOL);
+        let roue = c.rayon(&t, [10.0, y, -32.0], [1.0, 0.0, 0.0], 100.0, Roles::SOL);
         assert!(roue.is_none_or(|i| i.source == SourceSol::Terrain));
         // Rayon vertical vers le bas sur le toit.
         let i = c
@@ -1207,7 +1207,7 @@ mod tests {
     #[test]
     fn grand_batiment_reparti_dans_les_blocs_et_bati_concave_oriente() {
         let (_, c) = index();
-        // Bâtiment 13 : de z = −20 à 52, x de −6 à 6 → blocs x 1..=2, z 1..=3.
+        // Bâtiment 13 : de z = −60 à −8, x de −6 à 6 → blocs x 1..=2, z 0..=1.
         let n: usize = c
             .blocs
             .values()
@@ -1256,13 +1256,17 @@ mod tests {
                 0.0,
             ),
         );
-        let mut l = Limites::default();
-        l.triangles_total = 3;
+        let l = Limites {
+            triangles_total: 3,
+            ..Limites::default()
+        };
         let e =
             Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, &l).expect_err("plafond");
         assert!(e.contains("plus de 3 triangles"), "{e}");
-        let mut l = Limites::default();
-        l.triangles_par_bloc = 2;
+        let l = Limites {
+            triangles_par_bloc: 2,
+            ..Limites::default()
+        };
         assert!(Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, &l).is_err());
     }
 
@@ -1367,7 +1371,8 @@ mod tests {
         assert!(sols > 2_000 && impacts > 2_000, "sols {sols}, impacts {impacts}");
         assert!(c.nb_triangles() > 200, "{} triangles", c.nb_triangles());
         assert!(!c.perces.is_empty());
-        const REFERENCE: u64 = 0;
+        // Prise sur le PC Windows (2026-12-09) ; la CI Linux doit donner la même.
+        const REFERENCE: u64 = 0x4757_d380_7873_9895;
         assert_eq!(
             e.0,
             REFERENCE,

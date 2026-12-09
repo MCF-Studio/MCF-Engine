@@ -578,7 +578,8 @@ fn valeur_de_reference_hauteurs_terrain() {
         octets(&[m.nature_sol(p) as u8]);
     }
     assert!(m.nb_triangles_routes() > 0, "les rues sont dans le monde");
-    const REFERENCE: u64 = 0;
+    // Prise sur le PC Windows (2026-12-09) ; la CI Linux doit donner la même.
+    const REFERENCE: u64 = 0xfa04_319a_bcc1_c95a;
     assert_eq!(e, REFERENCE, "valeur de référence du terrain : 0x{e:016x}");
 }
 
