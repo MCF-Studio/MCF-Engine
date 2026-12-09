@@ -141,6 +141,143 @@ seule et indexés par chemin confiné + hachage du contenu.
 4. Bâti et décor (repris de `modeles.rs`, `decor.rs`) ; décor dynamique (`objets_dynamiques`, fiches `.objet.json`).
 5. `mcf_server` charge un monde sans rendu ; mesure du temps et de la mémoire sur la carte de 32 km (résultats bruts).
 
+## Étape 2 / B-03 : sol à plusieurs niveaux et collisions (forme de l'API, à valider par Boss et Game)
+
+État : **proposition, aucun code** (2026-12-09). Besoin B-03 du doc 26 du jeu ; même index que l'étape 4 de E-8
+(ponts, `ponts-conception.md` § 6.1), décision de Boss du 2026-12-09 : **un seul index de sol** pour les bâtiments,
+les souterrains et les ponts.
+
+### Le problème
+
+`Monde::hauteur(p)` rend **une** altitude par point `(x, z)` : celle du terrain. Un étage, un pont ou une grotte
+demandent plusieurs sols au même point. Le piéton du jeu traverse aujourd'hui les bâtiments, et une voiture sous un
+futur pont roulerait sur le tablier.
+
+### Principes
+
+1. **Une seule source pour le serveur et le client** : les requêtes ci-dessous, sur le même `Monde` (même empreinte,
+   B-01). Le jeu ne recopie aucune géométrie.
+2. **Premier contact sous le point** : un point a un sol seulement **sous lui**. Un piéton au rez-de-chaussée ne
+   « voit » pas l'étage au-dessus ; une voiture sous un pont ne voit pas le tablier.
+3. **Résultats identiques au bit près sur Windows et Linux** : calculs en `f64`, avec seulement `+ − × ÷ sqrt`
+   (exacts en IEEE 754) et un ordre de parcours fixe (cellules, puis `Id`). Pas de `sin`, `cos`, `atan2` de std dans
+   une requête. Test : empreinte de 10 000 réponses, valeur de référence vérifiée sur le PC et en CI Linux (comme
+   B-01).
+4. **`hauteur(p)` ne change pas** : elle reste le terrain affiché (rendu, outils 2D, eau). Le sol de jeu passe
+   par `sol_sous`.
+
+### Données (index des collisions)
+
+Un index par bloc (`BlocId`, 128 m sur la carte du jeu), découpé en cellules de 16 m, de **triangles de collision**
+en `f64`, chacun avec :
+- un **rôle**, tiré de sa normale : `Sol` (normale vers le haut, pente ≤ 50°) ou `Paroi` (le reste : murs,
+  plafonds, dessous de tablier) ;
+- une **source** : `Batiment(Id)`, `Decor(Id)`, `Grotte(Id)`, `Pont(Id)` (E-8 étape 4) ;
+- une **nature de sol** (`NatureSol`, pour les pas, les pneus et les sons).
+
+Sources, dans l'ordre des étapes :
+| Source | Géométrie | Étape |
+|---|---|---|
+| Terrain | grille de relief (pas dans l'index : requête directe, comme aujourd'hui), **troué** là où une grotte le perce (`GeoGrotte::perce`) | a |
+| Grottes et souterrains | sol (`GeoGrotte::sol`), parois et voûte tirés du tracé (largeur, hauteur) | a |
+| Bâti en bloc (non modélisé) | empreinte × hauteur : parois et toit | a |
+| Bâtiments modélisés | maillages `-col` du `.glb` (contrat `mcf-livraison-asset`), transformés par la pose du bâtiment | b |
+| Décor solide | `-col` du modèle s'il en a, sinon boîte de la fiche | b |
+| Ponts (E-8) | tablier, dalles de transition (sol), dessous, piles, garde-corps (parois) | E-8 étape 4 |
+
+### API (sans rendu)
+
+```rust
+/// Contact avec un sol.
+pub struct ContactSol {
+    pub y: f64,                  // altitude du sol (m)
+    pub normale: [f64; 3],       // unitaire, vers le haut du sol
+    pub nature: NatureSol,
+    pub source: SourceSol,       // Terrain | Batiment(Id) | Decor(Id) | Grotte(Id) | Pont(Id)
+}
+
+/// Point touché par un rayon.
+pub struct Impact {
+    pub t: f64,                  // distance depuis l'origine (m)
+    pub point: [f64; 3],
+    pub normale: [f64; 3],
+    pub role: Role,              // Sol | Paroi
+    pub source: SourceSol,
+}
+
+/// Paroi vue du dessus, pour un piéton (segment 2D et tranche de hauteur).
+pub struct Mur {
+    pub a: P2,
+    pub b: P2,
+    pub y_bas: f64,
+    pub y_haut: f64,
+    pub source: SourceSol,
+}
+
+impl Monde {
+    /// Premier sol sous `p` (x, y, z), à `descente_max` m au plus sous `p`. Terrain compris, sauf là où une grotte
+    /// le perce. `None` : rien dessous (vide, ou hors carte).
+    pub fn sol_sous(&self, p: [f64; 3], descente_max: f64) -> Option<ContactSol>;
+
+    /// Premier point touché (terrain, sols, parois) par le rayon `o + t·d`, `d` unitaire, `t` dans [0 ; t_max].
+    /// `filtre` : rôles retenus (les roues : `Sol` seulement ; la caméra, les balles : tout).
+    pub fn rayon(&self, o: [f64; 3], d: [f64; 3], t_max: f64, filtre: Roles) -> Option<Impact>;
+
+    /// Parois qui coupent la tranche `[y_bas ; y_haut]` dans le rectangle `zone` : le piéton les reçoit en 2D,
+    /// seulement pour son étage (une paroi de l'étage au-dessus n'est pas rendue).
+    pub fn murs_dans(&self, zone: [P2; 2], y_bas: f64, y_haut: f64) -> impl Iterator<Item = Mur> + '_;
+
+    /// Triangles de collision d'un bloc (physique des véhicules, chargement par bloc plus tard).
+    pub fn collisions_bloc(&self, bloc: BlocId) -> Option<&CollisionsBloc>;
+}
+```
+
+- **`SolMonde`** (sol des véhicules, `mcf_vehicule::Sol`) passe de « terrain seul » à `rayon(…, Roles::SOL)` :
+  une roue sous un tablier ne le touche pas (premier contact sous l'origine du rayon).
+- **Promenade de l'éditeur** : passe par `sol_sous` et `murs_dans` (le code de coupe des `-col` de
+  `promenade.rs` va dans `mcf_monde` ; l'éditeur ne le garde pas en double).
+- **Question à Game** : voulez-vous aussi un **déplacement de capsule** dans `mcf_monde`
+  (`glisser_capsule(position, deplacement, rayon, hauteur, marche_max) -> Glissement`, glissement le long des
+  parois, montée des marches ≤ `marche_max`) ? Avantage : le même code au serveur et au client, donc le même
+  résultat au bit près. Sinon, le noyau du jeu fait ce calcul avec `murs_dans` et `sol_sous`.
+
+### Options et plafonds
+
+`Options` (déjà `#[non_exhaustive]`) gagne :
+- `collisions_modeles: bool` (lire les `.glb` ; un outil 2D s'en passe) ;
+- `racine_modeles: PathBuf` (bibliothèque du jeu, lecture seule, chemins confinés) ;
+- `limites: Limites` : taille d'un `.glb` (64 Mio), triangles `-col` par modèle (20 000), triangles par bloc
+  (200 000), triangles au total (20 millions), entrées (cellule, triangle) au total ; refus explicite au-delà, jamais
+  de troncature silencieuse.
+
+Lecteur glTF : crate `gltf`, déjà dans l'arbre (Bevy). Avant de l'utiliser : licence et `cargo deny` (règle du
+projet). Lecture seule des positions et des indices des nœuds `-col` ; aucun nombre non fini accepté.
+
+### Modèle de permissions
+
+Inchangé : `mcf_monde` lit la carte et la bibliothèque des modèles, n'écrit rien. Le serveur juge les mouvements
+avec **son** index ; le client s'en sert pour la prédiction et l'affichage, sans rien décider.
+
+### Menaces et mesures
+
+| Menace | Mesure |
+|---|---|
+| `.glb` piégé (énorme, millions de triangles, NaN, indices hors bornes) | taille plafonnée avant lecture, plafonds de triangles, indices vérifiés, nombres finis seulement, refus explicite ; lecteur à ajouter au fuzzing (E-29) |
+| Chemin qui sort de la bibliothèque (`../`, lien) | chemins relatifs confinés à `racine_modeles`, liens refusés (`verifier_pas_lien`) |
+| Index gonflé par une carte piégée (triangle géant copié dans toutes les cellules) | plafond d'entrées par triangle et au total ; un triangle trop grand va dans une liste testée à part (même méthode que l'index des quartiers, B-08) |
+| Désynchronisation client / serveur | même empreinte (B-01), mêmes calculs (principe 3), test de valeur de référence Windows / Linux |
+| Joueur qui passe à travers un mur (triche) | le serveur juge avec son index ; le client ne fait que prédire |
+
+### Étapes (une PR chacune) et critères
+
+- **a.** Index + `sol_sous`, `rayon`, `murs_dans` pour terrain, grottes, bâti en bloc ; test de valeur de référence
+  Windows / Linux. Mesures brutes : temps d'une requête (`sol_sous`, `rayon` de 100 m), mémoire de l'index.
+- **b.** Bâtiments modélisés et décor solide (`-col` des `.glb`) ; promenade de l'éditeur branchée.
+  **Critère B-03** : le piéton du noyau est arrêté par le mur d'un bâtiment de la carte du jeu, au serveur et au
+  client (test du jeu sur `Monde` ; test moteur : `murs_dans` et `rayon` sur un bâtiment modélisé de `carte_de_test`).
+- **c.** `SolMonde` sur `rayon(…, SOL)` : la conduite voit les sols posés.
+- **E-8 étape 4** : surfaces et obstacles des ponts dans le même index (tests de `ponts-conception.md`).
+
 ## Réponses de Remember This Life (2026-12-05) et décisions Engine
 
 API sans rendu acceptée par Game. Compléments décidés :
