@@ -7,9 +7,10 @@
 //!   un fondu entre les deux) ; modèles du décor jusqu'à la fin de leur catégorie (E-41,
 //!   [`crate::distances::Categorie::du_decor`] ; fin à 600 m pour toutes, seuils de LOD par catégorie). Les modèles sont créés
 //!   et retirés autour de l'œil du terrain ([`TerrainRendu::oeil`]), comme dans l'éditeur.
-//! - Niveaux de détail : un modèle qui a des nœuds `…_LOD1` (et `…_LOD2`…) montre chaque niveau dans la bande de
-//!   distance de sa catégorie ([`bandes_lod`]). Sans ces nœuds (tous les modèles au 2026-12-10 : seulement
-//!   `…_LOD0`), le modèle entier disparaît à sa distance de fin.
+//! - Niveaux de détail : un modèle qui a des nœuds `…_LOD1` (et `…_LOD2`…) faits main montre chaque niveau dans la
+//!   bande de distance de sa catégorie ([`bandes_lod`]). Sans ces nœuds (tous les modèles au 2026-12-10 : seulement
+//!   `…_LOD0`), ses maillages reçoivent des LOD automatiques ([`super::lod_auto`], E-41 b).
+//! - Fin du décor par taille à l'écran ([`ReglagesBati::pixels_fin`], [`crate::distances::fin_a_l_ecran`]).
 //! - Pas encore dans le jeu : les enseignes personnalisées (`conception/enseignes.rs` de l'éditeur, texte dessiné
 //!   par egui) ; le modèle garde son matériau d'origine.
 
@@ -31,8 +32,9 @@ use mcf_carte::relief::Relief;
 use mcf_carte::{Batiment, Famille, Fiche, Id, ModelePose, ObjetDecor};
 use mcf_geo::{Maillage, P2, polygone};
 
-use crate::distances::{Categorie, Distances, FIN_DECOR_MAX_M, bandes};
+use crate::distances::{Categorie, Distances, FIN_DECOR_MAX_M, PIXELS_FIN_DEFAUT, bandes, fin_a_l_ecran};
 
+use super::lod_auto::{DemandeLod, McfLodAutoPlugin, ReglagesLod};
 use super::mipmaps_modeles::{DossiersModeles, McfMipmapsModelesPlugin};
 use super::{MondeCharge, TerrainRendu, TerrainSet, lin_f, mipmaps, recentrer, tangente, tangente_sol};
 
@@ -200,7 +202,17 @@ pub fn niveau_lod(nom: &str) -> Option<u8> {
 /// [`crate::distances::bandes`], fondu croisé à chaque passage d'un niveau au suivant (10 % de la plus courte des
 /// deux bandes, de part et d'autre du seuil), fondu de sortie `d.fondu` à la fin.
 pub fn bandes_lod(d: &Distances, max: u8) -> Vec<VisibilityRange> {
-    let b = bandes(d, max);
+    portees_bandes(&bandes(d, max), d.fondu)
+}
+
+/// Portées de visibilité de bandes contiguës `[début, fin[` (la première commence à 0) : fondu croisé à chaque
+/// passage d'une bande à la suivante (10 % de la plus courte des deux, de part et d'autre du seuil), fondu de sortie
+/// `fondu` à la fin de la dernière. Partagé par les LOD faits main ([`bandes_lod`]) et automatiques
+/// ([`super::lod_auto`]).
+pub(crate) fn portees_bandes(b: &[(f32, f32)], fondu: f32) -> Vec<VisibilityRange> {
+    if b.is_empty() {
+        return Vec::new();
+    }
     // Demi-largeur du fondu croisé au début de chaque bande (0 pour la première).
     let croise: Vec<f32> = (0..b.len())
         .map(|k| {
@@ -221,7 +233,7 @@ pub fn bandes_lod(d: &Distances, max: u8) -> Vec<VisibilityRange> {
                 (debut - croise[k])..(debut + croise[k])
             };
             let end_margin = if k == dernier {
-                (fin - d.fondu).max(debut + croise[k])..fin
+                (fin - fondu).max(debut + croise[k])..fin
             } else {
                 (fin - croise[k + 1])..(fin + croise[k + 1])
             };
@@ -281,6 +293,9 @@ pub struct ReglagesBati {
     pub dossier_textures: String,
     /// Ce qui est affiché.
     pub filtre: FiltreBati,
+    /// Fin du décor par taille à l'écran (E-41 b) : un objet du décor disparaît quand son diamètre fait moins de ce
+    /// nombre de pixels à l'écran de référence ([`crate::distances::fin_a_l_ecran`]). 0 : fin à 600 m pour tous.
+    pub pixels_fin: f32,
 }
 
 impl Default for ReglagesBati {
@@ -290,6 +305,7 @@ impl Default for ReglagesBati {
             dossier_decor: crate::DOSSIER_BIBLIOTHEQUE.into(),
             dossier_textures: "textures".into(),
             filtre: FiltreBati::Tout,
+            pixels_fin: PIXELS_FIN_DEFAUT,
         }
     }
 }
@@ -377,6 +393,9 @@ impl Plugin for McfBatiPlugin {
     fn build(&self, app: &mut App) {
         if !app.is_plugin_added::<McfMipmapsModelesPlugin>() {
             app.add_plugins(McfMipmapsModelesPlugin);
+        }
+        if !app.is_plugin_added::<McfLodAutoPlugin>() {
+            app.add_plugins(McfLodAutoPlugin);
         }
         app.init_resource::<ReglagesBati>()
             .init_resource::<BatiJeu>()
@@ -823,6 +842,27 @@ fn retirer(
     });
 }
 
+/// Pose de l'entité `e` dans le repère de la racine : produit des poses locales, de `e` jusqu'à la racine (exclue).
+/// `None` : `e` ou l'un de ses parents est un maillage de collision (`-col` dans le nom), ou la chaîne est coupée.
+fn pose_dans_racine(
+    e: Entity,
+    racine: Entity,
+    noms: &Query<&Name>,
+    poses: &Query<(&Transform, Option<&ChildOf>)>,
+) -> Option<Affine3A> {
+    let mut pose = Affine3A::IDENTITY;
+    let mut n = e;
+    while n != racine {
+        if noms.get(n).is_ok_and(|x| x.as_str().contains("-col")) {
+            return None;
+        }
+        let (t, parent) = poses.get(n).ok()?;
+        pose = t.compute_affine() * pose;
+        n = parent?.parent();
+    }
+    Some(pose)
+}
+
 /// Rayon (m) de la sphère qui englobe les maillages visibles d'un modèle (repère de sa racine, échelle de la racine
 /// comprise), sans les maillages de collision `-col`. `None` : aucun maillage chargé.
 fn rayon_modele(
@@ -834,7 +874,7 @@ fn rayon_modele(
     meshes: &Assets<Mesh>,
 ) -> Option<f32> {
     let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
-    'maillages: for e in enfants.iter_descendants(racine) {
+    for e in enfants.iter_descendants(racine) {
         let Some(aabb) = maillages
             .get(e)
             .ok()
@@ -843,22 +883,9 @@ fn rayon_modele(
         else {
             continue;
         };
-        // Pose dans le repère de la racine : produit des poses locales, de l'entité jusqu'à la racine (exclue).
-        let mut pose = Affine3A::IDENTITY;
-        let mut n = e;
-        while n != racine {
-            if noms.get(n).is_ok_and(|x| x.as_str().contains("-col")) {
-                continue 'maillages;
-            }
-            let Ok((t, parent)) = poses.get(n) else {
-                continue 'maillages;
-            };
-            pose = t.compute_affine() * pose;
-            let Some(p) = parent else {
-                continue 'maillages;
-            };
-            n = p.parent();
-        }
+        let Some(pose) = pose_dans_racine(e, racine, noms, poses) else {
+            continue;
+        };
         let (c, h) = (Vec3::from(aabb.center), Vec3::from(aabb.half_extents));
         for coin in 0..8u8 {
             let s = Vec3::new(
@@ -877,8 +904,9 @@ fn rayon_modele(
     (min.x <= max.x).then(|| (max - min).length() * 0.5 * echelle)
 }
 
-/// Scène d'un modèle prête : portée de visibilité sur toute la hiérarchie (bandes des niveaux de détail s'il en a,
-/// distances de sa catégorie), maillages de collision `-col` cachés.
+/// Scène d'un modèle prête : portée de visibilité sur toute la hiérarchie (bandes des niveaux de détail faits main
+/// s'il en a, distances de sa catégorie ; décor : fin par taille à l'écran), maillages de collision `-col` cachés.
+/// Sans niveaux faits main : une [`DemandeLod`] sur chaque maillage visible (LOD automatiques, E-41 b).
 #[allow(clippy::too_many_arguments)]
 fn preparer(
     pret: On<WorldInstanceReady>,
@@ -889,6 +917,8 @@ fn preparer(
     poses: Query<(&Transform, Option<&ChildOf>)>,
     maillages: Query<&Mesh3d>,
     meshes: Res<Assets<Mesh>>,
+    reglages: Res<ReglagesBati>,
+    reglages_lod: Res<ReglagesLod>,
     mut etat: ResMut<BatiJeu>,
 ) {
     let racine = pret.event_target();
@@ -896,21 +926,31 @@ fn preparer(
     let Ok(modele) = racines.get(racine) else {
         return;
     };
-    let categorie = modele.0.unwrap_or_else(|| {
-        Categorie::du_decor(
-            rayon_modele(racine, &enfants, &noms, &poses, &maillages, &meshes).unwrap_or(f32::NAN),
-        )
-    });
-    if modele.0.is_none() {
-        etat.categories.insert(racine, categorie);
-    }
-    let d = categorie.distances();
+    let mut d = match modele.0 {
+        Some(c) => c.distances(),
+        None => {
+            let rayon = rayon_modele(racine, &enfants, &noms, &poses, &maillages, &meshes).unwrap_or(f32::NAN);
+            let categorie = Categorie::du_decor(rayon);
+            etat.categories.insert(racine, categorie);
+            // Décor : fin par taille à l'écran (seuils de LOD de la catégorie).
+            let (fin, fondu) = fin_a_l_ecran(rayon, reglages.pixels_fin);
+            Distances {
+                fin,
+                fondu,
+                ..categorie.distances()
+            }
+        }
+    };
+    // Fin courte (petit objet) : seuils de LOD ramenés sous la fin, pour des bandes valides.
+    d.seuils_lod[1] = d.seuils_lod[1].min(d.fin - d.fondu);
+    d.seuils_lod[0] = d.seuils_lod[0].min(0.5 * d.seuils_lod[1]);
     let fin = VisibilityRange {
         start_margin: 0.0..0.0,
         end_margin: (d.fin - d.fondu)..d.fin,
         use_aabb: false,
     };
     let mut lods = Vec::new();
+    let mut avec_maillage = Vec::new();
     for e in enfants.iter_descendants(racine) {
         let mut ec = commands.entity(e);
         ec.insert(fin.clone());
@@ -921,9 +961,32 @@ fn preparer(
         if let Some(n) = nom.and_then(niveau_lod) {
             lods.push((e, n));
         }
+        if maillages.contains(e) {
+            avec_maillage.push(e);
+        }
     }
     let max = lods.iter().map(|(_, n)| *n).max().unwrap_or(0);
     if max == 0 {
+        if !reglages_lod.actif {
+            return;
+        }
+        // LOD automatiques : chaque maillage visible (pas de collision), avec son échelle dans le monde.
+        let echelle_racine = poses
+            .get(racine)
+            .map_or(1.0, |(t, _)| t.scale.abs().max_element());
+        for e in avec_maillage {
+            let Some(pose) = pose_dans_racine(e, racine, &noms, &poses) else {
+                continue;
+            };
+            let m = pose.matrix3;
+            let echelle = echelle_racine * m.x_axis.length().max(m.y_axis.length()).max(m.z_axis.length());
+            commands.entity(e).insert(DemandeLod {
+                seuils: d.seuils_lod,
+                fin: d.fin,
+                fondu: d.fondu,
+                echelle,
+            });
+        }
         return;
     }
     // Chaque nœud `…_LOD<n>` et ses descendants prennent la bande de leur niveau (insertion après la portée de fin :
