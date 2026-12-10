@@ -87,3 +87,8 @@ sans effet sur les triangles), carte du jeu `97e8e265`, 73 bâtiments modélisé
 
 Ces valeurs sont la référence de l'étape (b) (LOD meshopt) : le gain se mesure avec la même commande, au même
 cadrage et sur la même carte.
+
+**Garde** : `mcf/tools/budget-triangles/garde.sh <voir_monde> <carte> <assets>` passe chaque vue de
+`mcf/tools/budget-triangles/vues.txt` (cadrage et budget, fichier versionné) et échoue si une vue dépasse son budget.
+Budget de départ = mesure + 5 % ; après (b), le baisser au nouveau niveau. Elle tourne sur le serveur de build (les
+`.glb` ne sont pas dans git) : à lancer avant de fusionner un changement du rendu du bâti ou du décor.
