@@ -3,7 +3,7 @@
   Lance une commande de build sur le serveur de build MCF, sur un commit exact.
 .DESCRIPTION
   1. Pousse le commit (et, pour le jeu, le commit du moteur ; pour le Studio, celui de MCF-Tissu) vers le serveur.
-  2. Le serveur prépare les arbres à ce commit exact et lance la commande (Linux, 16 cœurs par build, 2 builds au plus).
+  2. Le serveur prépare les arbres à ce commit exact et lance la commande (Linux, 12 jobs par build, 4 builds au plus).
   3. La sortie s'affiche ici et va dans un journal local.
   Seuls les commits sont testés : un changement non commité n'est PAS sur le serveur.
 .EXAMPLE
