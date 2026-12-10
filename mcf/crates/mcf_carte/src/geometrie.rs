@@ -7,12 +7,16 @@ use std::f64::consts::TAU;
 use mcf_geo::{Bande, Bras, Carrefour, ClasseRoute, P2, TableProfils, distance};
 
 use crate::ids::Id;
+use crate::peinture::Surface;
 use crate::reseau::Reseau;
 
 /// Rayon des arrondis de bordure aux carrefours (m).
 pub const RAYON_BORDURE_M: f64 = 4.0;
 /// Largeur de l'anneau d'un rond-point (m).
 pub const ANNEAU_M: f64 = 8.0;
+/// Coude : angle d'au moins 120° entre les deux bras d'un nœud (cosinus ≤ −0,5). En dessous (épingle), le nœud
+/// garde son raccord : un onglet sortirait trop loin de l'axe.
+pub const COS_COUDE_MAX: f64 = -0.5;
 
 /// Géométrie d'un tronçon.
 #[derive(Debug, Clone, PartialEq)]
@@ -83,6 +87,9 @@ pub struct GeoNoeud {
     pub carrefour: Carrefour,
     /// Îlot central d'un rond-point.
     pub ilot: Vec<P2>,
+    /// Simple coude (E-38 bis) : deux bras de même classe et de même revêtement, à 120° ou plus. Ni recul ni
+    /// raccord : les bandes des deux tronçons se rejoignent en onglet au nœud, et les lignes les suivent.
+    pub coude: bool,
 }
 
 /// Géométrie du réseau.
@@ -109,6 +116,83 @@ fn cercle(c: P2, r: f64) -> Vec<P2> {
 fn direction(a: P2, b: P2) -> P2 {
     let l = distance(a, b).max(1e-12);
     [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
+}
+
+/// Point de l'axe voisin du nœud, pour le bras `(tronçon, départ ?)`.
+fn voisin_du_noeud(g: &GeoTroncon, depart: bool) -> P2 {
+    let a = &g.axe;
+    if depart { a[1] } else { a[a.len() - 2] }
+}
+
+/// Les deux bras `a` et `b` du nœud `n` forment-ils un simple coude (voir [`GeoNoeud::coude`]) ?
+fn est_coude(
+    reseau: &Reseau,
+    profils: &TableProfils,
+    geo: &GeoReseau,
+    n: Id,
+    a: (Id, bool),
+    b: (Id, bool),
+) -> bool {
+    if a.0 == b.0 || reseau.noeuds.get(&n).is_none_or(|x| x.rond_point_m.is_some()) {
+        return false;
+    }
+    let (Some(ga), Some(gb)) = (geo.troncons.get(&a.0), geo.troncons.get(&b.0)) else {
+        return false;
+    };
+    let (Some(ta), Some(tb)) = (reseau.troncons.get(&a.0), reseau.troncons.get(&b.0)) else {
+        return false;
+    };
+    let profil = profils.get(ga.classe);
+    if ga.classe != gb.classe || surface_troncon(ta, profil) != surface_troncon(tb, profil) {
+        return false;
+    }
+    let sortante = |g: &GeoTroncon, depart: bool| {
+        let x = &g.axe;
+        if depart {
+            direction(x[0], x[1])
+        } else {
+            direction(x[x.len() - 1], x[x.len() - 2])
+        }
+    };
+    let (d, e) = (sortante(ga, a.1), sortante(gb, b.1));
+    d[0] * e[0] + d[1] * e[1] <= COS_COUDE_MAX
+}
+
+/// Revêtement d'un tronçon : le sien, sinon celui de son profil (terre ou bitume).
+pub(crate) fn surface_troncon(t: &crate::reseau::Troncon, profil: &mcf_geo::ProfilRoute) -> Surface {
+    t.surface
+        .unwrap_or(if profil.revetement == mcf_geo::Revetement::Terre {
+            Surface::Terre
+        } else {
+            Surface::Bitume
+        })
+}
+
+/// Bandes de `axe`, prolongé au besoin d'un point avant et d'un point après (coudes) : le bord au bout est alors
+/// l'onglet partagé avec le tronçon voisin (mêmes deux segments, mêmes calculs). Les points ajoutés sont retirés.
+fn bandes_en_onglet(
+    axe: &[P2],
+    profil: &mcf_geo::ProfilRoute,
+    avant: Option<P2>,
+    apres: Option<P2>,
+) -> Vec<Bande> {
+    if axe.len() < 2 || (avant.is_none() && apres.is_none()) {
+        return mcf_geo::bandes(axe, profil);
+    }
+    let mut long = Vec::with_capacity(axe.len() + 2);
+    long.extend(avant);
+    long.extend_from_slice(axe);
+    long.extend(apres);
+    let debut = usize::from(avant.is_some());
+    let fin = debut + axe.len();
+    mcf_geo::bandes(&long, profil)
+        .into_iter()
+        .map(|b| Bande {
+            nature: b.nature,
+            gauche: b.gauche[debut..fin].to_vec(),
+            droite: b.droite[debut..fin].to_vec(),
+        })
+        .collect()
 }
 
 /// Calcule toute la géométrie du réseau.
@@ -155,6 +239,21 @@ pub fn calculer_depuis(reseau: &Reseau, profils: &TableProfils, precedent: Optio
             bras.entry(t.vers).or_default().push((*id, false));
         }
     }
+    // Coudes (E-38 bis) : la chaussée suit la chaîne en onglet, sans recul ni raccord. Avec un raccord, la chaussée se
+    // rétrécissait au coude et les lignes continues (E-38) sortaient sur l'herbe.
+    let coudes: BTreeMap<Id, [(Id, bool); 2]> = bras
+        .iter()
+        .filter_map(|(nid, l)| match l.as_slice() {
+            [a, b] if est_coude(reseau, profils, &geo, *nid, *a, *b) => Some((*nid, [*a, *b])),
+            _ => None,
+        })
+        .collect();
+    // Point de l'autre bras à côté du coude, pour l'onglet de chaque bout de tronçon.
+    let mut prolongements: BTreeMap<(Id, bool), P2> = BTreeMap::new();
+    for [a, b] in coudes.values() {
+        prolongements.insert(*a, voisin_du_noeud(&geo.troncons[&b.0], b.1));
+        prolongements.insert(*b, voisin_du_noeud(&geo.troncons[&a.0], a.1));
+    }
     for (nid, n) in &reseau.noeuds {
         let liste = bras.get(nid).cloned().unwrap_or_default();
         let mut g = GeoNoeud {
@@ -173,6 +272,9 @@ pub fn calculer_depuis(reseau: &Reseau, profils: &TableProfils, precedent: Optio
                 emprise: cercle(n.position, r_ext + cote),
             };
             g.ilot = cercle(n.position, r_ilot);
+        } else if coudes.contains_key(nid) {
+            g.coude = true;
+            g.carrefour.reculs = vec![0.0; liste.len()];
         } else {
             let b: Vec<Bras> = liste
                 .iter()
@@ -205,14 +307,16 @@ pub fn calculer_depuis(reseau: &Reseau, profils: &TableProfils, precedent: Optio
         }
         geo.noeuds.insert(*nid, g);
     }
-    for gt in geo.troncons.values_mut() {
+    for (id, gt) in geo.troncons.iter_mut() {
         gt.axe_rogne = mcf_geo::rogner(&gt.axe, gt.recul_debut, gt.recul_fin);
-        gt.bandes = mcf_geo::bandes(&gt.axe_rogne, profils.get(gt.classe));
+        let avant = prolongements.get(&(*id, true)).copied();
+        let apres = prolongements.get(&(*id, false)).copied();
+        gt.bandes = bandes_en_onglet(&gt.axe_rogne, profils.get(gt.classe), avant, apres);
     }
     // Les coupes d'un bras courbe sont sur sa polyligne, et non sur sa tangente initiale.
     // Employer leurs bords exacts pour le remplissage ; mêmes sections en Plan, en 3D et au terrassement.
     for (nid, liste) in &bras {
-        if reseau.noeuds[nid].rond_point_m.is_some() {
+        if reseau.noeuds[nid].rond_point_m.is_some() || coudes.contains_key(nid) {
             continue;
         }
         let sections: Vec<_> = liste

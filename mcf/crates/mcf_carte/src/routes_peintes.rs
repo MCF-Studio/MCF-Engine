@@ -11,10 +11,6 @@ pub const BLANC: u8 = 9;
 /// Largeur des lignes (m). Indépendante de la grille de peinture manuelle.
 pub const LARGEUR_LIGNE_M: f64 = 0.12;
 
-/// Coude que les lignes traversent sans coupure : angle d'au moins 120° entre les deux bras (cosinus ≤ −0,5).
-/// En dessous (épingle), le raccord du nœud garde ses lignes rognées : un onglet sortirait de la chaussée.
-const COS_COUDE_MAX: f64 = -0.5;
-
 /// Revêtement des trottoirs peints (E-16, retour d'Aroun 2026-12-05 : rues sans trottoir). La bordure
 /// surélevée en 3D viendra ensuite ; ici, seulement la couverture du sol.
 pub const TROTTOIR: Surface = Surface::Dalles;
@@ -165,14 +161,14 @@ impl DessinRoutes {
 
     /// Lignes de rive, de terre-plein et d'axe, sur des chaînes de tronçons.
     ///
-    /// Un nœud à deux bras de même classe et de même revêtement (un simple coude, souvent laissé par
-    /// l'import OSM) ne coupe pas les lignes. Sinon le raccord de ce nœud rogne les rives de quelques mètres
-    /// de chaque côté, et une suite de coudes rapprochés donne des rives en pointillés (E-38, carte du jeu :
-    /// 19 coudes de 143° à 176° sur la route du nord-ouest de Kavala, parfois à 5 m l'un de l'autre).
-    /// Les lignes suivent alors l'axe complet à travers le coude, en onglet. Elles restent rognées aux vrais
-    /// carrefours (trois bras et plus), aux impasses, aux ronds-points et quand la classe ou le revêtement
-    /// change. Une chaîne d'un seul tronçon donne exactement les lignes d'avant (axe rogné, phase des tirets
-    /// sur l'abscisse de l'axe complet).
+    /// Un simple coude ([`crate::geometrie::GeoNoeud::coude`] : deux bras de même classe et de même revêtement,
+    /// à 120° ou plus, souvent laissé par l'import OSM) ne coupe pas les lignes (E-38, carte du jeu : 19 coudes de
+    /// 143° à 176° sur la route du nord-ouest de Kavala, parfois à 5 m l'un de l'autre). Les lignes suivent
+    /// l'axe complet à travers le coude, en onglet, comme la chaussée (E-38 bis : même règle, sinon la ligne
+    /// sortait de la chaussée rétrécie par le raccord). Elles restent rognées aux vrais carrefours (trois bras et
+    /// plus), aux impasses, aux ronds-points et quand la classe, le revêtement ou les marquages changent. Une
+    /// chaîne d'un seul tronçon donne exactement les lignes d'avant (axe rogné, phase des tirets sur l'abscisse de
+    /// l'axe complet).
     fn marquages(
         &mut self,
         reseau: &Reseau,
@@ -187,32 +183,15 @@ impl DessinRoutes {
                 bras.entry(t.vers).or_default().push(*id);
             }
         }
-        // Direction du bras `id` en sortant du nœud `n`.
-        let direction = |id: Id, n: Id| -> Option<P2> {
-            let a = &geo.troncons.get(&id)?.axe;
-            if a.len() < 2 {
-                return None;
-            }
-            let (p, q) = if reseau.troncons.get(&id)?.de == n {
-                (a[0], a[1])
-            } else {
-                (a[a.len() - 1], a[a.len() - 2])
-            };
-            let l = mcf_geo::distance(p, q);
-            (l > 1e-9).then(|| [(q[0] - p[0]) / l, (q[1] - p[1]) / l])
-        };
-        // Tronçon qui prolonge `id` au nœud `n` sans couper les lignes.
+        // Tronçon qui prolonge `id` au nœud `n` sans couper les lignes : seulement à un coude de la géométrie, là où
+        // la chaussée continue elle aussi en onglet.
         let suite = |n: Id, id: Id| -> Option<Id> {
+            if !geo.noeuds.get(&n).is_some_and(|g| g.coude) {
+                return None;
+            }
             let l = bras.get(&n)?;
-            if l.len() != 2 || reseau.noeuds.get(&n).is_none_or(|x| x.rond_point_m.is_some()) {
-                return None;
-            }
             let autre = if l[0] == id { l[1] } else { l[0] };
-            if autre == id || marques.get(&autre) != marques.get(&id) {
-                return None;
-            }
-            let (d, e) = (direction(id, n)?, direction(autre, n)?);
-            (d[0] * e[0] + d[1] * e[1] <= COS_COUDE_MAX).then_some(autre)
+            (autre != id && marques.get(&autre) == marques.get(&id)).then_some(autre)
         };
         // Sens de parcours : `true` = de `de` vers `vers`.
         let entree = |id: Id, avant: bool| {
@@ -332,11 +311,7 @@ impl DessinRoutes {
                 continue;
             };
             let profil = profils.get(g.classe);
-            let surface = t.surface.unwrap_or(if profil.revetement == Revetement::Terre {
-                Surface::Terre
-            } else {
-                Surface::Bitume
-            });
+            let surface = crate::geometrie::surface_troncon(t, profil);
             for id in [t.de, t.vers] {
                 let entree = noeuds.entry(id).or_insert((g.classe, surface));
                 if g.classe > entree.0 {
@@ -605,19 +580,20 @@ mod tests {
             "le second tronçon doit partir du nœud (0, 0)"
         );
         let g = c.derive().geo.clone();
-        let recul = g
-            .troncons
-            .values()
-            .map(|t| t.recul_debut.max(t.recul_fin))
-            .fold(0.0, f64::max);
+        // E-38 bis : le coude n'a plus ni recul ni raccord (avant : ≈ 4,7 m de chaque côté).
+        let coudes: Vec<_> = g.noeuds.values().filter(|n| n.coude).collect();
+        assert_eq!(coudes.len(), 1, "le nœud (0, 0) doit être un coude");
+        assert!(coudes[0].carrefour.chaussee.is_empty());
         assert!(
-            recul > 3.0,
-            "le coude a un raccord de {recul} m : le test ne prouve rien"
+            g.troncons
+                .values()
+                .all(|t| t.recul_debut == 0.0 && t.recul_fin == 0.0)
         );
         let d = DessinRoutes::construire(&c.reseau, &g, &c.manifeste.profils);
         let rive = c.manifeste.profils.route.chaussee_m * 0.5 - 0.2;
-        // Dans le recul du raccord, sur le premier bras (droit jusqu'au coude) : les deux rives sont peintes.
-        for x in [-recul + 0.5, -2.0, -1.0] {
+        // Là où l'ancien raccord rognait les rives, sur le premier bras (droit jusqu'au coude) : les deux rives
+        // sont peintes.
+        for x in [-4.5, -2.0, -1.0] {
             assert_eq!(d.surface([x, rive]), Some(BLANC), "rive coupée à x = {x}");
             assert_eq!(d.surface([x, -rive]), Some(BLANC), "rive coupée à x = {x}");
         }
@@ -631,5 +607,96 @@ mod tests {
             Some(BLANC),
             "rive peinte dans le carrefour"
         );
+        assert!(g.noeuds.values().all(|n| !n.coude), "trois bras : pas un coude");
+    }
+
+    /// Le point `p` est-il sur la chaussée en bitume (aplats des tronçons et des carrefours, sans les lignes) ?
+    fn sur_le_bitume(d: &DessinRoutes, p: P2) -> bool {
+        d.triangles
+            .iter()
+            .any(|t| t.surface == Surface::Bitume.code() && t.contient(p))
+    }
+
+    /// E-38 bis : à un coude, aucune ligne ne sort de la chaussée, et la chaussée ne se rétrécit pas.
+    /// Coudes de 175°, 160°, 140° et 121°, sur une route de campagne (sans trottoir) et sur une rue (trottoirs).
+    #[test]
+    fn chaussee_sous_les_rives_dans_un_coude() {
+        for classe in [ClasseRoute::Route, ClasseRoute::Rue] {
+            for deviation_deg in [5.0f64, 20.0, 40.0, 59.0] {
+                let mut c = Carte::nouvelle(Manifeste::nouveau("test", 512.0)).expect("carte");
+                c.tracer_route(classe, &[[-70.0, 0.0], [0.0, 0.0]], 0.0)
+                    .expect("premier tronçon");
+                let a = deviation_deg.to_radians();
+                c.tracer_route(classe, &[[0.0, 0.0], [70.0 * a.cos(), 70.0 * a.sin()]], 2.0)
+                    .expect("second tronçon");
+                let cas = format!("{classe:?}, coude de {}°", 180.0 - deviation_deg);
+                assert_eq!(c.reseau.noeuds.len(), 3, "{cas} : un seul nœud partagé");
+                let g = c.derive().geo.clone();
+                let noeud = g
+                    .noeuds
+                    .iter()
+                    .find(|(_, n)| n.coude)
+                    .map(|(id, _)| *id)
+                    .unwrap_or_else(|| panic!("{cas} : pas de coude"));
+                let profil = c.manifeste.profils.get(classe);
+                let d = DessinRoutes::construire(&c.reseau, &g, &c.manifeste.profils);
+                // 1. Chaque sommet et chaque centre de chaque triangle de ligne est sur le bitume.
+                let mut lignes = 0;
+                for t in d.triangles.iter().filter(|t| t.surface == BLANC) {
+                    let [p, q, r] = t.points;
+                    let centre = [(p[0] + q[0] + r[0]) / 3.0, (p[1] + q[1] + r[1]) / 3.0];
+                    for x in [p, q, r, centre] {
+                        assert!(sur_le_bitume(&d, x), "{cas} : ligne hors de la chaussée en {x:?}");
+                    }
+                    lignes += 1;
+                }
+                assert!(lignes > 0, "{cas} : aucune ligne peinte");
+                // 2. Les deux tronçons ont la même section au nœud (onglet partagé, aucun trou), et elle est au moins
+                // aussi large que la chaussée.
+                let sections: Vec<[P2; 2]> = c
+                    .reseau
+                    .troncons
+                    .iter()
+                    .map(|(id, t)| {
+                        let b = &g.troncons[id].bandes[0];
+                        let i = if t.de == noeud { 0 } else { b.gauche.len() - 1 };
+                        let mut s = [b.gauche[i], b.droite[i]];
+                        s.sort_by(|u, v| u[0].total_cmp(&v[0]).then(u[1].total_cmp(&v[1])));
+                        s
+                    })
+                    .collect();
+                assert_eq!(sections.len(), 2);
+                for k in 0..2 {
+                    let ecart = mcf_geo::distance(sections[0][k], sections[1][k]);
+                    assert!(ecart < 1e-6, "{cas} : sections écartées de {ecart} m au coude");
+                }
+                let largeur = mcf_geo::distance(sections[0][0], sections[0][1]);
+                assert!(
+                    largeur >= profil.chaussee_m - 1e-9,
+                    "{cas} : chaussée de {largeur} m au coude, pour {} m",
+                    profil.chaussee_m
+                );
+                // 3. Pas de rétrécissement : de part et d'autre du nœud, sur la bissectrice et le long des bras, le bitume
+                // couvre toute la demi-largeur (à 5 cm du bord).
+                let demi = profil.chaussee_m * 0.5 - 0.05;
+                let bis = [
+                    (sections[0][0][0] - sections[0][1][0]),
+                    (sections[0][0][1] - sections[0][1][1]),
+                ];
+                let l = (bis[0] * bis[0] + bis[1] * bis[1]).sqrt();
+                for s in [-1.0, 1.0] {
+                    let p = [s * bis[0] / l * demi, s * bis[1] / l * demi];
+                    assert!(sur_le_bitume(&d, p), "{cas} : trou au coude en {p:?}");
+                }
+                for x in [-6.0, -3.0, -1.0] {
+                    for y in [-demi, demi] {
+                        assert!(
+                            sur_le_bitume(&d, [x, y]),
+                            "{cas} : chaussée rétrécie en ({x}, {y})"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
