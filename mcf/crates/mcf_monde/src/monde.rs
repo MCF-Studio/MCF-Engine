@@ -13,13 +13,13 @@ use mcf_geo::P2;
 
 use crate::circulation::{Entrees as EntreesCirculation, GrapheCirculation, OptionsCirculation};
 use crate::collisions::{
-    Collisions, CollisionsBloc, ContactSol, Impact, Limites, OuvrantCollision, Roles, SourceSol,
-    TriangleCollision,
+    Collisions, CollisionsBloc, ContactSol, Impact, Limites, Roles, SourceSol, TriangleCollision,
 };
 use crate::eau::{Eau, GenreEau, RiviereMonde};
 use crate::marqueurs::MarqueurMonde;
 use crate::nature::NatureSol;
 use crate::pietons::{Entrees as EntreesPietons, GraphePietons, LimitesPietons};
+use crate::portes::PorteCollision;
 use crate::quartiers::{IndexQuartiers, QuartierMonde};
 use crate::routes::IndexRoutes;
 
@@ -686,10 +686,12 @@ impl Monde {
         self.collisions.nb_triangles()
     }
 
-    /// Portes et volets des bâtiments modélisés (maillages `-col` ouvrants, position fermée), par bâtiment croissant
-    /// puis dans l'ordre du modèle. Hors de l'index : le jeu tient leur état et les ajoute à ses collisions.
-    pub fn ouvrants(&self) -> &[OuvrantCollision] {
-        self.collisions.ouvrants()
+    /// Portes et volets animables des bâtiments modélisés : une boîte orientée par porte (position fermée) et son
+    /// mouvement (C-2026-12-10-OUVRANTS). Triés par [`PorteCollision::id`] : même ordre chez le serveur et le client
+    /// (le rang peut servir de numéro réseau). Hors de l'index : le jeu tient leur état et les ajoute à ses
+    /// collisions avec [`PorteCollision::boite_a`].
+    pub fn portes(&self) -> &[PorteCollision] {
+        self.collisions.portes()
     }
 
     /// Bâtiments modélisés sans `-col` fixe : rangés en bloc (empreinte × hauteur) dans l'index (diagnostic).

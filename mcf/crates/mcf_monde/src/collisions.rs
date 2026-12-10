@@ -4,8 +4,9 @@
 //!
 //! Sources de l'étape a : grottes et souterrains (sol, voûte, fond), bâti en bloc (toit, murs), terrain troué par
 //! les grottes (requête directe sur la grille, pas dans l'index). Étape b : maillages `-col` fixes des bâtiments
-//! modélisés (`.glb` lus par [`crate::glb`]), terrain troué sous leurs cavités ; portes et volets à part
-//! ([`OuvrantCollision`] : leur état ouvert ou fermé appartient au jeu).
+//! modélisés (`.glb` lus par [`crate::glb`]), terrain troué sous leurs cavités ; portes et volets animables à part,
+//! une boîte orientée chacun ([`PorteCollision`], C-2026-12-10-OUVRANTS : leur état ouvert ou fermé appartient au
+//! jeu). Les `-col` des ouvrants ne sont jamais des murs ; ils ne sont plus copiés par bâtiment.
 //!
 //! Déterminisme (principe 3 de la spec) : seulement `+ − × ÷ sqrt` en `f64` (exacts en IEEE 754), des constantes
 //! écrites en littéraux, un ordre fixe (numéro de triangle croissant, qui suit l'ordre des sources : grottes puis
@@ -19,10 +20,11 @@ use mcf_carte::relief::Relief;
 use mcf_carte::{Batiment, Fiche, Id, ModelePose};
 use mcf_geo::P2;
 
-use crate::glb::{LimitesGlb, MaillageCol};
+use crate::glb::{LimitesGlb, MaillageCol, MouvementGlb, PorteGlb};
 use crate::modeles::Modeles;
 use crate::monde::BlocId;
 use crate::nature::NatureSol;
+use crate::portes::{MouvementPorte, Obb, PorteCollision};
 
 /// Cosinus de la pente maximale d'un sol (50°) : un triangle dont la normale a une composante Y plus petite est une
 /// paroi.
@@ -231,6 +233,8 @@ pub struct Limites {
     pub triangles_perces: usize,
     /// Lecture d'un modèle `.glb` (étape b).
     pub glb: LimitesGlb,
+    /// Portes animables de tous les bâtiments ([`crate::Monde::portes`]).
+    pub portes: usize,
 }
 
 impl Default for Limites {
@@ -244,23 +248,10 @@ impl Default for Limites {
             grands_triangles: 256,
             triangles_perces: 20_000_000,
             glb: LimitesGlb::default(),
+            // Carte du 2026-12-10 (97e8e265) : 1 434 portes. Environ 250 octets par porte.
+            portes: 500_000,
         }
     }
-}
-
-/// Maillage `-col` d'une porte ou d'un volet d'un bâtiment modélisé, en coordonnées du monde, **position fermée**.
-/// Hors de l'index fixe : le jeu tient l'état (ouvert, fermé) et l'ajoute à ses collisions.
-#[derive(Debug, Clone, PartialEq)]
-pub struct OuvrantCollision {
-    /// Bâtiment.
-    pub batiment: Id,
-    /// Nom du nœud `-col` dans le modèle.
-    pub nom: String,
-    /// Nœud parent animable (mouvement décrit dans ses `extras`) ; `None` : aucun geste ne l'ouvre (la promenade
-    /// de l'éditeur le laisse traversable).
-    pub porte: Option<String>,
-    /// Triangles `[a, b, c]` (enroulement du fichier).
-    pub triangles: Vec<[[f64; 3]; 3]>,
 }
 
 /// Triangle de la grille de terrain : case `(x, z)` et moitié (`false` : sommets `(x0, z0)`, `(x1, z0)`, `(x0, z1)` ;
@@ -281,7 +272,8 @@ pub(crate) struct Collisions {
     grands: Vec<TriangleCollision>,
     perces: BTreeSet<CleTerrain>,
     nb_triangles: usize,
-    ouvrants: Vec<OuvrantCollision>,
+    /// Triées par identifiant.
+    portes: Vec<PorteCollision>,
     /// Bâtiments modélisés sans `-col` fixe : rangés en bloc (empreinte × hauteur).
     modeles_en_bloc: Vec<Id>,
 }
@@ -718,6 +710,61 @@ impl Pose {
     fn triangle(&self, s: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
         [self.appliquer(s[0]), self.appliquer(s[1]), self.appliquer(s[2])]
     }
+
+    /// Porte du modèle posée dans le monde (`id` déjà choisi).
+    fn porte(&self, p: &PorteGlb, batiment: Id, id: String) -> PorteCollision {
+        let [min, max] = p.boite;
+        let centre = p
+            .axes
+            .iter()
+            .zip(min.iter().zip(&max))
+            .fold(p.pivot, |c, (a, (lo, hi))| {
+                let m = 0.5 * (lo + hi);
+                [c[0] + a[0] * m, c[1] + a[1] * m, c[2] + a[2] * m]
+            });
+        let obb = Obb {
+            centre: self.appliquer(centre),
+            axes: p.axes.map(|a| tourner(&self.r, a)),
+            demi: [
+                0.5 * (max[0] - min[0]),
+                0.5 * (max[1] - min[1]),
+                0.5 * (max[2] - min[2]),
+            ],
+        };
+        let mouvement = match p.mouvement {
+            MouvementGlb::Rotation { axe, angle_rad } => MouvementPorte::Rotation {
+                pivot: self.appliquer(p.pivot),
+                axe: tourner(&self.r, axe),
+                angle_ouvert_rad: angle_rad,
+            },
+            MouvementGlb::Translation { deplacement } => {
+                let d = tourner(&self.r, deplacement);
+                let l = scalaire(d, d).sqrt();
+                MouvementPorte::Translation {
+                    // Course nulle : direction quelconque (premier axe de la boîte), la porte ne bouge pas.
+                    direction: if l > 0.0 {
+                        [d[0] / l, d[1] / l, d[2] / l]
+                    } else {
+                        obb.axes[0]
+                    },
+                    course_m: l,
+                }
+            }
+            MouvementGlb::Enroulement { axe, echelle } => MouvementPorte::Enroulement {
+                origine: self.appliquer(p.pivot),
+                axe: tourner(&self.r, axe),
+                echelle_ouverte: echelle,
+            },
+        };
+        PorteCollision {
+            id,
+            batiment,
+            noeud: p.noeud.clone(),
+            indice_noeud: p.indice,
+            obb,
+            mouvement,
+        }
+    }
 }
 
 /// Le maillage descend-il de plus de [`PROFONDEUR_CAVITE_M`] sous le sol de son modèle (repère du modèle) ?
@@ -954,7 +1001,6 @@ impl Collisions {
             perces_grotte(g, terrain, &mut c.perces, &mut examines, limites)
                 .map_err(|e| format!("grotte {id} : {e}"))?;
         }
-        let mut triangles_ouvrants = 0usize;
         for (id, b) in batiments {
             let err = |e: String| format!("bâtiment {id} : {e}");
             let (pose, fiche) = match (&b.modele, modeles) {
@@ -966,31 +1012,34 @@ impl Collisions {
                     continue;
                 }
             };
-            let (fiche, cols) = fiche.ok_or_else(|| err(format!("fiche {:?} non chargée", pose.fiche)))?;
+            let (fiche, modele) = fiche.ok_or_else(|| err(format!("fiche {:?} non chargée", pose.fiche)))?;
             let pose = Pose::de(pose, fiche, b, terrain);
             let source = SourceSol::Batiment(*id);
-            if !a_col_fixe(cols) {
+            if !a_col_fixe(&modele.cols) {
                 // Modèle sans `-col` fixe : le bloc plutôt que rien (on ne traverse pas les murs) ; le rendu dessine
-                // aussi ce bloc, pas le modèle (E-42, `en_modele`).
+                // aussi ce bloc, pas le modèle (E-42, `en_modele`). Pas de portes : le bloc est plein.
                 triangles_bati(*id, b, terrain, &mut aj).map_err(err)?;
                 c.modeles_en_bloc.push(*id);
                 continue;
             }
-            for col in cols.iter() {
+            // Portes : une boîte chacune, hors de l'index fixe. Identifiant `<bâtiment>/<nœud>`, `#<indice>` en plus
+            // pour un nom déjà pris dans ce modèle.
+            if c.portes.len() + modele.portes.len() > limites.portes {
+                return Err(err(format!("plus de {} portes", limites.portes)));
+            }
+            let mut noms = BTreeSet::new();
+            for p in &modele.portes {
+                let cle = if noms.insert(p.noeud.as_str()) {
+                    format!("{id}/{}", p.noeud)
+                } else {
+                    format!("{id}/{}#{}", p.noeud, p.indice)
+                };
+                c.portes.push(pose.porte(p, *id, cle));
+            }
+            for col in modele.cols.iter() {
+                // Ouvrants (portes animables ou nommées) : jamais des murs. Les animables ont leur boîte ; les autres
+                // restent traversables (aucun geste ne les ouvre).
                 if col.ouvrant {
-                    triangles_ouvrants += col.triangles.len();
-                    if aj.triangles.len() + triangles_ouvrants > limites.triangles_total {
-                        return Err(err(format!(
-                            "plus de {} triangles de collision",
-                            limites.triangles_total
-                        )));
-                    }
-                    c.ouvrants.push(OuvrantCollision {
-                        batiment: *id,
-                        nom: col.nom.clone(),
-                        porte: col.porte.clone(),
-                        triangles: col.triangles.iter().map(|s| pose.triangle(s)).collect(),
-                    });
                     continue;
                 }
                 let debut = aj.triangles.len();
@@ -1011,6 +1060,8 @@ impl Collisions {
             }
         }
         c.nb_triangles = triangles.len();
+        // Ordre fixe, le même chez le serveur et le client : le jeu fait du rang un numéro réseau.
+        c.portes.sort_by(|a, b| a.id.cmp(&b.id));
         // Répartition par bloc (numéros croissants), grands triangles à part.
         let mut par_bloc_num: BTreeMap<BlocId, Vec<u32>> = BTreeMap::new();
         for t in &triangles {
@@ -1146,8 +1197,8 @@ impl Collisions {
         self.nb_triangles
     }
 
-    pub(crate) fn ouvrants(&self) -> &[OuvrantCollision] {
-        &self.ouvrants
+    pub(crate) fn portes(&self) -> &[PorteCollision] {
+        &self.portes
     }
 
     pub(crate) fn modeles_en_bloc(&self) -> &[Id] {
@@ -1163,8 +1214,12 @@ impl Collisions {
             .values()
             .map(|b| b.triangles.len() * t + (b.entrees.len() + b.debuts.len()) * 4)
             .sum();
-        let ouvrants: usize = self.ouvrants.iter().map(|o| o.triangles.len() * 72).sum();
-        blocs + self.grands.len() * t + self.perces.len() * std::mem::size_of::<CleTerrain>() + ouvrants
+        let portes: usize = self
+            .portes
+            .iter()
+            .map(|p| std::mem::size_of::<PorteCollision>() + p.id.len() + p.noeud.len())
+            .sum();
+        blocs + self.grands.len() * t + self.perces.len() * std::mem::size_of::<CleTerrain>() + portes
     }
 
     /// Le terrain est-il percé par une grotte sous `p` ?
@@ -1643,6 +1698,8 @@ mod tests {
 
     use std::sync::Arc;
 
+    use crate::glb::ModeleGlb;
+
     fn fiche(id: &str, centre: P2) -> Fiche {
         Fiche {
             materiaux_enseigne: Vec::new(),
@@ -1727,23 +1784,34 @@ mod tests {
         let mut fiches = BTreeMap::new();
         // « piece » : centre d'encombrement décalé (2, 1) dans le modèle, une porte animable et une porte morte.
         let porte = vec![[[2.0, 0.0, -4.0], [3.0, 0.0, -4.0], [3.0, 2.0, -4.0]]];
+        let mut modele = ModeleGlb::from(vec![
+            col("Piece_Shell-col", None, piece(2.0, 1.0, 0.0)),
+            col("Piece_Door_01-col", Some("Pivot_01"), porte.clone()),
+            col("Piece_Door_02-col", None, porte),
+        ]);
+        // Pivot_01 : charnière verticale en (2, 0, −4), porte de 1 × 2 × 0,04 m le long de +X, ouverte à +90°.
+        modele.portes.push(PorteGlb {
+            noeud: "Pivot_01".into(),
+            indice: 3,
+            pivot: [2.0, 0.0, -4.0],
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            mouvement: MouvementGlb::Rotation {
+                axe: [0.0, 1.0, 0.0],
+                angle_rad: std::f64::consts::FRAC_PI_2,
+            },
+            boite: [[0.0, 0.0, -0.02], [1.0, 2.0, 0.02]],
+            depuis_col: true,
+        });
         fiches.insert(
             "piece".to_string(),
-            (
-                fiche("piece", [2.0, 1.0]),
-                Arc::new(vec![
-                    col("Piece_Shell-col", None, piece(2.0, 1.0, 0.0)),
-                    col("Piece_Door_01-col", Some("Pivot_01"), porte.clone()),
-                    col("Piece_Door_02-col", None, porte),
-                ]),
-            ),
+            (fiche("piece", [2.0, 1.0]), Arc::new(modele)),
         );
         // « cave » : sous-sol 3 m sous le sol du modèle (cavité).
         fiches.insert(
             "cave".to_string(),
             (
                 fiche("cave", [0.0, 0.0]),
-                Arc::new(vec![col("Cave-col", None, piece(0.0, 0.0, -3.0))]),
+                Arc::new(vec![col("Cave-col", None, piece(0.0, 0.0, -3.0))].into()),
             ),
         );
         // « vide » : une porte seulement, aucun `-col` fixe.
@@ -1751,11 +1819,14 @@ mod tests {
             "vide".to_string(),
             (
                 fiche("vide", [0.0, 0.0]),
-                Arc::new(vec![col(
-                    "Door-col",
-                    None,
-                    vec![[[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]],
-                )]),
+                Arc::new(
+                    vec![col(
+                        "Door-col",
+                        None,
+                        vec![[[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]],
+                    )]
+                    .into(),
+                ),
             ),
         );
         Modeles::depuis(fiches)
@@ -1835,7 +1906,7 @@ mod tests {
         // Sans bibliothèque : quatre blocs pleins (toit 2 + murs 8 triangles chacun), aucune porte, aucun modèle.
         assert!(batiments.values().all(|b| !en_modele(b, false, &BTreeSet::new())));
         assert_eq!(sans.nb_triangles(), 4 * 10);
-        assert!(sans.ouvrants().is_empty() && sans.modeles_en_bloc().is_empty());
+        assert!(sans.portes().is_empty() && sans.modeles_en_bloc().is_empty());
         // Le joueur ne traverse plus le bloc dessiné de la « piece » : toit trouvé au-dessus, mur trouvé de côté.
         let (_, _, s, _) = sans.sol_sous(&t, [28.0, 100.0, -32.0], 200.0).expect("toit");
         assert_eq!(s, SourceSol::Batiment(Id(20)));
@@ -1854,12 +1925,15 @@ mod tests {
     fn fiche_sans_col_en_bloc() {
         let t = terrain();
         let mut fiches = BTreeMap::new();
-        fiches.insert("nu".to_string(), (fiche("nu", [0.0, 0.0]), Arc::new(Vec::new())));
+        fiches.insert(
+            "nu".to_string(),
+            (fiche("nu", [0.0, 0.0]), Arc::new(ModeleGlb::default())),
+        );
         fiches.insert(
             "cave".to_string(),
             (
                 fiche("cave", [0.0, 0.0]),
-                Arc::new(vec![col("Cave-col", None, piece(0.0, 0.0, -3.0))]),
+                Arc::new(vec![col("Cave-col", None, piece(0.0, 0.0, -3.0))].into()),
             ),
         );
         let modeles = Modeles::depuis(fiches);
@@ -1914,14 +1988,43 @@ mod tests {
             assert_eq!(i.source, SourceSol::Batiment(Id(20)));
             assert!((i.t - 5.0).abs() < 1e-9 && i.role == Role::Paroi, "{d:?} {i:?}");
         }
-        // Portes : hors de l'index, dans la liste à part, posées comme le bâtiment.
-        let portes: Vec<_> = c.ouvrants().iter().filter(|o| o.batiment == Id(20)).collect();
-        assert_eq!(portes.len(), 2);
-        assert_eq!(portes[0].porte.as_deref(), Some("Pivot_01"));
-        assert_eq!(portes[1].porte, None);
-        // Cap 90° : le point (2, 0, −4) du modèle, à (0, 0, −5) du centre d'encombrement, va à (−5, 0, 0) du centre.
-        let p = portes[0].triangles[0][0];
-        assert!((p[0] - 23.0).abs() < 1e-9 && (p[2] + 32.0).abs() < 1e-9, "{p:?}");
+        // Portes : hors de l'index, une boîte par porte animable, posée comme le bâtiment. La porte morte
+        // (`Piece_Door_02-col`, sans nœud animable) n'a pas de boîte et n'est pas un mur : traversable.
+        let portes: Vec<_> = c.portes().iter().filter(|o| o.batiment == Id(20)).collect();
+        assert_eq!(portes.len(), 1);
+        let p = portes[0];
+        assert_eq!(p.id, "0000000000000014/Pivot_01");
+        assert_eq!((p.noeud.as_str(), p.indice_noeud), ("Pivot_01", 3));
+        let proche = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-9);
+        // Cap 90° : le point (2, 0, −4) du modèle, à (0, 0, −5) du centre d'encombrement, va à (−5, 0, 0) du centre ;
+        // l'axe +X du modèle va vers −Z.
+        let MouvementPorte::Rotation {
+            pivot,
+            axe,
+            angle_ouvert_rad,
+        } = p.mouvement
+        else {
+            panic!("rotation attendue : {:?}", p.mouvement)
+        };
+        assert!(proche(pivot, [23.0, sol, -32.0]), "{pivot:?}");
+        assert!(proche(axe, [0.0, 1.0, 0.0]) && angle_ouvert_rad == std::f64::consts::FRAC_PI_2);
+        assert!(proche(p.obb.centre, [23.0, sol + 1.0, -32.5]), "{:?}", p.obb);
+        assert!(proche(p.obb.axes[0], [0.0, 0.0, -1.0]) && proche(p.obb.demi, [0.5, 1.0, 0.02]));
+        // Ouverte : quart de tour autour de la charnière.
+        let b = p.boite_a(1.0);
+        assert!(
+            proche(b.centre, [22.5, sol + 1.0, -32.0]) && proche(b.axes[0], [-1.0, 0.0, 0.0]),
+            "{b:?}"
+        );
+        // Rayon vers la porte fermée depuis le centre de la pièce : touché sur sa face intérieure (x = 23,02).
+        let (t_porte, n) = p
+            .obb
+            .rayon([28.0, sol + 1.0, -32.5], [-1.0, 0.0, 0.0], 10.0)
+            .expect("porte touchée");
+        assert!(
+            (t_porte - 4.98).abs() < 1e-9 && proche(n, [1.0, 0.0, 0.0]),
+            "{t_porte} {n:?}"
+        );
         assert_eq!(c.modeles_en_bloc(), &[Id(22)]);
         // Le modèle sans `-col` fixe garde son bloc : toit plat trouvé au-dessus.
         let (_, _, s, _) = c.sol_sous(&t, [30.0, 100.0, 30.0], 200.0).expect("toit");
@@ -1946,30 +2049,51 @@ mod tests {
     }
 
     #[test]
-    fn plafond_des_triangles_compte_les_portes() {
+    fn plafonds_des_triangles_et_des_portes() {
         let t = terrain();
         let mut fiches = BTreeMap::new();
+        // Les `-col` d'un ouvrant ne sont plus copiés : seuls les 10 triangles du mur comptent.
         let porte = vec![[[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]; 5];
-        fiches.insert(
-            "p".to_string(),
-            (
-                fiche("p", [0.0, 0.0]),
-                Arc::new(vec![
-                    col("Mur-col", None, piece(0.0, 0.0, 0.0)),
-                    col("Door-col", None, porte),
-                ]),
-            ),
-        );
+        let mut modele = ModeleGlb::from(vec![
+            col("Mur-col", None, piece(0.0, 0.0, 0.0)),
+            col("Door-col", Some("Door"), porte),
+        ]);
+        modele.portes.push(PorteGlb {
+            noeud: "Door".into(),
+            indice: 1,
+            pivot: [0.0; 3],
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            mouvement: MouvementGlb::Translation {
+                deplacement: [0.0; 3],
+            },
+            boite: [[0.0; 3], [1.0, 1.0, 0.0]],
+            depuis_col: true,
+        });
+        fiches.insert("p".to_string(), (fiche("p", [0.0, 0.0]), Arc::new(modele)));
         let modeles = Modeles::depuis(fiches);
         let mut batiments = BTreeMap::new();
         batiments.insert(Id(1), modelise(carre(5.0, 5.0), "p", 0.0));
+        let construire = |l: &Limites| {
+            Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, Some(&modeles), l)
+        };
         let l = Limites {
-            triangles_total: 12,
+            triangles_total: 10,
             ..Limites::default()
         };
-        let e = Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, Some(&modeles), &l)
-            .expect_err("plafond");
-        assert!(e.contains("plus de 12 triangles"), "{e}");
+        let c = construire(&l).expect("10 triangles : accepté");
+        assert_eq!((c.nb_triangles(), c.portes().len()), (10, 1));
+        let l = Limites {
+            triangles_total: 9,
+            ..Limites::default()
+        };
+        let e = construire(&l).expect_err("plafond des triangles");
+        assert!(e.contains("plus de 9 triangles"), "{e}");
+        let l = Limites {
+            portes: 0,
+            ..Limites::default()
+        };
+        let e = construire(&l).expect_err("plafond des portes");
+        assert!(e.contains("plus de 0 portes"), "{e}");
         // Fiche non chargée : refus explicite.
         let vide = Modeles::default();
         let l = Limites::default();
@@ -1993,8 +2117,14 @@ mod tests {
                 e.source(tr.source);
             }
         }
-        for o in c.ouvrants() {
-            o.triangles.iter().flatten().for_each(|s| e.v3(*s));
+        for p in c.portes() {
+            e.octets(p.id.as_bytes());
+            e.v3(p.obb.centre);
+            p.obb.axes.iter().for_each(|a| e.v3(*a));
+            e.v3(p.obb.demi);
+            let ouverte = p.boite_a(0.5);
+            e.v3(ouverte.centre);
+            ouverte.axes.iter().for_each(|a| e.v3(*a));
         }
         for (x, z, m) in &c.perces {
             e.octets(&x.to_le_bytes());
