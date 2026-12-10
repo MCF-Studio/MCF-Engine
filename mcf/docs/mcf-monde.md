@@ -305,8 +305,12 @@ avec **son** index ; le client s'en sert pour la prédiction et l'affichage, san
   triangles de la grille dont le centre est dans le volume de la grotte (règle de `GeoGrotte::perce`, marge de
   0,3 m, comme le rendu), calculés une fois à la construction ; `sol_sous` et `rayon` ne voient pas le terrain là.
 - **Bâti en bloc** : toit plat (sol, `Beton`) et murs (parois) posés comme le rendu (pieds au point le plus bas de
-  l'empreinte, décalage vertical compris). Le bloc est plein (pas de dalle). Bâtiment modélisé : rien à l'étape a
-  (ses `-col` à l'étape b ; une boîte pleine fermerait un bâtiment visitable).
+  l'empreinte, décalage vertical compris). Le bloc est plein (pas de dalle). Bâtiment modélisé : ses `-col` si le
+  monde a une bibliothèque de modèles (étape b). **Sans bibliothèque (E-40, 2026-12-10)** : son bloc plein, car le
+  rendu dessine alors son bloc (règle du projet : ce qui est dessiné a une collision, et inversement ; règle
+  commune `Monde::en_modele`, test `dessine_si_et_seulement_si_collision`). Avant E-40 : aucune collision, et le
+  joueur traversait le bloc dessiné. Le client et le serveur d'un même jeu doivent donc choisir le même
+  `racine_modeles` : sinon leurs collisions diffèrent.
 - **Rôle** : `Sol` si la composante Y de la normale est au moins `cos 50°`, sinon `Paroi` (terrain compris : une
   pente raide est une paroi pour les roues). Normale stockée du côté praticable.
 - **Égalités** : `sol_sous` prend le plus haut sol sous `p` (bords des triangles compris) ; à égalité, le plus petit
