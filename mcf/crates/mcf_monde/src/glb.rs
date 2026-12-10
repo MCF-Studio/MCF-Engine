@@ -730,12 +730,21 @@ pub(crate) mod tests {
         let m = lire_collisions_octets(&o, &LimitesGlb::default()).expect("lu");
         let par_nom = |n: &str| m.iter().find(|c| c.nom == n).expect(n);
         let nomme = par_nom("maison_portes-col");
-        assert!(nomme.ouvrant && nomme.porte.is_none(), "nom de porte sans porte animable : ouvrant");
+        assert!(
+            nomme.ouvrant && nomme.porte.is_none(),
+            "nom de porte sans porte animable : ouvrant"
+        );
         let sous = par_nom("Panneau-col");
-        assert!(sous.ouvrant, "sous une porte animable (petit-enfant) : ouvrant, quel que soit le nom");
+        assert!(
+            sous.ouvrant,
+            "sous une porte animable (petit-enfant) : ouvrant, quel que soit le nom"
+        );
         assert_eq!(sous.porte.as_deref(), Some("Door_1"));
         let fixe = par_nom("maison_fermetures-col");
-        assert!(!fixe.ouvrant && fixe.porte.is_none(), "ni porte animable ni nom de porte : fixe");
+        assert!(
+            !fixe.ouvrant && fixe.porte.is_none(),
+            "ni porte animable ni nom de porte : fixe"
+        );
     }
 
     #[test]
