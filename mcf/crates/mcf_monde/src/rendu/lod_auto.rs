@@ -32,17 +32,18 @@ use crate::distances::ANGLE_PIXEL_REF;
 use super::bati::portees_bandes;
 
 /// Version de l'algorithme et du format du cache. La changer invalide tout le cache (clé et en-tête).
-pub const VERSION_LOD: u32 = 2;
+pub const VERSION_LOD: u32 = 3;
 /// Sous ce nombre de triangles, un maillage n'a pas de LOD automatique (gain trop faible pour une entité de plus).
 pub const MIN_TRIANGLES: usize = 256;
 /// Part des triangles visée par niveau (LOD1, LOD2), comptée sur la source.
 pub const CIBLES: [f32; 2] = [0.5, 0.2];
 /// Erreur relative au plus (part de la taille du maillage) : meshopt s'arrête avant la cible s'il faut plus.
 pub const ERREUR_MAX: f32 = 0.05;
-/// Options de meshopt du rendu. Version 1 : `LockBorder` (bords fixes) ; version 2 (E-41 b, étape 2, diagnostic du
-/// 2026-12-10 : 59 % des sommets des maillages ouverts sont sur un bord) : sans option. Sans effet sur un maillage
-/// fermé. Risque : fente entre deux primitives d'un même modèle (contrôle sur la planche).
-pub const OPTIONS: meshopt::SimplifyOptions = meshopt::SimplifyOptions::None;
+/// Options de meshopt du rendu : `LockBorder` (bords fixes, pas de fente entre deux primitives d'un même modèle).
+/// Essai sans option (version 2, E-41 b étape 2, 2026-12-10) refusé : erreur du LOD1 des immeubles × 50 (≈ 3 % de
+/// leur taille), fenêtres et façades déformées sur la planche, moins de gain à l'écran (le LOD commence plus loin).
+/// Version 3 = retour à `LockBorder`.
+pub const OPTIONS: meshopt::SimplifyOptions = meshopt::SimplifyOptions::LockBorder;
 /// Poids des normales dans l'erreur de meshopt (les trois composantes).
 pub const POIDS_NORMALE: f32 = 0.5;
 /// Poids des UV dans l'erreur de meshopt (diagnostic « permissif » seulement, pas le rendu).
@@ -1089,40 +1090,21 @@ mod tests {
     }
 
     #[test]
-    fn grille_garde_son_contour() {
-        // Grille plane sans LockBorder (version 2) : l'intérieur se simplifie, le contour reste le même (boîte
-        // englobante et aire identiques : pas de bord rentré).
+    fn grille_a_bords_verrouilles() {
+        // Grille plane : l'intérieur se simplifie, le bord reste en place (aucun sommet de bord perdu).
         let s = grille(24);
         let n = simplifier(&s);
         assert!(!n.is_empty());
-        let aire = |indices: &[u32]| -> f32 {
-            indices
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(|t| {
-                    let [a, b, c] = t.map(|i| Vec3::from(s.positions[i as usize]));
-                    (b - a).cross(c - a).length() / 2.0
-                })
-                .sum()
+        let bord = |i: u32| {
+            let p = s.positions[i as usize];
+            p[0] == 0.0 || p[0] == 24.0 || p[2] == 0.0 || p[2] == 24.0
         };
-        let boite = |indices: &[u32]| {
-            indices.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), &i| {
-                let p = Vec3::from(s.positions[i as usize]);
-                (lo.min(p), hi.max(p))
-            })
-        };
+        let bords_source: std::collections::HashSet<u32> =
+            s.indices.iter().copied().filter(|&i| bord(i)).collect();
         for k in &n {
-            assert!(
-                k.indices.len() <= s.indices.len() / 2,
-                "grille plane : gain attendu"
-            );
-            assert_eq!(boite(&k.indices), boite(&s.indices));
-            assert!(
-                (aire(&k.indices) - 576.0).abs() < 1e-2,
-                "aire {}",
-                aire(&k.indices)
-            );
+            let bords: std::collections::HashSet<u32> =
+                k.indices.iter().copied().filter(|&i| bord(i)).collect();
+            assert_eq!(bords, bords_source, "bords verrouillés");
         }
     }
 
