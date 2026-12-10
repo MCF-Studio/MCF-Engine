@@ -1,0 +1,10 @@
+# Bâtiments de la planche des LOD (E-41 b), carte du jeu 97e8e265 : lu par planche.sh.
+# fiche = texte cherché dans l'identifiant de fiche (voir_monde --bati fiche:<texte>) ; cible = centre de l'empreinte.
+#
+# nom            fiche                      cible (x,z)        recul (m)  hauteur (m)  cap (°)
+banque           banque                     -11286.0,8186.1    60         30           0
+commissariat     commissariat               -11426.4,8468.2    50         25           0
+garage           garage                     -11015.5,8397.6    35         15           0
+immeuble_grand   immeuble_grand             -11433.1,8281.4    60         35           0
+superette        superette                  -11299.8,8206.1    30         12           0
+maison_surelevee panics_maison_surelevee    -11186.6,8403.0    30         12           0
