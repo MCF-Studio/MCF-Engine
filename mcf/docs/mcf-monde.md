@@ -356,7 +356,8 @@ avec **son** index ; le client s'en sert pour la prédiction et l'affichage, san
 
 ### Étape b : ce qui est fait (2026-12-09, bâtiments modélisés)
 
-- **Lecteur** `mcf_monde::glb::lire_collisions` (et `lire_collisions_octets`) : conteneur GLB, JSON, arbre des
+- **Lecteur** `mcf_monde::glb::lire_modele` (portes comprises) et `lire_collisions` (et leurs variantes
+  `_octets`) : conteneur GLB, JSON, arbre des
   nœuds (un parent au plus par nœud, profondeur bornée), transformations (`matrix` ou `T · R · S`, en `f64`),
   positions `VEC3`/`FLOAT` et indices `u8`/`u16`/`u32` des nœuds dont le nom contient `-col` (donc `-colonly`
   aussi). Refusés : tampon externe ou `data:`, accesseur creux, mode autre que triangles, composante inattendue,
@@ -375,11 +376,27 @@ avec **son** index ; le client s'en sert pour la prédiction et l'affichage, san
   ouvrant s'il est **sous une porte animable** (ancêtre, même lointain, dont les `extras` portent une clé de
   mouvement : `hinge_axis`, `move_axis`, `open_mode`, ou l'alias du Character Studio `angle_ouvert_deg`,
   `course_m`), quel que soit son nom, **ou** si son nom contient `door`, `shutter`, `porte`, `volet`. Ouvrants :
-  **hors de l'index fixe**, dans `Monde::ouvrants()` (`OuvrantCollision { batiment, nom, porte, triangles }`,
-  position fermée, coordonnées du monde). `porte` = ancêtre animable le plus proche ; `None` = aucun geste ne
-  l'ouvre. Le jeu tient l'état et l'ajoute à ses collisions. Un panneau fermé fixe ne porte donc pas ces mots
-  (ex. `<nom>_fermetures-col` des maisons Panics). Carte g11 (26018d01) : 1 434 ouvrants avant et après la règle B.
-  Plus tard (règle A, quand les immeubles auront leurs extras) : le nom ne décidera plus.
+  **jamais dans l'index fixe**. Un panneau fermé fixe ne porte donc pas ces mots (ex. `<nom>_fermetures-col` des
+  maisons Panics). Carte g11 (26018d01) : 1 434 ouvrants avant et après la règle B. Plus tard (règle A, quand les
+  immeubles auront leurs extras) : le nom ne décidera plus.
+- **Une boîte par porte** (C-2026-12-10-OUVRANTS, décision de Boss, 2026-12-10 ; remplace `Monde::ouvrants()` et
+  ses triangles : 255 402 triangles copiés pour les 1 434 portes de la carte 97e8e265). `Monde::portes() ->
+  &[PorteCollision]`, **trié par `id`** (même ordre chez le serveur et le client : le rang sert de numéro réseau) :
+  - une porte = un nœud dont les `extras` donnent un **mouvement lisible** (mêmes règles et bornes que la promenade :
+    `hinge_axis` + `open_angle_deg`, `move_axis` + `travel_m`, `open_mode: roll` + `roll_axis` + `open_scale`,
+    alias `type: rotation|translation` + `axe` (lettre ou vecteur de Blender) + `angle_ouvert_deg` / `course_m`).
+    Ouvrant sans mouvement lisible (« ouvrant mort ») : pas de boîte, traversable, comme avant ;
+  - `id` = `<bâtiment en 16 chiffres hexadécimaux>/<nom du nœud>` (`#<indice du nœud>` en plus pour un nom déjà
+    pris dans le modèle), `batiment`, `noeud` et `indice_noeud` (nœud du `.glb` que le rendu fait bouger) ;
+  - `obb: Obb { centre, axes, demi }` (monde, porte fermée) : axes du nœud animable ; étendue = points de ses
+    `-col` s'il en a (avant toute porte plus bas), sinon de ses maillages visuels (positions seulement, plafond à
+    part `LimitesGlb::sommets_portes` = 200 000, pour qu'une porte détaillée ne fasse pas refuser les murs) ;
+  - `mouvement: MouvementPorte::Rotation { pivot, axe, angle_ouvert_rad } | Translation { direction, course_m } |
+    Enroulement { origine, axe, echelle_ouverte }` (monde ; charnière = origine du nœud) ;
+  - `boite_a(ouverture)` (0 fermée, 1 ouverte, bornée) : boîte pour une fraction du mouvement, lissage au jeu ;
+    `Obb::rayon`, `Obb::capsule` (contact : normale, enfoncement), `contient`, `point_proche` ;
+  - l'état ouvert / fermé appartient au jeu (le serveur décide et le réplique) ; plafond `Limites::portes`
+    (500 000). Le maillage complet de la porte sert seulement au rendu.
 - **Vitres = murs** (C-2026-12-10-FENETRES, décision de Boss : seules les portes s'ouvrent) : sur le serveur ouvert,
   le joueur passait à travers les fenêtres. Cause : le `-col` livré est troué aux fenêtres dans tout le kit
   `11_Batiments` (maisons A/B/C, garage, supérette, station, banque, usine, fermes, cité : 0 à 11 % des vitres

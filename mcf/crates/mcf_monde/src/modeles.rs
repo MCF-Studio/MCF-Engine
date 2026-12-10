@@ -13,15 +13,15 @@ use std::sync::Arc;
 use mcf_carte::catalogue::MAX_OCTETS;
 use mcf_carte::{CatalogueBatiments, Fiche};
 
-use crate::glb::{self, LimitesGlb, MaillageCol};
+use crate::glb::{self, LimitesGlb, ModeleGlb};
 
 /// Nom du catalogue dans la racine des modèles (le même que celui de l'éditeur).
 pub const FICHIER_CATALOGUE: &str = "catalogue.json";
 
-/// Fiches utilisées par la carte, avec les maillages `-col` de leur modèle.
+/// Fiches utilisées par la carte, avec les maillages `-col` et les portes de leur modèle.
 #[derive(Debug, Default)]
 pub(crate) struct Modeles {
-    fiches: BTreeMap<String, (Fiche, Arc<Vec<MaillageCol>>)>,
+    fiches: BTreeMap<String, (Fiche, Arc<ModeleGlb>)>,
 }
 
 pub(crate) fn pas_lien(chemin: &Path) -> Result<std::fs::Metadata, String> {
@@ -72,12 +72,12 @@ impl Modeles {
 
     /// Modèles déjà lus (tests).
     #[cfg(test)]
-    pub(crate) fn depuis(fiches: BTreeMap<String, (Fiche, Arc<Vec<MaillageCol>>)>) -> Modeles {
+    pub(crate) fn depuis(fiches: BTreeMap<String, (Fiche, Arc<ModeleGlb>)>) -> Modeles {
         Modeles { fiches }
     }
 
-    /// Fiche `id` et ses maillages `-col`.
-    pub(crate) fn fiche(&self, id: &str) -> Option<&(Fiche, Arc<Vec<MaillageCol>>)> {
+    /// Fiche `id` et son modèle (maillages `-col`, portes).
+    pub(crate) fn fiche(&self, id: &str) -> Option<&(Fiche, Arc<ModeleGlb>)> {
         self.fiches.get(id)
     }
 
@@ -86,7 +86,7 @@ impl Modeles {
     pub(crate) fn fiches_en_bloc(&self) -> BTreeSet<String> {
         self.fiches
             .iter()
-            .filter(|(_, (_, cols))| !crate::collisions::a_col_fixe(cols))
+            .filter(|(_, (_, modele))| !crate::collisions::a_col_fixe(&modele.cols))
             .map(|(id, _)| id.clone())
             .collect()
     }
@@ -122,13 +122,13 @@ pub(crate) fn fichier_confine(racine: &Path, racine_reelle: &Path, fichier: &str
     Ok(reel)
 }
 
-/// Lit les `-col` du modèle `fichier` (chemin `fichier_sur`, validé par le catalogue).
+/// Lit les `-col` et les portes du modèle `fichier` (chemin `fichier_sur`, validé par le catalogue).
 fn lire_modele(
     racine: &Path,
     racine_reelle: &Path,
     fichier: &str,
     limites: &LimitesGlb,
-) -> Result<Vec<MaillageCol>, String> {
+) -> Result<ModeleGlb, String> {
     let reel = fichier_confine(racine, racine_reelle, fichier)?;
     let chemin = &reel;
     let mut f = std::fs::File::open(&reel).map_err(|e| format!("{} : {e}", chemin.display()))?;
@@ -136,7 +136,7 @@ fn lire_modele(
         .metadata()
         .map_err(|e| format!("{} : {e}", chemin.display()))?
         .len();
-    glb::lire_collisions(&mut f, taille, limites).map_err(|e| format!("{} : {e}", chemin.display()))
+    glb::lire_modele(&mut f, taille, limites).map_err(|e| format!("{} : {e}", chemin.display()))
 }
 
 #[cfg(test)]
@@ -171,10 +171,11 @@ mod tests {
         std::fs::write(d.join(FICHIER_CATALOGUE), catalogue("sous/boite.glb")).expect("catalogue");
         std::fs::write(d.join("sous").join("boite.glb"), modele()).expect("modèle");
         let m = Modeles::charger(&d, ["boite", "boite"], &LimitesGlb::default()).expect("chargé");
-        let (fiche, cols) = m.fiche("boite").expect("fiche");
+        let (fiche, modele) = m.fiche("boite").expect("fiche");
         assert_eq!(fiche.id, "boite");
-        assert_eq!(cols.len(), 1);
-        assert_eq!(cols[0].triangles.len(), 1);
+        assert_eq!(modele.cols.len(), 1);
+        assert_eq!(modele.cols[0].triangles.len(), 1);
+        assert!(modele.portes.is_empty());
         // Aucune fiche voulue : rien n'est lu (pas même le catalogue).
         assert!(Modeles::charger(&d.join("absent"), std::iter::empty(), &LimitesGlb::default()).is_ok());
         let _ = std::fs::remove_dir_all(&d);

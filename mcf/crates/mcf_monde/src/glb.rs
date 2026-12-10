@@ -11,8 +11,12 @@
 //!   sous une porte animable, ni nommé comme une porte) et si le modèle a déjà un `-col` fixe. Raison : des modèles
 //!   livrés ont un `-col` troué aux fenêtres (kit `11_Batiments` : 0 à 11 % des vitres couvertes) ; le joueur passait
 //!   à travers. Sans `-col` fixe, le modèle reste un bloc plein (E-42) : les vitres ne changent pas cette règle.
-//! - Seuls l'en-tête, le JSON et les plages d'octets des accesseurs `-col` et des vitres sont lus : un modèle de
-//!   75 Mo coûte quelques kilo-octets.
+//! - Portes animables (C-2026-12-10-OUVRANTS) : pour chaque nœud dont les `extras` décrivent un mouvement lisible
+//!   ([`PorteGlb`]), repère du nœud, mouvement et boîte (repère du nœud) des points de ses `-col`, ou à défaut de
+//!   ses maillages visuels (positions seulement, plafond à part [`LimitesGlb::sommets_portes`]). Le monde en fait
+//!   UNE boîte orientée par porte : le maillage complet ne sert qu'au rendu.
+//! - Seuls l'en-tête, le JSON et les plages d'octets des accesseurs `-col`, des vitres et des portes sans `-col`
+//!   sont lus : un modèle de 75 Mo coûte quelques kilo-octets.
 //! - Plafonds ([`LimitesGlb`]) : taille du fichier, du JSON, nœuds, profondeur, sommets et triangles `-col` (vitres
 //!   comprises) ; refus
 //!   explicite au-delà, jamais de troncature.
@@ -63,6 +67,10 @@ pub struct LimitesGlb {
     pub sommets: usize,
     /// Triangles des nœuds `-col` (tout le modèle).
     pub triangles: usize,
+    /// Sommets lus dans les maillages visuels des portes animables sans `-col` (boîte de collision, C-2026-12-10-
+    /// OUVRANTS), tout le modèle. À part de [`LimitesGlb::sommets`] : une porte détaillée ne fait pas refuser les
+    /// murs.
+    pub sommets_portes: usize,
 }
 
 impl Default for LimitesGlb {
@@ -77,6 +85,7 @@ impl Default for LimitesGlb {
             // Marge × 2 environ ; borne d'un fichier piégé : ≈ 12 Mo par modèle (f64).
             sommets: 200_000,
             triangles: 100_000,
+            sommets_portes: 200_000,
         }
     }
 }
@@ -95,6 +104,71 @@ pub struct MaillageCol {
     pub porte: Option<String>,
     /// Triangles `[a, b, c]`, sens de l'enroulement du fichier (normale `(b − a) × (c − a)`).
     pub triangles: Vec<[[f64; 3]; 3]>,
+}
+
+/// Mouvement d'une porte animable, lu dans les `extras` de son nœud, dans le repère du modèle (mêmes règles que la
+/// promenade de l'éditeur : `mcf_editor::conception::promenade::mouvement`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MouvementGlb {
+    /// Rotation autour de l'axe unitaire `axe`, passant par l'origine du nœud ; angle signé (radians) de la porte
+    /// ouverte.
+    Rotation {
+        /// Axe unitaire.
+        axe: [f64; 3],
+        /// Angle de la porte ouverte (radians, borné à ±π).
+        angle_rad: f64,
+    },
+    /// Porte coulissante : déplacement complet (m).
+    Translation {
+        /// Déplacement de la porte ouverte.
+        deplacement: [f64; 3],
+    },
+    /// Volet roulant : échelle le long de l'axe unitaire `axe`, depuis l'origine du nœud.
+    Enroulement {
+        /// Axe unitaire.
+        axe: [f64; 3],
+        /// Échelle du volet ouvert (0,01 à 1).
+        echelle: f64,
+    },
+}
+
+/// Porte animable (nœud dont les `extras` décrivent un mouvement lisible) : repère, mouvement et boîte de collision,
+/// position fermée, repère du modèle (C-2026-12-10-OUVRANTS).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PorteGlb {
+    /// Nom du nœud animable (128 caractères au plus) : le nœud que le rendu fait tourner.
+    pub noeud: String,
+    /// Indice du nœud dans le fichier (`nodes[k]`).
+    pub indice: usize,
+    /// Origine du nœud (charnière d'une rotation).
+    pub pivot: [f64; 3],
+    /// Axes du nœud (unitaires, orthogonaux), axes de la boîte.
+    pub axes: [[f64; 3]; 3],
+    /// Mouvement.
+    pub mouvement: MouvementGlb,
+    /// Boîte dans le repère `pivot` + `axes` : minimum et maximum sur chaque axe. Points des `-col` sous le nœud
+    /// s'il y en a, sinon des maillages visuels du nœud et de ses descendants.
+    pub boite: [[f64; 3]; 2],
+    /// La boîte vient des `-col` (sinon : des maillages visuels).
+    pub depuis_col: bool,
+}
+
+/// Lecture d'un modèle : maillages `-col` (et vitres) et portes animables.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModeleGlb {
+    /// Maillages `-col` et vitres ([`lire_collisions`]).
+    pub cols: Vec<MaillageCol>,
+    /// Portes animables qui ont un mouvement lisible et au moins un point, dans l'ordre du parcours.
+    pub portes: Vec<PorteGlb>,
+}
+
+impl From<Vec<MaillageCol>> for ModeleGlb {
+    fn from(cols: Vec<MaillageCol>) -> Self {
+        ModeleGlb {
+            cols,
+            portes: Vec::new(),
+        }
+    }
 }
 
 /// Nom d'une pièce qui s'ouvre en jeu (même règle que la promenade de l'éditeur). Un nœud sous une porte animable
@@ -250,8 +324,18 @@ fn locale(n: &Noeud) -> Result<Affine, String> {
     if l <= 1e-9 {
         return Err("rotation nulle".into());
     }
+    let r = matrice_quaternion(q, l);
+    Ok([
+        [r[0][0] * s[0], r[0][1] * s[1], r[0][2] * s[2], t[0]],
+        [r[1][0] * s[0], r[1][1] * s[1], r[1][2] * s[2], t[1]],
+        [r[2][0] * s[0], r[2][1] * s[1], r[2][2] * s[2], t[2]],
+    ])
+}
+
+/// Matrice de rotation du quaternion `q` (`[x, y, z, w]`) de norme `l` (> 0).
+fn matrice_quaternion(q: [f64; 4], l: f64) -> [[f64; 3]; 3] {
     let (x, y, z, w) = (q[0] / l, q[1] / l, q[2] / l, q[3] / l);
-    let r = [
+    [
         [
             1.0 - 2.0 * (y * y + z * z),
             2.0 * (x * y - z * w),
@@ -267,12 +351,7 @@ fn locale(n: &Noeud) -> Result<Affine, String> {
             2.0 * (y * z + x * w),
             1.0 - 2.0 * (x * x + y * y),
         ],
-    ];
-    Ok([
-        [r[0][0] * s[0], r[0][1] * s[1], r[0][2] * s[2], t[0]],
-        [r[1][0] * s[0], r[1][1] * s[1], r[1][2] * s[2], t[1]],
-        [r[2][0] * s[0], r[2][1] * s[1], r[2][2] * s[2], t[2]],
-    ])
+    ]
 }
 
 fn animable(n: &Noeud) -> bool {
@@ -280,6 +359,227 @@ fn animable(n: &Noeud) -> bool {
         .as_ref()
         .and_then(|x| x.as_object())
         .is_some_and(|o| CLES_MOUVEMENT.iter().any(|k| o.contains_key(*k)))
+}
+
+// --- Portes animables (C-2026-12-10-OUVRANTS)
+
+fn scalaire(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn unitaire(v: [f64; 3]) -> Option<[f64; 3]> {
+    let l = scalaire(v, v).sqrt();
+    (l.is_finite() && l > 1e-12).then(|| [v[0] / l, v[1] / l, v[2] / l])
+}
+
+/// Partie linéaire de `m` appliquée au vecteur `v`.
+fn lineaire(m: &Affine, v: [f64; 3]) -> [f64; 3] {
+    [
+        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
+    ]
+}
+
+/// Rotation d'un nœud, sans son échelle : quaternion, ou colonnes de `matrix` orthonormées (Gram-Schmidt). Colonnes
+/// = axes du nœud dans le repère de son parent.
+fn rotation_locale(n: &Noeud) -> Option<[[f64; 3]; 3]> {
+    let colonnes = if let Some(c) = n.matrix {
+        [[c[0], c[1], c[2]], [c[4], c[5], c[6]], [c[8], c[9], c[10]]]
+    } else {
+        let q = n.rotation.unwrap_or([0.0, 0.0, 0.0, 1.0]);
+        let l = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+        if !(l.is_finite() && l > 1e-9) {
+            return None;
+        }
+        let r = matrice_quaternion(q, l);
+        [
+            [r[0][0], r[1][0], r[2][0]],
+            [r[0][1], r[1][1], r[2][1]],
+            [r[0][2], r[1][2], r[2][2]],
+        ]
+    };
+    orthonormer(colonnes)
+}
+
+/// Trois vecteurs rendus unitaires et orthogonaux (Gram-Schmidt, dans l'ordre) ; `None` s'ils sont liés.
+fn orthonormer(v: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let a = unitaire(v[0])?;
+    let p = scalaire(v[1], a);
+    let b = unitaire([v[1][0] - p * a[0], v[1][1] - p * a[1], v[1][2] - p * a[2]])?;
+    let (p, q) = (scalaire(v[2], a), scalaire(v[2], b));
+    let c = unitaire([
+        v[2][0] - p * a[0] - q * b[0],
+        v[2][1] - p * a[1] - q * b[1],
+        v[2][2] - p * a[2] - q * b[2],
+    ])?;
+    Some([a, b, c])
+}
+
+/// Axe de Blender (`"X"`, `"Y"`, `"Z"`, Z en haut) dans le repère glTF (Y en haut, Y de Blender = −Z).
+fn axe_blender(a: &str) -> Option<[f64; 3]> {
+    match a {
+        "X" => Some([1.0, 0.0, 0.0]),
+        "Y" => Some([0.0, 0.0, -1.0]),
+        "Z" => Some([0.0, 1.0, 0.0]),
+        _ => None,
+    }
+}
+
+type Objet = serde_json::Map<String, serde_json::Value>;
+
+fn texte<'a>(o: &'a Objet, cle: &str) -> Option<&'a str> {
+    o.get(cle)?.as_str()
+}
+
+/// Nombre fini du champ `cle` (nombre JSON ou texte, comme la promenade).
+fn nombre(o: &Objet, cle: &str) -> Option<f64> {
+    let v = o.get(cle)?;
+    let x = v.as_f64().or_else(|| v.as_str()?.trim().parse::<f64>().ok())?;
+    x.is_finite().then_some(x)
+}
+
+/// `axe` des livraisons du Studio : vecteur `[x, y, z]` de Blender (normalisé) ou lettre.
+fn axe_alias(o: &Objet) -> Option<[f64; 3]> {
+    match o.get("axe")? {
+        serde_json::Value::Array(a) if a.len() == 3 => {
+            let v = [a[0].as_f64()?, a[1].as_f64()?, a[2].as_f64()?];
+            // Blender (x, y, z) → glTF (x, z, −y).
+            unitaire([v[0], v[2], -v[1]])
+        }
+        serde_json::Value::String(s) => axe_blender(s),
+        _ => None,
+    }
+}
+
+/// Mouvement d'une porte d'après les `extras` de son nœud (repère du nœud), mêmes règles et bornes que la
+/// promenade de l'éditeur. Contrat (`blender-asset-modeling`) : `hinge_axis` + `open_angle_deg`, `move_axis` +
+/// `travel_m`, `open_mode: roll` + `roll_axis` + `open_scale`. Alias (Character Studio) : `type: rotation` + `axe` +
+/// `angle_ouvert_deg`, `type: translation` + `axe` + `course_m`. `None` si rien d'exploitable.
+fn mouvement_local(extras: Option<&serde_json::Value>) -> Option<MouvementGlb> {
+    let o = extras?.as_object()?;
+    let degres = |cle: &str| nombre(o, cle).map(|a| a.clamp(-180.0, 180.0).to_radians());
+    let fois = |a: [f64; 3], k: f64| [a[0] * k, a[1] * k, a[2] * k];
+    match texte(o, "type") {
+        Some("rotation") if !o.contains_key("hinge_axis") => {
+            return Some(MouvementGlb::Rotation {
+                axe: axe_alias(o)?,
+                angle_rad: degres("angle_ouvert_deg")?,
+            });
+        }
+        Some("translation") if !o.contains_key("move_axis") => {
+            let course = nombre(o, "course_m")?.clamp(-20.0, 20.0);
+            return Some(MouvementGlb::Translation {
+                deplacement: fois(axe_alias(o)?, course),
+            });
+        }
+        _ => {}
+    }
+    if texte(o, "open_mode") == Some("roll") {
+        return Some(MouvementGlb::Enroulement {
+            axe: axe_blender(texte(o, "roll_axis")?)?,
+            echelle: nombre(o, "open_scale")?.clamp(0.01, 1.0),
+        });
+    }
+    if let Some(a) = o.get("hinge_axis") {
+        return Some(MouvementGlb::Rotation {
+            axe: axe_blender(a.as_str()?)?,
+            angle_rad: degres("open_angle_deg")?,
+        });
+    }
+    let course = nombre(o, "travel_m")?.clamp(-20.0, 20.0);
+    Some(MouvementGlb::Translation {
+        deplacement: fois(axe_blender(texte(o, "move_axis")?)?, course),
+    })
+}
+
+/// Porte en cours de lecture : repère, mouvement (repère du modèle) et boîte accumulée.
+struct PorteEnCours {
+    noeud: String,
+    indice: usize,
+    pivot: [f64; 3],
+    axes: [[f64; 3]; 3],
+    mouvement: MouvementGlb,
+    /// Un `-col` est sous ce nœud (avant toute autre porte animable) : la boîte vient de lui seul.
+    avec_col: bool,
+    min: [f64; 3],
+    max: [f64; 3],
+    points: usize,
+}
+
+impl PorteEnCours {
+    /// Porte du nœud `noeud` (indice `i`), de transformation `m` et de parent `m_parent` ; `None` si son mouvement
+    /// est illisible ou son repère dégénéré (la porte reste alors traversable, comme dans la promenade).
+    fn de(noeud: &Noeud, i: usize, m_parent: &Affine, m: &Affine, avec_col: bool) -> Option<PorteEnCours> {
+        let local = mouvement_local(noeud.extras.as_ref())?;
+        let r = rotation_locale(noeud)?;
+        // Axes du nœud dans le modèle : rotation du nœud puis partie linéaire du parent (échelle comprise).
+        let dans_modele = |v: [f64; 3]| {
+            lineaire(
+                m_parent,
+                [
+                    r[0][0] * v[0] + r[1][0] * v[1] + r[2][0] * v[2],
+                    r[0][1] * v[0] + r[1][1] * v[1] + r[2][1] * v[2],
+                    r[0][2] * v[0] + r[1][2] * v[1] + r[2][2] * v[2],
+                ],
+            )
+        };
+        let axes = orthonormer([
+            dans_modele([1.0, 0.0, 0.0]),
+            dans_modele([0.0, 1.0, 0.0]),
+            dans_modele([0.0, 0.0, 1.0]),
+        ])?;
+        let mouvement = match local {
+            MouvementGlb::Rotation { axe, angle_rad } => MouvementGlb::Rotation {
+                axe: unitaire(dans_modele(axe))?,
+                angle_rad,
+            },
+            MouvementGlb::Translation { deplacement } => {
+                let d = dans_modele(deplacement);
+                if !d.iter().all(|v| v.is_finite()) {
+                    return None;
+                }
+                MouvementGlb::Translation { deplacement: d }
+            }
+            MouvementGlb::Enroulement { axe, echelle } => MouvementGlb::Enroulement {
+                axe: unitaire(dans_modele(axe))?,
+                echelle,
+            },
+        };
+        Some(PorteEnCours {
+            noeud: nom_court(noeud),
+            indice: i,
+            pivot: [m[0][3], m[1][3], m[2][3]],
+            axes,
+            mouvement,
+            avec_col,
+            min: [f64::INFINITY; 3],
+            max: [f64::NEG_INFINITY; 3],
+            points: 0,
+        })
+    }
+
+    fn ajouter(&mut self, p: [f64; 3]) {
+        let d = [p[0] - self.pivot[0], p[1] - self.pivot[1], p[2] - self.pivot[2]];
+        for ((axe, min), max) in self.axes.iter().zip(&mut self.min).zip(&mut self.max) {
+            let x = scalaire(d, *axe);
+            *min = min.min(x);
+            *max = max.max(x);
+        }
+        self.points += 1;
+    }
+
+    fn finir(self) -> Option<PorteGlb> {
+        (self.points > 0).then_some(PorteGlb {
+            noeud: self.noeud,
+            indice: self.indice,
+            pivot: self.pivot,
+            axes: self.axes,
+            mouvement: self.mouvement,
+            boite: [self.min, self.max],
+            depuis_col: self.avec_col,
+        })
+    }
 }
 
 fn nom_court(n: &Noeud) -> String {
@@ -308,6 +608,7 @@ struct Lecteur<'a, R> {
     limites: &'a LimitesGlb,
     sommets: usize,
     triangles: usize,
+    sommets_portes: usize,
 }
 
 /// Octets d'un accesseur, bornes vérifiées.
@@ -328,6 +629,8 @@ struct Brut {
 enum Genre {
     Positions,
     Indices,
+    /// Positions d'un maillage visuel de porte (plafond [`LimitesGlb::sommets_portes`]).
+    PositionsPorte,
 }
 
 impl<R: Read + Seek> Lecteur<'_, R> {
@@ -342,7 +645,7 @@ impl<R: Read + Seek> Lecteur<'_, R> {
             return Err(format!("accesseur {k} creux (sparse) refusé"));
         }
         let element: u64 = match (genre, a.genre.as_str(), a.composante, a.normalized) {
-            (Genre::Positions, "VEC3", 5126, false) => 12,
+            (Genre::Positions | Genre::PositionsPorte, "VEC3", 5126, false) => 12,
             (Genre::Indices, "SCALAR", 5121, false) => 1,
             (Genre::Indices, "SCALAR", 5123, false) => 2,
             (Genre::Indices, "SCALAR", 5125, false) => 4,
@@ -360,6 +663,14 @@ impl<R: Read + Seek> Lecteur<'_, R> {
                 return Err(format!(
                     "plus de {} triangles dans les maillages -col",
                     self.limites.triangles
+                ));
+            }
+            Genre::PositionsPorte
+                if nombre > self.limites.sommets_portes.saturating_sub(self.sommets_portes) =>
+            {
+                return Err(format!(
+                    "plus de {} sommets dans les maillages des portes",
+                    self.limites.sommets_portes
                 ));
             }
             _ => {}
@@ -427,13 +738,21 @@ impl<R: Read + Seek> Lecteur<'_, R> {
     }
 
     fn positions(&mut self, k: usize, m: &Affine) -> Result<Vec<[f64; 3]>, String> {
+        self.positions_genre(k, m, Genre::Positions)
+    }
+
+    fn positions_genre(&mut self, k: usize, m: &Affine, genre: Genre) -> Result<Vec<[f64; 3]>, String> {
         let Brut {
             octets: o,
             pas,
             nombre: n,
             ..
-        } = self.octets(k, Genre::Positions)?;
-        self.sommets += n;
+        } = self.octets(k, genre)?;
+        if genre == Genre::PositionsPorte {
+            self.sommets_portes += n;
+        } else {
+            self.sommets += n;
+        }
         let f = |i: usize| f64::from(f32::from_le_bytes([o[i], o[i + 1], o[i + 2], o[i + 3]]));
         let mut sortie = Vec::with_capacity(n);
         for e in 0..n {
@@ -522,14 +841,37 @@ impl<R: Read + Seek> Lecteur<'_, R> {
         }
         Ok(())
     }
+
+    /// Positions des primitives en triangles du maillage visuel `mk` (porte sans `-col`) ; les autres modes sont
+    /// ignorés (pas une surface).
+    fn points_porte(&mut self, mk: usize, m: &Affine, porte: &mut PorteEnCours) -> Result<(), String> {
+        let json = self.json;
+        let maillage = json
+            .meshes
+            .get(mk)
+            .ok_or_else(|| format!("maillage {mk} absent"))?;
+        for p in &maillage.primitives {
+            if p.mode.unwrap_or(MODE_TRIANGLES) != MODE_TRIANGLES {
+                continue;
+            }
+            let pk = p
+                .attributes
+                .position
+                .ok_or_else(|| format!("maillage {mk} sans positions"))?;
+            for q in self.positions_genre(pk, m, Genre::PositionsPorte)? {
+                porte.ajouter(q);
+            }
+        }
+        Ok(())
+    }
 }
 
-/// Lit les maillages `-col` d'un `.glb` de `taille` octets.
-pub fn lire_collisions<R: Read + Seek>(
+/// Lit un `.glb` de `taille` octets : maillages `-col`, vitres et portes animables (repère, mouvement, boîte).
+pub fn lire_modele<R: Read + Seek>(
     r: &mut R,
     taille: u64,
     limites: &LimitesGlb,
-) -> Result<Vec<MaillageCol>, String> {
+) -> Result<ModeleGlb, String> {
     if taille > limites.taille_fichier {
         return Err(format!(
             "fichier trop gros (max {} octets)",
@@ -586,6 +928,23 @@ pub fn lire_collisions<R: Read + Seek>(
             }
         }
     }
+    // Portes animables qui ont un `-col` à elles (le plus proche ancêtre animable du `-col`, ou lui-même) : leur
+    // boîte vient de ce `-col`, pas du maillage visuel. Remontée bornée (une boucle sans racine n'est pas visitée).
+    let mut avec_col = vec![false; n];
+    for (j, noeud) in json.nodes.iter().enumerate() {
+        if noeud.mesh.is_none() || !noeud.name.as_deref().unwrap_or("").contains("-col") {
+            continue;
+        }
+        let mut a = Some(j);
+        for _ in 0..=limites.profondeur {
+            let Some(k) = a else { break };
+            if animable(&json.nodes[k]) {
+                avec_col[k] = true;
+                break;
+            }
+            a = parent[k];
+        }
+    }
     let mut lecteur = Lecteur {
         r,
         json: &json,
@@ -593,9 +952,11 @@ pub fn lire_collisions<R: Read + Seek>(
         limites,
         sommets: 0,
         triangles: 0,
+        sommets_portes: 0,
     };
     let mut sortie = Vec::new();
     let mut vitres = Vec::new();
+    let mut portes: Vec<PorteEnCours> = Vec::new();
     // Vitre : primitive en triangles, matériau de verre (une primitive d'un autre mode est ignorée, pas refusée :
     // elle n'est pas un mur).
     let est_vitre = |p: &Primitive| {
@@ -606,23 +967,45 @@ pub fn lire_collisions<R: Read + Seek>(
                 .is_some_and(verre)
     };
     // Parcours en profondeur, racines par ordre décroissant sur la pile : ordre de visite fixe pour un fichier.
-    let mut pile: Vec<(usize, Affine, Option<String>, usize)> = (0..n)
+    // (nœud, transformation du parent, nom de la porte animable au-dessus, porte en cours de lecture, profondeur).
+    type Visite = (usize, Affine, Option<String>, Option<usize>, usize);
+    let mut pile: Vec<Visite> = (0..n)
         .rev()
         .filter(|&i| parent[i].is_none())
-        .map(|i| (i, IDENTITE, None, 1))
+        .map(|i| (i, IDENTITE, None, None, 1))
         .collect();
-    while let Some((i, m_parent, porte, profondeur)) = pile.pop() {
+    while let Some((i, m_parent, porte, porte_lue, profondeur)) = pile.pop() {
         if profondeur > limites.profondeur {
             return Err(format!("arbre des nœuds plus profond que {}", limites.profondeur));
         }
         let noeud = &json.nodes[i];
         let m = composer(&m_parent, &locale(noeud).map_err(|e| format!("nœud {i} : {e}"))?);
         let nom = noeud.name.as_deref().unwrap_or("");
+        // Porte de ce nœud et de sa descendance : la sienne s'il est animable (aucune si son mouvement est
+        // illisible), sinon celle du parent.
+        let porte_lue = if animable(noeud) {
+            PorteEnCours::de(noeud, i, &m_parent, &m, avec_col[i]).map(|p| {
+                portes.push(p);
+                portes.len() - 1
+            })
+        } else {
+            porte_lue
+        };
+        if let (Some(k), Some(mk)) = (porte_lue, noeud.mesh)
+            && !portes[k].avec_col
+        {
+            lecteur.points_porte(mk, &m, &mut portes[k])?;
+        }
         if nom.contains("-col")
             && let Some(mk) = noeud.mesh
         {
             let mut triangles = Vec::new();
             lecteur.maillage(mk, &m, |_| true, &mut triangles)?;
+            if let Some(k) = porte_lue
+                && portes[k].avec_col
+            {
+                triangles.iter().flatten().for_each(|p| portes[k].ajouter(*p));
+            }
             sortie.push(MaillageCol {
                 nom: nom_court(noeud),
                 ouvrant: porte.is_some() || ouvrant(nom),
@@ -652,19 +1035,36 @@ pub fn lire_collisions<R: Read + Seek>(
             porte
         };
         for &c in noeud.children.iter().rev() {
-            pile.push((c, m, porte_enfants.clone(), profondeur + 1));
+            pile.push((c, m, porte_enfants.clone(), porte_lue, profondeur + 1));
         }
     }
     // Vitres seulement si le modèle a un `-col` fixe : sinon il reste un bloc plein (E-42).
     if sortie.iter().any(|c| !c.ouvrant && !c.triangles.is_empty()) {
         sortie.extend(vitres);
     }
-    Ok(sortie)
+    Ok(ModeleGlb {
+        cols: sortie,
+        portes: portes.into_iter().filter_map(PorteEnCours::finir).collect(),
+    })
+}
+
+/// Lit les maillages `-col` (et vitres) d'un `.glb` de `taille` octets : [`lire_modele`] sans les portes.
+pub fn lire_collisions<R: Read + Seek>(
+    r: &mut R,
+    taille: u64,
+    limites: &LimitesGlb,
+) -> Result<Vec<MaillageCol>, String> {
+    lire_modele(r, taille, limites).map(|m| m.cols)
+}
+
+/// [`lire_modele`] sur des octets en mémoire (tests, fuzzing).
+pub fn lire_modele_octets(octets: &[u8], limites: &LimitesGlb) -> Result<ModeleGlb, String> {
+    lire_modele(&mut std::io::Cursor::new(octets), octets.len() as u64, limites)
 }
 
 /// [`lire_collisions`] sur des octets en mémoire (tests, fuzzing).
 pub fn lire_collisions_octets(octets: &[u8], limites: &LimitesGlb) -> Result<Vec<MaillageCol>, String> {
-    lire_collisions(&mut std::io::Cursor::new(octets), octets.len() as u64, limites)
+    lire_modele_octets(octets, limites).map(|m| m.cols)
 }
 
 #[cfg(test)]
@@ -855,6 +1255,79 @@ pub(crate) mod tests {
         };
         assert!(lire_collisions_octets(&o, &lim).is_err());
         assert!(verre("BANK_Vitrage.007") && verre("verre") && verre("MI_Glass") && !verre("M_Concrete"));
+    }
+
+    /// C-2026-12-10-OUVRANTS : une porte par nœud animable lisible ; repère du nœud, mouvement dans le modèle, boîte
+    /// depuis le `-col` s'il existe, sinon depuis le maillage visuel ; mouvement illisible : pas de porte.
+    #[test]
+    fn portes_animables_boite_et_mouvement() {
+        let o = modele(
+            r#"[{"name":"Door_A","mesh":0,"translation":[10,0,0],
+                  "rotation":[0,0.7071067811865476,0,0.7071067811865476],
+                  "extras":{"hinge_axis":"Z","open_angle_deg":-90}},
+                {"name":"Door_B","mesh":0,"extras":{"type":"translation","axe":[1,0,0],"course_m":"0.8"},
+                  "children":[2]},
+                {"name":"Door_B-col","mesh":0,"scale":[2,2,2]},
+                {"name":"Door_C","mesh":0,"extras":{"hinge_axis":"W","open_angle_deg":90}},
+                {"name":"Volet","mesh":0,"extras":{"open_mode":"roll","roll_axis":"Z","open_scale":0.04}}]"#,
+        );
+        let m = lire_modele_octets(&o, &LimitesGlb::default()).expect("lu");
+        let noms: Vec<&str> = m.portes.iter().map(|p| p.noeud.as_str()).collect();
+        assert_eq!(noms, ["Door_A", "Door_B", "Volet"], "Door_C : axe illisible");
+        let proche = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-9);
+        // Door_A : quart de tour autour de Y (+X du nœud → −Z du modèle), boîte du visuel dans le repère du nœud.
+        let a = &m.portes[0];
+        assert_eq!((a.indice, a.depuis_col), (0, false));
+        assert!(proche(a.pivot, [10.0, 0.0, 0.0]));
+        assert!(
+            proche(a.axes[0], [0.0, 0.0, -1.0]) && proche(a.axes[2], [1.0, 0.0, 0.0]),
+            "{:?}",
+            a.axes
+        );
+        assert!(
+            proche(a.boite[0], [0.0, 0.0, -1.0]) && proche(a.boite[1], [1.0, 0.0, 0.0]),
+            "{:?}",
+            a.boite
+        );
+        let MouvementGlb::Rotation { axe, angle_rad } = a.mouvement else {
+            panic!("{:?}", a.mouvement)
+        };
+        assert!(proche(axe, [0.0, 1.0, 0.0]) && (angle_rad + std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+        // Door_B : la boîte vient du `-col` (échelle 2), pas du visuel ; alias du Studio, course en texte.
+        let b = &m.portes[1];
+        assert!(b.depuis_col);
+        assert!(
+            proche(b.boite[0], [0.0, 0.0, -2.0]) && proche(b.boite[1], [2.0, 0.0, 0.0]),
+            "{:?}",
+            b.boite
+        );
+        let MouvementGlb::Translation { deplacement } = b.mouvement else {
+            panic!("{:?}", b.mouvement)
+        };
+        assert!(proche(deplacement, [0.8, 0.0, 0.0]), "{deplacement:?}");
+        assert_eq!(
+            m.portes[2].mouvement,
+            MouvementGlb::Enroulement {
+                axe: [0.0, 1.0, 0.0],
+                echelle: 0.04
+            }
+        );
+        // Le `-col` de la porte reste un ouvrant (jamais un mur).
+        assert_eq!(m.cols.len(), 1);
+        assert!(m.cols[0].ouvrant && m.cols[0].porte.as_deref() == Some("Door_B"));
+        // Plafond à part des maillages visuels des portes : 2 portes sans `-col` lues (8 sommets).
+        let lim = LimitesGlb {
+            sommets_portes: 7,
+            ..LimitesGlb::default()
+        };
+        let e = lire_modele_octets(&o, &lim).expect_err("plafond des portes");
+        assert!(e.contains("portes"), "{e}");
+        // Il ne touche pas le plafond des `-col` : 4 sommets de `-col` seulement.
+        let lim = LimitesGlb {
+            sommets: 4,
+            ..LimitesGlb::default()
+        };
+        assert!(lire_modele_octets(&o, &lim).is_ok());
     }
 
     #[test]

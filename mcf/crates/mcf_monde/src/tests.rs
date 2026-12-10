@@ -842,13 +842,12 @@ fn carte_du_jeu() {
     let t = std::time::Instant::now();
     let m = Monde::depuis_carte(&mut carte, &options).expect("monde avec modèles");
     let construction = t.elapsed();
-    let triangles_portes: usize = m.ouvrants().iter().map(|o| o.triangles.len()).sum();
     eprintln!(
-        "étape b : monde {construction:?} ; {} triangles fixes, {} grands, {} portes ({triangles_portes} triangles), \
+        "étape b : monde {construction:?} ; {} triangles fixes, {} grands, {} portes (une boîte chacune), \
          modèles en bloc {:?} ; index ≈ {:.2} Mo",
         m.nb_triangles_collision(),
         m.grands_triangles().len(),
-        m.ouvrants().len(),
+        m.portes().len(),
         m.modeles_en_bloc(),
         m.octets_collisions() as f64 / 1e6,
     );
@@ -1871,4 +1870,88 @@ fn grandes_tours() {
         );
     }
     assert!(toutes, "le piéton doit buter sur chaque façade avant le centre");
+}
+
+/// Essai C-2026-12-10-OUVRANTS sur deux vrais modèles (hors dépôt) : `MCF_MODELES_JEU=<racine du catalogue des
+/// bâtiments>` `cargo test -p mcf_monde --lib -- --ignored --nocapture portes_reelles`. Une porte de maison du kit
+/// `11_Batiments` (`House_A_Door_02_L` : `-col` + `hinge_axis`) et une porte Panics (`Door_16` de `maison_surelevee` :
+/// pas de `-col`, alias du Studio `type: rotation` + `axe`). Affiche, par porte, la boîte (repère du modèle), la
+/// charnière, l'angle et le temps de lecture (mesure brute).
+#[test]
+#[ignore = "lit des modèles du jeu (hors dépôt), essai manuel"]
+fn portes_reelles() {
+    use crate::glb::{LimitesGlb, MouvementGlb, lire_modele_octets};
+    let Some(racine) = std::env::var_os("MCF_MODELES_JEU") else {
+        eprintln!("MCF_MODELES_JEU absent : rien à essayer");
+        return;
+    };
+    let proche = |a: [f64; 3], b: [f64; 3], e: f64| (0..3).all(|k| (a[k] - b[k]).abs() < e);
+    let cas = [
+        ("11_Batiments/Houses/House_A.glb", "House_A_Door_02_L"),
+        (
+            "buildings/Panics/maison_surelevee/maison_surelevee.glb",
+            "Door_16",
+        ),
+    ];
+    for (fichier, voulue) in cas {
+        let octets = std::fs::read(PathBuf::from(&racine).join(fichier)).expect(fichier);
+        let t = std::time::Instant::now();
+        let m = lire_modele_octets(&octets, &LimitesGlb::default()).expect("lu");
+        let duree = t.elapsed();
+        eprintln!(
+            "{fichier} : {} octets lus en {duree:?} ; {} maillages -col, {} portes",
+            octets.len(),
+            m.cols.len(),
+            m.portes.len()
+        );
+        for p in &m.portes {
+            let [min, max] = p.boite;
+            eprintln!(
+                "  {} (nœud {}) : pivot {:?}, axes {:?}, boîte min {:?} max {:?} (taille {:.3} × {:.3} × {:.3} m), \
+                 depuis -col {}, {:?}",
+                p.noeud,
+                p.indice,
+                p.pivot,
+                p.axes,
+                min,
+                max,
+                max[0] - min[0],
+                max[1] - min[1],
+                max[2] - min[2],
+                p.depuis_col,
+                p.mouvement
+            );
+        }
+        let p = m
+            .portes
+            .iter()
+            .find(|p| p.noeud == voulue)
+            .unwrap_or_else(|| panic!("{voulue} absente"));
+        let MouvementGlb::Rotation { axe, angle_rad } = p.mouvement else {
+            panic!("{voulue} : rotation attendue, {:?}", p.mouvement)
+        };
+        // Les deux portes : charnière verticale (Z de Blender = Y du modèle).
+        assert!(proche(axe, [0.0, 1.0, 0.0], 1e-9), "{voulue} : axe {axe:?}");
+        let [min, max] = p.boite;
+        let taille = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+        // Une porte : au moins 1,8 m de haut, 0,5 à 2 m de large, moins de 0,3 m d'épaisseur.
+        let (largeur, epaisseur) = (taille[0].max(taille[2]), taille[0].min(taille[2]));
+        assert!(
+            taille[1] >= 1.8 && (0.5..=2.0).contains(&largeur) && epaisseur < 0.3,
+            "{voulue} : taille {taille:?}"
+        );
+        // La charnière est sur un bord vertical de la boîte (la porte tourne autour de son bord).
+        let bord = min[0].abs().min(max[0].abs()).min(min[2].abs()).min(max[2].abs());
+        assert!(
+            bord < 0.1,
+            "{voulue} : charnière à {bord} m du bord le plus proche"
+        );
+        if voulue == "House_A_Door_02_L" {
+            assert!(p.depuis_col && (angle_rad - 95f64.to_radians()).abs() < 1e-12);
+            assert!(proche(p.pivot, [3.895, 0.35, -3.875], 1e-6), "{:?}", p.pivot);
+        } else {
+            assert!(!p.depuis_col && (angle_rad - 90f64.to_radians()).abs() < 1e-12);
+            assert!(proche(p.pivot, [-4.865, 0.15, 4.3], 1e-6), "{:?}", p.pivot);
+        }
+    }
 }
