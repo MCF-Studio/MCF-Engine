@@ -7,6 +7,9 @@
 //!   un fondu entre les deux) ; modèles du décor jusqu'à la fin de leur catégorie (E-41,
 //!   [`crate::distances::Categorie::du_decor`] ; fin à 600 m pour toutes, seuils de LOD par catégorie). Les modèles sont créés
 //!   et retirés autour de l'œil du terrain ([`TerrainRendu::oeil`]), comme dans l'éditeur.
+//! - Dessiné = collision (E-40, E-42, [`crate::Monde::en_modele`]) : un bâtiment dont la fiche n'a aucun maillage
+//!   `-col` fixe n'est jamais dessiné en modèle. Il est dessiné en bloc plein, comme sa collision (client et serveur
+//!   lisent la même règle), avec un avertissement par fiche au chargement du monde.
 //! - Niveaux de détail : un modèle qui a des nœuds `…_LOD1` (et `…_LOD2`…) montre chaque niveau dans la bande de
 //!   distance de sa catégorie ([`bandes_lod`]). Sans ces nœuds (tous les modèles au 2026-12-10 : seulement
 //!   `…_LOD0`), le modèle entier disparaît à sa distance de fin.
@@ -606,6 +609,12 @@ fn construire(
     etat.zone_decor = None;
     etat.generation += 1;
     etat.revision = Some(m.revision());
+    // E-42 : un avertissement par fiche sans `-col` fixe, à chaque monde chargé.
+    for fiche in m.fiches_en_bloc() {
+        warn!(
+            "bâti : la fiche {fiche:?} n'a aucun maillage -col fixe : ses bâtiments sont dessinés en bloc plein"
+        );
+    }
     let relief = m.terrain();
     let mut cases: BTreeMap<(i64, i64), Vec<&Batiment>> = BTreeMap::new();
     for b in m.batiments().values().filter(|b| reglages.filtre.batiment(b)) {
@@ -702,6 +711,10 @@ fn synchroniser(
                 continue;
             }
             let Some(pose) = &b.modele else { continue };
+            // Fiche sans `-col` fixe (E-42) : bloc plein seulement, pas de modèle.
+            if !m.en_modele(b) {
+                continue;
+            }
             let Some(fiche) = m.fiche(&pose.fiche) else {
                 continue;
             };
