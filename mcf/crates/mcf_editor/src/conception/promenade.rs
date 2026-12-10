@@ -790,10 +790,50 @@ fn champ<'a>(json: &'a str, cle: &str) -> Option<&'a str> {
     Some(&reste[..fin])
 }
 
-/// Mouvement d'une porte d'après les `extras` de son nœud (`hinge_axis` + `open_angle_deg`, `move_axis` +
-/// `travel_m`, `open_mode: roll` + `roll_axis` + `open_scale`). `None` si rien d'exploitable.
+/// Vecteur `[x, y, z]` du champ `cle` (axe de Blender, Z en haut), normalisé et passé dans le repère glTF.
+/// `None` si absent, mal formé, non fini ou nul. Lecture bornée (donnée d'un modèle, non fiable).
+fn vecteur_blender(json: &str, cle: &str) -> Option<Vec3> {
+    if json.len() > 4096 {
+        return None;
+    }
+    let motif = format!("\"{cle}\"");
+    let reste = json[json.find(&motif)? + motif.len()..].trim_start();
+    let reste = reste.strip_prefix(':')?.trim_start().strip_prefix('[')?;
+    let mut v = [0.0_f32; 3];
+    let mut morceaux = reste[..reste.find(']')?].split(',');
+    for c in &mut v {
+        *c = morceaux.next()?.trim().parse::<f32>().ok().filter(|x| x.is_finite())?;
+    }
+    if morceaux.next().is_some() {
+        return None;
+    }
+    // Blender (x, y, z) → glTF (x, z, −y), comme `axe_blender`.
+    Vec3::new(v[0], v[2], -v[1]).try_normalize()
+}
+
+/// Mouvement d'une porte d'après les `extras` de son nœud. Contrat (`blender-asset-modeling`) : `hinge_axis` +
+/// `open_angle_deg`, `move_axis` + `travel_m`, `open_mode: roll` + `roll_axis` + `open_scale`. Alias lu
+/// (livraisons du Character Studio) : `type: rotation` + `axe` + `angle_ouvert_deg`, `type: translation` + `axe` +
+/// `course_m` ; `axe` = lettre ou vecteur `[x, y, z]`. `None` si rien d'exploitable.
 fn mouvement(extras: &str) -> Option<Mouvement> {
     let nombre = |cle: &str| champ(extras, cle)?.parse::<f32>().ok().filter(|v| v.is_finite());
+    let axe_alias = || vecteur_blender(extras, "axe").or_else(|| axe_blender(champ(extras, "axe")?));
+    match champ(extras, "type") {
+        Some("rotation") if champ(extras, "hinge_axis").is_none() => {
+            let angle = nombre("angle_ouvert_deg")?.clamp(-180.0, 180.0).to_radians();
+            return Some(Mouvement::Charniere {
+                axe: axe_alias()?,
+                angle,
+            });
+        }
+        Some("translation") if champ(extras, "move_axis").is_none() => {
+            let course = nombre("course_m")?.clamp(-20.0, 20.0);
+            return Some(Mouvement::Glisse {
+                deplacement: axe_alias()? * course,
+            });
+        }
+        _ => {}
+    }
     if champ(extras, "open_mode") == Some("roll") {
         let axe = axe_blender(champ(extras, "roll_axis")?)?;
         let echelle = nombre("open_scale")?.clamp(0.01, 1.0);
@@ -1534,5 +1574,66 @@ mod tests {
         assert_eq!(mouvement(r#"{"animated": true}"#), None);
         assert_eq!(mouvement(r#"{"hinge_axis": "W", "open_angle_deg": 90}"#), None);
         assert!(!ouvrant("House_A_Shell-col"));
+    }
+
+    #[test]
+    fn extras_alias_du_studio() {
+        // Extras réels d'une maison Panics (Character Studio, 2026-12-10), objet imbriqué compris.
+        assert_eq!(
+            mouvement(
+                r#"{"ouvrant":"Door_1","local":"la porte d'entree","animation":"Door_1_open","type":"rotation","angle_ouvert_deg":-90.0,"axe":[0.0,0.0,1.0],"a3ob_properties_object":{"is_a3_lod":1,"lod":0}}"#
+            ),
+            Some(Mouvement::Charniere {
+                axe: Vec3::Y,
+                angle: (-90.0_f32).to_radians()
+            })
+        );
+        assert_eq!(
+            mouvement(r#"{"type": "translation", "course_m": 1.105, "axe": [1.0, 0.0, 0.0]}"#),
+            Some(Mouvement::Glisse {
+                deplacement: Vec3::X * 1.105
+            })
+        );
+        // Axe Y de Blender = −Z du glTF, vecteur normalisé ; lettre acceptée aussi.
+        assert_eq!(
+            mouvement(r#"{"type":"translation","course_m":2,"axe":[0,3,0]}"#),
+            Some(Mouvement::Glisse {
+                deplacement: Vec3::NEG_Z * 2.0
+            })
+        );
+        assert_eq!(
+            mouvement(r#"{"type":"rotation","angle_ouvert_deg":90,"axe":"Z"}"#),
+            Some(Mouvement::Charniere {
+                axe: Vec3::Y,
+                angle: 90.0_f32.to_radians()
+            })
+        );
+        // Bornes : angle et course bornés comme le contrat.
+        assert_eq!(
+            mouvement(r#"{"type":"translation","course_m":1e9,"axe":[1,0,0]}"#),
+            Some(Mouvement::Glisse {
+                deplacement: Vec3::X * 20.0
+            })
+        );
+        // Données piégées : axe nul, mal formé, non fini, trop de composantes, angle absent.
+        for faux in [
+            r#"{"type":"rotation","angle_ouvert_deg":90,"axe":[0,0,0]}"#,
+            r#"{"type":"rotation","angle_ouvert_deg":90,"axe":[0,0]}"#,
+            r#"{"type":"rotation","angle_ouvert_deg":90,"axe":[0,0,1,0]}"#,
+            r#"{"type":"rotation","angle_ouvert_deg":90,"axe":[0,NaN,1]}"#,
+            r#"{"type":"rotation","angle_ouvert_deg":90,"axe":[0,0,1"#,
+            r#"{"type":"rotation","axe":[0,0,1]}"#,
+            r#"{"type":"rotation","angle_ouvert_deg":"inf","axe":[0,0,1]}"#,
+        ] {
+            assert_eq!(mouvement(faux), None, "{faux}");
+        }
+        // Le contrat garde la priorité si les deux formes sont présentes.
+        assert_eq!(
+            mouvement(r#"{"type":"rotation","hinge_axis":"X","open_angle_deg":45,"angle_ouvert_deg":90,"axe":[0,0,1]}"#),
+            Some(Mouvement::Charniere {
+                axe: Vec3::X,
+                angle: 45.0_f32.to_radians()
+            })
+        );
     }
 }
