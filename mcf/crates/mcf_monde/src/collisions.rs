@@ -1697,6 +1697,21 @@ mod tests {
 
     fn index_modeles() -> (Relief, Collisions) {
         let t = terrain();
+        let c = Collisions::construire(
+            &t,
+            32.0,
+            (4, 4),
+            &BTreeMap::new(),
+            &batiments_modeles(),
+            Some(&modeles_test()),
+            &Limites::default(),
+        )
+        .expect("index");
+        (t, c)
+    }
+
+    /// Bibliothèque de [`index_modeles`] : « piece », « cave », « vide ».
+    fn modeles_test() -> Modeles {
         let mut fiches = BTreeMap::new();
         // « piece » : centre d'encombrement décalé (2, 1) dans le modèle, une porte animable et une porte morte.
         let porte = vec![[[2.0, 0.0, -4.0], [3.0, 0.0, -4.0], [3.0, 2.0, -4.0]]];
@@ -1731,27 +1746,16 @@ mod tests {
                 )]),
             ),
         );
-        let modeles = Modeles::depuis(fiches);
-        let c = Collisions::construire(
-            &t,
-            32.0,
-            (4, 4),
-            &BTreeMap::new(),
-            &batiments_modeles(),
-            Some(&modeles),
-            &Limites::default(),
-        )
-        .expect("index");
-        (t, c)
+        Modeles::depuis(fiches)
     }
 
-    /// Bâtiments de [`index_modeles`] : trois modélisés (« piece », « cave », « vide ») et un bloc sans modèle.
+    /// Bâtiments de [`index_modeles`] : trois modélisés (« piece », « cave », « vide »). Ne pas en ajouter : la valeur
+    /// de référence des modèles en dépend.
     fn batiments_modeles() -> BTreeMap<Id, Batiment> {
         let mut batiments = BTreeMap::new();
         batiments.insert(Id(20), modelise(carre(28.0, -32.0), "piece", 90.0));
         batiments.insert(Id(21), modelise(carre(-36.0, 30.0), "cave", 30.0));
         batiments.insert(Id(22), modelise(carre(30.0, 30.0), "vide", 0.0));
-        batiments.insert(Id(23), bati(carre(-30.0, -30.0), 2, 0.0));
         batiments
     }
 
@@ -1773,18 +1777,24 @@ mod tests {
     /// (`geometrie_bloc`) : avec fondu vers le modèle si `en_modele`, sinon seul et plein.
     #[test]
     fn dessine_si_et_seulement_si_collision() {
-        let (t, avec) = index_modeles();
-        let batiments = batiments_modeles();
-        let sans = Collisions::construire(
-            &t,
-            32.0,
-            (4, 4),
-            &BTreeMap::new(),
-            &batiments,
-            None,
-            &Limites::default(),
-        )
-        .expect("index sans bibliothèque");
+        let t = terrain();
+        // Les trois bâtiments modélisés et un bloc sans modèle.
+        let mut batiments = batiments_modeles();
+        batiments.insert(Id(23), bati(carre(-30.0, -30.0), 2, 0.0));
+        let modeles = modeles_test();
+        let construire = |modeles: Option<&Modeles>| {
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                &batiments,
+                modeles,
+                &Limites::default(),
+            )
+            .expect("index")
+        };
+        let (avec, sans) = (construire(Some(&modeles)), construire(None));
         for (c, avec_modeles) in [(&avec, true), (&sans, false)] {
             let mut dans_l_index = batiments_dans_l_index(c);
             for (id, b) in &batiments {
@@ -1852,8 +1862,8 @@ mod tests {
         let (_, _, s, _) = c.sol_sous(&t, [30.0, 100.0, 30.0], 200.0).expect("toit");
         assert_eq!(s, SourceSol::Batiment(Id(22)));
         // 10 triangles par pièce (sol + 4 murs) pour « piece » et « cave », 10 pour le bloc de « vide » (toit 2,
-        // murs 8), 10 pour le bloc sans modèle.
-        assert_eq!(c.nb_triangles(), 10 + 10 + 10 + 10);
+        // murs 8).
+        assert_eq!(c.nb_triangles(), 10 + 10 + 10);
     }
 
     #[test]
