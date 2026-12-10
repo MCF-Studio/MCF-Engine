@@ -2156,8 +2156,10 @@ mod tests {
                 e.source(i.source);
             }
         }
-        // Prise sur le PC Windows (2026-12-09, créneau cargo de Boss) ; la CI Linux doit donner la même.
-        const REFERENCE: u64 = 0xe7a6_e046_dcbd_6846;
+        // Prise sur le PC Windows (2026-12-09, créneau cargo de Boss) ; la CI Linux doit donner la même. Reprise le
+        // 2026-12-10 sur le serveur de build Linux (C-2026-12-10-OUVRANTS : boîtes des portes au lieu de leurs
+        // triangles ; sinus et cosinus de `libm`, mêmes bits sous Windows).
+        const REFERENCE: u64 = 0x7610_cf85_0d09_283f;
         assert_eq!(e.0, REFERENCE, "valeur de référence des modèles : 0x{:016x}", e.0);
     }
 

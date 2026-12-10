@@ -238,6 +238,21 @@ impl Obb {
             .into_iter()
             .min_by(|x, y| f(*x).total_cmp(&f(*y)))
             .unwrap_or(0.0);
+        // Affinage par projections alternées (boîte puis segment) : la section d'or ne distingue plus deux points
+        // dont les distances diffèrent de moins d'un ulp (bord d'un palier de distance égale).
+        let mut t = t;
+        let l2 = scalaire(ab, ab);
+        for _ in 0..4 {
+            if l2 <= 0.0 {
+                break;
+            }
+            let q = self.borner(point(t));
+            let tn = (scalaire(moins(q, al), ab) / l2).clamp(0.0, 1.0);
+            if f(tn) > f(t) {
+                break;
+            }
+            t = tn;
+        }
         let p = point(t);
         let d2 = self.distance2_locale(p);
         if d2.is_nan() || d2 >= rayon * rayon {
