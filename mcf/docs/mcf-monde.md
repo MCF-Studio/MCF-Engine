@@ -368,10 +368,15 @@ avec **son** index ; le client s'en sert pour la prédiction et l'affichage, san
   d'encombrement de la fiche sur le centre de l'empreinte, au sol sous ce centre plus le décalage vertical. Sinus et
   cosinus de `libm`. Nature `Beton`, source `Batiment(id)`, normales du fichier gardées (convention du noyau :
   faces vers l'espace jouable).
-- **Portes et volets** (nom avec `door`, `shutter`, `porte`, `volet`, comme la promenade) : **hors de l'index
-  fixe**, dans `Monde::ouvrants()` (`OuvrantCollision { batiment, nom, porte, triangles }`, position fermée,
-  coordonnées du monde). `porte` = nœud parent animable (`extras` de mouvement) ; `None` = aucun geste ne l'ouvre.
-  Le jeu tient l'état et l'ajoute à ses collisions.
+- **Portes et volets** (règle B, décision de Boss du 2026-12-10, même règle dans la promenade) : un `-col` est
+  ouvrant s'il est **sous une porte animable** (ancêtre, même lointain, dont les `extras` portent une clé de
+  mouvement : `hinge_axis`, `move_axis`, `open_mode`, ou l'alias du Character Studio `angle_ouvert_deg`,
+  `course_m`), quel que soit son nom, **ou** si son nom contient `door`, `shutter`, `porte`, `volet`. Ouvrants :
+  **hors de l'index fixe**, dans `Monde::ouvrants()` (`OuvrantCollision { batiment, nom, porte, triangles }`,
+  position fermée, coordonnées du monde). `porte` = ancêtre animable le plus proche ; `None` = aucun geste ne
+  l'ouvre. Le jeu tient l'état et l'ajoute à ses collisions. Un panneau fermé fixe ne porte donc pas ces mots
+  (ex. `<nom>_fermetures-col` des maisons Panics). Carte g11 (26018d01) : 1 434 ouvrants avant et après la règle B.
+  Plus tard (règle A, quand les immeubles auront leurs extras) : le nom ne décidera plus.
 - **Modèle sans `-col` fixe** : rangé **en bloc** (empreinte × hauteur, comme l'étape a) plutôt que sans collision ;
   liste dans `Monde::modeles_en_bloc()`. Sur la carte du jeu : les 4 maisons « Panics » (aucun `-col`) ; à signaler
   au jeu (asset à compléter). **E-42 (2026-12-10)** : le rendu suit la même règle. Une fiche dont le modèle n'a
