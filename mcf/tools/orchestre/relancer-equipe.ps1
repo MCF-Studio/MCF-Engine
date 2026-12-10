@@ -29,8 +29,10 @@ $equipe = @(
     # Boss : chef d'orchestre depuis le 2026-12-08 (décision d'Aroun) ; Engine ne fait plus que le moteur.
     @{ Nom = 'Boss';           Dossier = 'G:\' },
     # Launcher : lanceur du jeu (nouvelle session depuis le 2026-12-09, 19 h, décision de Boss).
-    @{ Nom = 'Launcher';       Dossier = 'G:\MCF-Launcher' }
-    # En pause depuis le 2026-12-08 (équipe active : Engine, Game, Tool). Pour les remettre : décommenter
+    @{ Nom = 'Launcher';       Dossier = 'G:\MCF-Launcher' },
+    # Tiktok : jeu idle investigation (Godot) et vidéos du compte @mcfstudio ; dans l'équipe depuis le 2026-12-10.
+    @{ Nom = 'Tiktok';         Dossier = 'I:\game_dev\Godot\mcf-investigation' }
+    # En pause depuis le 2026-12-08 (équipe active : Boss, Engine, Game, Tool, Launcher, Tiktok). Pour les remettre : décommenter
     # (et ajouter une virgule après la ligne précédente).
     # @{ Nom = 'app-rtl';        Dossier = 'I:\Aa_MCF_Studio\MCF-app-RTL' },
     # Session Blender d'un asset en cours (Aurex H-5 Sparrow, consigne C-2026-12-05-B2). Retirer quand l'asset est livré.

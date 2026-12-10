@@ -8,7 +8,7 @@ Dernière mise à jour : 2026-12-09 (Boss : demandes d'Aroun du 09/12 : carte da
 
 Relais des passations : `mcf/tools/orchestre/relais.ps1` (processus caché, journal `I:\Aa_MCF_Studio\orchestre\relais\relais.log`). Une session écrit son prompt de reprise dans `I:\Aa_MCF_Studio\orchestre\relais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
 
-Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les sessions absentes (reprise de leur conversation) et le relais (skill `mcf-orchestre-terminaux`). **Équipe active depuis le 2026-12-08 : Boss (chef), Engine (moteur seulement), Game, Tool** (app-rtl, blender, carte commentées dans `$equipe`). Dernière relance : 2026-12-05 vers 9 h 50 (Game, tool character, app-rtl ; blender laissé en congé ; rien de coupé). Avec `powershell -File`, `-Sauf A,B` arrive comme un seul nom : appeler le script par `&` pour exclure plusieurs sessions.
+Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les sessions absentes (reprise de leur conversation) et le relais (skill `mcf-orchestre-terminaux`). **Équipe active : Boss (chef, depuis le 2026-12-08), Engine (moteur seulement), Game, Tool, Launcher (2026-12-09), Tiktok (2026-12-10)** (app-rtl, blender, carte commentées dans `$equipe`). Dernière relance : 2026-12-05 vers 9 h 50 (Game, tool character, app-rtl ; blender laissé en congé ; rien de coupé). Avec `powershell -File`, `-Sauf A,B` arrive comme un seul nom : appeler le script par `&` pour exclure plusieurs sessions.
 
 ## Sessions
 
@@ -19,6 +19,7 @@ Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les s
 | Game | `G:\MCF-Remember-this-life` | `vehicule/b1-etape2-serveur` (2026-12-05 : B1 étape 2, code commité 6a59d5f, build dans le créneau Game à -j 4) |
 | Tool | `I:\Aa_MCF_Studio\MCF Character Studio`, `I:\Aa_MCF_Studio\MCF-Tissu` | `feat/cheveux-cartes` ; session relancée par Aroun le 2026-12-08 sous le nom **Tool** (ex « tool character ») |
 | Launcher | `G:\MCF-Launcher` | session ajoutée le 2026-12-09 vers 19 h (décision de Boss) ; dans la relance (`relancer-equipe.ps1`) |
+| Tiktok | `I:\game_dev\Godot\mcf-investigation` | projet TikTok : jeu idle investigation sous Godot (`I:\game_dev\Godot\mcf-investigation`) et vidéos du compte @mcfstudio ; publication seulement avec l'accord d'Aroun. Session entrée dans l'équipe le 2026-12-10 (demande d'Aroun) ; dans la relance (`relancer-equipe.ps1`) |
 | app-rtl | `I:\Aa_MCF_Studio\MCF-app-RTL` | `main` (local, pas de distant) — **en pause** depuis le 2026-12-08 (hors de la relance) |
 | blender | (Blender, assets) | **en pause** (hors de la relance depuis le 2026-12-08) ; **en congé** (Aroun, 2026-12-05 vers 9 h ; consigne C-2026-12-05-B3) — rejoint l'équipe le 2026-12-05 ; décisions : Engine, gameplay : Game |
 | carte | `G:\MCF-Remember-this-life` (dossier `carte/` seulement ; ne change pas de branche, ne commite pas : Engine décide) | rejointe le 2026-12-05 vers 11 h 15 (demande d'Aroun) ; relief d'abord, pose d'objets ensuite ; **en pause** (hors de la relance depuis le 2026-12-08) |
