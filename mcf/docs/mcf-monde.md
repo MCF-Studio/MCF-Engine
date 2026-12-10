@@ -252,8 +252,11 @@ impl Monde {
   s'en passe). Un seul champ au lieu de `collisions_modeles: bool` + `racine_modeles` : pas d'état incohérent.
 - `limites: Limites` : triangles par bloc (200 000), triangles au total (20 millions, portes comprises), entrées
   (cellule, triangle) au total, et `limites.glb` (`LimitesGlb`) : fichier (1 Gio, seuls l'en-tête, le JSON et les
-  plages des `-col` sont lus), JSON (16 Mio), nœuds (10 000), profondeur (64), sommets `-col` (60 000) et triangles
-  `-col` (20 000) par modèle ; refus explicite au-delà, jamais de troncature silencieuse. Le plafond de 64 Mio par
+  plages des `-col` sont lus), JSON (16 Mio), nœuds (10 000), profondeur (64), sommets `-col` (200 000) et triangles
+  `-col` (100 000) par modèle, vitres comprises ; refus explicite au-delà, jamais de troncature silencieuse. Un refus
+  arrête l'ouverture de **tout** le monde (`Modeles::charger`), pas seulement du bâtiment. 2026-12-10 : 60 000 / 20 000
+  refusaient `tour_appartements` (31 482 triangles `-col`) et `hotel_affaires` (35 130) ; essai : test ignoré
+  `grandes_tours`. Le plafond de 64 Mio par
   fichier prévu ici refusait les maisons « Panics » de la carte du jeu (75 Mo) : il borne maintenant ce qui est lu.
 
 Lecteur glTF : **pas la crate `gltf`** (décision Engine, 2026-12-09). Licence (MIT OR Apache-2.0) et maintenance

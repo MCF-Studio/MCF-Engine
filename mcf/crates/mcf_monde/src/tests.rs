@@ -1775,3 +1775,100 @@ fn vitrines_de_la_superette() {
     }
     assert!(toutes, "le piéton doit buter sur chaque vitrine (≈ 2 m)");
 }
+
+/// Essai plafond des `-col` (2026-12-10) sur les deux plus gros modèles du catalogue (hors dépôt) :
+/// `MCF_MODELES_JEU=<racine du catalogue des bâtiments>` `cargo test -p mcf_monde --lib -- --ignored --nocapture
+/// grandes_tours`. Ancien plafond (60 000 sommets, 20 000 triangles) : refus. Plafond actuel : lu ; un piéton à 3 m de
+/// chaque façade (milieu, 1,5 m au-dessus du bas du modèle) marche vers le centre et doit buter sur un mur.
+#[test]
+#[ignore = "lit des modèles du jeu (hors dépôt), essai manuel"]
+fn grandes_tours() {
+    let Some(racine) = std::env::var_os("MCF_MODELES_JEU") else {
+        eprintln!("MCF_MODELES_JEU absent : rien à essayer");
+        return;
+    };
+    let ancien = crate::glb::LimitesGlb {
+        sommets: 60_000,
+        triangles: 20_000,
+        ..crate::glb::LimitesGlb::default()
+    };
+    fn impact(o: [f64; 3], d: [f64; 3], s: &[[f64; 3]; 3]) -> Option<f64> {
+        let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let croix = |a: [f64; 3], b: [f64; 3]| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let (e1, e2) = (sub(s[1], s[0]), sub(s[2], s[0]));
+        let h = croix(d, e2);
+        let a = dot(e1, h);
+        if a.abs() < 1e-12 {
+            return None;
+        }
+        let q = sub(o, s[0]);
+        let u = dot(q, h) / a;
+        let r = croix(q, e1);
+        let v = dot(d, r) / a;
+        let t = dot(e2, r) / a;
+        (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0).then_some(t)
+    }
+    let mut toutes = true;
+    for fichier in ["buildings/Tour_Appartements.glb", "buildings/Hotel_Affaires.glb"] {
+        let octets = std::fs::read(PathBuf::from(&racine).join(fichier)).expect(fichier);
+        let avant = crate::glb::lire_collisions_octets(&octets, &ancien);
+        eprintln!(
+            "{fichier} : ancien plafond → {:?}",
+            avant.as_ref().map(|c| c.len())
+        );
+        let t = std::time::Instant::now();
+        let cols =
+            crate::glb::lire_collisions_octets(&octets, &crate::glb::LimitesGlb::default()).expect("lu");
+        let duree = t.elapsed();
+        let fixes: Vec<&[[f64; 3]; 3]> = cols
+            .iter()
+            .filter(|c| !c.ouvrant)
+            .flat_map(|c| c.triangles.iter())
+            .collect();
+        let total: usize = cols.iter().map(|c| c.triangles.len()).sum();
+        let (mut min, mut max) = ([f64::MAX; 3], [f64::MIN; 3]);
+        for s in &fixes {
+            for p in s.iter() {
+                for k in 0..3 {
+                    min[k] = min[k].min(p[k]);
+                    max[k] = max[k].max(p[k]);
+                }
+            }
+        }
+        let c = [(min[0] + max[0]) / 2.0, min[1] + 1.5, (min[2] + max[2]) / 2.0];
+        let faces = [
+            ("+X", [max[0] + 3.0, c[1], c[2]], [-1.0, 0.0, 0.0], c[0]),
+            ("−X", [min[0] - 3.0, c[1], c[2]], [1.0, 0.0, 0.0], c[0]),
+            ("+Z", [c[0], c[1], max[2] + 3.0], [0.0, 0.0, -1.0], c[2]),
+            ("−Z", [c[0], c[1], min[2] - 3.0], [0.0, 0.0, 1.0], c[2]),
+        ];
+        let mesures: Vec<String> = faces
+            .iter()
+            .map(|(nom, o, d, centre)| {
+                let jusqu_au_centre =
+                    (o[0] - centre).abs().max((o[2] - centre).abs()) * (d[0].abs() + d[2].abs());
+                let premier = fixes
+                    .iter()
+                    .filter_map(|s| impact(*o, *d, s))
+                    .fold(f64::INFINITY, f64::min);
+                toutes &= premier < jusqu_au_centre;
+                format!("{nom} {premier:.2} m")
+            })
+            .collect();
+        eprintln!(
+            "{fichier} : plafond actuel → {} maillages, {total} triangles ({} fixes), lu en {duree:?} ; \
+             premier mur depuis 3 m de chaque façade : {}",
+            cols.len(),
+            fixes.len(),
+            mesures.join(", ")
+        );
+    }
+    assert!(toutes, "le piéton doit buter sur chaque façade avant le centre");
+}
