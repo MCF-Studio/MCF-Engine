@@ -929,7 +929,8 @@ fn preparer(
     let mut d = match modele.0 {
         Some(c) => c.distances(),
         None => {
-            let rayon = rayon_modele(racine, &enfants, &noms, &poses, &maillages, &meshes).unwrap_or(f32::NAN);
+            let rayon =
+                rayon_modele(racine, &enfants, &noms, &poses, &maillages, &meshes).unwrap_or(f32::NAN);
             let categorie = Categorie::du_decor(rayon);
             etat.categories.insert(racine, categorie);
             // Décor : fin par taille à l'écran (seuils de LOD de la catégorie).

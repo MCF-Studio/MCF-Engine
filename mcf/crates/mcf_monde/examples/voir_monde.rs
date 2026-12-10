@@ -69,8 +69,8 @@ use bevy::render::settings::WgpuSettings;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::window::{ExitCondition, PresentMode};
 use bevy::winit::WinitPlugin;
-use mcf_monde::rendu::budget::{BilanVue, bilan_camera};
 use mcf_monde::distances::PIXELS_FIN_DEFAUT;
+use mcf_monde::rendu::budget::{BilanVue, bilan_camera};
 use mcf_monde::rendu::{
     BatiJeu, FiltreBati, LodAuto, McfBatiPlugin, McfRevetementPlugin, McfTerrainPlugin, MondeCharge, Oeil,
     ReglagesBati, ReglagesLod, RevetementJeu, TerrainRendu, TerrainSet, mipmaps,
@@ -572,11 +572,9 @@ fn mesure(
     // Les LOD automatiques comptent : la mesure attend qu'ils soient posés.
     let bati_pret = (bati.pret() && lods.pret()) || *images >= args.images.saturating_mul(3);
     if *images >= args.images && revetement.pret() && bati_pret {
-        let depuis_lancement = |t: Option<Instant>| {
-            match (t, LANCEMENT.get()) {
-                (Some(t), Some(l)) => format!("{:.2} s", t.saturating_duration_since(*l).as_secs_f64()),
-                _ => "n/d".to_owned(),
-            }
+        let depuis_lancement = |t: Option<Instant>| match (t, LANCEMENT.get()) {
+            (Some(t), Some(l)) => format!("{:.2} s", t.saturating_duration_since(*l).as_secs_f64()),
+            _ => "n/d".to_owned(),
         };
         println!(
             "{} ; depuis le lancement : 1re demande de LOD à {}, dernier résultat à {}, mesure à {}",

@@ -201,11 +201,14 @@ impl Source {
     pub fn du_maillage(m: &Mesh) -> Option<Self> {
         if m.primitive_topology() != PrimitiveTopology::TriangleList
             || m.try_has_morph_targets().ok()?
-            || m.try_attribute_option(Mesh::ATTRIBUTE_JOINT_INDEX).ok()?.is_some()
+            || m.try_attribute_option(Mesh::ATTRIBUTE_JOINT_INDEX)
+                .ok()?
+                .is_some()
         {
             return None;
         }
-        let Some(VertexAttributeValues::Float32x3(positions)) = m.try_attribute_option(Mesh::ATTRIBUTE_POSITION).ok()?
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            m.try_attribute_option(Mesh::ATTRIBUTE_POSITION).ok()?
         else {
             return None;
         };
@@ -333,7 +336,12 @@ pub fn simplifier(s: &Source) -> Vec<NiveauSimplifie> {
 pub fn ecrire_cache(nb_sommets: usize, nb_indices: usize, niveaux: &[NiveauSimplifie]) -> Vec<u8> {
     let mut o = Vec::with_capacity(28 + niveaux.iter().map(|n| 8 + 4 * n.indices.len()).sum::<usize>());
     o.extend_from_slice(MAGIE);
-    for v in [VERSION_LOD, nb_sommets as u32, nb_indices as u32, niveaux.len() as u32] {
+    for v in [
+        VERSION_LOD,
+        nb_sommets as u32,
+        nb_indices as u32,
+        niveaux.len() as u32,
+    ] {
         o.extend_from_slice(&v.to_le_bytes());
     }
     for n in niveaux {
@@ -378,8 +386,10 @@ pub fn lire_cache(octets: &[u8], nb_sommets: usize, nb_indices: usize) -> Option
         let (donnees, reste) = r.split_at(compte * 4);
         r = reste;
         let indices: Vec<u32> = donnees
-            .chunks_exact(4)
-            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_le_bytes(*c))
             .collect();
         if indices.iter().any(|&i| i as usize >= nb_sommets) {
             return None;
@@ -537,7 +547,11 @@ fn poser_lods(
         // Maillages compactés (la source est empruntée jusqu'ici seulement), puis ajoutés aux assets.
         let (tri_source, faits): (usize, Vec<(Mesh, f32, usize)>) = match meshes.get(id) {
             Some(source) => (
-                source.try_indices_option().ok().flatten().map_or(0, |i| i.len() / 3),
+                source
+                    .try_indices_option()
+                    .ok()
+                    .flatten()
+                    .map_or(0, |i| i.len() / 3),
                 r.niveaux
                     .iter()
                     .filter_map(|n| Some((compacter(source, &n.indices)?, n.erreur_m, n.indices.len() / 3)))
@@ -596,7 +610,13 @@ fn poser_lods(
             continue;
         };
         let erreurs: Vec<f32> = niveaux.iter().map(|(_, err)| *err).collect();
-        let debuts = debuts_niveaux(demande.seuils, &erreurs, demande.echelle, demande.fin, demande.fondu);
+        let debuts = debuts_niveaux(
+            demande.seuils,
+            &erreurs,
+            demande.echelle,
+            demande.fin,
+            demande.fondu,
+        );
         let portees = portees_bandes(&bandes_auto(&debuts, demande.fin), demande.fondu);
         // Planche : seulement le niveau demandé (ou le plus haut en dessous), à toute distance.
         let force = reglages.forcer.map(|n| usize::from(n).min(niveaux.len()));
@@ -636,6 +656,7 @@ fn poser_lods(
 mod tests {
     use super::*;
     use bevy::asset::RenderAssetUsages;
+    use bevy::math::ops;
 
     /// Grille plane de `c × c` carrés (2 triangles chacun), normales vers +Y.
     fn grille(c: u32) -> Source {
@@ -667,7 +688,8 @@ mod tests {
             let phi = std::f32::consts::PI * i as f32 / anneaux as f32;
             for j in 0..=secteurs {
                 let theta = std::f32::consts::TAU * j as f32 / secteurs as f32;
-                positions.push([phi.sin() * theta.cos(), phi.cos(), phi.sin() * theta.sin()]);
+                let (sp, cp) = (ops::sin(phi), ops::cos(phi));
+                positions.push([sp * ops::cos(theta), cp, sp * ops::sin(theta)]);
             }
         }
         let mut indices = Vec::new();
@@ -713,9 +735,11 @@ mod tests {
             let p = s.positions[i as usize];
             p[0] == 0.0 || p[0] == 24.0 || p[2] == 0.0 || p[2] == 24.0
         };
-        let bords_source: std::collections::HashSet<u32> = s.indices.iter().copied().filter(|&i| bord(i)).collect();
+        let bords_source: std::collections::HashSet<u32> =
+            s.indices.iter().copied().filter(|&i| bord(i)).collect();
         for k in &n {
-            let bords: std::collections::HashSet<u32> = k.indices.iter().copied().filter(|&i| bord(i)).collect();
+            let bords: std::collections::HashSet<u32> =
+                k.indices.iter().copied().filter(|&i| bord(i)).collect();
             assert_eq!(bords, bords_source, "bords verrouillés");
         }
     }
@@ -757,7 +781,10 @@ mod tests {
         let s = sphere(16, 24);
         let n = simplifier(&s);
         let o = ecrire_cache(s.positions.len(), s.indices.len(), &n);
-        assert_eq!(lire_cache(&o, s.positions.len(), s.indices.len()), Some(n.clone()));
+        assert_eq!(
+            lire_cache(&o, s.positions.len(), s.indices.len()),
+            Some(n.clone())
+        );
         // Sans niveau (aucun gain) : relu vide.
         let vide = ecrire_cache(10, 30, &[]);
         assert_eq!(lire_cache(&vide, 10, 30), Some(Vec::new()));
@@ -814,7 +841,7 @@ mod tests {
         assert_eq!(r1.niveaux, r2.niveaux);
         // Fichier abîmé : refusé, refait, réécrit.
         let f = fichier_cache(&dossier, &s.cle());
-        std::fs::write(&f, b"MCFLOD\0\0abime").unwrap();
+        std::fs::write(&f, b"MCFLOD\0\0abime").expect("fichier du cache abîmé écrit");
         let r3 = traiter(s.clone(), Some(dossier.clone()));
         assert!(!r3.depuis_cache);
         assert_eq!(r3.niveaux, r1.niveaux);
@@ -841,24 +868,39 @@ mod tests {
             panic!("uv");
         };
         assert_eq!(t, &vec![uv[6], uv[11], uv[7]]);
-        assert_eq!(c.indices().map(|i| i.iter().collect::<Vec<_>>()), Some(vec![0, 1, 2]));
+        assert_eq!(
+            c.indices().map(|i| i.iter().collect::<Vec<_>>()),
+            Some(vec![0, 1, 2])
+        );
         assert!(compacter(&m, &[0, 1, 999]).is_none(), "indice hors des sommets");
     }
 
     #[test]
     fn debuts_selon_categorie_et_ecran() {
         // Erreurs nulles : seuils de la catégorie.
-        assert_eq!(debuts_niveaux([80.0, 200.0], &[0.0, 0.0], 1.0, 1400.0, 200.0), vec![80.0, 200.0]);
+        assert_eq!(
+            debuts_niveaux([80.0, 200.0], &[0.0, 0.0], 1.0, 1400.0, 200.0),
+            vec![80.0, 200.0]
+        );
         // Erreur de 10 cm au LOD1 : 1 pixel à 0,1 / ANGLE_PIXEL_REF ≈ 130 m.
         let d = debuts_niveaux([80.0, 200.0], &[0.1, 0.1], 1.0, 1400.0, 200.0);
         assert!((d[0] - 0.1 / ANGLE_PIXEL_REF).abs() < 0.01, "{d:?}");
         assert_eq!(d[1], 200.0);
         // Échelle 3 : erreur triplée.
         let d = debuts_niveaux([80.0, 200.0], &[0.1, 0.1], 3.0, 1400.0, 200.0);
-        assert!((d[0] - 0.3 / ANGLE_PIXEL_REF).abs() < 0.01 && d[1] > d[0], "{d:?}");
+        assert!(
+            (d[0] - 0.3 / ANGLE_PIXEL_REF).abs() < 0.01 && d[1] > d[0],
+            "{d:?}"
+        );
         // Niveau qui commencerait dans le fondu de sortie : abandonné (et les suivants).
-        assert_eq!(debuts_niveaux([15.0, 35.0], &[0.0, 0.0], 1.0, 60.0, 30.0), vec![15.0]);
-        assert_eq!(debuts_niveaux([15.0, 35.0], &[0.0, 0.0], 1.0, 60.0, 24.0), vec![15.0, 35.0]);
+        assert_eq!(
+            debuts_niveaux([15.0, 35.0], &[0.0, 0.0], 1.0, 60.0, 30.0),
+            vec![15.0]
+        );
+        assert_eq!(
+            debuts_niveaux([15.0, 35.0], &[0.0, 0.0], 1.0, 60.0, 24.0),
+            vec![15.0, 35.0]
+        );
         assert!(debuts_niveaux([15.0, 35.0], &[1.0, 1.0], 1.0, 60.0, 24.0).is_empty());
         // Débuts strictement croissants même si les seuils ne le sont pas.
         let d = debuts_niveaux([50.0, 20.0], &[0.0, 0.0], 1.0, 600.0, 80.0);
@@ -868,6 +910,9 @@ mod tests {
     #[test]
     fn bandes_auto_contigues() {
         assert_eq!(bandes_auto(&[], 600.0), vec![(0.0, 600.0)]);
-        assert_eq!(bandes_auto(&[80.0, 200.0], 1400.0), vec![(0.0, 80.0), (80.0, 200.0), (200.0, 1400.0)]);
+        assert_eq!(
+            bandes_auto(&[80.0, 200.0], 1400.0),
+            vec![(0.0, 80.0), (80.0, 200.0), (200.0, 1400.0)]
+        );
     }
 }
