@@ -32,15 +32,21 @@ use crate::distances::ANGLE_PIXEL_REF;
 use super::bati::portees_bandes;
 
 /// Version de l'algorithme et du format du cache. La changer invalide tout le cache (clé et en-tête).
-pub const VERSION_LOD: u32 = 1;
+pub const VERSION_LOD: u32 = 2;
 /// Sous ce nombre de triangles, un maillage n'a pas de LOD automatique (gain trop faible pour une entité de plus).
 pub const MIN_TRIANGLES: usize = 256;
 /// Part des triangles visée par niveau (LOD1, LOD2), comptée sur la source.
 pub const CIBLES: [f32; 2] = [0.5, 0.2];
 /// Erreur relative au plus (part de la taille du maillage) : meshopt s'arrête avant la cible s'il faut plus.
 pub const ERREUR_MAX: f32 = 0.05;
+/// Options de meshopt du rendu. Version 1 : `LockBorder` (bords fixes) ; version 2 (E-41 b, étape 2, diagnostic du
+/// 2026-12-10 : 59 % des sommets des maillages ouverts sont sur un bord) : sans option. Sans effet sur un maillage
+/// fermé. Risque : fente entre deux primitives d'un même modèle (contrôle sur la planche).
+pub const OPTIONS: meshopt::SimplifyOptions = meshopt::SimplifyOptions::None;
 /// Poids des normales dans l'erreur de meshopt (les trois composantes).
 pub const POIDS_NORMALE: f32 = 0.5;
+/// Poids des UV dans l'erreur de meshopt (diagnostic « permissif » seulement, pas le rendu).
+pub const POIDS_UV: f32 = 0.5;
 /// Un niveau qui ne retire pas au moins cette part des triangles du niveau précédent est abandonné.
 pub const GAIN_MIN: f32 = 0.15;
 /// Pixels d'erreur à l'écran de référence tolérés au début d'un niveau.
@@ -249,7 +255,7 @@ impl Source {
         for r in [CIBLES[0], CIBLES[1], ERREUR_MAX, POIDS_NORMALE, GAIN_MIN] {
             h.update(r.to_le_bytes());
         }
-        h.update(meshopt::SimplifyOptions::LockBorder.bits().to_le_bytes());
+        h.update(OPTIONS.bits().to_le_bytes());
         h.update((self.positions.len() as u64).to_le_bytes());
         fn vider(h: &mut Sha256, tampon: &mut Vec<u8>, force: bool) {
             if force || tampon.len() >= (1 << 16) - 16 {
@@ -283,8 +289,7 @@ impl Source {
     }
 }
 
-/// Simplifie la source : LOD1 puis LOD2 ([`CIBLES`], depuis la source), bords verrouillés (pas de fente entre deux
-/// primitives d'un même modèle), normales pondérées. Un niveau vide, ou qui ne gagne pas [`GAIN_MIN`] sur le
+/// Simplifie la source : LOD1 puis LOD2 ([`CIBLES`], depuis la source), options [`OPTIONS`], normales pondérées. Un niveau vide, ou qui ne gagne pas [`GAIN_MIN`] sur le
 /// précédent, arrête la liste.
 pub fn simplifier(s: &Source) -> Vec<NiveauSimplifie> {
     let n = s.positions.len();
@@ -295,12 +300,7 @@ pub fn simplifier(s: &Source) -> Vec<NiveauSimplifie> {
     let mut niveaux = Vec::new();
     let mut precedent = s.indices.len();
     for part in CIBLES {
-        let (indices, erreur) = un_niveau(
-            s,
-            cible_indices(s, part),
-            ERREUR_MAX,
-            meshopt::SimplifyOptions::LockBorder,
-        );
+        let (indices, erreur) = un_niveau(s, None, cible_indices(s, part), ERREUR_MAX, OPTIONS);
         let assez = (indices.len() as f32) <= (1.0 - GAIN_MIN) * precedent as f32;
         if indices.is_empty() || !indices.len().is_multiple_of(3) || !assez {
             break;
@@ -320,31 +320,26 @@ fn cible_indices(s: &Source, part: f32) -> usize {
 }
 
 /// Un appel de meshopt depuis la source : indices obtenus et erreur relative (part de la taille du maillage).
+/// Attributs pondérés : normales ([`POIDS_NORMALE`]) et, si `uvs` est donné (diagnostic seulement), UV ([`POIDS_UV`]).
 fn un_niveau(
     s: &Source,
+    uvs: Option<&[[f32; 2]]>,
     cible: usize,
     erreur_max: f32,
     options: meshopt::SimplifyOptions,
 ) -> (Vec<u32>, f32) {
     let verrous = vec![false; s.positions.len()];
     let mut erreur = 0.0f32;
-    let indices = match &s.normales {
-        Some(normales) => {
-            let attributs: Vec<f32> = normales.iter().flatten().copied().collect();
-            meshopt::simplify_with_attributes_and_locks_decoder(
-                &s.indices,
-                &s.positions,
-                &attributs,
-                &[POIDS_NORMALE; 3],
-                std::mem::size_of::<[f32; 3]>(),
-                &verrous,
-                cible,
-                erreur_max,
-                options,
-                Some(&mut erreur),
-            )
-        }
-        None => meshopt::simplify_with_locks_decoder(
+    let uvs = uvs.filter(|u| u.len() == s.positions.len());
+    let mut poids: Vec<f32> = Vec::new();
+    if s.normales.is_some() {
+        poids.extend([POIDS_NORMALE; 3]);
+    }
+    if uvs.is_some() {
+        poids.extend([POIDS_UV; 2]);
+    }
+    let indices = if poids.is_empty() {
+        meshopt::simplify_with_locks_decoder(
             &s.indices,
             &s.positions,
             &verrous,
@@ -352,7 +347,29 @@ fn un_niveau(
             erreur_max,
             options,
             Some(&mut erreur),
-        ),
+        )
+    } else {
+        let mut attributs: Vec<f32> = Vec::with_capacity(s.positions.len() * poids.len());
+        for k in 0..s.positions.len() {
+            if let Some(n) = &s.normales {
+                attributs.extend(n[k]);
+            }
+            if let Some(u) = uvs {
+                attributs.extend(u[k]);
+            }
+        }
+        meshopt::simplify_with_attributes_and_locks_decoder(
+            &s.indices,
+            &s.positions,
+            &attributs,
+            &poids,
+            poids.len() * std::mem::size_of::<f32>(),
+            &verrous,
+            cible,
+            erreur_max,
+            options,
+            Some(&mut erreur),
+        )
     };
     (indices, erreur)
 }
@@ -423,10 +440,13 @@ pub struct DiagNiveau {
     pub erreur: f32,
     /// Raison de l'arrêt.
     pub arret: Arret,
-    /// Triangles obtenus sans plafond d'erreur (bords verrouillés).
+    /// Triangles obtenus sans plafond d'erreur ([`OPTIONS`]).
     pub sans_plafond: usize,
-    /// Triangles obtenus sans `LockBorder` (même plafond d'erreur).
-    pub sans_verrou: usize,
+    /// Triangles obtenus avec `LockBorder` (réglage de la version 1, même plafond d'erreur).
+    pub verrou: usize,
+    /// Triangles obtenus avec [`OPTIONS`] plus `Permissive` (effondrement à travers les coutures d'attributs), UV
+    /// pondérées ([`POIDS_UV`]) en plus des normales.
+    pub permissif: usize,
 }
 
 /// Topologie d'un maillage, sommets soudés par position exacte (comme meshopt).
@@ -507,7 +527,7 @@ pub fn topologie(positions: &[[f32; 3]], indices: &[u32]) -> DiagTopologie {
 }
 
 /// Diagnostic d'un maillage (relevé `voir_monde --diag-lod`). Refait les appels de meshopt du rendu, plus deux
-/// variantes (sans plafond d'erreur, sans `LockBorder`) pour nommer la cause d'un arrêt. Aucun effet sur le rendu.
+/// variantes (sans plafond d'erreur, avec `LockBorder`, `Permissive`) pour nommer la cause d'un arrêt. Aucun effet sur le rendu.
 pub fn diagnostiquer(m: &Mesh) -> DiagLod {
     let sommets = m.count_vertices();
     let indices: Option<Vec<u32>> = m
@@ -549,11 +569,22 @@ pub fn diagnostiquer(m: &Mesh) -> DiagLod {
     let Some(s) = source else {
         return d;
     };
+    let uvs = match m.try_attribute_option(Mesh::ATTRIBUTE_UV_0) {
+        Ok(Some(VertexAttributeValues::Float32x2(u))) => Some(u.clone()),
+        _ => None,
+    };
     for part in CIBLES {
         let cible = cible_indices(&s, part);
-        let (obtenus, erreur) = un_niveau(&s, cible, ERREUR_MAX, meshopt::SimplifyOptions::LockBorder);
-        let (libre, _) = un_niveau(&s, cible, f32::MAX, meshopt::SimplifyOptions::LockBorder);
-        let (sans_verrou, _) = un_niveau(&s, cible, ERREUR_MAX, meshopt::SimplifyOptions::None);
+        let (obtenus, erreur) = un_niveau(&s, None, cible, ERREUR_MAX, OPTIONS);
+        let (libre, _) = un_niveau(&s, None, cible, f32::MAX, OPTIONS);
+        let (verrou, _) = un_niveau(&s, None, cible, ERREUR_MAX, meshopt::SimplifyOptions::LockBorder);
+        let (permissif, _) = un_niveau(
+            &s,
+            uvs.as_deref(),
+            cible,
+            ERREUR_MAX,
+            OPTIONS | meshopt::SimplifyOptions::Permissive,
+        );
         let arret = if obtenus.len() <= cible {
             Arret::Cible
         } else if libre.len() <= cible {
@@ -567,7 +598,8 @@ pub fn diagnostiquer(m: &Mesh) -> DiagLod {
             erreur,
             arret,
             sans_plafond: libre.len() / 3,
-            sans_verrou: sans_verrou.len() / 3,
+            verrou: verrou.len() / 3,
+            permissif: permissif.len() / 3,
         });
     }
     d.gardes = simplifier(&s).len();
@@ -577,7 +609,8 @@ pub fn diagnostiquer(m: &Mesh) -> DiagLod {
 /// En-tête des lignes de [`DiagLod::ligne`] (séparateur : tabulation).
 pub const ENTETE_DIAG: &str = "sommets\ttriangles\trefus\tsoudes\taretes_bord\tsommets_bord\tpart_bord\tcouture\t\
     part_couture\tnon_manifold\tgardes\tlod1_cible\tlod1_tri\tlod1_err\tlod1_arret\tlod1_sans_plafond\t\
-    lod1_sans_verrou\tlod2_cible\tlod2_tri\tlod2_err\tlod2_arret\tlod2_sans_plafond\tlod2_sans_verrou";
+    lod1_verrou\tlod1_permissif\tlod2_cible\tlod2_tri\tlod2_err\tlod2_arret\tlod2_sans_plafond\tlod2_verrou\t\
+    lod2_permissif";
 
 impl DiagLod {
     /// Une ligne du relevé (colonnes de [`ENTETE_DIAG`]).
@@ -611,9 +644,10 @@ impl DiagLod {
                     format!("{:.4}", n.erreur),
                     n.arret.nom().to_owned(),
                     n.sans_plafond.to_string(),
-                    n.sans_verrou.to_string(),
+                    n.verrou.to_string(),
+                    n.permissif.to_string(),
                 ]),
-                None => c.extend(std::iter::repeat_n("-".to_owned(), 6)),
+                None => c.extend(std::iter::repeat_n("-".to_owned(), 7)),
             }
         }
         c.join("\t")
@@ -1055,21 +1089,40 @@ mod tests {
     }
 
     #[test]
-    fn grille_a_bords_verrouilles() {
-        // Grille plane : l'intérieur se simplifie, le bord reste en place (aucun sommet de bord perdu).
+    fn grille_garde_son_contour() {
+        // Grille plane sans LockBorder (version 2) : l'intérieur se simplifie, le contour reste le même (boîte
+        // englobante et aire identiques : pas de bord rentré).
         let s = grille(24);
         let n = simplifier(&s);
         assert!(!n.is_empty());
-        let bord = |i: u32| {
-            let p = s.positions[i as usize];
-            p[0] == 0.0 || p[0] == 24.0 || p[2] == 0.0 || p[2] == 24.0
+        let aire = |indices: &[u32]| -> f32 {
+            indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|t| {
+                    let [a, b, c] = t.map(|i| Vec3::from(s.positions[i as usize]));
+                    (b - a).cross(c - a).length() / 2.0
+                })
+                .sum()
         };
-        let bords_source: std::collections::HashSet<u32> =
-            s.indices.iter().copied().filter(|&i| bord(i)).collect();
+        let boite = |indices: &[u32]| {
+            indices.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), &i| {
+                let p = Vec3::from(s.positions[i as usize]);
+                (lo.min(p), hi.max(p))
+            })
+        };
         for k in &n {
-            let bords: std::collections::HashSet<u32> =
-                k.indices.iter().copied().filter(|&i| bord(i)).collect();
-            assert_eq!(bords, bords_source, "bords verrouillés");
+            assert!(
+                k.indices.len() < s.indices.len() / 2,
+                "grille plane : gain attendu"
+            );
+            assert_eq!(boite(&k.indices), boite(&s.indices));
+            assert!(
+                (aire(&k.indices) - 576.0).abs() < 1e-2,
+                "aire {}",
+                aire(&k.indices)
+            );
         }
     }
 
