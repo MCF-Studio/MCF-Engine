@@ -1,7 +1,7 @@
 #!/bin/bash
 # mcf-lancer — exécute une commande de build sur un commit exact (serveur de build MCF).
 # Appelé par mcf-distant.ps1 (PC) : mcf-lancer <depot> <sha> [moteur=<sha>] [tissu=<sha>] -- <commande en base64>
-# Deux places (slot1, slot2). Chaque place garde ses arbres et sa cible : les chemins restent stables,
+# Quatre places (slot1 à slot4, 12 jobs chacune). Chaque place garde ses arbres et sa cible : les chemins restent stables,
 # donc cargo recompile seulement ce qui change.
 set -euo pipefail
 ARGS_ORIG=("$@")
@@ -51,16 +51,16 @@ if [[ -z ${MCF_JOURNAL:-} ]]; then
   exit "$(cat "${MCF_JOURNAL%.log}.code")"
 fi
 
-# --- place libre (2 builds en même temps au plus) ---
+# --- place libre (4 builds en même temps au plus, serveur 5090 du 2026-12-10) ---
 place=""; annonce=""
 while [[ -z $place ]]; do
-  for p in slot1 slot2; do
+  for p in slot1 slot2 slot3 slot4; do
     exec 9>~/verrous/$p
     if flock -n 9; then place=$p; break; fi
     exec 9>&-
   done
   if [[ -z $place ]]; then
-    [[ -z $annonce ]] && { echo "[mcf-lancer] les 2 places sont prises : attente de la première libre..."; annonce=1; }
+    [[ -z $annonce ]] && { echo "[mcf-lancer] les 4 places sont prises : attente de la première libre..."; annonce=1; }
     sleep 2
   fi
 done
@@ -80,14 +80,14 @@ preparer() { # <depot> <sha> : arbre détaché au commit voulu, dans la place
   echo "[mcf-lancer] $d = $s"
 }
 
-echo "[mcf-lancer] run $MCF_RUN, place $place, $(nproc) cœurs vus, CARGO_BUILD_JOBS=16"
+echo "[mcf-lancer] run $MCF_RUN, place $place, $(nproc) cœurs vus, CARGO_BUILD_JOBS=12"
 preparer "$depot" "$sha"
 [[ -n $moteur ]] && preparer MCF-Engine "$moteur"
 [[ -n $tissu ]] && preparer MCF-Tissu "$tissu"
 echo "[mcf-lancer] commande : $commande"
 
 export CARGO_TARGET_DIR=~/cibles/$place/$depot
-export CARGO_BUILD_JOBS=16
+export CARGO_BUILD_JOBS=12
 export CARGO_TERM_COLOR=never
 export PATH="$HOME/.cargo/bin:$PATH"
 # Node 22 et pnpm (launcher : vue-tsc, vite), installés par 2-installer.sh dans ~/node, s'ils sont là.

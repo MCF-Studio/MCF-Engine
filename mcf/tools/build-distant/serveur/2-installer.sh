@@ -6,10 +6,13 @@ sudo apt-get install -y -q --no-install-recommends \
   libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev \
   libssl-dev libfontconfig1-dev libvulkan-dev \
   libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
+  gcc-mingw-w64-x86-64 \
   unattended-upgrades util-linux
 sudo dpkg-reconfigure -f noninteractive unattended-upgrades || true
 # Rust pour mcf-build seulement
 sudo -iu mcf-build bash -c 'test -x ~/.cargo/bin/rustup || (curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable -c clippy,rustfmt)'
+# Exe Windows croisés (éditeur d'Aroun, voir_monde) : cible windows-gnu, éditeur de liens mingw-w64 (installé plus haut).
+sudo -iu mcf-build bash -c '~/.cargo/bin/rustup target add x86_64-pc-windows-gnu'
 sudo -iu mcf-build bash -c '~/.cargo/bin/rustc --version; ~/.cargo/bin/cargo --version'
 # Node 22 (LTS) et pnpm pour mcf-build seulement (launcher : vue-tsc, vite) : archive officielle de nodejs.org dans
 # ~/node, sans sudo. Empreinte SHA-256 contrôlée contre SHASUMS256.txt du même dossier. pnpm : Corepack (livré avec
@@ -28,7 +31,9 @@ if ! test -x ~/node/bin/node; then
   tar -xJf "$tmp/$archive" -C ~/node --strip-components=1
   rm -rf "$tmp"
 fi
-~/node/bin/corepack enable --install-directory ~/node/bin pnpm
+# corepack commence par `#!/usr/bin/env node` : node doit être dans le PATH.
+export PATH="$HOME/node/bin:$PATH"
+corepack enable --install-directory ~/node/bin pnpm
 ~/node/bin/node --version
 EOF
 echo INSTALL_FINI
