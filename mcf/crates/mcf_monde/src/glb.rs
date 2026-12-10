@@ -72,8 +72,11 @@ impl Default for LimitesGlb {
             octets_json: 16 << 20,
             noeuds: 10_000,
             profondeur: 64,
-            sommets: 60_000,
-            triangles: 20_000,
+            // 2026-12-10 : 60 000 / 20 000 refusaient tour_appartements (31 482 triangles -col) et hotel_affaires
+            // (35 130) ; avec leurs vitres (vitres = murs) : 42 206 et 44 230 triangles, 74 230 et 75 802 sommets.
+            // Marge × 2 environ ; borne d'un fichier piégé : ≈ 12 Mo par modèle (f64).
+            sommets: 200_000,
+            triangles: 100_000,
         }
     }
 }
