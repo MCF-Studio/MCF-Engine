@@ -1,10 +1,12 @@
 # Budget de triangles par vue (E-41, T1) : lu par garde.sh.
 # Triangles de la passe principale comptés sur le CPU (voir_monde --sans-gpu), carte du jeu, assets de l'éditeur.
 # Budget de départ (2026-12-10) = mesure + 5 %, arrondi au-dessus. Mesure : moteur 25ce85b64, carte du jeu 97e8e265
-# (rue 2 055 977, kavala 2 376 621, centre 4 213 513). Après l'étape (b) (LOD), baisser chaque budget au nouveau niveau.
+# (rue 2 055 977, kavala 2 376 621, centre 4 213 513).
+# Baissé après l'étape (b) (LOD automatiques, 2026-12-10) : mesure + 5 %, moteur 119904061 (réglages de a78347c09,
+# LockBorder), carte du jeu 97e8e265 (rue 1 964 333, kavala 1 927 242, centre 3 305 264).
 # Une carte plus chargée (décor ajouté) peut dépasser : mesurer, puis décider (budget ou LOD), jamais monter en silence.
 #
 # nom     cible (x,z)      recul (m)  hauteur (m)  budget (triangles)
-rue       -11330,8290      35         1.7          2158776
-kavala    -11145,8371      150        70           2495453
-centre    -11310,8340      320        160          4424189
+rue       -11330,8290      35         1.7          2062550
+kavala    -11145,8371      150        70           2023605
+centre    -11310,8340      320        160          3470528

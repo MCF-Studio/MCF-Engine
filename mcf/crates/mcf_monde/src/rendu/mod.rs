@@ -9,6 +9,7 @@
 
 pub mod bati;
 pub mod budget;
+pub mod lod_auto;
 mod maillage;
 pub mod mipmaps_modeles;
 pub mod revetement;
@@ -19,6 +20,7 @@ use std::sync::Arc;
 use bevy::prelude::*;
 
 pub use bati::{BatiJeu, FiltreBati, McfBatiPlugin, ReglagesBati};
+pub use lod_auto::{LodAuto, McfLodAutoPlugin, ReglagesLod};
 pub use maillage::{
     DecoupeMorceau, TUILE, echantillons, lin_f, maillage_morceau, maillage_morceau_3d, maillage_plan,
     morceaux_terrain, recentrer, rect_morceau, tangente, tangente_sol, teinte_terrain,

@@ -92,6 +92,27 @@ impl Categorie {
 /// Plus longue distance d'affichage d'un objet du décor (m) : rayon de chargement des modèles du décor.
 pub const FIN_DECOR_MAX_M: f32 = Categorie::Structure.distances().fin;
 
+/// Angle d'un pixel (rad) à l'écran de référence : 1 080 lignes, champ vertical de 45° (défaut de Bevy),
+/// `2 tan(22,5°) / 1080`. Sert à la fin du décor par taille à l'écran et au passage des LOD automatiques (E-41 b).
+pub const ANGLE_PIXEL_REF: f32 = 2.0 * 0.414_213_57 / 1080.0;
+/// Diamètre (pixels, écran de référence) sous lequel un objet du décor disparaît (E-41 b).
+pub const PIXELS_FIN_DEFAUT: f32 = 8.0;
+/// Fin la plus courte d'un objet du décor (m).
+pub const FIN_MIN_M: f32 = 50.0;
+
+/// Fin et fondu de sortie (m) d'un objet du décor de rayon `rayon_m` (sphère englobante, échelle comprise) : il
+/// disparaît quand son diamètre fait moins de `pixels` pixels à l'écran de référence ([`ANGLE_PIXEL_REF`]), entre
+/// [`FIN_MIN_M`] et [`FIN_DECOR_MAX_M`]. Fondu : le plus petit de 80 m et 40 % de la fin. `pixels` nul ou négatif,
+/// ou rayon inconnu : [`FIN_DECOR_MAX_M`] (comportement d'avant E-41 b).
+pub fn fin_a_l_ecran(rayon_m: f32, pixels: f32) -> (f32, f32) {
+    let fin = if rayon_m.is_finite() && rayon_m > 0.0 && pixels.is_finite() && pixels > 0.0 {
+        (2.0 * rayon_m / (pixels * ANGLE_PIXEL_REF)).clamp(FIN_MIN_M, FIN_DECOR_MAX_M)
+    } else {
+        FIN_DECOR_MAX_M
+    };
+    (fin, (0.4 * fin).min(80.0))
+}
+
 /// Bandes de distance `[début, fin[` (m) des niveaux `0..=max` d'une catégorie, sans les fondus : le niveau 0 à
 /// partir de 0, le niveau 1 à partir du premier seuil, le niveau 2 à partir du second. Les niveaux 3 et 4 coupent la
 /// bande restante en parts égales. Le dernier niveau va jusqu'à la fin.
@@ -141,6 +162,28 @@ mod tests {
             fin_avant = d.fin;
         }
         assert_eq!(FIN_DECOR_MAX_M, 600.0);
+    }
+
+    #[test]
+    fn fin_selon_la_taille_a_l_ecran() {
+        let fin = |r: f32| fin_a_l_ecran(r, PIXELS_FIN_DEFAUT).0;
+        // Exemples de la spec : cône ≈ 98 m, banc ≈ 390 m, lampadaire : 600 m.
+        assert!((fin(0.3) - 97.8).abs() < 1.0, "{}", fin(0.3));
+        assert!((fin(1.2) - 391.1).abs() < 1.0, "{}", fin(1.2));
+        assert_eq!(fin(4.1), FIN_DECOR_MAX_M);
+        assert_eq!(fin(0.05), FIN_MIN_M, "très petit objet : fin la plus courte");
+        assert_eq!(fin_a_l_ecran(0.3, 8.0).1, 0.4 * fin(0.3));
+        assert_eq!(fin_a_l_ecran(1.2, 8.0).1, 80.0);
+        // Sans taille ou sans seuil : comportement d'avant (600 m).
+        assert_eq!(fin_a_l_ecran(f32::NAN, 8.0), (600.0, 80.0));
+        assert_eq!(fin_a_l_ecran(0.3, 0.0), (600.0, 80.0));
+        // Toujours croissante avec le rayon.
+        let mut avant = 0.0;
+        for k in 1..200 {
+            let f = fin(k as f32 * 0.05);
+            assert!(f >= avant);
+            avant = f;
+        }
     }
 
     #[test]
