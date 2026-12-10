@@ -309,7 +309,12 @@ fn main() -> AppExit {
     .add_systems(Startup, (scene, herbe))
     .add_systems(
         Update,
-        (oeil.before(TerrainSet), completer_mipmaps, diag_lod.before(mesure), mesure),
+        (
+            oeil.before(TerrainSet),
+            completer_mipmaps,
+            diag_lod.before(mesure),
+            mesure,
+        ),
     )
     .run()
 }
@@ -340,9 +345,10 @@ fn diag_lod(
             let nom = serveur
                 .get_path(id)
                 .map_or_else(|| format!("{id:?}"), |p| p.to_string());
-            let diag = maillages
-                .get(id)
-                .map_or_else(|| "maillage absent".to_owned(), |m| lod_auto::diagnostiquer(m).ligne());
+            let diag = maillages.get(id).map_or_else(
+                || "maillage absent".to_owned(),
+                |m| lod_auto::diagnostiquer(m).ligne(),
+            );
             (nom, format!("{}\t{diag}", copies.get(&id).copied().unwrap_or(0)))
         })
         .collect();
@@ -352,8 +358,15 @@ fn diag_lod(
         texte.push_str(&format!("{}\t{l}\n", nom.replace('\t', " ")));
     }
     match std::fs::write(chemin, texte) {
-        Ok(()) => println!("diagnostic des LOD : {} maillages → {}", lignes.len(), chemin.display()),
-        Err(e) => eprintln!("diagnostic des LOD : écriture refusée ({}) : {e}", chemin.display()),
+        Ok(()) => println!(
+            "diagnostic des LOD : {} maillages → {}",
+            lignes.len(),
+            chemin.display()
+        ),
+        Err(e) => eprintln!(
+            "diagnostic des LOD : écriture refusée ({}) : {e}",
+            chemin.display()
+        ),
     }
 }
 
