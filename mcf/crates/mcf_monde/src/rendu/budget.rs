@@ -144,10 +144,11 @@ mod tests {
             bevy::mesh::MeshPlugin,
             bevy::camera::CameraPlugin,
         ));
-        let devant = app
-            .world_mut()
-            .resource_mut::<Assets<Mesh>>()
-            .add(triangle_liste(7, true, RenderAssetUsages::all()));
+        let devant = app.world_mut().resource_mut::<Assets<Mesh>>().add(triangle_liste(
+            7,
+            true,
+            RenderAssetUsages::all(),
+        ));
         let monde = app.world_mut();
         // Caméra à l'origine, regard vers −Z.
         let camera = monde

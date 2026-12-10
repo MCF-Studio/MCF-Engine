@@ -4,7 +4,8 @@
 //! ```text
 //! cargo run -p mcf_monde --features rendu --example voir_monde -- <dossier de carte> \
 //!     [--cible x,z] [--recul m] [--hauteur m] [--cap degrés] [--capture fichier.png] [--images n] \
-//!     [--assets dossier] [--bati tout|aucun|fiche:<texte>] [--sans-vsync] [--hors-ecran]
+//!     [--assets dossier] [--bati tout|aucun|fiche:<texte>] [--sans-vsync] [--hors-ecran] [--sans-gpu] \
+//!     [--budget-triangles n]
 //! ```
 //!
 //! - La carte est ouverte en lecture seule (`Monde::ouvrir`, validation de `mcf_carte`) : rien n'est écrit.
@@ -27,7 +28,15 @@
 //! - `--hors-ecran` : sans fenêtre ni winit, rendu dans une image 1280 × 720 (capture de cette image). Pour un serveur
 //!   sans écran (serveur de build : lavapipe, Vulkan sur le CPU). Triangles et maillages visibles sont exacts ; le
 //!   temps d'image est celui du rendu logiciel, pas celui d'un GPU.
-//! - Le relevé donne aussi les objets du décor prêts par catégorie d'affichage (`mcf_monde::distances`, E-41).
+//! - `--sans-gpu` (E-41, T1) : sans GPU ni lavapipe (`RenderPlugin` sans backend : pas d'application de rendu),
+//!   sans fenêtre. Bevy calcule quand même la visibilité (cône de vue, `VisibilityRange`) : le relevé donne les
+//!   triangles comptés sur le CPU, puis l'outil quitte après `--images` images quand le monde est prêt. Pas de
+//!   capture ni de temps d'image utiles dans ce mode.
+//! - `--budget-triangles n` : à la mesure finale (capture, ou fin de `--sans-gpu`), code de sortie en erreur si les
+//!   triangles comptés sur le CPU dépassent `n`.
+//! - Le relevé donne aussi les objets du décor prêts par catégorie d'affichage (`mcf_monde::distances`, E-41), et
+//!   les triangles de la passe principale comptés sur le CPU (`mcf_monde::rendu::budget`, sans les ombres : ne pas
+//!   les comparer aux triangles du GPU, qui comptent toutes les passes).
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -38,6 +47,7 @@ use bevy::app::ScheduleRunnerPlugin;
 use bevy::asset::AssetPlugin;
 use bevy::camera::Exposure;
 use bevy::camera::RenderTarget;
+use bevy::camera::visibility::VisibleEntities;
 use bevy::diagnostic::DiagnosticsStore;
 use bevy::image::{
     ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor,
@@ -45,12 +55,15 @@ use bevy::image::{
 use bevy::light::light_consts::lux;
 use bevy::math::Affine2;
 use bevy::prelude::*;
+use bevy::render::RenderPlugin;
 use bevy::render::diagnostic::RenderDiagnosticsPlugin;
 use bevy::render::render_resource::TextureFormat;
 use bevy::render::render_resource::TextureUsages;
+use bevy::render::settings::WgpuSettings;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::window::{ExitCondition, PresentMode};
 use bevy::winit::WinitPlugin;
+use mcf_monde::rendu::budget::{BilanVue, bilan_camera};
 use mcf_monde::rendu::{
     BatiJeu, FiltreBati, McfBatiPlugin, McfRevetementPlugin, McfTerrainPlugin, MondeCharge, Oeil,
     ReglagesBati, RevetementJeu, TerrainRendu, TerrainSet, mipmaps,
@@ -71,6 +84,8 @@ struct Args {
     bati: FiltreBati,
     sans_vsync: bool,
     hors_ecran: bool,
+    sans_gpu: bool,
+    budget_triangles: Option<u64>,
 }
 
 /// Largeur et hauteur de l'image du rendu `--hors-ecran` (celles de la fenêtre par défaut).
@@ -94,6 +109,8 @@ fn lire_args() -> Result<Args, String> {
         bati: FiltreBati::Tout,
         sans_vsync: false,
         hors_ecran: false,
+        sans_gpu: false,
+        budget_triangles: None,
     };
     let nombre = |v: Option<String>, nom: &str| -> Result<f32, String> {
         v.ok_or(format!("{nom} : valeur attendue"))?
@@ -131,12 +148,20 @@ fn lire_args() -> Result<Args, String> {
             }
             "--sans-vsync" => a.sans_vsync = true,
             "--hors-ecran" => a.hors_ecran = true,
+            "--sans-gpu" => a.sans_gpu = true,
+            "--budget-triangles" => {
+                let v = it.next().ok_or("--budget-triangles : nombre attendu")?;
+                a.budget_triangles = Some(v.parse().map_err(|_| "--budget-triangles : entier attendu")?);
+            }
             autre if autre.starts_with("--") => return Err(format!("option inconnue : {autre}")),
             dossier => a.carte = dossier.into(),
         }
     }
     if a.carte.as_os_str().is_empty() {
         return Err("dossier de carte attendu".into());
+    }
+    if a.sans_gpu && a.capture.is_some() {
+        return Err("--sans-gpu : pas de capture sans rendu".into());
     }
     Ok(a)
 }
@@ -179,12 +204,23 @@ fn main() -> AppExit {
         filtre: args.bati.clone(),
         ..default()
     };
-    let plugins = DefaultPlugins.set(AssetPlugin {
+    let mut plugins = DefaultPlugins.set(AssetPlugin {
         file_path: args.assets.to_string_lossy().into_owned(),
         ..default()
     });
+    if args.sans_gpu {
+        // Pas d'application de rendu (exemple no_renderer de Bevy) : la visibilité reste calculée.
+        plugins = plugins.set(RenderPlugin {
+            render_creation: WgpuSettings {
+                backends: None,
+                ..default()
+            }
+            .into(),
+            ..default()
+        });
+    }
     let mut app = App::new();
-    if args.hors_ecran {
+    if args.hors_ecran || args.sans_gpu {
         // Sans serveur d'affichage : pas de fenêtre, pas de winit, boucle sans attente (headless_renderer de Bevy).
         app.add_plugins(
             plugins
@@ -210,8 +246,10 @@ fn main() -> AppExit {
             ..default()
         }));
     }
+    if !args.sans_gpu {
+        app.add_plugins(RenderDiagnosticsPlugin);
+    }
     app.add_plugins((
-        RenderDiagnosticsPlugin,
         mcf_meteo::McfMeteoPlugin,
         mcf_meteo::McfMateriauMeteoPlugin,
         McfTerrainPlugin::<MondeCharge>::default(),
@@ -337,7 +375,8 @@ fn scene(
             },
         ))
         .id();
-    if args.hors_ecran {
+    if args.hors_ecran || args.sans_gpu {
+        // Sans GPU aussi : la taille de l'image donne le rapport largeur / hauteur de la projection.
         let (l, h) = TAILLE_HORS_ECRAN;
         let mut image = Image::new_target_texture(l, h, TextureFormat::Rgba8UnormSrgb, None);
         image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
@@ -383,8 +422,25 @@ fn oeil(
     }
 }
 
-/// Triangles (somme des passes, diagnostics de rendu), maillages visibles et maillages distincts visibles.
-fn compter(diagnostics: Option<&DiagnosticsStore>, maillages: &Query<(&ViewVisibility, &Mesh3d)>) -> String {
+/// Triangles comptés sur le CPU (passe principale de la caméra, [`BilanVue`]).
+fn bilan_cpu(
+    cameras: &Query<&VisibleEntities, With<Camera3d>>,
+    entites: &Query<&Mesh3d>,
+    assets: &Assets<Mesh>,
+) -> BilanVue {
+    cameras
+        .single()
+        .map(|v| bilan_camera(v, entites, assets))
+        .unwrap_or_default()
+}
+
+/// Triangles (somme des passes, diagnostics de rendu), maillages visibles et maillages distincts visibles, puis le
+/// compte du CPU (passe principale).
+fn compter(
+    diagnostics: Option<&DiagnosticsStore>,
+    maillages: &Query<(&ViewVisibility, &Mesh3d)>,
+    cpu: BilanVue,
+) -> String {
     let triangles = diagnostics
         .map(|store| {
             mcf_bench::aggregate_render(store.iter().filter_map(|d| Some((d.path().as_str(), d.value()?))))
@@ -399,9 +455,14 @@ fn compter(diagnostics: Option<&DiagnosticsStore>, maillages: &Query<(&ViewVisib
         }
     }
     format!(
-        "{} triangles, {visibles} maillages visibles ({} distincts)",
+        "{} triangles GPU, {visibles} maillages visibles ({} distincts) ; CPU passe principale : {} triangles, {} \
+         maillages ({} distincts, {} sans données)",
         triangles.map_or_else(|| "n/d".to_owned(), |t| format!("{t:.0}")),
-        distincts.len()
+        distincts.len(),
+        cpu.triangles,
+        cpu.maillages,
+        cpu.distincts,
+        cpu.sans_donnees
     )
 }
 
@@ -416,9 +477,13 @@ fn mesure(
     bati: Res<BatiJeu>,
     diagnostics: Option<Res<DiagnosticsStore>>,
     maillages: Query<(&ViewVisibility, &Mesh3d)>,
+    cameras: Query<&VisibleEntities, With<Camera3d>>,
+    entites: Query<&Mesh3d>,
+    assets_maillages: Res<Assets<Mesh>>,
     mut images: Local<u32>,
     mut fenetre: Local<Vec<f32>>,
     mut capture_faite: Local<Option<u32>>,
+    mut budget_depasse: Local<bool>,
     mut sortie: MessageWriter<AppExit>,
     cible_rendu: Res<CibleRendu>,
 ) {
@@ -429,8 +494,12 @@ fn mesure(
     }
     if let Some(n) = *capture_faite {
         // La capture est écrite pendant les images suivantes : sortie un peu plus tard.
-        if *images >= n + 30 {
-            sortie.write(AppExit::Success);
+        if *images >= n.saturating_add(30) {
+            sortie.write(if *budget_depasse {
+                AppExit::error()
+            } else {
+                AppExit::Success
+            });
         }
         return;
     }
@@ -450,15 +519,56 @@ fn mesure(
             bati.nb_modeles_bati(),
             bati.nb_modeles_decor(),
             bati.decor_par_categorie(),
-            compter(diagnostics.as_deref(), &maillages)
+            compter(
+                diagnostics.as_deref(),
+                &maillages,
+                bilan_cpu(&cameras, &entites, &assets_maillages)
+            )
         );
     }
-    let Some(chemin) = &args.capture else {
+    if args.capture.is_none() && !args.sans_gpu {
         return;
-    };
-    // Modèles qui ne se chargent pas (fichier refusé par Bevy) : capture quand même, au plus tard à 3 × `--images`.
+    }
+    // Modèles qui ne se chargent pas (fichier refusé par Bevy) : mesure quand même, au plus tard à 3 × `--images`.
     let bati_pret = bati.pret() || *images >= args.images.saturating_mul(3);
     if *images >= args.images && revetement.pret() && bati_pret {
+        let cpu = bilan_cpu(&cameras, &entites, &assets_maillages);
+        let budget_ok = args.budget_triangles.is_none_or(|b| cpu.triangles <= b);
+        if let Some(b) = args.budget_triangles {
+            println!(
+                "budget de triangles (CPU, passe principale) : {} / {b} : {}",
+                cpu.triangles,
+                if budget_ok { "OK" } else { "DÉPASSÉ" }
+            );
+        }
+        let Some(chemin) = &args.capture else {
+            // --sans-gpu : relevé final, puis sortie.
+            println!(
+                "mesure sans GPU : image {} ; bâti {} ({} blocs, {} modèles de bâtiments, {} modèles de décor {:?}) ; {}",
+                *images,
+                if bati.pret() {
+                    "prêt"
+                } else {
+                    "PAS PRÊT (délai dépassé)"
+                },
+                bati.nb_blocs(),
+                bati.nb_modeles_bati(),
+                bati.nb_modeles_decor(),
+                bati.decor_par_categorie(),
+                compter(diagnostics.as_deref(), &maillages, cpu)
+            );
+            sortie.write(if budget_ok {
+                AppExit::Success
+            } else {
+                AppExit::error()
+            });
+            // Plus de mesure : la sortie est demandée (le test ci-dessus ne réécrit pas AppExit).
+            *capture_faite = Some(u32::MAX - 30);
+            return;
+        };
+        if !budget_ok {
+            *budget_depasse = true;
+        }
         let moyenne = fenetre.iter().sum::<f32>() / fenetre.len() as f32;
         println!(
             "capture {} : image {}, {moyenne:.2} ms en moyenne sur {} images ; bâti {} ({} blocs, {} modèles de \
@@ -475,7 +585,7 @@ fn mesure(
             bati.nb_modeles_bati(),
             bati.nb_modeles_decor(),
             bati.decor_par_categorie(),
-            compter(diagnostics.as_deref(), &maillages)
+            compter(diagnostics.as_deref(), &maillages, cpu)
         );
         let capture = match &cible_rendu.0 {
             Some(image) => Screenshot::image(image.clone()),
