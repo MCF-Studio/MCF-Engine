@@ -66,6 +66,12 @@ plus éditée : y recopier une version fusionnée.
   avec `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc`, `CARGO_PROFILE_RELEASE_LTO=false`,
   `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16` (3 min), puis `x86_64-w64-mingw32-strip`, rapatriement par `scp`
   et contrôle du SHA-256.
+- Exe croisé autonome (2026-12-11) : le code C++ de `meshopt` (LOD auto, #176) importait `libstdc++-6.dll`
+  (puis `libgcc_s_seh-1.dll`) : l'exe sortait en 0,1 s, code `0xC0000135`, sans journal. `mcf/.cargo/config.toml`
+  lie maintenant libstdc++ en statique pour cette cible (`CXXSTDLIB_STATIC_x86_64_pc_windows_gnu`). Contrôle
+  après chaque exe croisé : `x86_64-w64-mingw32-objdump -p <exe> | grep "DLL Name"` ne doit citer aucune DLL de
+  mingw (`libstdc++`, `libgcc_s`, `libwinpthread`). Un exe croisé qui lie une crate C++ hors de `mcf/` (jeu,
+  launcher) a besoin du même réglage dans sa propre config cargo.
 - Délai maximal d'une commande : 4 h (`timeout 4h`).
 - **Garde disque** (E-42, après le disque plein du 2026-12-10) : quand le job tient le verrou de sa place, sous
   80 Go libres, `mcf-lancer` purge **sa place seulement** : `debug/incremental`, et les unités
