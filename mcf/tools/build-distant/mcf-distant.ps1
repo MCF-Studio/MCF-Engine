@@ -81,4 +81,15 @@ $distant = "~/bin/mcf-lancer $Depot $sha $($options -join ' ') -- $b64"
 ssh $hote $distant 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $journal
 $code = $LASTEXITCODE
 Write-Host "[mcf-distant] code de sortie : $code"
+# Règle d'Aroun (2026-12-10) : rien d'unique sur le serveur. Rapatriement incrémental des journaux, exes et mesures
+# vers I:\Aa_MCF_Studio\serveur-build-sauvegarde. Bash de Git explicite (le « bash » du PATH peut être WSL). Un échec
+# du rapatriement ne change pas le code de sortie du job.
+$gitBash = 'C:\Program Files\Git\bin\bash.exe'
+$rapatrier = Join-Path $PSScriptRoot 'rapatrier.sh'
+if ($env:MCF_SANS_RAPATRIEMENT -ne '1' -and (Test-Path $gitBash) -and (Test-Path $rapatrier)) {
+    & $gitBash $rapatrier 2>&1 | ForEach-Object { "[rapatrier] $_" } | Write-Host
+    if ($LASTEXITCODE -ne 0) { Write-Warning "rapatriement en échec (code $LASTEXITCODE) : relancer bash $rapatrier" }
+} else {
+    Write-Warning "rapatriement non lancé (bash de Git ou rapatrier.sh absent, ou MCF_SANS_RAPATRIEMENT=1)"
+}
 exit $code

@@ -15,6 +15,8 @@ plus éditée : y recopier une version fusionnée.
 | `serveur/1-durcir.sh` … `4-blender.sh` | serveur (compte admin) | Réinstallation d'une instance neuve : durcissement SSH et compte `mcf-build`, outils, dépôts nus, Blender. Procédure : `serveur/README.md`. |
 | `serveur/essai-cycles-gpu.py` | serveur | Essai : Cycles voit-il le GPU, temps de rendu. |
 | `filet-rapatriement.ps1` | PC | Filet : copie les résultats du serveur vers le PC toutes les 10 min, jusqu'à l'heure de fin des crédits. |
+| `rapatrier.sh` | PC (Git Bash) | **Règle d'Aroun (2026-12-10) : rien d'unique sur le serveur.** Rapatriement incrémental (`journaux`, `livraisons`, `sorties`, `tool`, `game`, `bin`) vers `I:\Aa_MCF_Studio\serveur-build-sauvegarde`, un seul à la fois (verrou `~/.rapatrie.verrou`). `mcf-distant.ps1` l'appelle à la fin de chaque job (`MCF_SANS_RAPATRIEMENT=1` pour l'éviter). |
+| `serveur/mcf-purge-tests.sh` | serveur (`~/bin/mcf-purge-tests`) | Purge, sous le verrou de chaque place, des unités dont `out/` porte un exécutable de test de plus de 50 Mo et de plus de 60 min (unité entière, comme la garde disque de `mcf-lancer`). |
 
 `1-durcir.sh` contient la clé **publique** admin (pas un secret). L'adresse du serveur est remplacée par `<ip>`.
 
