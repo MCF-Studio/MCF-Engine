@@ -60,3 +60,30 @@ Règles qui comptent plus que le nombre de triangles :
 - **Peu de matériaux par objet** (idéalement 1–2) : chaque matériau d'un objet = une partie à dessiner.
 - Textures en **KTX2 compressé** avec mipmaps (jamais de PNG brut en jeu).
 - Lampes : **sans ombre par défaut**, l'ombre est une exception budgétée.
+
+## Budget de triangles sans GPU (E-41, T1, 2026-12-10)
+
+`voir_monde --sans-gpu` ouvre le monde sans application de rendu (`RenderPlugin` sans backend) : Bevy calcule la
+visibilité (cône de vue, `VisibilityRange`) et `mcf_monde::rendu::budget` compte, sur le CPU, les triangles des
+maillages visibles **de la caméra** (passe principale, sans les ombres). `--budget-triangles n` met le code de sortie
+en erreur au-dessus de `n`. Ce compte ne se compare pas aux triangles du GPU (diagnostics de rendu : toutes les passes,
+et seulement les maillages dont le pipeline est prêt) : comparer CPU à CPU, au même commit du moteur.
+
+Commande (serveur, carte du jeu, assets de l'éditeur ; ≈ 3 s par vue) :
+
+```text
+voir_monde <carte> --cible x,z --recul r --hauteur h --images 120 --assets ~/assets-editeur --bati tout --sans-gpu \
+    [--budget-triangles n]
+```
+
+Mesure de référence — moteur `25ce85b64` (main 0a6d3e167 + T1 : fin du décor à 600 m, sans les mipmaps de #171,
+sans effet sur les triangles), carte du jeu `97e8e265`, 73 bâtiments modélisés, 483 objets de décor :
+
+| Vue | Cadrage (cible, recul, hauteur) | Triangles (CPU, passe principale) | Maillages visibles (distincts) |
+|---|---|---|---|
+| rue | −11 330, 8 290 ; 35 m ; 1,7 m | 2 055 977 | 1 772 (1 361) |
+| kavala | −11 145, 8 371 ; 150 m ; 70 m | 2 376 621 | 1 967 (349) |
+| centre | −11 310, 8 340 ; 320 m ; 160 m | 4 213 513 | 2 557 (383) |
+
+Ces valeurs sont la référence de l'étape (b) (LOD meshopt) : le gain se mesure avec la même commande, au même
+cadrage et sur la même carte.
