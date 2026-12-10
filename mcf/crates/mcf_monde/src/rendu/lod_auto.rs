@@ -32,7 +32,7 @@ use crate::distances::ANGLE_PIXEL_REF;
 use super::bati::portees_bandes;
 
 /// Version de l'algorithme et du format du cache. La changer invalide tout le cache (clé et en-tête).
-pub const VERSION_LOD: u32 = 4;
+pub const VERSION_LOD: u32 = 3;
 /// Sous ce nombre de triangles, un maillage n'a pas de LOD automatique (gain trop faible pour une entité de plus).
 pub const MIN_TRIANGLES: usize = 256;
 /// Part des triangles visée par niveau (LOD1, LOD2), comptée sur la source.
@@ -44,14 +44,9 @@ pub const ERREUR_MAX: f32 = 0.05;
 /// leur taille), fenêtres et façades déformées sur la planche, moins de gain à l'écran (le LOD commence plus loin).
 /// Version 3 = retour à `LockBorder`.
 pub const OPTIONS: meshopt::SimplifyOptions = meshopt::SimplifyOptions::LockBorder;
-/// Options du LOD2 seulement (version 4, E-41 b, essai unique) : `LockBorder | Permissive`, UV pondérées
-/// ([`POIDS_UV`]) en plus des normales. `Permissive` effondre à travers les coutures d'attributs ; le poids des UV
-/// limite l'étirement des textures. Le LOD1 garde [`OPTIONS`].
-pub const OPTIONS_LOD2: meshopt::SimplifyOptions =
-    meshopt::SimplifyOptions::LockBorder.union(meshopt::SimplifyOptions::Permissive);
 /// Poids des normales dans l'erreur de meshopt (les trois composantes).
 pub const POIDS_NORMALE: f32 = 0.5;
-/// Poids des UV dans l'erreur de meshopt (LOD2, [`OPTIONS_LOD2`], et diagnostic « permissif »).
+/// Poids des UV dans l'erreur de meshopt (diagnostic « permissif » seulement, pas le rendu).
 pub const POIDS_UV: f32 = 0.5;
 /// Un niveau qui ne retire pas au moins cette part des triangles du niveau précédent est abandonné.
 pub const GAIN_MIN: f32 = 0.15;
@@ -208,8 +203,6 @@ pub struct Source {
     pub positions: Vec<[f32; 3]>,
     /// Normales (même nombre que les positions), si le maillage en a.
     pub normales: Option<Vec<[f32; 3]>>,
-    /// UV (canal 0, même nombre que les positions), si le maillage en a.
-    pub uvs: Option<Vec<[f32; 2]>>,
     /// Indices des triangles.
     pub indices: Vec<u32>,
 }
@@ -235,10 +228,6 @@ impl Source {
             Some(VertexAttributeValues::Float32x3(n)) if n.len() == positions.len() => Some(n.clone()),
             _ => None,
         };
-        let uvs = match m.try_attribute_option(Mesh::ATTRIBUTE_UV_0).ok()? {
-            Some(VertexAttributeValues::Float32x2(u)) if u.len() == positions.len() => Some(u.clone()),
-            _ => None,
-        };
         let indices: Vec<u32> = m
             .try_indices_option()
             .ok()??
@@ -255,7 +244,6 @@ impl Source {
         Some(Self {
             positions: positions.clone(),
             normales,
-            uvs,
             indices,
         })
     }
@@ -265,18 +253,10 @@ impl Source {
         let mut h = Sha256::new();
         h.update(b"mcf-lod");
         h.update(VERSION_LOD.to_le_bytes());
-        for r in [
-            CIBLES[0],
-            CIBLES[1],
-            ERREUR_MAX,
-            POIDS_NORMALE,
-            POIDS_UV,
-            GAIN_MIN,
-        ] {
+        for r in [CIBLES[0], CIBLES[1], ERREUR_MAX, POIDS_NORMALE, GAIN_MIN] {
             h.update(r.to_le_bytes());
         }
         h.update(OPTIONS.bits().to_le_bytes());
-        h.update(OPTIONS_LOD2.bits().to_le_bytes());
         h.update((self.positions.len() as u64).to_le_bytes());
         fn vider(h: &mut Sha256, tampon: &mut Vec<u8>, force: bool) {
             if force || tampon.len() >= (1 << 16) - 16 {
@@ -300,14 +280,6 @@ impl Source {
             vider(&mut h, &mut tampon, false);
         }
         vider(&mut h, &mut tampon, true);
-        h.update([u8::from(self.uvs.is_some())]);
-        for u in self.uvs.iter().flatten() {
-            for c in u {
-                tampon.extend_from_slice(&c.to_le_bytes());
-            }
-            vider(&mut h, &mut tampon, false);
-        }
-        vider(&mut h, &mut tampon, true);
         h.update((self.indices.len() as u64).to_le_bytes());
         for i in &self.indices {
             tampon.extend_from_slice(&i.to_le_bytes());
@@ -318,9 +290,8 @@ impl Source {
     }
 }
 
-/// Simplifie la source : LOD1 puis LOD2 ([`CIBLES`], depuis la source). LOD1 : options [`OPTIONS`], normales
-/// pondérées. LOD2 : options [`OPTIONS_LOD2`], normales et UV pondérées. Un niveau vide, ou qui ne gagne pas
-/// [`GAIN_MIN`] sur le précédent, arrête la liste.
+/// Simplifie la source : LOD1 puis LOD2 ([`CIBLES`], depuis la source), options [`OPTIONS`], normales pondérées. Un niveau vide, ou qui ne gagne pas [`GAIN_MIN`] sur le
+/// précédent, arrête la liste.
 pub fn simplifier(s: &Source) -> Vec<NiveauSimplifie> {
     let n = s.positions.len();
     if n == 0 || s.indices.is_empty() {
@@ -329,13 +300,8 @@ pub fn simplifier(s: &Source) -> Vec<NiveauSimplifie> {
     let echelle = meshopt::simplify_scale_decoder(&s.positions);
     let mut niveaux = Vec::new();
     let mut precedent = s.indices.len();
-    for (k, part) in CIBLES.into_iter().enumerate() {
-        let (uvs, options) = if k == 0 {
-            (None, OPTIONS)
-        } else {
-            (s.uvs.as_deref(), OPTIONS_LOD2)
-        };
-        let (indices, erreur) = un_niveau(s, uvs, cible_indices(s, part), ERREUR_MAX, options);
+    for part in CIBLES {
+        let (indices, erreur) = un_niveau(s, None, cible_indices(s, part), ERREUR_MAX, OPTIONS);
         let assez = (indices.len() as f32) <= (1.0 - GAIN_MIN) * precedent as f32;
         if indices.is_empty() || !indices.len().is_multiple_of(3) || !assez {
             break;
@@ -355,7 +321,7 @@ fn cible_indices(s: &Source, part: f32) -> usize {
 }
 
 /// Un appel de meshopt depuis la source : indices obtenus et erreur relative (part de la taille du maillage).
-/// Attributs pondérés : normales ([`POIDS_NORMALE`]) et, si `uvs` est donné (LOD2, diagnostic), UV ([`POIDS_UV`]).
+/// Attributs pondérés : normales ([`POIDS_NORMALE`]) et, si `uvs` est donné (diagnostic seulement), UV ([`POIDS_UV`]).
 fn un_niveau(
     s: &Source,
     uvs: Option<&[[f32; 2]]>,
@@ -604,6 +570,10 @@ pub fn diagnostiquer(m: &Mesh) -> DiagLod {
     let Some(s) = source else {
         return d;
     };
+    let uvs = match m.try_attribute_option(Mesh::ATTRIBUTE_UV_0) {
+        Ok(Some(VertexAttributeValues::Float32x2(u))) => Some(u.clone()),
+        _ => None,
+    };
     for part in CIBLES {
         let cible = cible_indices(&s, part);
         let (obtenus, erreur) = un_niveau(&s, None, cible, ERREUR_MAX, OPTIONS);
@@ -611,7 +581,7 @@ pub fn diagnostiquer(m: &Mesh) -> DiagLod {
         let (verrou, _) = un_niveau(&s, None, cible, ERREUR_MAX, meshopt::SimplifyOptions::LockBorder);
         let (permissif, _) = un_niveau(
             &s,
-            s.uvs.as_deref(),
+            uvs.as_deref(),
             cible,
             ERREUR_MAX,
             OPTIONS | meshopt::SimplifyOptions::Permissive,
@@ -1029,12 +999,6 @@ mod tests {
         }
         Source {
             normales: Some(vec![[0.0, 1.0, 0.0]; positions.len()]),
-            uvs: Some(
-                positions
-                    .iter()
-                    .map(|p| [p[0] / c as f32, p[2] / c as f32])
-                    .collect(),
-            ),
             positions,
             indices,
         }
@@ -1059,14 +1023,8 @@ mod tests {
                 indices.extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
             }
         }
-        let uvs = (0..=anneaux)
-            .flat_map(|i| {
-                (0..=secteurs).map(move |j| [j as f32 / secteurs as f32, i as f32 / anneaux as f32])
-            })
-            .collect();
         Source {
             normales: Some(positions.clone()),
-            uvs: Some(uvs),
             positions,
             indices,
         }
@@ -1163,7 +1121,7 @@ mod tests {
             .with_inserted_indices(Indices::U16(s.indices.iter().map(|&i| i as u16).collect()));
         let lu = Source::du_maillage(&m).expect("éligible");
         assert_eq!(lu.indices, s.indices);
-        assert!(lu.normales.is_none() && lu.uvs.is_none());
+        assert!(lu.normales.is_none());
     }
 
     #[test]
@@ -1180,14 +1138,6 @@ mod tests {
         let mut d = a.clone();
         d.normales = None;
         assert_ne!(a.cle(), d.cle(), "normales");
-        let mut e = a.clone();
-        if let Some(u) = e.uvs.as_mut() {
-            u[3][0] += 1e-4;
-        }
-        assert_ne!(a.cle(), e.cle(), "uv");
-        let mut f = a.clone();
-        f.uvs = None;
-        assert_ne!(a.cle(), f.cle(), "sans uv");
     }
 
     #[test]
