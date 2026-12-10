@@ -47,6 +47,13 @@ Triangles au LOD0 ; LOD1 ≈ 50 %, LOD2 ≈ 20 %, puis imposteur ou disparition.
 | Intérieur (par pièce) | 20 000 – 60 000 | chargé seulement si joueur proche / dedans | idem |
 | Arbre | 5 000 – 15 000 | 40 / 100 m / imposteur | 1 k |
 
+**Mesure E-41 (a) du 2026-12-10** (serveur, `voir_monde --hors-ecran`, carte du jeu après E-39) : avec les fins du
+tableau pour le décor (80 m petit objet, 150 m mobilier, 300 m grand objet), les triangles baissent peu (kavala
+2 043 796 → 1 918 199, centre 4 052 986 → 3 889 497, rue 1 461 159 → 1 456 024) et les maillages visibles de moitié
+(1 996 → 958, 2 559 → 1 167). Mais la disparition **se voit** : clôtures, bancs, lampadaires de la place, vus de haut à
+≈ 165 m. Fin du décor ramenée à 600 m pour toutes les catégories ; les distances de fin du tableau restent à revoir
+(critère de taille à l'écran), les seuils de LOD servent dès que les modèles ont des LOD.
+
 Règles qui comptent plus que le nombre de triangles :
 
 - **Partager maillages et matériaux** : c'est ce qui permet le regroupement automatique de Bevy.

@@ -5,7 +5,7 @@
 //! - [`McfBatiPlugin`] (jeu) : blocs de tous les bâtiments, par cases de [`MORCEAU_BATI_M`], jusqu'à
 //!   [`PORTEE_BLOC_M`] ; modèles `.glb` des bâtiments modélisés jusqu'à [`PORTEE_MODELE_M`] (au-delà, leur bloc, avec
 //!   un fondu entre les deux) ; modèles du décor jusqu'à la fin de leur catégorie (E-41,
-//!   [`crate::distances::Categorie::du_decor`] : 80 m pour un petit objet, 600 m au plus). Les modèles sont créés
+//!   [`crate::distances::Categorie::du_decor`] ; fin à 600 m pour toutes, seuils de LOD par catégorie). Les modèles sont créés
 //!   et retirés autour de l'œil du terrain ([`TerrainRendu::oeil`]), comme dans l'éditeur.
 //! - Niveaux de détail : un modèle qui a des nœuds `…_LOD1` (et `…_LOD2`…) montre chaque niveau dans la bande de
 //!   distance de sa catégorie ([`bandes_lod`]). Sans ces nœuds (tous les modèles au 2026-12-10 : seulement
@@ -983,7 +983,7 @@ mod tests {
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].end_margin, 520.0..600.0);
         let b = bandes_lod(&Categorie::Petit.distances(), 0);
-        assert_eq!(b[0].end_margin, 65.0..80.0);
+        assert_eq!(b[0].end_margin, 520.0..600.0);
     }
 
     #[test]

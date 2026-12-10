@@ -71,9 +71,12 @@ impl Categorie {
     /// Distances de la catégorie (budgets de `rendu-lod-objets.md` ; « Grand » reprend la ligne des véhicules).
     pub const fn distances(self) -> Distances {
         let (seuils_lod, fin, fondu) = match self {
-            Self::Petit => ([15.0, 35.0], 80.0, 15.0),
-            Self::Mobilier => ([25.0, 60.0], 150.0, 25.0),
-            Self::Grand => ([30.0, 80.0], 300.0, 50.0),
+            // Fin du décor à 600 m pour toutes les catégories : les fins du budget (80 / 150 / 300 m) font
+            // disparaître de façon visible clôtures, bancs et lampadaires vus de haut à 165 m (mesure E-41 a du
+            // 2026-12-10, vue « kavala »). Les seuils de LOD par catégorie servent dès que les modèles ont des LOD (b).
+            Self::Petit => ([15.0, 35.0], 600.0, 80.0),
+            Self::Mobilier => ([25.0, 60.0], 600.0, 80.0),
+            Self::Grand => ([30.0, 80.0], 600.0, 80.0),
             Self::Structure => ([80.0, 200.0], 600.0, 80.0),
             // Au-delà de 1 400 m, le bloc du bâtiment prend le relais (fondu croisé de 200 m).
             Self::Batiment => ([80.0, 200.0], 1400.0, 200.0),
@@ -132,8 +135,8 @@ mod tests {
             assert!(d.seuils_lod[1] < d.fin, "{c:?}");
             assert!(0.0 < d.fondu && d.fondu < d.fin - d.seuils_lod[1], "{c:?}");
             assert!(
-                d.fin > fin_avant,
-                "{c:?} : une catégorie plus grande se voit plus loin"
+                d.fin >= fin_avant,
+                "{c:?} : une catégorie plus grande ne disparaît pas plus tôt"
             );
             fin_avant = d.fin;
         }
@@ -143,9 +146,9 @@ mod tests {
     #[test]
     fn bandes_des_niveaux() {
         let d = Categorie::Petit.distances();
-        assert_eq!(bandes(&d, 0), vec![(0.0, 80.0)]);
-        assert_eq!(bandes(&d, 1), vec![(0.0, 15.0), (15.0, 80.0)]);
-        assert_eq!(bandes(&d, 2), vec![(0.0, 15.0), (15.0, 35.0), (35.0, 80.0)]);
+        assert_eq!(bandes(&d, 0), vec![(0.0, 600.0)]);
+        assert_eq!(bandes(&d, 1), vec![(0.0, 15.0), (15.0, 600.0)]);
+        assert_eq!(bandes(&d, 2), vec![(0.0, 15.0), (15.0, 35.0), (35.0, 600.0)]);
         let d = Categorie::Batiment.distances();
         let b = bandes(&d, 4);
         assert_eq!(b.len(), 5);
