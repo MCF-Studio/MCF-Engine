@@ -12,10 +12,10 @@
   & G:\Orchestre-MCFstudio\build-distant\mcf-distant.ps1 -Depot MCF-Engine -Session Engine -Commande 'cd mcf && cargo clippy -p mcf_carte --all-targets -- -D warnings'
 #>
 param(
-    [Parameter(Mandatory)][ValidateSet('MCF-Engine', 'MCF-Remember-this-life', 'MCF-Character-Studio', 'MCF-Tissu')]
+    [Parameter(Mandatory)][ValidateSet('MCF-Engine', 'MCF-Remember-this-life', 'MCF-Character-Studio', 'MCF-Tissu', 'mcf-launcher')]
     [string]$Depot,
     [Parameter(Mandatory)][string]$Commande,
-    [Parameter(Mandatory)][ValidateSet('Boss', 'Engine', 'Game', 'Tool', 'app-rtl', 'carte', 'blender', 'Codex')]
+    [Parameter(Mandatory)][ValidateSet('Boss', 'Engine', 'Game', 'Tool', 'Launcher', 'app-rtl', 'carte', 'blender', 'Codex')]
     [string]$Session,
     [string]$Ref = 'HEAD',
     # Jeu seulement : commit du moteur à utiliser (le jeu dépend de ../MCF-Engine).
@@ -33,6 +33,7 @@ $chemins = @{
     'MCF-Remember-this-life' = 'G:\MCF-Remember-this-life'
     'MCF-Character-Studio'   = 'I:\Aa_MCF_Studio\MCF Character Studio'
     'MCF-Tissu'              = 'I:\Aa_MCF_Studio\MCF-Tissu'
+    'mcf-launcher'           = 'G:\MCF-Launcher'
 }
 $hote = 'mcf-build'   # alias de ~/.ssh/config (HostName, Port, User mcf-build, clé mcf_build_ed25519)
 $journaux = 'I:\Aa_MCF_Studio\orchestre\build-distant\journaux'
