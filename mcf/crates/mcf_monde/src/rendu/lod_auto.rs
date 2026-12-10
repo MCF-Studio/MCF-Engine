@@ -479,7 +479,7 @@ pub fn topologie(positions: &[[f32; 3]], indices: &[u32]) -> DiagTopologie {
         })
         .collect();
     let mut aretes: HashMap<(u32, u32), u32> = HashMap::new();
-    for t in indices.chunks_exact(3) {
+    for t in indices.as_chunks::<3>().0 {
         let [a, b, c] = [0, 1, 2].map(|k| soude.get(t[k] as usize).copied().unwrap_or(u32::MAX));
         for (u, v) in [(a, b), (b, c), (c, a)] {
             if u != v && u != u32::MAX && v != u32::MAX {
@@ -1018,7 +1018,7 @@ mod tests {
         let g = grille(16);
         let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
         m.insert_attribute(Mesh::ATTRIBUTE_POSITION, g.positions.clone());
-        m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, g.normales.clone().unwrap());
+        m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, g.normales.clone().unwrap_or_default());
         m.insert_indices(Indices::U32(g.indices.clone()));
         let d = diagnostiquer(&m);
         assert_eq!((d.triangles, d.refus), (512, None));
