@@ -33,6 +33,7 @@ use mcf_geo::{Maillage, P2, polygone};
 
 use crate::distances::{Categorie, Distances, FIN_DECOR_MAX_M, bandes};
 
+use super::mipmaps_modeles::{DossiersModeles, McfMipmapsModelesPlugin};
 use super::{MondeCharge, TerrainRendu, TerrainSet, lin_f, mipmaps, recentrer, tangente, tangente_sol};
 
 /// Distance au-delà de laquelle un bâtiment modélisé laisse place à son bloc (m).
@@ -374,14 +375,34 @@ pub struct McfBatiPlugin;
 
 impl Plugin for McfBatiPlugin {
     fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<McfMipmapsModelesPlugin>() {
+            app.add_plugins(McfMipmapsModelesPlugin);
+        }
         app.init_resource::<ReglagesBati>()
             .init_resource::<BatiJeu>()
             .add_systems(
                 Update,
-                (materiaux, completer_mipmaps, construire, synchroniser)
+                (
+                    dossiers_mipmaps.run_if(resource_changed::<ReglagesBati>),
+                    materiaux,
+                    completer_mipmaps,
+                    construire,
+                    synchroniser,
+                )
                     .chain()
                     .after(TerrainSet),
             );
+    }
+}
+
+/// Textures des modèles du bâti et du décor : mipmaps (E-41 c, [`McfMipmapsModelesPlugin`]).
+fn dossiers_mipmaps(reglages: Res<ReglagesBati>, mut dossiers: ResMut<DossiersModeles>) {
+    let d = DossiersModeles(vec![
+        reglages.dossier_batiments.clone(),
+        reglages.dossier_decor.clone(),
+    ]);
+    if *dossiers != d {
+        *dossiers = d;
     }
 }
 

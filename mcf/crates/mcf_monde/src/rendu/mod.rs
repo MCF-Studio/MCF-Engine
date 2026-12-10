@@ -9,6 +9,7 @@
 
 pub mod bati;
 mod maillage;
+pub mod mipmaps_modeles;
 pub mod revetement;
 mod terrain;
 
@@ -21,6 +22,7 @@ pub use maillage::{
     DecoupeMorceau, TUILE, echantillons, lin_f, maillage_morceau, maillage_morceau_3d, maillage_plan,
     morceaux_terrain, recentrer, rect_morceau, tangente, tangente_sol, teinte_terrain,
 };
+pub use mipmaps_modeles::{DossiersModeles, McfMipmapsModelesPlugin, MipmapsModeles};
 pub use revetement::{McfRevetementPlugin, ReglagesRevetement, RevetementJeu, mipmaps, tampon_routes};
 pub use terrain::{
     EmpriseTerrain, McfTerrainPlugin, MorceauGrossier, Oeil, PORTEE_FIN_M, SourceTerrain, TUILES_PAR_IMAGE,
