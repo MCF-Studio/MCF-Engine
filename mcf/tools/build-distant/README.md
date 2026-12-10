@@ -31,6 +31,11 @@ plus éditée : y recopier une version fusionnée.
 - Jeu (`MCF-Remember-this-life`) : `-Moteur <commit>` choisit le commit du moteur (défaut : `origin/main`,
   après un `git fetch origin main` qui ne touche ni la branche ni les fichiers de `G:\MCF-Engine`).
 - Studio (`MCF-Character-Studio`) : `-Tissu <commit>` choisit le commit de MCF-Tissu (défaut : `HEAD`).
+- Launcher (`mcf-launcher`, `G:\MCF-Launcher`, session `Launcher`) : Node 22 et pnpm sont dans `~/node` (installés par
+  `serveur/2-installer.sh`), dans le `PATH` de la commande. Exemple :
+  `-Depot mcf-launcher -Session Launcher -Commande 'pnpm install --frozen-lockfile && pnpm build'`. Sur un serveur
+  installé avant cet ajout : relancer `2-installer.sh`, `mcf-lancer` et `3-depots.sh` (étapes 4 et 5 de
+  `serveur/README.md`).
 - Journaux : local dans `I:\Aa_MCF_Studio\orchestre\build-distant\journaux\`, serveur dans `~/journaux/`.
 - **Job détaché** (`setsid nohup`) : un ssh coupé (PC en manque de mémoire, réseau) n'arrête pas le job. Le nom
   du run s'affiche au départ (`job détaché : <run>`). Reprendre le suivi :

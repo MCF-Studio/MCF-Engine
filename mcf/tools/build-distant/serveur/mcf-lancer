@@ -6,7 +6,7 @@
 set -euo pipefail
 ARGS_ORIG=("$@")
 
-DEPOTS=(MCF-Engine MCF-Remember-this-life MCF-Character-Studio MCF-Tissu)
+DEPOTS=(MCF-Engine MCF-Remember-this-life MCF-Character-Studio MCF-Tissu mcf-launcher)
 dossier_de() { # nom du dossier sur disque (les chemins relatifs des Cargo.toml en dépendent)
   case "$1" in
     MCF-Character-Studio) echo "MCF Character Studio" ;;
@@ -90,6 +90,8 @@ export CARGO_TARGET_DIR=~/cibles/$place/$depot
 export CARGO_BUILD_JOBS=16
 export CARGO_TERM_COLOR=never
 export PATH="$HOME/.cargo/bin:$PATH"
+# Node 22 et pnpm (launcher : vue-tsc, vite), installés par 2-installer.sh dans ~/node, s'ils sont là.
+[[ -x ~/node/bin/node ]] && export PATH="$HOME/node/bin:$PATH" COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 cd ~/arbres/$place/"$(dossier_de "$depot")"
 debut=$(date +%s)
 set +e
