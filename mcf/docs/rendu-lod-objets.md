@@ -92,3 +92,65 @@ cadrage et sur la même carte.
 `mcf/tools/budget-triangles/vues.txt` (cadrage et budget, fichier versionné) et échoue si une vue dépasse son budget.
 Budget de départ = mesure + 5 % ; après (b), le baisser au nouveau niveau. Elle tourne sur le serveur de build (les
 `.glb` ne sont pas dans git) : à lancer avant de fusionner un changement du rendu du bâti ou du décor.
+
+## LOD automatiques en cache (E-41 b) — spec
+
+But : moins de triangles au loin sans retoucher les `.glb`, sans allonger le chargement au 2e lancement, et une fin
+du petit décor qui suit la **taille à l'écran** (pas une distance fixe).
+
+**Quoi** (module `mcf_monde::rendu::lod_auto`, ajouté par `McfBatiPlugin`) :
+
+1. Quand la scène d'un modèle (bâtiment ou décor) est prête et que le modèle **n'a pas** de nœuds `_LOD1`… faits
+   main, chaque maillage (sauf `-col`, maillage à morph, moins de 256 triangles) demande ses LOD. Les `_LODn` faits
+   main restent prioritaires : ils gardent le chemin actuel (`bandes_lod`).
+2. Un maillage source (un même `AssetId<Mesh>`, partagé par toutes les copies du modèle) est simplifié **une
+   fois**, en tâche de fond (`AsyncComputeTaskPool`) : `meshopt` 0.7.0, `simplify_with_attributes_and_locks`
+   (normales pondérées 0,5 ; `LockBorder` : pas de fente entre deux primitives d'un même modèle ; coutures d'UV
+   gardées par meshopt). LOD1 = 50 % des triangles, LOD2 = 20 %, erreur relative au plus 5 %. Un niveau qui ne
+   gagne pas 15 % sur le précédent est abandonné.
+3. Chaque niveau est un nouveau `Mesh` (sommets compactés), partagé par toutes les copies : le regroupement
+   automatique de Bevy reste possible. Le maillage de chaque niveau est un enfant de l'entité du LOD0, avec son
+   matériau (même poignée).
+4. **Distance de passage** d'un niveau : la plus grande de (a) le seuil de la catégorie (tableau des budgets) et
+   (b) la distance où l'erreur géométrique du niveau (m, échelle du modèle comprise) fait moins de 1 pixel à
+   l'écran de référence (1080 lignes, champ vertical 45°, défaut de Bevy). Fondu croisé de `bandes_lod`. Un niveau
+   qui commence après la fin de l'objet est abandonné.
+5. **Fin du décor par taille à l'écran** : un objet du décor disparaît quand son diamètre fait moins de
+   `ReglagesBati::pixels_fin` pixels (défaut 8) à l'écran de référence : `fin = 2 r / (pixels × 2 tan(22,5°) /
+   1080)`, bornée entre 50 et 600 m, fondu de sortie = le plus petit de 80 m et 40 % de la fin. Exemple : cône
+   (r 0,3 m) ≈ 98 m, banc (r 1,2 m) ≈ 390 m, lampadaire (r 4,1 m) : 600 m. Un niveau de LOD qui commencerait dans
+   le fondu de sortie est abandonné. Les bâtiments gardent 1 400 m puis leur bloc.
+
+**Cache sur disque** (`ReglagesLod::cache` : dossier donné par l'hôte ; `None` = pas de cache, calcul à chaque
+lancement) :
+
+- Clé = SHA-256 de : version de l'algorithme (`VERSION_LOD`), réglages (cibles, erreur, poids), puis données du
+  maillage source (positions, normales, indices). Note : la consigne disait « SHA-256 du `.glb` ». La clé par
+  maillage change si et seulement si l'entrée de la simplification change, ne lit pas les textures, et partage le
+  résultat entre deux `.glb` qui portent le même maillage.
+- Fichier `<cache>/lod/<clé en hexadécimal>.lod` : en-tête (`MCFLOD`, version, nombre de sommets et d'indices de la
+  source), puis par niveau : erreur (m, échelle 1), nombre d'indices, indices `u32` (numérotation de la source).
+  Écriture dans un fichier temporaire, puis renommage : deux instances du jeu ne se gênent pas.
+- **Le cache est non fiable** (fichier local modifiable) : en-tête, version, tailles et chaque indice
+  (`< nombre de sommets`, multiple de 3, pas plus d'indices que la source) sont vérifiés. Un fichier refusé est
+  ignoré et refait. Aucun code n'est lu du cache : au pire une forme fausse à l'écran, jamais une exécution.
+- Dossier de cache illisible ou plein : le calcul se fait quand même, l'échec d'écriture va au journal (`warn!`).
+
+**Menaces et mesures** : cache altéré ou d'une autre version → validation stricte, version dans la clé et
+l'en-tête ; deux instances en même temps → écriture atomique par renommage ; disque plein → pas de cache, pas
+d'arrêt ; maillage énorme → simplification en tâche de fond (pas d'à-coup de l'image). Aucune donnée de joueur ni
+de client dans ce cache : rien à isoler entre clients.
+
+**Coût** : mémoire des maillages ≈ + 70 % pour les modèles simplifiés (LOD1 + LOD2), CPU et GPU. Une entité de
+plus par niveau et par maillage. Nouvelle crate : `meshopt` 0.7.0 (MIT OU Apache-2.0, code C++ compilé par `cc`) ;
+`sha2` est déjà dans l'arbre.
+
+**Mesures pour fermer (b)** (serveur, carte `97e8e265`, même commit du moteur) :
+
+- les 3 vues de `vues.txt` avant / après (CPU, passe principale) et les maillages visibles ;
+- temps de préparation des LOD au 1er lancement (cache vide) et au 2e (cache plein), relevés par `voir_monde`
+  (`--cache-lod <dossier>`) ;
+- planche LOD0 / LOD1 / LOD2 de 6 bâtiments (`voir_monde --forcer-lod n`), vue par Boss AVANT la fusion ;
+- puis `vues.txt` baissé au nouveau niveau (+ 5 %), garde verte.
+
+**Hors de (b)** : l'éditeur (`mcf_editor` : ses modèles restent en LOD0), les imposteurs, le HLOD par cellule.

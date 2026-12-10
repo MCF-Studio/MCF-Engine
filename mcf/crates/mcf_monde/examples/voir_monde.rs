@@ -5,7 +5,8 @@
 //! cargo run -p mcf_monde --features rendu --example voir_monde -- <dossier de carte> \
 //!     [--cible x,z] [--recul m] [--hauteur m] [--cap degrés] [--capture fichier.png] [--images n] \
 //!     [--assets dossier] [--bati tout|aucun|fiche:<texte>] [--sans-vsync] [--hors-ecran] [--sans-gpu] \
-//!     [--budget-triangles n]
+//!     [--budget-triangles n] [--cache-lod dossier] [--sans-lod] [--forcer-lod 0|1|2] [--pixels-fin p] \
+//!     [--diag-lod fichier.tsv]
 //! ```
 //!
 //! - La carte est ouverte en lecture seule (`Monde::ouvrir`, validation de `mcf_carte`) : rien n'est écrit.
@@ -34,13 +35,22 @@
 //!   capture ni de temps d'image utiles dans ce mode.
 //! - `--budget-triangles n` : à la mesure finale (capture, ou fin de `--sans-gpu`), code de sortie en erreur si les
 //!   triangles comptés sur le CPU dépassent `n`.
+//! - LOD automatiques (E-41 b, `mcf_monde::rendu::lod_auto`) : `--cache-lod` donne le dossier du cache (sans
+//!   lui : calcul à chaque lancement) ; `--sans-lod` les coupe (mesure « avant ») ; `--forcer-lod n` montre seulement
+//!   le niveau `n` de chaque maillage, à toute distance (planche de contrôle). La mesure attend que les LOD soient
+//!   posés et donne leur relevé (sources, cache, temps depuis le lancement).
+//! - `--diag-lod fichier.tsv` : quand les LOD sont prêts, écrit une ligne par maillage source (`lod_auto::diagnostiquer` :
+//!   refus, topologie soudée, raison d'arrêt de meshopt, variantes sans plafond d'erreur et sans `LockBorder`), avec le
+//!   nombre de copies posées et le chemin de l'asset. Aucun effet sur le rendu ni sur la mesure.
+//! - `--pixels-fin p` : fin du décor quand son diamètre fait moins de `p` pixels à l'écran de référence (défaut 8 ;
+//!   0 : fin à 600 m pour tout le décor, comme avant E-41 b).
 //! - Le relevé donne aussi les objets du décor prêts par catégorie d'affichage (`mcf_monde::distances`, E-41), et
 //!   les triangles de la passe principale comptés sur le CPU (`mcf_monde::rendu::budget`, sans les ombres : ne pas
 //!   les comparer aux triangles du GPU, qui comptent toutes les passes).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bevy::app::ScheduleRunnerPlugin;
@@ -63,10 +73,11 @@ use bevy::render::settings::WgpuSettings;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::window::{ExitCondition, PresentMode};
 use bevy::winit::WinitPlugin;
+use mcf_monde::distances::PIXELS_FIN_DEFAUT;
 use mcf_monde::rendu::budget::{BilanVue, bilan_camera};
 use mcf_monde::rendu::{
-    BatiJeu, FiltreBati, McfBatiPlugin, McfRevetementPlugin, McfTerrainPlugin, MondeCharge, Oeil,
-    ReglagesBati, RevetementJeu, TerrainRendu, TerrainSet, mipmaps,
+    BatiJeu, FiltreBati, LodAuto, McfBatiPlugin, McfRevetementPlugin, McfTerrainPlugin, MondeCharge, Oeil,
+    ReglagesBati, ReglagesLod, RevetementJeu, TerrainRendu, TerrainSet, lod_auto, mipmaps,
 };
 use mcf_monde::{Monde, Options};
 
@@ -86,7 +97,15 @@ struct Args {
     hors_ecran: bool,
     sans_gpu: bool,
     budget_triangles: Option<u64>,
+    cache_lod: Option<PathBuf>,
+    sans_lod: bool,
+    forcer_lod: Option<u8>,
+    pixels_fin: f32,
+    diag_lod: Option<PathBuf>,
 }
+
+/// Lancement du programme (temps de chargement des LOD, E-41 b).
+static LANCEMENT: OnceLock<Instant> = OnceLock::new();
 
 /// Largeur et hauteur de l'image du rendu `--hors-ecran` (celles de la fenêtre par défaut).
 const TAILLE_HORS_ECRAN: (u32, u32) = (1280, 720);
@@ -111,6 +130,11 @@ fn lire_args() -> Result<Args, String> {
         hors_ecran: false,
         sans_gpu: false,
         budget_triangles: None,
+        cache_lod: None,
+        sans_lod: false,
+        forcer_lod: None,
+        pixels_fin: PIXELS_FIN_DEFAUT,
+        diag_lod: None,
     };
     let nombre = |v: Option<String>, nom: &str| -> Result<f32, String> {
         v.ok_or(format!("{nom} : valeur attendue"))?
@@ -153,6 +177,19 @@ fn lire_args() -> Result<Args, String> {
                 let v = it.next().ok_or("--budget-triangles : nombre attendu")?;
                 a.budget_triangles = Some(v.parse().map_err(|_| "--budget-triangles : entier attendu")?);
             }
+            "--cache-lod" => a.cache_lod = Some(it.next().ok_or("--cache-lod : dossier attendu")?.into()),
+            "--sans-lod" => a.sans_lod = true,
+            "--forcer-lod" => {
+                let v = it.next().ok_or("--forcer-lod : 0, 1 ou 2 attendu")?;
+                a.forcer_lod = Some(
+                    v.parse::<u8>()
+                        .ok()
+                        .filter(|n| *n <= 2)
+                        .ok_or("--forcer-lod : 0, 1 ou 2 attendu")?,
+                );
+            }
+            "--diag-lod" => a.diag_lod = Some(it.next().ok_or("--diag-lod : fichier attendu")?.into()),
+            "--pixels-fin" => a.pixels_fin = nombre(it.next(), "--pixels-fin")?.max(0.0),
             autre if autre.starts_with("--") => return Err(format!("option inconnue : {autre}")),
             dossier => a.carte = dossier.into(),
         }
@@ -175,6 +212,7 @@ fn main() -> AppExit {
         }
     };
     let debut = Instant::now();
+    let _ = LANCEMENT.set(debut);
     let mut options = Options::default();
     if args.bati != FiltreBati::Aucun {
         options.racine_modeles = Some(args.assets.join("batiments"));
@@ -202,7 +240,13 @@ fn main() -> AppExit {
     );
     let reglages_bati = ReglagesBati {
         filtre: args.bati.clone(),
+        pixels_fin: args.pixels_fin,
         ..default()
+    };
+    let reglages_lod = ReglagesLod {
+        actif: !args.sans_lod,
+        cache: args.cache_lod.clone(),
+        forcer: args.forcer_lod,
     };
     let mut plugins = DefaultPlugins.set(AssetPlugin {
         file_path: args.assets.to_string_lossy().into_owned(),
@@ -257,13 +301,73 @@ fn main() -> AppExit {
         McfBatiPlugin,
     ))
     .insert_resource(reglages_bati)
+    .insert_resource(reglages_lod)
     .insert_resource(MondeCharge(Arc::new(monde)))
     .insert_resource(args)
     .init_resource::<Herbe>()
     .init_resource::<CibleRendu>()
     .add_systems(Startup, (scene, herbe))
-    .add_systems(Update, (oeil.before(TerrainSet), completer_mipmaps, mesure))
+    .add_systems(
+        Update,
+        (
+            oeil.before(TerrainSet),
+            completer_mipmaps,
+            diag_lod.before(mesure),
+            mesure,
+        ),
+    )
     .run()
+}
+
+/// `--diag-lod` : relevé des maillages sources des LOD automatiques, une fois, quand bâti et LOD sont prêts.
+fn diag_lod(
+    args: Res<Args>,
+    (bati, lods): (Res<BatiJeu>, Res<LodAuto>),
+    maillages: Res<Assets<Mesh>>,
+    serveur: Res<AssetServer>,
+    entites: Query<&Mesh3d>,
+    mut fait: Local<bool>,
+) {
+    let Some(chemin) = &args.diag_lod else {
+        return;
+    };
+    if *fait || !bati.pret() || !lods.pret() || lods.sources().next().is_none() {
+        return;
+    }
+    *fait = true;
+    let mut copies: HashMap<AssetId<Mesh>, usize> = HashMap::new();
+    for m in &entites {
+        *copies.entry(m.0.id()).or_default() += 1;
+    }
+    let mut lignes: Vec<(String, String)> = lods
+        .sources()
+        .map(|id| {
+            let nom = serveur
+                .get_path(id)
+                .map_or_else(|| format!("{id:?}"), |p| p.to_string());
+            let diag = maillages.get(id).map_or_else(
+                || "maillage absent".to_owned(),
+                |m| lod_auto::diagnostiquer(m).ligne(),
+            );
+            (nom, format!("{}\t{diag}", copies.get(&id).copied().unwrap_or(0)))
+        })
+        .collect();
+    lignes.sort();
+    let mut texte = format!("chemin\tcopies\t{}\n", lod_auto::ENTETE_DIAG);
+    for (nom, l) in &lignes {
+        texte.push_str(&format!("{}\t{l}\n", nom.replace('\t', " ")));
+    }
+    match std::fs::write(chemin, texte) {
+        Ok(()) => println!(
+            "diagnostic des LOD : {} maillages → {}",
+            lignes.len(),
+            chemin.display()
+        ),
+        Err(e) => eprintln!(
+            "diagnostic des LOD : écriture refusée ({}) : {e}",
+            chemin.display()
+        ),
+    }
 }
 
 /// Matériau du terrain nu : l'herbe de l'éditeur (`textures/herbe`, répétition 3 m), mipmaps calculées au
@@ -474,7 +578,8 @@ fn mesure(
     args: Res<Args>,
     revetement: Res<RevetementJeu>,
     terrain: Res<TerrainRendu>,
-    bati: Res<BatiJeu>,
+    // Un seul paramètre pour deux ressources : un système Bevy a 16 paramètres au plus.
+    (bati, lods): (Res<BatiJeu>, Res<LodAuto>),
     diagnostics: Option<Res<DiagnosticsStore>>,
     maillages: Query<(&ViewVisibility, &Mesh3d)>,
     cameras: Query<&VisibleEntities, With<Camera3d>>,
@@ -530,8 +635,20 @@ fn mesure(
         return;
     }
     // Modèles qui ne se chargent pas (fichier refusé par Bevy) : mesure quand même, au plus tard à 3 × `--images`.
-    let bati_pret = bati.pret() || *images >= args.images.saturating_mul(3);
+    // Les LOD automatiques comptent : la mesure attend qu'ils soient posés.
+    let bati_pret = (bati.pret() && lods.pret()) || *images >= args.images.saturating_mul(3);
     if *images >= args.images && revetement.pret() && bati_pret {
+        let depuis_lancement = |t: Option<Instant>| match (t, LANCEMENT.get()) {
+            (Some(t), Some(l)) => format!("{:.2} s", t.saturating_duration_since(*l).as_secs_f64()),
+            _ => "n/d".to_owned(),
+        };
+        println!(
+            "{} ; depuis le lancement : 1re demande de LOD à {}, dernier résultat à {}, mesure à {}",
+            lods.bilan(),
+            depuis_lancement(lods.debut()),
+            depuis_lancement(lods.fin()),
+            depuis_lancement(Some(Instant::now()))
+        );
         let cpu = bilan_cpu(&cameras, &entites, &assets_maillages);
         let budget_ok = args.budget_triangles.is_none_or(|b| cpu.triangles <= b);
         if let Some(b) = args.budget_triangles {
