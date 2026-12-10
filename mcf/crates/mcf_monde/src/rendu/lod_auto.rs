@@ -137,6 +137,11 @@ impl LodAuto {
         self.taches.is_empty() && self.attente == 0
     }
 
+    /// Maillages sources vus (avec ou sans LOD) : relevé `voir_monde --diag-lod`.
+    pub fn sources(&self) -> impl Iterator<Item = AssetId<Mesh>> + '_ {
+        self.prets.keys().copied()
+    }
+
     /// Instant de la première tâche lancée.
     pub fn debut(&self) -> Option<Instant> {
         self.debut
@@ -286,39 +291,16 @@ pub fn simplifier(s: &Source) -> Vec<NiveauSimplifie> {
     if n == 0 || s.indices.is_empty() {
         return Vec::new();
     }
-    let verrous = vec![false; n];
     let echelle = meshopt::simplify_scale_decoder(&s.positions);
-    let attributs: Vec<f32> = s.normales.iter().flatten().flatten().copied().collect();
-    let poids = [POIDS_NORMALE; 3];
     let mut niveaux = Vec::new();
     let mut precedent = s.indices.len();
     for part in CIBLES {
-        let cible = ((s.indices.len() / 3) as f32 * part) as usize * 3;
-        let mut erreur = 0.0f32;
-        let indices = if s.normales.is_some() {
-            meshopt::simplify_with_attributes_and_locks_decoder(
-                &s.indices,
-                &s.positions,
-                &attributs,
-                &poids,
-                std::mem::size_of::<[f32; 3]>(),
-                &verrous,
-                cible,
-                ERREUR_MAX,
-                meshopt::SimplifyOptions::LockBorder,
-                Some(&mut erreur),
-            )
-        } else {
-            meshopt::simplify_with_locks_decoder(
-                &s.indices,
-                &s.positions,
-                &verrous,
-                cible,
-                ERREUR_MAX,
-                meshopt::SimplifyOptions::LockBorder,
-                Some(&mut erreur),
-            )
-        };
+        let (indices, erreur) = un_niveau(
+            s,
+            cible_indices(s, part),
+            ERREUR_MAX,
+            meshopt::SimplifyOptions::LockBorder,
+        );
         let assez = (indices.len() as f32) <= (1.0 - GAIN_MIN) * precedent as f32;
         if indices.is_empty() || !indices.len().is_multiple_of(3) || !assez {
             break;
@@ -330,6 +312,312 @@ pub fn simplifier(s: &Source) -> Vec<NiveauSimplifie> {
         });
     }
     niveaux
+}
+
+/// Nombre d'indices visé pour la part `part` des triangles de la source.
+fn cible_indices(s: &Source, part: f32) -> usize {
+    ((s.indices.len() / 3) as f32 * part) as usize * 3
+}
+
+/// Un appel de meshopt depuis la source : indices obtenus et erreur relative (part de la taille du maillage).
+fn un_niveau(
+    s: &Source,
+    cible: usize,
+    erreur_max: f32,
+    options: meshopt::SimplifyOptions,
+) -> (Vec<u32>, f32) {
+    let verrous = vec![false; s.positions.len()];
+    let mut erreur = 0.0f32;
+    let indices = match &s.normales {
+        Some(normales) => {
+            let attributs: Vec<f32> = normales.iter().flatten().copied().collect();
+            meshopt::simplify_with_attributes_and_locks_decoder(
+                &s.indices,
+                &s.positions,
+                &attributs,
+                &[POIDS_NORMALE; 3],
+                std::mem::size_of::<[f32; 3]>(),
+                &verrous,
+                cible,
+                erreur_max,
+                options,
+                Some(&mut erreur),
+            )
+        }
+        None => meshopt::simplify_with_locks_decoder(
+            &s.indices,
+            &s.positions,
+            &verrous,
+            cible,
+            erreur_max,
+            options,
+            Some(&mut erreur),
+        ),
+    };
+    (indices, erreur)
+}
+
+// --- Diagnostic (E-41 b, sans effet sur le rendu)
+
+/// Pourquoi un maillage n'a pas de LOD automatique avant toute simplification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refus {
+    /// Pas une liste de triangles.
+    Topologie,
+    /// Cibles de morphose.
+    Morph,
+    /// Maillage à squelette.
+    Squelette,
+    /// Positions absentes ou pas en `f32 × 3`.
+    Positions,
+    /// Indices absents, hors des sommets, ou pas multiple de 3.
+    Indices,
+    /// Moins de [`MIN_TRIANGLES`] triangles.
+    Petit,
+}
+
+impl Refus {
+    /// Nom court (colonne du relevé).
+    pub fn nom(self) -> &'static str {
+        match self {
+            Refus::Topologie => "topologie",
+            Refus::Morph => "morph",
+            Refus::Squelette => "squelette",
+            Refus::Positions => "positions",
+            Refus::Indices => "indices",
+            Refus::Petit => "petit",
+        }
+    }
+}
+
+/// Pourquoi meshopt s'est arrêté avant la cible d'un niveau.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arret {
+    /// Cible de triangles atteinte.
+    Cible,
+    /// Plafond d'erreur ([`ERREUR_MAX`]) : sans lui, la cible est atteinte.
+    Erreur,
+    /// Topologie (bords verrouillés, coutures d'attributs) : même sans plafond d'erreur, la cible n'est pas atteinte.
+    Topologie,
+}
+
+impl Arret {
+    /// Nom court (colonne du relevé).
+    pub fn nom(self) -> &'static str {
+        match self {
+            Arret::Cible => "cible",
+            Arret::Erreur => "erreur",
+            Arret::Topologie => "topologie",
+        }
+    }
+}
+
+/// Diagnostic d'un niveau, calculé depuis la source (sans la coupe [`GAIN_MIN`] en chaîne).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiagNiveau {
+    /// Triangles visés.
+    pub cible: usize,
+    /// Triangles obtenus avec les réglages du rendu.
+    pub triangles: usize,
+    /// Erreur relative obtenue (part de la taille du maillage).
+    pub erreur: f32,
+    /// Raison de l'arrêt.
+    pub arret: Arret,
+    /// Triangles obtenus sans plafond d'erreur (bords verrouillés).
+    pub sans_plafond: usize,
+    /// Triangles obtenus sans `LockBorder` (même plafond d'erreur).
+    pub sans_verrou: usize,
+}
+
+/// Topologie d'un maillage, sommets soudés par position exacte (comme meshopt).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DiagTopologie {
+    /// Positions distinctes.
+    pub sommets_soudes: usize,
+    /// Arêtes d'un seul triangle (bord). 0 : maillage fermé.
+    pub aretes_bord: usize,
+    /// Arêtes de plus de deux triangles.
+    pub aretes_non_manifold: usize,
+    /// Positions sur une arête de bord.
+    pub sommets_bord: usize,
+    /// Positions portées par plusieurs sommets (couture de normales ou d'UV).
+    pub sommets_couture: usize,
+}
+
+/// Diagnostic d'un maillage : pourquoi il a (ou n'a pas) des LOD automatiques.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiagLod {
+    /// Sommets du maillage.
+    pub sommets: usize,
+    /// Triangles du maillage (0 si les indices manquent).
+    pub triangles: usize,
+    /// Refus avant simplification.
+    pub refus: Option<Refus>,
+    /// Topologie (si positions et indices sont lisibles).
+    pub topologie: Option<DiagTopologie>,
+    /// Niveaux 1 et 2 (maillages éligibles seulement).
+    pub niveaux: Vec<DiagNiveau>,
+    /// Niveaux gardés par [`simplifier`] (coupe [`GAIN_MIN`] comprise) : ce que le rendu montre.
+    pub gardes: usize,
+}
+
+/// Topologie d'une liste de triangles (positions soudées).
+pub fn topologie(positions: &[[f32; 3]], indices: &[u32]) -> DiagTopologie {
+    let mut ids: HashMap<[u32; 3], u32> = HashMap::new();
+    let mut porteurs: Vec<u32> = Vec::new();
+    let soude: Vec<u32> = positions
+        .iter()
+        .map(|p| {
+            let cle = p.map(f32::to_bits);
+            let suivant = ids.len() as u32;
+            let id = *ids.entry(cle).or_insert(suivant);
+            if id as usize == porteurs.len() {
+                porteurs.push(0);
+            }
+            porteurs[id as usize] += 1;
+            id
+        })
+        .collect();
+    let mut aretes: HashMap<(u32, u32), u32> = HashMap::new();
+    for t in indices.chunks_exact(3) {
+        let [a, b, c] = [0, 1, 2].map(|k| soude.get(t[k] as usize).copied().unwrap_or(u32::MAX));
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            if u != v && u != u32::MAX && v != u32::MAX {
+                *aretes.entry((u.min(v), u.max(v))).or_default() += 1;
+            }
+        }
+    }
+    let mut sur_bord = vec![false; porteurs.len()];
+    let mut d = DiagTopologie {
+        sommets_soudes: porteurs.len(),
+        sommets_couture: porteurs.iter().filter(|&&n| n > 1).count(),
+        ..default()
+    };
+    for (&(u, v), &n) in &aretes {
+        if n == 1 {
+            d.aretes_bord += 1;
+            sur_bord[u as usize] = true;
+            sur_bord[v as usize] = true;
+        } else if n > 2 {
+            d.aretes_non_manifold += 1;
+        }
+    }
+    d.sommets_bord = sur_bord.iter().filter(|&&b| b).count();
+    d
+}
+
+/// Diagnostic d'un maillage (relevé `voir_monde --diag-lod`). Refait les appels de meshopt du rendu, plus deux
+/// variantes (sans plafond d'erreur, sans `LockBorder`) pour nommer la cause d'un arrêt. Aucun effet sur le rendu.
+pub fn diagnostiquer(m: &Mesh) -> DiagLod {
+    let sommets = m.count_vertices();
+    let indices: Option<Vec<u32>> = m
+        .try_indices_option()
+        .ok()
+        .flatten()
+        .and_then(|i| i.iter().map(|x| u32::try_from(x).ok()).collect());
+    let mut d = DiagLod {
+        sommets,
+        triangles: indices.as_ref().map_or(0, |i| i.len() / 3),
+        refus: None,
+        topologie: None,
+        niveaux: Vec::new(),
+        gardes: 0,
+    };
+    let positions = match m.try_attribute_option(Mesh::ATTRIBUTE_POSITION) {
+        Ok(Some(VertexAttributeValues::Float32x3(p))) => Some(p),
+        _ => None,
+    };
+    if let (Some(p), Some(i)) = (positions, &indices)
+        && i.iter().all(|&x| (x as usize) < p.len())
+    {
+        d.topologie = Some(topologie(p, i));
+    }
+    let source = Source::du_maillage(m);
+    d.refus = match &source {
+        Some(_) => None,
+        None if m.primitive_topology() != PrimitiveTopology::TriangleList => Some(Refus::Topologie),
+        None if m.try_has_morph_targets().unwrap_or(false) => Some(Refus::Morph),
+        None if matches!(m.try_attribute_option(Mesh::ATTRIBUTE_JOINT_INDEX), Ok(Some(_))) => {
+            Some(Refus::Squelette)
+        }
+        None if positions.is_none() => Some(Refus::Positions),
+        None if d.topologie.is_none() || indices.as_ref().is_none_or(|i| !i.len().is_multiple_of(3)) => {
+            Some(Refus::Indices)
+        }
+        None => Some(Refus::Petit),
+    };
+    let Some(s) = source else {
+        return d;
+    };
+    for part in CIBLES {
+        let cible = cible_indices(&s, part);
+        let (obtenus, erreur) = un_niveau(&s, cible, ERREUR_MAX, meshopt::SimplifyOptions::LockBorder);
+        let (libre, _) = un_niveau(&s, cible, f32::MAX, meshopt::SimplifyOptions::LockBorder);
+        let (sans_verrou, _) = un_niveau(&s, cible, ERREUR_MAX, meshopt::SimplifyOptions::None);
+        let arret = if obtenus.len() <= cible {
+            Arret::Cible
+        } else if libre.len() <= cible {
+            Arret::Erreur
+        } else {
+            Arret::Topologie
+        };
+        d.niveaux.push(DiagNiveau {
+            cible: cible / 3,
+            triangles: obtenus.len() / 3,
+            erreur,
+            arret,
+            sans_plafond: libre.len() / 3,
+            sans_verrou: sans_verrou.len() / 3,
+        });
+    }
+    d.gardes = simplifier(&s).len();
+    d
+}
+
+/// En-tête des lignes de [`DiagLod::ligne`] (séparateur : tabulation).
+pub const ENTETE_DIAG: &str = "sommets\ttriangles\trefus\tsoudes\taretes_bord\tsommets_bord\tpart_bord\tcouture\t\
+    part_couture\tnon_manifold\tgardes\tlod1_cible\tlod1_tri\tlod1_err\tlod1_arret\tlod1_sans_plafond\t\
+    lod1_sans_verrou\tlod2_cible\tlod2_tri\tlod2_err\tlod2_arret\tlod2_sans_plafond\tlod2_sans_verrou";
+
+impl DiagLod {
+    /// Une ligne du relevé (colonnes de [`ENTETE_DIAG`]).
+    pub fn ligne(&self) -> String {
+        let mut c = vec![
+            self.sommets.to_string(),
+            self.triangles.to_string(),
+            self.refus.map_or("-", Refus::nom).to_owned(),
+        ];
+        match &self.topologie {
+            Some(t) => {
+                let part = |n: usize| format!("{:.3}", n as f32 / t.sommets_soudes.max(1) as f32);
+                c.extend([
+                    t.sommets_soudes.to_string(),
+                    t.aretes_bord.to_string(),
+                    t.sommets_bord.to_string(),
+                    part(t.sommets_bord),
+                    t.sommets_couture.to_string(),
+                    part(t.sommets_couture),
+                    t.aretes_non_manifold.to_string(),
+                ]);
+            }
+            None => c.extend(std::iter::repeat_n("-".to_owned(), 7)),
+        }
+        c.push(self.gardes.to_string());
+        for k in 0..CIBLES.len() {
+            match self.niveaux.get(k) {
+                Some(n) => c.extend([
+                    n.cible.to_string(),
+                    n.triangles.to_string(),
+                    format!("{:.4}", n.erreur),
+                    n.arret.nom().to_owned(),
+                    n.sans_plafond.to_string(),
+                    n.sans_verrou.to_string(),
+                ]),
+                None => c.extend(std::iter::repeat_n("-".to_owned(), 6)),
+            }
+        }
+        c.join("\t")
+    }
 }
 
 /// Octets d'un fichier du cache : en-tête, puis par niveau l'erreur, le nombre d'indices et les indices (petit-boutiste).
@@ -705,6 +993,47 @@ mod tests {
             positions,
             indices,
         }
+    }
+
+    #[test]
+    fn topologie_ouverte_et_fermee() {
+        // Grille 4 × 4 : 16 arêtes de bord, 16 positions sur le bord, aucune couture.
+        let g = grille(4);
+        let t = topologie(&g.positions, &g.indices);
+        assert_eq!((t.sommets_soudes, t.aretes_bord, t.sommets_bord), (25, 16, 16));
+        assert_eq!((t.sommets_couture, t.aretes_non_manifold), (0, 0));
+        // Tétraèdre à sommets dupliqués par face (normales plates) : fermé, 4 positions en couture.
+        let coins = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let faces = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+        let positions: Vec<[f32; 3]> = faces.iter().flatten().map(|&k| coins[k]).collect();
+        let indices: Vec<u32> = (0..12).collect();
+        let t = topologie(&positions, &indices);
+        assert_eq!((t.sommets_soudes, t.aretes_bord, t.sommets_bord), (4, 0, 0));
+        assert_eq!(t.sommets_couture, 4);
+    }
+
+    #[test]
+    fn diagnostic_d_une_grille() {
+        // Grille plane de 512 triangles : éligible, ouverte ; le diagnostic donne une ligne complète.
+        let g = grille(16);
+        let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, g.positions.clone());
+        m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, g.normales.clone().unwrap());
+        m.insert_indices(Indices::U32(g.indices.clone()));
+        let d = diagnostiquer(&m);
+        assert_eq!((d.triangles, d.refus), (512, None));
+        assert_eq!(d.topologie.as_ref().map(|t| t.aretes_bord), Some(64));
+        assert_eq!(d.niveaux.len(), 2);
+        assert_eq!(d.gardes, simplifier(&g).len());
+        assert_eq!(d.ligne().split('\t').count(), ENTETE_DIAG.split('\t').count());
+        // Petit maillage : refusé, sans niveau.
+        let p = grille(4);
+        let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, p.positions);
+        m.insert_indices(Indices::U32(p.indices));
+        let d = diagnostiquer(&m);
+        assert_eq!((d.refus, d.niveaux.len()), (Some(Refus::Petit), 0));
+        assert_eq!(d.ligne().split('\t').count(), ENTETE_DIAG.split('\t').count());
     }
 
     #[test]

@@ -5,7 +5,8 @@
 //! cargo run -p mcf_monde --features rendu --example voir_monde -- <dossier de carte> \
 //!     [--cible x,z] [--recul m] [--hauteur m] [--cap degrés] [--capture fichier.png] [--images n] \
 //!     [--assets dossier] [--bati tout|aucun|fiche:<texte>] [--sans-vsync] [--hors-ecran] [--sans-gpu] \
-//!     [--budget-triangles n] [--cache-lod dossier] [--sans-lod] [--forcer-lod 0|1|2] [--pixels-fin p]
+//!     [--budget-triangles n] [--cache-lod dossier] [--sans-lod] [--forcer-lod 0|1|2] [--pixels-fin p] \
+//!     [--diag-lod fichier.tsv]
 //! ```
 //!
 //! - La carte est ouverte en lecture seule (`Monde::ouvrir`, validation de `mcf_carte`) : rien n'est écrit.
@@ -38,13 +39,16 @@
 //!   lui : calcul à chaque lancement) ; `--sans-lod` les coupe (mesure « avant ») ; `--forcer-lod n` montre seulement
 //!   le niveau `n` de chaque maillage, à toute distance (planche de contrôle). La mesure attend que les LOD soient
 //!   posés et donne leur relevé (sources, cache, temps depuis le lancement).
+//! - `--diag-lod fichier.tsv` : quand les LOD sont prêts, écrit une ligne par maillage source (`lod_auto::diagnostiquer` :
+//!   refus, topologie soudée, raison d'arrêt de meshopt, variantes sans plafond d'erreur et sans `LockBorder`), avec le
+//!   nombre de copies posées et le chemin de l'asset. Aucun effet sur le rendu ni sur la mesure.
 //! - `--pixels-fin p` : fin du décor quand son diamètre fait moins de `p` pixels à l'écran de référence (défaut 8 ;
 //!   0 : fin à 600 m pour tout le décor, comme avant E-41 b).
 //! - Le relevé donne aussi les objets du décor prêts par catégorie d'affichage (`mcf_monde::distances`, E-41), et
 //!   les triangles de la passe principale comptés sur le CPU (`mcf_monde::rendu::budget`, sans les ombres : ne pas
 //!   les comparer aux triangles du GPU, qui comptent toutes les passes).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -73,7 +77,7 @@ use mcf_monde::distances::PIXELS_FIN_DEFAUT;
 use mcf_monde::rendu::budget::{BilanVue, bilan_camera};
 use mcf_monde::rendu::{
     BatiJeu, FiltreBati, LodAuto, McfBatiPlugin, McfRevetementPlugin, McfTerrainPlugin, MondeCharge, Oeil,
-    ReglagesBati, ReglagesLod, RevetementJeu, TerrainRendu, TerrainSet, mipmaps,
+    ReglagesBati, ReglagesLod, RevetementJeu, TerrainRendu, TerrainSet, lod_auto, mipmaps,
 };
 use mcf_monde::{Monde, Options};
 
@@ -97,6 +101,7 @@ struct Args {
     sans_lod: bool,
     forcer_lod: Option<u8>,
     pixels_fin: f32,
+    diag_lod: Option<PathBuf>,
 }
 
 /// Lancement du programme (temps de chargement des LOD, E-41 b).
@@ -129,6 +134,7 @@ fn lire_args() -> Result<Args, String> {
         sans_lod: false,
         forcer_lod: None,
         pixels_fin: PIXELS_FIN_DEFAUT,
+        diag_lod: None,
     };
     let nombre = |v: Option<String>, nom: &str| -> Result<f32, String> {
         v.ok_or(format!("{nom} : valeur attendue"))?
@@ -182,6 +188,7 @@ fn lire_args() -> Result<Args, String> {
                         .ok_or("--forcer-lod : 0, 1 ou 2 attendu")?,
                 );
             }
+            "--diag-lod" => a.diag_lod = Some(it.next().ok_or("--diag-lod : fichier attendu")?.into()),
             "--pixels-fin" => a.pixels_fin = nombre(it.next(), "--pixels-fin")?.max(0.0),
             autre if autre.starts_with("--") => return Err(format!("option inconnue : {autre}")),
             dossier => a.carte = dossier.into(),
@@ -300,8 +307,54 @@ fn main() -> AppExit {
     .init_resource::<Herbe>()
     .init_resource::<CibleRendu>()
     .add_systems(Startup, (scene, herbe))
-    .add_systems(Update, (oeil.before(TerrainSet), completer_mipmaps, mesure))
+    .add_systems(
+        Update,
+        (oeil.before(TerrainSet), completer_mipmaps, diag_lod.before(mesure), mesure),
+    )
     .run()
+}
+
+/// `--diag-lod` : relevé des maillages sources des LOD automatiques, une fois, quand bâti et LOD sont prêts.
+fn diag_lod(
+    args: Res<Args>,
+    (bati, lods): (Res<BatiJeu>, Res<LodAuto>),
+    maillages: Res<Assets<Mesh>>,
+    serveur: Res<AssetServer>,
+    entites: Query<&Mesh3d>,
+    mut fait: Local<bool>,
+) {
+    let Some(chemin) = &args.diag_lod else {
+        return;
+    };
+    if *fait || !bati.pret() || !lods.pret() || lods.sources().next().is_none() {
+        return;
+    }
+    *fait = true;
+    let mut copies: HashMap<AssetId<Mesh>, usize> = HashMap::new();
+    for m in &entites {
+        *copies.entry(m.0.id()).or_default() += 1;
+    }
+    let mut lignes: Vec<(String, String)> = lods
+        .sources()
+        .map(|id| {
+            let nom = serveur
+                .get_path(id)
+                .map_or_else(|| format!("{id:?}"), |p| p.to_string());
+            let diag = maillages
+                .get(id)
+                .map_or_else(|| "maillage absent".to_owned(), |m| lod_auto::diagnostiquer(m).ligne());
+            (nom, format!("{}\t{diag}", copies.get(&id).copied().unwrap_or(0)))
+        })
+        .collect();
+    lignes.sort();
+    let mut texte = format!("chemin\tcopies\t{}\n", lod_auto::ENTETE_DIAG);
+    for (nom, l) in &lignes {
+        texte.push_str(&format!("{}\t{l}\n", nom.replace('\t', " ")));
+    }
+    match std::fs::write(chemin, texte) {
+        Ok(()) => println!("diagnostic des LOD : {} maillages → {}", lignes.len(), chemin.display()),
+        Err(e) => eprintln!("diagnostic des LOD : écriture refusée ({}) : {e}", chemin.display()),
+    }
 }
 
 /// Matériau du terrain nu : l'herbe de l'éditeur (`textures/herbe`, répétition 3 m), mipmaps calculées au
