@@ -703,6 +703,13 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         marqueurs::MarqueursPlugin,
     ))
     .add_plugins(sons::SonsPlugin)
+    // Mipmaps des textures des modèles posés (bâtiments, décor) : sans elles, moiré au loin (E-41 c, même plugin que
+    // le jeu).
+    .insert_resource(mcf_monde::rendu::DossiersModeles(vec![
+        modeles::DOSSIER.into(),
+        bibliotheque::DOSSIER.into(),
+    ]))
+    .add_plugins(mcf_monde::rendu::McfMipmapsModelesPlugin)
     .add_plugins((
         sol_peint::SolPeintPlugin,
         fonds_marins::FondsMarinsPlugin,
