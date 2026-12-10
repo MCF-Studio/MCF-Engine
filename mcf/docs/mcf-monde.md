@@ -374,7 +374,13 @@ avec **son** index ; le client s'en sert pour la prédiction et l'affichage, san
   Le jeu tient l'état et l'ajoute à ses collisions.
 - **Modèle sans `-col` fixe** : rangé **en bloc** (empreinte × hauteur, comme l'étape a) plutôt que sans collision ;
   liste dans `Monde::modeles_en_bloc()`. Sur la carte du jeu : les 4 maisons « Panics » (aucun `-col`) ; à signaler
-  au jeu (asset à compléter).
+  au jeu (asset à compléter). **E-42 (2026-12-10)** : le rendu suit la même règle. Une fiche dont le modèle n'a
+  aucun `-col` fixe (porte ou volet seuls, ou aucun `-col`) n'est **jamais dessinée en modèle** : `Monde::en_modele`
+  est faux, le bâtiment est dessiné en **bloc plein**, comme sa collision. Avant E-42, le modèle était dessiné sur
+  un bloc de collision invisible. Liste des fiches : `Monde::fiches_en_bloc()` ; le rendu du jeu
+  (`rendu::bati`) en fait un avertissement par fiche au chargement, et le serveur peut lire la même liste. Tests :
+  `fiche_sans_col_en_bloc`, `dessine_si_et_seulement_si_collision`. Corriger l'asset (ajouter ses `-col`) rend le
+  modèle sans autre changement.
 - **Cavité** : un `-col` dont un point descend à plus de 0,5 m sous le sol de son modèle (`PROFONDEUR_CAVITE_M`,
   règle `PROFONDEUR_TROU` du noyau). Le terrain est percé là où son triangle a son centre au-dessus d'un sol de la
   cavité. Écart avec le noyau : il perce par les contours ouverts du maillage au plan y = 0 (sol plat) ; ici le

@@ -907,9 +907,20 @@ fn parcourir_grille(
 /// Le bâtiment prend-il la forme de son modèle (sinon : son bloc, empreinte × hauteur) ? Règle commune au dessin
 /// (`rendu::bati`, par [`crate::Monde::en_modele`]) et à cet index : ce qui est dessiné a une collision, et ce qui a
 /// une collision est dessiné. Sans bibliothèque de modèles (`avec_modeles` faux), un bâtiment modélisé est un bloc
-/// plein, dessiné et rangé dans l'index : aucun intérieur n'est chargé, il n'y a rien à visiter.
-pub(crate) fn en_modele(b: &Batiment, avec_modeles: bool) -> bool {
-    avec_modeles && b.modele.is_some()
+/// plein, dessiné et rangé dans l'index : aucun intérieur n'est chargé, il n'y a rien à visiter. E-42 : une fiche
+/// de `fiches_en_bloc` (modèle sans `-col` fixe, [`a_col_fixe`]) n'est jamais dessinée en modèle : son bâtiment
+/// est un bloc plein, dessiné et rangé dans l'index (sinon on traverserait le modèle dessiné).
+pub(crate) fn en_modele(b: &Batiment, avec_modeles: bool, fiches_en_bloc: &BTreeSet<String>) -> bool {
+    avec_modeles
+        && b.modele
+            .as_ref()
+            .is_some_and(|m| !fiches_en_bloc.contains(&m.fiche))
+}
+
+/// Le modèle a-t-il au moins un maillage `-col` fixe (pas une porte ni un volet) non vide ? Sans lui, le bâtiment
+/// est un bloc plein (E-42, [`en_modele`]).
+pub(crate) fn a_col_fixe(cols: &[MaillageCol]) -> bool {
+    cols.iter().any(|col| !col.ouvrant && !col.triangles.is_empty())
 }
 
 impl Collisions {
@@ -958,8 +969,9 @@ impl Collisions {
             let (fiche, cols) = fiche.ok_or_else(|| err(format!("fiche {:?} non chargée", pose.fiche)))?;
             let pose = Pose::de(pose, fiche, b, terrain);
             let source = SourceSol::Batiment(*id);
-            if !cols.iter().any(|col| !col.ouvrant && !col.triangles.is_empty()) {
-                // Modèle sans `-col` fixe : le bloc plutôt que rien (on ne traverse pas les murs).
+            if !a_col_fixe(cols) {
+                // Modèle sans `-col` fixe : le bloc plutôt que rien (on ne traverse pas les murs) ; le rendu dessine
+                // aussi ce bloc, pas le modèle (E-42, `en_modele`).
                 triangles_bati(*id, b, terrain, &mut aj).map_err(err)?;
                 c.modeles_en_bloc.push(*id);
                 continue;
@@ -1795,6 +1807,7 @@ mod tests {
             .expect("index")
         };
         let (avec, sans) = (construire(Some(&modeles)), construire(None));
+        let en_bloc = modeles.fiches_en_bloc();
         for (c, avec_modeles) in [(&avec, true), (&sans, false)] {
             let mut dans_l_index = batiments_dans_l_index(c);
             for (id, b) in &batiments {
@@ -1803,7 +1816,7 @@ mod tests {
                     dessine,
                     dans_l_index.remove(id),
                     "bâtiment {id} (bibliothèque : {avec_modeles}, en modèle : {})",
-                    en_modele(b, avec_modeles)
+                    en_modele(b, avec_modeles, &en_bloc)
                 );
             }
             assert!(
@@ -1811,8 +1824,16 @@ mod tests {
                 "collision sans bâtiment : {dans_l_index:?}"
             );
         }
+        // Avec bibliothèque : « vide » (porte seulement) est un bloc au rendu comme dans l'index (E-42).
+        let en_modele_avec: Vec<Id> = batiments
+            .iter()
+            .filter(|(_, b)| en_modele(b, true, &en_bloc))
+            .map(|(id, _)| *id)
+            .collect();
+        assert_eq!(en_modele_avec, vec![Id(20), Id(21)]);
+        assert_eq!(avec.modeles_en_bloc(), &[Id(22)]);
         // Sans bibliothèque : quatre blocs pleins (toit 2 + murs 8 triangles chacun), aucune porte, aucun modèle.
-        assert!(batiments.values().all(|b| !en_modele(b, false)));
+        assert!(batiments.values().all(|b| !en_modele(b, false, &BTreeSet::new())));
         assert_eq!(sans.nb_triangles(), 4 * 10);
         assert!(sans.ouvrants().is_empty() && sans.modeles_en_bloc().is_empty());
         // Le joueur ne traverse plus le bloc dessiné de la « piece » : toit trouvé au-dessus, mur trouvé de côté.
@@ -1825,6 +1846,50 @@ mod tests {
             .expect("mur du bloc");
         assert_eq!(i.source, SourceSol::Batiment(Id(20)));
         assert!((i.t - 3.0).abs() < 1e-9, "{i:?}");
+    }
+
+    /// E-42 : une fiche dont le modèle n'a aucun `-col` est un bloc plein (dessiné et rangé dans l'index) ; une fiche
+    /// avec un `-col` fixe garde son modèle.
+    #[test]
+    fn fiche_sans_col_en_bloc() {
+        let t = terrain();
+        let mut fiches = BTreeMap::new();
+        fiches.insert("nu".to_string(), (fiche("nu", [0.0, 0.0]), Arc::new(Vec::new())));
+        fiches.insert(
+            "cave".to_string(),
+            (
+                fiche("cave", [0.0, 0.0]),
+                Arc::new(vec![col("Cave-col", None, piece(0.0, 0.0, -3.0))]),
+            ),
+        );
+        let modeles = Modeles::depuis(fiches);
+        let en_bloc = modeles.fiches_en_bloc();
+        assert_eq!(en_bloc, BTreeSet::from(["nu".to_string()]));
+        let mut batiments = BTreeMap::new();
+        batiments.insert(Id(30), modelise(carre(28.0, -32.0), "nu", 0.0));
+        batiments.insert(Id(31), modelise(carre(-36.0, 30.0), "cave", 0.0));
+        assert!(
+            !en_modele(&batiments[&Id(30)], true, &en_bloc),
+            "sans -col : bloc"
+        );
+        assert!(
+            en_modele(&batiments[&Id(31)], true, &en_bloc),
+            "avec -col : modèle"
+        );
+        let c = Collisions::construire(
+            &t,
+            32.0,
+            (4, 4),
+            &BTreeMap::new(),
+            &batiments,
+            Some(&modeles),
+            &Limites::default(),
+        )
+        .expect("index");
+        assert_eq!(c.modeles_en_bloc(), &[Id(30)]);
+        // Le bloc dessiné a sa collision : toit trouvé au-dessus.
+        let (_, _, s, _) = c.sol_sous(&t, [28.0, 100.0, -32.0], 200.0).expect("toit du bloc");
+        assert_eq!(s, SourceSol::Batiment(Id(30)));
     }
 
     #[test]

@@ -81,6 +81,16 @@ impl Modeles {
         self.fiches.get(id)
     }
 
+    /// Fiches dont le modèle n'a aucun `-col` fixe (E-42) : leurs bâtiments sont des blocs pleins, au rendu comme
+    /// dans l'index des collisions ([`crate::collisions::en_modele`]).
+    pub(crate) fn fiches_en_bloc(&self) -> BTreeSet<String> {
+        self.fiches
+            .iter()
+            .filter(|(_, (_, cols))| !crate::collisions::a_col_fixe(cols))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// Fiches lues (celles de la carte), sans leurs maillages : gardées par le monde pour le rendu (B-05).
     pub(crate) fn fiches(&self) -> BTreeMap<String, Fiche> {
         self.fiches

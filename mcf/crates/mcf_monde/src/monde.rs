@@ -200,6 +200,8 @@ pub struct Monde {
     fiches: BTreeMap<String, Fiche>,
     /// Construit avec [`Options::racine_modeles`] (bibliothèque de modèles de bâtiments).
     avec_modeles: bool,
+    /// Fiches dont le modèle n'a aucun `-col` fixe : bâtiments en bloc plein (E-42).
+    fiches_en_bloc: BTreeSet<String>,
     modeles_decor: crate::decor::ModelesDecor,
     revision: u64,
 }
@@ -357,6 +359,7 @@ impl Monde {
         .map_err(ErreurMonde::Circulation)?;
         let avec_modeles = modeles.is_some();
         let fiches = modeles.as_ref().map(|m| m.fiches()).unwrap_or_default();
+        let fiches_en_bloc = modeles.as_ref().map(|m| m.fiches_en_bloc()).unwrap_or_default();
         let modeles_decor = match &options.racine_decor {
             Some(racine) => crate::decor::charger(racine, carte.decor.values().map(|o| o.modele.as_str()))
                 .map_err(ErreurMonde::Decor)?,
@@ -380,6 +383,7 @@ impl Monde {
             decor: carte.decor.clone(),
             fiches,
             avec_modeles,
+            fiches_en_bloc,
             modeles_decor,
             revision: REVISION.fetch_add(1, Ordering::Relaxed) + 1,
         })
@@ -502,10 +506,17 @@ impl Monde {
     }
 
     /// Le bâtiment prend-il la forme de son modèle (sinon : son bloc) ? Vrai seulement pour un bâtiment modélisé
-    /// dans un monde construit avec [`Options::racine_modeles`]. Le rendu et l'index des collisions suivent la même
-    /// règle : un bloc dessiné est aussi un bloc plein dans l'index, un modèle dessiné a les collisions de ses `-col`.
+    /// dans un monde construit avec [`Options::racine_modeles`], dont la fiche a au moins un `-col` fixe (E-42 :
+    /// sinon, bloc plein). Le rendu et l'index des collisions suivent la même règle : un bloc dessiné est aussi un
+    /// bloc plein dans l'index, un modèle dessiné a les collisions de ses `-col`.
     pub fn en_modele(&self, b: &Batiment) -> bool {
-        crate::collisions::en_modele(b, self.avec_modeles)
+        crate::collisions::en_modele(b, self.avec_modeles, &self.fiches_en_bloc)
+    }
+
+    /// Fiches de la carte dont le modèle n'a aucun `-col` fixe (E-42) : leurs bâtiments sont dessinés et rangés en
+    /// bloc plein. L'hôte (client, serveur) en fait un avertissement au chargement, une fois par fiche.
+    pub fn fiches_en_bloc(&self) -> &BTreeSet<String> {
+        &self.fiches_en_bloc
     }
 
     /// Chemin du modèle de décor `modele` (identifiant de la bibliothèque), relatif au dossier
