@@ -19,6 +19,7 @@ mod circulation;
 mod collisions;
 mod commun;
 mod decor;
+pub mod distances;
 mod eau;
 pub mod glb;
 mod marqueurs;

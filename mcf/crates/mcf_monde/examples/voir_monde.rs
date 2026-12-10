@@ -4,7 +4,7 @@
 //! ```text
 //! cargo run -p mcf_monde --features rendu --example voir_monde -- <dossier de carte> \
 //!     [--cible x,z] [--recul m] [--hauteur m] [--cap degrés] [--capture fichier.png] [--images n] \
-//!     [--assets dossier] [--bati tout|aucun|fiche:<texte>]
+//!     [--assets dossier] [--bati tout|aucun|fiche:<texte>] [--sans-vsync]
 //! ```
 //!
 //! - La carte est ouverte en lecture seule (`Monde::ouvrir`, validation de `mcf_carte`) : rien n'est écrit.
@@ -21,6 +21,10 @@
 //! - `--bati` : `tout` (défaut), `aucun` (ni blocs ni modèles : le monde est ouvert sans les modèles), ou
 //!   `fiche:<texte>` (seulement les bâtiments modélisés dont la fiche contient le texte, sans décor : mesure d'une
 //!   famille de modèles seule).
+//! - `--sans-vsync` : présentation sans synchronisation verticale (`PresentMode::AutoNoVsync`). Sans elle, le temps
+//!   d'image ne descend pas sous la période de l'écran (6,94 ms à 144 Hz) : mesure fausse dès que le rendu est plus
+//!   rapide (E-41).
+//! - Le relevé donne aussi les objets du décor prêts par catégorie d'affichage (`mcf_monde::distances`, E-41).
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -39,6 +43,7 @@ use bevy::prelude::*;
 use bevy::render::diagnostic::RenderDiagnosticsPlugin;
 use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use bevy::window::PresentMode;
 use mcf_monde::rendu::{
     BatiJeu, FiltreBati, McfBatiPlugin, McfRevetementPlugin, McfTerrainPlugin, MondeCharge, Oeil,
     ReglagesBati, RevetementJeu, TerrainRendu, TerrainSet, mipmaps,
@@ -57,6 +62,7 @@ struct Args {
     images: u32,
     assets: PathBuf,
     bati: FiltreBati,
+    sans_vsync: bool,
 }
 
 fn lire_args() -> Result<Args, String> {
@@ -71,6 +77,7 @@ fn lire_args() -> Result<Args, String> {
         images: 600,
         assets: PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../mcf_editor/assets")),
         bati: FiltreBati::Tout,
+        sans_vsync: false,
     };
     let nombre = |v: Option<String>, nom: &str| -> Result<f32, String> {
         v.ok_or(format!("{nom} : valeur attendue"))?
@@ -106,6 +113,7 @@ fn lire_args() -> Result<Args, String> {
                     },
                 };
             }
+            "--sans-vsync" => a.sans_vsync = true,
             autre if autre.starts_with("--") => return Err(format!("option inconnue : {autre}")),
             dossier => a.carte = dossier.into(),
         }
@@ -155,10 +163,24 @@ fn main() -> AppExit {
         ..default()
     };
     App::new()
-        .add_plugins(DefaultPlugins.set(AssetPlugin {
-            file_path: args.assets.to_string_lossy().into_owned(),
-            ..default()
-        }))
+        .add_plugins(
+            DefaultPlugins
+                .set(AssetPlugin {
+                    file_path: args.assets.to_string_lossy().into_owned(),
+                    ..default()
+                })
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        present_mode: if args.sans_vsync {
+                            PresentMode::AutoNoVsync
+                        } else {
+                            PresentMode::default()
+                        },
+                        ..default()
+                    }),
+                    ..default()
+                }),
+        )
         .add_plugins((
             RenderDiagnosticsPlugin,
             mcf_meteo::McfMeteoPlugin,
@@ -367,7 +389,7 @@ fn mesure(
         let moyenne = fenetre.iter().sum::<f32>() / fenetre.len() as f32;
         println!(
             "image {} : {moyenne:.2} ms en moyenne, revêtement {} ({} tuiles, {} Kio), {} tuiles fines ; bâti {} \
-             ({} blocs en {} cases, {} modèles de bâtiments, {} modèles de décor) ; {}",
+             ({} blocs en {} cases, {} modèles de bâtiments, {} modèles de décor {:?}) ; {}",
             *images,
             if revetement.pret() { "prêt" } else { "en attente" },
             revetement.nb_tuiles(),
@@ -378,6 +400,7 @@ fn mesure(
             bati.nb_cases(),
             bati.nb_modeles_bati(),
             bati.nb_modeles_decor(),
+            bati.decor_par_categorie(),
             compter(diagnostics.as_deref(), &maillages)
         );
     }
@@ -390,7 +413,7 @@ fn mesure(
         let moyenne = fenetre.iter().sum::<f32>() / fenetre.len() as f32;
         println!(
             "capture {} : image {}, {moyenne:.2} ms en moyenne sur {} images ; bâti {} ({} blocs, {} modèles de \
-             bâtiments, {} modèles de décor) ; {}",
+             bâtiments, {} modèles de décor {:?}) ; {}",
             chemin.display(),
             *images,
             fenetre.len(),
@@ -402,6 +425,7 @@ fn mesure(
             bati.nb_blocs(),
             bati.nb_modeles_bati(),
             bati.nb_modeles_decor(),
+            bati.decor_par_categorie(),
             compter(diagnostics.as_deref(), &maillages)
         );
         commands
