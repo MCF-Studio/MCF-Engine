@@ -198,6 +198,8 @@ pub struct Monde {
     batiments: BTreeMap<Id, Batiment>,
     decor: BTreeMap<Id, ObjetDecor>,
     fiches: BTreeMap<String, Fiche>,
+    /// Construit avec [`Options::racine_modeles`] (bibliothèque de modèles de bâtiments).
+    avec_modeles: bool,
     modeles_decor: crate::decor::ModelesDecor,
     revision: u64,
 }
@@ -353,6 +355,7 @@ impl Monde {
             &options.circulation,
         )
         .map_err(ErreurMonde::Circulation)?;
+        let avec_modeles = modeles.is_some();
         let fiches = modeles.as_ref().map(|m| m.fiches()).unwrap_or_default();
         let modeles_decor = match &options.racine_decor {
             Some(racine) => crate::decor::charger(racine, carte.decor.values().map(|o| o.modele.as_str()))
@@ -376,6 +379,7 @@ impl Monde {
             batiments: carte.batiments.clone(),
             decor: carte.decor.clone(),
             fiches,
+            avec_modeles,
             modeles_decor,
             revision: REVISION.fetch_add(1, Ordering::Relaxed) + 1,
         })
@@ -495,6 +499,13 @@ impl Monde {
     /// est construit avec [`Options::racine_modeles`]. Chemin du modèle : `fiche.fichier`, relatif à cette racine.
     pub fn fiche(&self, id: &str) -> Option<&Fiche> {
         self.fiches.get(id)
+    }
+
+    /// Le bâtiment prend-il la forme de son modèle (sinon : son bloc) ? Vrai seulement pour un bâtiment modélisé
+    /// dans un monde construit avec [`Options::racine_modeles`]. Le rendu et l'index des collisions suivent la même
+    /// règle : un bloc dessiné est aussi un bloc plein dans l'index, un modèle dessiné a les collisions de ses `-col`.
+    pub fn en_modele(&self, b: &Batiment) -> bool {
+        crate::collisions::en_modele(b, self.avec_modeles)
     }
 
     /// Chemin du modèle de décor `modele` (identifiant de la bibliothèque), relatif au dossier

@@ -586,7 +586,9 @@ fn construire(
             let Some(g) = geometrie_bloc(b, relief) else {
                 continue;
             };
-            let modele = b.modele.as_ref().is_some_and(|p| m.fiche(&p.fiche).is_some());
+            // Même règle que l'index des collisions : sans bibliothèque, un bâtiment modélisé est un bloc plein
+            // (dessiné sans fondu, avec sa collision de bloc).
+            let modele = m.en_modele(b);
             let (toits, murs) = &mut lots[usize::from(modele)];
             toits.toit(&g.toit, lin_f([200.0 / 255.0, 198.0 / 255.0, 194.0 / 255.0]));
             let teinte = teinte_facade(b.famille);

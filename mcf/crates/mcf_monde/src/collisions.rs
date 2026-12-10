@@ -904,6 +904,14 @@ fn parcourir_grille(
     }
 }
 
+/// Le bâtiment prend-il la forme de son modèle (sinon : son bloc, empreinte × hauteur) ? Règle commune au dessin
+/// (`rendu::bati`, par [`crate::Monde::en_modele`]) et à cet index : ce qui est dessiné a une collision, et ce qui a
+/// une collision est dessiné. Sans bibliothèque de modèles (`avec_modeles` faux), un bâtiment modélisé est un bloc
+/// plein, dessiné et rangé dans l'index : aucun intérieur n'est chargé, il n'y a rien à visiter.
+pub(crate) fn en_modele(b: &Batiment, avec_modeles: bool) -> bool {
+    avec_modeles && b.modele.is_some()
+}
+
 impl Collisions {
     /// Construit l'index. `cote_bloc` : côté d'un bloc (m) ; `nb_blocs` : blocs de la grille (x, z).
     pub(crate) fn construire(
@@ -939,14 +947,13 @@ impl Collisions {
         for (id, b) in batiments {
             let err = |e: String| format!("bâtiment {id} : {e}");
             let (pose, fiche) = match (&b.modele, modeles) {
-                (None, _) => {
+                (Some(m), Some(mods)) => (m, mods.fiche(&m.fiche)),
+                // Bloc : bâtiment sans modèle, ou modèle dans un monde sans bibliothèque (le rendu dessine alors son
+                // bloc). Mêmes cas que `en_modele`, que le test `dessine_si_et_seulement_si_collision` vérifie.
+                _ => {
                     triangles_bati(*id, b, terrain, &mut aj).map_err(err)?;
                     continue;
                 }
-                // Sans bibliothèque de modèles (outil 2D, étape a) : rien (une boîte pleine fermerait un bâtiment
-                // visitable).
-                (Some(_), None) => continue,
-                (Some(m), Some(mods)) => (m, mods.fiche(&m.fiche)),
             };
             let (fiche, cols) = fiche.ok_or_else(|| err(format!("fiche {:?} non chargée", pose.fiche)))?;
             let pose = Pose::de(pose, fiche, b, terrain);
@@ -1690,6 +1697,21 @@ mod tests {
 
     fn index_modeles() -> (Relief, Collisions) {
         let t = terrain();
+        let c = Collisions::construire(
+            &t,
+            32.0,
+            (4, 4),
+            &BTreeMap::new(),
+            &batiments_modeles(),
+            Some(&modeles_test()),
+            &Limites::default(),
+        )
+        .expect("index");
+        (t, c)
+    }
+
+    /// Bibliothèque de [`index_modeles`] : « piece », « cave », « vide ».
+    fn modeles_test() -> Modeles {
         let mut fiches = BTreeMap::new();
         // « piece » : centre d'encombrement décalé (2, 1) dans le modèle, une porte animable et une porte morte.
         let porte = vec![[[2.0, 0.0, -4.0], [3.0, 0.0, -4.0], [3.0, 2.0, -4.0]]];
@@ -1724,22 +1746,85 @@ mod tests {
                 )]),
             ),
         );
-        let modeles = Modeles::depuis(fiches);
+        Modeles::depuis(fiches)
+    }
+
+    /// Bâtiments de [`index_modeles`] : trois modélisés (« piece », « cave », « vide »). Ne pas en ajouter : la valeur
+    /// de référence des modèles en dépend.
+    fn batiments_modeles() -> BTreeMap<Id, Batiment> {
         let mut batiments = BTreeMap::new();
         batiments.insert(Id(20), modelise(carre(28.0, -32.0), "piece", 90.0));
         batiments.insert(Id(21), modelise(carre(-36.0, 30.0), "cave", 30.0));
         batiments.insert(Id(22), modelise(carre(30.0, 30.0), "vide", 0.0));
-        let c = Collisions::construire(
-            &t,
-            32.0,
-            (4, 4),
-            &BTreeMap::new(),
-            &batiments,
-            Some(&modeles),
-            &Limites::default(),
-        )
-        .expect("index");
-        (t, c)
+        batiments
+    }
+
+    /// Identifiants des bâtiments qui ont au moins un triangle dans l'index (blocs et grands triangles).
+    fn batiments_dans_l_index(c: &Collisions) -> BTreeSet<Id> {
+        c.blocs
+            .values()
+            .flat_map(|b| b.triangles())
+            .chain(c.grands())
+            .filter_map(|t| match t.source {
+                SourceSol::Batiment(id) => Some(id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// E-40 : ce qui est dessiné a une collision, et ce qui a une collision est dessiné, avec et sans bibliothèque
+    /// de modèles. Le rendu (`rendu::bati::construire`) dessine le bloc de tout bâtiment d'au moins 3 points
+    /// (`geometrie_bloc`) : avec fondu vers le modèle si `en_modele`, sinon seul et plein.
+    #[test]
+    fn dessine_si_et_seulement_si_collision() {
+        let t = terrain();
+        // Les trois bâtiments modélisés et un bloc sans modèle.
+        let mut batiments = batiments_modeles();
+        batiments.insert(Id(23), bati(carre(-30.0, -30.0), 2, 0.0));
+        let modeles = modeles_test();
+        let construire = |modeles: Option<&Modeles>| {
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                &batiments,
+                modeles,
+                &Limites::default(),
+            )
+            .expect("index")
+        };
+        let (avec, sans) = (construire(Some(&modeles)), construire(None));
+        for (c, avec_modeles) in [(&avec, true), (&sans, false)] {
+            let mut dans_l_index = batiments_dans_l_index(c);
+            for (id, b) in &batiments {
+                let dessine = b.empreinte.len() >= 3;
+                assert_eq!(
+                    dessine,
+                    dans_l_index.remove(id),
+                    "bâtiment {id} (bibliothèque : {avec_modeles}, en modèle : {})",
+                    en_modele(b, avec_modeles)
+                );
+            }
+            assert!(
+                dans_l_index.is_empty(),
+                "collision sans bâtiment : {dans_l_index:?}"
+            );
+        }
+        // Sans bibliothèque : quatre blocs pleins (toit 2 + murs 8 triangles chacun), aucune porte, aucun modèle.
+        assert!(batiments.values().all(|b| !en_modele(b, false)));
+        assert_eq!(sans.nb_triangles(), 4 * 10);
+        assert!(sans.ouvrants().is_empty() && sans.modeles_en_bloc().is_empty());
+        // Le joueur ne traverse plus le bloc dessiné de la « piece » : toit trouvé au-dessus, mur trouvé de côté.
+        let (_, _, s, _) = sans.sol_sous(&t, [28.0, 100.0, -32.0], 200.0).expect("toit");
+        assert_eq!(s, SourceSol::Batiment(Id(20)));
+        // À 1,5 m au-dessus du sol sous le centre : entre le pied du bloc (≤ sol − 0,3 m sur ce relief) et son toit.
+        let y = t.hauteur([28.0, -32.0]) + 1.5;
+        let i = sans
+            .rayon(&t, [20.0, y, -32.0], [1.0, 0.0, 0.0], 10.0, Roles::PAROI)
+            .expect("mur du bloc");
+        assert_eq!(i.source, SourceSol::Batiment(Id(20)));
+        assert!((i.t - 3.0).abs() < 1e-9, "{i:?}");
     }
 
     #[test]
