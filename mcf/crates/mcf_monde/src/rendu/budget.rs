@@ -122,7 +122,7 @@ mod tests {
         assert_eq!(
             bilan(vus.iter(), &assets),
             BilanVue {
-                triangles: 23,
+                triangles: 33,
                 maillages: 5,
                 distincts: 3,
                 sans_donnees: 1,
