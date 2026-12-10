@@ -4,7 +4,7 @@
 //! ```text
 //! cargo run -p mcf_monde --features rendu --example voir_monde -- <dossier de carte> \
 //!     [--cible x,z] [--recul m] [--hauteur m] [--cap degrés] [--capture fichier.png] [--images n] \
-//!     [--assets dossier] [--bati tout|aucun|fiche:<texte>] [--sans-vsync]
+//!     [--assets dossier] [--bati tout|aucun|fiche:<texte>] [--sans-vsync] [--hors-ecran]
 //! ```
 //!
 //! - La carte est ouverte en lecture seule (`Monde::ouvrir`, validation de `mcf_carte`) : rien n'est écrit.
@@ -24,15 +24,20 @@
 //! - `--sans-vsync` : présentation sans synchronisation verticale (`PresentMode::AutoNoVsync`). Sans elle, le temps
 //!   d'image ne descend pas sous la période de l'écran (6,94 ms à 144 Hz) : mesure fausse dès que le rendu est plus
 //!   rapide (E-41).
+//! - `--hors-ecran` : sans fenêtre ni winit, rendu dans une image 1280 × 720 (capture de cette image). Pour un serveur
+//!   sans écran (serveur de build : lavapipe, Vulkan sur le CPU). Triangles et maillages visibles sont exacts ; le
+//!   temps d'image est celui du rendu logiciel, pas celui d'un GPU.
 //! - Le relevé donne aussi les objets du décor prêts par catégorie d'affichage (`mcf_monde::distances`, E-41).
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use bevy::app::ScheduleRunnerPlugin;
 use bevy::asset::AssetPlugin;
 use bevy::camera::Exposure;
+use bevy::camera::RenderTarget;
 use bevy::diagnostic::DiagnosticsStore;
 use bevy::image::{
     ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor,
@@ -42,8 +47,10 @@ use bevy::math::Affine2;
 use bevy::prelude::*;
 use bevy::render::diagnostic::RenderDiagnosticsPlugin;
 use bevy::render::render_resource::TextureFormat;
+use bevy::render::render_resource::TextureUsages;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-use bevy::window::PresentMode;
+use bevy::window::{ExitCondition, PresentMode};
+use bevy::winit::WinitPlugin;
 use mcf_monde::rendu::{
     BatiJeu, FiltreBati, McfBatiPlugin, McfRevetementPlugin, McfTerrainPlugin, MondeCharge, Oeil,
     ReglagesBati, RevetementJeu, TerrainRendu, TerrainSet, mipmaps,
@@ -63,7 +70,15 @@ struct Args {
     assets: PathBuf,
     bati: FiltreBati,
     sans_vsync: bool,
+    hors_ecran: bool,
 }
+
+/// Largeur et hauteur de l'image du rendu `--hors-ecran` (celles de la fenêtre par défaut).
+const TAILLE_HORS_ECRAN: (u32, u32) = (1280, 720);
+
+/// Image du rendu `--hors-ecran` (cible de la caméra et de la capture). `None` : rendu dans la fenêtre.
+#[derive(Resource, Default)]
+struct CibleRendu(Option<Handle<Image>>);
 
 fn lire_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
@@ -78,6 +93,7 @@ fn lire_args() -> Result<Args, String> {
         assets: PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../mcf_editor/assets")),
         bati: FiltreBati::Tout,
         sans_vsync: false,
+        hors_ecran: false,
     };
     let nombre = |v: Option<String>, nom: &str| -> Result<f32, String> {
         v.ok_or(format!("{nom} : valeur attendue"))?
@@ -114,6 +130,7 @@ fn lire_args() -> Result<Args, String> {
                 };
             }
             "--sans-vsync" => a.sans_vsync = true,
+            "--hors-ecran" => a.hors_ecran = true,
             autre if autre.starts_with("--") => return Err(format!("option inconnue : {autre}")),
             dossier => a.carte = dossier.into(),
         }
@@ -162,40 +179,53 @@ fn main() -> AppExit {
         filtre: args.bati.clone(),
         ..default()
     };
-    App::new()
-        .add_plugins(
-            DefaultPlugins
-                .set(AssetPlugin {
-                    file_path: args.assets.to_string_lossy().into_owned(),
+    let plugins = DefaultPlugins.set(AssetPlugin {
+        file_path: args.assets.to_string_lossy().into_owned(),
+        ..default()
+    });
+    let mut app = App::new();
+    if args.hors_ecran {
+        // Sans serveur d'affichage : pas de fenêtre, pas de winit, boucle sans attente (headless_renderer de Bevy).
+        app.add_plugins(
+            plugins
+                .set(WindowPlugin {
+                    primary_window: None,
+                    exit_condition: ExitCondition::DontExit,
+                    close_when_requested: false,
                     ..default()
                 })
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        present_mode: if args.sans_vsync {
-                            PresentMode::AutoNoVsync
-                        } else {
-                            PresentMode::default()
-                        },
-                        ..default()
-                    }),
-                    ..default()
-                }),
+                .disable::<WinitPlugin>(),
         )
-        .add_plugins((
-            RenderDiagnosticsPlugin,
-            mcf_meteo::McfMeteoPlugin,
-            mcf_meteo::McfMateriauMeteoPlugin,
-            McfTerrainPlugin::<MondeCharge>::default(),
-            McfRevetementPlugin,
-            McfBatiPlugin,
-        ))
-        .insert_resource(reglages_bati)
-        .insert_resource(MondeCharge(Arc::new(monde)))
-        .insert_resource(args)
-        .init_resource::<Herbe>()
-        .add_systems(Startup, (scene, herbe))
-        .add_systems(Update, (oeil.before(TerrainSet), completer_mipmaps, mesure))
-        .run()
+        .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO));
+    } else {
+        app.add_plugins(plugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                present_mode: if args.sans_vsync {
+                    PresentMode::AutoNoVsync
+                } else {
+                    PresentMode::default()
+                },
+                ..default()
+            }),
+            ..default()
+        }));
+    }
+    app.add_plugins((
+        RenderDiagnosticsPlugin,
+        mcf_meteo::McfMeteoPlugin,
+        mcf_meteo::McfMateriauMeteoPlugin,
+        McfTerrainPlugin::<MondeCharge>::default(),
+        McfRevetementPlugin,
+        McfBatiPlugin,
+    ))
+    .insert_resource(reglages_bati)
+    .insert_resource(MondeCharge(Arc::new(monde)))
+    .insert_resource(args)
+    .init_resource::<Herbe>()
+    .init_resource::<CibleRendu>()
+    .add_systems(Startup, (scene, herbe))
+    .add_systems(Update, (oeil.before(TerrainSet), completer_mipmaps, mesure))
+    .run()
 }
 
 /// Matériau du terrain nu : l'herbe de l'éditeur (`textures/herbe`, répétition 3 m), mipmaps calculées au
@@ -277,7 +307,13 @@ fn completer_mipmaps(
 }
 
 /// Caméra fixe et soleil.
-fn scene(mut commands: Commands, args: Res<Args>, monde: Res<MondeCharge>) {
+fn scene(
+    mut commands: Commands,
+    args: Res<Args>,
+    monde: Res<MondeCharge>,
+    mut images: ResMut<Assets<Image>>,
+    mut cible_rendu: ResMut<CibleRendu>,
+) {
     let [a, b] = monde.0.bornes();
     let cible = args.cible.unwrap_or([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]);
     let sol = monde.0.hauteur(cible) as f32;
@@ -289,16 +325,28 @@ fn scene(mut commands: Commands, args: Res<Args>, monde: Res<MondeCharge>) {
     let mut oeil = cible + arriere * args.recul;
     let sol_oeil = monde.0.hauteur([f64::from(oeil.x), f64::from(oeil.z)]) as f32;
     oeil.y = sol_oeil.max(sol) + args.hauteur;
-    commands.spawn((
-        Camera3d::default(),
-        Exposure::SUNLIGHT,
-        Transform::from_translation(oeil).looking_at(cible, Vec3::Y),
-        DistanceFog {
-            color: Color::srgb(0.70, 0.78, 0.88),
-            falloff: FogFalloff::from_visibility(12_000.0),
-            ..default()
-        },
-    ));
+    let camera = commands
+        .spawn((
+            Camera3d::default(),
+            Exposure::SUNLIGHT,
+            Transform::from_translation(oeil).looking_at(cible, Vec3::Y),
+            DistanceFog {
+                color: Color::srgb(0.70, 0.78, 0.88),
+                falloff: FogFalloff::from_visibility(12_000.0),
+                ..default()
+            },
+        ))
+        .id();
+    if args.hors_ecran {
+        let (l, h) = TAILLE_HORS_ECRAN;
+        let mut image = Image::new_target_texture(l, h, TextureFormat::Rgba8UnormSrgb, None);
+        image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+        let image = images.add(image);
+        commands
+            .entity(camera)
+            .insert(RenderTarget::Image(image.clone().into()));
+        cible_rendu.0 = Some(image);
+    }
     commands.spawn((
         DirectionalLight {
             illuminance: lux::RAW_SUNLIGHT,
@@ -372,6 +420,7 @@ fn mesure(
     mut fenetre: Local<Vec<f32>>,
     mut capture_faite: Local<Option<u32>>,
     mut sortie: MessageWriter<AppExit>,
+    cible_rendu: Res<CibleRendu>,
 ) {
     *images += 1;
     fenetre.push(temps.delta_secs() * 1000.0);
@@ -428,9 +477,11 @@ fn mesure(
             bati.decor_par_categorie(),
             compter(diagnostics.as_deref(), &maillages)
         );
-        commands
-            .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(chemin.clone()));
+        let capture = match &cible_rendu.0 {
+            Some(image) => Screenshot::image(image.clone()),
+            None => Screenshot::primary_window(),
+        };
+        commands.spawn(capture).observe(save_to_disk(chemin.clone()));
         *capture_faite = Some(*images);
     }
 }
