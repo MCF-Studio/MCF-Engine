@@ -4,11 +4,12 @@
 //!   [`placement_decor`], [`geometrie_bloc`], [`teinte_facade`].
 //! - [`McfBatiPlugin`] (jeu) : blocs de tous les bâtiments, par cases de [`MORCEAU_BATI_M`], jusqu'à
 //!   [`PORTEE_BLOC_M`] ; modèles `.glb` des bâtiments modélisés jusqu'à [`PORTEE_MODELE_M`] (au-delà, leur bloc, avec
-//!   un fondu entre les deux) ; modèles du décor jusqu'à [`PORTEE_DECOR_M`]. Les modèles sont créés et retirés
-//!   autour de l'œil du terrain ([`TerrainRendu::oeil`]), comme dans l'éditeur.
-//! - Niveaux de détail : un modèle qui a des nœuds `…_LOD1` (et `…_LOD2`…) montre chaque niveau dans sa bande de
-//!   distance ([`bandes_lod`]). Sans ces nœuds (tous les modèles au 2026-12-09 : seulement `…_LOD0`), le modèle
-//!   entier disparaît à sa distance de fin.
+//!   un fondu entre les deux) ; modèles du décor jusqu'à la fin de leur catégorie (E-41,
+//!   [`crate::distances::Categorie::du_decor`] : 80 m pour un petit objet, 600 m au plus). Les modèles sont créés
+//!   et retirés autour de l'œil du terrain ([`TerrainRendu::oeil`]), comme dans l'éditeur.
+//! - Niveaux de détail : un modèle qui a des nœuds `…_LOD1` (et `…_LOD2`…) montre chaque niveau dans la bande de
+//!   distance de sa catégorie ([`bandes_lod`]). Sans ces nœuds (tous les modèles au 2026-12-10 : seulement
+//!   `…_LOD0`), le modèle entier disparaît à sa distance de fin.
 //! - Pas encore dans le jeu : les enseignes personnalisées (`conception/enseignes.rs` de l'éditeur, texte dessiné
 //!   par egui) ; le modèle garde son matériau d'origine.
 
@@ -18,9 +19,9 @@ use std::path::PathBuf;
 
 use bevy::{
     asset::{AssetPath, RenderAssetUsages},
-    camera::visibility::VisibilityRange,
+    camera::{primitives::MeshAabb, visibility::VisibilityRange},
     image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor},
-    math::Affine2,
+    math::{Affine2, Affine3A},
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
     render::render_resource::TextureFormat,
@@ -30,16 +31,17 @@ use mcf_carte::relief::Relief;
 use mcf_carte::{Batiment, Famille, Fiche, Id, ModelePose, ObjetDecor};
 use mcf_geo::{Maillage, P2, polygone};
 
+use crate::distances::{Categorie, Distances, FIN_DECOR_MAX_M, bandes};
+
 use super::{MondeCharge, TerrainRendu, TerrainSet, lin_f, mipmaps, recentrer, tangente, tangente_sol};
 
 /// Distance au-delà de laquelle un bâtiment modélisé laisse place à son bloc (m).
-pub const PORTEE_MODELE_M: f32 = 1400.0;
+pub const PORTEE_MODELE_M: f32 = Categorie::Batiment.distances().fin;
 /// Fondu entre le modèle d'un bâtiment et son bloc (m, avant [`PORTEE_MODELE_M`]).
-pub const FONDU_MODELE_M: f32 = 200.0;
-/// Distance au-delà de laquelle les modèles du décor ne sont plus affichés (m) : ce sont de petits objets.
-pub const PORTEE_DECOR_M: f32 = 600.0;
-/// Fondu de sortie des modèles du décor (m, avant [`PORTEE_DECOR_M`]).
-pub const FONDU_DECOR_M: f32 = 80.0;
+pub const FONDU_MODELE_M: f32 = Categorie::Batiment.distances().fondu;
+/// Rayon de chargement des modèles du décor (m) : la plus longue fin des catégories du décor. Chaque objet disparaît
+/// ensuite à la fin de sa catégorie.
+pub const PORTEE_DECOR_M: f32 = FIN_DECOR_MAX_M;
 /// Distance au-delà de laquelle les blocs du bâti ne sont plus dessinés (m).
 pub const PORTEE_BLOC_M: f32 = 4500.0;
 /// Fondu de sortie des blocs (m, avant [`PORTEE_BLOC_M`]).
@@ -193,25 +195,34 @@ pub fn niveau_lod(nom: &str) -> Option<u8> {
     chiffres.parse::<u8>().ok().filter(|n| *n <= MAX_LOD)
 }
 
-/// Bandes de distance des niveaux `0..=max` d'un modèle visible jusqu'à `portee` (m), avec un fondu de `fondu` m à
-/// la fin : bandes de même longueur, fondu croisé de 10 % de la bande à chaque passage d'un niveau au suivant.
-pub fn bandes_lod(portee: f32, fondu: f32, max: u8) -> Vec<VisibilityRange> {
-    let n = f32::from(max) + 1.0;
-    let bande = portee / n;
-    let croise = bande * 0.1;
-    (0..=max)
+/// Portées de visibilité des niveaux `0..=max` d'un modèle de distances `d` : bandes de
+/// [`crate::distances::bandes`], fondu croisé à chaque passage d'un niveau au suivant (10 % de la plus courte des
+/// deux bandes, de part et d'autre du seuil), fondu de sortie `d.fondu` à la fin.
+pub fn bandes_lod(d: &Distances, max: u8) -> Vec<VisibilityRange> {
+    let b = bandes(d, max);
+    // Demi-largeur du fondu croisé au début de chaque bande (0 pour la première).
+    let croise: Vec<f32> = (0..b.len())
         .map(|k| {
-            let debut = bande * f32::from(k);
-            let fin = bande * (f32::from(k) + 1.0);
+            if k == 0 {
+                0.0
+            } else {
+                0.1 * (b[k - 1].1 - b[k - 1].0).min(b[k].1 - b[k].0)
+            }
+        })
+        .collect();
+    let dernier = b.len() - 1;
+    b.iter()
+        .enumerate()
+        .map(|(k, &(debut, fin))| {
             let start_margin: Range<f32> = if k == 0 {
                 0.0..0.0
             } else {
-                (debut - croise)..(debut + croise)
+                (debut - croise[k])..(debut + croise[k])
             };
-            let end_margin = if k == max {
-                (portee - fondu.min(bande - croise)).max(debut + croise)..portee
+            let end_margin = if k == dernier {
+                (fin - d.fondu).max(debut + croise[k])..fin
             } else {
-                (fin - croise)..(fin + croise)
+                (fin - croise[k + 1])..(fin + croise[k + 1])
             };
             VisibilityRange {
                 start_margin,
@@ -298,6 +309,8 @@ pub struct BatiJeu {
     decor: HashMap<Id, Entity>,
     /// Modèles créés dont la scène n'est pas encore prête.
     en_attente: HashSet<Entity>,
+    /// Catégorie d'affichage des objets du décor prêts (lue dans leur taille).
+    categories: HashMap<Entity, Categorie>,
     nb_blocs: usize,
     nb_cases: usize,
 }
@@ -323,6 +336,15 @@ impl BatiJeu {
         self.decor.len()
     }
 
+    /// Objets du décor prêts, par catégorie d'affichage (diagnostic des mesures E-41).
+    pub fn decor_par_categorie(&self) -> BTreeMap<Categorie, usize> {
+        let mut n = BTreeMap::new();
+        for c in self.categories.values() {
+            *n.entry(*c).or_default() += 1;
+        }
+        n
+    }
+
     /// Blocs faits et scènes de tous les modèles créés prêtes.
     pub fn pret(&self) -> bool {
         self.revision.is_some() && self.en_attente.is_empty()
@@ -339,12 +361,10 @@ struct MateriauxBati {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct PartieBati;
 
-/// Racine d'un modèle posé : distance de fin et fondu.
+/// Racine d'un modèle posé : sa catégorie d'affichage, ou `None` pour un objet du décor (catégorie lue dans sa
+/// taille quand la scène est prête).
 #[derive(Component, Debug, Clone, Copy)]
-struct ModeleMonde {
-    portee: f32,
-    fondu: f32,
-}
+struct ModeleMonde(Option<Categorie>);
 
 /// Bâti et décor du jeu, lus dans [`MondeCharge`] (monde construit avec [`crate::Options::racine_modeles`] et
 /// [`crate::Options::racine_decor`] pour les modèles ; sans elles, des blocs seulement). L'hôte ajoute aussi
@@ -560,6 +580,7 @@ fn construire(
     etat.modeles.clear();
     etat.decor.clear();
     etat.en_attente.clear();
+    etat.categories.clear();
     etat.zone_bati = None;
     etat.zone_decor = None;
     etat.generation += 1;
@@ -680,15 +701,18 @@ fn synchroniser(
                 &assets,
                 chemin,
                 t,
-                ModeleMonde {
-                    portee: PORTEE_MODELE_M,
-                    fondu: FONDU_MODELE_M,
-                },
+                ModeleMonde(Some(Categorie::Batiment)),
             );
             etat.modeles.insert(*id, e);
             etat.en_attente.insert(e);
         }
-        retirer(&mut commands, &mut etat.modeles, &mut etat.en_attente, &gardes);
+        retirer(
+            &mut commands,
+            &mut etat.modeles,
+            &mut etat.en_attente,
+            &mut etat.categories,
+            &gardes,
+        );
     }
 
     let zd = if reglages.filtre.decor() {
@@ -714,21 +738,18 @@ fn synchroniser(
                 }
                 let t = placement_decor(o, relief.hauteur(o.position));
                 let chemin = chemin_modele(&reglages.dossier_decor, fichier);
-                let e = poser(
-                    &mut commands,
-                    &assets,
-                    chemin,
-                    t,
-                    ModeleMonde {
-                        portee: PORTEE_DECOR_M,
-                        fondu: FONDU_DECOR_M,
-                    },
-                );
+                let e = poser(&mut commands, &assets, chemin, t, ModeleMonde(None));
                 etat.decor.insert(*id, e);
                 etat.en_attente.insert(e);
             }
         }
-        retirer(&mut commands, &mut etat.decor, &mut etat.en_attente, &gardes);
+        retirer(
+            &mut commands,
+            &mut etat.decor,
+            &mut etat.en_attente,
+            &mut etat.categories,
+            &gardes,
+        );
     }
 }
 
@@ -767,26 +788,86 @@ fn retirer(
     commands: &mut Commands,
     modeles: &mut HashMap<Id, Entity>,
     en_attente: &mut HashSet<Entity>,
+    categories: &mut HashMap<Entity, Categorie>,
     gardes: &HashSet<Id>,
 ) {
     modeles.retain(|id, e| {
         let garder = gardes.contains(id);
         if !garder {
             en_attente.remove(e);
+            categories.remove(e);
             commands.entity(*e).despawn();
         }
         garder
     });
 }
 
-/// Scène d'un modèle prête : portée de visibilité sur toute la hiérarchie (bandes des niveaux de détail s'il en a),
-/// maillages de collision `-col` cachés.
+/// Rayon (m) de la sphère qui englobe les maillages visibles d'un modèle (repère de sa racine, échelle de la racine
+/// comprise), sans les maillages de collision `-col`. `None` : aucun maillage chargé.
+fn rayon_modele(
+    racine: Entity,
+    enfants: &Query<&Children>,
+    noms: &Query<&Name>,
+    poses: &Query<(&Transform, Option<&ChildOf>)>,
+    maillages: &Query<&Mesh3d>,
+    meshes: &Assets<Mesh>,
+) -> Option<f32> {
+    let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+    'maillages: for e in enfants.iter_descendants(racine) {
+        let Some(aabb) = maillages
+            .get(e)
+            .ok()
+            .and_then(|m| meshes.get(m))
+            .and_then(|m| m.get_aabb())
+        else {
+            continue;
+        };
+        // Pose dans le repère de la racine : produit des poses locales, de l'entité jusqu'à la racine (exclue).
+        let mut pose = Affine3A::IDENTITY;
+        let mut n = e;
+        while n != racine {
+            if noms.get(n).is_ok_and(|x| x.as_str().contains("-col")) {
+                continue 'maillages;
+            }
+            let Ok((t, parent)) = poses.get(n) else {
+                continue 'maillages;
+            };
+            pose = t.compute_affine() * pose;
+            let Some(p) = parent else {
+                continue 'maillages;
+            };
+            n = p.parent();
+        }
+        let (c, h) = (Vec3::from(aabb.center), Vec3::from(aabb.half_extents));
+        for coin in 0..8u8 {
+            let s = Vec3::new(
+                if coin & 1 == 0 { -1.0 } else { 1.0 },
+                if coin & 2 == 0 { -1.0 } else { 1.0 },
+                if coin & 4 == 0 { -1.0 } else { 1.0 },
+            );
+            let p = pose.transform_point3(c + h * s);
+            min = min.min(p);
+            max = max.max(p);
+        }
+    }
+    let echelle = poses
+        .get(racine)
+        .map_or(1.0, |(t, _)| t.scale.abs().max_element());
+    (min.x <= max.x).then(|| (max - min).length() * 0.5 * echelle)
+}
+
+/// Scène d'un modèle prête : portée de visibilité sur toute la hiérarchie (bandes des niveaux de détail s'il en a,
+/// distances de sa catégorie), maillages de collision `-col` cachés.
+#[allow(clippy::too_many_arguments)]
 fn preparer(
     pret: On<WorldInstanceReady>,
     mut commands: Commands,
     racines: Query<&ModeleMonde>,
     enfants: Query<&Children>,
     noms: Query<&Name>,
+    poses: Query<(&Transform, Option<&ChildOf>)>,
+    maillages: Query<&Mesh3d>,
+    meshes: Res<Assets<Mesh>>,
     mut etat: ResMut<BatiJeu>,
 ) {
     let racine = pret.event_target();
@@ -794,9 +875,18 @@ fn preparer(
     let Ok(modele) = racines.get(racine) else {
         return;
     };
+    let categorie = modele.0.unwrap_or_else(|| {
+        Categorie::du_decor(
+            rayon_modele(racine, &enfants, &noms, &poses, &maillages, &meshes).unwrap_or(f32::NAN),
+        )
+    });
+    if modele.0.is_none() {
+        etat.categories.insert(racine, categorie);
+    }
+    let d = categorie.distances();
     let fin = VisibilityRange {
         start_margin: 0.0..0.0,
-        end_margin: (modele.portee - modele.fondu)..modele.portee,
+        end_margin: (d.fin - d.fondu)..d.fin,
         use_aabb: false,
     };
     let mut lods = Vec::new();
@@ -817,7 +907,7 @@ fn preparer(
     }
     // Chaque nœud `…_LOD<n>` et ses descendants prennent la bande de leur niveau (insertion après la portée de fin :
     // elle la remplace).
-    let bandes = bandes_lod(modele.portee, modele.fondu, max);
+    let bandes = bandes_lod(&d, max);
     for (e, n) in lods {
         let bande = bandes[usize::from(n)].clone();
         commands.entity(e).insert(bande.clone());
@@ -858,27 +948,92 @@ mod tests {
 
     #[test]
     fn bandes_contigues_avec_fondu_croise() {
-        let b = bandes_lod(1400.0, 200.0, 2);
+        let d = Categorie::Batiment.distances();
+        let b = bandes_lod(&d, 2);
         assert_eq!(b.len(), 3);
         assert_eq!(b[0].start_margin, 0.0..0.0);
-        // Le niveau suivant entre pendant que le précédent sort : mêmes marges.
-        assert_eq!(b[0].end_margin, b[1].start_margin);
-        assert_eq!(b[1].end_margin, b[2].start_margin);
-        assert_eq!(b[2].end_margin.end, 1400.0);
-        for r in &b {
-            assert!(r.start_margin.start <= r.start_margin.end);
-            assert!(
-                r.start_margin.end <= r.end_margin.start,
-                "{:?} {:?}",
-                r.start_margin,
-                r.end_margin
-            );
-            assert!(r.end_margin.start <= r.end_margin.end);
+        // Seuils du budget : LOD1 à 80 m, LOD2 à 200 m ; fondu croisé de 10 % de la plus courte bande voisine.
+        assert_eq!(b[0].end_margin, 72.0..88.0);
+        assert_eq!(b[1].start_margin, 72.0..88.0);
+        assert_eq!(b[1].end_margin, 188.0..212.0);
+        assert_eq!(b[2].end_margin, 1200.0..1400.0);
+        for c in Categorie::TOUTES {
+            for max in 0..=MAX_LOD {
+                let b = bandes_lod(&c.distances(), max);
+                assert_eq!(b.len(), usize::from(max) + 1);
+                // Le niveau suivant entre pendant que le précédent sort : mêmes marges.
+                for w in b.windows(2) {
+                    assert_eq!(w[0].end_margin, w[1].start_margin, "{c:?} {max}");
+                }
+                assert_eq!(b[max as usize].end_margin.end, c.distances().fin);
+                for r in &b {
+                    assert!(r.start_margin.start <= r.start_margin.end);
+                    assert!(
+                        r.start_margin.end <= r.end_margin.start,
+                        "{c:?} {max} : {:?} {:?}",
+                        r.start_margin,
+                        r.end_margin
+                    );
+                    assert!(r.end_margin.start <= r.end_margin.end);
+                }
+            }
         }
         // Un seul niveau : la portée de fin, avec son fondu.
-        let b = bandes_lod(600.0, 80.0, 0);
+        let b = bandes_lod(&Categorie::Structure.distances(), 0);
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].end_margin, 520.0..600.0);
+        let b = bandes_lod(&Categorie::Petit.distances(), 0);
+        assert_eq!(b[0].end_margin, 65.0..80.0);
+    }
+
+    #[test]
+    fn rayon_du_modele_sans_collisions_et_avec_l_echelle() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let mut meshes = Assets::<Mesh>::default();
+        let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+        let gros = meshes.add(Cuboid::new(100.0, 100.0, 100.0));
+        world.insert_resource(meshes);
+        // Racine à l'échelle 2 ; un nœud décalé de 3 m en X porte un cube de 1 m ; un nœud `-col` porte un cube de
+        // 100 m, ignoré.
+        let racine = world.spawn(Transform::from_scale(Vec3::splat(2.0))).id();
+        let noeud = world
+            .spawn((Transform::from_xyz(3.0, 0.0, 0.0), ChildOf(racine)))
+            .id();
+        world.spawn((Transform::IDENTITY, Mesh3d(cube), ChildOf(noeud)));
+        let col = world
+            .spawn((Name::new("mur-col"), Transform::IDENTITY, ChildOf(racine)))
+            .id();
+        world.spawn((Transform::IDENTITY, Mesh3d(gros), ChildOf(col)));
+        let r = world
+            .run_system_once(
+                move |enfants: Query<&Children>,
+                      noms: Query<&Name>,
+                      poses: Query<(&Transform, Option<&ChildOf>)>,
+                      maillages: Query<&Mesh3d>,
+                      meshes: Res<Assets<Mesh>>| {
+                    rayon_modele(racine, &enfants, &noms, &poses, &maillages, &meshes)
+                },
+            )
+            .expect("système");
+        // Boîte du cube : 1 m de côté (le décalage ne change pas sa taille) → demi-diagonale √3 / 2, × 2.
+        let attendu = 3f32.sqrt();
+        assert!(r.is_some_and(|r| (r - attendu).abs() < 1e-4), "{r:?}");
+        assert_eq!(Categorie::du_decor(attendu), Categorie::Mobilier);
+        // Sans maillage : pas de rayon (catégorie prudente ensuite).
+        let vide = world.spawn(Transform::IDENTITY).id();
+        let r = world
+            .run_system_once(
+                move |enfants: Query<&Children>,
+                      noms: Query<&Name>,
+                      poses: Query<(&Transform, Option<&ChildOf>)>,
+                      maillages: Query<&Mesh3d>,
+                      meshes: Res<Assets<Mesh>>| {
+                    rayon_modele(vide, &enfants, &noms, &poses, &maillages, &meshes)
+                },
+            )
+            .expect("système");
+        assert_eq!(r, None);
     }
 
     #[test]
