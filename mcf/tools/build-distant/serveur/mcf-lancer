@@ -15,6 +15,53 @@ dossier_de() { # nom du dossier sur disque (les chemins relatifs des Cargo.toml 
 }
 erreur() { echo "mcf-lancer : $*" >&2; exit 2; }
 
+# --- garde disque (E-42, après le disque plein du 2026-12-10) ---
+# Appelée quand le job tient déjà le verrou de sa place : elle ne touche que les cibles de CETTE place.
+# - moins de MCF_PURGE_GO Go libres (80) : purge de la place ;
+# - toujours moins de MCF_MIN_GO Go libres (20) après la purge : refus de démarrer (code 3).
+# Purge : les dossiers debug/incremental, et les unités de debug/build/<paquet>/<hash>/ dont out/ porte un
+# exécutable de plus de 50 Mo (tests, binaires : aucune unité n'en dépend, cargo les relie de nouveau). L'unité est
+# retirée entière (out/ et fingerprint/) : un out/ retiré seul laisserait cargo croire l'unité à jour. Les
+# bibliothèques (Bevy…) restent : pas de recompilation complète.
+libre_go() { # <dossier> : Go libres sur son disque (MCF_LIBRE_GO_TEST : valeur imposée par le test)
+  if [[ -n ${MCF_LIBRE_GO_TEST:-} ]]; then echo "$MCF_LIBRE_GO_TEST"; return; fi
+  df -BG --output=avail "$1" | tail -n 1 | tr -dc '0-9'
+}
+purger_place() { # <cibles de la place> : affiche le nombre de dossiers retirés
+  local racine=$1 n=0 d o
+  [[ -d $racine ]] || { echo 0; return; }
+  local -a profils=()
+  shopt -s nullglob
+  profils=("$racine"/*/debug "$racine"/*/*/debug)
+  for d in "${profils[@]}"; do
+    if [[ -d $d/incremental ]]; then rm -rf -- "$d/incremental"; n=$((n + 1)); fi
+    for o in "$d"/build/*/*/out; do
+      if [[ -n $(find "$o" -maxdepth 1 -type f -size +50M \( -perm -u+x -o -name '*.exe' \) -print -quit) ]]; then
+        rm -rf -- "${o%/out}"; n=$((n + 1))
+      fi
+    done
+  done
+  shopt -u nullglob
+  echo "$n"
+}
+garde_disque() { # <cibles de la place> <nom de la place>
+  local racine=$1 nom=$2 libre n
+  local purge=${MCF_PURGE_GO:-80} min=${MCF_MIN_GO:-20}
+  libre=$(libre_go "$(dirname "$racine")")
+  if (( libre < purge )); then
+    n=$(purger_place "$racine")
+    echo "[mcf-lancer] disque : $libre Go libres (< $purge) : purge de la place $nom, $n dossiers retirés"
+    libre=$(libre_go "$(dirname "$racine")")
+  fi
+  if (( libre < min )); then
+    echo "[mcf-lancer] REFUS : $libre Go libres seulement (minimum $min Go), même après la purge de la place $nom." >&2
+    echo "[mcf-lancer] Libérer de la place sur le serveur (autres places, ~/sorties), puis relancer." >&2
+    return 3
+  fi
+}
+# Test (test-garde-disque.sh) : charger les fonctions seulement.
+if [[ ${MCF_LANCER_FONCTIONS:-} == 1 ]]; then return 0; fi
+
 [[ $# -ge 4 ]] || erreur "usage : mcf-lancer <depot> <sha> [moteur=<sha>] [tissu=<sha>] -- <commande-base64>"
 depot=$1; sha=$2; shift 2
 [[ " ${DEPOTS[*]} " == *" $depot "* ]] || erreur "dépôt inconnu : $depot"
@@ -81,6 +128,8 @@ preparer() { # <depot> <sha> : arbre détaché au commit voulu, dans la place
 }
 
 echo "[mcf-lancer] run $MCF_RUN, place $place, $(nproc) cœurs vus, CARGO_BUILD_JOBS=12"
+mkdir -p ~/cibles/$place
+garde_disque ~/cibles/$place "$place" || exit $?
 preparer "$depot" "$sha"
 [[ -n $moteur ]] && preparer MCF-Engine "$moteur"
 [[ -n $tissu ]] && preparer MCF-Tissu "$tissu"

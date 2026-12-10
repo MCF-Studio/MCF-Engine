@@ -65,6 +65,12 @@ plus éditée : y recopier une version fusionnée.
   `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16` (3 min), puis `x86_64-w64-mingw32-strip`, rapatriement par `scp`
   et contrôle du SHA-256.
 - Délai maximal d'une commande : 4 h (`timeout 4h`).
+- **Garde disque** (E-42, après le disque plein du 2026-12-10) : quand le job tient le verrou de sa place, sous
+  80 Go libres, `mcf-lancer` purge **sa place seulement** : `debug/incremental`, et les unités
+  `debug/build/<paquet>/<hash>/` dont `out/` porte un exécutable de plus de 50 Mo (binaires de test : ≈ 900 Mo
+  chacun pour le jeu, dont 92 % d'info de débogage). Les bibliothèques restent : cargo relie seulement les tests.
+  Sous 20 Go après la purge : refus de démarrer (code 3). Seuils : `MCF_PURGE_GO`, `MCF_MIN_GO`. Test :
+  `bash serveur/test-garde-disque.sh` (places simulées).
 
 ## Accès SSH (dans `~/.ssh/config` du PC, pas dans ce dépôt)
 
