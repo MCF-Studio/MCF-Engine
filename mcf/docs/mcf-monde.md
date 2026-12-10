@@ -377,6 +377,15 @@ avec **son** index ; le client s'en sert pour la prédiction et l'affichage, san
   l'ouvre. Le jeu tient l'état et l'ajoute à ses collisions. Un panneau fermé fixe ne porte donc pas ces mots
   (ex. `<nom>_fermetures-col` des maisons Panics). Carte g11 (26018d01) : 1 434 ouvrants avant et après la règle B.
   Plus tard (règle A, quand les immeubles auront leurs extras) : le nom ne décidera plus.
+- **Vitres = murs** (C-2026-12-10-FENETRES, décision de Boss : seules les portes s'ouvrent) : sur le serveur ouvert,
+  le joueur passait à travers les fenêtres. Cause : le `-col` livré est troué aux fenêtres dans tout le kit
+  `11_Batiments` (maisons A/B/C, garage, supérette, station, banque, usine, fermes, cité : 0 à 11 % des vitres
+  couvertes ; `buildings/` et Panics : 100 %). Règle du lecteur : les primitives d'un nœud **visuel** dont le
+  matériau contient `glass`, `verre` ou `vitr` (casse ignorée, mode triangles seulement) deviennent un maillage
+  fixe `<nœud> #vitres`, si le nœud n'est pas une porte (ni animable, ni sous une porte animable, ni nommé comme une
+  porte) **et** si le modèle a déjà un `-col` fixe (sinon bloc plein, E-42, inchangé). Les vitres comptent dans les
+  plafonds de sommets et de triangles. Coût : + 6 à 56 triangles par modèle du kit `11_Batiments`, jusqu'à
+  + 3 562 pour le commissariat (vitres déjà couvertes, en double). Essai : test ignoré `vitrines_de_la_superette`.
 - **Modèle sans `-col` fixe** : rangé **en bloc** (empreinte × hauteur, comme l'étape a) plutôt que sans collision ;
   liste dans `Monde::modeles_en_bloc()`. Sur la carte du jeu : les 4 maisons « Panics » (aucun `-col`) ; à signaler
   au jeu (asset à compléter). **E-42 (2026-12-10)** : le rendu suit la même règle. Une fiche dont le modèle n'a
