@@ -802,7 +802,12 @@ fn vecteur_blender(json: &str, cle: &str) -> Option<Vec3> {
     let mut v = [0.0_f32; 3];
     let mut morceaux = reste[..reste.find(']')?].split(',');
     for c in &mut v {
-        *c = morceaux.next()?.trim().parse::<f32>().ok().filter(|x| x.is_finite())?;
+        *c = morceaux
+            .next()?
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|x| x.is_finite())?;
     }
     if morceaux.next().is_some() {
         return None;
@@ -1629,7 +1634,9 @@ mod tests {
         }
         // Le contrat garde la priorité si les deux formes sont présentes.
         assert_eq!(
-            mouvement(r#"{"type":"rotation","hinge_axis":"X","open_angle_deg":45,"angle_ouvert_deg":90,"axe":[0,0,1]}"#),
+            mouvement(
+                r#"{"type":"rotation","hinge_axis":"X","open_angle_deg":45,"angle_ouvert_deg":90,"axe":[0,0,1]}"#
+            ),
             Some(Mouvement::Charniere {
                 axe: Vec3::X,
                 angle: 45.0_f32.to_radians()
