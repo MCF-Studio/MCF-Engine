@@ -30,7 +30,7 @@ $equipe = @(
     @{ Nom = 'Boss';           Dossier = 'G:\' },
     # Launcher : lanceur du jeu (nouvelle session depuis le 2026-12-09, 19 h, décision de Boss).
     @{ Nom = 'Launcher';       Dossier = 'G:\MCF-Launcher' },
-    # Tiktok : dans l'équipe depuis le 2026-12-10 (demande d'Aroun, transmise par Boss).
+    # Tiktok : jeu idle investigation (Godot) et vidéos du compte @mcfstudio ; dans l'équipe depuis le 2026-12-10.
     @{ Nom = 'Tiktok';         Dossier = 'I:\game_dev\Godot\mcf-investigation' }
     # En pause depuis le 2026-12-08 (équipe active : Boss, Engine, Game, Tool, Launcher, Tiktok). Pour les remettre : décommenter
     # (et ajouter une virgule après la ligne précédente).
