@@ -563,15 +563,16 @@ fn couper(
     while let Some((h, parent, porte_parente)) = pile.pop() {
         let n = noeuds.get(&h)?;
         let m = parent * n.transform.compute_affine();
-        // Un ouvrant sans porte animable au-dessus (pas d'extras de mouvement : 11 immeubles du catalogue au
-        // 2026-12-05) reste traversable, comme avant : une collision qu'aucun geste visible ne peut ouvrir
-        // enfermerait le personnage dehors.
+        // Règle B (Boss, 2026-12-10, même règle que `mcf_monde::glb`) : ouvrant = sous une porte animable (quel que
+        // soit le nom) OU nom de porte. Un ouvrant sans porte animable au-dessus (pas d'extras de mouvement :
+        // immeubles du catalogue au 2026-12-10) reste traversable, comme avant : une collision qu'aucun geste visible
+        // ne peut ouvrir enfermerait le personnage dehors.
         let ouvrant_mort = ouvrant(&n.name) && porte_parente.is_none();
         if n.name.contains("-col")
             && !ouvrant_mort
             && let Some(gm) = &n.mesh
         {
-            let porte = ouvrant(&n.name).then(|| {
+            let porte = porte_parente.is_some().then(|| {
                 coupe
                     .portes
                     .push((porte_parente.clone().unwrap_or_default(), Vec::new()));
@@ -610,12 +611,14 @@ fn couper(
                 }
             }
         }
+        // La porte se transmet à toute la descendance ; une porte animable plus bas la remplace.
         let animable = n
             .extras
             .as_ref()
             .and_then(|x| mouvement(&x.value))
             .is_some()
-            .then(|| n.name.clone());
+            .then(|| n.name.clone())
+            .or(porte_parente);
         pile.extend(n.children.iter().map(|c| (c.clone(), m, animable.clone())));
     }
     coupe.portes.retain(|(_, s)| !s.is_empty());

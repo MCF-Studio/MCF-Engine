@@ -28,8 +28,10 @@ Conclusion : ce n'est pas un réglage. Il faut un vrai contrôleur 3D, partagé 
    coulissante `move_axis`, `travel_m`). **Ce nom est le contrat.** Alias accepté à la lecture (livraisons du
    Character Studio, maisons Panics, 2026-12-10) : `type: "rotation"` + `axe` + `angle_ouvert_deg`,
    `type: "translation"` + `axe` + `course_m`, `axe` = lettre ou vecteur `[x, y, z]` de Blender (normalisé). Si les
-   deux formes sont présentes, le contrat gagne. Sans enfant `<porte>-col`, la porte n'a pas de collision et E ne la
-   trouve pas (`porte_proche` cherche dans les collisions). Touche d'interaction **E** près de la poignée : ouvrir / fermer, animation
+   deux formes sont présentes, le contrat gagne. Sans `-col` sous elle, la porte n'a pas de collision et E ne la
+   trouve pas (`porte_proche` cherche dans les collisions). Classement d'un `-col` (règle B, Boss, 2026-12-10) :
+   mobile s'il est sous une porte animable, ouvrant aussi si son nom contient door / shutter / porte / volet, sinon
+   fixe (`mcf-monde.md`). Touche d'interaction **E** près de la poignée : ouvrir / fermer, animation
    0,4 s, la collision suit le vantail. Verrou possible (propriétaire, clé : règle du jeu). État répliqué par le serveur.
 3. **Monter / descendre d'un véhicule** : touche **F** près d'une porte (`SOCK_PORTE_<G|D>_<n>`), marche jusqu'au
    socket, animation d'entrée (clip Mixamo « Entering Car » du jeu), personnage attaché à `SOCK_SIEGE_CONDUCTEUR`

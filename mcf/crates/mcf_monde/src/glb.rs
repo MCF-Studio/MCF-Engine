@@ -31,8 +31,15 @@ const MODE_TRIANGLES: u32 = 4;
 const PAS_MAX: u64 = 252;
 /// Caractères gardés d'un nom de nœud.
 const NOM_MAX: usize = 128;
-/// Clés des `extras` d'une porte animable (mêmes que la promenade de l'éditeur).
-const CLES_MOUVEMENT: [&str; 3] = ["hinge_axis", "move_axis", "open_mode"];
+/// Clés des `extras` d'une porte animable (mêmes que la promenade de l'éditeur) : contrat, puis alias des livraisons
+/// du Character Studio (`angle_ouvert_deg`, `course_m`).
+const CLES_MOUVEMENT: [&str; 5] = [
+    "hinge_axis",
+    "move_axis",
+    "open_mode",
+    "angle_ouvert_deg",
+    "course_m",
+];
 
 /// Plafonds de lecture d'un modèle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,15 +78,17 @@ impl Default for LimitesGlb {
 pub struct MaillageCol {
     /// Nom du nœud (128 caractères au plus).
     pub nom: String,
-    /// Porte, volet (nom qui contient `door`, `shutter`, `porte` ou `volet`) : pas un mur fixe.
+    /// Pas un mur fixe (décision de Boss, 2026-12-10, règle B) : nœud **sous** une porte animable, ou nom qui contient
+    /// `door`, `shutter`, `porte` ou `volet`.
     pub ouvrant: bool,
-    /// Nœud parent animable (ses `extras` décrivent un mouvement de porte), s'il y en a un.
+    /// Ancêtre animable le plus proche (ses `extras` décrivent un mouvement de porte), s'il y en a un.
     pub porte: Option<String>,
     /// Triangles `[a, b, c]`, sens de l'enroulement du fichier (normale `(b − a) × (c − a)`).
     pub triangles: Vec<[[f64; 3]; 3]>,
 }
 
-/// Pièce qui s'ouvre en jeu (même règle que la promenade de l'éditeur).
+/// Nom d'une pièce qui s'ouvre en jeu (même règle que la promenade de l'éditeur). Un nœud sous une porte animable
+/// est ouvrant aussi, quel que soit son nom ([`MaillageCol::ouvrant`]).
 pub fn ouvrant(nom: &str) -> bool {
     let n = nom.to_ascii_lowercase();
     ["door", "shutter", "porte", "volet"]
@@ -575,12 +584,17 @@ pub fn lire_collisions<R: Read + Seek>(
             lecteur.maillage(mk, &m, &mut triangles)?;
             sortie.push(MaillageCol {
                 nom: nom_court(noeud),
-                ouvrant: ouvrant(nom),
+                ouvrant: porte.is_some() || ouvrant(nom),
                 porte: porte.clone(),
                 triangles,
             });
         }
-        let porte_enfants = animable(noeud).then(|| nom_court(noeud));
+        // La porte se transmet à toute la descendance ; une porte animable plus bas la remplace.
+        let porte_enfants = if animable(noeud) {
+            Some(nom_court(noeud))
+        } else {
+            porte
+        };
         for &c in noeud.children.iter().rev() {
             pile.push((c, m, porte_enfants.clone(), profondeur + 1));
         }
@@ -700,6 +714,28 @@ pub(crate) mod tests {
             (p[0] - 10.0).abs() < 1e-9 && p[1].abs() < 1e-9 && (p[2] + 2.0).abs() < 1e-9,
             "{p:?}"
         );
+    }
+
+    /// Règle B (Boss, 2026-12-10) : ouvrant = sous une porte animable (même loin, alias du Studio compris) OU nom de
+    /// porte. Un `-col` sans porte animable ni nom de porte est fixe.
+    #[test]
+    fn ouvrant_sous_porte_animable_ou_par_le_nom() {
+        let o = modele(
+            r#"[{"name":"maison_portes-col","mesh":0},
+                {"name":"Door_1","extras":{"type":"rotation","angle_ouvert_deg":-90,"axe":[0,0,1]},"children":[2]},
+                {"name":"Groupe","children":[3]},
+                {"name":"Panneau-col","mesh":0},
+                {"name":"maison_fermetures-col","mesh":0}]"#,
+        );
+        let m = lire_collisions_octets(&o, &LimitesGlb::default()).expect("lu");
+        let par_nom = |n: &str| m.iter().find(|c| c.nom == n).expect(n);
+        let nomme = par_nom("maison_portes-col");
+        assert!(nomme.ouvrant && nomme.porte.is_none(), "nom de porte sans porte animable : ouvrant");
+        let sous = par_nom("Panneau-col");
+        assert!(sous.ouvrant, "sous une porte animable (petit-enfant) : ouvrant, quel que soit le nom");
+        assert_eq!(sous.porte.as_deref(), Some("Door_1"));
+        let fixe = par_nom("maison_fermetures-col");
+        assert!(!fixe.ouvrant && fixe.porte.is_none(), "ni porte animable ni nom de porte : fixe");
     }
 
     #[test]
