@@ -6,6 +6,13 @@ linker = "rust-lld.exe"
 
 # Linux : rust-lld est déjà le linker par défaut sur x86_64 avec les versions récentes de Rust.
 
+[env]
+# Exe Windows croisé (x86_64-pc-windows-gnu, mingw-w64 sur le serveur de build) : lier libstdc++ en statique.
+# Sinon le code C++ de meshopt (LOD auto, #176) fait importer libstdc++-6.dll, qui demande libgcc_s_seh-1.dll :
+# l'exe ne démarre pas sans ces DLL (code 0xC0000135). Lu par la crate `cc` (CXXSTDLIB_STATIC_<cible>) pour
+# cette cible seulement : Linux et Windows MSVC ne changent pas.
+CXXSTDLIB_STATIC_x86_64_pc_windows_gnu = "1"
+
 [alias]
 # `cargo editor` / `cargo server` / `cargo client` : lancement en mode dev (liaison dynamique de Bevy).
 editor = "run -p mcf_editor --features dev"
