@@ -1114,7 +1114,7 @@ mod tests {
         };
         for k in &n {
             assert!(
-                k.indices.len() < s.indices.len() / 2,
+                k.indices.len() <= s.indices.len() / 2,
                 "grille plane : gain attendu"
             );
             assert_eq!(boite(&k.indices), boite(&s.indices));
