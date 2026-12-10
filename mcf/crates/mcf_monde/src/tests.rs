@@ -1702,3 +1702,76 @@ fn carte_du_jeu_circulation() {
     eprintln!("voie_proche : {trouvees} retrouvées en {:?}", t.elapsed());
     assert_eq!(g.bilan().voies_orphelines, 0, "{:?}", g.bilan());
 }
+
+/// Essai C-2026-12-10-FENETRES (vitres = murs) sur le vrai modèle de la supérette (hors dépôt) :
+/// `MCF_MODELES_JEU=<racine du catalogue des bâtiments>` `cargo test -p mcf_monde --lib -- --ignored --nocapture
+/// vitrines_de_la_superette`. Un piéton à 1,4 m de haut marche vers chaque vitrine depuis la rue : premier mur touché
+/// sans les vitres (`-col` du fichier seulement) puis avec. Avant la règle, le rayon passait la vitrine (trou du
+/// `-col`) et touchait le fond du magasin.
+#[test]
+#[ignore = "lit un modèle du jeu (hors dépôt), essai manuel"]
+fn vitrines_de_la_superette() {
+    let Some(racine) = std::env::var_os("MCF_MODELES_JEU") else {
+        eprintln!("MCF_MODELES_JEU absent : rien à essayer");
+        return;
+    };
+    let chemin = PathBuf::from(racine).join("11_Batiments/Superette/Superette.glb");
+    let octets = std::fs::read(&chemin).expect("Superette.glb");
+    let cols = crate::glb::lire_collisions_octets(&octets, &crate::glb::LimitesGlb::default()).expect("lu");
+    for c in &cols {
+        eprintln!(
+            "  {} : {} triangles, ouvrant {}",
+            c.nom,
+            c.triangles.len(),
+            c.ouvrant
+        );
+    }
+    // Möller–Trumbore, deux faces.
+    fn impact(o: [f64; 3], d: [f64; 3], s: &[[f64; 3]; 3]) -> Option<f64> {
+        let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let croix = |a: [f64; 3], b: [f64; 3]| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let (e1, e2) = (sub(s[1], s[0]), sub(s[2], s[0]));
+        let h = croix(d, e2);
+        let a = dot(e1, h);
+        if a.abs() < 1e-12 {
+            return None;
+        }
+        let q = sub(o, s[0]);
+        let u = dot(q, h) / a;
+        let r = croix(q, e1);
+        let v = dot(d, r) / a;
+        let t = dot(e2, r) / a;
+        (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0).then_some(t)
+    }
+    let premier = |o: [f64; 3], d: [f64; 3], avec_vitres: bool| {
+        cols.iter()
+            .filter(|c| !c.ouvrant && (avec_vitres || !c.nom.ends_with(" #vitres")))
+            .flat_map(|c| c.triangles.iter())
+            .filter_map(|s| impact(o, d, s))
+            .fold(f64::INFINITY, f64::min)
+    };
+    // Vitrines relevées dans le modèle (centre de la vitre, normale vers la rue) : façade z = 5,35, côté x = −7,85.
+    let vitrines = [
+        ("façade gauche", [-5.0, 1.4, 5.35], [0.0, 0.0, 1.0]),
+        ("façade droite", [5.0, 1.4, 5.35], [0.0, 0.0, 1.0]),
+        ("côté ouest", [-7.85, 1.8, 2.0], [-1.0, 0.0, 0.0]),
+    ];
+    let mut toutes = true;
+    for (nom, v, n) in vitrines {
+        let depart = [v[0] + 2.0 * n[0], v[1], v[2] + 2.0 * n[2]];
+        let d = [-n[0], -n[1], -n[2]];
+        let (sans, avec) = (premier(depart, d, false), premier(depart, d, true));
+        eprintln!(
+            "vitrine {nom} : premier mur à {sans:.2} m sans les vitres, {avec:.2} m avec (vitre à 2,00 m)"
+        );
+        toutes &= (avec - 2.0).abs() < 0.2;
+    }
+    assert!(toutes, "le piéton doit buter sur chaque vitrine (≈ 2 m)");
+}

@@ -6,9 +6,15 @@
 //! publié. Ce lecteur fait seulement ce qu'il faut ici : le conteneur GLB, le JSON (`serde_json`, déjà dans l'arbre),
 //! l'arbre des nœuds, et les positions et indices des nœuds `-col`, avec des lectures bornées.
 //!
-//! - Seuls l'en-tête, le JSON et les plages d'octets des accesseurs `-col` sont lus : un modèle de 75 Mo coûte
-//!   quelques kilo-octets.
-//! - Plafonds ([`LimitesGlb`]) : taille du fichier, du JSON, nœuds, profondeur, sommets et triangles `-col` ; refus
+//! - Vitres = murs (décision de Boss, 2026-12-10, C-2026-12-10-FENETRES) : les primitives d'un nœud visuel dont le
+//!   matériau est du verre ([`verre`]) deviennent un maillage de collision fixe, si le nœud n'est pas une porte (ni
+//!   sous une porte animable, ni nommé comme une porte) et si le modèle a déjà un `-col` fixe. Raison : des modèles
+//!   livrés ont un `-col` troué aux fenêtres (kit `11_Batiments` : 0 à 11 % des vitres couvertes) ; le joueur passait
+//!   à travers. Sans `-col` fixe, le modèle reste un bloc plein (E-42) : les vitres ne changent pas cette règle.
+//! - Seuls l'en-tête, le JSON et les plages d'octets des accesseurs `-col` et des vitres sont lus : un modèle de
+//!   75 Mo coûte quelques kilo-octets.
+//! - Plafonds ([`LimitesGlb`]) : taille du fichier, du JSON, nœuds, profondeur, sommets et triangles `-col` (vitres
+//!   comprises) ; refus
 //!   explicite au-delà, jamais de troncature.
 //! - Arithmétique vérifiée sur chaque décalage ; indices bornés ; nombres finis seulement ; tampon externe, accesseur
 //!   creux (`sparse`), mode autre que triangles et composante inattendue refusés.
@@ -72,7 +78,8 @@ impl Default for LimitesGlb {
     }
 }
 
-/// Maillage de collision d'un nœud `-col` (ou `-colonly`), dans le repère du modèle (transformations des nœuds
+/// Maillage de collision d'un nœud `-col` (ou `-colonly`), ou vitres d'un nœud visuel (nom suivi de ` #vitres`,
+/// toujours fixe), dans le repère du modèle (transformations des nœuds
 /// appliquées), dans l'ordre du parcours de l'arbre (fixe pour un fichier donné).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaillageCol {
@@ -96,6 +103,12 @@ pub fn ouvrant(nom: &str) -> bool {
         .any(|m| n.contains(m))
 }
 
+/// Nom de matériau d'une vitre : contient `glass`, `verre` ou `vitr` (vitre, vitrage, vitrine), casse ignorée.
+pub fn verre(materiau: &str) -> bool {
+    let n = materiau.to_ascii_lowercase();
+    ["glass", "verre", "vitr"].iter().any(|m| n.contains(m))
+}
+
 // --- JSON (seulement les champs lus ; les autres sont ignorés)
 
 #[derive(Deserialize, Default)]
@@ -107,6 +120,13 @@ struct Json {
     #[serde(rename = "bufferViews")]
     vues: Vec<Vue>,
     buffers: Vec<Tampon>,
+    materials: Vec<Materiau>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Materiau {
+    name: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -134,6 +154,7 @@ struct Primitive {
     attributes: Attributs,
     indices: Option<usize>,
     mode: Option<u32>,
+    material: Option<usize>,
 }
 
 #[derive(Deserialize, Default)]
@@ -449,13 +470,20 @@ impl<R: Read + Seek> Lecteur<'_, R> {
         Ok(sortie)
     }
 
-    fn maillage(&mut self, mk: usize, m: &Affine, sortie: &mut Vec<[[f64; 3]; 3]>) -> Result<(), String> {
+    /// Triangles des primitives du maillage `mk` retenues par `garder`.
+    fn maillage(
+        &mut self,
+        mk: usize,
+        m: &Affine,
+        garder: impl Fn(&Primitive) -> bool,
+        sortie: &mut Vec<[[f64; 3]; 3]>,
+    ) -> Result<(), String> {
         let json = self.json;
         let maillage = json
             .meshes
             .get(mk)
             .ok_or_else(|| format!("maillage {mk} absent"))?;
-        for p in &maillage.primitives {
+        for p in maillage.primitives.iter().filter(|p| garder(p)) {
             if p.mode.unwrap_or(MODE_TRIANGLES) != MODE_TRIANGLES {
                 return Err(format!("maillage {mk} : mode autre que triangles refusé"));
             }
@@ -564,6 +592,16 @@ pub fn lire_collisions<R: Read + Seek>(
         triangles: 0,
     };
     let mut sortie = Vec::new();
+    let mut vitres = Vec::new();
+    // Vitre : primitive en triangles, matériau de verre (une primitive d'un autre mode est ignorée, pas refusée :
+    // elle n'est pas un mur).
+    let est_vitre = |p: &Primitive| {
+        p.mode.unwrap_or(MODE_TRIANGLES) == MODE_TRIANGLES
+            && p.material
+                .and_then(|k| json.materials.get(k))
+                .and_then(|x| x.name.as_deref())
+                .is_some_and(verre)
+    };
     // Parcours en profondeur, racines par ordre décroissant sur la pile : ordre de visite fixe pour un fichier.
     let mut pile: Vec<(usize, Affine, Option<String>, usize)> = (0..n)
         .rev()
@@ -581,13 +619,28 @@ pub fn lire_collisions<R: Read + Seek>(
             && let Some(mk) = noeud.mesh
         {
             let mut triangles = Vec::new();
-            lecteur.maillage(mk, &m, &mut triangles)?;
+            lecteur.maillage(mk, &m, |_| true, &mut triangles)?;
             sortie.push(MaillageCol {
                 nom: nom_court(noeud),
                 ouvrant: porte.is_some() || ouvrant(nom),
                 porte: porte.clone(),
                 triangles,
             });
+        } else if let Some(mk) = noeud.mesh
+            && porte.is_none()
+            && !animable(noeud)
+            && !ouvrant(nom)
+        {
+            let mut triangles = Vec::new();
+            lecteur.maillage(mk, &m, est_vitre, &mut triangles)?;
+            if !triangles.is_empty() {
+                vitres.push(MaillageCol {
+                    nom: format!("{} #vitres", nom_court(noeud)),
+                    ouvrant: false,
+                    porte: None,
+                    triangles,
+                });
+            }
         }
         // La porte se transmet à toute la descendance ; une porte animable plus bas la remplace.
         let porte_enfants = if animable(noeud) {
@@ -598,6 +651,10 @@ pub fn lire_collisions<R: Read + Seek>(
         for &c in noeud.children.iter().rev() {
             pile.push((c, m, porte_enfants.clone(), profondeur + 1));
         }
+    }
+    // Vitres seulement si le modèle a un `-col` fixe : sinon il reste un bloc plein (E-42).
+    if sortie.iter().any(|c| !c.ouvrant && !c.triangles.is_empty()) {
+        sortie.extend(vitres);
     }
     Ok(sortie)
 }
@@ -745,6 +802,56 @@ pub(crate) mod tests {
             !fixe.ouvrant && fixe.porte.is_none(),
             "ni porte animable ni nom de porte : fixe"
         );
+    }
+
+    /// Modèle à trois maillages sur les mêmes accesseurs (carré) : 0 sans matériau, 1 en verre (`M_Glass`, une
+    /// primitive en triangles et une en lignes), 2 en béton.
+    fn modele_vitre(noeuds: &str) -> Vec<u8> {
+        let (b, lp, li) = carre();
+        let j = json(noeuds, 4, lp, 6, li).replacen(
+            r#""meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"#,
+            r#""meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]},
+                {"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0},
+                               {"attributes":{"POSITION":0},"indices":1,"material":0,"mode":1}]},
+                {"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":1}]}],
+            "materials":[{"name":"M_Glass"},{"name":"M_Concrete"}],"#,
+            1,
+        );
+        assert!(j.contains("M_Glass"), "gabarit du JSON changé");
+        glb(&j, &b)
+    }
+
+    /// Vitres = murs (C-2026-12-10-FENETRES) : le verre d'un nœud visuel fixe devient un `-col` fixe ; pas celui
+    /// d'une porte (animable ou nommée), ni d'un modèle sans `-col` fixe (bloc plein, E-42).
+    #[test]
+    fn vitres_fixes_en_collision() {
+        let o = modele_vitre(
+            r#"[{"name":"Coque-col","mesh":0},
+                {"name":"Facade","mesh":1},
+                {"name":"Beton","mesh":2},
+                {"name":"Door_1","mesh":1,"extras":{"hinge_axis":"Y"},"children":[4]},
+                {"name":"Vitre_de_porte","mesh":1},
+                {"name":"Shop_Door_02","mesh":1}]"#,
+        );
+        let m = lire_collisions_octets(&o, &LimitesGlb::default()).expect("lu");
+        let noms: Vec<&str> = m.iter().map(|c| c.nom.as_str()).collect();
+        assert_eq!(noms, ["Coque-col", "Facade #vitres"], "verre fixe seulement");
+        let v = &m[1];
+        assert!(!v.ouvrant && v.porte.is_none());
+        assert_eq!(v.triangles.len(), 2, "primitive en lignes ignorée");
+        // Sans `-col` fixe : pas de vitres (le modèle reste un bloc plein).
+        let o = modele_vitre(r#"[{"name":"Door-col","mesh":0},{"name":"Facade","mesh":1}]"#);
+        let m = lire_collisions_octets(&o, &LimitesGlb::default()).expect("lu");
+        assert_eq!(m.len(), 1);
+        assert!(m[0].ouvrant);
+        // Les vitres comptent dans le plafond des triangles : refus explicite, pas de troncature.
+        let o = modele_vitre(r#"[{"name":"Coque-col","mesh":0},{"name":"Facade","mesh":1}]"#);
+        let lim = LimitesGlb {
+            triangles: 3,
+            ..LimitesGlb::default()
+        };
+        assert!(lire_collisions_octets(&o, &lim).is_err());
+        assert!(verre("BANK_Vitrage.007") && verre("verre") && verre("MI_Glass") && !verre("M_Concrete"));
     }
 
     #[test]
