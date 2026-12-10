@@ -1,8 +1,10 @@
 //! Mipmaps des textures des modèles `.glb` (E-41 c).
 //!
 //! Le chargeur glTF de Bevy ne crée pas de mipmaps : une façade en brique vue de loin scintille (moiré, défaut vu
-//! dans E-39). Ce plugin calcule la chaîne de mipmaps des textures des modèles posés (sous-assets `…glb#Texture<n>`
-//! des dossiers donnés), dans des tâches de fond (pas d'à-coup de l'image), puis :
+//! dans E-39). Ce plugin calcule la chaîne de mipmaps des textures des modèles posés, dans des tâches de fond (pas
+//! d'à-coup de l'image). Textures visées, sous les dossiers donnés : celles incluses dans un `.glb`
+//! (`…glb#Texture<n>`) et les fichiers d'image auxquels un `.glb` renvoie (cas des bâtiments :
+//! `batiments/_textures/*.jpg`). Puis :
 //! - remplace les données de l'image (niveaux concaténés, [`super::mipmaps`] : moyenne 2 × 2 en lumière linéaire pour
 //!   une texture sRGB) ;
 //! - passe l'échantillonneur en trilinéaire (le `minFilter` d'un glTF sans mipmaps les ignorerait), filtrage
@@ -71,14 +73,21 @@ impl MipmapsModeles {
     }
 }
 
-/// L'image `chemin` est-elle une texture d'un modèle `.glb` de l'un des `dossiers` ?
+/// L'image `chemin` est-elle une texture de modèle de l'un des `dossiers` : texture incluse dans un `.glb` /
+/// `.gltf`, ou fichier d'image (PNG, JPEG, WebP) ?
 fn texture_de_modele(chemin: &bevy::asset::AssetPath, dossiers: &[String]) -> bool {
-    chemin.label().is_some_and(|l| l.starts_with("Texture"))
-        && chemin
+    let ext = |noms: &[&str]| {
+        chemin
             .path()
             .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("glb") || e.eq_ignore_ascii_case("gltf"))
-        && dossiers.iter().any(|d| chemin.path().starts_with(d))
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| noms.iter().any(|n| e.eq_ignore_ascii_case(n)))
+    };
+    let texture = match chemin.label() {
+        Some(l) => l.starts_with("Texture") && ext(&["glb", "gltf"]),
+        None => ext(&["png", "jpg", "jpeg", "webp"]),
+    };
+    texture && dossiers.iter().any(|d| chemin.path().starts_with(d))
 }
 
 /// Échantillonneur trilinéaire, mêmes modes d'adressage ; anisotrope × 8 si le grossissement est linéaire (wgpu
@@ -182,6 +191,13 @@ fn appliquer(
         return;
     }
     etat.nb_faites += faites.len();
+    info!(
+        "mipmaps : {} texture(s) de modèles de plus ({} en tout, {} en cours, {} ignorée(s))",
+        faites.len(),
+        etat.nb_faites,
+        etat.taches.len(),
+        etat.nb_ignorees
+    );
     // Accès mutable = événement « modifié » : le groupe de liaison du matériau est refait avec la nouvelle texture.
     let ids: Vec<_> = standards
         .iter()
@@ -219,7 +235,13 @@ mod tests {
             !oui("batiments/panics/maison.glb#Mesh0/Primitive0"),
             "pas une texture"
         );
-        assert!(!oui("batiments/panics/maison.png"), "pas un sous-asset de .glb");
+        assert!(
+            oui("batiments/_textures/brique_diff_1k.jpg"),
+            "texture externe d'un .glb"
+        );
+        assert!(oui("bibliotheque/props/bois.PNG"));
+        assert!(!oui("batiments/catalogue.json"), "pas une image");
+        assert!(!oui("batiments/panics/maison.glb"), "le modèle lui-même");
         assert!(
             !oui("textures/facade/diff.png"),
             "textures des blocs : traitées ailleurs"
