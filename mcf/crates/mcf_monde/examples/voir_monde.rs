@@ -482,8 +482,8 @@ fn mesure(
     assets_maillages: Res<Assets<Mesh>>,
     mut images: Local<u32>,
     mut fenetre: Local<Vec<f32>>,
-    mut capture_faite: Local<Option<u32>>,
-    mut budget_depasse: Local<bool>,
+    // Image de la capture (ou de la fin de la mesure) et budget dépassé : la sortie suit 30 images plus tard.
+    mut capture_faite: Local<Option<(u32, bool)>>,
     mut sortie: MessageWriter<AppExit>,
     cible_rendu: Res<CibleRendu>,
 ) {
@@ -492,10 +492,10 @@ fn mesure(
     if fenetre.len() > 120 {
         fenetre.remove(0);
     }
-    if let Some(n) = *capture_faite {
+    if let Some((n, budget_depasse)) = *capture_faite {
         // La capture est écrite pendant les images suivantes : sortie un peu plus tard.
         if *images >= n.saturating_add(30) {
-            sortie.write(if *budget_depasse {
+            sortie.write(if budget_depasse {
                 AppExit::error()
             } else {
                 AppExit::Success
@@ -563,12 +563,9 @@ fn mesure(
                 AppExit::error()
             });
             // Plus de mesure : la sortie est demandée (le test ci-dessus ne réécrit pas AppExit).
-            *capture_faite = Some(u32::MAX - 30);
+            *capture_faite = Some((u32::MAX - 30, !budget_ok));
             return;
         };
-        if !budget_ok {
-            *budget_depasse = true;
-        }
         let moyenne = fenetre.iter().sum::<f32>() / fenetre.len() as f32;
         println!(
             "capture {} : image {}, {moyenne:.2} ms en moyenne sur {} images ; bâti {} ({} blocs, {} modèles de \
@@ -592,6 +589,6 @@ fn mesure(
             None => Screenshot::primary_window(),
         };
         commands.spawn(capture).observe(save_to_disk(chemin.clone()));
-        *capture_faite = Some(*images);
+        *capture_faite = Some((*images, !budget_ok));
     }
 }
