@@ -54,7 +54,11 @@ fn lisse(bas: f32, haut: f32, x: f32) -> f32 {
 
 /// Facteur de la brume du matin dans [0, [`ReglagesBrumeMatin::maximum`]] à l'heure donnée. Calcul pur, sans
 /// allocation. Réglages non finis : valeurs par défaut.
-pub fn facteur_brume_matin(heure: &HeureDuMonde, cycle: &ReglagesCycle, reglages: &ReglagesBrumeMatin) -> f32 {
+pub fn facteur_brume_matin(
+    heure: &HeureDuMonde,
+    cycle: &ReglagesCycle,
+    reglages: &ReglagesBrumeMatin,
+) -> f32 {
     let maximum = finie_ou(reglages.maximum, 0.0).clamp(0.0, 1.0);
     if maximum <= 0.0 {
         return 0.0;
@@ -155,7 +159,8 @@ mod rendu {
             match volume {
                 Some(mut v) => {
                     // Seules la densité et la lumière changent ; la dérive des nappes garde son décalage.
-                    if v.density_factor != voulu.density_factor || v.light_intensity != voulu.light_intensity {
+                    if v.density_factor != voulu.density_factor || v.light_intensity != voulu.light_intensity
+                    {
                         v.density_factor = voulu.density_factor;
                         v.light_intensity = voulu.light_intensity;
                     }
@@ -259,7 +264,10 @@ mod tests {
             let mut avant = f(jour, 0.0);
             for minute in 1..(24 * 60) {
                 let x = f(jour, minute as f32 / 60.0);
-                assert!((x - avant).abs() < 0.03, "jour {jour} minute {minute} : {avant} → {x}");
+                assert!(
+                    (x - avant).abs() < 0.03,
+                    "jour {jour} minute {minute} : {avant} → {x}"
+                );
                 avant = x;
             }
             // Minuit : le jour suivant reprend presque où le jour finit.
@@ -284,11 +292,25 @@ mod tests {
         let r = ReglagesBrumeMatin::default();
         // Été polaire : soleil toujours levé, aucune brume ; hiver polaire : brume pleine.
         assert_eq!(
-            facteur_brume_matin(&HeureDuMonde { jour: 172, heure: 3.0 }, &polaire, &r),
+            facteur_brume_matin(
+                &HeureDuMonde {
+                    jour: 172,
+                    heure: 3.0
+                },
+                &polaire,
+                &r
+            ),
             0.0
         );
         assert_eq!(
-            facteur_brume_matin(&HeureDuMonde { jour: 355, heure: 12.0 }, &polaire, &r),
+            facteur_brume_matin(
+                &HeureDuMonde {
+                    jour: 355,
+                    heure: 12.0
+                },
+                &polaire,
+                &r
+            ),
             1.0
         );
         let fous = ReglagesBrumeMatin {
@@ -299,7 +321,14 @@ mod tests {
         };
         let cycle = ReglagesCycle::default();
         for i in 0..48 {
-            let x = facteur_brume_matin(&HeureDuMonde { jour: 79, heure: i as f32 * 0.5 }, &cycle, &fous);
+            let x = facteur_brume_matin(
+                &HeureDuMonde {
+                    jour: 79,
+                    heure: i as f32 * 0.5,
+                },
+                &cycle,
+                &fous,
+            );
             assert!(x.is_finite() && (0.0..=1.0).contains(&x));
         }
         let demi = ReglagesBrumeMatin {

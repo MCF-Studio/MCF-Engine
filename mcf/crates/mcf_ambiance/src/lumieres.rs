@@ -366,11 +366,11 @@ mod rendu {
             .init_resource::<ReglagesAllumage>()
             .init_resource::<crate::cycle::ReglagesCycle>()
             .add_systems(
-            Update,
-            (mettre_a_jour_lumieres, mettre_a_jour_tubes)
-                .chain()
-                .in_set(MiseAJourLumieres),
-        );
+                Update,
+                (mettre_a_jour_lumieres, mettre_a_jour_tubes)
+                    .chain()
+                    .in_set(MiseAJourLumieres),
+            );
     }
 
     type Lumieres<'w, 's> = Query<
@@ -636,7 +636,10 @@ mod tests {
         for sorte in [AllumageDeNuit::Lampadaire, AllumageDeNuit::Enseigne] {
             assert!(!allumee_de_nuit(sorte, 30.0, p, &r), "plein jour : éteinte");
             assert!(allumee_de_nuit(sorte, -10.0, p, &r), "nuit : allumée");
-            assert!(allumee_de_nuit(sorte, f32::NAN, p, &r), "hauteur inconnue : allumée");
+            assert!(
+                allumee_de_nuit(sorte, f32::NAN, p, &r),
+                "hauteur inconnue : allumée"
+            );
         }
         // Soleil à +1° : enseignes allumées (seuil 3 ± 1), lampadaires éteints (seuil −1 ± 1).
         assert!(allumee_de_nuit(AllumageDeNuit::Enseigne, 1.0, p, &r));
@@ -669,12 +672,17 @@ mod tests {
             );
         }
         // Écart nul : seuil net.
-        let net = ReglagesAllumage {
-            ecart_deg: 0.0,
-            ..r
-        };
-        assert!(lampes.iter().all(|p| allumee_de_nuit(AllumageDeNuit::Lampadaire, -1.01, *p, &net)));
-        assert!(!lampes.iter().any(|p| allumee_de_nuit(AllumageDeNuit::Lampadaire, -0.99, *p, &net)));
+        let net = ReglagesAllumage { ecart_deg: 0.0, ..r };
+        assert!(
+            lampes
+                .iter()
+                .all(|p| allumee_de_nuit(AllumageDeNuit::Lampadaire, -1.01, *p, &net))
+        );
+        assert!(
+            !lampes
+                .iter()
+                .any(|p| allumee_de_nuit(AllumageDeNuit::Lampadaire, -0.99, *p, &net))
+        );
     }
 
     #[cfg(feature = "rendu")]
@@ -684,7 +692,10 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Time>();
         construire(&mut app);
-        app.insert_resource(HeureDuMonde { jour: 79, heure: 12.0 });
+        app.insert_resource(HeureDuMonde {
+            jour: 79,
+            heure: 12.0,
+        });
         let de_nuit = app
             .world_mut()
             .spawn((
@@ -718,7 +729,10 @@ mod tests {
         app.world_mut().resource_mut::<HeureDuMonde>().heure = 22.0;
         app.update();
         assert_eq!(intensite(&app, de_nuit), 6_000.0);
-        assert_eq!(app.world().get::<Visibility>(de_nuit), Some(&Visibility::Inherited));
+        assert_eq!(
+            app.world().get::<Visibility>(de_nuit),
+            Some(&Visibility::Inherited)
+        );
         // Retour à midi (éteinte), puis sans heure du monde : allumée (scène fixe).
         app.world_mut().resource_mut::<HeureDuMonde>().heure = 12.0;
         app.update();

@@ -19,7 +19,6 @@
 use bevy::math::ops;
 use bevy::math::{DMat3, DQuat, DVec3};
 use bevy::prelude::*;
-use core::f64::consts::TAU;
 use serde::{Deserialize, Serialize};
 
 use super::lumiere::eclat_relatif_lune;
@@ -89,7 +88,12 @@ fn uniforme(x: u64) -> f32 {
 /// `n`-ième étoile du ciel de graine `graine`. Directions uniformes sur la sphère.
 pub fn etoile(n: u32, graine: u32) -> Etoile {
     let base = melange(u64::from(graine) << 32 | u64::from(n));
-    let tirages = [base, melange(base), melange(base ^ 0xA5A5), melange(base ^ 0x5A5A_0000)];
+    let tirages = [
+        base,
+        melange(base),
+        melange(base ^ 0xA5A5),
+        melange(base ^ 0x5A5A_0000),
+    ];
     let [y, angle, eclat, teinte] = tirages.map(uniforme);
     let y = 2.0 * y - 1.0;
     let r = (1.0 - y * y).max(0.0).sqrt();
@@ -207,11 +211,7 @@ mod rendu {
     impl MateriauEtoiles {
         fn depuis(reglages: &ReglagesEtoiles) -> Self {
             let borne = |v: f32, min: f32, max: f32, defaut: f32| {
-                if v.is_finite() {
-                    v.clamp(min, max)
-                } else {
-                    defaut
-                }
+                if v.is_finite() { v.clamp(min, max) } else { defaut }
             };
             Self {
                 uniformes: UniformesEtoiles {
@@ -439,6 +439,7 @@ mod rendu {
 mod tests {
     use super::super::{PositionAstre, calculer, direction, horizontales, soleil_equatorial};
     use super::*;
+    use core::f64::consts::TAU;
 
     /// Direction locale (repère du ciel) d'un astre d'ascension droite `ad` et de déclinaison `dec` (radians).
     fn locale(ad: f64, dec: f64) -> Vec3 {
@@ -490,7 +491,10 @@ mod tests {
             heure: 22.5,
         };
         let plus_tard = rotation_ciel(&h1, &reglages) * locale;
-        assert!(plus_tard.x < au_sud.x - 0.05, "elle part vers l'ouest : {plus_tard}");
+        assert!(
+            plus_tard.x < au_sud.x - 0.05,
+            "elle part vers l'ouest : {plus_tard}"
+        );
         // Le pôle céleste ne bouge pas : hauteur = latitude, au nord.
         let pole = direction(43.6, 0.0);
         assert!((rotation_ciel(&h1, &reglages) * Vec3::Y - pole).length() < 1e-4);

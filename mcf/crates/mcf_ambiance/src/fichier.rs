@@ -321,12 +321,7 @@ fn valider_brume_matin(b: &ReglagesBrumeMatin) -> Result<(), ErreurFichier> {
         -6.0,
         12.0,
     )?;
-    borne(
-        "brume_matin.dissipation_fin_h",
-        b.dissipation_fin_h,
-        -6.0,
-        12.0,
-    )?;
+    borne("brume_matin.dissipation_fin_h", b.dissipation_fin_h, -6.0, 12.0)?;
     if b.dissipation_fin_h <= b.dissipation_debut_h {
         return Err(invalide(
             "brume_matin.dissipation_fin_h",
