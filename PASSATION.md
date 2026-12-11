@@ -11,8 +11,12 @@
   garde-fou OK. Effet : plus de limite à 60 i/s (ville 146 à 244 i/s) ; réserve notée dans ambiance.md et la PR.
 - Une autre session a lancé `cargo test --lib -j 6` (depuis un bash) 2 fois pendant mon créneau : ville-demi
   faussée puis refaite au signal de Boss. Créneau **rendu**.
-- Prochaine action : CI de #198 (en cours à 19 h 05), puis fusion selon la décision de Boss (pile #193-#197 :
-  attend Aroun). Pas de build ni de mesure sans signal de Boss.
+- **Décision de Boss (19 h 10)** : #198 validée sur le fond. Aroun fusionne dans l'ordre #196, #193, #194, #195,
+  #197, puis #198. Si #198 entre en conflit après ces fusions, Engine règle le conflit. En attendant : pas de
+  nouveau chantier lourd.
+- Prochaine action : suivre la CI de #198 (cargo deny OK ; Linux en cours à 19 h 10), réparer si rouge. Quand la
+  pile est fusionnée : **cycle jour / nuit + brume dans le JEU** (avec Game : `HeureDuMonde` remplie par le
+  serveur), **spec courte d'abord**. Pas de build ni de mesure sans signal de Boss.
 
 ## 2026-12-11, ≈ 11 h 50 — Engine
 
