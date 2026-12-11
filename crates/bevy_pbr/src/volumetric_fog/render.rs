@@ -368,6 +368,7 @@ pub fn volumetric_fog(
         &MeshViewBindGroup,
         &Msaa,
         Option<&ViewVolumetricFogHalfTexture>,
+        &ExtractedView,
     )>,
     pipeline_cache: Res<PipelineCache>,
     volumetric_lighting_pipeline: Res<VolumetricFogPipeline>,
@@ -387,7 +388,12 @@ pub fn volumetric_fog(
         view_bind_group,
         msaa,
         half_texture,
+        extracted_view,
     ) = view.into_inner();
+    // [MCF] Rectangle de la caméra dans sa cible (x, y, largeur, hauteur). Le shader retranche son origine
+    // (`frag_coord_to_ndc`) : sans `set_viewport`, une caméra qui n'occupe pas toute la cible (vue 3D de
+    // l'éditeur, écran partagé) recevait la brume sur de mauvais pixels.
+    let viewport = extracted_view.viewport.as_vec4();
 
     // Fetch the uniform buffer and binding.
     let (
@@ -544,6 +550,11 @@ pub fn volumetric_fog(
 
         let command_encoder = ctx.command_encoder();
         let mut render_pass = command_encoder.begin_render_pass(&render_pass_descriptor);
+        // [MCF] Pleine résolution : la brume se dessine dans le rectangle de la caméra. Demi-résolution : la
+        // texture a la taille de ce rectangle divisée par 2, elle est couverte en entier (viewport par défaut).
+        if half.is_none() {
+            render_pass.set_viewport(viewport.x, viewport.y, viewport.z, viewport.w, 0.0, 1.0);
+        }
 
         render_pass.set_vertex_buffer(0, *vertex_buffer_slice.buffer.slice(..));
         render_pass.set_pipeline(pipeline);
@@ -606,6 +617,8 @@ pub fn volumetric_fog(
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+        // [MCF] Agrandissement dans le rectangle de la caméra seulement.
+        render_pass.set_viewport(viewport.x, viewport.y, viewport.z, viewport.w, 0.0, 1.0);
         render_pass.set_pipeline(upsample);
         render_pass.set_bind_group(0, &bind_group, &[]);
         render_pass.draw(0..3, 0..1);

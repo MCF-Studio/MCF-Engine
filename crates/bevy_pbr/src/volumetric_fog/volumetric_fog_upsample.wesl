@@ -7,6 +7,11 @@
 //! profondeur la plus proche.
 //!
 //! La sortie est mélangée sur la vue comme en pleine résolution : couleur prémultipliée, `1 − opacité`.
+//!
+//! Caméra qui n'occupe qu'un rectangle de la cible (vue 3D de l'éditeur) : la passe tourne dans ce rectangle
+//! (`set_viewport`). Les coordonnées de la demi-résolution sont locales au rectangle, celles de la profondeur
+//! sont celles de la cible. Le pixel local vient des `uv` du triangle plein écran (0 à 1 sur le rectangle) et de
+//! leurs dérivées (1 / taille du rectangle) : aucune liaison de plus.
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
@@ -26,7 +31,11 @@ fn depth_at(pixel: vec2<i32>) -> f32 {
 
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    // Pixel de la cible, et pixel local au rectangle de la caméra : uv = (local + 0,5) / taille.
     let pixel = vec2<i32>(floor(in.position.xy));
+    let size = 1.0 / abs(vec2(dpdxFine(in.uv.x), dpdyFine(in.uv.y)));
+    let local = vec2<i32>(floor(in.uv * size));
+    let origin = pixel - local;
     let full_max = vec2<i32>(textureDimensions(depth_texture)) - vec2(1);
     let half_max = vec2<i32>(textureDimensions(fog_texture)) - vec2(1);
 
@@ -34,8 +43,8 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // `|d1 − d2| / max(d1, d2)` en perspective, et 0 entre deux pixels de ciel.
     let depth = depth_at(pixel);
 
-    let base = pixel / vec2(2);
-    let fraction = vec2<f32>(pixel - base * 2) * 0.5;
+    let base = local / vec2(2);
+    let fraction = vec2<f32>(local - base * 2) * 0.5;
 
     var sum = vec4(0.0);
     var total_weight = 0.0;
@@ -50,7 +59,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
                 continue;
             }
             let texel = min(base + vec2(i, j), half_max);
-            let texel_depth = depth_at(min(texel * 2, full_max));
+            let texel_depth = depth_at(min(origin + texel * 2, full_max));
             let difference = abs(texel_depth - depth) / max(max(texel_depth, depth), 1e-7);
             let fog = textureLoad(fog_texture, texel, 0);
             let weight = bilinear * exp2(-difference * DEPTH_SHARPNESS);
