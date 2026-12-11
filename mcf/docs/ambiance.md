@@ -155,9 +155,26 @@ par le GPU (1,4 ms). La pire image de 93,6 ms (une seule) n'est pas expliquée :
 première vapeur ou bruit du système, à vérifier par une seconde mesure. Le banc écrit `commit = ?` (pas de git
 dans le dossier de l'exe croisé) : le commit est 299684c3a.
 
-### Étape 4 : rue mouillée, reflets (branche `ambiance/fenetre-position`, en cours, NON COMPILÉE au 2026-12-11)
+### Étape 4 : rue mouillée, reflets (branche `ambiance/fenetre-position`, PR #188)
 
-- **Reflets écran (SSR) de Bevy 0.20** : `--reflets ssr|aucun` (défaut `ssr` dans `ny` sans `--avant`). Le SSR de
+- **Décision de Boss (2026-12-11)** : SSR refusé (grain à tous les réglages essayés). A) **sondes de reflet
+  posables** d'abord, fusionnables seules ; B) ensuite, SSR au-dessus des sondes (`[bevy-patch]` mesuré : écrêtage
+  des lucioles, rayon raté → valeur de la sonde). Pas de reflet plan (carte à relief).
+- **A fait : `mcf_ambiance::sondes`** (doc du module = référence). `SondeReflet` + `Transform` (translation = point
+  de capture, échelle = boîte en m, zone d'effet = boîte de parallaxe). 6 caméras HDR → 6 images → copie dans un
+  cube (seulement si aucun pipeline n'attend), `GeneratedEnvironmentMapLight` filtre puis s'arrête : plus aucun
+  coût par image après ≈ 10 images. **Pièges trouvés** : (1) Bevy lit le cube dans l'espace de la sonde, échelle
+  comprise → projection anisotrope par face (sinon reflets faux dans une boîte non cubique) ; (2) le diffus d'un
+  cube = éclairage AU POINT DE CAPTURE → façades blanchies : **spéculaire seul par défaut** ; (3) un globe de
+  lampadaire près du point de capture grise toutes les façades (mips rugueux) → **`couches_hors_sondes()`** pour
+  les sources déjà analytiques, `couches_camera()` sur les caméras du jeu ; (4) un matériau en rendu différé n'est
+  pas dessiné par une vue sans `DeferredPrepass` (les caméras de capture le reçoivent si besoin). `demo_ambiance` :
+  `--sondes oui|non` (oui dans `ny`), 5 sondes de 22 × 24 × 44 m, `--reflets` à `aucun` par défaut.
+  Planche llvmpipe : `I:\Aa_MCF_Studio\serveur-build-sauvegarde\sorties\sondes\planche-sondes-v3.png`. À juger :
+  trottoirs mouillés (0,55) teintés rose / bleu sur toute leur longueur (néons proches du point de capture).
+  Coût GPU : PAS MESURÉ (serveur en llvmpipe) → créneau de Boss.
+
+- **Reflets écran (SSR) de Bevy 0.20** (essai, refusé) : `--reflets ssr|aucun` (défaut `aucun`). Le SSR de
   Bevy exige le **rendu différé** (`DefaultOpaqueRendererMethod::deferred()`), donc **pas de MSAA** : SMAA à la
   place (TAA écarté : traînées sur les néons qui clignotent et sur la vapeur). La vapeur reste en rendu direct.
 - **Piège** : par défaut, Bevy coupe le SSR **sous** une rugosité de 0,08 (`min_perceptual_roughness: 0.08..0.12`),
