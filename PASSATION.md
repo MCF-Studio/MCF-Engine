@@ -15,6 +15,9 @@
 - **Tâche en cours** : depuis origin/main (#188 y est), trouver la cause de la mémoire du processus 0,45 → 0,85 Gio
   avec les sondes de reflet (`mcf_ambiance::sondes`, 5 sondes, cubes ≈ 10 Mo), corriger si c'est simple. Lecture du
   code d'abord ; build ou mesure seulement au signal de Boss (mémoire du PC basse).
+- **Relecture de Game (≈ 20 h 15)** : 6 écarts intégrés dans #199 (commit e4200c413) : 8 h au jour 0, `now()` de
+  PostgreSQL, version suivante du protocole, admin idempotent et borné, délai de 10 s. Saisons : § 3 bis, proposition
+  lot 3f `jour_fixe` + `decalage_heure_h` (jour 121 + 1 h → lever 6 h, coucher 20 h) : **décision de Boss attendue**.
 
 ## 2026-12-11, ≈ 19 h 05 — Engine
 
