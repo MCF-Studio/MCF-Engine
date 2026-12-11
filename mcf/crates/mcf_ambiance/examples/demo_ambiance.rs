@@ -283,6 +283,18 @@ struct CibleHorsEcran(Handle<Image>);
 
 fn camera(mut commandes: Commands, args: Res<Args>, mut images: ResMut<Assets<Image>>) {
     let (position, vise) = pose(args.scene);
+    let cible = args.hors_ecran.then(|| {
+        let mut image = Image::new_target_texture(
+            args.largeur,
+            args.hauteur,
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            None,
+        );
+        image.texture_descriptor.usage |= bevy::render::render_resource::TextureUsages::COPY_SRC;
+        let cible = images.add(image);
+        commandes.insert_resource(CibleHorsEcran(cible.clone()));
+        cible
+    });
     let mut camera = commandes.spawn((
         Camera3d::default(),
         Transform::from_translation(position).looking_at(vise, Vec3::Y),
@@ -292,17 +304,8 @@ fn camera(mut commandes: Commands, args: Res<Args>, mut images: ResMut<Assets<Im
         Exposure { ev100: args.ev100() },
         Msaa::Sample4,
     ));
-    if args.hors_ecran {
-        let mut image = Image::new_target_texture(
-            args.largeur,
-            args.hauteur,
-            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-            None,
-        );
-        image.texture_descriptor.usage |= bevy::render::render_resource::TextureUsages::COPY_SRC;
-        let cible = images.add(image);
-        camera.insert(bevy::camera::RenderTarget::Image(cible.clone().into()));
-        commandes.insert_resource(CibleHorsEcran(cible));
+    if let Some(cible) = cible {
+        camera.insert(bevy::camera::RenderTarget::Image(cible.into()));
     }
     match args.scene {
         Scene::S1 => {
