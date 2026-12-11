@@ -19,7 +19,8 @@
 //!
 //! Options : `--tonemap tony|agx|aces` (comparaison, brique 1), `--ev <ev100>` (exposition fixe), `--mesure`
 //! (parcours caméra lent puis `passes.csv` dans `mcf/bench/results/<date>_ambiance_<scène>_<tonemap>/`), `--duree`,
-//! `--largeur`, `--hauteur`, `--lampes point|spot` (lampadaires de S2), `--clustering cpu|gpu` (tri des lumières). Capture : `MCF_CAPTURE=<chemin.png>` (après `MCF_IMAGES` images, 600 par défaut), puis
+//! `--largeur`, `--hauteur`, `--position x,y` (coin de la fenêtre dès sa création : `-4000,0` = hors écran pour une
+//! mesure sur le PC d'Aroun), `--lampes point|spot` (lampadaires de S2), `--clustering cpu|gpu` (tri des lumières). Capture : `MCF_CAPTURE=<chemin.png>` (après `MCF_IMAGES` images, 600 par défaut), puis
 //! la démo se ferme. `--hors-ecran` : rendu dans une image, sans fenêtre (serveur sans écran : captures et
 //! contrôle des shaders, jamais de mesure de coût).
 //!
@@ -66,6 +67,9 @@ struct Args {
     duree: f32,
     largeur: u32,
     hauteur: u32,
+    /// Coin haut gauche de la fenêtre, en pixels de l'écran, dès sa création (`--position -4000,0` : fenêtre hors
+    /// écran pour une mesure sur le PC d'Aroun, sans jamais apparaître devant lui).
+    position: Option<IVec2>,
 }
 
 impl Args {
@@ -83,6 +87,7 @@ impl Args {
             duree: 30.0,
             largeur: 1920,
             hauteur: 1080,
+            position: None,
         };
         let mut it = std::env::args().skip(1);
         while let Some(option) = it.next() {
@@ -127,6 +132,7 @@ impl Args {
                 "--duree" => a.duree = nombre::<f32>(&valeur("--duree")?)?.clamp(10.0, 3600.0),
                 "--largeur" => a.largeur = nombre::<u32>(&valeur("--largeur")?)?.clamp(320, 7680),
                 "--hauteur" => a.hauteur = nombre::<u32>(&valeur("--hauteur")?)?.clamp(240, 4320),
+                "--position" => a.position = Some(position(&valeur("--position")?)?),
                 autre => return Err(format!("option inconnue : {autre}")),
             }
         }
@@ -155,6 +161,15 @@ impl Args {
 
 fn nombre<T: std::str::FromStr>(s: &str) -> Result<T, String> {
     s.parse().map_err(|_| format!("nombre invalide : {s}"))
+}
+
+/// `x,y` en pixels de l'écran (négatifs permis), bornés à ±32 000 : au-delà, Windows refuse la position.
+fn position(s: &str) -> Result<IVec2, String> {
+    let (x, y) = s
+        .split_once(',')
+        .ok_or_else(|| format!("--position : x,y attendu, pas {s}"))?;
+    let borne = |v: i32| v.clamp(-32_000, 32_000);
+    Ok(IVec2::new(borne(nombre(x.trim())?), borne(nombre(y.trim())?)))
 }
 
 /// Tirage stable dans [0, 1) pour un indice (disposition des arbres, des fenêtres…) : même scène à chaque lancement.
@@ -199,6 +214,7 @@ fn main() -> AppExit {
                     PresentMode::AutoVsync
                 },
                 resolution: WindowResolution::new(args.largeur, args.hauteur).with_scale_factor_override(1.0),
+                position: args.position.map_or(WindowPosition::Automatic, WindowPosition::At),
                 ..default()
             }),
             ..default()
