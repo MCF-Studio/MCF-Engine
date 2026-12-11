@@ -275,7 +275,15 @@ Ordre fixé par Boss : étape 2 → vitrine de la place d'Alavak → étape 3.
     `FogVolume` (densité × facteur, paliers de 1/64) et le **retire** à 0 (un volume masqué coûte encore sa marche).
     Fichier d'ambiance **version 2** : sections `etoiles`, `allumage`, `brume_matin` (la version 1 n'est plus lue).
     83 tests.
-  - 3d : curseur d'heure et vitesse dans l'éditeur, puis planche des 8 heures et coût au créneau de Boss.
+  - **3d fait (2026-12-11, code ; images llvmpipe : voir la PR)** : éditeur, section « Heure du jour » de la
+    fenêtre Météo (`mcf_editor::conception::heure`, doc du module = référence) : cycle **coupé par défaut** (soleil
+    fixe d'après-midi, comme avant) ; actif : heure, jour de l'année, vitesse × règle du jeu (1 = 1 jour en
+    48 min), pause ; soleil `SoleilDuCycle`, lune, étoiles (vue 3D seule), `ExpositionDuCycle` sur la caméra 3D.
+    `MCF_HEURE` / `MCF_JOUR` : cycle actif au lancement, en pause (captures `--remote`). La météo règle
+    `soleil_lux` / `lune_lux` du cycle (nuages) et n'écrit plus les lumières du cycle. Démo : `--heure`, `--jour`,
+    `--vitesse` ; `ny --heure` = ciel physique, soleil et lune du cycle, `AllumageDeNuit` sur les lumières
+    locales (globes des lampadaires éteints avec leur lampe) ; `aube --heure` = nappes en `BrumeDuMatin`.
+    Reste : planche des 8 heures (`ny --heure 5`, 7, 10, 13, 18, 19.5, 21, 0) et coût GPU au créneau de Boss.
 
 ### Étape 4 : rue mouillée, reflets (branche `ambiance/fenetre-position`, PR #188)
 

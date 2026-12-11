@@ -28,8 +28,8 @@
 //!   (`EtoilesDuCycle`), exposition qui suit le soleil (`ExpositionDuCycle`, sauf avec `--ev`). `aube` et `ville` :
 //!   soleil et lune du cycle (`--soleil` ignoré) ; nappes de `aube` en brume du matin (`BrumeDuMatin`). `ny` : ciel
 //!   physique, soleil et lune du cycle à la place du ciel noir et du brouillard fixe ; lampadaires, vitrines et
-//!   enseignes allumés selon le soleil (`AllumageDeNuit`). Planche des 8 heures : `ny --heure 5`, 7, 10, 13, 18,
-//!   19.5, 21, 0.
+//!   enseignes allumés selon le soleil (`AllumageDeNuit`), pas de sondes de reflet par défaut (capturées une seule
+//!   fois, elles ne suivent pas l'heure). Planche des 8 heures : `ny --heure 5`, 7, 10, 13, 18, 19.5, 21, 0.
 //!
 //! Options : `--tonemap tony|agx|aces` (comparaison, brique 1), `--ev <ev100>` (exposition fixe), `--mesure`
 //! (parcours caméra lent puis `passes.csv` dans `mcf/bench/results/<date>_ambiance_<scène>_<tonemap>/`), `--duree`,
@@ -268,7 +268,9 @@ impl Args {
                 autre => return Err(format!("option inconnue : {autre}")),
             }
         }
-        a.sondes = sondes.unwrap_or(a.scene == Scene::Ny && !a.avant);
+        // Avec `--heure`, pas de sondes par défaut : capturées une seule fois, sans atmosphère et à exposition fixe,
+        // elles ne suivent pas l'heure (le soleil sous l'horizon y éclairait les façades en plein).
+        a.sondes = sondes.unwrap_or(a.scene == Scene::Ny && !a.avant && a.heure.is_none());
         Ok(a)
     }
 
