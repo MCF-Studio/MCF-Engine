@@ -14,6 +14,8 @@
 //!
 //! `MCF_HEURE` (variable d'environnement, ex. `21.5` ou `21,5`) : cycle actif dès le lancement, à cette heure, en
 //! pause (captures par le pilotage `--remote`). `MCF_JOUR` : jour de l'année (0 à 364, 79 = 21 mars).
+//! `MCF_BRUME` (avec `MCF_HEURE`, ex. `0.25`) : case « Brume haute qualité » cochée dès le lancement, à cette
+//! densité relative (planches de densité).
 
 use bevy::{camera::Exposure, camera::visibility::RenderLayers, light::CascadeShadowConfig, prelude::*};
 use bevy_egui::egui;
@@ -49,7 +51,16 @@ pub struct PanneauHeure {
     pub pause: bool,
     /// Brume volumétrique (réglage Haut de `QualiteAmbiance`, lot 3e), avec le cycle seulement. Coupée par défaut.
     pub brume_haute: bool,
+    /// Densité de la nappe de brume, relative à la nappe de vallée de la démo `aube`, dans
+    /// [[`DENSITE_BRUME_MIN`], [`DENSITE_BRUME_MAX`]] (voir `brume_editeur::densite_nappe`).
+    pub densite_brume: f32,
 }
+
+/// Densité relative de la brume par défaut : la moitié de la nappe de la démo (exe 2 : trop dense à 6 h 45).
+pub const DENSITE_BRUME_DEFAUT: f32 = 0.5;
+/// Bornes du curseur de densité relative.
+pub const DENSITE_BRUME_MIN: f32 = 0.05;
+pub const DENSITE_BRUME_MAX: f32 = 1.5;
 
 impl Default for PanneauHeure {
     fn default() -> Self {
@@ -59,6 +70,7 @@ impl Default for PanneauHeure {
             vitesse: 1.0,
             pause: true,
             brume_haute: false,
+            densite_brume: DENSITE_BRUME_DEFAUT,
         }
     }
 }
@@ -122,6 +134,10 @@ fn heure_de_depart(mut panneau: ResMut<PanneauHeure>, reglages: Res<ReglagesCycl
         panneau.heure.jour = (j.max(0.0) as u32).min(par_an - 1);
     }
     panneau.heure = panneau.heure.normalisee();
+    if let Some(d) = std::env::var("MCF_BRUME").ok().as_deref().and_then(lire_nombre) {
+        panneau.brume_haute = true;
+        panneau.densite_brume = d.clamp(DENSITE_BRUME_MIN, DENSITE_BRUME_MAX);
+    }
 }
 
 fn avancer(temps: Res<Time>, mut panneau: ResMut<PanneauHeure>) {
@@ -345,6 +361,19 @@ pub fn section(
              coucher du soleil et se dissipe dans les 3 h qui suivent le lever : à midi, rien à voir. Coupé : \
              réglage Bas, sans brume volumétrique.",
         );
+    ui.add_enabled(
+        panneau.brume_haute,
+        egui::Slider::new(
+            &mut panneau.densite_brume,
+            DENSITE_BRUME_MIN..=DENSITE_BRUME_MAX,
+        )
+        .text("densité de la brume")
+        .fixed_decimals(2),
+    )
+    .on_hover_text(
+        "1 = nappe de vallée de la démo (dense). La météo s'y ajoute : pleine par air calme, plus faible avec le \
+         vent (rien au-delà de 10 m/s), moitié moins sous la pluie.",
+    );
     let mut lignes = Vec::new();
     if let Some(e) = etat {
         lignes.push((
