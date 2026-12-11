@@ -3,7 +3,6 @@
 // normale = (demi-taille en m, rotation en rad, graine). Demi-taille nulle : quad inutilisé (dégénéré).
 
 import bevy_pbr::render::mesh_view_bindings::{view, clustered_lights};
-import bevy_pbr::render::mesh_view_types::POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE;
 import bevy_pbr::render::clustered_forward::{
     view_fragment_cluster_index, unpack_clusterable_object_index_ranges, get_clusterable_object_id,
 };
@@ -90,6 +89,10 @@ fn bruit(p: vec2<f32>) -> f32 {
     );
 }
 
+// Copie de `POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE` (bevy_pbr/src/render/mesh_view_types.wesl, Bevy 0.20) : ce
+// module, chargé avec des réglages, n'est pas importable depuis un shader hors de bevy_pbr (« module not found »).
+const SPOT_Y_NEGATIF: u32 = 1u << 1u;
+
 // Diffusion vers l'avant (Henyey-Greenstein, g = 0,45), normalisée à 1 en moyenne sur la sphère : une vapeur en
 // contre-jour brille (≈ 4,8 fois), vue du côté de la lumière elle s'assombrit (≈ 0,26 fois).
 fn phase(cos_t: f32) -> f32 {
@@ -118,7 +121,7 @@ fn lumieres_locales(p: vec3<f32>, frag: vec2<f32>, profondeur: f32) -> vec3<f32>
         if (i >= plages.first_spot_light_index_offset) {
             var axe = vec3<f32>((*l).light_custom_data.x, 0.0, (*l).light_custom_data.y);
             axe.y = sqrt(max(0.0, 1.0 - axe.x * axe.x - axe.z * axe.z));
-            if (((*l).flags & POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE) != 0u) {
+            if (((*l).flags & SPOT_Y_NEGATIF) != 0u) {
                 axe.y = -axe.y;
             }
             let a = saturate(dot(-axe, dir) * (*l).light_custom_data.z + (*l).light_custom_data.w);
