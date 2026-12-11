@@ -238,12 +238,19 @@ l'atténuation par la boîte (piège 1), pour une brume claire à l'ombre et des
   | Scène | `main` (avant) | A (brume pleine) | A + B (`--brume-demi`) | A + B, `--pas-brume 32` |
   |---|---|---|---|---|
   | aube | 6,54 / 7,54 / 7,84 | 3,65 / 4,15 / 4,30 | **1,23 / 1,46** / 1,56 | 0,78 / 1,05 / 1,19 |
-  | ville | pas mesurée | pas mesurée | pas mesurée | pas mesurée |
+  | ville | 3,68 / 4,73 / 5,11 | 2,05 / 2,74 / 3,12 | **0,72 / 1,10** / 1,43 | 0,43 / 0,48 / 1,05 |
 
-  Budget ≤ 1,5 ms tenu en aube avec B (moyenne et p99 ; un pic à 1,56 ms). Ville : série arrêtée par manque de
-  mémoire du PC (92 à 95 % occupée), à refaire. Réserve : `main` a tourné à 90 i/s, les mesures brume à 60 i/s
-  (limite sans focus) ; une carte moins chargée baisse ses fréquences, donc les chiffres brume sont plutôt
-  pessimistes. Mesures : `I:\cargo-cibles\brume-budget\mesures\` (`summary.csv`, un dossier par mesure).
+  Budget ≤ 1,5 ms tenu avec B dans les deux scènes : aube en moyenne et p99 (un pic à 1,56 ms), ville en moyenne,
+  p99 et pic. Gain de A + B sur `main` : ÷ 5,3 (aube), ÷ 5,1 (ville). Réserves sur les images par seconde :
+  - aube (lancement `Start-Process`) : `main` à 90 i/s, mesures brume à 60 i/s (limite sans focus) ; une carte
+    moins chargée baisse ses fréquences, donc les chiffres brume de l'aube sont plutôt pessimistes ;
+  - ville (lancement par WMI, voir plus bas) : pas de limite, `main` 146 i/s, A 195, A + B 243, pas 32 244. Les
+    4 mesures ville sont comparables entre elles ; une comparaison aube / ville est moins sûre.
+  Lancement par WMI : le 1er essai ville a pris le focus (Windows Terminal au premier plan, ancêtre de la session :
+  la démo hérite du droit de premier plan, winit fait `SW_SHOW`), le garde-fou l'a arrêtée en 2 s.
+  `mesurer-discret.ps1` lance maintenant la démo par `Win32_Process.Create` (`SW_SHOWMINNOACTIVE`) : aucun focus pris
+  sur 5 lancements. Une 1re mesure ville-demi a été faussée par un build d'une autre session (refaite).
+  Mesures : `I:\cargo-cibles\brume-budget\mesures\` (`summary.csv`, un dossier par mesure).
 
 ### Vitrine de la place d'Alavak (C-2026-12-11-VITRINE-ALAVAK, branche `ambiance/vitrine-alavak`)
 
