@@ -1,5 +1,15 @@
 # Ambiance : lumière, particules, feu (chantier E-9)
 
+## Direction artistique (Aroun, 2026-12-11, transmise par Boss)
+
+> « Les persos, les véhicules, etc. : on ne vise pas le photo-réaliste, mais des choses propres. L'ENVIRONNEMENT,
+> par contre : le plus réaliste possible. On veut des vues de villes et de paysages qui font plaisir à voir, avec de
+> belles couleurs et un beau rendu, comme la rue mouillée. »
+
+Conséquence : ciel, atmosphère, lumière du soleil, brume, eau, sol mouillé et matériaux du décor visent le réalisme
+(unités physiques, pas de raccourci qui se voit). Personnages et véhicules : propres et lisibles, sans viser la
+photo. Chaque étape de lumière livre une planche avant / après pour Aroun.
+
 ## Décision d'Aroun (2026-12-05)
 
 L'ambiance compte énormément. Le moteur doit avoir de beaux effets de particules, de belles flammes et de beaux
@@ -154,6 +164,73 @@ Le motif des lumières et le budget d'ombres ne coûtent presque rien. L'image (
 par le GPU (1,4 ms). La pire image de 93,6 ms (une seule) n'est pas expliquée : compilation d'un pipeline à la
 première vapeur ou bruit du système, à vérifier par une seconde mesure. Le banc écrit `commit = ?` (pas de git
 dans le dossier de l'exe croisé) : le commit est 299684c3a.
+
+### Étape 2 : soleil bas, rayons, brume (branche `ambiance/rayons-brume`)
+
+Demande d'Aroun : lever et coucher du soleil, rayons dans les arbres, lieux brumeux. Scènes de référence (Boss) :
+lisière au lever du soleil, vue large de ville au coucher. `demo_ambiance --scene aube|ville` (module `jour` de
+l'exemple) ; `--avant` = le ciel de l'éditeur (atmosphère de Bevy telle quelle, sans brume volumétrique).
+
+Briques : `mcf_ambiance::brume` (doc du module = référence).
+- `milieu_terre(aerosols)` : air de la Terre, aérosols réglables (× air pur ; `visibilite()` donne la distance).
+  Aube 25 (≈ 35 km), ville 45 (≈ 20 km).
+- `texture_densite(ProfilBrume)` : densité 3D en nappes, périodique en X et Z (plusieurs boîtes côte à côte se
+  raccordent sans couture), dense en bas, nulle au plafond. `ProfilBrume::vallee()`, `air_humide()`.
+- `BrumeDerivante` (la nappe glisse), `compensation_lumiere` (piège 1), `orientation_soleil(hauteur, azimut)`.
+
+Pièges de Bevy 0.20 (lus dans le code, voir la doc du module) :
+1. Lumière entrant dans la brume × `exp(−densité × demi-diagonale de la boîte × (absorption + diffusion))` : une
+   grande boîte est noire. Découper (vallée : 4 boîtes de 600 m), densité basse, `light_intensity` compensée.
+2. Ambiante de la brume inutilisable (pas d'exposition, décroît avec la longueur du rayon) : une brume à l'ombre
+   ne fait qu'assombrir. Poser les nappes au soleil (vallée ouverte vers le soleil levant).
+3. Brume éclairée seulement dans les cascades d'ombre du soleil (aube 2,8 km, ville 3,5 km).
+4. `step_count` pas sur la traversée de la boîte : boîte longue = rayons en marches.
+5. `ScatteringMedium::earth` : Mie avec absorption (3,996e-6) et diffusion (0,444e-6) inversées par rapport à
+   Hillaire 2020. `milieu_terre` les remet dans l'ordre.
+
+État (2026-12-11) : serveur 36 tests OK, clippy `-D warnings` propre. Planche llvmpipe avant / après :
+`I:\Aa_MCF_Studio\serveur-build-sauvegarde\sorties\jour\planche-etape2-v1.png` (images `aube-*-v2`, `ville-*-v4`).
+Vu : rayons nets entre les troncs, contre-jour doré, ciel du couchant, rivière qui reflète le ciel. Tonemap :
+Tony gardé (AgX plus terne sur ces vues, `*-apres-agx-v2.png`). **Limites honnêtes** : la vallée brumeuse se voit
+peu derrière les troncs (aube) ; les rayons des tours dans la brume restent discrets (ville) ; brume à l'ombre
+sombre (piège 2) ; blocs = repères, pas des modèles.
+
+**Coût mesuré** (2026-12-11, exe croisé 20019af4b, PC d'Aroun : Ryzen 7 3700X, RTX 3060 Ti, Vulkan, pilote 610.88,
+1920 × 1080, `mesurer-discret.ps1` : fenêtre hors écran, focus jamais pris, aucun build ; 30 s ; parcours lent).
+Données : `I:\cargo-cibles\lumiere-brume\mesures\` (l'essai `1796972003_*` est refusé : un `cargo` court est passé).
+
+| | aube-avant | aube | ville-avant | ville |
+|---|---|---|---|---|
+| GPU total, moyen / p99 | 2,78 / 3,27 ms | 9,21 / 10,16 ms | 2,55 / 2,91 ms | 6,88 / 7,38 ms |
+| `volumetric_lighting`, moyen / p99 | absente | **6,52 / 7,35 ms** | absente | **4,26 / 4,68 ms** |
+| Boîtes de brume | 0 | 5 (sous-bois + 4 vallée) | 0 | 4 |
+| Passe opaque, moyen | 0,91 ms | 0,81 ms | 0,68 ms | 0,69 ms |
+| Mémoire du processus, moyenne | 0,62 Gio | 0,53 Gio | 0,56 Gio | 0,66 Gio |
+
+Lecture : les autres passes (atmosphère, ciel, sondes du ciel, bloom) ne changent pas ; le milieu `milieu_terre`
+ne coûte rien de plus. **La brume volumétrique de Bevy coûte ≈ 1,1 à 1,3 ms GPU par boîte** en 1080p (marche de
+64 pas en pleine résolution, une passe par boîte) : **trop cher pour le jeu en l'état** (budget de l'ambiance
+entière visé : quelques ms). Aube : `images_sans_focus` = toutes et 60 images/s plafonnées (fenêtre non active),
+les trois autres mesures non ; le temps GPU par passe reste comparable. Pistes, à mesurer avant tout usage en jeu :
+(1) `[bevy-patch]` du piège 1 → une boîte par zone au lieu de 4 ; (2) `--pas-brume 32` ; (3) brume en demi ou quart
+de résolution puis mise à l'échelle (`[bevy-patch]`) ; (4) brume lointaine par l'atmosphère seule, boîtes
+seulement près de la caméra.
+Pistes ensuite : `[bevy-patch]` mesuré de la lumière ambiante de la brume (ciel × exposition × densité) et de
+l'atténuation par la boîte (piège 1), pour une brume claire à l'ombre et des boîtes de toute taille.
+
+### Étape 3 : cycle jour / nuit (demande d'Aroun, 2026-12-11 ; après l'étape 2 et la vitrine d'Alavak)
+
+Ordre fixé par Boss : étape 2 → vitrine de la place d'Alavak → étape 3.
+- Soleil qui se déplace selon l'heure (lever, midi, coucher ; latitude et saison réglables). Lune qui se déplace
+  (position et phase), lumière de lune bleutée la nuit. Étoiles la nuit.
+- Transitions douces (heure bleue, heure dorée, crépuscule), exposition automatique qui suit.
+- Lampadaires et enseignes allumés à la tombée de la nuit (seuil réglable). Brume du matin liée à l'heure.
+- **Le moteur ne possède pas l'horloge du jeu** : ressource d'entrée (ex. `HeureDuMonde` : jour, heure décimale)
+  que le jeu remplit depuis l'heure du serveur (règle du jeu : 1 jour = 48 min réelles). Éditeur et démo : curseur
+  d'heure et vitesse réglable.
+- Réglages (latitude, courbes de couleur, seuils) dans un fichier d'ambiance, rien en dur.
+- Recette : planche de 8 heures de la même vue (5 h, 7 h, 10 h, 13 h, 18 h, 19 h 30, 21 h, minuit) ; coût mesuré au
+  créneau de Boss (`mesurer-discret.ps1`).
 
 ### Étape 4 : rue mouillée, reflets (branche `ambiance/fenetre-position`, PR #188)
 

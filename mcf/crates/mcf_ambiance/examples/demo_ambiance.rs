@@ -16,6 +16,11 @@
 //!   meurt, « BAR », « OPEN » qui clignote, « PIZZA » fatigué), lampadaires, vitrines, feu rouge, taxi.
 //!   `--avant` : la même scène avec les moyens d'avant l'étape 1 (néons fixes, ombres fixes sur les 4 lampadaires
 //!   les plus proches, pas de vapeur) : planche avant / après et mesure sur le même exe.
+//! - `aube` et `ville` (étape 2 de C-2026-12-11-LUMIERE, module `jour`) : lever du soleil sur une lisière et une
+//!   vallée brumeuse, coucher du soleil sur une ville. Ciel physique, rayons du soleil, nappes de brume
+//!   (`mcf_ambiance::brume`). `--avant` : le ciel de l'éditeur, sans brume volumétrique ni rayons. Réglages :
+//!   `--soleil <hauteur>,<azimut>`, `--aerosols <×air pur>`, `--densite-brume <facteur>`, `--pas-brume <n>`,
+//!   `--pose px,py,pz,vx,vy,vz` (caméra libre, toutes les scènes).
 //!
 //! Options : `--tonemap tony|agx|aces` (comparaison, brique 1), `--ev <ev100>` (exposition fixe), `--mesure`
 //! (parcours caméra lent puis `passes.csv` dans `mcf/bench/results/<date>_ambiance_<scène>_<tonemap>/`), `--duree`,
@@ -47,11 +52,16 @@ use mcf_meteo::{
     ChangerMeteo, EclaboussuresPluie, McfMeteoPlugin, McfPrecipitationsPlugin, PresetMeteo, SourceFond,
 };
 
+#[path = "jour/mod.rs"]
+mod jour;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scene {
     S1,
     S2,
     Ny,
+    Aube,
+    Ville,
 }
 
 #[derive(Resource, Debug, Clone)]
@@ -88,6 +98,16 @@ struct Args {
     ssr_pas: u32,
     /// Épaisseur supposée des surfaces du tampon de profondeur, en mètres (`--ssr-epaisseur`, 0,25 par défaut).
     ssr_epaisseur: f32,
+    /// Scènes de jour : soleil (hauteur, azimut en degrés), sinon celui de la scène.
+    soleil: Option<Vec2>,
+    /// Scènes de jour : aérosols (× air pur), sinon ceux de la scène.
+    aerosols: Option<f32>,
+    /// Scènes de jour : facteur sur la densité des nappes de brume (1 par défaut).
+    densite_brume: f32,
+    /// Scènes de jour : pas de la marche de rayon de la brume (64 par défaut, celui de Bevy).
+    pas_brume: u32,
+    /// Pose libre de la caméra (position, point visé), à la place de celle de la scène.
+    pose: Option<(Vec3, Vec3)>,
 }
 
 impl Args {
@@ -112,6 +132,11 @@ impl Args {
             ssr_max: 0.32,
             ssr_pas: 16,
             ssr_epaisseur: 0.25,
+            soleil: None,
+            aerosols: None,
+            densite_brume: 1.0,
+            pas_brume: 64,
+            pose: None,
         };
         let mut sondes = None;
         let mut it = std::env::args().skip(1);
@@ -123,7 +148,9 @@ impl Args {
                         "s1" => Scene::S1,
                         "s2" => Scene::S2,
                         "ny" => Scene::Ny,
-                        v => return Err(format!("scène inconnue : {v} (s1, s2, ny)")),
+                        "aube" => Scene::Aube,
+                        "ville" => Scene::Ville,
+                        v => return Err(format!("scène inconnue : {v} (s1, s2, ny, aube, ville)")),
                     }
                 }
                 "--tonemap" => {
@@ -184,6 +211,23 @@ impl Args {
                 "--ssr-epaisseur" => {
                     a.ssr_epaisseur = nombre::<f32>(&valeur("--ssr-epaisseur")?)?.clamp(0.01, 10.0)
                 }
+                "--soleil" => {
+                    let v = nombres(&valeur("--soleil")?, 2, "--soleil hauteur,azimut")?;
+                    a.soleil = Some(Vec2::new(v[0].clamp(-10.0, 89.0), v[1].rem_euclid(360.0)));
+                }
+                "--aerosols" => a.aerosols = Some(nombre::<f32>(&valeur("--aerosols")?)?.clamp(0.1, 200.0)),
+                "--densite-brume" => {
+                    a.densite_brume = nombre::<f32>(&valeur("--densite-brume")?)?.clamp(0.0, 20.0)
+                }
+                "--pas-brume" => a.pas_brume = nombre::<u32>(&valeur("--pas-brume")?)?.clamp(8, 512),
+                "--pose" => {
+                    let v = nombres(&valeur("--pose")?, 6, "--pose px,py,pz,vx,vy,vz")?;
+                    let borne = |x: f32| x.clamp(-50_000.0, 50_000.0);
+                    a.pose = Some((
+                        Vec3::new(borne(v[0]), borne(v[1]), borne(v[2])),
+                        Vec3::new(borne(v[3]), borne(v[4]), borne(v[5])),
+                    ));
+                }
                 autre => return Err(format!("option inconnue : {autre}")),
             }
         }
@@ -197,6 +241,10 @@ impl Args {
             Scene::S2 => "s2",
             Scene::Ny if self.avant => "ny-avant",
             Scene::Ny => "ny",
+            Scene::Aube if self.avant => "aube-avant",
+            Scene::Aube => "aube",
+            Scene::Ville if self.avant => "ville-avant",
+            Scene::Ville => "ville",
         }
     }
 
@@ -207,12 +255,26 @@ impl Args {
             // Rue éclairée de nuit : EV 4 (avec 5,5, la chaussée sous un lampadaire de 20 lux restait noire).
             Scene::S2 => 4.0,
             Scene::Ny => 4.0,
+            // Soleil bas filtré par l'atmosphère : 10 à 30 klx sur les faces éclairées (plein midi : EV 15).
+            Scene::Aube | Scene::Ville => 12.0,
         })
     }
 }
 
 fn nombre<T: std::str::FromStr>(s: &str) -> Result<T, String> {
     s.parse().map_err(|_| format!("nombre invalide : {s}"))
+}
+
+/// `n` nombres finis séparés par des virgules.
+fn nombres(s: &str, n: usize, forme: &str) -> Result<Vec<f32>, String> {
+    let v: Vec<f32> = s
+        .split(',')
+        .map(|x| nombre::<f32>(x.trim()))
+        .collect::<Result<_, _>>()?;
+    if v.len() != n || v.iter().any(|x| !x.is_finite()) {
+        return Err(format!("{forme} attendu, pas {s}"));
+    }
+    Ok(v)
 }
 
 /// `x,y` en pixels de l'écran (négatifs permis), bornés à ±32 000 : au-delà, Windows refuse la position.
@@ -410,6 +472,8 @@ fn main() -> AppExit {
         Scene::S1 => app.add_systems(Startup, scene_feu_de_camp),
         Scene::S2 => app.add_systems(Startup, scene_rue_de_nuit),
         Scene::Ny => app.add_systems(Startup, scene_new_york),
+        Scene::Aube => app.add_systems(Startup, jour::scene_aube),
+        Scene::Ville => app.add_systems(Startup, jour::scene_ville),
     };
     if cpu {
         app.add_systems(Startup, clustering_cpu);
@@ -423,6 +487,7 @@ fn pose(scene: Scene) -> (Vec3, Vec3) {
         Scene::S1 => (Vec3::new(4.2, 1.6, 5.0), Vec3::new(0.0, 0.6, 0.0)),
         Scene::S2 => (Vec3::new(2.0, 1.7, 8.0), Vec3::new(-1.0, 2.5, -60.0)),
         Scene::Ny => (Vec3::new(-2.6, 1.7, 8.0), Vec3::new(1.2, 3.2, -60.0)),
+        Scene::Aube | Scene::Ville => jour::pose(scene),
     }
 }
 
@@ -451,6 +516,10 @@ fn parcours(scene: Scene, duree: f32) -> Option<CameraPath> {
             cle(0.5, Vec3::new(0.0, 1.7, -24.0), Vec3::new(-1.0, 3.0, -90.0)),
             cle(1.0, Vec3::new(2.0, 1.7, -50.0), Vec3::new(-2.0, 3.0, -140.0)),
         ],
+        Scene::Aube | Scene::Ville => jour::cles_parcours(scene)
+            .into_iter()
+            .map(|(t, position, vise)| cle(t, position, vise))
+            .collect(),
     };
     CameraPath::new(cles)
 }
@@ -460,7 +529,7 @@ fn parcours(scene: Scene, duree: f32) -> Option<CameraPath> {
 struct CibleHorsEcran(Handle<Image>);
 
 fn camera(mut commandes: Commands, args: Res<Args>, mut images: ResMut<Assets<Image>>) {
-    let (position, vise) = pose(args.scene);
+    let (position, vise) = args.pose.unwrap_or_else(|| pose(args.scene));
     let cible = args.hors_ecran.then(|| {
         let mut image = Image::new_target_texture(
             args.largeur,
@@ -544,6 +613,8 @@ fn camera(mut commandes: Commands, args: Res<Args>, mut images: ResMut<Assets<Im
                 bevy::core_pipeline::prepass::DepthPrepass,
             ));
         }
+        // Brume : perspective aérienne de l'atmosphère et nappes volumétriques, pas de `DistanceFog`.
+        Scene::Aube | Scene::Ville => jour::camera_jour(&mut camera, &args),
     }
     if args.mesure {
         match parcours(args.scene, args.duree) {

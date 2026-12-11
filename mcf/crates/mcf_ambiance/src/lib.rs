@@ -1,5 +1,7 @@
 //! Ambiance MCF (chantier E-9, `mcf/docs/ambiance.md`) : lumière, particules, feu, ville de nuit.
 //!
+//! Soleil bas, rayons et brume (étape 2 de C-2026-12-11-LUMIERE) : [`brume`].
+//!
 //! Rue mouillée (#188, étape A) : sondes de reflet posables ([`sondes`]).
 //!
 //! Étape A2 (provisoire) : particules maison ([`particules`]) et air chaud ([`particules::chaleur`]).
@@ -11,6 +13,8 @@
 //! Règle du chantier : pas de matériau modifié à chaque image, pas d'allocation par image. Ici, seules l'intensité
 //! et la couleur d'une lumière changent.
 
+#[cfg(feature = "rendu")]
+pub mod brume;
 pub mod lumieres;
 pub mod particules;
 #[cfg(feature = "rendu")]
@@ -129,6 +133,8 @@ impl Plugin for McfAmbiancePlugin {
         lumieres::construire(app);
         #[cfg(feature = "rendu")]
         sondes::construire(app);
+        #[cfg(feature = "rendu")]
+        brume::construire(app);
         #[cfg(not(feature = "rendu"))]
         let _ = app;
     }
