@@ -45,7 +45,10 @@ use bevy_render::{
     ExtractSchedule, GpuResourceAppExt, Render, RenderApp, RenderStartup, RenderSystems,
 };
 use bevy_shape::{Cuboid, Plane3d};
-use render::{volumetric_fog, VolumetricFogPipeline, VolumetricFogUniformBuffer};
+use render::{
+    volumetric_fog, VolumetricFogPipeline, VolumetricFogUniformBuffer,
+    VolumetricFogUpsamplePipeline,
+};
 
 use crate::{volumetric_fog::render::init_volumetric_fog_pipeline, MeshPipelineSystems};
 
@@ -63,6 +66,8 @@ pub struct FogAssets {
 impl Plugin for VolumetricFogPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "volumetric_fog.wesl");
+        // [MCF] Agrandissement de la brume en demi-résolution.
+        embedded_asset!(app, "volumetric_fog_upsample.wesl");
 
         let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
         let plane_mesh = meshes.add(Plane3d::new(Vec3::Z, Vec2::ONE).mesh());
@@ -80,6 +85,7 @@ impl Plugin for VolumetricFogPlugin {
                 cube_mesh,
             })
             .init_gpu_resource::<SpecializedRenderPipelines<VolumetricFogPipeline>>()
+            .init_gpu_resource::<SpecializedRenderPipelines<VolumetricFogUpsamplePipeline>>()
             .init_gpu_resource::<VolumetricFogUniformBuffer>()
             .add_systems(
                 RenderStartup,
@@ -91,6 +97,8 @@ impl Plugin for VolumetricFogPlugin {
                 (
                     render::prepare_volumetric_fog_pipelines.in_set(RenderSystems::Prepare),
                     render::prepare_volumetric_fog_uniforms.in_set(RenderSystems::Prepare),
+                    render::prepare_volumetric_fog_half_textures
+                        .in_set(RenderSystems::PrepareResources),
                     render::prepare_view_depth_textures_for_volumetric_fog
                         .in_set(RenderSystems::Prepare)
                         .before(prepare_core_3d_depth_textures),

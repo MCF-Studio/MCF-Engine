@@ -43,7 +43,7 @@ pub use probe::{
 pub mod atmosphere;
 pub use atmosphere::Atmosphere;
 mod volumetric;
-pub use volumetric::{FogVolume, VolumetricFog, VolumetricLight};
+pub use volumetric::{FogVolume, VolumetricFog, VolumetricFogHalfResolution, VolumetricLight};
 pub mod cascade;
 use cascade::build_directional_light_cascades;
 pub use cascade::{CascadeShadowConfig, CascadeShadowConfigBuilder, Cascades};

@@ -5,16 +5,17 @@ use core::array;
 use bevy_asset::{load_embedded_asset, AssetId, AssetServer, Handle};
 use bevy_camera::Camera3d;
 use bevy_color::ColorToComponents as _;
+use bevy_core_pipeline::FullscreenShader;
 use bevy_derive::{Deref, DerefMut};
 use bevy_ecs::{
     component::Component,
     entity::Entity,
-    query::With,
+    query::{Has, With},
     resource::Resource,
     system::{Commands, Local, Query, Res, ResMut},
 };
 use bevy_image::Image;
-use bevy_light::{FogVolume, VolumetricFog, VolumetricLight};
+use bevy_light::{FogVolume, VolumetricFog, VolumetricFogHalfResolution, VolumetricLight};
 use bevy_math::{vec4, Affine3A, Mat4, Vec3, Vec3A, Vec4};
 use bevy_mesh::{Mesh, MeshVertexBufferLayoutRef};
 use bevy_render::{
@@ -23,19 +24,21 @@ use bevy_render::{
     render_asset::RenderAssets,
     render_resource::{
         binding_types::{
-            sampler, texture_3d, texture_depth_2d, texture_depth_2d_multisampled, uniform_buffer,
+            sampler, texture_2d, texture_3d, texture_depth_2d, texture_depth_2d_multisampled,
+            uniform_buffer,
         },
-        BindGroupLayoutDescriptor, BindGroupLayoutEntries, BindingResource, BlendComponent,
-        BlendFactor, BlendOperation, BlendState, CachedRenderPipelineId, ColorTargetState,
-        ColorWrites, DynamicBindGroupEntries, DynamicUniformBuffer, Face, FragmentState, LoadOp,
-        Operations, PipelineCache, PrimitiveState, RenderPassColorAttachment, RenderPassDescriptor,
-        RenderPipelineDescriptor, SamplerBindingType, ShaderStages, ShaderType,
-        SpecializedRenderPipeline, SpecializedRenderPipelines, StoreOp, TextureFormat,
+        BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BindingResource,
+        BlendComponent, BlendFactor, BlendOperation, BlendState, CachedRenderPipelineId,
+        ColorTargetState, ColorWrites, DynamicBindGroupEntries, DynamicUniformBuffer, Extent3d,
+        Face, FragmentState, LoadOp, Operations, PipelineCache, PrimitiveState,
+        RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor,
+        SamplerBindingType, ShaderStages, ShaderType, SpecializedRenderPipeline,
+        SpecializedRenderPipelines, StoreOp, TextureDescriptor, TextureDimension, TextureFormat,
         TextureSampleType, TextureUsages, VertexState,
     },
     renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery},
     sync_world::RenderEntity,
-    texture::GpuImage,
+    texture::{CachedTexture, GpuImage, TextureCache},
     view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget},
     Extract,
 };
@@ -94,6 +97,30 @@ pub struct VolumetricFogPipeline {
     shader: Handle<Shader>,
 }
 
+/// [MCF] Format de la texture de la brume en demi-résolution (couleur prémultipliée + opacité).
+const VOLUMETRIC_FOG_HALF_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+
+/// [MCF] Pipeline qui agrandit la brume de la demi-résolution sur la vue
+/// ([`VolumetricFogHalfResolution`]).
+#[derive(Resource)]
+pub struct VolumetricFogUpsamplePipeline {
+    /// Index 0 : profondeur simple ; index 1 : profondeur multiéchantillonnée.
+    bind_group_layouts: [BindGroupLayoutDescriptor; 2],
+    fullscreen_shader: FullscreenShader,
+    shader: Handle<Shader>,
+}
+
+/// [MCF] Clé du pipeline d'agrandissement.
+#[derive(PartialEq, Eq, Hash, Clone, Copy)]
+pub struct VolumetricFogUpsamplePipelineKey {
+    target_format: TextureFormat,
+    multisampled: bool,
+}
+
+/// [MCF] Texture de la brume en demi-résolution d'une vue.
+#[derive(Component)]
+pub struct ViewVolumetricFogHalfTexture(CachedTexture);
+
 /// The two render pipelines that we use for fog volumes: one for when a 3D
 /// density texture is present and one for when it isn't.
 #[derive(Component)]
@@ -103,6 +130,8 @@ pub struct ViewVolumetricFogPipelines {
     pub textureless: CachedRenderPipelineId,
     /// The render pipeline that we use when a density texture is present.
     pub textured: CachedRenderPipelineId,
+    /// [MCF] Pipeline d'agrandissement, seulement en demi-résolution.
+    pub upsample: Option<CachedRenderPipelineId>,
 }
 
 /// Identifies a single specialization of the volumetric fog shader.
@@ -123,6 +152,9 @@ pub struct VolumetricFogPipelineKey {
 
     /// The volumetric fog has a 3D voxel density texture.
     has_density_texture: bool,
+
+    /// [MCF] Rendu dans la texture de demi-résolution ([`VolumetricFogHalfResolution`]).
+    half_resolution: bool,
 }
 
 /// The same as [`VolumetricFog`] and [`FogVolume`], but formatted for
@@ -191,7 +223,31 @@ pub fn init_volumetric_fog_pipeline(
     mut commands: Commands,
     mesh_view_layouts: Res<MeshPipelineViewLayouts>,
     asset_server: Res<AssetServer>,
+    fullscreen_shader: Res<FullscreenShader>,
 ) {
+    // [MCF] Agrandissement de la demi-résolution : texture de la brume + profondeur de la vue.
+    let upsample_layout = |multisampled: bool| {
+        BindGroupLayoutDescriptor::new(
+            "volumetric fog upsample bind group layout",
+            &BindGroupLayoutEntries::sequential(
+                ShaderStages::FRAGMENT,
+                (
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                    if multisampled {
+                        texture_depth_2d_multisampled()
+                    } else {
+                        texture_depth_2d()
+                    },
+                ),
+            ),
+        )
+    };
+    commands.insert_resource(VolumetricFogUpsamplePipeline {
+        bind_group_layouts: [upsample_layout(false), upsample_layout(true)],
+        fullscreen_shader: fullscreen_shader.clone(),
+        shader: load_embedded_asset!(asset_server.as_ref(), "volumetric_fog_upsample.wesl"),
+    });
+
     // Create the bind group layout entries common to all bind group
     // layouts.
     let base_bind_group_layout_entries = &BindGroupLayoutEntries::single(
@@ -247,16 +303,26 @@ pub fn init_volumetric_fog_pipeline(
 /// from the main world to the render world.
 pub fn extract_volumetric_fog(
     mut commands: Commands,
-    view_targets: Extract<Query<(RenderEntity, &VolumetricFog)>>,
+    view_targets: Extract<
+        Query<(
+            RenderEntity,
+            &VolumetricFog,
+            Has<VolumetricFogHalfResolution>,
+        )>,
+    >,
     fog_volumes: Extract<Query<(RenderEntity, &FogVolume, &GlobalTransform)>>,
     volumetric_lights: Extract<Query<(RenderEntity, &VolumetricLight)>>,
 ) {
     if volumetric_lights.is_empty() {
         // TODO: needs better way to handle clean up in render world
         for (entity, ..) in view_targets.iter() {
-            commands
-                .entity(entity)
-                .remove::<(VolumetricFog, ViewVolumetricFogPipelines, ViewVolumetricFog)>();
+            commands.entity(entity).remove::<(
+                VolumetricFog,
+                ViewVolumetricFogPipelines,
+                ViewVolumetricFog,
+                VolumetricFogHalfResolution,
+                ViewVolumetricFogHalfTexture,
+            )>();
         }
         for (entity, ..) in fog_volumes.iter() {
             commands.entity(entity).remove::<FogVolume>();
@@ -264,11 +330,17 @@ pub fn extract_volumetric_fog(
         return;
     }
 
-    for (entity, volumetric_fog) in view_targets.iter() {
-        commands
+    for (entity, volumetric_fog, half_resolution) in view_targets.iter() {
+        let mut view_commands = commands
             .get_entity(entity)
-            .expect("Volumetric fog entity wasn't synced.")
-            .insert(*volumetric_fog);
+            .expect("Volumetric fog entity wasn't synced.");
+        view_commands.insert(*volumetric_fog);
+        // [MCF] Demi-résolution : la marque suit celle du monde principal.
+        if half_resolution {
+            view_commands.insert(VolumetricFogHalfResolution);
+        } else {
+            view_commands.remove::<(VolumetricFogHalfResolution, ViewVolumetricFogHalfTexture)>();
+        }
     }
 
     for (entity, fog_volume, fog_transform) in fog_volumes.iter() {
@@ -295,9 +367,11 @@ pub fn volumetric_fog(
         &ViewVolumetricFog,
         &MeshViewBindGroup,
         &Msaa,
+        Option<&ViewVolumetricFogHalfTexture>,
     )>,
     pipeline_cache: Res<PipelineCache>,
     volumetric_lighting_pipeline: Res<VolumetricFogPipeline>,
+    upsample_pipeline: Res<VolumetricFogUpsamplePipeline>,
     volumetric_lighting_uniform_buffers: Res<VolumetricFogUniformBuffer>,
     image_assets: Res<RenderAssets<GpuImage>>,
     mesh_allocator: Res<MeshAllocator>,
@@ -312,6 +386,7 @@ pub fn volumetric_fog(
         view_fog_volumes,
         view_bind_group,
         msaa,
+        half_texture,
     ) = view.into_inner();
 
     // Fetch the uniform buffer and binding.
@@ -328,6 +403,32 @@ pub fn volumetric_fog(
         return;
     };
 
+    // [MCF] Demi-résolution : seulement si le pipeline d'agrandissement et la texture sont prêts.
+    let half = match (view_volumetric_lighting_pipelines.upsample, half_texture) {
+        (Some(upsample_id), Some(half_texture)) => {
+            let Some(upsample) = pipeline_cache.get_render_pipeline(upsample_id) else {
+                return;
+            };
+            Some((upsample, &half_texture.0))
+        }
+        _ => None,
+    };
+    if view_fog_volumes.is_empty() {
+        return;
+    }
+    let Some(depth_view) = view_depth_texture
+        .attachment
+        .depth_stencil_views()
+        .depth_only_view()
+    else {
+        return;
+    };
+    // [MCF] Cible des boîtes de brume : la texture de demi-résolution ou la vue.
+    let fog_target = match half {
+        Some((_, texture)) => &texture.default_view,
+        None => view_target.main_texture_view(),
+    };
+
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
     let time_span = diagnostics.time_span(ctx.command_encoder(), "volumetric_lighting");
@@ -335,16 +436,30 @@ pub fn volumetric_fog(
     let command_encoder = ctx.command_encoder();
     command_encoder.push_debug_group("volumetric_lighting");
 
-    for view_fog_volume in view_fog_volumes.iter() {
-        let Some(depth_view) = view_depth_texture
-            .attachment
-            .depth_stencil_views()
-            .depth_only_view()
-        else {
-            time_span.end(ctx.command_encoder());
-            return;
-        };
+    if half.is_some() {
+        // [MCF] Vide la texture de demi-résolution : sans cela, l'image d'avant reste là où aucune boîte
+        // ne passe (la texture vient du cache).
+        let _clear_pass = ctx
+            .command_encoder()
+            .begin_render_pass(&RenderPassDescriptor {
+                label: Some("volumetric fog half resolution clear pass"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: fog_target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Clear(default()),
+                        store: StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+    }
 
+    for view_fog_volume in view_fog_volumes.iter() {
         // If the camera is outside the fog volume, pick the cube mesh;
         // otherwise, pick the plane mesh. In the latter case we'll be
         // effectively rendering a full-screen quad.
@@ -413,7 +528,7 @@ pub fn volumetric_fog(
         let render_pass_descriptor = RenderPassDescriptor {
             label: Some("volumetric lighting pass"),
             color_attachments: &[Some(RenderPassColorAttachment {
-                view: view_target.main_texture_view(),
+                view: fog_target,
                 depth_slice: None,
                 resolve_target: None,
                 ops: Operations {
@@ -462,6 +577,38 @@ pub fn volumetric_fog(
                 render_pass.draw(vertex_buffer_slice.range, 0..1);
             }
         }
+    }
+
+    // [MCF] Demi-résolution : agrandit la brume sur la vue (même mélange que la pleine résolution).
+    if let Some((upsample, half_texture)) = half {
+        let layout =
+            &upsample_pipeline.bind_group_layouts[usize::from(!matches!(*msaa, Msaa::Off))];
+        let bind_group = ctx.render_device().create_bind_group(
+            "volumetric fog upsample bind group",
+            &pipeline_cache.get_bind_group_layout(layout),
+            &BindGroupEntries::sequential((&half_texture.default_view, depth_view)),
+        );
+        let mut render_pass = ctx
+            .command_encoder()
+            .begin_render_pass(&RenderPassDescriptor {
+                label: Some("volumetric fog upsample pass"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: view_target.main_texture_view(),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Load,
+                        store: StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+        render_pass.set_pipeline(upsample);
+        render_pass.set_bind_group(0, &bind_group, &[]);
+        render_pass.draw(0..3, 0..1);
     }
 
     ctx.command_encoder().pop_debug_group();
@@ -519,6 +666,10 @@ impl SpecializedRenderPipeline for VolumetricFogPipeline {
             shader_defs.push("DENSITY_TEXTURE".into());
         }
 
+        if key.half_resolution {
+            shader_defs.push("HALF_RESOLUTION".into());
+        }
+
         let layout = self
             .mesh_view_layouts
             .get_view_layout(key.mesh_pipeline_view_key);
@@ -548,18 +699,7 @@ impl SpecializedRenderPipeline for VolumetricFogPipeline {
                     // Blend on top of what's already in the framebuffer. Doing
                     // the alpha blending with the hardware blender allows us to
                     // avoid having to use intermediate render targets.
-                    blend: Some(BlendState {
-                        color: BlendComponent {
-                            src_factor: BlendFactor::One,
-                            dst_factor: BlendFactor::OneMinusSrcAlpha,
-                            operation: BlendOperation::Add,
-                        },
-                        alpha: BlendComponent {
-                            src_factor: BlendFactor::Zero,
-                            dst_factor: BlendFactor::One,
-                            operation: BlendOperation::Add,
-                        },
-                    }),
+                    blend: Some(fog_blend_state(key.half_resolution)),
                     write_mask: ColorWrites::ALL,
                 })],
                 ..default()
@@ -569,14 +709,107 @@ impl SpecializedRenderPipeline for VolumetricFogPipeline {
     }
 }
 
+/// [MCF] Mélange de la brume. Sur la vue : couleur prémultipliée par-dessus l'image, alpha de la vue gardé.
+/// Dans la texture de demi-résolution : l'opacité se cumule aussi (`1 − T1 × T2`), pour que l'agrandissement
+/// applique l'opacité de toutes les boîtes.
+fn fog_blend_state(half_resolution_target: bool) -> BlendState {
+    BlendState {
+        color: BlendComponent {
+            src_factor: BlendFactor::One,
+            dst_factor: BlendFactor::OneMinusSrcAlpha,
+            operation: BlendOperation::Add,
+        },
+        alpha: if half_resolution_target {
+            BlendComponent {
+                src_factor: BlendFactor::One,
+                dst_factor: BlendFactor::OneMinusSrcAlpha,
+                operation: BlendOperation::Add,
+            }
+        } else {
+            BlendComponent {
+                src_factor: BlendFactor::Zero,
+                dst_factor: BlendFactor::One,
+                operation: BlendOperation::Add,
+            }
+        },
+    }
+}
+
+impl SpecializedRenderPipeline for VolumetricFogUpsamplePipeline {
+    type Key = VolumetricFogUpsamplePipelineKey;
+
+    fn specialize(&self, key: Self::Key) -> RenderPipelineDescriptor {
+        let mut shader_defs = vec![];
+        if key.multisampled {
+            shader_defs.push("MULTISAMPLED".into());
+        }
+        RenderPipelineDescriptor {
+            label: Some("volumetric fog upsample pipeline".into()),
+            layout: vec![self.bind_group_layouts[usize::from(key.multisampled)].clone()],
+            vertex: self.fullscreen_shader.to_vertex_state(),
+            fragment: Some(FragmentState {
+                shader: self.shader.clone(),
+                shader_defs,
+                targets: vec![Some(ColorTargetState {
+                    format: key.target_format,
+                    blend: Some(fog_blend_state(false)),
+                    write_mask: ColorWrites::ALL,
+                })],
+                ..default()
+            }),
+            ..default()
+        }
+    }
+}
+
+/// [MCF] Texture de demi-résolution (arrondie au-dessus) des vues qui portent
+/// [`VolumetricFogHalfResolution`].
+pub fn prepare_volumetric_fog_half_textures(
+    mut commands: Commands,
+    mut texture_cache: ResMut<TextureCache>,
+    render_device: Res<RenderDevice>,
+    views: Query<
+        (Entity, &ExtractedView),
+        (With<VolumetricFog>, With<VolumetricFogHalfResolution>),
+    >,
+) {
+    for (entity, view) in &views {
+        let texture = texture_cache.get(
+            &render_device,
+            TextureDescriptor {
+                label: Some("volumetric_fog_half_resolution"),
+                size: Extent3d {
+                    width: view.viewport.z.div_ceil(2).max(1),
+                    height: view.viewport.w.div_ceil(2).max(1),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: VOLUMETRIC_FOG_HALF_FORMAT,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+        );
+        commands
+            .entity(entity)
+            .insert(ViewVolumetricFogHalfTexture(texture));
+    }
+}
+
 /// Specializes volumetric fog pipelines for all views with that effect enabled.
 pub fn prepare_volumetric_fog_pipelines(
     mut commands: Commands,
     pipeline_cache: Res<PipelineCache>,
     mut pipelines: ResMut<SpecializedRenderPipelines<VolumetricFogPipeline>>,
+    mut upsample_pipelines: ResMut<SpecializedRenderPipelines<VolumetricFogUpsamplePipeline>>,
     volumetric_lighting_pipeline: Res<VolumetricFogPipeline>,
+    upsample_pipeline: Res<VolumetricFogUpsamplePipeline>,
     fog_assets: Res<FogAssets>,
-    view_targets: Query<(Entity, &ExtractedView), With<VolumetricFog>>,
+    view_targets: Query<
+        (Entity, &ExtractedView, Has<VolumetricFogHalfResolution>),
+        With<VolumetricFog>,
+    >,
     meshes: Res<RenderAssets<RenderMesh>>,
     view_key_cache: Res<ViewKeyCache>,
 ) {
@@ -585,17 +818,37 @@ pub fn prepare_volumetric_fog_pipelines(
         return;
     };
 
-    for (entity, view) in view_targets.iter() {
+    for (entity, view, half_resolution) in view_targets.iter() {
         let Some(mesh_pipeline_key) = view_key_cache.get(&view.retained_view_entity) else {
             continue;
         };
+        let mesh_pipeline_view_key: MeshPipelineViewLayoutKey = (*mesh_pipeline_key).into();
+
+        // [MCF] Demi-résolution : pipeline d'agrandissement vers la vue.
+        let upsample = half_resolution.then(|| {
+            upsample_pipelines.specialize(
+                &pipeline_cache,
+                &upsample_pipeline,
+                VolumetricFogUpsamplePipelineKey {
+                    target_format: view.target_format,
+                    multisampled: mesh_pipeline_view_key
+                        .contains(MeshPipelineViewLayoutKey::MULTISAMPLED),
+                },
+            )
+        });
 
         // Specialize the pipeline.
         let textureless_pipeline_key = VolumetricFogPipelineKey {
-            mesh_pipeline_view_key: (*mesh_pipeline_key).into(),
+            mesh_pipeline_view_key,
             vertex_buffer_layout: plane_mesh.layout.clone(),
-            target_format: view.target_format,
+            // [MCF] En demi-résolution, les boîtes vont dans la texture intermédiaire.
+            target_format: if half_resolution {
+                VOLUMETRIC_FOG_HALF_FORMAT
+            } else {
+                view.target_format
+            },
             has_density_texture: false,
+            half_resolution,
         };
         let textureless_pipeline_id = pipelines.specialize(
             &pipeline_cache,
@@ -614,6 +867,7 @@ pub fn prepare_volumetric_fog_pipelines(
         commands.entity(entity).insert(ViewVolumetricFogPipelines {
             textureless: textureless_pipeline_id,
             textured: textured_pipeline_id,
+            upsample,
         });
     }
 }

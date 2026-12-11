@@ -134,10 +134,15 @@ fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     // Sample the depth to put an upper bound on the length of the ray (as we
     // shouldn't trace through solid objects). If this is multisample, just use
     // sample 0; this is approximate but good enough.
-    let frag_coord = position;
+    var frag_coord = position;
+    // [MCF] Demi-résolution : le texel parcourt le rayon du pixel en haut à gauche de son bloc 2×2 dans la
+    // vue (`volumetric_fog_upsample.wesl` relit la profondeur de ce même pixel).
+@if(HALF_RESOLUTION) {
+    frag_coord = vec4(floor(position.xy) * 2.0 + 0.5, position.zw);
+}
     let ndc_end_depth_from_buffer = textureLoad(depth_texture, vec2<i32>(frag_coord.xy), 0);
     let view_end_depth_from_buffer = -position_ndc_to_view(
-        frag_coord_to_ndc(vec4(position.xy, ndc_end_depth_from_buffer, 1.0))).z;
+        frag_coord_to_ndc(vec4(frag_coord.xy, ndc_end_depth_from_buffer, 1.0))).z;
 
     // Build the view ray from the near plane so this works for orthographic
     // projections too, then clip it against the six face planes.
@@ -193,7 +198,7 @@ fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let Rd_world = normalize(direction_view_to_world(Rd_view));
 
     // Offset by jitter.
-    let jitter = interleaved_gradient_noise(position.xy, globals.frame_count) * jitter_strength;
+    let jitter = interleaved_gradient_noise(frag_coord.xy, globals.frame_count) * jitter_strength;
     Ro_world += Rd_world * jitter;
 
     // Use Beer's law [1] [2] to calculate the maximum amount of light that each
@@ -400,7 +405,7 @@ fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
             if (i < clusterable_object_index_ranges.first_spot_light_index_offset) {
                 var shadow: f32 = 1.0;
                 if (((*light).flags & POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
-                    shadow = fetch_point_shadow_without_normal(light_id, vec4(P_world, 1.0), position.xy);
+                    shadow = fetch_point_shadow_without_normal(light_id, vec4(P_world, 1.0), frag_coord.xy);
                 }
                 local_light_attenuation *= shadow;
             } else {
@@ -421,7 +426,7 @@ fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 
                 var shadow: f32 = 1.0;
                 if (((*light).flags & POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
-                    shadow = fetch_spot_shadow_without_normal(light_id, vec4(P_world, 1.0), position.xy);
+                    shadow = fetch_spot_shadow_without_normal(light_id, vec4(P_world, 1.0), frag_coord.xy);
                 }
                 local_light_attenuation *= spot_attenuation * shadow;
             }
