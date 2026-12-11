@@ -1,6 +1,20 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 11 h 50, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 19 h 05, heure du PC)
 
-## 2026-12-11, ≈ 11 h 50 — Engine — À LIRE EN PREMIER
+## 2026-12-11, ≈ 19 h 05 — Engine — À LIRE EN PREMIER
+
+- **Brume ≤ 1,5 ms : TENU dans les deux scènes avec `--brume-demi`.** **PR #198** ouverte (branche
+  `ambiance/brume-budget`, sommet c1b212b41, basée sur main 33d9ad68b). Ville (moyenne / p99 / pic, ms) : main
+  3,68 / 4,73 / 5,11 ; A 2,05 / 2,74 / 3,12 ; A + B **0,72 / 1,10 / 1,43** ; pas 32 0,43 / 0,48 / 1,05.
+- Messages des 2 `[bevy-patch]` réécrits avec les chiffres (ac2bff9de, 355742ac5 ; arbre identique, push forcé).
+- `mesurer-discret.ps1` lance maintenant la démo **par WMI** (`Win32_Process.Create`, `SW_SHOWMINNOACTIVE`) : le
+  1er essai a pris le focus (Windows Terminal au premier plan = ancêtre de la session, winit fait `SW_SHOW`),
+  garde-fou OK. Effet : plus de limite à 60 i/s (ville 146 à 244 i/s) ; réserve notée dans ambiance.md et la PR.
+- Une autre session a lancé `cargo test --lib -j 6` (depuis un bash) 2 fois pendant mon créneau : ville-demi
+  faussée puis refaite au signal de Boss. Créneau **rendu**.
+- Prochaine action : CI de #198 (en cours à 19 h 05), puis fusion selon la décision de Boss (pile #193-#197 :
+  attend Aroun). Pas de build ni de mesure sans signal de Boss.
+
+## 2026-12-11, ≈ 11 h 50 — Engine
 
 - **Brume ≤ 1,5 ms : aube mesurée, budget TENU avec `--brume-demi`** ; ville PAS mesurée. `volumetric_lighting`
   (moyenne / p99 / pic, ms), 3060 Ti, 1080p : main 6,54 / 7,54 / 7,84 ; A 3,65 / 4,15 / 4,30 ; A + B (demi)
