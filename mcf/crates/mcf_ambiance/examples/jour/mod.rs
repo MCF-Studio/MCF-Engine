@@ -1,16 +1,16 @@
-//! Scènes de jour de `demo_ambiance` (C-2026-12-11-LUMIERE, étape 2) : soleil bas, rayons, brume.
+﻿//! ScÃ¨nes de jour de `demo_ambiance` (C-2026-12-11-LUMIERE, Ã©tape 2) : soleil bas, rayons, brume.
 //!
-//! Direction artistique (Aroun, 2026-12-11) : l'environnement le plus réaliste possible, des vues de villes et de
-//! paysages qui font plaisir à voir. Les blocs (arbres, immeubles) sont des repères de lumière, pas des modèles.
+//! Direction artistique (Aroun, 2026-12-11) : l'environnement le plus rÃ©aliste possible, des vues de villes et de
+//! paysages qui font plaisir Ã  voir. Les blocs (arbres, immeubles) sont des repÃ¨res de lumiÃ¨re, pas des modÃ¨les.
 //!
-//! - `aube` : lisière d'une forêt sur le versant nord d'une vallée est-ouest, lever du soleil (6°, est-sud-est).
-//!   Rayons entre les troncs (air humide du sous-bois), nappes de brume au fond de la vallée, collines voilées.
-//! - `ville` : vue large d'une ville depuis une colline, coucher du soleil (4°, ouest-sud-ouest). Brume de chaleur
-//!   dorée, ombres des tours dans la brume, rivière qui reflète le ciel, montagnes derrière.
+//! - `aube` : lisiÃ¨re d'une forÃªt sur le versant nord d'une vallÃ©e est-ouest, lever du soleil (6Â°, est-sud-est).
+//!   Rayons entre les troncs (air humide du sous-bois), nappes de brume au fond de la vallÃ©e, collines voilÃ©es.
+//! - `ville` : vue large d'une ville depuis une colline, coucher du soleil (4Â°, ouest-sud-ouest). Brume de chaleur
+//!   dorÃ©e, ombres des tours dans la brume, riviÃ¨re qui reflÃ¨te le ciel, montagnes derriÃ¨re.
 //!
-//! `--avant` : le ciel de l'éditeur (atmosphère de Bevy telle quelle, sans brume volumétrique ni rayons) ; même
-//! soleil, même caméra. Réglages sans recompiler : `--soleil <hauteur>,<azimut>` (degrés, azimut depuis le nord),
-//! `--aerosols <×air pur>`, `--densite-brume <facteur>`, `--pas-brume <n>`, `--pose px,py,pz,vx,vy,vz`.
+//! `--avant` : le ciel de l'Ã©diteur (atmosphÃ¨re de Bevy telle quelle, sans brume volumÃ©trique ni rayons) ; mÃªme
+//! soleil, mÃªme camÃ©ra. RÃ©glages sans recompiler : `--soleil <hauteur>,<azimut>` (degrÃ©s, azimut depuis le nord),
+//! `--aerosols <Ã—air pur>`, `--densite-brume <facteur>`, `--pas-brume <n>`, `--pose px,py,pz,vx,vy,vz`.
 
 use super::{Args, Scene, bruit_valeur, tirage, transition};
 use bevy::asset::RenderAssetUsages;
@@ -26,42 +26,42 @@ use bevy::pbr::AtmosphereSettings;
 use bevy::prelude::*;
 use mcf_ambiance::brume::{self, BrumeDerivante, ProfilBrume};
 
-/// Soleil par défaut (hauteur, azimut en degrés) et aérosols (× air pur) de chaque scène.
+/// Soleil par dÃ©faut (hauteur, azimut en degrÃ©s) et aÃ©rosols (Ã— air pur) de chaque scÃ¨ne.
 fn ciel_par_defaut(scene: Scene) -> (Vec2, f32) {
     match scene {
-        // Lever à l'est-sud-est, air humide du matin (visibilité ≈ 35 km).
+        // Lever Ã  l'est-sud-est, air humide du matin (visibilitÃ© â‰ˆ 35 km).
         Scene::Aube => (Vec2::new(6.0, 100.0), 25.0),
-        // Coucher à l'ouest-sud-ouest, brume de chaleur d'une ville (≈ 30 km ; 45 laissait l'image laiteuse).
+        // Coucher Ã  l'ouest-sud-ouest, brume de chaleur d'une ville (â‰ˆ 30 km ; 45 laissait l'image laiteuse).
         _ => (Vec2::new(4.0, 255.0), 30.0),
     }
 }
 
-/// Visée de chaque scène : azimut (depuis le nord), pente (degrés).
+/// VisÃ©e de chaque scÃ¨ne : azimut (depuis le nord), pente (degrÃ©s).
 const VISEE_AUBE: (f32, f32) = (122.0, -6.0);
 const VISEE_VILLE: (f32, f32) = (250.0, -8.0);
 
-/// Point visé depuis `depart`, à l'azimut (depuis le nord, sens horaire) et à la pente données, en degrés.
+/// Point visÃ© depuis `depart`, Ã  l'azimut (depuis le nord, sens horaire) et Ã  la pente donnÃ©es, en degrÃ©s.
 fn visee(depart: Vec3, azimut_deg: f32, pente_deg: f32) -> Vec3 {
     let (a, p) = (azimut_deg.to_radians(), pente_deg.to_radians());
     depart + 100.0 * Vec3::new(ops::sin(a) * ops::cos(p), ops::sin(p), -ops::cos(a) * ops::cos(p))
 }
 
-/// Pose et visée de chaque scène de jour (yeux d'un promeneur).
+/// Pose et visÃ©e de chaque scÃ¨ne de jour (yeux d'un promeneur).
 pub fn pose(scene: Scene) -> (Vec3, Vec3) {
     match scene {
         Scene::Aube => {
             let depart = Vec3::new(0.0, relief_aube(0.0, -260.0) + 1.7, -260.0);
-            // Soleil en haut à gauche derrière les troncs, vallée brumeuse au centre et à droite.
+            // Soleil en haut Ã  gauche derriÃ¨re les troncs, vallÃ©e brumeuse au centre et Ã  droite.
             (depart, visee(depart, VISEE_AUBE.0, VISEE_AUBE.1))
         }
         _ => {
-            let depart = Vec3::new(150.0, relief_ville(150.0, -10.0) + 1.7, -10.0);
+            let depart = Vec3::new(90.0, relief_ville(90.0, -10.0) + 1.7, -10.0);
             (depart, visee(depart, VISEE_VILLE.0, VISEE_VILLE.1))
         }
     }
 }
 
-/// Clés du parcours de mesure : pan lent de part et d'autre de la visée, quelques mètres de marche.
+/// ClÃ©s du parcours de mesure : pan lent de part et d'autre de la visÃ©e, quelques mÃ¨tres de marche.
 pub fn cles_parcours(scene: Scene) -> Vec<(f32, Vec3, Vec3)> {
     let (depart, _) = pose(scene);
     let (relief, (azimut, pente)): (fn(f32, f32) -> f32, (f32, f32)) = match scene {
@@ -80,7 +80,7 @@ pub fn cles_parcours(scene: Scene) -> Vec<(f32, Vec3, Vec3)> {
     ]
 }
 
-/// Composants de caméra des scènes de jour : ciel physique, lumière du ciel, brume volumétrique (sauf `--avant`).
+/// Composants de camÃ©ra des scÃ¨nes de jour : ciel physique, lumiÃ¨re du ciel, brume volumÃ©trique (sauf `--avant`).
 pub fn camera_jour(camera: &mut EntityCommands, args: &Args) {
     camera.insert((
         Projection::Perspective(PerspectiveProjection {
@@ -88,7 +88,7 @@ pub fn camera_jour(camera: &mut EntityCommands, args: &Args) {
             far: 20_000.0,
             ..default()
         }),
-        // 12 km au lieu de 32 : les tranches de la perspective aérienne passent de 1 km à 375 m (brume proche).
+        // 12 km au lieu de 32 : les tranches de la perspective aÃ©rienne passent de 1 km Ã  375 m (brume proche).
         AtmosphereSettings {
             aerial_view_lut_max_distance: 12_000.0,
             ..default()
@@ -97,7 +97,7 @@ pub fn camera_jour(camera: &mut EntityCommands, args: &Args) {
     ));
     if !args.avant {
         camera.insert(VolumetricFog {
-            // Piège 2 de `mcf_ambiance::brume` : l'ambiante de Bevy est inutilisable dans une grande boîte.
+            // PiÃ¨ge 2 de `mcf_ambiance::brume` : l'ambiante de Bevy est inutilisable dans une grande boÃ®te.
             ambient_intensity: 0.0,
             step_count: args.pas_brume,
             jitter: 0.0,
@@ -106,7 +106,7 @@ pub fn camera_jour(camera: &mut EntityCommands, args: &Args) {
     }
 }
 
-/// Ciel (atmosphère) et soleil avec ses cascades d'ombre (`premiere`, `portee` en m).
+/// Ciel (atmosphÃ¨re) et soleil avec ses cascades d'ombre (`premiere`, `portee` en m).
 fn ciel_et_soleil(
     commandes: &mut Commands,
     milieux: &mut Assets<ScatteringMedium>,
@@ -118,23 +118,23 @@ fn ciel_et_soleil(
     commandes.insert_resource(ClearColor(Color::BLACK));
     let (soleil, aerosols) = ciel_par_defaut(args.scene);
     let milieu = if args.avant {
-        // Le ciel de l'éditeur aujourd'hui.
+        // Le ciel de l'Ã©diteur aujourd'hui.
         ScatteringMedium::earth(256, 256)
     } else {
         brume::milieu_terre(args.aerosols.unwrap_or(aerosols))
     };
-    commandes.spawn((Name::new("Atmosphère"), Atmosphere::earth(milieux.add(milieu))));
+    commandes.spawn((Name::new("AtmosphÃ¨re"), Atmosphere::earth(milieux.add(milieu))));
     let s = args.soleil.unwrap_or(soleil);
     let mut lumiere = commandes.spawn((
         Name::new("Soleil"),
         DirectionalLight {
-            // Soleil hors atmosphère : l'atmosphère le filtre (jaune, orange, rouge quand il est bas).
+            // Soleil hors atmosphÃ¨re : l'atmosphÃ¨re le filtre (jaune, orange, rouge quand il est bas).
             illuminance: lux::RAW_SUNLIGHT,
             shadow_maps_enabled: true,
             ..default()
         },
         SunDisk::EARTH,
-        // Piège 3 de `mcf_ambiance::brume` : la brume n'est éclairée que dans les cascades.
+        // PiÃ¨ge 3 de `mcf_ambiance::brume` : la brume n'est Ã©clairÃ©e que dans les cascades.
         CascadeShadowConfigBuilder {
             num_cascades: 4,
             first_cascade_far_bound: premiere,
@@ -149,8 +149,8 @@ fn ciel_et_soleil(
     }
 }
 
-/// Nappe de brume : boîte `echelle` (m) au `centre`, densité de base × `--densite-brume`, lumière compensée
-/// (piège 1 de `mcf_ambiance::brume`), dérive lente.
+/// Nappe de brume : boÃ®te `echelle` (m) au `centre`, densitÃ© de base Ã— `--densite-brume`, lumiÃ¨re compensÃ©e
+/// (piÃ¨ge 1 de `mcf_ambiance::brume`), dÃ©rive lente.
 #[allow(clippy::too_many_arguments)]
 fn nappe(
     commandes: &mut Commands,
@@ -184,8 +184,8 @@ fn nappe(
     ));
 }
 
-/// Coordonnées d'un axe de la grille du relief : `n` + 1 valeurs de `min` à `max`, serrées autour de `centre`
-/// (pas fin près de la caméra, large au loin).
+/// CoordonnÃ©es d'un axe de la grille du relief : `n` + 1 valeurs de `min` Ã  `max`, serrÃ©es autour de `centre`
+/// (pas fin prÃ¨s de la camÃ©ra, large au loin).
 fn axe(n: usize, min: f32, centre: f32, max: f32, puissance: f32) -> Vec<f32> {
     (0..=n)
         .map(|i| {
@@ -200,8 +200,8 @@ fn axe(n: usize, min: f32, centre: f32, max: f32, puissance: f32) -> Vec<f32> {
         .collect()
 }
 
-/// Maillage du relief sur la grille `xs` × `zs` : normales de la fonction (pas des facettes), couleur par sommet
-/// (`couleur(x, h, z, normale)`, linéaire).
+/// Maillage du relief sur la grille `xs` Ã— `zs` : normales de la fonction (pas des facettes), couleur par sommet
+/// (`couleur(x, h, z, normale)`, linÃ©aire).
 fn maillage_relief(
     xs: &[f32],
     zs: &[f32],
@@ -250,7 +250,7 @@ fn lin(r: f32, g: f32, b: f32) -> LinearRgba {
     Color::srgb(r, g, b).to_linear()
 }
 
-/// Sol : matériau blanc, la couleur vient des sommets.
+/// Sol : matÃ©riau blanc, la couleur vient des sommets.
 fn materiau_sol(materiaux: &mut Assets<StandardMaterial>) -> Handle<StandardMaterial> {
     materiaux.add(StandardMaterial {
         base_color: Color::WHITE,
@@ -259,7 +259,7 @@ fn materiau_sol(materiaux: &mut Assets<StandardMaterial>) -> Handle<StandardMate
     })
 }
 
-/// Arbres en blocs (feuillus en grappes de boules, conifères en cônes), maillages et matériaux partagés.
+/// Arbres en blocs (feuillus en grappes de boules, conifÃ¨res en cÃ´nes), maillages et matÃ©riaux partagÃ©s.
 struct Foret {
     tronc: Handle<Mesh>,
     boule: Handle<Mesh>,
@@ -304,7 +304,7 @@ impl Foret {
         }
     }
 
-    /// Feuillu : tronc nu jusqu'à mi-hauteur (le soleil bas passe dessous), houppier en 6 boules avec des trouées.
+    /// Feuillu : tronc nu jusqu'Ã  mi-hauteur (le soleil bas passe dessous), houppier en 6 boules avec des trouÃ©es.
     fn feuillu(&self, commandes: &mut Commands, pied: Vec3, i: u32) {
         let hauteur = 11.0 + 6.0 * tirage(i, 51);
         let rayon = 0.2 + 0.12 * tirage(i, 52);
@@ -331,7 +331,7 @@ impl Foret {
         }
     }
 
-    /// Conifère : court tronc, cône (forêts lointaines, peu de triangles).
+    /// ConifÃ¨re : court tronc, cÃ´ne (forÃªts lointaines, peu de triangles).
     fn conifere(&self, commandes: &mut Commands, pied: Vec3, i: u32) {
         let hauteur = 10.0 + 8.0 * tirage(i, 61);
         let rayon = hauteur * (0.2 + 0.06 * tirage(i, 62));
@@ -354,15 +354,15 @@ impl Foret {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Aube : lisière, vallée brumeuse
+// Aube : lisiÃ¨re, vallÃ©e brumeuse
 // ---------------------------------------------------------------------------------------------------------------
 
-/// Relief de `aube` : vallée est-ouest (axe z = 0, fond plat à −45 m), versants jusqu'à ≈ +20 m à 330 m de l'axe,
-/// collines au-delà, vallée fermée loin à l'est (le soleil se lève au-dessus) et à l'ouest.
+/// Relief de `aube` : vallÃ©e est-ouest (axe z = 0, fond plat Ã  âˆ’45 m), versants jusqu'Ã  â‰ˆ +20 m Ã  330 m de l'axe,
+/// collines au-delÃ , vallÃ©e fermÃ©e loin Ã  l'est (le soleil se lÃ¨ve au-dessus) et Ã  l'ouest.
 fn relief_aube(x: f32, z: f32) -> f32 {
     let versant = transition(60.0, 330.0, z.abs());
     let mut h = -45.0 + 65.0 * versant;
-    // Ondulations des versants, pas du fond (la brume y reste posée à plat).
+    // Ondulations des versants, pas du fond (la brume y reste posÃ©e Ã  plat).
     h += versant * 14.0 * (bruit_valeur(x, z, 160.0, 31) - 0.5);
     h += versant * 4.0 * (bruit_valeur(x, z, 45.0, 32) - 0.5);
     h += 120.0 * transition(500.0, 1800.0, z.abs()) * bruit_valeur(x, z, 700.0, 33);
@@ -390,7 +390,7 @@ pub fn scene_aube(
     mut milieux: ResMut<Assets<ScatteringMedium>>,
     args: Res<Args>,
 ) {
-    // Cascades jusqu'à 2,8 km : elles couvrent les nappes de la vallée (sinon la brume y devient noire).
+    // Cascades jusqu'Ã  2,8 km : elles couvrent les nappes de la vallÃ©e (sinon la brume y devient noire).
     ciel_et_soleil(&mut commandes, &mut milieux, &args, 25.0, 2_800.0);
     let (camera, _) = pose(Scene::Aube);
     let xs = axe(320, -3_000.0, 0.0, 9_000.0, 1.7);
@@ -403,7 +403,7 @@ pub fn scene_aube(
     ));
 
     let foret = Foret::nouvelle(&mut maillages, &mut materiaux);
-    // Forêt de feuillus autour de la caméra (versant nord), clairière de 12 m, lisière clairsemée vers la vallée.
+    // ForÃªt de feuillus autour de la camÃ©ra (versant nord), clairiÃ¨re de 12 m, lisiÃ¨re clairsemÃ©e vers la vallÃ©e.
     let mut feuillus = 0;
     for i in 0..1_100 {
         let x = -180.0 + 400.0 * tirage(i, 21);
@@ -412,11 +412,11 @@ pub fn scene_aube(
         if dx * dx + dz * dz < 12.0 * 12.0 {
             continue;
         }
-        // Lisière : moins d'arbres vers la vallée (z > −190), puis plus aucun.
+        // LisiÃ¨re : moins d'arbres vers la vallÃ©e (z > âˆ’190), puis plus aucun.
         if tirage(i, 23) < transition(-210.0, -150.0, z) {
             continue;
         }
-        // Couloir de la vue vers la vallée : quelques troncs seulement (ils découpent les rayons).
+        // Couloir de la vue vers la vallÃ©e : quelques troncs seulement (ils dÃ©coupent les rayons).
         let axe_vue = dz - 0.29 * dx;
         if dx > 4.0 && axe_vue.abs() < 0.22 * dx + 5.0 && tirage(i, 24) < 0.8 {
             continue;
@@ -424,7 +424,7 @@ pub fn scene_aube(
         foret.feuillu(&mut commandes, Vec3::new(x, relief_aube(x, z) - 0.2, z), i);
         feuillus += 1;
     }
-    // Forêts lointaines de conifères : versant sud (face à la caméra) et versant nord plus à l'est.
+    // ForÃªts lointaines de conifÃ¨res : versant sud (face Ã  la camÃ©ra) et versant nord plus Ã  l'est.
     let mut coniferes = 0;
     for i in 0..2_200 {
         let (x, z) = if i % 3 == 0 {
@@ -433,19 +433,19 @@ pub fn scene_aube(
             (-800.0 + 3_400.0 * tirage(i, 25), 90.0 + 800.0 * tirage(i, 26))
         };
         let h = relief_aube(x, z);
-        // Le fond de la vallée reste une prairie ; bosquets par taches (bruit).
+        // Le fond de la vallÃ©e reste une prairie ; bosquets par taches (bruit).
         if h < -36.0 || bruit_valeur(x, z, 220.0, 27) < 0.42 {
             continue;
         }
         foret.conifere(&mut commandes, Vec3::new(x, h - 0.3, z), 10_000 + i);
         coniferes += 1;
     }
-    info!("aube : {feuillus} feuillus, {coniferes} conifères");
+    info!("aube : {feuillus} feuillus, {coniferes} conifÃ¨res");
 
     if args.avant {
         return;
     }
-    // Air humide du sous-bois : boîte inclinée comme le versant (≈ 11°), rayons entre les troncs.
+    // Air humide du sous-bois : boÃ®te inclinÃ©e comme le versant (â‰ˆ 11Â°), rayons entre les troncs.
     let air = brume::texture_densite(&mut images, &ProfilBrume::air_humide());
     let pente = ops::atan((relief_aube(40.0, -390.0) - relief_aube(40.0, -130.0)) / 260.0);
     nappe(
@@ -458,8 +458,8 @@ pub fn scene_aube(
         0.04,
         Vec2::new(0.004, 0.0),
     );
-    // Brume de vallée : 4 boîtes de 600 m (une seule boîte de 2,4 km serait noire, piège 1), même texture
-    // périodique : raccord sans couture. Au soleil : la vallée est ouverte vers l'est.
+    // Brume de vallÃ©e : 4 boÃ®tes de 600 m (une seule boÃ®te de 2,4 km serait noire, piÃ¨ge 1), mÃªme texture
+    // pÃ©riodique : raccord sans couture. Au soleil : la vallÃ©e est ouverte vers l'est.
     let vallee = brume::texture_densite(&mut images, &ProfilBrume::vallee());
     for k in 0..4 {
         nappe(
@@ -481,19 +481,19 @@ pub fn scene_aube(
 
 /// Centre-ville (tours) et emprise de la ville.
 const CENTRE_VILLE: Vec2 = Vec2::new(-1_450.0, 200.0);
-/// Rivière : axe z, demi-largeur (m).
+/// RiviÃ¨re : axe z, demi-largeur (m).
 const RIVIERE: (f32, f32) = (475.0, 42.0);
 
-/// Relief de `ville` : plaine de la ville à 0 m, colline de la caméra à l'est, rivière, montagnes loin à l'ouest.
+/// Relief de `ville` : plaine de la ville Ã  0 m, colline de la camÃ©ra Ã  l'est, riviÃ¨re, montagnes loin Ã  l'ouest.
 fn relief_ville(x: f32, z: f32) -> f32 {
-    // Promontoire de la caméra (150 m, plateau puis pente raide vers la ville) : vue plongeante au-dessus de la
-    // couche de brume. La caméra se tient au rebord ouest du plateau.
+    // Promontoire de la camÃ©ra (150 m, plateau puis pente raide vers la ville) : vue plongeante au-dessus de la
+    // couche de brume. La camÃ©ra se tient au rebord ouest du plateau.
     let (cx, cz) = (x - 300.0, z + 40.0);
     let mut h = 150.0 * (1.0 - transition(150.0, 420.0, ops::sqrt(cx * cx + cz * cz)));
     let hors_ville = transition(2_900.0, 3_600.0, -x).max(transition(1_500.0, 2_200.0, z.abs()));
     h += (0.3 + 0.7 * hors_ville) * 6.0 * (bruit_valeur(x, z, 260.0, 41) - 0.5);
     h += 520.0 * transition(6_500.0, 11_000.0, -x) * (0.55 + 0.45 * bruit_valeur(x, z, 1_800.0, 42));
-    // Lit de la rivière sous l'eau (eau à −0,6 m).
+    // Lit de la riviÃ¨re sous l'eau (eau Ã  âˆ’0,6 m).
     h -= 3.0 * (1.0 - transition(RIVIERE.1 - 8.0, RIVIERE.1 + 6.0, (z - RIVIERE.0).abs()));
     h
 }
@@ -532,9 +532,9 @@ pub fn scene_ville(
         Mesh3d(maillages.add(maillage_relief(&xs, &zs, relief_ville, couleur_ville))),
         MeshMaterial3d(sol),
     ));
-    // Rivière : eau sombre presque lisse, elle reflète le ciel du couchant.
+    // RiviÃ¨re : eau sombre presque lisse, elle reflÃ¨te le ciel du couchant.
     commandes.spawn((
-        Name::new("Rivière"),
+        Name::new("RiviÃ¨re"),
         Mesh3d(maillages.add(Plane3d::default().mesh().size(20_000.0, 2.0 * RIVIERE.1 + 20.0))),
         MeshMaterial3d(materiaux.add(StandardMaterial {
             base_color: Color::srgb(0.03, 0.045, 0.05),
@@ -544,7 +544,7 @@ pub fn scene_ville(
         Transform::from_xyz(-6_000.0, -0.6, RIVIERE.0),
     ));
 
-    // Façades : pierre, brique, béton, enduit clair, sombre ; tours en verre.
+    // FaÃ§ades : pierre, brique, bÃ©ton, enduit clair, sombre ; tours en verre.
     let facade = |m: &mut Assets<StandardMaterial>, r: f32, g: f32, b: f32| {
         m.add(StandardMaterial {
             base_color: Color::srgb(r, g, b),
@@ -575,7 +575,7 @@ pub fn scene_ville(
             bloc += 1;
             let centre_bloc = Vec2::new(bx + pas * 0.5, bz + pas * 0.5);
             bz += pas;
-            // Rivière et parcs : pas d'immeuble.
+            // RiviÃ¨re et parcs : pas d'immeuble.
             if (centre_bloc.y - RIVIERE.0).abs() < RIVIERE.1 + pas * 0.5 + 5.0
                 || bruit_valeur(centre_bloc.x, centre_bloc.y, 140.0, 43) > 0.78
             {
@@ -625,7 +625,7 @@ pub fn scene_ville(
         let x = -120.0 + 420.0 * tirage(i, 81);
         let z = -320.0 + 600.0 * tirage(i, 82);
         let (dx, dz) = (x - camera.x, z - camera.z);
-        // Ni sur la caméra ni dans le champ vers la ville (ouest) : seulement les côtés.
+        // Ni sur la camÃ©ra ni dans le champ vers la ville (ouest) : seulement les cÃ´tÃ©s.
         if dx * dx + dz * dz < 25.0 * 25.0 || (dx < 0.0 && (dz - 0.42 * -dx).abs() < 0.6 * -dx + 20.0) {
             continue;
         }
@@ -641,7 +641,7 @@ pub fn scene_ville(
     if args.avant {
         return;
     }
-    // Brume de chaleur sur la ville : 2 × 2 boîtes de 1,3 km (une seule serait noire, piège 1), 100 m de haut :
+    // Brume de chaleur sur la ville : 2 Ã— 2 boÃ®tes de 1,3 km (une seule serait noire, piÃ¨ge 1), 100 m de haut :
     // les tours la percent, leurs ombres y tracent des rayons.
     let air = brume::texture_densite(&mut images, &ProfilBrume::air_humide());
     for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
