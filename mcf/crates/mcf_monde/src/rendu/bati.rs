@@ -13,6 +13,8 @@
 //! - Niveaux de détail : un modèle qui a des nœuds `…_LOD1` (et `…_LOD2`…) faits main montre chaque niveau dans la
 //!   bande de distance de sa catégorie ([`bandes_lod`]). Sans ces nœuds (tous les modèles au 2026-12-10 : seulement
 //!   `…_LOD0`), ses maillages reçoivent des LOD automatiques ([`super::lod_auto`], E-41 b).
+//! - Repères pour le jeu (animer une porte de [`crate::Monde::portes`]) : [`ModeleBatiment`] sur la racine d'un
+//!   bâtiment modélisé ([`BatiJeu::modele`]), [`NoeudModele`] (indice `nodes[k]` du `.glb`) sur ses entités de nœud.
 //! - Fin du décor par taille à l'écran ([`ReglagesBati::pixels_fin`], [`crate::distances::fin_a_l_ecran`]).
 //! - Pas encore dans le jeu : les enseignes personnalisées (`conception/enseignes.rs` de l'éditeur, texte dessiné
 //!   par egui) ; le modèle garde son matériau d'origine.
@@ -24,6 +26,7 @@ use std::path::PathBuf;
 use bevy::{
     asset::{AssetPath, RenderAssetUsages},
     camera::{primitives::MeshAabb, visibility::VisibilityRange},
+    gltf::GltfNode,
     image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor},
     math::{Affine2, Affine3A},
     mesh::{Indices, PrimitiveTopology},
@@ -351,6 +354,12 @@ impl BatiJeu {
         self.modeles.len()
     }
 
+    /// Racine du modèle du bâtiment `id`, s'il est créé (autour de l'œil). La racine porte aussi
+    /// [`ModeleBatiment`] ; ses nœuds portent [`NoeudModele`] quand la scène est prête.
+    pub fn modele(&self, id: Id) -> Option<Entity> {
+        self.modeles.get(&id).copied()
+    }
+
     /// Modèles du décor créés autour de l'œil.
     pub fn nb_modeles_decor(&self) -> usize {
         self.decor.len()
@@ -385,6 +394,21 @@ pub struct PartieBati;
 /// taille quand la scène est prête).
 #[derive(Component, Debug, Clone, Copy)]
 struct ModeleMonde(Option<Categorie>);
+
+/// Racine du modèle d'un bâtiment modélisé : son identifiant sur la carte (celui de
+/// [`crate::PorteCollision::batiment`]). Pas posé sur le décor.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ModeleBatiment(pub Id);
+
+/// Entité d'un nœud du `.glb` d'un modèle posé (bâtiment ou décor) : son indice `nodes[k]` dans le fichier (celui
+/// de [`crate::PorteCollision::indice_noeud`]). Posé quand la scène est prête, sur les entités de nœud seulement
+/// (pas sur les primitives de maillage ni sur les lumières).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct NoeudModele(pub usize);
+
+/// Asset `Gltf` d'un modèle posé, gardé jusqu'à ce que ses nœuds soient numérotés.
+#[derive(Component)]
+struct SourceGltf(Handle<Gltf>);
 
 /// Bâti et décor du jeu, lus dans [`MondeCharge`] (monde construit avec [`crate::Options::racine_modeles`] et
 /// [`crate::Options::racine_decor`] pour les modèles ; sans elles, des blocs seulement). L'hôte ajoute aussi
@@ -755,6 +779,7 @@ fn synchroniser(
                 chemin,
                 t,
                 ModeleMonde(Some(Categorie::Batiment)),
+                Some(*id),
             );
             etat.modeles.insert(*id, e);
             etat.en_attente.insert(e);
@@ -791,7 +816,7 @@ fn synchroniser(
                 }
                 let t = placement_decor(o, relief.hauteur(o.position));
                 let chemin = chemin_modele(&reglages.dossier_decor, fichier);
-                let e = poser(&mut commands, &assets, chemin, t, ModeleMonde(None));
+                let e = poser(&mut commands, &assets, chemin, t, ModeleMonde(None), None);
                 etat.decor.insert(*id, e);
                 etat.en_attente.insert(e);
             }
@@ -814,26 +839,132 @@ pub fn chemin_modele(dossier: &str, fichier: &str) -> AssetPath<'static> {
     AssetPath::from_path_buf(PathBuf::from(format!("{dossier}/{fichier}")))
 }
 
-/// Crée la racine d'un modèle (scène 0 du `.glb` `chemin`, dans les assets de l'hôte).
+/// Crée la racine d'un modèle (scène 0 du `.glb` `chemin`, dans les assets de l'hôte) ; `batiment` : bâtiment de la
+/// carte ([`ModeleBatiment`]), `None` pour le décor.
 fn poser(
     commands: &mut Commands,
     assets: &AssetServer,
     chemin: AssetPath<'static>,
     t: Transform,
     modele: ModeleMonde,
+    batiment: Option<Id>,
 ) -> Entity {
-    let scene = assets.load(GltfAssetLabel::Scene(0).from_asset(chemin));
-    commands
-        .spawn((
-            PartieBati,
-            modele,
-            WorldAssetRoot(scene),
-            // Mouillé, neige sur le dessus, givre : matériaux du modèle convertis par mcf_meteo.
-            mcf_meteo::ObjetMeteo,
-            t,
-        ))
-        .observe(preparer)
-        .id()
+    let scene = assets.load(GltfAssetLabel::Scene(0).from_asset(chemin.clone()));
+    let mut e = commands.spawn((
+        PartieBati,
+        modele,
+        WorldAssetRoot(scene),
+        SourceGltf(assets.load(chemin)),
+        // Mouillé, neige sur le dessus, givre : matériaux du modèle convertis par mcf_meteo.
+        mcf_meteo::ObjetMeteo,
+        t,
+    ));
+    if let Some(id) = batiment {
+        e.insert(ModeleBatiment(id));
+    }
+    e.observe(preparer).observe(numeroter).id()
+}
+
+/// Nœud du `.glb` pour l'appariement : nom (celui que Bevy donne à l'entité) et enfants, dans l'ordre du fichier.
+struct NoeudLu {
+    nom: String,
+    enfants: Vec<usize>,
+}
+
+/// Apparie les nœuds du `.glb` (`noeuds` : indice → nœud) et les entités de la scène sous `racine` : à chaque niveau,
+/// un nœud prend la première entité sœur libre de même nom (Bevy crée les entités dans l'ordre du fichier ; deux
+/// sœurs de même nom restent dans leur ordre). Racines de la scène : nœuds qui ne sont l'enfant d'aucun autre, par
+/// indice croissant. `fils` rend les entités de nœud d'une entité (primitives et lumières écartées). Rend
+/// (entité, indice) ; un nœud sans entité est ignoré.
+fn apparier<E: Copy>(
+    racine: E,
+    noeuds: &HashMap<usize, NoeudLu>,
+    fils: impl Fn(E) -> Vec<E>,
+    nom: impl Fn(E, &str) -> bool,
+) -> Vec<(E, usize)> {
+    let enfants: HashSet<usize> = noeuds.values().flat_map(|n| n.enfants.iter().copied()).collect();
+    let mut racines: Vec<usize> = noeuds.keys().copied().filter(|k| !enfants.contains(k)).collect();
+    racines.sort_unstable();
+    let mut paires = Vec::new();
+    let mut pile = vec![(racine, racines)];
+    while let Some((e, indices)) = pile.pop() {
+        let sous = fils(e);
+        let mut pris = vec![false; sous.len()];
+        for k in indices {
+            let Some(n) = noeuds.get(&k) else {
+                continue;
+            };
+            let Some(j) = (0..sous.len()).find(|&j| !pris[j] && nom(sous[j], &n.nom)) else {
+                continue;
+            };
+            pris[j] = true;
+            paires.push((sous[j], k));
+            pile.push((sous[j], n.enfants.clone()));
+        }
+    }
+    paires
+}
+
+/// Scène d'un modèle prête : [`NoeudModele`] sur chaque entité de nœud ([`apparier`]).
+#[allow(clippy::type_complexity)]
+fn numeroter(
+    pret: On<WorldInstanceReady>,
+    mut commands: Commands,
+    sources: Query<&SourceGltf>,
+    gltfs: Res<Assets<Gltf>>,
+    noeuds_gltf: Res<Assets<GltfNode>>,
+    enfants: Query<&Children>,
+    noms: Query<&Name>,
+    autres: Query<
+        (),
+        Or<(
+            With<Mesh3d>,
+            With<PointLight>,
+            With<SpotLight>,
+            With<DirectionalLight>,
+        )>,
+    >,
+) {
+    let racine = pret.event_target();
+    let Ok(source) = sources.get(racine) else {
+        return;
+    };
+    let gltf = gltfs.get(&source.0);
+    commands.entity(racine).remove::<SourceGltf>();
+    let Some(gltf) = gltf else {
+        warn!("bâti : modèle prêt sans son asset glTF, nœuds non numérotés");
+        return;
+    };
+    let noeuds: HashMap<usize, NoeudLu> = gltf
+        .nodes
+        .iter()
+        .filter_map(|h| noeuds_gltf.get(h))
+        .map(|n| {
+            let enfants = n
+                .children
+                .iter()
+                .filter_map(|c| noeuds_gltf.get(c))
+                .map(|c| c.index)
+                .collect();
+            (
+                n.index,
+                NoeudLu {
+                    nom: n.name.clone(),
+                    enfants,
+                },
+            )
+        })
+        .collect();
+    let fils = |e: Entity| -> Vec<Entity> {
+        enfants
+            .get(e)
+            .map(|c| c.iter().filter(|f| !autres.contains(*f)).collect())
+            .unwrap_or_default()
+    };
+    let nom = |e: Entity, n: &str| noms.get(e).is_ok_and(|x| x.as_str() == n);
+    for (e, k) in apparier(racine, &noeuds, fils, nom) {
+        commands.entity(e).insert(NoeudModele(k));
+    }
 }
 
 /// Retire les modèles qui ne sont pas dans `gardes`.
@@ -1018,6 +1149,43 @@ fn preparer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Deux arbres : glTF (racines 0 et 3 ; 0 a les enfants 1 et 2, de même nom « Door ») et entités (numéros), avec
+    /// une primitive « Door » écartée par `fils` et une entité sans nœud. Chaque nœud trouve son entité dans l'ordre.
+    #[test]
+    fn noeuds_apparies_dans_l_ordre_malgre_les_noms_en_double() {
+        let n = |nom: &str, enfants: &[usize]| NoeudLu {
+            nom: nom.into(),
+            enfants: enfants.to_vec(),
+        };
+        let noeuds: HashMap<usize, NoeudLu> = [
+            (0, n("Maison", &[1, 2])),
+            (1, n("Door", &[])),
+            (2, n("Door", &[])),
+            (3, n("Lampe", &[])),
+        ]
+        .into();
+        // Entités : 100 = racine ; 10 Maison, 30 Lampe, 99 étrangère ; sous 10 : 11 primitive « Door », 12 et 13 portes.
+        let fils = |e: u32| -> Vec<u32> {
+            match e {
+                100 => vec![99, 10, 30],
+                10 => vec![12, 13],
+                _ => vec![],
+            }
+        };
+        let nom = |e: u32, s: &str| {
+            let n = match e {
+                10 => "Maison",
+                12 | 13 => "Door",
+                30 => "Lampe",
+                _ => "Autre",
+            };
+            n == s
+        };
+        let mut p = apparier(100, &noeuds, fils, nom);
+        p.sort_unstable();
+        assert_eq!(p, vec![(10, 0), (12, 1), (13, 2), (30, 3)]);
+    }
     use std::path::Path;
 
     #[test]
