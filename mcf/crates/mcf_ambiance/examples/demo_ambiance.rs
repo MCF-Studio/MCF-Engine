@@ -20,8 +20,9 @@
 //! Options : `--tonemap tony|agx|aces` (comparaison, brique 1), `--ev <ev100>` (exposition fixe), `--mesure`
 //! (parcours caméra lent puis `passes.csv` dans `mcf/bench/results/<date>_ambiance_<scène>_<tonemap>/`), `--duree`,
 //! `--largeur`, `--hauteur`, `--position x,y` (coin de la fenêtre dès sa création : `-4000,0` = hors écran pour une
-//! mesure sur le PC d'Aroun), `--reflets ssr|aucun` (reflets écran en rendu différé + SMAA ; par défaut `ssr` dans
-//! `ny` sans `--avant`, `aucun` ailleurs : même exe pour la planche et la mesure de l'étape 4), `--aa smaa|taa`
+//! mesure sur le PC d'Aroun), `--reflets ssr|aucun` (reflets écran en rendu différé + SMAA ; `aucun` par défaut :
+//! SSR refusé pour son grain, #188), `--sondes oui|non` (sondes de reflet de `mcf_ambiance::sondes` le long de la
+//! rue ; `oui` par défaut dans `ny` sans `--avant`), `--aa smaa|taa`
 //! (avec les reflets ; SMAA par défaut), `--ssr-max <rugosité>` (début de l'effacement du SSR, 0,32), `--ssr-pas <n>` (16),
 //! `--ssr-epaisseur <m>` (0,25), `--lampes point|spot` (lampadaires de S2), `--clustering cpu|gpu` (tri des lumières). Capture : `MCF_CAPTURE=<chemin.png>` (après `MCF_IMAGES` images, 600 par défaut), puis
 //! la démo se ferme. `--hors-ecran` : rendu dans une image, sans fenêtre (serveur sans écran : captures et
@@ -74,8 +75,10 @@ struct Args {
     /// Coin haut gauche de la fenêtre, en pixels de l'écran, dès sa création (`--position -4000,0` : fenêtre hors
     /// écran pour une mesure sur le PC d'Aroun, sans jamais apparaître devant lui).
     position: Option<IVec2>,
-    /// Reflets écran (SSR, rendu différé) et flaques. Par défaut : seulement dans `ny` sans `--avant` (étape 4).
+    /// Reflets écran (SSR, rendu différé). Refusés par défaut (grain, #188) : `--reflets ssr` pour les essais.
     reflets: bool,
+    /// Sondes de reflet le long de la rue (`ny`). Par défaut : dans `ny` sans `--avant`.
+    sondes: bool,
     /// Avec les reflets : TAA au lieu de SMAA (`--aa taa`). Le SSR de Bevy tire ses rayons au hasard (bruit bleu)
     /// et compte sur TAA pour lisser ce bruit : avec SMAA, le grain reste à l'image.
     taa: bool,
@@ -104,12 +107,13 @@ impl Args {
             hauteur: 1080,
             position: None,
             reflets: false,
+            sondes: false,
             taa: false,
             ssr_max: 0.32,
             ssr_pas: 16,
             ssr_epaisseur: 0.25,
         };
-        let mut reflets = None;
+        let mut sondes = None;
         let mut it = std::env::args().skip(1);
         while let Some(option) = it.next() {
             let mut valeur = |nom: &str| it.next().ok_or_else(|| format!("valeur manquante après {nom}"));
@@ -155,10 +159,17 @@ impl Args {
                 "--hauteur" => a.hauteur = nombre::<u32>(&valeur("--hauteur")?)?.clamp(240, 4320),
                 "--position" => a.position = Some(position(&valeur("--position")?)?),
                 "--reflets" => {
-                    reflets = Some(match valeur("--reflets")?.as_str() {
+                    a.reflets = match valeur("--reflets")?.as_str() {
                         "ssr" => true,
                         "aucun" => false,
                         autre => return Err(format!("--reflets : ssr ou aucun, pas {autre}")),
+                    }
+                }
+                "--sondes" => {
+                    sondes = Some(match valeur("--sondes")?.as_str() {
+                        "oui" => true,
+                        "non" => false,
+                        autre => return Err(format!("--sondes : oui ou non, pas {autre}")),
                     })
                 }
                 "--aa" => {
@@ -176,7 +187,7 @@ impl Args {
                 autre => return Err(format!("option inconnue : {autre}")),
             }
         }
-        a.reflets = reflets.unwrap_or(a.scene == Scene::Ny && !a.avant);
+        a.sondes = sondes.unwrap_or(a.scene == Scene::Ny && !a.avant);
         Ok(a)
     }
 
@@ -1594,6 +1605,21 @@ fn scene_new_york(
             Transform::from_translation(taxi + Vec3::new(cote * 0.7, 0.95, 2.52)),
             bevy::light::NotShadowCaster,
         ));
+    }
+    if args.sondes {
+        // Sondes de reflet (#188, étape A) : boîtes de 22 m (façade à façade, x = ±10) sur 24 m de haut
+        // (y = −6 à 18 : point de capture à 6 m, au niveau des enseignes) et 44 m de long, posées tous les 40 m.
+        // 4 m de recouvrement et un fondu sur z : pas de couture entre deux sondes.
+        for k in 0..5 {
+            commandes.spawn((
+                Name::new(format!("Sonde de reflet {k}")),
+                mcf_ambiance::sondes::SondeReflet::default(),
+                bevy::light::LightProbe {
+                    falloff: Vec3::new(0.0, 0.0, 0.18),
+                },
+                Transform::from_xyz(0.0, 6.0, 0.0 - 40.0 * k as f32).with_scale(Vec3::new(22.0, 24.0, 44.0)),
+            ));
+        }
     }
     info!(
         "ny{} : {} lampadaires, {vitrines_eclairees} vitrines éclairées, 4 enseignes",

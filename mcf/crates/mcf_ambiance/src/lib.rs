@@ -1,5 +1,7 @@
 //! Ambiance MCF (chantier E-9, `mcf/docs/ambiance.md`) : lumière, particules, feu, ville de nuit.
 //!
+//! Rue mouillée (#188, étape A) : sondes de reflet posables ([`sondes`]).
+//!
 //! Étape A2 (provisoire) : particules maison ([`particules`]) et air chaud ([`particules::chaleur`]).
 //!
 //! Étape A1 : la lumière d'un feu qui vacille ([`LumiereVacillante`]), déterministe (même graine = même
@@ -11,6 +13,8 @@
 
 pub mod lumieres;
 pub mod particules;
+#[cfg(feature = "rendu")]
+pub mod sondes;
 
 use bevy::math::ops;
 use bevy::prelude::*;
@@ -123,6 +127,8 @@ impl Plugin for McfAmbiancePlugin {
         app.add_systems(Update, faire_vaciller);
         #[cfg(feature = "rendu")]
         lumieres::construire(app);
+        #[cfg(feature = "rendu")]
+        sondes::construire(app);
         #[cfg(not(feature = "rendu"))]
         let _ = app;
     }
