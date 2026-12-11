@@ -1267,7 +1267,7 @@ mod tests {
     fn noeuds_reels_de_la_superette() {
         use bevy::ecs::system::RunSystemOnce;
         use bevy::render::RenderPlugin;
-        use bevy::render::settings::{RenderCreation, WgpuSettings};
+        use bevy::render::settings::WgpuSettings;
         let Some(racine) = std::env::var_os("MCF_MODELES_JEU") else {
             panic!("MCF_MODELES_JEU absent");
         };
@@ -1279,10 +1279,11 @@ mod tests {
                     ..default()
                 })
                 .set(RenderPlugin {
-                    render_creation: RenderCreation::Automatic(WgpuSettings {
+                    render_creation: WgpuSettings {
                         backends: None,
                         ..default()
-                    }),
+                    }
+                    .into(),
                     ..default()
                 })
                 .set(WindowPlugin {
