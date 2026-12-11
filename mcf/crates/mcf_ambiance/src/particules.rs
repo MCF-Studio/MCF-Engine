@@ -436,7 +436,7 @@ pub fn part_au_dessus_horizon(vers: Vec3) -> f32 {
     }
     // Hauteur de la source : la lumière descend (vers.y < 0) quand la source est au-dessus de l'horizon.
     let sinus = (-vers.y).clamp(-1.0, 1.0);
-    let bord = 2.0_f32.to_radians().sin();
+    let bord = bevy::math::ops::sin(2.0_f32.to_radians());
     let t = ((sinus + bord) / (2.0 * bord)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -804,7 +804,7 @@ mod tests {
         let vers = |hauteur_deg: f32| {
             let h = hauteur_deg.to_radians();
             // Lumière qui vient du sud à cette hauteur : elle part vers le nord et descend si h > 0.
-            Vec3::new(0.0, -h.sin(), -h.cos())
+            Vec3::new(0.0, -bevy::math::ops::sin(h), -bevy::math::ops::cos(h))
         };
         assert_eq!(part_au_dessus_horizon(vers(38.0)), 1.0);
         assert_eq!(part_au_dessus_horizon(vers(2.0)), 1.0);
