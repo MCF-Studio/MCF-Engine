@@ -261,7 +261,20 @@ Ordre fixé par Boss : étape 2 → vitrine de la place d'Alavak → étape 3.
     4, soleil bas 12, midi 15), sans histogramme. Fichier d'ambiance JSON version 1 (`cycle`, `lumiere_cycle`),
     validation stricte ; exemple = valeurs par défaut : `mcf_ambiance/ambiance/defaut.ambiance.json`. Limite :
     disque de la lune toujours plein.
-  - 3c : étoiles ; lampadaires et enseignes allumés selon un seuil ; brume du matin liée à l'heure.
+  - **3c fait (2026-12-11, code seulement, pas d'image ; shader des étoiles pas encore exécuté)** : doc des modules
+    = référence. `cycle::etoiles` : ciel tiré d'une graine (4 000 étoiles, déterministe), tourné par le temps
+    sidéral (`cycle::temps_sideral`, un tour de plus par an ; test : identique à la formule horizontale classique),
+    marque `EtoilesDuCycle` (le moteur pose maillage et matériau) ; quads dessinés à l'infini (profondeur 0 du Z
+    inversé) : seulement sur le ciel, jamais devant le décor ; effacés sous l'horizon ; 1,5 pixel au moins ;
+    scintillement ; visibles du soleil à −4° (début) à −14° (plein), 60 % effacés par une pleine lune levée ;
+    visibilité par `MeshTag`, aucun matériau modifié à chaque image, un appel de dessin, masqué le jour.
+    `lumieres::AllumageDeNuit` (`Lampadaire`, `Enseigne`) à côté d'une `LumiereLocale` : éteinte le jour,
+    seuils −1° et +3° de hauteur du soleil, écart ± 1° tiré de la position (la rue s'allume lampe par lampe) ; sans
+    `HeureDuMonde`, allumée. `cycle::brume_matin` : brume formée en 5 h après le coucher, dissipée de 0 h 30 à 3 h
+    après le lever (suit les saisons, continue à toute heure) ; `BrumeDuMatin { volume, compensation }` pose le
+    `FogVolume` (densité × facteur, paliers de 1/64) et le **retire** à 0 (un volume masqué coûte encore sa marche).
+    Fichier d'ambiance **version 2** : sections `etoiles`, `allumage`, `brume_matin` (la version 1 n'est plus lue).
+    83 tests.
   - 3d : curseur d'heure et vitesse dans l'éditeur, puis planche des 8 heures et coût au créneau de Boss.
 
 ### Étape 4 : rue mouillée, reflets (branche `ambiance/fenetre-position`, PR #188)
