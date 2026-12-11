@@ -55,6 +55,7 @@ use bevy::{
     prelude::*,
 };
 use bevy_egui::EguiPrimaryContextPass;
+use mcf_ambiance::brume::milieu_terre;
 use mcf_carte::{Carte, Densite, Famille, Id, relief::Pinceau};
 use mcf_geo::{ClasseRoute, P2};
 use notifications::{Niveau, Nouvelle};
@@ -764,11 +765,16 @@ fn carte_de_test() -> Carte {
         .expect("une carte vide de 512 m est toujours valide")
 }
 
+/// Aérosols du ciel de l'éditeur (× air pur) : 10 = beau temps ordinaire, visibilité ≈ 90 km.
+const AEROSOLS_EDITEUR: f32 = 10.0;
+
 fn preparer(mut commands: Commands, mut milieux: ResMut<Assets<ScatteringMedium>>, projet: Res<Projet>) {
     // Lumière ambiante : donnée par le ciel (`AtmosphereEnvironmentMapLight` sur la caméra 3D), pas par une
     // constante qui aplatit tout.
     commands.insert_resource(GlobalAmbientLight::NONE);
-    commands.spawn(Atmosphere::earth(milieux.add(ScatteringMedium::earth(256, 256))));
+    // Air de la Terre corrigé (`mcf_ambiance::brume::milieu_terre` : Mie de `ScatteringMedium::earth` inversée),
+    // beau temps ordinaire : même ciel que la démo d'ambiance et la vitrine.
+    commands.spawn(Atmosphere::earth(milieux.add(milieu_terre(AEROSOLS_EDITEUR))));
     let (a, b) = projet.carte.manifeste.bornes();
     let cote = (b[0] - a[0]).max(b[1] - a[1]) as f32;
     commands.spawn((

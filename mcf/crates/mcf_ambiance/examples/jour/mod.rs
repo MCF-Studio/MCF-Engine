@@ -8,8 +8,8 @@
 //! - `ville` : vue large d'une ville depuis une colline, coucher du soleil (4°, ouest-sud-ouest). Brume de chaleur
 //!   dorée, ombres des tours dans la brume, rivière qui reflète le ciel, montagnes derrière.
 //!
-//! `--avant` : le ciel de l'éditeur (atmosphère de Bevy telle quelle, sans brume volumétrique ni rayons) ; même
-//! soleil, même caméra. Réglages sans recompiler : `--soleil <hauteur>,<azimut>` (degrés, azimut depuis le nord),
+//! `--avant` : sans brume volumétrique ni rayons, ciel de Bevy tel quel (`ScatteringMedium::earth`, l'ancien ciel
+//! de l'éditeur) ; avec `--aerosols 10`, le ciel de l'éditeur actuel (`milieu_terre(10)`). Même soleil, même caméra. Réglages sans recompiler : `--soleil <hauteur>,<azimut>` (degrés, azimut depuis le nord),
 //! `--aerosols <×air pur>`, `--densite-brume <facteur>`, `--pas-brume <n>`, `--pose px,py,pz,vx,vy,vz`.
 
 use super::{Args, Scene, bruit_valeur, tirage, transition};
@@ -117,11 +117,12 @@ fn ciel_et_soleil(
     commandes.insert_resource(GlobalAmbientLight::NONE);
     commandes.insert_resource(ClearColor(Color::BLACK));
     let (soleil, aerosols) = ciel_par_defaut(args.scene);
-    let milieu = if args.avant {
-        // Le ciel de l'éditeur aujourd'hui.
-        ScatteringMedium::earth(256, 256)
-    } else {
-        brume::milieu_terre(args.aerosols.unwrap_or(aerosols))
+    let milieu = match (args.avant, args.aerosols) {
+        // L'ancien ciel de l'éditeur : milieu de Bevy tel quel (Mie inversée).
+        (true, None) => ScatteringMedium::earth(256, 256),
+        // `--avant --aerosols 10` : le ciel de l'éditeur depuis qu'il passe par `milieu_terre`.
+        (_, Some(k)) => brume::milieu_terre(k),
+        (false, None) => brume::milieu_terre(aerosols),
     };
     commandes.spawn((Name::new("Atmosphère"), Atmosphere::earth(milieux.add(milieu))));
     let s = args.soleil.unwrap_or(soleil);

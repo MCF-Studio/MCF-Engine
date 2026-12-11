@@ -33,20 +33,22 @@
 //! Limites acceptées (décision de Boss) : pas de reflet de ce qui bouge (capture figée), recapture seulement si la
 //! sonde change ([`SondeReflet`] ou sa position).
 
+use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::{Layer, RenderLayers};
 use bevy::camera::{CameraProjection, Exposure, Hdr, RenderTarget, SubCameraView};
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
+use bevy::ecs::query::QueryItem;
 use bevy::light::{GeneratedEnvironmentMapLight, LightProbe};
-use bevy::math::{ops, Vec3A};
-use bevy::pbr::generate::{
-    downsampling_system, filtering_system, GeneratorBindGroups, GeneratorPipelines, RenderEnvironmentMap,
-};
 use bevy::material::OpaqueRendererMethod;
+use bevy::math::{Vec3A, ops};
 use bevy::pbr::DefaultOpaqueRendererMethod;
-use bevy::reflect::ReflectRef;
+use bevy::pbr::generate::{
+    GeneratorBindGroups, GeneratorPipelines, RenderEnvironmentMap, downsampling_system, filtering_system,
+};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use bevy::reflect::ReflectRef;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
@@ -58,8 +60,6 @@ use bevy::render::sync_component::SyncComponent;
 use bevy::render::sync_world::MainEntity;
 use bevy::render::texture::GpuImage;
 use bevy::render::{Render, RenderApp, RenderSystems};
-use bevy::asset::RenderAssetUsages;
-use bevy::ecs::query::QueryItem;
 use std::sync::{Arc, Mutex};
 
 /// Copies valides de suite (aucun pipeline en compilation) avant de filtrer le cube.
@@ -279,7 +279,9 @@ pub(crate) fn construire(app: &mut App) {
                 .after(RenderSystems::PrepareAssets)
                 .before(downsampling_system)
                 .before(RenderSystems::Render),
-            suivre_filtrage.after(filtering_system).before(RenderSystems::Render),
+            suivre_filtrage
+                .after(filtering_system)
+                .before(RenderSystems::Render),
         ),
     );
 }
@@ -387,7 +389,10 @@ fn lancer_captures(
             camera.id()
         });
         let nouvel_etat = EtatSonde {
-            phase: Phase::Capture { cameras, cube: cube.clone() },
+            phase: Phase::Capture {
+                cameras,
+                cube: cube.clone(),
+            },
             images: 0,
         };
         match etat {
@@ -410,11 +415,18 @@ fn avancer_captures(
     retour: Res<RetourSondes>,
     mut images: ResMut<Assets<Image>>,
     mut cube_noir: Local<Option<Handle<Image>>>,
-    mut sondes: Query<(Entity, &SondeReflet, &mut EtatSonde, Option<&mut EnvironmentMapLight>)>,
+    mut sondes: Query<(
+        Entity,
+        &SondeReflet,
+        &mut EtatSonde,
+        Option<&mut EnvironmentMapLight>,
+    )>,
 ) {
     for (sonde, reglage, mut etat, carte_env) in &mut sondes {
         etat.images = etat.images.saturating_add(1);
-        let vu = retour.avec(|carte| carte.get(&sonde).copied()).unwrap_or_default();
+        let vu = retour
+            .avec(|carte| carte.get(&sonde).copied())
+            .unwrap_or_default();
         match &etat.phase {
             Phase::Capture { cameras, cube } => {
                 let force = etat.images >= IMAGES_MAX_CAPTURE;
@@ -448,7 +460,9 @@ fn avancer_captures(
             Phase::Filtrage { .. } => {
                 if vu.filtrages < FILTRAGES_MIN {
                     if etat.images == IMAGES_MAX_CAPTURE {
-                        warn!("sonde de reflet {sonde} : cube toujours pas filtré après {IMAGES_MAX_CAPTURE} images");
+                        warn!(
+                            "sonde de reflet {sonde} : cube toujours pas filtré après {IMAGES_MAX_CAPTURE} images"
+                        );
                     }
                     continue;
                 }
@@ -465,7 +479,10 @@ fn avancer_captures(
                 }
                 retour.avec(|carte| carte.remove(&sonde));
                 etat.phase = Phase::Prete;
-                info!("sonde de reflet {sonde} prête ({} images de filtrage)", etat.images);
+                info!(
+                    "sonde de reflet {sonde} prête ({} images de filtrage)",
+                    etat.images
+                );
             }
             Phase::Prete => {}
         }
@@ -528,10 +545,10 @@ fn copier_faces(
             continue;
         };
         let taille = cube.texture_descriptor.size;
-        if faces
-            .iter()
-            .any(|f| f.texture_descriptor.size.width != taille.width || f.texture_descriptor.size.height != taille.height)
-        {
+        if faces.iter().any(|f| {
+            f.texture_descriptor.size.width != taille.width
+                || f.texture_descriptor.size.height != taille.height
+        }) {
             continue;
         }
         let encodeur = ctx.command_encoder();
@@ -614,7 +631,10 @@ mod tests {
                 // Pixel (u, v) d'une caméra : avant + u × droite − v × haut (v vers le bas de l'image).
                 let camera = r * Vec3::NEG_Z + u * (r * Vec3::X) - v * (r * Vec3::Y);
                 let attendu = direction_cube(i, u, v);
-                assert!(camera.abs_diff_eq(attendu, 1e-5), "face {i} ({u}, {v}) : {camera} au lieu de {attendu}");
+                assert!(
+                    camera.abs_diff_eq(attendu, 1e-5),
+                    "face {i} ({u}, {v}) : {camera} au lieu de {attendu}"
+                );
             }
         }
     }
@@ -642,7 +662,10 @@ mod tests {
                 let attendu = (echelle * d).normalize();
                 let camera =
                     (r * Vec3::NEG_Z + u * tan_x * (r * Vec3::X) - v * tan_y * (r * Vec3::Y)).normalize();
-                assert!(camera.abs_diff_eq(attendu, 1e-5), "face {i} ({u}, {v}) : {camera} au lieu de {attendu}");
+                assert!(
+                    camera.abs_diff_eq(attendu, 1e-5),
+                    "face {i} ({u}, {v}) : {camera} au lieu de {attendu}"
+                );
             }
         }
     }
