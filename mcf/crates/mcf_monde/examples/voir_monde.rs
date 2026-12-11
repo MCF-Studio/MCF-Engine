@@ -223,7 +223,9 @@ fn lire_args() -> Result<Args, String> {
                 a.taille = (t[0].clamp(320, 7680), t[1].clamp(240, 4320));
             }
             "--ambiance" => {
-                ambiance = Some(vitrine::Ambiance::lire(&it.next().ok_or("--ambiance : nom attendu")?)?);
+                ambiance = Some(vitrine::Ambiance::lire(
+                    &it.next().ok_or("--ambiance : nom attendu")?,
+                )?);
             }
             "--soleil" => {
                 let v = it.next().ok_or("--soleil : hauteur,azimut attendu")?;
@@ -258,7 +260,12 @@ fn lire_args() -> Result<Args, String> {
             r.lampe_lm = lampe_lm;
             a.ambiance = Some(r);
         }
-        None if soleil.is_some() || aerosols.is_some() || ev100.is_some() || brume_m.is_some() || lampe_lm.is_some() => {
+        None if soleil.is_some()
+            || aerosols.is_some()
+            || ev100.is_some()
+            || brume_m.is_some()
+            || lampe_lm.is_some() =>
+        {
             return Err("--soleil, --aerosols, --ev, --brume, --lampe : avec --ambiance seulement".into());
         }
         None => {}
@@ -544,7 +551,10 @@ fn scene(
     let mut oeil = cible + arriere * args.recul;
     let sol_oeil = monde.0.hauteur([f64::from(oeil.x), f64::from(oeil.z)]) as f32;
     oeil.y = sol_oeil.max(sol) + args.hauteur;
-    let mut camera = commands.spawn((Camera3d::default(), Transform::from_translation(oeil).looking_at(cible, Vec3::Y)));
+    let mut camera = commands.spawn((
+        Camera3d::default(),
+        Transform::from_translation(oeil).looking_at(cible, Vec3::Y),
+    ));
     match &args.ambiance {
         Some(r) => vitrine::camera(&mut camera, r),
         None => {
@@ -581,9 +591,16 @@ fn scene(
         vitrine::ciel(&mut commands, &mut milieux, r, portee);
         let (posees, sans_reglage) = vitrine::lampadaires(&mut commands, &monde.0, r, cible_sol, 600.0);
         if r.ambiance == vitrine::Ambiance::NuitPluie {
-            println!("lampadaires : {posees} lumières posées, {sans_reglage} modèles sans réglage (sans lumière)");
+            println!(
+                "lampadaires : {posees} lumières posées, {sans_reglage} modèles sans réglage (sans lumière)"
+            );
         }
-        vitrine::sonde(&mut commands, r, Vec3::new(cible.x, sol, cible.z), Vec3::new(90.0, 24.0, 90.0));
+        vitrine::sonde(
+            &mut commands,
+            r,
+            Vec3::new(cible.x, sol, cible.z),
+            Vec3::new(90.0, 24.0, 90.0),
+        );
         return;
     }
     commands.spawn((

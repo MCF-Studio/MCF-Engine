@@ -4,8 +4,9 @@
 //! - `soleil` : plein soleil (55°, sud-sud-ouest), air clair (aérosols × 8, visibilité ≈ 100 km).
 //! - `coucher` : soleil à 4° à l'ouest-sud-ouest, aérosols × 15 (retour de Boss : une vue large était trop voilée
 //!   avec × 30 à × 45).
-//! - `matin-brume` : soleil à 7° à l'est, aérosols × 200 (le maximum : visibilité ≈ 4 km), brume proche par le
-//!   `DistanceFog` de Bevy (coût ≈ nul). Pas de brume volumétrique : son budget (≤ 1,5 ms, Boss) n'est pas tenu.
+//! - `matin-brume` : soleil à 7° à l'est, aérosols × 200 (le maximum : visibilité ≈ 4 km), brume par l'atmosphère
+//!   seule (coût nul ; `--brume m` ajoute le `DistanceFog` de Bevy). Pas de brume volumétrique : son budget
+//!   (≤ 1,5 ms, Boss) n'est pas tenu.
 //! - `nuit-pluie` : nuit couverte, pluie et sol mouillé (`mcf_meteo`), lumière des lampadaires du décor, une sonde de
 //!   reflet (`mcf_ambiance::sondes`) sur la cible.
 //!
@@ -97,8 +98,8 @@ impl Reglages {
             // Soleil bas : 10 à 30 klx sur les faces éclairées (valeur des scènes `aube` et `ville`).
             Ambiance::Coucher => 12.0,
             Ambiance::MatinBrume => 12.5,
-            // Rue éclairée de nuit (valeur des scènes `s2` et `ny`).
-            Ambiance::NuitPluie => 4.0,
+            // Place peu éclairée (4 lampadaires) : EV 2,5 (avec 4, valeur des rues `s2` et `ny`, image noire).
+            Ambiance::NuitPluie => 2.5,
         })
     }
 
@@ -121,15 +122,14 @@ impl Reglages {
     }
 
     fn brume_m(&self) -> f32 {
-        self.brume_m.unwrap_or(match self.ambiance {
-            Ambiance::MatinBrume => 900.0,
-            _ => 0.0,
-        })
+        // Sans `DistanceFog` par défaut : en vue large, il donne un défaut à l'horizon (montagnes inversées, liseré
+        // coloré, essai du 2026-12-11) ; l'atmosphère seule donne une brume propre.
+        self.brume_m.unwrap_or(0.0)
     }
 
     fn lampe_lm(&self) -> f32 {
-        // Lanterne de parc (LED ≈ 30 W) : ≈ 3 000 lm.
-        self.lampe_lm.unwrap_or(3000.0)
+        // Lanterne de parc à LED (≈ 50 W) : ≈ 6 000 lm (3 000 laissaient la place noire).
+        self.lampe_lm.unwrap_or(6000.0)
     }
 
     /// Texte des réglages pour le relevé (liste de la vitrine).
@@ -255,7 +255,13 @@ fn foyer_lampadaire(modele: &str) -> Option<Vec3> {
 }
 
 /// Nuit : une lumière par lampadaire du décor à moins de `rayon` m de `centre`. Renvoie (posées, sans réglage).
-pub fn lampadaires(commandes: &mut Commands, monde: &Monde, r: &Reglages, centre: [f64; 2], rayon: f64) -> (usize, usize) {
+pub fn lampadaires(
+    commandes: &mut Commands,
+    monde: &Monde,
+    r: &Reglages,
+    centre: [f64; 2],
+    rayon: f64,
+) -> (usize, usize) {
     if r.ambiance != Ambiance::NuitPluie {
         return (0, 0);
     }
