@@ -32,12 +32,17 @@
 //!
 //! Limites acceptées (décision de Boss) : pas de reflet de ce qui bouge (capture figée), recapture seulement si la
 //! sonde change ([`SondeReflet`] ou sa position).
+//!
+//! Journal de mémoire (enquête 0,45 → 0,85 Gio, 2026-12-11) : au lancement d'une capture, quand une sonde est
+//! prête, puis [`DELAI_JOURNAL_S`] après la dernière, une ligne `info` donne la mémoire du processus (si
+//! `SystemInformationDiagnosticsPlugin` tourne, sinon « non mesurée ») et le nombre de pipelines du cache de rendu.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::{Layer, RenderLayers};
 use bevy::camera::{CameraProjection, Exposure, Hdr, RenderTarget, SubCameraView};
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
+use bevy::diagnostic::{DiagnosticPath, DiagnosticsStore};
 use bevy::ecs::query::QueryItem;
 use bevy::light::{GeneratedEnvironmentMapLight, LightProbe};
 use bevy::material::OpaqueRendererMethod;
@@ -60,6 +65,7 @@ use bevy::render::sync_component::SyncComponent;
 use bevy::render::sync_world::MainEntity;
 use bevy::render::texture::GpuImage;
 use bevy::render::{Render, RenderApp, RenderSystems};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Copies valides de suite (aucun pipeline en compilation) avant de filtrer le cube.
@@ -74,6 +80,13 @@ pub const IMAGES_MAX_CAPTURE: u32 = 600;
 pub const RESOLUTION_MIN: u32 = 32;
 /// Voir [`RESOLUTION_MIN`].
 pub const RESOLUTION_MAX: u32 = 1024;
+
+/// Délai (s) entre la dernière sonde prête et la dernière ligne du journal de mémoire (mémoire rendue ou non).
+pub const DELAI_JOURNAL_S: f64 = 10.0;
+
+/// Mémoire du processus (Gio) publiée par `SystemInformationDiagnosticsPlugin` de Bevy. Chemin recopié : la
+/// constante de Bevy n'existe qu'avec la fonctionnalité `sysinfo_plugin`.
+const MEMOIRE_PROCESSUS: DiagnosticPath = DiagnosticPath::const_new("process/mem_usage");
 
 /// Couche de rendu vue par les caméras du jeu mais pas par les caméras de capture des sondes.
 pub const COUCHE_HORS_SONDES: Layer = 30;
@@ -259,9 +272,35 @@ impl RetourSondes {
     }
 }
 
+/// Nombre de pipelines du cache de rendu, écrit par le monde de rendu à chaque image (même `Arc`).
+#[derive(Resource, Clone, Default)]
+struct PipelinesVus(Arc<AtomicUsize>);
+
+impl PipelinesVus {
+    fn nombre(&self) -> usize {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// Ligne du journal de mémoire (voir la doc du module).
+fn ligne_memoire(evenement: &str, memoire_gio: Option<f64>, pipelines: usize) -> String {
+    let memoire = match memoire_gio {
+        Some(m) if m.is_finite() => format!("{m:.3} Gio"),
+        _ => "non mesurée".to_string(),
+    };
+    format!("{evenement} : mémoire du processus {memoire}, {pipelines} pipelines dans le cache")
+}
+
+/// Mémoire du processus (Gio), dernière valeur connue, si le greffon de Bevy tourne.
+fn memoire_processus(store: Option<&DiagnosticsStore>) -> Option<f64> {
+    store?.get(&MEMOIRE_PROCESSUS)?.value()
+}
+
 pub(crate) fn construire(app: &mut App) {
     let retour = RetourSondes::default();
+    let pipelines = PipelinesVus::default();
     app.insert_resource(retour.clone())
+        .insert_resource(pipelines.clone())
         .add_plugins(ExtractComponentPlugin::<CopieSonde>::default())
         .add_systems(
             PostUpdate,
@@ -272,24 +311,32 @@ pub(crate) fn construire(app: &mut App) {
     let Some(rendu) = app.get_sub_app_mut(RenderApp) else {
         return;
     };
-    rendu.insert_resource(retour).add_systems(
-        Render,
-        (
-            copier_faces
-                .after(RenderSystems::PrepareAssets)
-                .before(downsampling_system)
-                .before(RenderSystems::Render),
-            suivre_filtrage
-                .after(filtering_system)
-                .before(RenderSystems::Render),
-        ),
-    );
+    rendu
+        .insert_resource(retour)
+        .insert_resource(pipelines)
+        .add_systems(
+            Render,
+            (
+                compter_pipelines,
+                copier_faces
+                    .after(RenderSystems::PrepareAssets)
+                    .before(downsampling_system)
+                    .before(RenderSystems::Render),
+                suivre_filtrage
+                    .after(filtering_system)
+                    .before(RenderSystems::Render),
+            ),
+        );
 }
 
-/// Image HDR d'une face (cible de caméra, source de copie).
+/// Image HDR d'une face (cible de caméra, source de copie). Sans données côté processeur : la caméra efface la
+/// cible avant de la dessiner. `new_target_texture` remplit `data` de zéros (côté² × 8 octets, 0,5 Mio à 256 px),
+/// copiés puis envoyés au GPU pour rien.
 fn image_face(cote: u32) -> Image {
     let mut image = Image::new_target_texture(cote, cote, TextureFormat::Rgba16Float, None);
     image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+    image.data = None;
+    image.asset_usage = RenderAssetUsages::RENDER_WORLD;
     image
 }
 
@@ -331,6 +378,8 @@ fn lancer_captures(
     mut images: ResMut<Assets<Image>>,
     methode: Option<Res<DefaultOpaqueRendererMethod>>,
     retour: Res<RetourSondes>,
+    diagnostics: Option<Res<DiagnosticsStore>>,
+    pipelines: Res<PipelinesVus>,
     mut sondes: Query<
         (Entity, &SondeReflet, &GlobalTransform, Option<&mut EtatSonde>),
         Or<(Changed<SondeReflet>, Changed<GlobalTransform>)>,
@@ -406,6 +455,14 @@ fn lancer_captures(
             .insert(CopieSonde { faces, cube })
             .remove::<GeneratedEnvironmentMapLight>();
         retour.avec(|carte| carte.insert(sonde, Retour::default()));
+        info!(
+            "{}",
+            ligne_memoire(
+                &format!("sonde de reflet {sonde}, capture lancée ({cote} px)"),
+                memoire_processus(diagnostics.as_deref()),
+                pipelines.nombre(),
+            )
+        );
     }
 }
 
@@ -415,6 +472,10 @@ fn avancer_captures(
     retour: Res<RetourSondes>,
     mut images: ResMut<Assets<Image>>,
     mut cube_noir: Local<Option<Handle<Image>>>,
+    temps: Res<Time<Real>>,
+    diagnostics: Option<Res<DiagnosticsStore>>,
+    pipelines: Res<PipelinesVus>,
+    mut journal_differe: Local<Option<f64>>,
     mut sondes: Query<(
         Entity,
         &SondeReflet,
@@ -480,12 +541,31 @@ fn avancer_captures(
                 retour.avec(|carte| carte.remove(&sonde));
                 etat.phase = Phase::Prete;
                 info!(
-                    "sonde de reflet {sonde} prête ({} images de filtrage)",
-                    etat.images
+                    "{}",
+                    ligne_memoire(
+                        &format!(
+                            "sonde de reflet {sonde} prête ({} images de filtrage)",
+                            etat.images
+                        ),
+                        memoire_processus(diagnostics.as_deref()),
+                        pipelines.nombre(),
+                    )
                 );
+                *journal_differe = Some(temps.elapsed_secs_f64() + DELAI_JOURNAL_S);
             }
             Phase::Prete => {}
         }
+    }
+    if journal_differe.is_some_and(|t| temps.elapsed_secs_f64() >= t) {
+        *journal_differe = None;
+        info!(
+            "{}",
+            ligne_memoire(
+                &format!("sondes de reflet, {DELAI_JOURNAL_S} s après la dernière prête"),
+                memoire_processus(diagnostics.as_deref()),
+                pipelines.nombre(),
+            )
+        );
     }
 }
 
@@ -512,6 +592,11 @@ fn nettoyer_cameras(
             entite.remove::<(EtatSonde, CopieSonde, GeneratedEnvironmentMapLight)>();
         }
     }
+}
+
+/// Monde de rendu : publie le nombre de pipelines du cache (journal de mémoire). Coût : une lecture de longueur.
+fn compter_pipelines(cache: Res<PipelineCache>, vus: Res<PipelinesVus>) {
+    vus.0.store(cache.pipelines().count(), Ordering::Relaxed);
 }
 
 /// Monde de rendu : copie les six faces (rendues à l'image précédente) dans le cube, seulement si aucun pipeline
@@ -668,6 +753,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn face_sans_donnees_cote_processeur() {
+        let face = image_face(256);
+        assert!(face.data.is_none(), "aucun tampon de zéros côté processeur");
+        assert_eq!(face.asset_usage, RenderAssetUsages::RENDER_WORLD);
+        let usage = face.texture_descriptor.usage;
+        assert!(usage.contains(TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC));
+        assert_eq!(face.texture_descriptor.size.width, 256);
+        assert_eq!(face.texture_descriptor.size.height, 256);
+        assert_eq!(face.texture_descriptor.format, TextureFormat::Rgba16Float);
+    }
+
+    #[test]
+    fn ligne_du_journal_de_memoire() {
+        assert_eq!(
+            ligne_memoire("sonde prête", Some(0.8456), 412),
+            "sonde prête : mémoire du processus 0.846 Gio, 412 pipelines dans le cache"
+        );
+        assert_eq!(
+            ligne_memoire("sonde prête", None, 3),
+            "sonde prête : mémoire du processus non mesurée, 3 pipelines dans le cache"
+        );
+        assert!(ligne_memoire("x", Some(f64::NAN), 0).contains("non mesurée"));
+        assert!(memoire_processus(None).is_none());
     }
 
     #[test]
