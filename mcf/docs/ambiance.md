@@ -221,6 +221,19 @@ l'atténuation par la boîte (piège 1), pour une brume claire à l'ombre et des
 **Décision de Boss (2026-12-11, budget)** : brume volumétrique en jeu ≤ **1,5 ms GPU** (3060 Ti, 1080p, réglage
 « haut ») ; réglage « bas » = atmosphère seule (coût nul). Rien dans le jeu tant que ce budget n'est pas tenu.
 
+**Budget de la brume (point 3 de Boss, branche `ambiance/brume-budget`)** : deux `[bevy-patch]` dans
+`crates/bevy_pbr/src/volumetric_fog/` (repères `[MCF]` dans le code).
+- A (automatique) : la 2e marche du shader (lampes ponctuelles et spots, `step_count` pas, densité + grappes à
+  chaque pas) est sautée quand aucune lampe ponctuelle ne porte `VolumetricLight` ; la transmittance de
+  l'atmosphère vers le soleil est lue aux deux bouts du rayon puis interpolée (2 lectures au lieu de 64).
+- B (option) : `bevy::light::VolumetricFogHalfResolution` sur la caméra. Boîtes calculées dans une texture
+  Rgba16Float de demi-résolution, puis `volumetric_fog_upsample.wesl` les agrandit sur la vue : le pixel en haut à
+  gauche de chaque bloc 2×2 est exact, les 3 autres mélangent les texels voisins selon l'écart de profondeur (pas de
+  brume qui déborde sur un tronc). Démo : `--brume-demi`.
+- Images llvmpipe 1280 × 720 (`I:\Aa_MCF_Studio\serveur-build-sauvegarde\sorties\brume\planche-brume-budget.png`) :
+  A = image de `main` (écart max 3/255) ; B = écart moyen 0,06/255, max 42 sur 0,002 % des pixels (bords).
+- Coût GPU : à mesurer au créneau de Boss (exe `I:\cargo-cibles\brume-budget\`).
+
 ### Vitrine de la place d'Alavak (C-2026-12-11-VITRINE-ALAVAK, branche `ambiance/vitrine-alavak`)
 
 `voir_monde --ambiance soleil|coucher|matin-brume|nuit-pluie` (module `vitrine` de l'exemple de `mcf_monde`) : le
