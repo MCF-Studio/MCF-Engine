@@ -1,6 +1,27 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 20 h 00, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 19 h 45, heure du PC)
 
-## 2026-12-11, ≈ 20 h 00 — Engine — À LIRE EN PREMIER
+## 2026-12-11, ≈ 19 h 45 (heure du PC) — Engine — À LIRE EN PREMIER
+
+- **Mémoire des sondes (0,45 → 0,85 Gio)** : cause analysée, envoyée à Boss. Les 4 passages bruts
+  (`I:\cargo-cibles\lumiere-sondes\mesures*`) : +0,4 Gio stable sur 30 s, avec sondes, dans les deux ordres.
+  Valeur = working set Windows (sysinfo), donc mémoire vive. Calcul par piste (5 sondes, 256 px) : textures et
+  vues de capture < 1 Mio gardé, ≈ 30 Mio au pic (ombres : une texture commune, pas ×30). **Piste restante** :
+  nouveaux pipelines (vue `ny` = MSAA 4 + brouillard ; capture = MSAA 1 sans brouillard ; la clé ENVIRONMENT_MAP
+  change quand une sonde est prête), gardés par Bevy et par le pilote NVIDIA. À compter, pas calculable.
+- **Branche `ambiance/sondes-memoire`** (worktree `G:\MCF-Engine-wt\sondes-memoire`, commit 528ff675a, poussée,
+  **pas de PR, PAS COMPILÉE**) : (a) faces de capture `data = None` + `RENDER_WORLD` ; (b) journal `info` au
+  lancement, à « prête » et 10 s après : mémoire du processus + nombre de pipelines du cache. 2 tests ajoutés.
+  Accord de Boss pour a + b (code seulement).
+- **Créneau** : Boss donne le signal APRÈS Game (preuve partielle en cours). Alors : `cargo test -p mcf_ambiance
+  --lib -j 2` dans le worktree, clippy, PR ; puis mesure c : vitrine `ny` avec sondes à 256 px puis à 32 px,
+  lancement WMI, garde-fou mémoire < 1 Go. Écart toujours ≈ 0,4 Gio à 32 px → cause = pipelines (décision d
+  de Boss après la mesure : aligner la clé des caméras de capture, ou accepter le coût unique).
+- **Spec #199** : 3 corrections de Game faites (commit ed720e620) : heure du jeu dans `HeureDuMonde`, rebasage
+  admin en une transaction, G-95 non décidée (plus de « choix de Game »).
+- **Pile** inchangée : #193 à #199 MERGEABLE, fusion par Aroun dans l'ordre #196, #193, #194, #195, #197, #198,
+  #199. Après la pile : lots 3e puis 3f.
+
+## 2026-12-11, ≈ 20 h 00 — Engine
 
 - **CI de #198 verte** (Linux, cargo deny ; Windows sauté). Pile #193 à #198 encore ouverte, toutes MERGEABLE :
   Aroun fusionne dans l'ordre #196, #193, #194, #195, #197, #198. Conflit de #198 après coup → rebase sur main,
