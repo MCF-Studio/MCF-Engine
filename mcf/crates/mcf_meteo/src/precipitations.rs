@@ -49,6 +49,10 @@ pub struct ReglagesPrecipitations {
     /// l'exposition de la caméra (une luminance fixe rendait la pluie et la neige presque noires sous un soleil
     /// physique de 130 000 lux, exposition EV100 13).
     pub albedo: f32,
+    /// Éclairer les gouttes et les flocons par les lumières locales (PointLight, SpotLight : lampadaires,
+    /// phares), lues dans les grappes de Bevy. Sans cela, la pluie est invisible la nuit en ville (constat A1 de
+    /// mcf/docs/ambiance.md). Coût : une boucle sur les lumières de la grappe, par fragment de pluie visible.
+    pub lumieres_locales: bool,
 }
 
 impl Default for ReglagesPrecipitations {
@@ -61,6 +65,7 @@ impl Default for ReglagesPrecipitations {
             luminosite: 1.0,
             luminance: 2500.0,
             albedo: 0.8,
+            lumieres_locales: true,
         }
     }
 }
@@ -79,7 +84,8 @@ pub struct UniformesPrecipitations {
     luminosite: f32,
     quantum_vitesse: f32,
     periode: f32,
-    remplissage: f32,
+    /// Albédo appliqué aux lumières locales ; 0 = lumières locales non lues.
+    albedo_locales: f32,
     /// Carte des abris : origine x, origine z, côté d'une case, nombre de cases par côté.
     abris: Vec4,
 }
@@ -260,7 +266,11 @@ pub fn calculer_uniformes(
         luminosite: reglages.luminosite,
         quantum_vitesse: reglages.hauteur / PERIODE_S,
         periode: PERIODE_S,
-        remplissage: 0.0,
+        albedo_locales: if reglages.lumieres_locales {
+            reglages.albedo.max(0.0)
+        } else {
+            0.0
+        },
         abris: Vec4::new(0.0, 0.0, 1.0, 0.0),
     }
 }

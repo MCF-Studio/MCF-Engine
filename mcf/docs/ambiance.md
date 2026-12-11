@@ -147,6 +147,13 @@ mesure ; CPU du système à 39-44 % en moyenne (autres logiciels d'Aroun) : chif
 | Passe opaque, moyen | 0,445 ms | 0,415 ms | −0,030 ms (bruit) |
 | Image, moyen / p99 / pire | 4,14 / 5,86 / 11,6 ms | 4,52 / 6,94 / 93,6 ms | 1 image > 50 ms après |
 | Images/s moyen / 1 % bas | 241,8 / 151,0 | 221,4 / 89,4 | |
+| Rendu CPU moyen | 0,584 ms | 0,562 ms | |
+
+Lecture : le coût GPU vient surtout de la vapeur quand la caméra passe près d'elle (p99 0,62 ms : recouvrement).
+Le motif des lumières et le budget d'ombres ne coûtent presque rien. L'image (≈ 4,5 ms) est limitée par le CPU, pas
+par le GPU (1,4 ms). La pire image de 93,6 ms (une seule) n'est pas expliquée : compilation d'un pipeline à la
+première vapeur ou bruit du système, à vérifier par une seconde mesure. Le banc écrit `commit = ?` (pas de git
+dans le dossier de l'exe croisé) : le commit est 299684c3a.
 
 ### Étape 4 : rue mouillée, reflets (branche `ambiance/fenetre-position`, en cours, NON COMPILÉE au 2026-12-11)
 
@@ -162,13 +169,12 @@ mesure ; CPU du système à 39-44 % en moyenne (autres logiciels d'Aroun) : chif
   scintillement au loin). Pour le jeu : à remplacer par un masque de flaques par tuile de route (pas encore spécifié).
 - **Limite connue du SSR** : il ne reflète que ce qui est à l'écran (une enseigne hors du cadre disparaît du
   reflet). Repli possible : sonde de lumière (`LightProbe` + `EnvironmentMapLight`) cuite pour la rue, statique.
-- **Reste de l'étape 4** : gouttes de pluie éclairées par les lampadaires (constat A1), ondes de pluie dans les
-  flaques (carte de normales animée). Planche avant / après (`--reflets aucun` / `ssr`) et mesure au créneau de Boss,
+- **Gouttes éclairées par les lumières locales** (constat A1, NON COMPILÉ) : `precipitations.wesl` lit les
+  `PointLight` et `SpotLight` de la grappe de chaque fragment de pluie (même calcul que la vapeur de
+  `particules.wesl`, sans ombre). Phase de Henyey-Greenstein vers l'avant : goutte g = 0,6 (≈ 7 fois en
+  contre-jour, ≈ 0,4 fois du côté de la lumière), flocon g = 0,3. Les grappes de Bevy sont visibles du fragment
+  seulement, donc la boucle est par fragment ; les fragments presque transparents sont rejetés avant. Réglage
+  `ReglagesPrecipitations::lumieres_locales` (vrai par défaut). Pas encore fait : les éclaboussures au sol.
+  À vérifier : capture `s2` avant / après, coût de la passe transparente en tempête.
+- **Reste de l'étape 4** : ondes de pluie dans les flaques (carte de normales animée). Planche avant / après (`--reflets aucun` / `ssr`) et mesure au créneau de Boss,
   sur le même exe, avec `--position -4000,0`.
-| Rendu CPU moyen | 0,584 ms | 0,562 ms | |
-
-Lecture : le coût GPU vient surtout de la vapeur quand la caméra passe près d'elle (p99 0,62 ms : recouvrement).
-Le motif des lumières et le budget d'ombres ne coûtent presque rien. L'image (≈ 4,5 ms) est limitée par le CPU, pas
-par le GPU (1,4 ms). La pire image de 93,6 ms (une seule) n'est pas expliquée : compilation d'un pipeline à la
-première vapeur ou bruit du système, à vérifier par une seconde mesure. Le banc écrit `commit = ?` (pas de git
-dans le dossier de l'exe croisé) : le commit est 299684c3a.

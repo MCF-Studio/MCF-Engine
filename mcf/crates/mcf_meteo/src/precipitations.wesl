@@ -7,7 +7,10 @@
 //
 // Maillage : un quad par particule. Attribut position = (coin.x, coin.y, indice de la particule).
 
-import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::mesh_view_bindings::{view, clustered_lights};
+import bevy_pbr::render::clustered_forward::{
+    view_fragment_cluster_index, unpack_clusterable_object_index_ranges, get_clusterable_object_id,
+};
 
 struct Uniformes {
     decalage_vent: vec3<f32>,   // déplacement cumulé par le vent (m), bouclé sur la boîte
@@ -21,7 +24,7 @@ struct Uniformes {
     luminosite: f32,
     quantum_vitesse: f32,       // pas des vitesses de chute : hauteur de boîte / période (m/s)
     periode: f32,               // période de bouclage (s)
-    _remplissage: f32,
+    albedo_locales: f32,        // albédo pour les lumières locales (lampadaires, phares) ; 0 = pas lues
     abris: vec4<f32>,           // carte des abris : origine x, origine z, côté d'une case, cases par côté
 };
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> u: Uniformes;
@@ -106,6 +109,9 @@ struct VersFragment {
     @location(0) uv: vec2<f32>,
     @location(1) alpha: f32,
     @location(2) @interpolate(flat) neige: f32,
+    // Position monde et profondeur de vue (négative devant la caméra) du fragment : lumières locales.
+    @location(3) monde: vec3<f32>,
+    @location(4) profondeur: f32,
 };
 
 @vertex
@@ -148,18 +154,77 @@ fn vertex(s: Sommet) -> VersFragment {
     o.uv = coin;
     o.alpha = p.alpha * couverture;
     o.neige = select(0.0, 1.0, p.neige);
+    o.monde = monde;
+    o.profondeur = (view.view_from_world * vec4<f32>(monde, 1.0)).z;
     return o;
+}
+
+// Copie de `POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE` (bevy_pbr/src/render/mesh_view_types.wesl, Bevy 0.20) : ce
+// module n'est pas importable depuis un shader hors de bevy_pbr (même choix que mcf_ambiance/particules.wesl).
+const SPOT_Y_NEGATIF: u32 = 1u << 1u;
+
+// Henyey-Greenstein, normalisée à 1 en moyenne sur la sphère.
+fn phase(cos_t: f32, g: f32) -> f32 {
+    let d = 1.0 + g * g - 2.0 * g * cos_t;
+    return (1.0 - g * g) / (d * sqrt(d));
+}
+
+// Lumières ponctuelles et spots de la grappe du fragment (sans ombre) : luminance d'une particule d'albédo 1
+// (cd/m²). Couleur × intensité de Bevy = candela ; éclairement = I / d² × fin de portée de Bevy (même calcul que
+// `getDistanceAttenuation`). Une goutte d'eau renvoie surtout vers l'avant (réfraction) : g = 0,6, d'où une pluie
+// très visible en contre-jour d'un lampadaire (≈ 7 fois) et discrète vue du côté de la lumière (≈ 0,4 fois). Un
+// flocon diffuse plus également (g = 0,3). Moyenne sur la sphère = 1 : même énergie qu'une surface mate (E / π).
+fn lumieres_locales(p: vec3<f32>, frag: vec2<f32>, profondeur: f32, neige: bool) -> vec3<f32> {
+    let grappe = view_fragment_cluster_index(frag, profondeur, false);
+    let plages = unpack_clusterable_object_index_ranges(grappe);
+    let vers_camera = normalize(view.world_position - p);
+    let g = select(0.6, 0.3, neige);
+    let part = select(0.7, 0.5, neige);
+    var somme = vec3<f32>(0.0);
+    for (var i = plages.first_point_light_index_offset; i < plages.first_rect_light_index_offset; i = i + 1u) {
+        let id = get_clusterable_object_id(i);
+        let l = &clustered_lights.data[id];
+        let vers_lumiere = (*l).position_radius.xyz - p;
+        let d2 = max(dot(vers_lumiere, vers_lumiere), 0.0001);
+        let f = d2 * (*l).color_inverse_square_range.w;
+        let portee = saturate(1.0 - f * f);
+        let dir = vers_lumiere * inverseSqrt(d2);
+        var e = (*l).color_inverse_square_range.rgb * (portee * portee / d2);
+        if (i >= plages.first_spot_light_index_offset) {
+            var axe = vec3<f32>((*l).light_custom_data.x, 0.0, (*l).light_custom_data.y);
+            axe.y = sqrt(max(0.0, 1.0 - axe.x * axe.x - axe.z * axe.z));
+            if (((*l).flags & SPOT_Y_NEGATIF) != 0u) {
+                axe.y = -axe.y;
+            }
+            let a = saturate(dot(-axe, dir) * (*l).light_custom_data.z + (*l).light_custom_data.w);
+            e = e * (a * a);
+        }
+        // Angle entre la propagation (lumière → goutte) et la vue (goutte → caméra).
+        somme = somme + e * ((1.0 - part) + part * phase(dot(-dir, vers_camera), g));
+    }
+    return somme * (1.0 / PI);
+}
+
+// Lumière reçue : ciel et soleil (uniforme) + lumières locales, si elles sont lues.
+fn lumiere_recue(i: VersFragment) -> vec3<f32> {
+    var recu = u.couleur;
+    if (u.albedo_locales > 0.0) {
+        recu = recu + u.albedo_locales * lumieres_locales(i.monde, i.clip.xy, i.profondeur, i.neige > 0.5);
+    }
+    return recu * view.exposure;
 }
 
 @fragment
 fn fragment(i: VersFragment) -> @location(0) vec4<f32> {
-    let lumiere = u.couleur * view.exposure;
     if (i.neige > 0.5) {
         let r = length(vec2<f32>(i.uv.x, i.uv.y * 2.0 - 1.0));
         let flocon = 1.0 - smoothstep(0.4, 1.0, r);
         // Alpha prémultiplié : un flocon est opaque, il cache ce qui est derrière lui.
         let a = i.alpha * flocon * 0.9;
-        return vec4<f32>(lumiere * 1.6 * a, a);
+        if (a <= 0.001) {
+            discard;
+        }
+        return vec4<f32>(lumiere_recue(i) * 1.6 * a, a);
     }
     // Goutte : bords doux, tête nette en bas (uv.y = 0) et traînée qui s'efface vers le haut. L'eau fait
     // lentille : un filet de lumière plus vif au centre.
@@ -172,5 +237,9 @@ fn fragment(i: VersFragment) -> @location(0) vec4<f32> {
     // Une goutte est transparente : elle ajoute la lumière qu'elle renvoie, sans rien cacher (alpha nul en
     // prémultiplié). Mélangée normalement, elle faisait des points sombres devant un ciel plus lumineux qu'elle.
     let a = i.alpha * travers * long * 0.6;
-    return vec4<f32>(lumiere * (1.0 + 1.4 * coeur) * a, 0.0);
+    // Rien à ajouter : la boucle des lumières est évitée sur les bords et la fin des traînées.
+    if (a <= 0.001) {
+        discard;
+    }
+    return vec4<f32>(lumiere_recue(i) * (1.0 + 1.4 * coeur) * a, 0.0);
 }

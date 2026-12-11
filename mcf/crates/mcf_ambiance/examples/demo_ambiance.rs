@@ -26,7 +26,8 @@
 //! contrôle des shaders, jamais de mesure de coût).
 //!
 //! Ce qui manque encore (étapes suivantes) : particules, vraies flammes, fumée, braises (A2-A3) ; sol mouillé avec
-//! reflets ailleurs que dans `ny`, halos dans la pluie, gouttes éclairées par les lampadaires (A4) ; étoiles, exposition automatique (A5). Ne mesurer que sur un vrai GPU.
+//! reflets ailleurs que dans `ny`, halos dans la pluie (A4) ; étoiles, exposition automatique (A5). Les gouttes de
+//! `s2` sont éclairées par les lampadaires (`mcf_meteo`, lumières des grappes). Ne mesurer que sur un vrai GPU.
 
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
