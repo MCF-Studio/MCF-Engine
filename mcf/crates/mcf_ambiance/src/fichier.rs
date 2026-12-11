@@ -243,10 +243,7 @@ fn valider_lumiere(l: &ReglagesLumiereCycle) -> Result<(), ErreurFichier> {
     )?;
     borne("lumiere_cycle.ciel_nuit_cd_m2", l.ciel_nuit_cd_m2, 0.0, 100.0)?;
     borne("lumiere_cycle.ciel_lune_cd_m2", l.ciel_lune_cd_m2, 0.0, 100.0)?;
-    couleur(
-        "lumiere_cycle.ciel_nuit_couleur_srgb",
-        l.ciel_nuit_couleur_srgb,
-    )?;
+    couleur("lumiere_cycle.ciel_nuit_couleur_srgb", l.ciel_nuit_couleur_srgb)?;
     if l.ciel_nuit_couleur_srgb.iter().all(|c| *c == 0.0) {
         return Err(invalide(
             "lumiere_cycle.ciel_nuit_couleur_srgb",
@@ -455,10 +452,7 @@ mod tests {
             "lumiere_cycle.exposition[8].ev100"
         );
         assert_eq!(
-            champ_refuse(&modifie(
-                "\"ciel_nuit_cd_m2\": 2.5",
-                "\"ciel_nuit_cd_m2\": 101.0"
-            )),
+            champ_refuse(&modifie("\"ciel_nuit_cd_m2\": 2.5", "\"ciel_nuit_cd_m2\": 101.0")),
             "lumiere_cycle.ciel_nuit_cd_m2"
         );
         assert_eq!(

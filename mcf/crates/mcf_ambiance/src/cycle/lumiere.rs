@@ -570,17 +570,16 @@ mod tests {
                 assert!(lux.is_finite() && lux >= 0.0, "{l:?}");
             }
             assert!((EV100_MIN..=EV100_MAX).contains(&l.ev100), "{l:?}");
-            assert!(
-                (EV100_MIN..=EV100_MAX).contains(&l.ev100_nuit_lisible),
-                "{l:?}"
-            );
+            assert!((EV100_MIN..=EV100_MAX).contains(&l.ev100_nuit_lisible), "{l:?}");
             assert!(
                 l.ambiante_nuit_cd_m2.is_finite() && l.ambiante_nuit_cd_m2 >= 0.0,
                 "{l:?}"
             );
             let a = l.ambiante_nuit_couleur.to_linear();
             assert!(
-                [a.red, a.green, a.blue].iter().all(|x| x.is_finite() && *x >= 0.0),
+                [a.red, a.green, a.blue]
+                    .iter()
+                    .all(|x| x.is_finite() && *x >= 0.0),
                 "{a:?}"
             );
             let c = l.soleil.couleur.to_srgba();

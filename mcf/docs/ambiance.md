@@ -283,6 +283,11 @@ Ordre fixé par Boss : étape 2 → vitrine de la place d'Alavak → étape 3.
     `soleil_lux` / `lune_lux` du cycle (nuages) et n'écrit plus les lumières du cycle. Démo : `--heure`, `--jour`,
     `--vitesse` ; `ny --heure` = ciel physique, soleil et lune du cycle, `AllumageDeNuit` sur les lumières
     locales (globes des lampadaires éteints avec leur lampe) ; `aube --heure` = nappes en `BrumeDuMatin`.
+    **Nuit lisible** (retour de Boss : nuit hors ville noire) : lune « de jeu » 8 lux, éclat selon la phase adouci
+    (`exposant_phase_lune` 0,5 : quartier ≈ 30 %) ; caméra `NuitLisibleDuCycle` = `AmbientLight` de la caméra
+    (ambiance de la scène + ciel de nuit bleuté 2,5 cd/m², + 1,5 sous une pleine lune levée, fondu entre 0° et
+    −6°) et exposition de nuit plafonnée à EV 3 ; cinq champs de plus dans `lumiere_cycle`. Éditeur et démo `aube`
+    / `ville` l'utilisent ; `ny` non (rues éclairées). Limite : les particules ne reçoivent pas ce plancher.
     Reste : planche des 8 heures (`ny --heure 5`, 7, 10, 13, 18, 19.5, 21, 0) et coût GPU au créneau de Boss.
 
 ### Étape 4 : rue mouillée, reflets (branche `ambiance/fenetre-position`, PR #188)

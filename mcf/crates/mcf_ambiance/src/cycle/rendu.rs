@@ -278,7 +278,11 @@ mod tests {
         let luminance = |app: &App| {
             let a = app.world().get::<AmbientLight>(camera).expect("AmbientLight");
             let c = a.color.to_linear() * a.brightness;
-            (0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue, c, a.affects_lightmapped_meshes)
+            (
+                0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue,
+                c,
+                a.affects_lightmapped_meshes,
+            )
         };
         let ev = |app: &App, e: Entity| app.world().get::<Exposure>(e).expect("Exposure").ev100;
         // Midi : la lumière ambiante de la scène seule, exposition de la courbe.

@@ -470,7 +470,10 @@ mod tests {
         assert!(w.get::<SoleilDuCycle>(soleil).is_none());
         assert!(w.get::<ExpositionDuCycle>(camera).is_none());
         assert!(w.get::<NuitLisibleDuCycle>(camera).is_none());
-        assert!(w.get::<AmbientLight>(camera).is_none(), "ambiance de la scène rendue");
+        assert!(
+            w.get::<AmbientLight>(camera).is_none(),
+            "ambiance de la scène rendue"
+        );
         assert_eq!(
             w.get::<Exposure>(camera).expect("Exposure").ev100,
             Exposure::SUNLIGHT.ev100
