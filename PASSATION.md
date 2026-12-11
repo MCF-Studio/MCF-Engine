@@ -1,4 +1,54 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 19 h 45, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 21 h 40, heure du PC)
+
+## 2026-12-11, 21 h 40 — EXE 2 POSÉ, créneau rendu (remplace le point « 20 h 50 » plus bas)
+
+- Exe 2 de l'éditeur posé : SHA-256 `4FB07EEF8B0A97C27D1A59326B4478D7D06EE5F0427BD2D6E7F6D1F18462AA43`, arbre local
+  703689322 = pile #193-#199 + lot 3e + 2 `[bevy-patch]`. Exe 1 gardé (« MCF Engine avant brume haute qualite
+  2026-12-11-213830.exe »). Essai éditeur 6 h 45 contre-jour : bâtiments 122,4 → 180,2 (brume visible).
+- Branches POUSSÉES, PR pas ouvertes (pile encore ouverte) : `ambiance/cycle-3e` (b902abcd5, lot 3e) et
+  `ambiance/brume-viewport` (df18c6566 viewport, 07758d6c9 `--viewport` démo, 1871ff105 tri des lumières).
+  Après la fusion de la pile par Aroun : rebaser sur main, comparer les arbres à 703689322, 2 PR séparées
+  (`--repo MCF-Studio/MCF-Engine`), clippy. Texte des PR : chiffres dans les messages de commit.
+- Défaut connu : en Haut, le vide sous le bord de la carte de l'éditeur se remplit de brume (boîte de 800 m).
+- Ensuite : mesure des sondes (en pause), lot 3f.
+
+## 2026-12-11, ≈ 20 h 35 (heure du PC) — Engine — À LIRE EN PREMIER
+
+- **Priorité de Boss (fin de semaine d'Aroun)** : cycle jour / nuit + brume dans SON éditeur. Mesure des sondes
+  EN PAUSE (`ambiance/sondes-memoire`, 3fc407856 : option `--sondes-px` de la démo, poussée, pas compilée).
+- **Pile #193 à #199** : fusion par `gh` REFUSÉE par l'outil de permissions → Aroun fusionne lui-même (ordre #196,
+  #193, #194, #195, #197, #198, #199 ; base des PR empilées à remettre sur main). Fusion locale testée dans
+  `G:\MCF-Engine-exe` (commit local 53f2f6ed4, arbre a5721aff9). **Conflit de #198** : seulement la démo
+  (`examples/demo_ambiance.rs` doc des options, `examples/jour/mod.rs` imports) → garder les deux côtés.
+- **EXE 1 POSÉ** (20 h 10, arbre de la pile, cycle SANS brume volumétrique) : SHA-256
+  `F236DBADB8FF5CA2DA7FB93B29D8122A323E5B13ABCF67C596B6EBD6D96AD0DC`, ancien gardé « MCF Engine avant cycle jour nuit
+  2026-12-11-201050.exe ». Build MSVC (vcruntime140, présent), pas de libstdc++ / libgcc. Notice envoyée à Boss.
+- **Lot 3e** : branche locale `ambiance/cycle-3e` (worktree `G:\MCF-Engine-wt\cycle-3e`, b902abcd5, base 53f2f6ed4,
+  PAS poussée) : `mcf_ambiance::qualite` (`QualiteAmbiance`, `CameraAmbiance`, `SoleilAmbiance`), `BrumeDuMatin`
+  sans `FogVolume` en Bas, éditeur `conception/brume_editeur.rs` + case « Brume haute qualité ». Tests release
+  (LTO coupé) : mcf_ambiance 92/92, mcf_editor 110/110 (`--bins` : l'éditeur n'a pas de lib). Clippy pas lancé.
+- **Essai à l'écran du lot 3e : brume INVISIBLE** (assombrit seulement). Cause trouvée par lecture : le passage de
+  brume de Bevy ne règle pas le viewport de la caméra (vue 3D de l'éditeur = rectangle décalé). **[bevy-patch]
+  codé, pas compilé** : branche locale `ambiance/brume-viewport` (worktree `G:\MCF-Engine-wt\brume-viewport`,
+  df18c6566 patch + 07758d6c9 option `--viewport x,y,l,h` de la démo), base 53f2f6ed4. PR séparées (Boss).
+- **Créneau de Boss attendu (Game passe avant)**. Séquence : (1) `G:\MCF-Engine-exe` sur b902abcd5 : build de la
+  démo seule (exe « avant ») ; (2) fusion de 07758d6c9, build éditeur + démo dans le même appel cargo ; (3) essai
+  éditeur contre-jour `MCF_HEURE=6.75`, caméra 250 m / 4° / lacet 270 : la brume doit se voir ; (4) mesure démo
+  aube `--brume-demi` avant / après plein écran + capture `--viewport` décalé ; (5) pose de l'exe 2 (staging, SHA).
+  Cible `I:\cargo-cibles\mcf-exe` (LTO false, codegen 16, -j 6), garde-fou mémoire libre < 1 Go (script dans le
+  scratchpad de la session : à réécrire si perdu). Fenêtre de l'éditeur : clics par PostMessage marchent (icône
+  Météo 1509,60 ; case brume 441,243 ; fermer 765,37, en coordonnées client 1600×900).
+- **20 h 50 — créneau en cours, build arrêté par le garde-fou** (mémoire libre 0,9 Go à cause de MCF Asset Studio
+  d'Aroun) : relance seulement avec l'accord d'Aroun (Boss lui demande). Fait : démo avant (666A73F6…) / après
+  viewport (B0835FB1…) dans `I:\cargo-cibles\essai-3e`. Patch viewport prouvé : démo `--viewport 400,80,900,700` =
+  brume visible ; coût GPU 1920×1080 aube demi 32 pas : avant 3,70 et 3,55 ms, après 3,49 ms. Éditeur toujours sans
+  brume → **2e défaut de Bevy** : tri des lumières directionnelles inversé (`render/light.rs`, la lune passe devant
+  le soleil). Correctif `[bevy-patch]` 1871ff105 (même branche `ambiance/brume-viewport`), fusionné dans
+  `G:\MCF-Engine-exe` (703689322), **PAS compilé**. Note dans la spec #199 § 4 (09f658a6a, poussée). Reste au
+  signal : build éditeur + démo, essai éditeur contre-jour, démo `--scene aube --heure 6.75 --brume-demi` avant
+  (demo-apres-75b4118e8.exe) / après, pose de l'exe 2. Le rust-analyzer PID 97536 est à une autre session.
+- Pièges : Bevy ne nettoie le monde de rendu de la brume que si plus aucune lumière n'a `VolumetricLight` (Bas retire
+  bien les rayons) ; un `FogVolume` retiré du monde principal reste dans le monde de rendu (défaut de 3c, faible).
 
 ## 2026-12-11, ≈ 19 h 45 (heure du PC) — Engine — À LIRE EN PREMIER
 
