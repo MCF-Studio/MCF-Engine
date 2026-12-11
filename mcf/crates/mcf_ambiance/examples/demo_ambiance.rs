@@ -20,12 +20,13 @@
 //! Options : `--tonemap tony|agx|aces` (comparaison, brique 1), `--ev <ev100>` (exposition fixe), `--mesure`
 //! (parcours caméra lent puis `passes.csv` dans `mcf/bench/results/<date>_ambiance_<scène>_<tonemap>/`), `--duree`,
 //! `--largeur`, `--hauteur`, `--position x,y` (coin de la fenêtre dès sa création : `-4000,0` = hors écran pour une
-//! mesure sur le PC d'Aroun), `--lampes point|spot` (lampadaires de S2), `--clustering cpu|gpu` (tri des lumières). Capture : `MCF_CAPTURE=<chemin.png>` (après `MCF_IMAGES` images, 600 par défaut), puis
+//! mesure sur le PC d'Aroun), `--reflets ssr|aucun` (reflets écran en rendu différé + SMAA ; par défaut `ssr` dans
+//! `ny` sans `--avant`, `aucun` ailleurs : même exe pour la planche et la mesure de l'étape 4), `--lampes point|spot` (lampadaires de S2), `--clustering cpu|gpu` (tri des lumières). Capture : `MCF_CAPTURE=<chemin.png>` (après `MCF_IMAGES` images, 600 par défaut), puis
 //! la démo se ferme. `--hors-ecran` : rendu dans une image, sans fenêtre (serveur sans écran : captures et
 //! contrôle des shaders, jamais de mesure de coût).
 //!
 //! Ce qui manque encore (étapes suivantes) : particules, vraies flammes, fumée, braises (A2-A3) ; sol mouillé avec
-//! reflets, halos dans la pluie (A4) ; étoiles, exposition automatique (A5). Ne mesurer que sur un vrai GPU.
+//! reflets ailleurs que dans `ny`, halos dans la pluie, gouttes éclairées par les lampadaires (A4) ; étoiles, exposition automatique (A5). Ne mesurer que sur un vrai GPU.
 
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -70,6 +71,8 @@ struct Args {
     /// Coin haut gauche de la fenêtre, en pixels de l'écran, dès sa création (`--position -4000,0` : fenêtre hors
     /// écran pour une mesure sur le PC d'Aroun, sans jamais apparaître devant lui).
     position: Option<IVec2>,
+    /// Reflets écran (SSR, rendu différé) et flaques. Par défaut : seulement dans `ny` sans `--avant` (étape 4).
+    reflets: bool,
 }
 
 impl Args {
@@ -88,7 +91,9 @@ impl Args {
             largeur: 1920,
             hauteur: 1080,
             position: None,
+            reflets: false,
         };
+        let mut reflets = None;
         let mut it = std::env::args().skip(1);
         while let Some(option) = it.next() {
             let mut valeur = |nom: &str| it.next().ok_or_else(|| format!("valeur manquante après {nom}"));
@@ -133,9 +138,17 @@ impl Args {
                 "--largeur" => a.largeur = nombre::<u32>(&valeur("--largeur")?)?.clamp(320, 7680),
                 "--hauteur" => a.hauteur = nombre::<u32>(&valeur("--hauteur")?)?.clamp(240, 4320),
                 "--position" => a.position = Some(position(&valeur("--position")?)?),
+                "--reflets" => {
+                    reflets = Some(match valeur("--reflets")?.as_str() {
+                        "ssr" => true,
+                        "aucun" => false,
+                        autre => return Err(format!("--reflets : ssr ou aucun, pas {autre}")),
+                    })
+                }
                 autre => return Err(format!("option inconnue : {autre}")),
             }
         }
+        a.reflets = reflets.unwrap_or(a.scene == Scene::Ny && !a.avant);
         Ok(a)
     }
 
@@ -181,6 +194,103 @@ fn tirage(i: u32, sel: u32) -> f32 {
     (x >> 40) as f32 / (1u64 << 24) as f32
 }
 
+/// Transition douce de 0 (`x <= bas`) à 1 (`x >= haut`).
+fn transition(bas: f32, haut: f32, x: f32) -> f32 {
+    let t = ((x - bas) / (haut - bas)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Bruit de valeur lissé dans [0, 1), stable (même tirage que la disposition de la scène). `pas` en mètres.
+fn bruit_valeur(x: f32, z: f32, pas: f32, sel: u32) -> f32 {
+    let (gx, gz) = (x / pas, z / pas);
+    let (ix, iz) = (gx.floor(), gz.floor());
+    let coin = |dx: i32, dz: i32| {
+        let i = (ix as i32 + dx) as u32;
+        let k = (iz as i32 + dz) as u32;
+        tirage(i.wrapping_mul(73_856_093) ^ k.wrapping_mul(19_349_663), sel)
+    };
+    let (sx, sz) = (transition(0.0, 1.0, gx - ix), transition(0.0, 1.0, gz - iz));
+    let haut = coin(0, 0) + (coin(1, 0) - coin(0, 0)) * sx;
+    let bas = coin(0, 1) + (coin(1, 1) - coin(0, 1)) * sx;
+    haut + (bas - haut) * sz
+}
+
+/// Rugosité de la chaussée mouillée de `ny` (canal vert = rugosité perceptuelle, bleu = métal nul) : flaques (0,03)
+/// dans les caniveaux et les ornières, asphalte mouillé ailleurs (0,16 à 0,28). Environ 4,7 cm par texel. Niveaux de
+/// mip calculés ici (sans eux, la rugosité scintille au loin) et filtrage anisotrope (rue vue en rasant).
+fn texture_flaques(images: &mut Assets<Image>, largeur: f32, longueur: f32) -> Handle<Image> {
+    use bevy::image::{ImageSampler, ImageSamplerDescriptor};
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    // Texels le long de x (largeur de la chaussée) et le long de z (u = x, v = z dans `Plane3d`).
+    const L: usize = 256;
+    const H: usize = 4096;
+    // Voies de 4 m centrées en −4, 0 et 4 : une ornière à 0,8 m de part et d'autre du centre.
+    const ORNIERES: [f32; 6] = [-4.8, -3.2, -0.8, 0.8, 3.2, 4.8];
+    let mut niveau = vec![0u8; L * H * 4];
+    for j in 0..H {
+        let z = (j as f32 + 0.5) / H as f32 * longueur;
+        for i in 0..L {
+            let x = (i as f32 + 0.5) / L as f32 * largeur - largeur * 0.5;
+            // L'eau descend vers les trottoirs (chaussée bombée) et reste dans les ornières.
+            let caniveau = transition(largeur * 0.5 - 1.4, largeur * 0.5 - 0.2, x.abs());
+            let orniere = ORNIERES
+                .iter()
+                .map(|o| (-((x - o) / 0.35).powi(2)).exp())
+                .fold(0.0_f32, f32::max);
+            let forme = 0.55 * bruit_valeur(x, z, 3.0, 11)
+                + 0.30 * bruit_valeur(x, z, 1.2, 12)
+                + 0.15 * bruit_valeur(x, z, 0.5, 13);
+            let eau = transition(0.62, 0.70, forme + 0.30 * caniveau + 0.12 * orniere);
+            let asphalte = 0.16 + 0.12 * bruit_valeur(x, z, 0.8, 14);
+            let rugosite = asphalte + (0.03 - asphalte) * eau;
+            let p = (j * L + i) * 4;
+            niveau[p..p + 4].copy_from_slice(&[0, (rugosite * 255.0).round() as u8, 0, 255]);
+        }
+    }
+    // Niveaux de mip : moyenne 2 × 2, jusqu'à 1 × 1 (13 niveaux, ≈ 5,6 Mo en tout).
+    let mut donnees = niveau.clone();
+    let (mut l, mut h, mut niveaux) = (L, H, 1u32);
+    while l > 1 || h > 1 {
+        let (l2, h2) = ((l / 2).max(1), (h / 2).max(1));
+        let mut suivant = vec![0u8; l2 * h2 * 4];
+        for j in 0..h2 {
+            for i in 0..l2 {
+                for c in 0..4 {
+                    let somme: u32 = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                        .iter()
+                        .map(|&(di, dj)| {
+                            let (si, sj) = ((2 * i + di).min(l - 1), (2 * j + dj).min(h - 1));
+                            u32::from(niveau[(sj * l + si) * 4 + c])
+                        })
+                        .sum();
+                    suivant[(j * l2 + i) * 4 + c] = ((somme + 2) / 4) as u8;
+                }
+            }
+        }
+        donnees.extend_from_slice(&suivant);
+        niveau = suivant;
+        (l, h, niveaux) = (l2, h2, niveaux + 1);
+    }
+    let mut image = Image::new_uninit(
+        Extent3d {
+            width: L as u32,
+            height: H as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        // Linéaire (pas sRGB) : la rugosité est une donnée, pas une couleur.
+        TextureFormat::Rgba8Unorm,
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_descriptor.mip_level_count = niveaux;
+    image.data = Some(donnees);
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        anisotropy_clamp: 16,
+        ..ImageSamplerDescriptor::linear()
+    });
+    images.add(image)
+}
+
 fn main() -> AppExit {
     let args = match Args::parse() {
         Ok(a) => a,
@@ -205,20 +315,30 @@ fn main() -> AppExit {
             std::time::Duration::from_secs_f64(1.0 / 60.0),
         ));
     } else {
-        app.add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: format!("MCF — ambiance {} ({})", args.nom_scene(), args.nom_tonemap),
-                present_mode: if args.mesure {
-                    PresentMode::AutoNoVsync
-                } else {
-                    PresentMode::AutoVsync
-                },
-                resolution: WindowResolution::new(args.largeur, args.hauteur).with_scale_factor_override(1.0),
-                position: args.position.map_or(WindowPosition::Automatic, WindowPosition::At),
+        app.add_plugins(
+            DefaultPlugins.set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: format!("MCF — ambiance {} ({})", args.nom_scene(), args.nom_tonemap),
+                    present_mode: if args.mesure {
+                        PresentMode::AutoNoVsync
+                    } else {
+                        PresentMode::AutoVsync
+                    },
+                    resolution: WindowResolution::new(args.largeur, args.hauteur)
+                        .with_scale_factor_override(1.0),
+                    position: args
+                        .position
+                        .map_or(WindowPosition::Automatic, WindowPosition::At),
+                    ..default()
+                }),
                 ..default()
             }),
-            ..default()
-        }));
+        );
+    }
+    if args.reflets {
+        // Bevy 0.20 ne fait les reflets écran (SSR) qu'en rendu différé : tous les matériaux opaques y passent
+        // (les transparents, dont la vapeur, restent en rendu direct).
+        app.insert_resource(bevy::pbr::DefaultOpaqueRendererMethod::deferred());
     }
     app.add_plugins(McfAmbiancePlugin);
     if args.scene == Scene::Ny && !args.avant {
@@ -322,6 +442,26 @@ fn camera(mut commandes: Commands, args: Res<Args>, mut images: ResMut<Assets<Im
     ));
     if let Some(cible) = cible {
         camera.insert(bevy::camera::RenderTarget::Image(cible.into()));
+    }
+    if args.reflets {
+        camera.insert((
+            // Rendu différé = pas de MSAA : SMAA à la place (TAA écarté : traînées sur les néons qui clignotent
+            // et sur la vapeur).
+            Msaa::Off,
+            bevy::anti_alias::smaa::Smaa::default(),
+            bevy::pbr::ScreenSpaceReflections {
+                // Piège : par défaut, Bevy coupe le SSR sous une rugosité de 0,08, donc sur les flaques (0,03).
+                min_perceptual_roughness: 0.0..0.0,
+                // Chaussée 0,12 à 0,30 : reflets pleins ; trottoir (0,55) : taches floues de la lumière directe
+                // seulement (un reflet écran flou y coûterait sans se voir).
+                max_perceptual_roughness: 0.32..0.42,
+                // Rue longue et rasante : plus de pas que par défaut (10) pour ne pas rater les enseignes.
+                linear_steps: 16,
+                // Bords de l'écran : fondu au lieu d'une coupure nette du reflet.
+                edge_fadeout: 0.0..0.06,
+                ..default()
+            },
+        ));
     }
     match args.scene {
         Scene::S1 => {
@@ -882,6 +1022,7 @@ fn scene_new_york(
     mut commandes: Commands,
     mut maillages: ResMut<Assets<Mesh>>,
     mut materiaux: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     args: Res<Args>,
 ) {
     let avant = args.avant;
@@ -908,12 +1049,16 @@ fn scene_new_york(
     const CARREFOUR: [f32; 2] = [-70.0, -56.0];
     let centre_z = -LONGUEUR * 0.5 + 20.0;
     // Chaussée mouillée : asphalte ≈ 5 % (sRGB 0,22), très lisse (les lumières s'y reflètent en traînées).
+    // Étape 4 (sans `--avant`) : rugosité lue dans une texture de flaques (caniveaux, ornières), 0,03 à 0,28.
+    let flaques = (!args.avant).then(|| texture_flaques(&mut images, 2.0 * DEMI_CHAUSSEE, LONGUEUR));
     commandes.spawn((
         Name::new("Chaussée"),
         Mesh3d(maillages.add(Plane3d::default().mesh().size(2.0 * DEMI_CHAUSSEE, LONGUEUR))),
         MeshMaterial3d(materiaux.add(StandardMaterial {
             base_color: Color::srgb(0.20, 0.20, 0.21),
-            perceptual_roughness: 0.12,
+            // Avec la texture, la rugosité est celle du canal vert (facteur 1).
+            perceptual_roughness: if flaques.is_some() { 1.0 } else { 0.12 },
+            metallic_roughness_texture: flaques,
             ..default()
         })),
         Transform::from_xyz(0.0, 0.0, centre_z),

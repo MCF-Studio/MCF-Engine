@@ -147,6 +147,24 @@ mesure ; CPU du système à 39-44 % en moyenne (autres logiciels d'Aroun) : chif
 | Passe opaque, moyen | 0,445 ms | 0,415 ms | −0,030 ms (bruit) |
 | Image, moyen / p99 / pire | 4,14 / 5,86 / 11,6 ms | 4,52 / 6,94 / 93,6 ms | 1 image > 50 ms après |
 | Images/s moyen / 1 % bas | 241,8 / 151,0 | 221,4 / 89,4 | |
+
+### Étape 4 : rue mouillée, reflets (branche `ambiance/fenetre-position`, en cours, NON COMPILÉE au 2026-12-11)
+
+- **Reflets écran (SSR) de Bevy 0.20** : `--reflets ssr|aucun` (défaut `ssr` dans `ny` sans `--avant`). Le SSR de
+  Bevy exige le **rendu différé** (`DefaultOpaqueRendererMethod::deferred()`), donc **pas de MSAA** : SMAA à la
+  place (TAA écarté : traînées sur les néons qui clignotent et sur la vapeur). La vapeur reste en rendu direct.
+- **Piège** : par défaut, Bevy coupe le SSR **sous** une rugosité de 0,08 (`min_perceptual_roughness: 0.08..0.12`),
+  donc sur une flaque presque miroir. Réglage de la démo : `0.0..0.0` ; fin du SSR entre 0,32 et 0,42 (le trottoir
+  à 0,55 garde seulement les taches de la lumière directe) ; 16 pas linéaires ; fondu sur 6 % des bords.
+- **Flaques sans géométrie** (aucun plan superposé, donc aucun risque de scintillement de profondeur) : texture de
+  rugosité 256 × 4096 sur la chaussée (≈ 4,7 cm par texel), bruit stable, eau dans les caniveaux et les ornières :
+  flaque 0,03, asphalte mouillé 0,16 à 0,28. Mips calculés sur le CPU et filtrage anisotrope ×16 (contre le
+  scintillement au loin). Pour le jeu : à remplacer par un masque de flaques par tuile de route (pas encore spécifié).
+- **Limite connue du SSR** : il ne reflète que ce qui est à l'écran (une enseigne hors du cadre disparaît du
+  reflet). Repli possible : sonde de lumière (`LightProbe` + `EnvironmentMapLight`) cuite pour la rue, statique.
+- **Reste de l'étape 4** : gouttes de pluie éclairées par les lampadaires (constat A1), ondes de pluie dans les
+  flaques (carte de normales animée). Planche avant / après (`--reflets aucun` / `ssr`) et mesure au créneau de Boss,
+  sur le même exe, avec `--position -4000,0`.
 | Rendu CPU moyen | 0,584 ms | 0,562 ms | |
 
 Lecture : le coût GPU vient surtout de la vapeur quand la caméra passe près d'elle (p99 0,62 ms : recouvrement).
