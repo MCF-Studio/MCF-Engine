@@ -232,7 +232,18 @@ l'atténuation par la boîte (piège 1), pour une brume claire à l'ombre et des
   brume qui déborde sur un tronc). Démo : `--brume-demi`.
 - Images llvmpipe 1280 × 720 (`I:\Aa_MCF_Studio\serveur-build-sauvegarde\sorties\brume\planche-brume-budget.png`) :
   A = image de `main` (écart max 3/255) ; B = écart moyen 0,06/255, max 42 sur 0,002 % des pixels (bords).
-- Coût GPU : à mesurer au créneau de Boss (exe `I:\cargo-cibles\brume-budget\`).
+- Coût GPU mesuré (2026-12-11, créneau de Boss, `mesurer-discret.ps1`, 3060 Ti, Vulkan, 1920 × 1080, 30 s,
+  passe `volumetric_lighting`, moyenne / p99 / pic en ms) :
+
+  | Scène | `main` (avant) | A (brume pleine) | A + B (`--brume-demi`) | A + B, `--pas-brume 32` |
+  |---|---|---|---|---|
+  | aube | 6,54 / 7,54 / 7,84 | 3,65 / 4,15 / 4,30 | **1,23 / 1,46** / 1,56 | 0,78 / 1,05 / 1,19 |
+  | ville | pas mesurée | pas mesurée | pas mesurée | pas mesurée |
+
+  Budget ≤ 1,5 ms tenu en aube avec B (moyenne et p99 ; un pic à 1,56 ms). Ville : série arrêtée par manque de
+  mémoire du PC (92 à 95 % occupée), à refaire. Réserve : `main` a tourné à 90 i/s, les mesures brume à 60 i/s
+  (limite sans focus) ; une carte moins chargée baisse ses fréquences, donc les chiffres brume sont plutôt
+  pessimistes. Mesures : `I:\cargo-cibles\brume-budget\mesures\` (`summary.csv`, un dossier par mesure).
 
 ### Vitrine de la place d'Alavak (C-2026-12-11-VITRINE-ALAVAK, branche `ambiance/vitrine-alavak`)
 
