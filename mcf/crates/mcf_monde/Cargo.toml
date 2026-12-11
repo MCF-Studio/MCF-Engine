@@ -41,6 +41,8 @@ sha2 = { version = "0.11", optional = true }
 bevy = { workspace = true, features = ["3d"] }
 # Exemple `voir_monde` : somme des triangles des diagnostics de rendu (crate du dépôt, déjà dans l'arbre).
 mcf_bench = { workspace = true }
+# Exemple `voir_monde --ambiance` (vitrine) : atmosphère, sondes de reflet (crate du dépôt, aucune nouvelle crate).
+mcf_ambiance = { workspace = true, features = ["rendu"] }
 
 [[example]]
 name = "voir_monde"

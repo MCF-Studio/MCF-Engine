@@ -6,8 +6,15 @@
 //!     [--cible x,z] [--recul m] [--hauteur m] [--cap degrés] [--capture fichier.png] [--images n] \
 //!     [--assets dossier] [--bati tout|aucun|fiche:<texte>] [--sans-vsync] [--hors-ecran] [--sans-gpu] \
 //!     [--budget-triangles n] [--cache-lod dossier] [--sans-lod] [--forcer-lod 0|1|2] [--pixels-fin p] \
-//!     [--diag-lod fichier.tsv]
+//!     [--diag-lod fichier.tsv] [--regard m] [--taille LxH] \
+//!     [--ambiance soleil|coucher|matin-brume|nuit-pluie [--soleil h,az] [--aerosols k] [--ev ev100] [--brume m] \
+//!     [--lampe lm]]
 //! ```
+//!
+//! - `--regard` : la caméra vise `m` mètres au-dessus du sol de la cible (défaut 0). `--taille` : image du rendu
+//!   `--hors-ecran` (défaut 1280 × 720).
+//! - `--ambiance` (vitrine, C-2026-12-11-VITRINE-ALAVAK) : ciel et lumières de `mcf_ambiance` (atmosphère, soleil,
+//!   brume lointaine ; nuit : pluie, sol mouillé, lampadaires du décor, sonde de reflet). Module `vitrine`.
 //!
 //! - La carte est ouverte en lecture seule (`Monde::ouvrir`, validation de `mcf_carte`) : rien n'est écrit.
 //! - Caméra fixe : elle regarde le point `--cible` (m, défaut : centre de la carte) depuis `--recul` m en arrière et
@@ -81,6 +88,10 @@ use mcf_monde::rendu::{
 };
 use mcf_monde::{Monde, Options};
 
+use bevy::light::atmosphere::ScatteringMedium;
+
+mod vitrine;
+
 /// Arguments de la ligne de commande.
 #[derive(Resource, Debug, Clone)]
 struct Args {
@@ -102,12 +113,18 @@ struct Args {
     forcer_lod: Option<u8>,
     pixels_fin: f32,
     diag_lod: Option<PathBuf>,
+    /// Hauteur du point visé au-dessus du sol de la cible (m).
+    regard: f32,
+    /// Largeur et hauteur de l'image du rendu `--hors-ecran`.
+    taille: (u32, u32),
+    /// `--ambiance` (vitrine) : ciel et lumières de `mcf_ambiance` au lieu de l'éclairage de base.
+    ambiance: Option<vitrine::Reglages>,
 }
 
 /// Lancement du programme (temps de chargement des LOD, E-41 b).
 static LANCEMENT: OnceLock<Instant> = OnceLock::new();
 
-/// Largeur et hauteur de l'image du rendu `--hors-ecran` (celles de la fenêtre par défaut).
+/// Largeur et hauteur par défaut de l'image du rendu `--hors-ecran` (celles de la fenêtre par défaut).
 const TAILLE_HORS_ECRAN: (u32, u32) = (1280, 720);
 
 /// Image du rendu `--hors-ecran` (cible de la caméra et de la capture). `None` : rendu dans la fenêtre.
@@ -135,7 +152,13 @@ fn lire_args() -> Result<Args, String> {
         forcer_lod: None,
         pixels_fin: PIXELS_FIN_DEFAUT,
         diag_lod: None,
+        regard: 0.0,
+        taille: TAILLE_HORS_ECRAN,
+        ambiance: None,
     };
+    // Réglages de l'ambiance : lus dans n'importe quel ordre, appliqués après la boucle.
+    let mut ambiance: Option<vitrine::Ambiance> = None;
+    let (mut soleil, mut aerosols, mut ev100, mut brume_m, mut lampe_lm) = (None, None, None, None, None);
     let nombre = |v: Option<String>, nom: &str| -> Result<f32, String> {
         v.ok_or(format!("{nom} : valeur attendue"))?
             .parse::<f32>()
@@ -190,12 +213,55 @@ fn lire_args() -> Result<Args, String> {
             }
             "--diag-lod" => a.diag_lod = Some(it.next().ok_or("--diag-lod : fichier attendu")?.into()),
             "--pixels-fin" => a.pixels_fin = nombre(it.next(), "--pixels-fin")?.max(0.0),
+            "--regard" => a.regard = nombre(it.next(), "--regard")?.clamp(-50.0, 500.0),
+            "--taille" => {
+                let v = it.next().ok_or("--taille : LxH attendu")?;
+                let t: Vec<u32> = v.split('x').filter_map(|s| s.trim().parse().ok()).collect();
+                if t.len() != 2 {
+                    return Err("--taille : LxH attendu (ex. 2560x1440)".into());
+                }
+                a.taille = (t[0].clamp(320, 7680), t[1].clamp(240, 4320));
+            }
+            "--ambiance" => {
+                ambiance = Some(vitrine::Ambiance::lire(&it.next().ok_or("--ambiance : nom attendu")?)?);
+            }
+            "--soleil" => {
+                let v = it.next().ok_or("--soleil : hauteur,azimut attendu")?;
+                let s: Vec<f32> = v
+                    .split(',')
+                    .filter_map(|s| s.trim().parse().ok())
+                    .filter(|x: &f32| x.is_finite())
+                    .collect();
+                if s.len() != 2 {
+                    return Err("--soleil : hauteur,azimut attendu (degrés)".into());
+                }
+                soleil = Some([s[0].clamp(-90.0, 90.0), s[1]]);
+            }
+            "--aerosols" => aerosols = Some(nombre(it.next(), "--aerosols")?.clamp(0.1, 200.0)),
+            "--ev" => ev100 = Some(nombre(it.next(), "--ev")?.clamp(-6.0, 20.0)),
+            "--brume" => brume_m = Some(nombre(it.next(), "--brume")?.clamp(0.0, 100_000.0)),
+            "--lampe" => lampe_lm = Some(nombre(it.next(), "--lampe")?.clamp(0.0, 200_000.0)),
             autre if autre.starts_with("--") => return Err(format!("option inconnue : {autre}")),
             dossier => a.carte = dossier.into(),
         }
     }
     if a.carte.as_os_str().is_empty() {
         return Err("dossier de carte attendu".into());
+    }
+    match ambiance {
+        Some(nom) => {
+            let mut r = vitrine::Reglages::new(nom);
+            r.soleil = soleil;
+            r.aerosols = aerosols;
+            r.ev100 = ev100;
+            r.brume_m = brume_m;
+            r.lampe_lm = lampe_lm;
+            a.ambiance = Some(r);
+        }
+        None if soleil.is_some() || aerosols.is_some() || ev100.is_some() || brume_m.is_some() || lampe_lm.is_some() => {
+            return Err("--soleil, --aerosols, --ev, --brume, --lampe : avec --ambiance seulement".into());
+        }
+        None => {}
     }
     if a.sans_gpu && a.capture.is_some() {
         return Err("--sans-gpu : pas de capture sans rendu".into());
@@ -292,6 +358,16 @@ fn main() -> AppExit {
     }
     if !args.sans_gpu {
         app.add_plugins(RenderDiagnosticsPlugin);
+    }
+    if let Some(r) = &args.ambiance {
+        println!("{}", r.resume());
+        // Sondes de reflet, brume dérivante, lumières locales.
+        app.add_plugins(mcf_ambiance::McfAmbiancePlugin);
+        if r.ambiance == vitrine::Ambiance::NuitPluie {
+            app.add_plugins(mcf_meteo::McfPrecipitationsPlugin)
+                .add_systems(Startup, vitrine::pluie)
+                .add_systems(Update, vitrine::sol_mouille);
+        }
     }
     app.add_plugins((
         mcf_meteo::McfMeteoPlugin,
@@ -455,11 +531,12 @@ fn scene(
     monde: Res<MondeCharge>,
     mut images: ResMut<Assets<Image>>,
     mut cible_rendu: ResMut<CibleRendu>,
+    milieux: Option<ResMut<Assets<ScatteringMedium>>>,
 ) {
     let [a, b] = monde.0.bornes();
-    let cible = args.cible.unwrap_or([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]);
-    let sol = monde.0.hauteur(cible) as f32;
-    let cible = Vec3::new(cible[0] as f32, sol, cible[1] as f32);
+    let cible_sol = args.cible.unwrap_or([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]);
+    let sol = monde.0.hauteur(cible_sol) as f32;
+    let cible = Vec3::new(cible_sol[0] as f32, sol + args.regard, cible_sol[1] as f32);
     // Cap 0 = regarder vers le nord (−Z) : la caméra est au sud de la cible.
     let cap = args.cap_deg.to_radians();
     let (sin, cos) = bevy::math::ops::sin_cos(cap);
@@ -467,21 +544,24 @@ fn scene(
     let mut oeil = cible + arriere * args.recul;
     let sol_oeil = monde.0.hauteur([f64::from(oeil.x), f64::from(oeil.z)]) as f32;
     oeil.y = sol_oeil.max(sol) + args.hauteur;
-    let camera = commands
-        .spawn((
-            Camera3d::default(),
-            Exposure::SUNLIGHT,
-            Transform::from_translation(oeil).looking_at(cible, Vec3::Y),
-            DistanceFog {
-                color: Color::srgb(0.70, 0.78, 0.88),
-                falloff: FogFalloff::from_visibility(12_000.0),
-                ..default()
-            },
-        ))
-        .id();
+    let mut camera = commands.spawn((Camera3d::default(), Transform::from_translation(oeil).looking_at(cible, Vec3::Y)));
+    match &args.ambiance {
+        Some(r) => vitrine::camera(&mut camera, r),
+        None => {
+            camera.insert((
+                Exposure::SUNLIGHT,
+                DistanceFog {
+                    color: Color::srgb(0.70, 0.78, 0.88),
+                    falloff: FogFalloff::from_visibility(12_000.0),
+                    ..default()
+                },
+            ));
+        }
+    }
+    let camera = camera.id();
     if args.hors_ecran || args.sans_gpu {
         // Sans GPU aussi : la taille de l'image donne le rapport largeur / hauteur de la projection.
-        let (l, h) = TAILLE_HORS_ECRAN;
+        let (l, h) = args.taille;
         let mut image = Image::new_target_texture(l, h, TextureFormat::Rgba8UnormSrgb, None);
         image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
         let image = images.add(image);
@@ -489,6 +569,22 @@ fn scene(
             .entity(camera)
             .insert(RenderTarget::Image(image.clone().into()));
         cible_rendu.0 = Some(image);
+    }
+    println!("caméra : œil {oeil:?}, cible {cible:?}");
+    if let Some(r) = &args.ambiance {
+        let Some(mut milieux) = milieux else {
+            error!("--ambiance : pas d'atmosphère sans rendu");
+            return;
+        };
+        // Ombres du soleil jusqu'à 4 fois la distance œil-cible (au moins 400 m).
+        let portee = (oeil.distance(cible) * 4.0).clamp(400.0, 3000.0);
+        vitrine::ciel(&mut commands, &mut milieux, r, portee);
+        let (posees, sans_reglage) = vitrine::lampadaires(&mut commands, &monde.0, r, cible_sol, 600.0);
+        if r.ambiance == vitrine::Ambiance::NuitPluie {
+            println!("lampadaires : {posees} lumières posées, {sans_reglage} modèles sans réglage (sans lumière)");
+        }
+        vitrine::sonde(&mut commands, r, Vec3::new(cible.x, sol, cible.z), Vec3::new(90.0, 24.0, 90.0));
+        return;
     }
     commands.spawn((
         DirectionalLight {
@@ -503,7 +599,6 @@ fn scene(
         brightness: 4000.0,
         ..default()
     });
-    println!("caméra : œil {oeil:?}, cible {cible:?}");
 }
 
 /// L'œil du terrain fin suit la caméra.
