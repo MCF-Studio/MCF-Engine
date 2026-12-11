@@ -1293,6 +1293,10 @@ mod tests {
                 })
                 .disable::<bevy::winit::WinitPlugin>(),
         );
+        // Ressources lues par l'observateur `preparer` (posées d'habitude par `McfBatiPlugin`).
+        app.init_resource::<ReglagesBati>()
+            .init_resource::<ReglagesLod>()
+            .init_resource::<BatiJeu>();
         app.finish();
         app.cleanup();
         let racine = app
