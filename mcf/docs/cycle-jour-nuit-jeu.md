@@ -101,6 +101,20 @@ d'Engine : une ressource `mcf_ambiance::QualiteAmbiance { Haut, Bas }` qui fait 
 à chaud, jeu + éditeur, après la fusion de la pile #193 à #198. **Bas par défaut** tant que le cycle n'est pas
 mesuré ; Haut par défaut quand la mesure du cycle tient le budget (décision de Boss).
 
+**Deux défauts de Bevy trouvés à l'essai du lot 3e (2026-12-11)**, corrigés par deux `[bevy-patch]` (branche
+`ambiance/brume-viewport`, PR séparée du lot 3e). Le jeu en dépend : Haut ne marche pas sans eux.
+1. **Lune + soleil = brume sans lumière** (touche le JEU). Bevy trie les lumières directionnelles avec les
+   non volumétriques d'abord. La lune du cycle (sans `VolumetricLight`) passe alors devant le soleil, et le soleil
+   n'éclaire plus la brume : la brume ne fait qu'assombrir l'image. Correctif : tri inversé
+   (`crates/bevy_pbr/src/render/light.rs`). Pour Game : rien à coder. Seul le soleil reçoit `VolumetricLight` ;
+   la lune n'en a pas besoin.
+2. **Caméra dans un rectangle de la fenêtre** (vue 3D de l'éditeur, écran partagé éventuel) : la brume tombait sur
+   de mauvais pixels. Correctif : `set_viewport` dans le passage de brume. Une caméra en plein écran n'est pas
+   touchée.
+
+Essais anti-retour : `demo_ambiance --scene aube --heure 6.75 --brume-demi` (lune présente) et
+`--viewport x,y,l,h` (caméra dans un rectangle).
+
 ## 5. Coût mesuré (brut)
 
 Mesures du 2026-12-11, RTX 3060 Ti, Vulkan, 1920 × 1080, 30 s, `mesurer-discret.ps1`, passe
