@@ -225,7 +225,8 @@ fn barre_outils(
         };
         if theme::bouton_outil(ui, icone, l("Météo"), meteo_ouvert)
             .on_hover_text(
-                "Pluie, neige, vent, sol mouillé, océan. F5 à F9 : Clair, Nuageux, Pluie, Tempête, Neige.",
+                "Heure du jour (cycle jour / nuit), pluie, neige, vent, sol mouillé, océan. F5 à F9 : Clair, \
+                 Nuageux, Pluie, Tempête, Neige.",
             )
             .clicked()
         {

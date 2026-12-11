@@ -22,6 +22,14 @@
 //!   (`--avant --aerosols 10` : ciel actuel de l'éditeur). Réglages :
 //!   `--soleil <hauteur>,<azimut>`, `--aerosols <×air pur>`, `--densite-brume <facteur>`, `--pas-brume <n>`,
 //!   `--pose px,py,pz,vx,vy,vz` (caméra libre, toutes les scènes).
+//! - Cycle jour / nuit (étape 3, lot 3d) : `--heure <h>` (heure solaire décimale, 19.5 = 19 h 30), `--jour <n>`
+//!   (jour de l'année, 79 = 21 mars par défaut), `--vitesse <× jeu>` (0 par défaut = heure figée ; 1 = règle du jeu,
+//!   1 jour en 48 min ; 120 = 1 h de jeu par seconde). Avec `--heure` : `HeureDuMonde` insérée, ciel étoilé
+//!   (`EtoilesDuCycle`), exposition qui suit le soleil (`ExpositionDuCycle`, sauf avec `--ev`). `aube` et `ville` :
+//!   soleil et lune du cycle (`--soleil` ignoré) ; nappes de `aube` en brume du matin (`BrumeDuMatin`). `ny` : ciel
+//!   physique, soleil et lune du cycle à la place du ciel noir et du brouillard fixe ; lampadaires, vitrines et
+//!   enseignes allumés selon le soleil (`AllumageDeNuit`). Planche des 8 heures : `ny --heure 5`, 7, 10, 13, 18,
+//!   19.5, 21, 0.
 //!
 //! Options : `--tonemap tony|agx|aces` (comparaison, brique 1), `--ev <ev100>` (exposition fixe), `--mesure`
 //! (parcours caméra lent puis `passes.csv` dans `mcf/bench/results/<date>_ambiance_<scène>_<tonemap>/`), `--duree`,
@@ -45,7 +53,10 @@ use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::window::{PresentMode, WindowResolution};
-use mcf_ambiance::lumieres::{LumiereLocale, Motif, TubeLumineux};
+use mcf_ambiance::cycle::HeureDuMonde;
+use mcf_ambiance::cycle::etoiles::EtoilesDuCycle;
+use mcf_ambiance::cycle::rendu::ExpositionDuCycle;
+use mcf_ambiance::lumieres::{AllumageDeNuit, LumiereLocale, Motif, TubeLumineux};
 use mcf_ambiance::particules::{EmetteurParticules, McfParticulesPlugin, Prereglage, VentParticules};
 use mcf_ambiance::{LumiereVacillante, McfAmbiancePlugin};
 use mcf_bench::{BenchCamera, BenchPlugin, BenchSettings, CameraKey, CameraPath};
@@ -109,6 +120,12 @@ struct Args {
     pas_brume: u32,
     /// Pose libre de la caméra (position, point visé), à la place de celle de la scène.
     pose: Option<(Vec3, Vec3)>,
+    /// Cycle jour / nuit : heure solaire de départ, dans [0, 24). `None` : lumière fixe de la scène.
+    heure: Option<f32>,
+    /// Cycle jour / nuit : jour de l'année (79 = 21 mars).
+    jour: u32,
+    /// Cycle jour / nuit : vitesse en multiple de la règle du jeu (0 = heure figée).
+    vitesse: f32,
 }
 
 impl Args {
@@ -138,6 +155,9 @@ impl Args {
             densite_brume: 1.0,
             pas_brume: 64,
             pose: None,
+            heure: None,
+            jour: 79,
+            vitesse: 0.0,
         };
         let mut sondes = None;
         let mut it = std::env::args().skip(1);
@@ -228,6 +248,18 @@ impl Args {
                         Vec3::new(borne(v[0]), borne(v[1]), borne(v[2])),
                         Vec3::new(borne(v[3]), borne(v[4]), borne(v[5])),
                     ));
+                }
+                "--heure" => {
+                    let v = nombre::<f32>(&valeur("--heure")?)?;
+                    if !v.is_finite() {
+                        return Err(format!("--heure : nombre fini attendu, pas {v}"));
+                    }
+                    a.heure = Some(v.rem_euclid(24.0));
+                }
+                "--jour" => a.jour = nombre::<u32>(&valeur("--jour")?)?.min(100_000),
+                "--vitesse" => {
+                    let v = nombre::<f32>(&valeur("--vitesse")?)?;
+                    a.vitesse = if v.is_finite() { v.clamp(0.0, 10_000.0) } else { 0.0 };
                 }
                 autre => return Err(format!("option inconnue : {autre}")),
             }
@@ -460,9 +492,26 @@ fn main() -> AppExit {
             .note("tonemap", &args.nom_tonemap)
             .note("ev100", args.ev100())
             .note("resolution", format!("{}x{}", args.largeur, args.hauteur));
+        if let Some(h) = args.heure {
+            reglages = reglages.note("heure", h).note("jour", args.jour);
+        }
         reglages.warmup_secs = 5.0;
         reglages.duration_secs = args.duree;
         app.add_plugins(BenchPlugin(reglages));
+    }
+    if let Some(heure) = args.heure {
+        app.insert_resource(
+            HeureDuMonde {
+                jour: args.jour,
+                heure,
+            }
+            .normalisee(),
+        )
+        .add_systems(Startup, ciel_etoile)
+        .add_systems(PostStartup, allumage_de_nuit);
+        if args.vitesse > 0.0 {
+            app.add_systems(Update, avancer_heure);
+        }
     }
     let scene = args.scene;
     let cpu = args.clustering_cpu;
@@ -557,6 +606,10 @@ fn camera(mut commandes: Commands, args: Res<Args>, mut images: ResMut<Assets<Im
     if let Some(cible) = cible {
         camera.insert(bevy::camera::RenderTarget::Image(cible.into()));
     }
+    if args.heure.is_some() && args.ev100.is_none() {
+        // L'exposition suit la hauteur du soleil (`--ev` la fixe).
+        camera.insert(ExpositionDuCycle);
+    }
     if args.reflets {
         // Rendu différé = pas de MSAA : SMAA par défaut (TAA écarté d'abord : traînées sur les néons qui clignotent
         // et sur la vapeur). `--aa taa` : essai du lissage du grain du SSR.
@@ -601,6 +654,10 @@ fn camera(mut commandes: Commands, args: Res<Args>, mut images: ResMut<Assets<Im
                 },
                 EclaboussuresPluie,
             ));
+        }
+        Scene::Ny if args.heure.is_some() => {
+            jour::camera_rue_du_cycle(&mut camera);
+            camera.insert(bevy::core_pipeline::prepass::DepthPrepass);
         }
         Scene::Ny => {
             camera.insert((
@@ -1144,6 +1201,7 @@ fn scene_new_york(
     mut maillages: ResMut<Assets<Mesh>>,
     mut materiaux: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    mut milieux: ResMut<Assets<bevy::light::atmosphere::ScatteringMedium>>,
     args: Res<Args>,
 ) {
     let avant = args.avant;
@@ -1155,14 +1213,19 @@ fn scene_new_york(
         brightness: 0.2,
         ..default()
     });
-    commandes.spawn((
-        DirectionalLight {
-            illuminance: 0.05,
-            color: Color::srgb(0.7, 0.75, 0.9),
-            ..default()
-        },
-        Transform::from_xyz(0.3, 1.0, 0.2).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
+    if args.heure.is_some() {
+        // `--heure` : ciel physique, soleil et lune du cycle (de jour, la rue est éclairée par le soleil).
+        jour::ciel_de_rue(&mut commandes, &mut milieux);
+    } else {
+        commandes.spawn((
+            DirectionalLight {
+                illuminance: 0.05,
+                color: Color::srgb(0.7, 0.75, 0.9),
+                ..default()
+            },
+            Transform::from_xyz(0.3, 1.0, 0.2).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+    }
     const LONGUEUR: f32 = 200.0;
     const DEMI_CHAUSSEE: f32 = 6.0;
     const TROTTOIR: f32 = 4.0;
@@ -1442,6 +1505,12 @@ fn scene_new_york(
         emissive: LinearRgba::rgb(1.0, 0.78, 0.52) * 4000.0,
         ..default()
     });
+    // Verre dépoli du globe éteint.
+    let mat_lanterne_eteinte = materiaux.add(StandardMaterial {
+        base_color: Color::srgb(0.62, 0.60, 0.55),
+        perceptual_roughness: 0.35,
+        ..default()
+    });
     let poteau = maillages.add(Cylinder::new(0.09, 8.5));
     let bras = maillages.add(Cuboid::new(1.6, 0.08, 0.08));
     let lanterne = maillages.add(Cuboid::new(0.7, 0.14, 0.32));
@@ -1475,14 +1544,6 @@ fn scene_new_york(
             MeshMaterial3d(mat_poteau.clone()),
             Transform::from_xyz(x + vers_route * 0.8, 8.45, z),
         ));
-        commandes.spawn((
-            Mesh3d(lanterne.clone()),
-            MeshMaterial3d(mat_lanterne.clone()),
-            Transform::from_xyz(x + vers_route * 1.5, 8.35, z),
-            bevy::light::NotShadowCaster,
-            // Hors des sondes : le reflet du globe vient de son spot (voir mcf_ambiance::sondes).
-            mcf_ambiance::sondes::couches_hors_sondes(),
-        ));
         let mut l = commandes.spawn((
             Name::new(format!("Lampadaire {idx}")),
             SpotLight {
@@ -1500,6 +1561,25 @@ fn scene_new_york(
         ));
         if !avant {
             l.insert(LumiereLocale::new(intensite).fondu(80.0, 120.0).avec_ombre());
+        }
+        let id = l.id();
+        let mut globe = commandes.spawn((
+            Mesh3d(lanterne.clone()),
+            MeshMaterial3d(mat_lanterne.clone()),
+            Transform::from_xyz(x + vers_route * 1.5, 8.35, z),
+            bevy::light::NotShadowCaster,
+            // Hors des sondes : le reflet du globe vient de son spot (voir mcf_ambiance::sondes).
+            mcf_ambiance::sondes::couches_hors_sondes(),
+        ));
+        if !avant {
+            // Le globe s'éteint avec son lampadaire (le jour, avec `--heure`).
+            globe.insert(TubeLumineux {
+                lumiere: id,
+                allume: mat_lanterne.clone(),
+                eteint: mat_lanterne_eteinte.clone(),
+                motif: Motif::Fixe,
+                graine: idx as u32,
+            });
         }
     }
     // Enseignes au néon.
@@ -1730,6 +1810,31 @@ fn capture(
     if *images == n + 20 {
         sortie.write(AppExit::Success);
     }
+}
+
+/// `--heure` : ciel étoilé (le moteur pose son maillage et son matériau, puis le règle selon l'heure).
+fn ciel_etoile(mut commandes: Commands) {
+    commandes.spawn(EtoilesDuCycle);
+}
+
+/// `--heure` : les lumières locales s'allument selon le soleil. Spots = lampadaires ; lumières ponctuelles =
+/// vitrines et enseignes (allumées plus tôt).
+fn allumage_de_nuit(
+    mut commandes: Commands,
+    lumieres: Query<(Entity, Has<SpotLight>), (With<LumiereLocale>, Without<AllumageDeNuit>)>,
+) {
+    for (entite, spot) in &lumieres {
+        commandes.entity(entite).insert(if spot {
+            AllumageDeNuit::Lampadaire
+        } else {
+            AllumageDeNuit::Enseigne
+        });
+    }
+}
+
+/// `--vitesse` : l'heure avance (1 = règle du jeu, 1 jour en 48 min réelles).
+fn avancer_heure(temps: Res<Time>, args: Res<Args>, mut heure: ResMut<HeureDuMonde>) {
+    heure.avancer(temps.delta_secs_f64() * f64::from(args.vitesse) * 24.0 / (48.0 * 60.0));
 }
 
 /// Coupe le tri des lumières sur le GPU (`GlobalClusterSettings::gpu_clustering = None`, prévu par Bevy).
