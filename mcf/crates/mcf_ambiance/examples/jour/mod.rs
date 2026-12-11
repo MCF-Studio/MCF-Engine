@@ -38,7 +38,7 @@ fn ciel_par_defaut(scene: Scene) -> (Vec2, f32) {
 
 /// Visée de chaque scène : azimut (depuis le nord), pente (degrés).
 const VISEE_AUBE: (f32, f32) = (122.0, -6.0);
-const VISEE_VILLE: (f32, f32) = (250.0, -4.0);
+const VISEE_VILLE: (f32, f32) = (250.0, -8.0);
 
 /// Point visé depuis `depart`, à l'azimut (depuis le nord, sens horaire) et à la pente données, en degrés.
 fn visee(depart: Vec3, azimut_deg: f32, pente_deg: f32) -> Vec3 {
@@ -55,7 +55,7 @@ pub fn pose(scene: Scene) -> (Vec3, Vec3) {
             (depart, visee(depart, VISEE_AUBE.0, VISEE_AUBE.1))
         }
         _ => {
-            let depart = Vec3::new(-40.0, relief_ville(-40.0, -10.0) + 1.7, -10.0);
+            let depart = Vec3::new(150.0, relief_ville(150.0, -10.0) + 1.7, -10.0);
             (depart, visee(depart, VISEE_VILLE.0, VISEE_VILLE.1))
         }
     }
@@ -486,9 +486,10 @@ const RIVIERE: (f32, f32) = (475.0, 42.0);
 
 /// Relief de `ville` : plaine de la ville à 0 m, colline de la caméra à l'est, rivière, montagnes loin à l'ouest.
 fn relief_ville(x: f32, z: f32) -> f32 {
-    // Colline de la caméra : la caméra se tient au rebord ouest, la pente descend vers la ville.
-    let (cx, cz) = (x - 200.0, z + 40.0);
-    let mut h = 105.0 * ops::exp(-(cx * cx + cz * cz) / (260.0 * 260.0));
+    // Promontoire de la caméra (150 m, plateau puis pente raide vers la ville) : vue plongeante au-dessus de la
+    // couche de brume. La caméra se tient au rebord ouest du plateau.
+    let (cx, cz) = (x - 300.0, z + 40.0);
+    let mut h = 150.0 * (1.0 - transition(150.0, 420.0, ops::sqrt(cx * cx + cz * cz)));
     let hors_ville = transition(2_900.0, 3_600.0, -x).max(transition(1_500.0, 2_200.0, z.abs()));
     h += (0.3 + 0.7 * hors_ville) * 6.0 * (bruit_valeur(x, z, 260.0, 41) - 0.5);
     h += 520.0 * transition(6_500.0, 11_000.0, -x) * (0.55 + 0.45 * bruit_valeur(x, z, 1_800.0, 42));
