@@ -47,6 +47,7 @@ et l'éteint). Un feu absent est simplement ignoré.
 | `FEU_STOP_G`, `FEU_STOP_D` | Feux stop |
 | `FEU_STOP_CENTRE` | Troisième feu stop (facultatif) |
 | `FEU_RECUL_G`, `FEU_RECUL_D` | Feux de recul |
+| `PHARE_CENTRE`, `FEU_POSITION_AR_CENTRE`, `FEU_RECUL_CENTRE` | Moto (ou tout véhicule à feu unique) : un seul phare, un seul feu arrière, un seul feu de recul, au lieu de la paire `_G` / `_D`. Les clignotants restent par paire (`_G`, `_D`). |
 
 ## 5. Points d'accroche (sockets)
 
@@ -60,6 +61,7 @@ Objets **vides** (Empty), placés et orientés là où il faut. Leur axe −Z in
 | `SOCK_VOLANT` | Centre du volant (mains du conducteur) |
 | `SOCK_GUIDON` | Moto : centre du guidon |
 | `SOCK_LUMIERE_PHARE_G`, `SOCK_LUMIERE_PHARE_D` | Lumière réelle des phares la nuit (spot vers −Z) |
+| `SOCK_LUMIERE_PHARE_CENTRE` | Moto : lumière du phare unique (spot vers −Z) |
 | `SOCK_SELLETTE` | Tracteur routier : centre de la sellette d'attelage |
 | `SOCK_PIVOT` | Semi-remorque : pivot d'attelage (cheville ouvrière) |
 | `SOCK_BEQUILLE` | Semi-remorque : pied des béquilles |
