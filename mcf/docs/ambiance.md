@@ -218,6 +218,19 @@ seulement près de la caméra.
 Pistes ensuite : `[bevy-patch]` mesuré de la lumière ambiante de la brume (ciel × exposition × densité) et de
 l'atténuation par la boîte (piège 1), pour une brume claire à l'ombre et des boîtes de toute taille.
 
+**Décision de Boss (2026-12-11, budget)** : brume volumétrique en jeu ≤ **1,5 ms GPU** (3060 Ti, 1080p, réglage
+« haut ») ; réglage « bas » = atmosphère seule (coût nul). Rien dans le jeu tant que ce budget n'est pas tenu.
+
+### Vitrine de la place d'Alavak (C-2026-12-11-VITRINE-ALAVAK, branche `ambiance/vitrine-alavak`)
+
+`voir_monde --ambiance soleil|coucher|matin-brume|nuit-pluie` (module `vitrine` de l'exemple de `mcf_monde`) : le
+monde du jeu (copie de la carte) sous le ciel de `mcf_ambiance`, sans brume volumétrique. Nuit : pluie et sol mouillé
+de `mcf_meteo`, une lumière par lampadaire du décor (`street_lamp_park4m` seulement : foyer du `.glb` à 3,7 m), une
+sonde de reflet. Options `--taille LxH` (rendu hors écran) et `--regard m`. Images, planche et liste « vrai en jeu /
+pas encore » : `I:\Aa_MCF_Studio\vitrine\alavak-2026-12-11\`. Constats : EV 2,5 et 6 000 lm la nuit (EV 4 : place
+noire) ; `DistanceFog` + atmosphère en vue large = défaut à l'horizon (montagnes inversées dans le ciel, liseré
+coloré) : brume du matin par l'atmosphère seule (aérosols × 200).
+
 ### Étape 3 : cycle jour / nuit (demande d'Aroun, 2026-12-11 ; après l'étape 2 et la vitrine d'Alavak)
 
 Ordre fixé par Boss : étape 2 → vitrine de la place d'Alavak → étape 3.
