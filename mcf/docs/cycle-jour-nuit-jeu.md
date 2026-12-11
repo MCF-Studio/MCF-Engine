@@ -11,7 +11,7 @@ demi-résolution, deux `[bevy-patch]`). Tant qu'elles ne sont pas fusionnées, l
 
 | Brique | Type (crate `mcf_ambiance`) | Rôle |
 |---|---|---|
-| Heure, entrée du cycle | `cycle::HeureDuMonde { jour: u32, heure: f32 }` (ressource) | jour continu depuis l'origine ; heure solaire décimale [0, 24). **Le moteur ne la fait jamais avancer.** Sans la ressource, le cycle ne fait rien. |
+| Heure, entrée du cycle | `cycle::HeureDuMonde { jour: u32, heure: f32 }` (ressource) | jour continu depuis l'origine ; **heure du jeu** décimale [0, 24), celle que le jeu tire de `secondes_jeu` (§ 2). Le moteur en retire `decalage_heure_h` (lot 3f, § 3 bis) pour avoir l'heure solaire ; décalage absent = 0 → les deux heures sont égales. **Le moteur ne la fait jamais avancer.** Sans la ressource, le cycle ne fait rien. |
 | Réglages astronomiques | `cycle::ReglagesCycle` | latitude 43,6° N, inclinaison 23,44°, 365 jours, mois lunaire 29,53 j |
 | Lumière | `cycle::lumiere::ReglagesLumiereCycle` | soleil, lune « de jeu » 8 lux, ombres, courbe EV100, nuit lisible |
 | Rendu (feature `rendu`) | `SoleilDuCycle`, `LuneDuCycle`, `ExpositionDuCycle`, `NuitLisibleDuCycle` | marques sur les lumières directionnelles et la caméra ; système `PostUpdate` de `McfAmbiancePlugin` |
@@ -32,6 +32,10 @@ Décision G-54 (Aroun, 2026-12-11) : **1 jour de jeu = 48 min réelles** (× 30)
   monde, migration versionnée dans `rtl_persistance`. À la création du monde : `secondes_origine` = 28 800 (8 h du
   jour 0). `instant_origine` et `maintenant` viennent de l'horloge de PostgreSQL (`now()`), jamais de celle de
   l'instance : l'heure reste la même avec N instances du serveur.
+- **Changement par un admin** (vitesse ou heure) : **une seule transaction**. D'abord `secondes_origine` =
+  `secondes_jeu` du moment et `instant_origine` = `now()`, puis la nouvelle vitesse ou la nouvelle heure
+  (`secondes_origine` = heure demandée). Sans ce rebasage, un changement de vitesse multiplie aussi le temps passé
+  depuis l'origine, et l'heure saute.
 - **Message** (nouveau, dans `noyau/src/protocole.rs`) : `VERSION_PROTOCOLE` (définie dans `rtl_jeton_proto`,
   réexportée par `protocole.rs`) passe à la **version suivante** libre au moment de la fusion. Contenu :
   `HeureMonde { secondes_jeu: u64, vitesse: u16 }`. 10 octets. `vitesse` = 30 en jeu normal, 0 = heure figée.
@@ -67,8 +71,8 @@ Décision G-54 (Aroun, 2026-12-11) : **1 jour de jeu = 48 min réelles** (× 30)
   du soleil (saison), le temps sidéral (étoiles) **et** la phase de la lune du même temps continu
   `HeureDuMonde::jours_continus()`.
 - **Lot 3f, validé par Boss (2026-12-11)** : utile quelle que soit la réponse d'Aroun (jour figé, ou jour
-  changé par le calendrier du jeu) ; la lune reste indépendante du jour fixe. Petit, après la pile, dans `ReglagesCycle`, section `cycle` du fichier
-  d'ambiance) :
+  changé par le calendrier du jeu) ; la lune reste indépendante du jour fixe. Petit, après la pile, avec le lot 3e. Deux champs dans `ReglagesCycle`
+  (section `cycle` du fichier d'ambiance) :
   - `jour_fixe: Option<f32>` : si présent, la saison (déclinaison du soleil) et le ciel étoilé utilisent ce jour de
     l'année ; la phase de la lune avance toujours avec le temps continu ;
   - `decalage_heure_h: f32` : heure du jeu = heure solaire + décalage (comme l'heure d'été). Sans lui, midi est
@@ -76,8 +80,9 @@ Décision G-54 (Aroun, 2026-12-11) : **1 jour de jeu = 48 min réelles** (× 30)
 - **Valeurs qui collent à G-54** (calcul de `lever_coucher`, 43,6° N) : `jour_fixe` = 121 (1er mai), déclinaison
   15,3°, lever 5,0 h et coucher 19,0 h **solaires** ; avec `decalage_heure_h` = +1 : **lever 6 h, coucher 20 h** du
   jeu, au milieu des transitions 5-7 h et 19-21 h.
-- En attendant la décision d'Aroun : jour figé à ces valeurs (choix de Game). Champs à défaut absent / 0 : les
-  fichiers version 2 restent lisibles.
+- Règle des saisons du jeu : **G-95** (doc 13 du jeu), Boss la pose à Aroun. **En attendant G-95 : rien de
+  décidé.** Le jeu ne code pas le cycle avant la décision (priorité de Boss : lots 2 et 3 d'abord). Le lot 3f
+  donne seulement l'outil : champs à défaut absent / 0, les fichiers version 2 restent lisibles.
 
 ## 4. Réglage graphique « ambiance » : haut / bas
 
