@@ -1,6 +1,22 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 10 h 55, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 11 h 10, heure du PC)
 
-## 2026-12-11, ≈ 10 h 55 — Engine — À LIRE EN PREMIER
+## 2026-12-11, ≈ 11 h 10 — Engine — À LIRE EN PREMIER
+
+- **Nuit lisible FAITE DANS #197** (retour de Boss : nuit hors ville noire). Sommet `ambiance/cycle-3d` =
+  21a911552 (code 1fb2b88fc + format / doc). Pile #193 → #194 → #195 → #197, **rien de fusionné**.
+- Contenu : lune « de jeu » 8 lux, `exposant_phase_lune` 0,5 ; marque caméra `NuitLisibleDuCycle` (exige
+  `ExpositionDuCycle` + `AmbientLight`) = ambiance de la scène + ciel de nuit bleuté 2,5 cd/m² (+ 1,5 sous une
+  pleine lune levée), fondu 0° → −6°, EV de nuit plafonné à 3 ; 5 champs de plus dans `lumiere_cycle`. Démo
+  `aube` / `ville` et caméra 3D de l'éditeur en nuit lisible ; `ny` non.
+- Preuves serveur : fmt --check OK ; clippy `--all-targets` et `--no-default-features --lib --tests` OK ; tests
+  87 + 100 OK. Planche avant / après : `I:\cargo-cibles\cycle3d\planche-nuit-lisible.png` (aube 5 h, 22 h pleine
+  lune jour 14, 22 h nouvelle lune jour 29). PR #197 : description à jour. Compte rendu envoyé à Boss.
+- Limite : particules sans ce plancher (elles lisent `GlobalAmbientLight`).
+- **Reste du point (2)** : planche des 8 heures et coût GPU au créneau de Boss, éditeur à l'écran.
+- **Suite : point (3) : brume volumétrique ≤ 1,5 ms**, nouvelle branche depuis `origin/main` (PAS sur la pile),
+  dans un worktree neuf (le worktree `lumiere` porte la pile).
+
+## 2026-12-11, ≈ 10 h 55 — Engine
 
 - **Lot 3d FAIT : PR #197** (`ambiance/cycle-3d`, base `ambiance/cycle-3c`, sommet 4158a68f0). Pile #193 → #194 →
   #195 → #197, **rien de fusionné**. #197 = DERNIÈRE PR empilée (ordre de Boss). Après chaque fusion : rebaser la
