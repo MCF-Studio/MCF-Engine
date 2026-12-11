@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 
-pub use bati::{BatiJeu, FiltreBati, McfBatiPlugin, ReglagesBati};
+pub use bati::{BatiJeu, FiltreBati, McfBatiPlugin, ModeleBatiment, NoeudModele, ReglagesBati};
 pub use lod_auto::{LodAuto, McfLodAutoPlugin, ReglagesLod};
 pub use maillage::{
     DecoupeMorceau, TUILE, echantillons, lin_f, maillage_morceau, maillage_morceau_3d, maillage_plan,
