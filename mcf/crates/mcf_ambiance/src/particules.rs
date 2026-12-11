@@ -83,6 +83,22 @@ fn fini(v: f32, min: f32, max: f32, defaut: f32) -> f32 {
 }
 
 impl Prereglage {
+    /// Vapeur d'une plaque d'égout ou d'une cheminée de chantier : monte lentement, s'étale, suit le vent.
+    pub fn vapeur() -> Self {
+        Self {
+            vie_s: [4.0, 6.5],
+            taille_m: [0.5, 3.2],
+            opacite: [0.30, 0.0],
+            apparition: 0.12,
+            gravite: -0.04,
+            trainee: 0.6,
+            vent: 1.0,
+            dispersion_m_s: 0.35,
+            couleur: [0.82, 0.84, 0.86],
+            materiau: MateriauParticule::Doux,
+        }
+    }
+
     /// Copie dont chaque valeur est dans ses bornes (non fini → valeur par défaut).
     pub fn borne(&self) -> Self {
         let d = Self::default();
@@ -186,12 +202,17 @@ impl ReserveParticules {
         self.particules.truncate(self.plafond);
     }
 
-    /// Enregistre un préréglage (borné). `None` si [`PREREGLAGES_MAX`] est atteint.
+    /// Enregistre un préréglage (borné). Un préréglage identique déjà enregistré rend le même id (cent plaques
+    /// d'égout = un seul préréglage). `None` si [`PREREGLAGES_MAX`] est atteint.
     pub fn enregistrer(&mut self, p: Prereglage) -> Option<IdPrereglage> {
+        let p = p.borne();
+        if let Some(i) = self.prereglages.iter().position(|q| *q == p) {
+            return Some(IdPrereglage(i as u16));
+        }
         if self.prereglages.len() >= PREREGLAGES_MAX {
             return None;
         }
-        self.prereglages.push(p.borne());
+        self.prereglages.push(p);
         Some(IdPrereglage((self.prereglages.len() - 1) as u16))
     }
 
@@ -304,6 +325,82 @@ impl ReserveParticules {
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
 pub struct VentParticules(pub Vec3);
 
+/// Débit maximal d'un émetteur (particules par seconde).
+pub const DEBIT_MAX: f32 = 500.0;
+
+/// Source permanente de particules (plaque d'égout, cheminée), posée sur une entité avec un `Transform`. Le
+/// préréglage est enregistré au premier usage. Le débit est borné ([`DEBIT_MAX`]) et le plafond global tient.
+#[derive(Component, Debug, Clone, PartialEq)]
+pub struct EmetteurParticules {
+    /// Préréglage (borné à l'enregistrement).
+    pub prereglage: Prereglage,
+    /// Particules par seconde (0 à [`DEBIT_MAX`]).
+    pub debit_par_s: f32,
+    /// Vitesse d'émission (m/s, monde).
+    pub vitesse: Vec3,
+    /// Rayon de la zone d'émission (m).
+    pub rayon_m: f32,
+    /// Émet ou non.
+    pub actif: bool,
+    id: Option<IdPrereglage>,
+    reste: f32,
+}
+
+impl EmetteurParticules {
+    /// Émetteur actif, vitesse nulle, rayon 0,2 m.
+    pub fn new(prereglage: Prereglage, debit_par_s: f32) -> Self {
+        Self {
+            prereglage,
+            debit_par_s,
+            vitesse: Vec3::ZERO,
+            rayon_m: 0.2,
+            actif: true,
+            id: None,
+            reste: 0.0,
+        }
+    }
+
+    /// Avec une vitesse d'émission (m/s, monde).
+    pub fn vitesse(mut self, vitesse: Vec3) -> Self {
+        self.vitesse = vitesse;
+        self
+    }
+
+    /// Avec un rayon d'émission (m).
+    pub fn rayon(mut self, rayon_m: f32) -> Self {
+        self.rayon_m = rayon_m;
+        self
+    }
+
+    /// Nombre de particules à émettre pour un pas `dt` (s) : le reste fractionnaire passe au pas suivant (débit
+    /// juste à toute cadence). Pas borné à 0,1 s, résultat borné à [`EMISSION_MAX`].
+    pub fn a_emettre(&mut self, dt: f32) -> u32 {
+        if !self.actif || !(dt > 0.0 && dt.is_finite()) {
+            return 0;
+        }
+        let debit = fini(self.debit_par_s, 0.0, DEBIT_MAX, 0.0);
+        self.reste = (self.reste + debit * dt.min(0.1)).min(EMISSION_MAX as f32);
+        let n = self.reste.floor();
+        self.reste -= n;
+        n as u32
+    }
+
+    /// Émet dans `reserve` depuis `position` pour un pas `dt`. Renvoie le nombre émis.
+    pub fn emettre_dans(&mut self, reserve: &mut ReserveParticules, position: Vec3, dt: f32) -> u32 {
+        let n = self.a_emettre(dt);
+        if n == 0 {
+            return 0;
+        }
+        if self.id.is_none() {
+            self.id = reserve.enregistrer(self.prereglage);
+        }
+        let Some(id) = self.id else {
+            return 0;
+        };
+        reserve.emettre(id, position, self.vitesse, self.rayon_m, None, n)
+    }
+}
+
 /// Pas de Hermite borné (0 hors de [a, b]) ; 0 pour une entrée non finie.
 pub fn lisse(a: f32, b: f32, x: f32) -> f32 {
     if !x.is_finite() {
@@ -366,6 +463,9 @@ mod rendu {
         pub douceur_m: f32,
         /// Tri du plus loin au plus proche (coût CPU : un tri d'indices par image).
         pub tri: bool,
+        /// Les particules reçoivent les lumières locales (lampadaires, néons, phares) par les grappes de Bevy.
+        /// Coût GPU : une boucle sur les lumières de la grappe par pixel de particule.
+        pub lumieres_locales: bool,
     }
 
     impl Default for ReglagesParticules {
@@ -374,6 +474,7 @@ mod rendu {
                 visibles: true,
                 douceur_m: 0.6,
                 tri: true,
+                lumieres_locales: true,
             }
         }
     }
@@ -403,7 +504,9 @@ mod rendu {
                 .add_systems(Startup, creer_porteur)
                 .add_systems(
                     Update,
-                    (simuler, ecrire_maillage).chain().in_set(MiseAJourParticules),
+                    (emettre_sources, simuler, ecrire_maillage)
+                        .chain()
+                        .in_set(MiseAJourParticules),
                 );
         }
     }
@@ -414,6 +517,8 @@ mod rendu {
         lumiere: Vec3,
         /// Distance d'effacement contre la scène (m).
         douceur: f32,
+        /// 1 = lumières locales lues dans les grappes, 0 = non.
+        locales: f32,
     }
 
     /// Matériau des particules douces.
@@ -522,6 +627,7 @@ mod rendu {
                 uniformes: UniformesParticules {
                     lumiere: Vec3::splat(luminance(10_000.0, 0.0)),
                     douceur: reglages.douceur_m,
+                    locales: f32::from(u8::from(reglages.lumieres_locales)),
                 },
             }),
         };
@@ -535,6 +641,18 @@ mod rendu {
             NotShadowCaster,
         ));
         commandes.insert_resource(porteur);
+    }
+
+    /// Sources permanentes ([`EmetteurParticules`]).
+    fn emettre_sources(
+        temps: Res<Time>,
+        mut reserve: ResMut<ReserveParticules>,
+        mut sources: Query<(&mut EmetteurParticules, &GlobalTransform)>,
+    ) {
+        let dt = temps.delta_secs();
+        for (mut source, global) in &mut sources {
+            source.emettre_dans(&mut reserve, global.translation(), dt);
+        }
     }
 
     fn simuler(
@@ -638,10 +756,13 @@ mod rendu {
         let uniformes = UniformesParticules {
             lumiere: Vec3::splat(luminance(eclairement, ambiante.map_or(0.0, |a| a.brightness))),
             douceur: reglages.douceur_m.max(0.01),
+            locales: f32::from(u8::from(reglages.lumieres_locales)),
         };
         let change = materiaux.get(&porteur.materiau).is_some_and(|m| {
             let a = m.uniformes.lumiere.x;
-            (a - uniformes.lumiere.x).abs() > 0.02 * a.max(1e-3) || m.uniformes.douceur != uniformes.douceur
+            (a - uniformes.lumiere.x).abs() > 0.02 * a.max(1e-3)
+                || m.uniformes.douceur != uniformes.douceur
+                || m.uniformes.locales != uniformes.locales
         });
         if change && let Some(mut m) = materiaux.get_mut(&porteur.materiau) {
             m.uniformes = uniformes;
@@ -710,13 +831,45 @@ mod tests {
         assert!(fou.apparition <= 0.5 && fou.gravite.is_finite() && fou.trainee <= 20.0 && fou.vent >= 0.0);
         assert!(fou.dispersion_m_s <= 30.0 && fou.couleur.iter().all(|c| (0.0..=1.0).contains(c)));
         let mut r = ReserveParticules::default();
-        for _ in 0..PREREGLAGES_MAX {
-            assert!(r.enregistrer(Prereglage::default()).is_some());
+        let distinct = |i: usize| Prereglage {
+            vie_s: [1.0 + i as f32 * 0.1, 10.0],
+            ..default()
+        };
+        for i in 0..PREREGLAGES_MAX {
+            assert!(r.enregistrer(distinct(i)).is_some());
         }
         assert!(
-            r.enregistrer(Prereglage::default()).is_none(),
+            r.enregistrer(distinct(PREREGLAGES_MAX)).is_none(),
             "nombre de préréglages borné"
         );
+        // Un préréglage déjà connu garde son id, même réserve pleine.
+        assert_eq!(r.enregistrer(distinct(3)), r.enregistrer(distinct(3)));
+        assert!(r.enregistrer(distinct(3)).is_some());
+    }
+
+    #[test]
+    fn emetteur_debit_juste_et_borne() {
+        let mut r = ReserveParticules::default();
+        let mut e = EmetteurParticules::new(Prereglage::vapeur(), 25.0);
+        let mut total = 0;
+        // 2 s à 144 images/s : 50 particules à une près.
+        for _ in 0..288 {
+            total += e.emettre_dans(&mut r, Vec3::ZERO, 1.0 / 144.0);
+        }
+        assert!((49..=50).contains(&total), "émises {total}");
+        assert_eq!(r.len(), total as usize);
+        // Deux émetteurs du même préréglage : un seul préréglage enregistré.
+        let mut e2 = EmetteurParticules::new(Prereglage::vapeur(), 25.0);
+        e2.emettre_dans(&mut r, Vec3::ONE, 0.1);
+        assert_eq!(r.prereglages.len(), 1);
+        // Débit fou borné, pas fou borné, émetteur coupé.
+        let mut fou = EmetteurParticules::new(Prereglage::vapeur(), f32::INFINITY);
+        assert_eq!(fou.a_emettre(1.0), 0, "débit non fini = 0");
+        let mut fort = EmetteurParticules::new(Prereglage::vapeur(), 1.0e9);
+        assert_eq!(fort.a_emettre(10.0), (DEBIT_MAX * 0.1) as u32);
+        fort.actif = false;
+        assert_eq!(fort.a_emettre(0.1), 0);
+        assert_eq!(fort.a_emettre(f32::NAN), 0);
     }
 
     #[test]

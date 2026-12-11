@@ -11,11 +11,17 @@
 //!   ombre, personnages et arbres en blocs.
 //! - `s2` : rue de ville, nuit, pluie (`mcf_meteo`). Lampadaires (ombres sur les 4 plus proches seulement),
 //!   fenêtres éclairées (choix stable par bâtiment), enseigne, voiture phares allumés, chaussée lisse.
+//! - `ny` : scène de référence de C-2026-12-11-LUMIERE, rue de New York la nuit après la pluie. Chaussée mouillée,
+//!   plaque d'égout et cheminée de chantier qui fument, enseignes au néon (« HOTEL » vertical avec une lettre qui
+//!   meurt, « BAR », « OPEN » qui clignote, « PIZZA » fatigué), lampadaires, vitrines, feu rouge, taxi.
+//!   `--avant` : la même scène avec les moyens d'avant l'étape 1 (néons fixes, ombres fixes sur les 4 lampadaires
+//!   les plus proches, pas de vapeur) : planche avant / après et mesure sur le même exe.
 //!
 //! Options : `--tonemap tony|agx|aces` (comparaison, brique 1), `--ev <ev100>` (exposition fixe), `--mesure`
 //! (parcours caméra lent puis `passes.csv` dans `mcf/bench/results/<date>_ambiance_<scène>_<tonemap>/`), `--duree`,
 //! `--largeur`, `--hauteur`, `--lampes point|spot` (lampadaires de S2), `--clustering cpu|gpu` (tri des lumières). Capture : `MCF_CAPTURE=<chemin.png>` (après `MCF_IMAGES` images, 600 par défaut), puis
-//! la démo se ferme.
+//! la démo se ferme. `--hors-ecran` : rendu dans une image, sans fenêtre (serveur sans écran : captures et
+//! contrôle des shaders, jamais de mesure de coût).
 //!
 //! Ce qui manque encore (étapes suivantes) : particules, vraies flammes, fumée, braises (A2-A3) ; sol mouillé avec
 //! reflets, halos dans la pluie (A4) ; étoiles, exposition automatique (A5). Ne mesurer que sur un vrai GPU.
@@ -27,6 +33,8 @@ use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::window::{PresentMode, WindowResolution};
+use mcf_ambiance::lumieres::{LumiereLocale, Motif, TubeLumineux};
+use mcf_ambiance::particules::{EmetteurParticules, McfParticulesPlugin, Prereglage, VentParticules};
 use mcf_ambiance::{LumiereVacillante, McfAmbiancePlugin};
 use mcf_bench::{BenchCamera, BenchPlugin, BenchSettings, CameraKey, CameraPath};
 use mcf_meteo::{
@@ -37,6 +45,7 @@ use mcf_meteo::{
 enum Scene {
     S1,
     S2,
+    Ny,
 }
 
 #[derive(Resource, Debug, Clone)]
@@ -49,6 +58,10 @@ struct Args {
     lampes_ponctuelles: bool,
     /// Tri des lumières sur le CPU au lieu du GPU (diagnostic des spots, Bevy 0.20).
     clustering_cpu: bool,
+    /// Scène `ny` avec les moyens d'avant l'étape 1 (planche avant / après).
+    avant: bool,
+    /// Rendu dans une image, sans fenêtre.
+    hors_ecran: bool,
     mesure: bool,
     duree: f32,
     largeur: u32,
@@ -64,6 +77,8 @@ impl Args {
             ev100: None,
             lampes_ponctuelles: false,
             clustering_cpu: false,
+            avant: false,
+            hors_ecran: false,
             mesure: false,
             duree: 30.0,
             largeur: 1920,
@@ -77,7 +92,8 @@ impl Args {
                     a.scene = match valeur("--scene")?.as_str() {
                         "s1" => Scene::S1,
                         "s2" => Scene::S2,
-                        v => return Err(format!("scène inconnue : {v} (s1, s2)")),
+                        "ny" => Scene::Ny,
+                        v => return Err(format!("scène inconnue : {v} (s1, s2, ny)")),
                     }
                 }
                 "--tonemap" => {
@@ -105,6 +121,8 @@ impl Args {
                         autre => return Err(format!("--clustering : cpu ou gpu, pas {autre}")),
                     }
                 }
+                "--avant" => a.avant = true,
+                "--hors-ecran" => a.hors_ecran = true,
                 "--mesure" => a.mesure = true,
                 "--duree" => a.duree = nombre::<f32>(&valeur("--duree")?)?.clamp(10.0, 3600.0),
                 "--largeur" => a.largeur = nombre::<u32>(&valeur("--largeur")?)?.clamp(320, 7680),
@@ -119,6 +137,8 @@ impl Args {
         match self.scene {
             Scene::S1 => "s1",
             Scene::S2 => "s2",
+            Scene::Ny if self.avant => "ny-avant",
+            Scene::Ny => "ny",
         }
     }
 
@@ -128,6 +148,7 @@ impl Args {
             Scene::S1 => 4.5,
             // Rue éclairée de nuit : EV 4 (avec 5,5, la chaussée sous un lampadaire de 20 lux restait noire).
             Scene::S2 => 4.0,
+            Scene::Ny => 4.0,
         })
     }
 }
@@ -154,20 +175,40 @@ fn main() -> AppExit {
         }
     };
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(Window {
-            title: format!("MCF — ambiance {} ({})", args.nom_scene(), args.nom_tonemap),
-            present_mode: if args.mesure {
-                PresentMode::AutoNoVsync
-            } else {
-                PresentMode::AutoVsync
-            },
-            resolution: WindowResolution::new(args.largeur, args.hauteur).with_scale_factor_override(1.0),
+    if args.hors_ecran {
+        // Sans serveur d'affichage : pas de fenêtre, pas de winit, boucle cadencée à 60 Hz.
+        app.add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: None,
+                    exit_condition: bevy::window::ExitCondition::DontExit,
+                    ..default()
+                })
+                .disable::<bevy::winit::WinitPlugin>(),
+        )
+        .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(
+            std::time::Duration::from_secs_f64(1.0 / 60.0),
+        ));
+    } else {
+        app.add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: format!("MCF — ambiance {} ({})", args.nom_scene(), args.nom_tonemap),
+                present_mode: if args.mesure {
+                    PresentMode::AutoNoVsync
+                } else {
+                    PresentMode::AutoVsync
+                },
+                resolution: WindowResolution::new(args.largeur, args.hauteur).with_scale_factor_override(1.0),
+                ..default()
+            }),
             ..default()
-        }),
-        ..default()
-    }))
-    .add_plugins(McfAmbiancePlugin);
+        }));
+    }
+    app.add_plugins(McfAmbiancePlugin);
+    if args.scene == Scene::Ny && !args.avant {
+        app.add_plugins(McfParticulesPlugin)
+            .insert_resource(VentParticules(Vec3::new(0.8, 0.0, 0.3)));
+    }
     if args.scene == Scene::S2 {
         app.add_plugins((McfMeteoPlugin, McfPrecipitationsPlugin))
             .insert_resource(SourceFond::new(|_, _| 0.0));
@@ -190,6 +231,7 @@ fn main() -> AppExit {
     match scene {
         Scene::S1 => app.add_systems(Startup, scene_feu_de_camp),
         Scene::S2 => app.add_systems(Startup, scene_rue_de_nuit),
+        Scene::Ny => app.add_systems(Startup, scene_new_york),
     };
     if cpu {
         app.add_systems(Startup, clustering_cpu);
@@ -202,6 +244,7 @@ fn pose(scene: Scene) -> (Vec3, Vec3) {
     match scene {
         Scene::S1 => (Vec3::new(4.2, 1.6, 5.0), Vec3::new(0.0, 0.6, 0.0)),
         Scene::S2 => (Vec3::new(2.0, 1.7, 8.0), Vec3::new(-1.0, 2.5, -60.0)),
+        Scene::Ny => (Vec3::new(-2.6, 1.7, 8.0), Vec3::new(1.2, 3.2, -60.0)),
     }
 }
 
@@ -225,12 +268,33 @@ fn parcours(scene: Scene, duree: f32) -> Option<CameraPath> {
             cle(0.5, Vec3::new(1.0, 1.7, -30.0), Vec3::new(-1.0, 2.5, -100.0)),
             cle(1.0, Vec3::new(-3.0, 1.7, -70.0), Vec3::new(4.0, 3.0, -140.0)),
         ],
+        Scene::Ny => vec![
+            cle(0.0, depart, vise),
+            cle(0.5, Vec3::new(0.0, 1.7, -24.0), Vec3::new(-1.0, 3.0, -90.0)),
+            cle(1.0, Vec3::new(2.0, 1.7, -50.0), Vec3::new(-2.0, 3.0, -140.0)),
+        ],
     };
     CameraPath::new(cles)
 }
 
-fn camera(mut commandes: Commands, args: Res<Args>) {
+/// Image cible du rendu hors écran.
+#[derive(Resource, Debug, Clone)]
+struct CibleHorsEcran(Handle<Image>);
+
+fn camera(mut commandes: Commands, args: Res<Args>, mut images: ResMut<Assets<Image>>) {
     let (position, vise) = pose(args.scene);
+    let cible = args.hors_ecran.then(|| {
+        let mut image = Image::new_target_texture(
+            args.largeur,
+            args.hauteur,
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            None,
+        );
+        image.texture_descriptor.usage |= bevy::render::render_resource::TextureUsages::COPY_SRC;
+        let cible = images.add(image);
+        commandes.insert_resource(CibleHorsEcran(cible.clone()));
+        cible
+    });
     let mut camera = commandes.spawn((
         Camera3d::default(),
         Transform::from_translation(position).looking_at(vise, Vec3::Y),
@@ -240,6 +304,9 @@ fn camera(mut commandes: Commands, args: Res<Args>) {
         Exposure { ev100: args.ev100() },
         Msaa::Sample4,
     ));
+    if let Some(cible) = cible {
+        camera.insert(bevy::camera::RenderTarget::Image(cible.into()));
+    }
     match args.scene {
         Scene::S1 => {
             camera.insert(DistanceFog {
@@ -258,6 +325,18 @@ fn camera(mut commandes: Commands, args: Res<Args>) {
                     ..default()
                 },
                 EclaboussuresPluie,
+            ));
+        }
+        Scene::Ny => {
+            camera.insert((
+                DistanceFog {
+                    color: Color::srgb(0.004, 0.0045, 0.006),
+                    // 0,012 noyait la rue dès 60 m (51 %) : 0,007 garde la profondeur sans voile.
+                    falloff: FogFalloff::Exponential { density: 0.007 },
+                    ..default()
+                },
+                // Particules douces : la vapeur s'efface contre la chaussée au lieu de la couper net.
+                bevy::core_pipeline::prepass::DepthPrepass,
             ));
         }
     }
@@ -703,8 +782,636 @@ fn scene_rue_de_nuit(
     );
 }
 
+/// Matériaux d'un tube de néon : allumé (émissif) et éteint (verre sombre).
+fn materiaux_tube(
+    materiaux: &mut Assets<StandardMaterial>,
+    couleur: LinearRgba,
+    force: f32,
+) -> (Handle<StandardMaterial>, Handle<StandardMaterial>) {
+    let allume = materiaux.add(StandardMaterial {
+        base_color: Color::BLACK,
+        emissive: couleur * force,
+        ..default()
+    });
+    let eteint = materiaux.add(StandardMaterial {
+        base_color: Color::srgb(0.07, 0.06, 0.07),
+        perceptual_roughness: 0.25,
+        ..default()
+    });
+    (allume, eteint)
+}
+
+/// Une enseigne au néon : une lumière ponctuelle et ses tubes (position, taille, motif propre).
+struct Enseigne {
+    nom: &'static str,
+    lumiere: Vec3,
+    couleur: LinearRgba,
+    lumens: f32,
+    portee: f32,
+    motif: Motif,
+    graine: u32,
+    tubes: Vec<(Vec3, Vec3, Motif)>,
+}
+
+/// Pose une enseigne. `avant` : lumière fixe et tubes fixes (moyens d'avant l'étape 1).
+fn poser_enseigne(
+    commandes: &mut Commands,
+    maillages: &mut Assets<Mesh>,
+    materiaux: &mut Assets<StandardMaterial>,
+    e: Enseigne,
+    avant: bool,
+) {
+    let couleur = Color::LinearRgba(e.couleur);
+    let mut lumiere = commandes.spawn((
+        Name::new(e.nom),
+        PointLight {
+            intensity: e.lumens,
+            range: e.portee,
+            radius: 0.3,
+            color: couleur,
+            ..default()
+        },
+        Transform::from_translation(e.lumiere),
+    ));
+    if !avant {
+        lumiere.insert(
+            LumiereLocale::new(e.lumens)
+                .motif(e.motif, e.graine)
+                .fondu(60.0, 90.0),
+        );
+    }
+    let id = lumiere.id();
+    let (allume, eteint) = materiaux_tube(materiaux, e.couleur, 700.0);
+    for (k, (position, taille, motif)) in e.tubes.into_iter().enumerate() {
+        let mut tube = commandes.spawn((
+            Mesh3d(maillages.add(Cuboid::from_size(taille))),
+            MeshMaterial3d(allume.clone()),
+            Transform::from_translation(position),
+            bevy::light::NotShadowCaster,
+        ));
+        if !avant {
+            tube.insert(TubeLumineux {
+                lumiere: id,
+                allume: allume.clone(),
+                eteint: eteint.clone(),
+                motif,
+                graine: e.graine * 31 + k as u32,
+            });
+        }
+    }
+}
+
+/// Scène de référence de C-2026-12-11-LUMIERE : rue de New York la nuit, après la pluie.
+fn scene_new_york(
+    mut commandes: Commands,
+    mut maillages: ResMut<Assets<Mesh>>,
+    mut materiaux: ResMut<Assets<StandardMaterial>>,
+    args: Res<Args>,
+) {
+    let avant = args.avant;
+    commandes.insert_resource(ClearColor(Color::srgb(0.006, 0.007, 0.013)));
+    // Halo de la ville sous un ciel bas : faible, orangé (le défaut de Bevy, 80 cd/m², éclaire comme le jour).
+    // À 0,8, toutes les façades sortaient en brun gris uniforme (image laiteuse) : les lampadaires doivent dominer.
+    commandes.insert_resource(GlobalAmbientLight {
+        color: Color::srgb(1.0, 0.82, 0.65),
+        brightness: 0.2,
+        ..default()
+    });
+    commandes.spawn((
+        DirectionalLight {
+            illuminance: 0.05,
+            color: Color::srgb(0.7, 0.75, 0.9),
+            ..default()
+        },
+        Transform::from_xyz(0.3, 1.0, 0.2).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+    const LONGUEUR: f32 = 200.0;
+    const DEMI_CHAUSSEE: f32 = 6.0;
+    const TROTTOIR: f32 = 4.0;
+    // Carrefour : pas de bâtiment entre ces deux z (rue transversale).
+    const CARREFOUR: [f32; 2] = [-70.0, -56.0];
+    let centre_z = -LONGUEUR * 0.5 + 20.0;
+    // Chaussée mouillée : asphalte ≈ 5 % (sRGB 0,22), très lisse (les lumières s'y reflètent en traînées).
+    commandes.spawn((
+        Name::new("Chaussée"),
+        Mesh3d(maillages.add(Plane3d::default().mesh().size(2.0 * DEMI_CHAUSSEE, LONGUEUR))),
+        MeshMaterial3d(materiaux.add(StandardMaterial {
+            base_color: Color::srgb(0.20, 0.20, 0.21),
+            perceptual_roughness: 0.12,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, 0.0, centre_z),
+    ));
+    let trottoir = maillages.add(Cuboid::new(TROTTOIR, 0.15, LONGUEUR));
+    // Trottoir à peine humide (rugosité 0,55) : plus lisse, il reflète les lumières de vitrine en taches rondes.
+    let mat_trottoir = materiaux.add(StandardMaterial {
+        base_color: Color::srgb(0.30, 0.30, 0.31),
+        perceptual_roughness: 0.55,
+        ..default()
+    });
+    for cote in [-1.0_f32, 1.0] {
+        commandes.spawn((
+            Mesh3d(trottoir.clone()),
+            MeshMaterial3d(mat_trottoir.clone()),
+            Transform::from_xyz(cote * (DEMI_CHAUSSEE + TROTTOIR * 0.5), 0.075, centre_z),
+        ));
+    }
+    // Marquages : lignes blanches discontinues (voies), passage piéton avant le carrefour.
+    let mat_peinture = materiaux.add(StandardMaterial {
+        base_color: Color::srgb(0.75, 0.75, 0.72),
+        perceptual_roughness: 0.35,
+        ..default()
+    });
+    let tiret = maillages.add(Cuboid::new(0.15, 0.01, 3.0));
+    for x in [-2.0_f32, 2.0] {
+        let mut z = 15.0;
+        while z > -LONGUEUR + 20.0 {
+            if !(CARREFOUR[0]..=CARREFOUR[1] + 4.0).contains(&z) {
+                commandes.spawn((
+                    Mesh3d(tiret.clone()),
+                    MeshMaterial3d(mat_peinture.clone()),
+                    Transform::from_xyz(x, 0.005, z),
+                ));
+            }
+            z -= 9.0;
+        }
+    }
+    let bande = maillages.add(Cuboid::new(0.6, 0.01, 3.0));
+    for k in 0..10 {
+        commandes.spawn((
+            Mesh3d(bande.clone()),
+            MeshMaterial3d(mat_peinture.clone()),
+            Transform::from_xyz(-5.4 + k as f32 * 1.2, 0.005, CARREFOUR[1] + 2.5),
+        ));
+    }
+    // Plaque d'égout (fonte) et cheminée de chantier rayée orange et blanc.
+    let plaque = Vec3::new(0.8, 0.0, -4.0);
+    commandes.spawn((
+        Name::new("Plaque d'égout"),
+        Mesh3d(maillages.add(Cylinder::new(0.38, 0.03))),
+        MeshMaterial3d(materiaux.add(StandardMaterial {
+            base_color: Color::srgb(0.10, 0.10, 0.10),
+            metallic: 0.9,
+            perceptual_roughness: 0.45,
+            ..default()
+        })),
+        Transform::from_translation(plaque),
+    ));
+    let cheminee = Vec3::new(3.4, 0.0, -14.0);
+    let mat_orange = materiaux.add(StandardMaterial {
+        base_color: Color::srgb(0.95, 0.35, 0.05),
+        perceptual_roughness: 0.5,
+        ..default()
+    });
+    let mat_blanc = materiaux.add(StandardMaterial {
+        base_color: Color::srgb(0.85, 0.85, 0.82),
+        perceptual_roughness: 0.5,
+        ..default()
+    });
+    let anneau = maillages.add(Cylinder::new(0.28, 0.4));
+    for k in 0..4 {
+        commandes.spawn((
+            Mesh3d(anneau.clone()),
+            MeshMaterial3d(if k % 2 == 0 {
+                mat_orange.clone()
+            } else {
+                mat_blanc.clone()
+            }),
+            Transform::from_translation(cheminee + Vec3::Y * (0.2 + 0.4 * k as f32)),
+        ));
+    }
+    if !avant {
+        commandes.spawn((
+            Name::new("Vapeur (plaque)"),
+            EmetteurParticules::new(Prereglage::vapeur(), 14.0)
+                .vitesse(Vec3::new(0.0, 0.9, 0.0))
+                .rayon(0.3),
+            Transform::from_translation(plaque + Vec3::Y * 0.05),
+        ));
+        commandes.spawn((
+            Name::new("Vapeur (cheminée)"),
+            EmetteurParticules::new(Prereglage::vapeur(), 45.0)
+                .vitesse(Vec3::new(0.0, 2.2, 0.0))
+                .rayon(0.2),
+            Transform::from_translation(cheminee + Vec3::Y * 1.65),
+        ));
+    }
+    // Bâtiments : brique ou pierre, vitrines au rez-de-chaussée, fenêtres aux étages, escaliers de secours.
+    let fenetre = maillages.add(Rectangle::new(1.2, 1.7));
+    // Fenêtres allumées : 8 à 24 cd/m² (pièce éclairée vue de la rue), exposées par la caméra.
+    // Piège Bevy : `emissive_exposure_weight` vaut 0 par défaut, l'émissif est alors une valeur d'AFFICHAGE (50 =
+    // blanc saturé à toute exposition, et un bloom qui voilait toute l'image). Avec 1, il est en cd/m² comme les
+    // lumières : à EV 4 (exposition 1 / 19,2), 24 cd/m² donnent 1,25. Trois niveaux chauds cassent la grille.
+    let fen_chaudes = [8.0_f32, 14.0, 24.0].map(|force| {
+        materiaux.add(StandardMaterial {
+            base_color: Color::BLACK,
+            emissive: LinearRgba::rgb(1.0, 0.72, 0.42) * force,
+            emissive_exposure_weight: 1.0,
+            ..default()
+        })
+    });
+    let fen_froide = materiaux.add(StandardMaterial {
+        base_color: Color::BLACK,
+        emissive: LinearRgba::rgb(0.75, 0.85, 1.0) * 12.0,
+        emissive_exposure_weight: 1.0,
+        ..default()
+    });
+    let fen_eteinte = materiaux.add(StandardMaterial {
+        base_color: Color::srgb(0.02, 0.025, 0.03),
+        perceptual_roughness: 0.05,
+        ..default()
+    });
+    let vitrine = maillages.add(Rectangle::new(3.2, 2.4));
+    let mat_vitrine = materiaux.add(StandardMaterial {
+        base_color: Color::BLACK,
+        emissive: LinearRgba::rgb(1.0, 0.80, 0.55) * 22.0,
+        emissive_exposure_weight: 1.0,
+        ..default()
+    });
+    let palier = maillages.add(Cuboid::new(1.1, 0.06, 3.0));
+    let garde_corps = maillages.add(Cuboid::new(0.04, 0.9, 3.0));
+    let mat_fer = materiaux.add(StandardMaterial {
+        base_color: Color::srgb(0.05, 0.05, 0.05),
+        metallic: 0.7,
+        perceptual_roughness: 0.6,
+        ..default()
+    });
+    let facade_x = DEMI_CHAUSSEE + TROTTOIR;
+    let mut vitrines_eclairees = 0;
+    for (n, cote) in [-1.0_f32, 1.0].into_iter().enumerate() {
+        let mut z = 15.0;
+        let mut i = n as u32 * 100;
+        while z > -LONGUEUR + 20.0 {
+            let largeur = 10.0 + 8.0 * tirage(i, 20);
+            if z - largeur < CARREFOUR[1] && z > CARREFOUR[0] {
+                z = CARREFOUR[0];
+                i += 1;
+                continue;
+            }
+            let hauteur = 14.0 + 30.0 * tirage(i, 21);
+            let brique = tirage(i, 22) < 0.65;
+            let couleur = if brique {
+                Color::srgb(0.30 + 0.08 * tirage(i, 23), 0.15 + 0.04 * tirage(i, 24), 0.11)
+            } else {
+                let g = 0.32 + 0.12 * tirage(i, 23);
+                Color::srgb(g, g * 0.95, g * 0.86)
+            };
+            let milieu_z = z - largeur * 0.5;
+            commandes.spawn((
+                Name::new(format!("Immeuble {i}")),
+                Mesh3d(maillages.add(Cuboid::new(14.0, hauteur, largeur - 0.3))),
+                MeshMaterial3d(materiaux.add(StandardMaterial {
+                    base_color: couleur,
+                    perceptual_roughness: 0.85,
+                    ..default()
+                })),
+                Transform::from_xyz(cote * (facade_x + 7.0), hauteur * 0.5, milieu_z),
+            ));
+            let face = Quat::from_rotation_y(-cote * core::f32::consts::FRAC_PI_2);
+            // Vitrine éclairée (une sur trois éteinte), avec une lumière sur le trottoir pour les 8 plus proches.
+            if tirage(i, 25) < 0.7 {
+                let p = Vec3::new(cote * (facade_x - 0.02), 1.5, milieu_z);
+                commandes.spawn((
+                    Mesh3d(vitrine.clone()),
+                    MeshMaterial3d(mat_vitrine.clone()),
+                    Transform::from_translation(p).with_rotation(face),
+                    bevy::light::NotShadowCaster,
+                ));
+                if vitrines_eclairees < 8 {
+                    vitrines_eclairees += 1;
+                    // Lumière DANS la boutique (0,3 m derrière la vitre, en haut de la vitrine), petite sphère.
+                    // Avant : sphère de 0,5 m à 0,8 m devant la vitre ; la chaussée mouillée (rugosité 0,12)
+                    // reflétait cette sphère invisible en un disque net, sans lien avec la vitrine. Ici, le reflet
+                    // tombe là où tomberait celui de la vitrine, et il est petit. La façade n'est pas éclairée
+                    // (lumière derrière son plan) ; sans ombres, la lumière traverse le bloc de l'immeuble.
+                    let mut l = commandes.spawn((
+                        PointLight {
+                            intensity: 900.0,
+                            range: 9.0,
+                            radius: 0.12,
+                            color: Color::srgb(1.0, 0.80, 0.58),
+                            ..default()
+                        },
+                        Transform::from_translation(p + Vec3::new(cote * 0.3, 0.8, 0.0)),
+                    ));
+                    if !avant {
+                        l.insert(LumiereLocale::new(900.0).fondu(45.0, 70.0));
+                    }
+                }
+            }
+            // Fenêtres des étages.
+            let etages = ((hauteur - 5.0) / 3.3) as u32;
+            let colonnes = ((largeur - 2.0) / 2.4) as u32;
+            let part_allumee = 0.2 + 0.4 * tirage(i, 26);
+            for e in 0..etages {
+                for c in 0..colonnes {
+                    let t = tirage(i * 4096 + e * 64 + c, 27);
+                    let mat = if t < part_allumee * 0.75 {
+                        fen_chaudes[(tirage(i * 4096 + e * 64 + c, 29) * 3.0) as usize % 3].clone()
+                    } else if t < part_allumee {
+                        fen_froide.clone()
+                    } else {
+                        fen_eteinte.clone()
+                    };
+                    commandes.spawn((
+                        Mesh3d(fenetre.clone()),
+                        MeshMaterial3d(mat),
+                        Transform::from_xyz(
+                            cote * (facade_x - 0.02),
+                            5.2 + e as f32 * 3.3,
+                            z - 1.0 - 1.2 - c as f32 * 2.4,
+                        )
+                        .with_rotation(face),
+                        bevy::light::NotShadowCaster,
+                    ));
+                }
+            }
+            // Escalier de secours (paliers + garde-corps) sur une façade de brique sur deux.
+            if brique && tirage(i, 28) < 0.5 {
+                for e in 1..etages.min(7) {
+                    let y = 4.4 + e as f32 * 3.3;
+                    commandes.spawn((
+                        Mesh3d(palier.clone()),
+                        MeshMaterial3d(mat_fer.clone()),
+                        Transform::from_xyz(cote * (facade_x - 0.55), y, milieu_z),
+                    ));
+                    commandes.spawn((
+                        Mesh3d(garde_corps.clone()),
+                        MeshMaterial3d(mat_fer.clone()),
+                        Transform::from_xyz(cote * (facade_x - 1.08), y + 0.45, milieu_z),
+                    ));
+                }
+            }
+            z -= largeur;
+            i += 1;
+        }
+    }
+    // Lampadaires : spots tous les 30 m, en quinconce. Avant : ombres fixes sur les 4 plus proches. Après : budget
+    // d'ombres (4 plus proches de la caméra, suivies) et fondu au loin (la lanterne émissive reste, le bloom fait le
+    // halo).
+    let mat_poteau = materiaux.add(StandardMaterial {
+        base_color: Color::srgb(0.10, 0.11, 0.10),
+        metallic: 0.6,
+        perceptual_roughness: 0.45,
+        ..default()
+    });
+    let mat_lanterne = materiaux.add(StandardMaterial {
+        base_color: Color::BLACK,
+        emissive: LinearRgba::rgb(1.0, 0.78, 0.52) * 4000.0,
+        ..default()
+    });
+    let poteau = maillages.add(Cylinder::new(0.09, 8.5));
+    let bras = maillages.add(Cuboid::new(1.6, 0.08, 0.08));
+    let lanterne = maillages.add(Cuboid::new(0.7, 0.14, 0.32));
+    let camera_z = pose(Scene::Ny).0.z;
+    let mut lampadaires: Vec<(f32, f32)> = Vec::new();
+    for k in 0..7 {
+        for (j, cote) in [-1.0_f32, 1.0].into_iter().enumerate() {
+            lampadaires.push((
+                cote * (DEMI_CHAUSSEE + 0.5),
+                4.0 - k as f32 * 30.0 - j as f32 * 15.0,
+            ));
+        }
+    }
+    let mut par_distance: Vec<usize> = (0..lampadaires.len()).collect();
+    par_distance.sort_by(|a, b| {
+        (lampadaires[*a].1 - camera_z)
+            .abs()
+            .total_cmp(&(lampadaires[*b].1 - camera_z).abs())
+    });
+    let intensite = lumens_spot(10_000.0, 1.0);
+    for (rang, &idx) in par_distance.iter().enumerate() {
+        let (x, z) = lampadaires[idx];
+        let vers_route = -x.signum();
+        commandes.spawn((
+            Mesh3d(poteau.clone()),
+            MeshMaterial3d(mat_poteau.clone()),
+            Transform::from_xyz(x, 4.25, z),
+        ));
+        commandes.spawn((
+            Mesh3d(bras.clone()),
+            MeshMaterial3d(mat_poteau.clone()),
+            Transform::from_xyz(x + vers_route * 0.8, 8.45, z),
+        ));
+        commandes.spawn((
+            Mesh3d(lanterne.clone()),
+            MeshMaterial3d(mat_lanterne.clone()),
+            Transform::from_xyz(x + vers_route * 1.5, 8.35, z),
+            bevy::light::NotShadowCaster,
+        ));
+        let mut l = commandes.spawn((
+            Name::new(format!("Lampadaire {idx}")),
+            SpotLight {
+                intensity: intensite,
+                range: 34.0,
+                radius: 0.2,
+                color: Color::srgb(1.0, 0.80, 0.56),
+                outer_angle: 1.0,
+                inner_angle: 0.35,
+                shadow_maps_enabled: avant && rang < 4,
+                ..default()
+            },
+            Transform::from_xyz(x + vers_route * 1.5, 8.25, z)
+                .looking_at(Vec3::new(x + vers_route * 4.0, 0.0, z), Vec3::X),
+        ));
+        if !avant {
+            l.insert(LumiereLocale::new(intensite).fondu(80.0, 120.0).avec_ombre());
+        }
+    }
+    // Enseignes au néon.
+    let rose = LinearRgba::rgb(1.0, 0.08, 0.30);
+    let lettre_v = Vec3::new(0.06, 0.75, 0.55);
+    poser_enseigne(
+        &mut commandes,
+        &mut maillages,
+        &mut materiaux,
+        Enseigne {
+            nom: "Néon HOTEL",
+            lumiere: Vec3::new(-9.0, 7.0, -19.3),
+            couleur: rose,
+            lumens: 2_500.0,
+            portee: 16.0,
+            motif: Motif::Panne { salves_par_min: 3.0 },
+            graine: 11,
+            tubes: (0..5)
+                .map(|k| {
+                    // H O T E L du haut vers le bas ; le T (k = 2) meurt.
+                    let motif = if k == 2 { Motif::Mourant } else { Motif::Fixe };
+                    (
+                        Vec3::new(-9.0, 9.0 - k as f32 * 1.0, -19.88),
+                        Vec3::new(lettre_v.z, lettre_v.y, lettre_v.x),
+                        motif,
+                    )
+                })
+                .chain([
+                    (
+                        Vec3::new(-9.42, 7.0, -19.88),
+                        Vec3::new(0.04, 5.3, 0.04),
+                        Motif::Fixe,
+                    ),
+                    (
+                        Vec3::new(-8.58, 7.0, -19.88),
+                        Vec3::new(0.04, 5.3, 0.04),
+                        Motif::Fixe,
+                    ),
+                ])
+                .collect(),
+        },
+        avant,
+    );
+    // Panneau qui porte HOTEL (perpendiculaire à la façade).
+    commandes.spawn((
+        Mesh3d(maillages.add(Cuboid::new(1.0, 5.6, 0.15))),
+        MeshMaterial3d(mat_fer.clone()),
+        Transform::from_xyz(-9.0, 7.0, -20.0),
+    ));
+    let bleu = LinearRgba::rgb(0.15, 0.45, 1.0);
+    poser_enseigne(
+        &mut commandes,
+        &mut maillages,
+        &mut materiaux,
+        Enseigne {
+            nom: "Néon BAR",
+            lumiere: Vec3::new(9.2, 4.3, -12.7),
+            couleur: bleu,
+            lumens: 1_800.0,
+            portee: 14.0,
+            motif: Motif::Fixe,
+            graine: 12,
+            tubes: (0..3)
+                .map(|k| {
+                    (
+                        Vec3::new(facade_x - 0.05, 4.3, -12.0 - k as f32 * 0.7),
+                        Vec3::new(0.06, 0.6, 0.5),
+                        Motif::Fixe,
+                    )
+                })
+                .collect(),
+        },
+        avant,
+    );
+    poser_enseigne(
+        &mut commandes,
+        &mut maillages,
+        &mut materiaux,
+        Enseigne {
+            nom: "Néon OPEN",
+            lumiere: Vec3::new(9.3, 2.3, -31.0),
+            couleur: LinearRgba::rgb(1.0, 0.10, 0.04),
+            lumens: 700.0,
+            portee: 8.0,
+            motif: Motif::Clignotant {
+                periode_s: 1.6,
+                part_allumee: 0.65,
+            },
+            graine: 13,
+            tubes: (0..4)
+                .map(|k| {
+                    (
+                        Vec3::new(facade_x - 0.06, 2.3, -30.4 - k as f32 * 0.4),
+                        Vec3::new(0.05, 0.35, 0.3),
+                        Motif::Fixe,
+                    )
+                })
+                .collect(),
+        },
+        avant,
+    );
+    poser_enseigne(
+        &mut commandes,
+        &mut maillages,
+        &mut materiaux,
+        Enseigne {
+            nom: "Néon PIZZA",
+            lumiere: Vec3::new(-9.2, 4.6, -46.0),
+            couleur: LinearRgba::rgb(0.10, 1.0, 0.70),
+            lumens: 1_500.0,
+            portee: 14.0,
+            motif: Motif::Panne { salves_par_min: 8.0 },
+            graine: 14,
+            tubes: (0..5)
+                .map(|k| {
+                    (
+                        Vec3::new(-(facade_x - 0.05), 4.6, -44.6 - k as f32 * 0.6),
+                        Vec3::new(0.06, 0.5, 0.42),
+                        Motif::Fixe,
+                    )
+                })
+                .collect(),
+        },
+        avant,
+    );
+    // Feu rouge au carrefour.
+    commandes.spawn((
+        Mesh3d(maillages.add(Cylinder::new(0.07, 5.2))),
+        MeshMaterial3d(mat_poteau.clone()),
+        Transform::from_xyz(6.6, 2.6, CARREFOUR[1] + 0.5),
+    ));
+    commandes.spawn((
+        Mesh3d(maillages.add(Cuboid::new(0.35, 1.0, 0.3))),
+        MeshMaterial3d(mat_fer.clone()),
+        Transform::from_xyz(6.6, 5.4, CARREFOUR[1] + 0.5),
+    ));
+    commandes.spawn((
+        Mesh3d(maillages.add(Sphere::new(0.11))),
+        MeshMaterial3d(materiaux.add(StandardMaterial {
+            base_color: Color::BLACK,
+            emissive: LinearRgba::rgb(1.0, 0.04, 0.02) * 1500.0,
+            ..default()
+        })),
+        Transform::from_xyz(6.6, 5.7, CARREFOUR[1] + 0.68),
+        bevy::light::NotShadowCaster,
+    ));
+    commandes.spawn((
+        PointLight {
+            intensity: 400.0,
+            range: 12.0,
+            color: Color::srgb(1.0, 0.08, 0.04),
+            ..default()
+        },
+        Transform::from_xyz(6.6, 5.7, CARREFOUR[1] + 0.9),
+    ));
+    // Taxi garé, feux arrière allumés.
+    let taxi = Vec3::new(4.3, 0.0, -24.0);
+    commandes.spawn((
+        Name::new("Taxi (bloc)"),
+        Mesh3d(maillages.add(Cuboid::new(1.9, 1.45, 5.0))),
+        MeshMaterial3d(materiaux.add(StandardMaterial {
+            base_color: Color::srgb(0.95, 0.68, 0.06),
+            metallic: 0.3,
+            perceptual_roughness: 0.3,
+            ..default()
+        })),
+        Transform::from_translation(taxi + Vec3::Y * 0.78),
+    ));
+    let mat_feu_arriere = materiaux.add(StandardMaterial {
+        base_color: Color::BLACK,
+        emissive: LinearRgba::rgb(1.0, 0.03, 0.02) * 300.0,
+        ..default()
+    });
+    let feu = maillages.add(Cuboid::new(0.3, 0.15, 0.05));
+    for cote in [-1.0_f32, 1.0] {
+        commandes.spawn((
+            Mesh3d(feu.clone()),
+            MeshMaterial3d(mat_feu_arriere.clone()),
+            Transform::from_translation(taxi + Vec3::new(cote * 0.7, 0.95, 2.52)),
+            bevy::light::NotShadowCaster,
+        ));
+    }
+    info!(
+        "ny{} : {} lampadaires, {vitrines_eclairees} vitrines éclairées, 4 enseignes",
+        if avant { " (avant)" } else { "" },
+        lampadaires.len()
+    );
+}
+
 /// Capture : `MCF_CAPTURE=<chemin.png>` après `MCF_IMAGES` images (600 par défaut), puis fermeture.
-fn capture(mut commandes: Commands, mut images: Local<u32>, mut sortie: MessageWriter<AppExit>) {
+fn capture(
+    mut commandes: Commands,
+    cible: Option<Res<CibleHorsEcran>>,
+    mut images: Local<u32>,
+    mut sortie: MessageWriter<AppExit>,
+) {
     let Ok(chemin) = std::env::var("MCF_CAPTURE") else {
         return;
     };
@@ -714,9 +1421,11 @@ fn capture(mut commandes: Commands, mut images: Local<u32>, mut sortie: MessageW
         .unwrap_or(600);
     *images += 1;
     if *images == n {
-        commandes
-            .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(chemin));
+        let capture = match cible {
+            Some(c) => Screenshot::image(c.0.clone()),
+            None => Screenshot::primary_window(),
+        };
+        commandes.spawn(capture).observe(save_to_disk(chemin));
     }
     if *images == n + 20 {
         sortie.write(AppExit::Success);

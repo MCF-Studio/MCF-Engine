@@ -116,3 +116,41 @@ coût non mesurable ici). La copie de l'image par Bevy n'est peut-être pas comp
 Conclusion provisoire : le CPU reste sous 0,5 ms au plafond ; le GPU est le poste à surveiller (recouvrement).
 `bevy_hanabi` n'est pas nécessaire pour ces effets.
 
+
+## Rue de New York de nuit : lumières locales + vapeur (consigne C-2026-12-11-LUMIERE)
+
+Scène `demo_ambiance --scene ny` (rue mouillée, plaque d'égout et cheminée de vapeur, enseignes « HOTEL » avec une
+lettre mourante, « BAR », « OPEN » clignotant, lampadaires, vitrines, feu rouge, taxi). `--avant` = néons fixes,
+4 ombres fixes, pas de vapeur : la planche et la mesure utilisent le même exe.
+
+Briques : `mcf_ambiance::lumieres` (`Motif` fixe / clignotant / panne par salves / mourant, déterministe par graine ;
+`LumiereLocale` = intensité × motif × fondu de distance ; `TubeLumineux` ; `BudgetOmbres` = N lumières les plus
+proches avec ombres, marge de 3 m contre les bascules) ; `EmetteurParticules` + `Prereglage::vapeur()` ;
+`particules.wesl` éclairé par les lumières en grappes de Bevy (phase Henyey-Greenstein g 0,45, contre-jour).
+
+**Pièges vus** : (1) `StandardMaterial::emissive_exposure_weight` vaut 0 par défaut dans Bevy : l'émissif est alors
+une valeur d'affichage (50 = blanc saturé quelle que soit l'exposition). Avec un poids de 1, il se donne en cd/m²
+(fenêtres 8 à 24, vitrines 22 à EV 4). (2) Une `PointLight` invisible de grand rayon devant une vitrine se reflète en
+disque net sur une chaussée mouillée (rugosité 0,12) : la mettre dans la boutique, derrière la vitre, avec un petit
+rayon (0,12 m). (3) Rendu hors écran (`--hors-ecran`, sans winit) : marche sur le serveur en llvmpipe, sert à
+contrôler les shaders et les captures, jamais à mesurer.
+
+Mesures brutes (2026-12-11, exe croisé 299684c3a, `--mesure --duree 30`, PC d'Aroun : Ryzen 7 3700X, **RTX 3060 Ti**,
+Vulkan, pilote 610.88, 1920 × 1080, fenêtre hors écran sans focus, sans vsync, release ; aucun build pendant la
+mesure ; CPU du système à 39-44 % en moyenne (autres logiciels d'Aroun) : chiffres indicatifs).
+
+| | Avant | Après | Écart |
+|---|---|---|---|
+| GPU total, moyen / p99 | 1,254 / 1,671 ms | 1,372 / 2,078 ms | +0,118 / +0,407 ms |
+| Passe transparente (vapeur), moyen / p99 | absente | 0,120 / 0,622 ms | +0,120 / +0,622 ms |
+| Ombres (`auxiliary_views`), moyen | 0,366 ms | 0,382 ms | +0,017 ms |
+| Passe opaque, moyen | 0,445 ms | 0,415 ms | −0,030 ms (bruit) |
+| Image, moyen / p99 / pire | 4,14 / 5,86 / 11,6 ms | 4,52 / 6,94 / 93,6 ms | 1 image > 50 ms après |
+| Images/s moyen / 1 % bas | 241,8 / 151,0 | 221,4 / 89,4 | |
+| Rendu CPU moyen | 0,584 ms | 0,562 ms | |
+
+Lecture : le coût GPU vient surtout de la vapeur quand la caméra passe près d'elle (p99 0,62 ms : recouvrement).
+Le motif des lumières et le budget d'ombres ne coûtent presque rien. L'image (≈ 4,5 ms) est limitée par le CPU, pas
+par le GPU (1,4 ms). La pire image de 93,6 ms (une seule) n'est pas expliquée : compilation d'un pipeline à la
+première vapeur ou bruit du système, à vérifier par une seconde mesure. Le banc écrit `commit = ?` (pas de git
+dans le dossier de l'exe croisé) : le commit est 299684c3a.

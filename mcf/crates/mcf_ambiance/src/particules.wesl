@@ -2,7 +2,10 @@
 // Sommets : position = centre, uv0 = coin du quad (−1..1), couleur = (albédo linéaire, opacité),
 // normale = (demi-taille en m, rotation en rad, graine). Demi-taille nulle : quad inutilisé (dégénéré).
 
-import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::mesh_view_bindings::{view, clustered_lights};
+import bevy_pbr::render::clustered_forward::{
+    view_fragment_cluster_index, unpack_clusterable_object_index_ranges, get_clusterable_object_id,
+};
 @if(DEPTH_PREPASS)
 import bevy_pbr::prepass::utils::prepass_depth;
 @if(DEPTH_PREPASS)
@@ -11,6 +14,7 @@ import bevy_pbr::render::view_transformations::depth_ndc_to_view_z;
 struct Uniformes {
     lumiere: vec3<f32>,   // luminance d'une particule d'albédo 1 (cd/m², linéaire)
     douceur: f32,         // distance d'effacement contre la scène (m)
+    locales: f32,         // 1 = lumières locales lues dans les grappes de Bevy
 };
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> u: Uniformes;
 
@@ -30,6 +34,8 @@ struct VersFragment {
     // Profondeur de vue du fragment (négative devant la caméra) et hauteur relative dans la bouffée (−1..1).
     @location(4) profondeur: f32,
     @location(5) hauteur: f32,
+    // Position monde du fragment (lumières locales).
+    @location(6) monde: vec3<f32>,
 };
 
 @vertex
@@ -41,6 +47,7 @@ fn vertex(s: Sommet) -> VersFragment {
     o.proche = 0.0;
     o.profondeur = 0.0;
     o.hauteur = 0.0;
+    o.monde = vec3<f32>(0.0);
     o.clip = vec4<f32>(0.0, 0.0, -1.0, 1.0);
     let demi = s.donnees.x;
     if (demi <= 0.0) {
@@ -58,6 +65,7 @@ fn vertex(s: Sommet) -> VersFragment {
     o.clip = view.clip_from_world * vec4<f32>(monde, 1.0);
     o.profondeur = (view.view_from_world * vec4<f32>(monde, 1.0)).z;
     o.hauteur = decalage.y / demi;
+    o.monde = monde;
     // Fondu quand la bouffée arrive sur la caméra (sinon elle remplit l'écran d'un coup).
     let distance = length(view.world_position - s.position);
     o.proche = saturate((distance - demi * 0.5) / (demi + 0.5));
@@ -81,6 +89,51 @@ fn bruit(p: vec2<f32>) -> f32 {
     );
 }
 
+// Copie de `POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE` (bevy_pbr/src/render/mesh_view_types.wesl, Bevy 0.20) : ce
+// module, chargé avec des réglages, n'est pas importable depuis un shader hors de bevy_pbr (« module not found »).
+const SPOT_Y_NEGATIF: u32 = 1u << 1u;
+
+// Diffusion vers l'avant (Henyey-Greenstein, g = 0,45), normalisée à 1 en moyenne sur la sphère : une vapeur en
+// contre-jour brille (≈ 4,8 fois), vue du côté de la lumière elle s'assombrit (≈ 0,26 fois).
+fn phase(cos_t: f32) -> f32 {
+    let g = 0.45;
+    let d = 1.0 + g * g - 2.0 * g * cos_t;
+    return (1.0 - g * g) / (d * sqrt(d));
+}
+
+// Lumières ponctuelles et spots de la grappe du fragment (sans ombre) : luminance d'une particule d'albédo 1
+// (cd/m²). Couleur × intensité de Bevy = candela ; éclairement = I / d² × fin de portée de Bevy. Une bouffée
+// dense diffuse plusieurs fois : moitié comme une surface mate (E / π), moitié selon la phase. Avec « la moitié
+// de E / π × phase », la vapeur vue de côté sous un lampadaire de 54 lux restait à 5 cd/m² (grise, terne).
+fn lumieres_locales(p: vec3<f32>, frag: vec2<f32>, profondeur: f32) -> vec3<f32> {
+    let grappe = view_fragment_cluster_index(frag, profondeur, false);
+    let plages = unpack_clusterable_object_index_ranges(grappe);
+    let vers_camera = normalize(view.world_position - p);
+    var somme = vec3<f32>(0.0);
+    for (var i = plages.first_point_light_index_offset; i < plages.first_rect_light_index_offset; i = i + 1u) {
+        let id = get_clusterable_object_id(i);
+        let l = &clustered_lights.data[id];
+        let vers_lumiere = (*l).position_radius.xyz - p;
+        let d2 = max(dot(vers_lumiere, vers_lumiere), 0.0001);
+        let f = d2 * (*l).color_inverse_square_range.w;
+        let portee = saturate(1.0 - f * f);
+        let dir = vers_lumiere * inverseSqrt(d2);
+        var e = (*l).color_inverse_square_range.rgb * (portee * portee / d2);
+        if (i >= plages.first_spot_light_index_offset) {
+            var axe = vec3<f32>((*l).light_custom_data.x, 0.0, (*l).light_custom_data.y);
+            axe.y = sqrt(max(0.0, 1.0 - axe.x * axe.x - axe.z * axe.z));
+            if (((*l).flags & SPOT_Y_NEGATIF) != 0u) {
+                axe.y = -axe.y;
+            }
+            let a = saturate(dot(-axe, dir) * (*l).light_custom_data.z + (*l).light_custom_data.w);
+            e = e * (a * a);
+        }
+        // Angle entre la propagation (lumière → particule) et la vue (particule → caméra).
+        somme = somme + e * (0.5 + 0.5 * phase(dot(-dir, vers_camera)));
+    }
+    return somme * (1.0 / 3.14159265);
+}
+
 @fragment
 fn fragment(i: VersFragment) -> @location(0) vec4<f32> {
     // Coordonnées bornées : avec le MSAA elles débordent un peu du quad.
@@ -102,7 +155,11 @@ fn fragment(i: VersFragment) -> @location(0) vec4<f32> {
     }
     // Éclairage simple : le haut de la bouffée reçoit le ciel et le soleil, le bas est dans son ombre.
     let ombre = 0.6 + 0.4 * saturate(i.hauteur * 0.5 + 0.5);
-    let couleur = i.couleur.rgb * u.lumiere * view.exposure * ombre;
+    var recu = u.lumiere * ombre;
+    if (u.locales > 0.5) {
+        recu = recu + lumieres_locales(i.monde, i.clip.xy, i.profondeur);
+    }
+    let couleur = i.couleur.rgb * recu * view.exposure;
     // Prémultiplié.
     return vec4<f32>(couleur * a, a);
 }
