@@ -66,7 +66,8 @@ Décision G-54 (Aroun, 2026-12-11) : **1 jour de jeu = 48 min réelles** (× 30)
 - **Aujourd'hui, le moteur ne peut pas figer le jour de l'année sans figer la lune** : `calculer` tire la position
   du soleil (saison), le temps sidéral (étoiles) **et** la phase de la lune du même temps continu
   `HeureDuMonde::jours_continus()`.
-- **Proposition d'Engine** (lot 3f, petit, après la pile, dans `ReglagesCycle`, section `cycle` du fichier
+- **Lot 3f, validé par Boss (2026-12-11)** : utile quelle que soit la réponse d'Aroun (jour figé, ou jour
+  changé par le calendrier du jeu) ; la lune reste indépendante du jour fixe. Petit, après la pile, dans `ReglagesCycle`, section `cycle` du fichier
   d'ambiance) :
   - `jour_fixe: Option<f32>` : si présent, la saison (déclinaison du soleil) et le ciel étoilé utilisent ce jour de
     l'année ; la phase de la lune avance toujours avec le temps continu ;
@@ -145,7 +146,7 @@ qu'Engine n'a pas trouvé et réglé cette cause (tâche Engine, § 8). Rue moui
    d'entités ni de `FogVolume`.
 3. Sondes de reflet : trouver la cause des +0,4 Gio, la régler, mesure avant / après.
 4. Au créneau de Boss : planche des 8 heures et coût GPU du cycle.
-5. Lot 3f (si Boss valide, § 3 bis) : `jour_fixe` et `decalage_heure_h` dans `ReglagesCycle`, tests : lune qui
+5. Lot 3f (validé par Boss, après la pile, avec le lot 3e ; § 3 bis) : `jour_fixe` et `decalage_heure_h` dans `ReglagesCycle`, tests : lune qui
    avance avec un jour figé ; lever 6 h / coucher 20 h pour 121 et +1.
 
 ## 9. Permissions et menaces
