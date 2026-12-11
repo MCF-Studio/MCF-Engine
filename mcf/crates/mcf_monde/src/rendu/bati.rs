@@ -406,7 +406,10 @@ pub struct ModeleBatiment(pub Id);
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NoeudModele(pub usize);
 
-/// Asset `Gltf` d'un modèle posé, gardé jusqu'à ce que ses nœuds soient numérotés.
+/// Asset `Gltf` d'un modèle posé, gardé tant que le modèle vit : Bevy peut recréer l'instance de scène (un
+/// `AssetEvent::Modified` du `WorldAsset` qui passe l'anti-rebond de `bevy_world_serialization` détruit puis recrée
+/// les entités et émet une nouvelle [`WorldInstanceReady`]) ; les entités neuves doivent être numérotées aussi.
+/// Le `Gltf` est partagé par toutes les poses du même fichier, et la scène tient déjà ses maillages et matériaux.
 #[derive(Component)]
 struct SourceGltf(Handle<Gltf>);
 
@@ -925,7 +928,8 @@ fn apparier<E: Copy>(
     paires
 }
 
-/// Scène d'un modèle prête : [`NoeudModele`] sur chaque entité de nœud ([`apparier_scene`]).
+/// Scène d'un modèle prête : [`NoeudModele`] sur chaque entité de nœud ([`apparier_scene`]), à CHAQUE
+/// [`WorldInstanceReady`] : la première instance et chaque instance recréée par Bevy (voir [`SourceGltf`]).
 #[allow(clippy::type_complexity)]
 fn numeroter(
     pret: On<WorldInstanceReady>,
@@ -949,9 +953,8 @@ fn numeroter(
     let Ok(source) = sources.get(racine) else {
         return;
     };
-    let gltf = gltfs.get(&source.0);
-    commands.entity(racine).remove::<SourceGltf>();
-    let Some(gltf) = gltf else {
+    // `SourceGltf` reste sur la racine : une instance recréée par Bevy repasse ici (voir [`SourceGltf`]).
+    let Some(gltf) = gltfs.get(&source.0) else {
         warn!("bâti : modèle prêt sans son asset glTF, nœuds non numérotés");
         return;
     };
@@ -1259,12 +1262,8 @@ mod tests {
         assert_eq!(p, vec![(10, 17), (12, 2), (15, 5)]);
     }
 
-    /// Vrai modèle, vrai chargeur glTF de Bevy (sans GPU) : la supérette posée reçoit ses [`NoeudModele`], et la
-    /// porte `Superette_Door_01_R` porte l'indice de son nœud dans le fichier. Ignoré par défaut :
-    /// `MCF_MODELES_JEU=<racine du catalogue des bâtiments> cargo test -p mcf_monde --lib -- --ignored noeuds_reels`.
-    #[test]
-    #[ignore = "besoin du modèle Superette.glb (MCF_MODELES_JEU)"]
-    fn noeuds_reels_de_la_superette() {
+    /// App sans GPU (vrai chargeur glTF) avec la supérette posée (`MCF_MODELES_JEU`) : (app, racine posée).
+    fn app_superette() -> (App, Entity) {
         use bevy::ecs::system::RunSystemOnce;
         use bevy::render::RenderPlugin;
         use bevy::render::settings::WgpuSettings;
@@ -1312,6 +1311,16 @@ mod tests {
                 )
             })
             .expect("pose");
+        (app, racine)
+    }
+
+    /// Vrai modèle, vrai chargeur glTF de Bevy (sans GPU) : la supérette posée reçoit ses [`NoeudModele`], et la
+    /// porte `Superette_Door_01_R` porte l'indice de son nœud dans le fichier. Ignoré par défaut :
+    /// `MCF_MODELES_JEU=<racine du catalogue des bâtiments> cargo test -p mcf_monde --lib -- --ignored noeuds_reels`.
+    #[test]
+    #[ignore = "besoin du modèle Superette.glb (MCF_MODELES_JEU)"]
+    fn noeuds_reels_de_la_superette() {
+        let (mut app, racine) = app_superette();
         let mut q = app.world_mut().query::<(&NoeudModele, &Name)>();
         for _ in 0..3000 {
             app.update();
@@ -1348,6 +1357,65 @@ mod tests {
             noeuds.len(),
             porte.0
         );
+    }
+
+    /// Remontée de Game (2026-12-11) : Bevy recrée parfois l'instance de scène (`AssetEvent::Modified` du
+    /// `WorldAsset` plus de 3 images après son chargement). Les entités neuves doivent recevoir leur [`NoeudModele`]
+    /// aussi. Ici, la recréation est provoquée (`get_mut` + `DerefMut`). Ignoré par défaut :
+    /// `MCF_MODELES_JEU=<racine du catalogue des bâtiments> cargo test -p mcf_monde --lib -- --ignored noeuds_reels`.
+    #[test]
+    #[ignore = "besoin du modèle Superette.glb (MCF_MODELES_JEU)"]
+    fn noeuds_reels_apres_recreation_de_la_scene() {
+        use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
+        let (mut app, racine) = app_superette();
+        let mut portes = app
+            .world_mut()
+            .query_filtered::<(Entity, &Name), With<NoeudModele>>();
+        let porte_numerotee = |app: &App, q: &mut QueryState<(Entity, &'static Name), With<NoeudModele>>| {
+            q.iter(app.world())
+                .find(|(_, nom)| nom.as_str() == "Superette_Door_01_R")
+                .map(|(e, _)| e)
+        };
+        let mut premiere = None;
+        for _ in 0..3000 {
+            app.update();
+            premiere = porte_numerotee(&app, &mut portes);
+            if premiere.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let premiere = premiere.expect("première instance : porte numérotée");
+        // Plus de 3 images après le chargement : la modification passe l'anti-rebond de Bevy.
+        for _ in 0..10 {
+            app.update();
+        }
+        let scene = app
+            .world()
+            .get::<WorldAssetRoot>(racine)
+            .expect("racine posée")
+            .0
+            .id();
+        {
+            let mut scenes = app.world_mut().resource_mut::<Assets<WorldAsset>>();
+            let mut s = scenes.get_mut(scene).expect("scène chargée");
+            let _: &mut WorldAsset = &mut s;
+        }
+        let mut seconde = None;
+        for _ in 0..300 {
+            app.update();
+            seconde = porte_numerotee(&app, &mut portes).filter(|e| *e != premiere);
+            if seconde.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            app.world().get_entity(premiere).is_err(),
+            "la scène n'a pas été recréée (ancienne porte {premiere:?} encore vivante) : essai sans valeur"
+        );
+        let seconde = seconde.expect("instance recréée : porte Superette_Door_01_R sans NoeudModele");
+        eprintln!("supérette recréée : porte {premiere:?} → {seconde:?}, numérotée");
     }
     use std::path::Path;
 
