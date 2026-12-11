@@ -44,7 +44,10 @@ use bevy_transform::components::GlobalTransform;
 use bevy_utils::prelude::default;
 use bitflags::bitflags;
 
-use crate::{MeshPipelineViewLayoutKey, MeshPipelineViewLayouts, MeshViewBindGroup, ViewKeyCache};
+use crate::{
+    ExtractedPointLight, MeshPipelineViewLayoutKey, MeshPipelineViewLayouts, MeshViewBindGroup,
+    ViewKeyCache,
+};
 
 use super::FogAssets;
 
@@ -157,6 +160,10 @@ pub struct VolumetricFogUniform {
     scattering_asymmetry: f32,
     light_intensity: f32,
     jitter_strength: f32,
+
+    /// [MCF] 1 si une lampe ponctuelle ou un spot porte [`VolumetricLight`], sinon 0. À 0, le shader saute la
+    /// marche des lampes ponctuelles (elle n'ajoute alors aucune lumière).
+    point_lights: u32,
 }
 
 /// Specifies the offset within the [`VolumetricFogUniformBuffer`] of the
@@ -617,10 +624,14 @@ pub fn prepare_volumetric_fog_uniforms(
     mut volumetric_lighting_uniform_buffer: ResMut<VolumetricFogUniformBuffer>,
     view_targets: Query<(Entity, &ExtractedView, &VolumetricFog)>,
     fog_volumes: Query<(Entity, &FogVolume, &GlobalTransform)>,
+    volumetric_point_lights: Query<(), (With<VolumetricLight>, With<ExtractedPointLight>)>,
     render_device: Res<RenderDevice>,
     render_queue: Res<RenderQueue>,
     mut local_from_world_matrices: Local<Vec<Affine3A>>,
 ) {
+    // [MCF] Lampes ponctuelles et spots (`ExtractedPointLight` couvre les deux) qui éclairent la brume.
+    let point_lights = u32::from(!volumetric_point_lights.is_empty());
+
     // Do this up front to avoid O(n^2) matrix inversion.
     local_from_world_matrices.clear();
     for (_, _, fog_transform) in fog_volumes.iter() {
@@ -680,6 +691,7 @@ pub fn prepare_volumetric_fog_uniforms(
                 scattering_asymmetry: fog_volume.scattering_asymmetry,
                 light_intensity: fog_volume.light_intensity,
                 jitter_strength: volumetric_fog.jitter,
+                point_lights,
             });
 
             view_fog_volumes.push(ViewFogVolume {

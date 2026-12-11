@@ -66,6 +66,9 @@ struct VolumetricFog {
     scattering_asymmetry: f32,
     light_intensity: f32,
     jitter_strength: f32,
+    // [MCF] 1 si une lampe ponctuelle ou un spot porte `VolumetricLight`, sinon 0 : la marche des lampes
+    // ponctuelles (2e marche, `step_count` pas) est alors sautée.
+    point_lights: u32,
 }
 
 @group(1) @binding(0) var<uniform> volumetric_fog: VolumetricFog;
@@ -211,6 +214,9 @@ fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     // coming up with the same values each time.
     var background_alpha = 1.0;
 
+    // [MCF] Vrai si la marche d'une lumière directionnelle a calculé `background_alpha`.
+    var directional_marched = false;
+
     // If we have a density texture, transform to its local space.
     @if(DENSITY_TEXTURE)
     let Ro_uvw = (uvw_from_world * vec4(Ro_world, 1.0)).xyz;
@@ -238,6 +244,21 @@ fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 
         // Reset `background_alpha` for a new raymarch.
         background_alpha = 1.0;
+        directional_marched = true;
+
+        // [MCF] Transmittance de l'atmosphère vers la lumière : lue aux deux bouts du rayon, puis interpolée
+        // (2 lectures de la LUT par rayon au lieu d'une par pas). L'altitude varie peu dans une boîte de brume.
+        var sun_first = vec3(1.0);
+        var sun_last = vec3(1.0);
+@if(ATMOSPHERE) {
+        sun_first = sun_transmittance(Ro_world + depth_offset, L, (*light).sun_disk_angular_size);
+        sun_last = sun_transmittance(
+            Ro_world + Rd_world * f32(step_count - 1u) * step_size_world + depth_offset,
+            L,
+            (*light).sun_disk_angular_size
+        );
+}
+        let inv_last_step = 1.0 / max(f32(step_count) - 1.0, 1.0);
 
         // Start raymarching.
         for (var step = 0u; step < step_count; step += 1u) {
@@ -304,16 +325,8 @@ fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 
 @if(ATMOSPHERE) {
                 // attenuate by atmospheric scattering
-                let P = P_world + depth_offset;
-                let P_as = (atmosphere.world_to_atmosphere * vec4(P, 1.0)).xyz;
-                let P_clamped = clamp_to_surface(atmosphere, P_as);
-                let r = length(P_clamped);
-                let local_up = normalize(P_clamped);
-                let mu_light = dot(L, local_up);
-
-                let transmittance = sample_transmittance_lut(r, mu_light);
-                let sun_visibility = calculate_visible_sun_ratio(atmosphere, r, mu_light, (*light).sun_disk_angular_size);
-                light_factors_per_step *= transmittance * sun_visibility;
+                // [MCF] Valeur interpolée entre les deux bouts du rayon (voir `sun_first`).
+                light_factors_per_step *= mix(sun_first, sun_last, f32(step) * inv_last_step);
 }
 
                 // Modulate the factor we calculated above by the phase, fog color,
@@ -329,6 +342,11 @@ fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 
     // Point lights and Spot lights
     let is_orthographic = view.clip_from_view[3].w == 1.0;
+
+    // [MCF] Sans lampe ponctuelle volumétrique, cette marche n'ajoute aucune lumière : elle ne refait que
+    // `background_alpha`, déjà calculé par la marche directionnelle. On la saute (branche uniforme). Sans marche
+    // directionnelle, on la garde pour garder la transmittance d'avant.
+    if (volumetric_fog.point_lights != 0u || !directional_marched) {
 
     // Reset `background_alpha` for a new raymarch.
     background_alpha = 1.0;
@@ -429,6 +447,8 @@ fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
         accumulated_color += sample_color * background_alpha;
     }
 
+    } // [MCF] fin de la marche des lampes ponctuelles
+
     // We're done! Return the color with alpha so it can be blended onto the
     // render target.
     return vec4(accumulated_color, 1.0 - background_alpha);
@@ -518,4 +538,19 @@ fn sample_transmittance_lut(r: f32, mu: f32) -> vec3<f32> {
     return textureSampleLevel(
         atmosphere_transmittance_texture,
         atmosphere_transmittance_sampler, uv, 0.0).rgb;
+}
+
+/// [MCF] Lumière du soleil qui traverse l'atmosphère jusqu'au point `P` (monde) : transmittance × part visible
+/// du disque. Même calcul que celui fait avant à chaque pas.
+@if(ATMOSPHERE)
+fn sun_transmittance(P: vec3<f32>, L: vec3<f32>, sun_disk_angular_size: f32) -> vec3<f32> {
+    let P_as = (atmosphere.world_to_atmosphere * vec4(P, 1.0)).xyz;
+    let P_clamped = clamp_to_surface(atmosphere, P_as);
+    let r = length(P_clamped);
+    let local_up = normalize(P_clamped);
+    let mu_light = dot(L, local_up);
+
+    let transmittance = sample_transmittance_lut(r, mu_light);
+    let sun_visibility = calculate_visible_sun_ratio(atmosphere, r, mu_light, sun_disk_angular_size);
+    return transmittance * sun_visibility;
 }
