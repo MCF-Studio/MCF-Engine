@@ -18,7 +18,7 @@
 //! Exposition : courbe de l'EV100 selon la hauteur du soleil (déterministe, aucun coût GPU, pas d'histogramme).
 //! Valeurs de référence de la démo : plein midi 15, soleil bas 12, rue éclairée la nuit 4.
 
-use bevy::math::ops;
+use bevy::math::ops::{self, FloatPow};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -168,7 +168,7 @@ pub fn eclat_relatif_lune(phase: f32) -> f32 {
     }
     // Angle de phase : 180° à la nouvelle lune, 0° à la pleine lune.
     let phi = 180.0 * (1.0 - 2.0 * phase.rem_euclid(1.0)).abs();
-    let magnitude = 0.026 * phi + 4.0e-9 * phi.powi(4);
+    let magnitude = 0.026 * phi + 4.0e-9 * phi.squared().squared();
     ops::powf(10.0, -0.4 * magnitude).clamp(0.0, 1.0)
 }
 
