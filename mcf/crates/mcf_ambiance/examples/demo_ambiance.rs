@@ -903,9 +903,11 @@ fn scene_new_york(
         Transform::from_xyz(0.0, 0.0, centre_z),
     ));
     let trottoir = maillages.add(Cuboid::new(TROTTOIR, 0.15, LONGUEUR));
+    // Trottoir à peine humide : à 0,3, le reflet de la sphère des lumières de vitrine faisait une tache ronde
+    // (sans le reflet de la vitrine elle-même, qui viendra avec les reflets de la chaussée).
     let mat_trottoir = materiaux.add(StandardMaterial {
         base_color: Color::srgb(0.30, 0.30, 0.31),
-        perceptual_roughness: 0.3,
+        perceptual_roughness: 0.55,
         ..default()
     });
     for cote in [-1.0_f32, 1.0] {
@@ -997,18 +999,22 @@ fn scene_new_york(
     }
     // Bâtiments : brique ou pierre, vitrines au rez-de-chaussée, fenêtres aux étages, escaliers de secours.
     let fenetre = maillages.add(Rectangle::new(1.2, 1.7));
-    // Fenêtres allumées : 5 à 12 cd/m² (pièce éclairée vue de la rue). À EV 4 (exposition 1 / 19,2), 50 cd/m²
-    // sortaient en blanc saturé et leur bloom voilait toute l'image. Trois niveaux chauds pour casser la grille.
-    let fen_chaudes = [5.0_f32, 8.0, 12.0].map(|force| {
+    // Fenêtres allumées : 8 à 24 cd/m² (pièce éclairée vue de la rue), exposées par la caméra.
+    // Piège Bevy : `emissive_exposure_weight` vaut 0 par défaut, l'émissif est alors une valeur d'AFFICHAGE (50 =
+    // blanc saturé à toute exposition, et un bloom qui voilait toute l'image). Avec 1, il est en cd/m² comme les
+    // lumières : à EV 4 (exposition 1 / 19,2), 24 cd/m² donnent 1,25. Trois niveaux chauds cassent la grille.
+    let fen_chaudes = [8.0_f32, 14.0, 24.0].map(|force| {
         materiaux.add(StandardMaterial {
             base_color: Color::BLACK,
             emissive: LinearRgba::rgb(1.0, 0.72, 0.42) * force,
+            emissive_exposure_weight: 1.0,
             ..default()
         })
     });
     let fen_froide = materiaux.add(StandardMaterial {
         base_color: Color::BLACK,
-        emissive: LinearRgba::rgb(0.75, 0.85, 1.0) * 6.0,
+        emissive: LinearRgba::rgb(0.75, 0.85, 1.0) * 12.0,
+        emissive_exposure_weight: 1.0,
         ..default()
     });
     let fen_eteinte = materiaux.add(StandardMaterial {
@@ -1019,7 +1025,8 @@ fn scene_new_york(
     let vitrine = maillages.add(Rectangle::new(3.2, 2.4));
     let mat_vitrine = materiaux.add(StandardMaterial {
         base_color: Color::BLACK,
-        emissive: LinearRgba::rgb(1.0, 0.80, 0.55) * 14.0,
+        emissive: LinearRgba::rgb(1.0, 0.80, 0.55) * 22.0,
+        emissive_exposure_weight: 1.0,
         ..default()
     });
     let palier = maillages.add(Cuboid::new(1.1, 0.06, 3.0));
