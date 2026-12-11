@@ -1,6 +1,22 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 19 h 05, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 20 h 00, heure du PC)
 
-## 2026-12-11, ≈ 19 h 05 — Engine — À LIRE EN PREMIER
+## 2026-12-11, ≈ 20 h 00 — Engine — À LIRE EN PREMIER
+
+- **CI de #198 verte** (Linux, cargo deny ; Windows sauté). Pile #193 à #198 encore ouverte, toutes MERGEABLE :
+  Aroun fusionne dans l'ordre #196, #193, #194, #195, #197, #198. Conflit de #198 après coup → rebase sur main,
+  contenu des `[bevy-patch]` inchangé.
+- **Spec « cycle jour / nuit + brume dans le jeu » : PR #199** (docs, branche `docs/spec-cycle-jeu`, worktree
+  `G:\MCF-Engine-wt\spec-cycle-jeu`, fichier `mcf/docs/cycle-jour-nuit-jeu.md`). Envoyée à Boss et Game. Fusion
+  avec la pile. Message proposé `HeureMonde { secondes_jeu: u64, vitesse: u16 }` (serveur, 1/min) ; Game répond
+  avec ses écarts.
+- **Décisions de Boss (≈ 19 h 55)** : lot 3e `QualiteAmbiance { Haut, Bas }` OUI (bascule à chaud, jeu + éditeur),
+  **après** la fusion de la pile ; réglage Bas par défaut tant que le cycle n'est pas mesuré. Créneau « planche des
+  8 heures + coût du cycle » donné par Boss après la fusion et quand la mémoire du PC remonte.
+- **Tâche en cours** : depuis origin/main (#188 y est), trouver la cause de la mémoire du processus 0,45 → 0,85 Gio
+  avec les sondes de reflet (`mcf_ambiance::sondes`, 5 sondes, cubes ≈ 10 Mo), corriger si c'est simple. Lecture du
+  code d'abord ; build ou mesure seulement au signal de Boss (mémoire du PC basse).
+
+## 2026-12-11, ≈ 19 h 05 — Engine
 
 - **Brume ≤ 1,5 ms : TENU dans les deux scènes avec `--brume-demi`.** **PR #198** ouverte (branche
   `ambiance/brume-budget`, sommet c1b212b41, basée sur main 33d9ad68b). Ville (moyenne / p99 / pic, ms) : main
