@@ -172,7 +172,13 @@ dans le dossier de l'exe croisé) : le commit est 299684c3a.
   `--sondes oui|non` (oui dans `ny`), 5 sondes de 22 × 24 × 44 m, `--reflets` à `aucun` par défaut.
   Planche llvmpipe : `I:\Aa_MCF_Studio\serveur-build-sauvegarde\sorties\sondes\planche-sondes-v3.png`. À juger :
   trottoirs mouillés (0,55) teintés rose / bleu sur toute leur longueur (néons proches du point de capture).
-  Coût GPU : PAS MESURÉ (serveur en llvmpipe) → créneau de Boss.
+  **Coût mesuré** (2026-12-11, RTX 3060 Ti, 1080p, `ny`, 30 s, exe 6482405d, mesures avec le focus complet
+  seulement) : rendu GPU 1,382 → 1,626 ms en moyenne (+0,24 ms ; p99 2,288 → 2,475), passe opaque 0,460 → 0,645 ms.
+  Les autres passes ne changent pas. Données : `I:\cargo-cibles\lumiere-sondes\mesures*`. **Point ouvert** : mémoire
+  du processus 0,45 → 0,85 Gio avec les sondes, cause pas trouvée (cubes ≈ 10 Mo).
+- **Plus tard (avis d'Aroun : « assez réaliste, on peaufinera »)** : trottoir mouillé (0,55) teinté rose uni sur
+  toute sa longueur, façades sèches teintées par la sonde. Pistes : points de capture au centre de la chaussée à
+  1,5 m, loin des néons ; sondes plus petites avec fondu ; pas d'apport de la sonde au-dessus d'une rugosité seuil.
 
 - **Reflets écran (SSR) de Bevy 0.20** (essai, refusé) : `--reflets ssr|aucun` (défaut `aucun`). Le SSR de
   Bevy exige le **rendu différé** (`DefaultOpaqueRendererMethod::deferred()`), donc **pas de MSAA** : SMAA à la
