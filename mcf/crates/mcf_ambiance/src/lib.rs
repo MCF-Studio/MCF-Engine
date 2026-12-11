@@ -2,6 +2,8 @@
 //!
 //! Soleil bas, rayons et brume (étape 2 de C-2026-12-11-LUMIERE) : [`brume`].
 //!
+//! Cycle jour / nuit (étape 3, lot 3a) : heure du monde, soleil et lune, calcul pur sans rendu ([`cycle`]).
+//!
 //! Rue mouillée (#188, étape A) : sondes de reflet posables ([`sondes`]).
 //!
 //! Étape A2 (provisoire) : particules maison ([`particules`]) et air chaud ([`particules::chaleur`]).
@@ -15,6 +17,7 @@
 
 #[cfg(feature = "rendu")]
 pub mod brume;
+pub mod cycle;
 pub mod lumieres;
 pub mod particules;
 #[cfg(feature = "rendu")]
