@@ -1,7 +1,7 @@
 # Cycle jour / nuit + brume dans le jeu — spec courte
 
-État : **proposition d'Engine, 2026-12-11, validée par Boss le même jour** (§ 4, § 8) ; protocole et code du jeu :
-à valider par Game. Demande : Boss, après la PR #198. Le moteur fournit les briques ; le jeu possède l'horloge.
+État : **proposition d'Engine, 2026-12-11, validée par Boss le même jour** (§ 4, § 8) ; relue par Game (6 écarts
+intégrés le même jour, à relire par Game). Demande : Boss, après la PR #198. Le moteur fournit les briques ; le jeu possède l'horloge.
 
 Types cités : PR #193 à #197 (`mcf_ambiance::cycle`, `fichier`, `lumieres`, éditeur) et PR #198 (brume en
 demi-résolution, deux `[bevy-patch]`). Tant qu'elles ne sont pas fusionnées, les chemins renvoient aux branches
@@ -23,12 +23,17 @@ demi-résolution, deux `[bevy-patch]`). Tant qu'elles ne sont pas fusionnées, l
 
 ## 2. Qui remplit `HeureDuMonde` (proposition, protocole = Game)
 
-Décision G-54 (Aroun, 2026-12-11) : **1 jour de jeu = 48 min réelles** (× 30), heure commune à tout le serveur.
+Décision G-54 (Aroun, 2026-12-11) : **1 jour de jeu = 48 min réelles** (× 30), heure commune à tout le serveur ;
+**8 h au démarrage** ; transitions nuit 19 h → 21 h, jour 5 h → 7 h ; l'admin décale l'heure (doc 13 du jeu).
 
 - **Le serveur seul possède l'horloge.** Il la calcule depuis l'horloge réelle :
   `secondes_jeu = secondes_origine + (maintenant − instant_origine) × vitesse`. `secondes_origine`,
-  `instant_origine` et `vitesse` sont gardés en base : un redémarrage ne remet pas l'heure à zéro.
-- **Message** (nouveau, dans `noyau/src/protocole.rs`, `VERSION_PROTOCOLE` incrémentée) :
+  `instant_origine` et `vitesse` sont gardés en base : un redémarrage ne remet pas l'heure à zéro. Une ligne par
+  monde, migration versionnée dans `rtl_persistance`. À la création du monde : `secondes_origine` = 28 800 (8 h du
+  jour 0). `instant_origine` et `maintenant` viennent de l'horloge de PostgreSQL (`now()`), jamais de celle de
+  l'instance : l'heure reste la même avec N instances du serveur.
+- **Message** (nouveau, dans `noyau/src/protocole.rs`) : `VERSION_PROTOCOLE` (définie dans `rtl_jeton_proto`,
+  réexportée par `protocole.rs`) passe à la **version suivante** libre au moment de la fusion. Contenu :
   `HeureMonde { secondes_jeu: u64, vitesse: u16 }`. 10 octets. `vitesse` = 30 en jeu normal, 0 = heure figée.
   Le client en tire `jour = secondes_jeu / 86 400` et `heure = (secondes_jeu % 86 400) / 3 600`.
 - **Fréquence** : à l'accueil (juste après `Bienvenue`), puis **1 fois par minute** (doc 26 § 6.3), et tout de suite
@@ -38,7 +43,8 @@ Décision G-54 (Aroun, 2026-12-11) : **1 jour de jeu = 48 min réelles** (× 30)
 - Nom : ne pas confondre avec `Bienvenue::ambiance` (empreinte des **données d'ambiance** du doc 26 § 3.2 : PNJ,
   circulation). Le message s'appelle `HeureMonde`, pas « ambiance ».
 - Avant le 1er message : pas de ressource `HeureDuMonde` → le cycle ne tourne pas. Le jeu garde l'écran de
-  chargement jusqu'au 1er `HeureMonde`. Aucune heure inventée par le client.
+  chargement jusqu'au 1er `HeureMonde`, **10 s au plus** ; après, erreur claire (« pas d'heure du serveur ») et
+  retour au menu, pas d'attente sans fin. Aucune heure inventée par le client.
 
 ## 3. Réglages par défaut du jeu (fichier d'ambiance)
 
@@ -50,6 +56,27 @@ Décision G-54 (Aroun, 2026-12-11) : **1 jour de jeu = 48 min réelles** (× 30)
   lit l'heure du serveur, jamais ce fichier.
 - Réglages à revoir sur la vraie carte (pas encore vus en jeu) : `lune_lux`, plancher de nuit lisible, seuils
   d'allumage, heures de la brume du matin.
+
+## 3 bis. Saisons : question ouverte (doc 13 du jeu, via Boss à Aroun)
+
+À × 30, une année de 365 jours de jeu dure ≈ 12 jours réels : avec `jour` continu, la durée du jour change tous les
+≈ 3 jours réels, et les transitions de G-54 (5-7 h, 19-21 h) ne restent pas vraies (équinoxe : lever ≈ 6 h, coucher
+≈ 18 h à 43,6° N). Règle pas encore décidée.
+
+- **Aujourd'hui, le moteur ne peut pas figer le jour de l'année sans figer la lune** : `calculer` tire la position
+  du soleil (saison), le temps sidéral (étoiles) **et** la phase de la lune du même temps continu
+  `HeureDuMonde::jours_continus()`.
+- **Proposition d'Engine** (lot 3f, petit, après la pile, dans `ReglagesCycle`, section `cycle` du fichier
+  d'ambiance) :
+  - `jour_fixe: Option<f32>` : si présent, la saison (déclinaison du soleil) et le ciel étoilé utilisent ce jour de
+    l'année ; la phase de la lune avance toujours avec le temps continu ;
+  - `decalage_heure_h: f32` : heure du jeu = heure solaire + décalage (comme l'heure d'été). Sans lui, midi est
+    toujours à 12 h, et les transitions restent symétriques autour de midi.
+- **Valeurs qui collent à G-54** (calcul de `lever_coucher`, 43,6° N) : `jour_fixe` = 121 (1er mai), déclinaison
+  15,3°, lever 5,0 h et coucher 19,0 h **solaires** ; avec `decalage_heure_h` = +1 : **lever 6 h, coucher 20 h** du
+  jeu, au milieu des transitions 5-7 h et 19-21 h.
+- En attendant la décision d'Aroun : jour figé à ces valeurs (choix de Game). Champs à défaut absent / 0 : les
+  fichiers version 2 restent lisibles.
 
 ## 4. Réglage graphique « ambiance » : haut / bas
 
@@ -95,12 +122,15 @@ qu'Engine n'a pas trouvé et réglé cette cause (tâche Engine, § 8). Rue moui
 
 ## 7. Ce que Game doit coder
 
-1. Serveur : horloge du monde gardée en base (`secondes_origine`, `instant_origine`, `vitesse`), message
-   `HeureMonde` à l'accueil, chaque minute et après un changement admin.
-2. Protocole : `HeureMonde` dans `noyau/src/protocole.rs`, `VERSION_PROTOCOLE` incrémentée, décodage borné
+1. Serveur : horloge du monde en base (une ligne par monde, migration dans `rtl_persistance`, `now()` de
+   PostgreSQL, 8 h du jour 0 à la création), message `HeureMonde` à l'accueil, chaque minute et après un changement
+   admin.
+2. Protocole : `HeureMonde` dans `noyau/src/protocole.rs`, version suivante de `VERSION_PROTOCOLE`, décodage borné
    (`vitesse` ≤ 3 600, `secondes_jeu` ≤ 2⁵³ pour rester exact en `f64`), ajout aux cibles de fuzzing.
-3. Admin : commande « régler l'heure / figer » dans `rtl_admin_proto`, rôle admin seulement, journal d'audit.
-4. Client : système `Update` qui extrapole et écrit `HeureDuMonde` (§ 2) ; aucune heure avant le 1er message.
+3. Admin : commande « régler l'heure / figer » dans `rtl_admin_proto`, rôle admin seulement, journal d'audit,
+   identifiant de requête (idempotence), bornes (`vitesse` ≤ 3 600, heure dans [0, 24)).
+4. Client : système `Update` qui extrapole et écrit `HeureDuMonde` (§ 2) ; aucune heure avant le 1er message ;
+   délai de 10 s puis erreur claire.
 5. Client : `ambiance/jeu.ambiance.json` lu au lancement (§ 3).
 6. Scène du client : `DirectionalLight` + `SoleilDuCycle`, `DirectionalLight` + `LuneDuCycle`, entité
    `EtoilesDuCycle`, caméra avec `NuitLisibleDuCycle` (hors ville) ou `ExpositionDuCycle` seul ; `AllumageDeNuit`
@@ -115,6 +145,8 @@ qu'Engine n'a pas trouvé et réglé cette cause (tâche Engine, § 8). Rue moui
    d'entités ni de `FogVolume`.
 3. Sondes de reflet : trouver la cause des +0,4 Gio, la régler, mesure avant / après.
 4. Au créneau de Boss : planche des 8 heures et coût GPU du cycle.
+5. Lot 3f (si Boss valide, § 3 bis) : `jour_fixe` et `decalage_heure_h` dans `ReglagesCycle`, tests : lune qui
+   avance avec un jour figé ; lever 6 h / coucher 20 h pour 121 et +1.
 
 ## 9. Permissions et menaces
 
@@ -128,6 +160,8 @@ qu'Engine n'a pas trouvé et réglé cette cause (tâche Engine, § 8). Rue moui
 | Message `HeureMonde` déformé ou énorme | décodage borné (§ 7.2), fuzzing du protocole |
 | Fichier d'ambiance piégé (contenu non fiable) | `FichierAmbiance::lire` : taille bornée, `deny_unknown_fields`, `valider` ; aucun code exécuté |
 | Admin qui abuse (heure figée) | rôle admin requis, journal d'audit |
+| Commande admin rejouée ou absurde | identifiant de requête (idempotence), bornes sur `vitesse` et l'heure |
+| Heures différentes entre N instances du serveur | instants pris sur `now()` de PostgreSQL, une ligne par monde |
 | Écart client / serveur après une coupure | resynchronisation à chaque message, saut si l'écart > 2 min de jeu |
 
 - **Isolation entre joueurs** : le message ne contient aucune donnée propre à un joueur.
