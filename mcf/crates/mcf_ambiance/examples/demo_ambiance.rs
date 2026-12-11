@@ -331,7 +331,8 @@ fn camera(mut commandes: Commands, args: Res<Args>, mut images: ResMut<Assets<Im
             camera.insert((
                 DistanceFog {
                     color: Color::srgb(0.004, 0.0045, 0.006),
-                    falloff: FogFalloff::Exponential { density: 0.012 },
+                    // 0,012 noyait la rue dès 60 m (51 %) : 0,007 garde la profondeur sans voile.
+                    falloff: FogFalloff::Exponential { density: 0.007 },
                     ..default()
                 },
                 // Particules douces : la vapeur s'efface contre la chaussée au lieu de la couper net.
@@ -868,11 +869,12 @@ fn scene_new_york(
     args: Res<Args>,
 ) {
     let avant = args.avant;
-    commandes.insert_resource(ClearColor(Color::srgb(0.010, 0.012, 0.022)));
+    commandes.insert_resource(ClearColor(Color::srgb(0.006, 0.007, 0.013)));
     // Halo de la ville sous un ciel bas : faible, orangé (le défaut de Bevy, 80 cd/m², éclaire comme le jour).
+    // À 0,8, toutes les façades sortaient en brun gris uniforme (image laiteuse) : les lampadaires doivent dominer.
     commandes.insert_resource(GlobalAmbientLight {
         color: Color::srgb(1.0, 0.82, 0.65),
-        brightness: 0.8,
+        brightness: 0.2,
         ..default()
     });
     commandes.spawn((
@@ -995,14 +997,18 @@ fn scene_new_york(
     }
     // Bâtiments : brique ou pierre, vitrines au rez-de-chaussée, fenêtres aux étages, escaliers de secours.
     let fenetre = maillages.add(Rectangle::new(1.2, 1.7));
-    let fen_chaude = materiaux.add(StandardMaterial {
-        base_color: Color::BLACK,
-        emissive: LinearRgba::rgb(1.0, 0.72, 0.42) * 50.0,
-        ..default()
+    // Fenêtres allumées : 5 à 12 cd/m² (pièce éclairée vue de la rue). À EV 4 (exposition 1 / 19,2), 50 cd/m²
+    // sortaient en blanc saturé et leur bloom voilait toute l'image. Trois niveaux chauds pour casser la grille.
+    let fen_chaudes = [5.0_f32, 8.0, 12.0].map(|force| {
+        materiaux.add(StandardMaterial {
+            base_color: Color::BLACK,
+            emissive: LinearRgba::rgb(1.0, 0.72, 0.42) * force,
+            ..default()
+        })
     });
     let fen_froide = materiaux.add(StandardMaterial {
         base_color: Color::BLACK,
-        emissive: LinearRgba::rgb(0.75, 0.85, 1.0) * 35.0,
+        emissive: LinearRgba::rgb(0.75, 0.85, 1.0) * 6.0,
         ..default()
     });
     let fen_eteinte = materiaux.add(StandardMaterial {
@@ -1013,7 +1019,7 @@ fn scene_new_york(
     let vitrine = maillages.add(Rectangle::new(3.2, 2.4));
     let mat_vitrine = materiaux.add(StandardMaterial {
         base_color: Color::BLACK,
-        emissive: LinearRgba::rgb(1.0, 0.80, 0.55) * 40.0,
+        emissive: LinearRgba::rgb(1.0, 0.80, 0.55) * 14.0,
         ..default()
     });
     let palier = maillages.add(Cuboid::new(1.1, 0.06, 3.0));
@@ -1090,7 +1096,7 @@ fn scene_new_york(
                 for c in 0..colonnes {
                     let t = tirage(i * 4096 + e * 64 + c, 27);
                     let mat = if t < part_allumee * 0.75 {
-                        fen_chaude.clone()
+                        fen_chaudes[(tirage(i * 4096 + e * 64 + c, 29) * 3.0) as usize % 3].clone()
                     } else if t < part_allumee {
                         fen_froide.clone()
                     } else {

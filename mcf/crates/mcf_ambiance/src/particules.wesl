@@ -102,8 +102,9 @@ fn phase(cos_t: f32) -> f32 {
 }
 
 // Lumières ponctuelles et spots de la grappe du fragment (sans ombre) : luminance d'une particule d'albédo 1
-// (cd/m²). Couleur × intensité de Bevy = candela ; éclairement = I / d² × fin de portée de Bevy ; la bouffée
-// diffuse la moitié de ce qu'elle reçoit, selon la phase.
+// (cd/m²). Couleur × intensité de Bevy = candela ; éclairement = I / d² × fin de portée de Bevy. Une bouffée
+// dense diffuse plusieurs fois : moitié comme une surface mate (E / π), moitié selon la phase. Avec « la moitié
+// de E / π × phase », la vapeur vue de côté sous un lampadaire de 54 lux restait à 5 cd/m² (grise, terne).
 fn lumieres_locales(p: vec3<f32>, frag: vec2<f32>, profondeur: f32) -> vec3<f32> {
     let grappe = view_fragment_cluster_index(frag, profondeur, false);
     let plages = unpack_clusterable_object_index_ranges(grappe);
@@ -128,9 +129,9 @@ fn lumieres_locales(p: vec3<f32>, frag: vec2<f32>, profondeur: f32) -> vec3<f32>
             e = e * (a * a);
         }
         // Angle entre la propagation (lumière → particule) et la vue (particule → caméra).
-        somme = somme + e * phase(dot(-dir, vers_camera));
+        somme = somme + e * (0.5 + 0.5 * phase(dot(-dir, vers_camera)));
     }
-    return somme * (0.5 / 3.14159265);
+    return somme * (1.0 / 3.14159265);
 }
 
 @fragment
