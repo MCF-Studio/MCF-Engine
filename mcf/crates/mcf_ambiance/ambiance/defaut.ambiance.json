@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "cycle": {
     "latitude_deg": 43.6,
     "inclinaison_axe_deg": 23.44,
@@ -40,5 +40,26 @@
       { "hauteur_soleil_deg": 30.0, "ev100": 14.5 },
       { "hauteur_soleil_deg": 50.0, "ev100": 15.0 }
     ]
+  },
+  "etoiles": {
+    "nombre": 4000,
+    "graine": 1,
+    "taille_deg": 0.08,
+    "eclat": 2.0,
+    "scintillement": 0.3,
+    "hauteur_soleil_apparition_deg": -4.0,
+    "hauteur_soleil_pleine_deg": -14.0,
+    "attenuation_pleine_lune": 0.6
+  },
+  "allumage": {
+    "lampadaires_hauteur_soleil_deg": -1.0,
+    "enseignes_hauteur_soleil_deg": 3.0,
+    "ecart_deg": 1.0
+  },
+  "brume_matin": {
+    "maximum": 1.0,
+    "formation_h": 5.0,
+    "dissipation_debut_h": 0.5,
+    "dissipation_fin_h": 3.0
   }
 }

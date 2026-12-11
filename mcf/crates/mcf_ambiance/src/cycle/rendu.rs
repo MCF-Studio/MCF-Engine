@@ -16,8 +16,9 @@
 //! arrive : aucun travail ni aucune détection de changement inutile quand l'heure est figée. L'état du ciel est
 //! publié dans la ressource [`EtatCycle`].
 //!
-//! Limites connues : le disque de la lune est toujours plein (la phase règle seulement son éclairement) ; pas
-//! d'étoiles ni de lampadaires (lot 3c).
+//! Limite connue : le disque de la lune est toujours plein (la phase règle seulement son éclairement). Étoiles,
+//! brume du matin et lampadaires (lot 3c) : [`super::etoiles`], [`super::brume_matin`],
+//! [`crate::lumieres::AllumageDeNuit`].
 
 use bevy::camera::Exposure;
 use bevy::light::SunDisk;
