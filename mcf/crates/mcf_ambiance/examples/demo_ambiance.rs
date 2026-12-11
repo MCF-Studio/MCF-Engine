@@ -236,7 +236,10 @@ fn texture_flaques(images: &mut Assets<Image>, largeur: f32, longueur: f32) -> H
             let caniveau = transition(largeur * 0.5 - 1.4, largeur * 0.5 - 0.2, x.abs());
             let orniere = ORNIERES
                 .iter()
-                .map(|o| (-((x - o) / 0.35).powi(2)).exp())
+                .map(|o| {
+                    let d = (x - o) / 0.35;
+                    ops::exp(-d * d)
+                })
                 .fold(0.0_f32, f32::max);
             let forme = 0.55 * bruit_valeur(x, z, 3.0, 11)
                 + 0.30 * bruit_valeur(x, z, 1.2, 12)
