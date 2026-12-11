@@ -1,6 +1,26 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 10 h 15, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 10 h 55, heure du PC)
 
-## 2026-12-11, ≈ 10 h 15 — Engine — À LIRE EN PREMIER
+## 2026-12-11, ≈ 10 h 55 — Engine — À LIRE EN PREMIER
+
+- **Lot 3d FAIT : PR #197** (`ambiance/cycle-3d`, base `ambiance/cycle-3c`, sommet 4158a68f0). Pile #193 → #194 →
+  #195 → #197, **rien de fusionné**. #197 = DERNIÈRE PR empilée (ordre de Boss). Après chaque fusion : rebaser la
+  suivante sur `origin/main`, puis `gh pr edit N --base main --repo MCF-Studio/MCF-Engine`.
+- Contenu : éditeur, section « Heure du jour » de la fenêtre Météo (`mcf_editor::conception::heure`, cycle coupé
+  par défaut, `MCF_HEURE` / `MCF_JOUR`) ; météo → `soleil_lux` / `lune_lux` du cycle ; démo `--heure`, `--jour`,
+  `--vitesse` (`ny` : ciel physique + `AllumageDeNuit` + pas de sondes ; `aube` : `BrumeDuMatin`) ; correctif
+  `particules::part_au_dessus_horizon` (soleil sous l'horizon = 0 pour la vapeur).
+- Preuves serveur (4158a68f0) : fmt sans écart ; clippy `--all-targets` (ambiance + éditeur) et
+  `--no-default-features --lib --tests` OK ; tests 84 + 100 OK. **Shader des étoiles exécuté** (llvmpipe), aucune
+  erreur. Planche : `I:\cargo-cibles\cycle3d\planche-cycle3d.png` (ny 13 h / 21 h, aube 5 h / 22 h).
+- Pièges vus : le soleil du cycle garde 130 klx sous l'horizon (ciel du crépuscule) → tout ce qui lit
+  `DirectionalLight` sans l'atmosphère de Bevy (particules, caméras des sondes) le voit en plein ; sondes = une
+  capture, ne suivent pas l'heure ; `f32::sin` interdit par clippy (`ops::sin`). Éditeur PAS essayé à l'écran.
+- **Reste du point (2)** : planche des 8 heures (`ny --heure 5`, 7, 10, 13, 18, 19.5, 21, 0) et coût GPU au
+  créneau de Boss (`mesurer-discret.ps1`), essai de l'éditeur à l'écran.
+- **Suite (ordre de Boss 10 h 20)** : rien fusionné → **point (3) : brume volumétrique ≤ 1,5 ms**, nouvelle
+  branche depuis `origin/main` (PAS sur la pile), dans un worktree neuf (le worktree `lumiere` porte la pile).
+
+## 2026-12-11, ≈ 10 h 15 — Engine
 
 - **Lot 3c FAIT : PR #195 ouverte**, empilée sur #194 (base `ambiance/cycle-3b`), elle-même sur #193. Branche
   `ambiance/cycle-3c` (worktree `G:\MCF-Engine-wt\lumiere`), 3 commits, dernier 7531b218c (doc), code 33ea392c4.
