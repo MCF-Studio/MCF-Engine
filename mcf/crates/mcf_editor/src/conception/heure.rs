@@ -17,8 +17,9 @@
 use bevy::{camera::Exposure, camera::visibility::RenderLayers, light::CascadeShadowConfig, prelude::*};
 use bevy_egui::egui;
 use mcf_ambiance::cycle::{
-    EtatCycle, HeureDuMonde, ReglagesCycle, lever_coucher,
+    EtatCycle, HeureDuMonde, ReglagesCycle,
     etoiles::EtoilesDuCycle,
+    lever_coucher,
     lumiere::ReglagesLumiereCycle,
     rendu::{DISQUE_LUNE, ExpositionDuCycle, LuneDuCycle, SoleilDuCycle},
 };
@@ -80,7 +81,10 @@ impl Plugin for HeurePlugin {
                 OnEnter(crate::moteur::Module::Carte),
                 heure_de_depart.in_set(crate::moteur::Preparation::Principale),
             )
-            .add_systems(Update, (avancer, synchroniser).chain().in_set(crate::moteur::CARTE));
+            .add_systems(
+                Update,
+                (avancer, synchroniser).chain().in_set(crate::moteur::CARTE),
+            );
     }
 }
 
@@ -326,7 +330,10 @@ pub fn section(
     if let Some(e) = etat {
         lignes.push((
             "Soleil",
-            format!("{:+.1}° · azimut {:.0}°", e.soleil.hauteur_deg, e.soleil.azimut_deg),
+            format!(
+                "{:+.1}° · azimut {:.0}°",
+                e.soleil.hauteur_deg, e.soleil.azimut_deg
+            ),
         ));
         lignes.push((
             "Lune",
@@ -411,10 +418,7 @@ mod tests {
                 Transform::default(),
             ))
             .id();
-        let camera = app
-            .world_mut()
-            .spawn((Vue::Perspective, Exposure::SUNLIGHT))
-            .id();
+        let camera = app.world_mut().spawn((Vue::Perspective, Exposure::SUNLIGHT)).id();
         app.world_mut().spawn((Vue::Plan, Exposure::SUNLIGHT));
         (app, soleil, camera)
     }
@@ -435,7 +439,10 @@ mod tests {
         assert!(w.get::<ExpositionDuCycle>(camera).is_some());
         assert_eq!(w.query::<&ExpositionDuCycle>().iter(w).count(), 1, "Plan exclu");
         assert_eq!(w.query::<&LuneDuCycle>().iter(w).count(), 1);
-        assert_eq!(w.query::<(&LuneDuCycle, &CascadeShadowConfig)>().iter(w).count(), 1);
+        assert_eq!(
+            w.query::<(&LuneDuCycle, &CascadeShadowConfig)>().iter(w).count(),
+            1
+        );
         assert_eq!(w.query::<&EtoilesDuCycle>().iter(w).count(), 1);
         // Une seconde image ne double rien ; l'heure du panneau passe dans la ressource.
         w.resource_mut::<PanneauHeure>().heure.heure = 21.5;
@@ -447,7 +454,9 @@ mod tests {
 
         // Le cycle (simulé) avait tourné le soleil et changé l'exposition : couper remet l'état fixe.
         w.get_mut::<Transform>(soleil).expect("Transform").rotation = Quat::from_rotation_x(1.0);
-        w.get_mut::<DirectionalLight>(soleil).expect("lumière").shadow_maps_enabled = false;
+        w.get_mut::<DirectionalLight>(soleil)
+            .expect("lumière")
+            .shadow_maps_enabled = false;
         w.get_mut::<Exposure>(camera).expect("Exposure").ev100 = 4.0;
         w.resource_mut::<PanneauHeure>().actif = false;
         app.update();
@@ -455,11 +464,20 @@ mod tests {
         assert!(w.get_resource::<HeureDuMonde>().is_none());
         assert!(w.get::<SoleilDuCycle>(soleil).is_none());
         assert!(w.get::<ExpositionDuCycle>(camera).is_none());
-        assert_eq!(w.get::<Exposure>(camera).expect("Exposure").ev100, Exposure::SUNLIGHT.ev100);
+        assert_eq!(
+            w.get::<Exposure>(camera).expect("Exposure").ev100,
+            Exposure::SUNLIGHT.ev100
+        );
         let l = *w.get::<DirectionalLight>(soleil).expect("lumière");
         assert!(l.shadow_maps_enabled && l.illuminance == 130_000.0);
-        let attendue = super::super::soleil(super::super::HAUTEUR_SOLEIL_DEG, super::super::AZIMUT_SOLEIL_DEG);
-        assert!(w.get::<Transform>(soleil).expect("Transform").rotation.abs_diff_eq(attendue, 1e-6));
+        let attendue =
+            super::super::soleil(super::super::HAUTEUR_SOLEIL_DEG, super::super::AZIMUT_SOLEIL_DEG);
+        assert!(
+            w.get::<Transform>(soleil)
+                .expect("Transform")
+                .rotation
+                .abs_diff_eq(attendue, 1e-6)
+        );
         assert_eq!(w.query::<&LuneDuCycle>().iter(w).count(), 0);
         assert_eq!(w.query::<&EtoilesDuCycle>().iter(w).count(), 0);
     }

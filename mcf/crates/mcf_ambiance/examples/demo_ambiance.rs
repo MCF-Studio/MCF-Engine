@@ -259,7 +259,11 @@ impl Args {
                 "--jour" => a.jour = nombre::<u32>(&valeur("--jour")?)?.min(100_000),
                 "--vitesse" => {
                     let v = nombre::<f32>(&valeur("--vitesse")?)?;
-                    a.vitesse = if v.is_finite() { v.clamp(0.0, 10_000.0) } else { 0.0 };
+                    a.vitesse = if v.is_finite() {
+                        v.clamp(0.0, 10_000.0)
+                    } else {
+                        0.0
+                    };
                 }
                 autre => return Err(format!("option inconnue : {autre}")),
             }

@@ -20,8 +20,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::light::atmosphere::ScatteringMedium;
 use bevy::light::light_consts::lux;
 use bevy::light::{
-    Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfig, CascadeShadowConfigBuilder, FogVolume, SunDisk,
-    VolumetricFog, VolumetricLight,
+    Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfig, CascadeShadowConfigBuilder, FogVolume,
+    SunDisk, VolumetricFog, VolumetricLight,
 };
 use bevy::math::ops;
 use bevy::mesh::{Indices, PrimitiveTopology};
