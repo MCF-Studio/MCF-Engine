@@ -1,7 +1,7 @@
 # Cycle jour / nuit + brume dans le jeu — spec courte
 
-État : **proposition d'Engine, 2026-12-11**, à valider par Boss (décisions transverses) et Game (protocole, code du
-jeu). Demande : Boss, après la PR #198. Le moteur fournit les briques ; le jeu possède l'horloge.
+État : **proposition d'Engine, 2026-12-11, validée par Boss le même jour** (§ 4, § 8) ; protocole et code du jeu :
+à valider par Game. Demande : Boss, après la PR #198. Le moteur fournit les briques ; le jeu possède l'horloge.
 
 Types cités : PR #193 à #197 (`mcf_ambiance::cycle`, `fichier`, `lumieres`, éditeur) et PR #198 (brume en
 demi-résolution, deux `[bevy-patch]`). Tant qu'elles ne sont pas fusionnées, les chemins renvoient aux branches
@@ -64,7 +64,9 @@ Décision G-54 (Aroun, 2026-12-11) : **1 jour de jeu = 48 min réelles** (× 30)
 
 Le changement de réglage se fait à chaud : ajouter / retirer les composants de la caméra et les boîtes. Proposition
 d'Engine : une ressource `mcf_ambiance::QualiteAmbiance { Haut, Bas }` qui fait ce changement dans le moteur
-(lot 3e, petit), pour que le jeu et l'éditeur ne le codent pas deux fois. À valider par Boss.
+(lot 3e, petit), pour que le jeu et l'éditeur ne le codent pas deux fois. **Validé par Boss (2026-12-11)** : bascule
+à chaud, jeu + éditeur, après la fusion de la pile #193 à #198. **Bas par défaut** tant que le cycle n'est pas
+mesuré ; Haut par défaut quand la mesure du cycle tient le budget (décision de Boss).
 
 ## 5. Coût mesuré (brut)
 
@@ -109,7 +111,7 @@ qu'Engine n'a pas trouvé et réglé cette cause (tâche Engine, § 8). Rue moui
 ## 8. Ce que fait Engine
 
 1. Régler le conflit de #198 après les fusions, si besoin (contenu des `[bevy-patch]` inchangé).
-2. Lot 3e (si Boss valide) : `QualiteAmbiance { Haut, Bas }` dans le moteur, test : bascule à chaud sans fuite
+2. Lot 3e (validé, après la fusion de la pile) : `QualiteAmbiance { Haut, Bas }` dans le moteur, test : bascule à chaud sans fuite
    d'entités ni de `FogVolume`.
 3. Sondes de reflet : trouver la cause des +0,4 Gio, la régler, mesure avant / après.
 4. Au créneau de Boss : planche des 8 heures et coût GPU du cycle.
