@@ -7,6 +7,7 @@
 
 mod affichage;
 pub mod bibliotheque;
+mod brume_editeur;
 mod camera;
 mod conduite;
 mod enseignes;

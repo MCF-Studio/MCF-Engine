@@ -156,13 +156,19 @@ qu'Engine n'a pas trouvé et réglé cette cause (tâche Engine, § 8). Rue moui
    `EtoilesDuCycle`, caméra avec `NuitLisibleDuCycle` (hors ville) ou `ExpositionDuCycle` seul ; `AllumageDeNuit`
    sur les lampadaires et enseignes de la carte ; `BrumeDuMatin` sur les zones choisies (vallées, côte).
 7. Menu graphique : réglage « ambiance » haut / bas (§ 4), par défaut **bas** tant que le cycle n'est pas mesuré.
+   Moteur (lot 3e) : insérer `mcf_ambiance::qualite::QualiteAmbiance`, marquer la caméra `CameraAmbiance` et le
+   soleil `SoleilAmbiance`, ne pas poser `VolumetricFog` ni `VolumetricLight` soi-même.
 8. Gameplay qui dépend de l'heure (feux, densités, scripts `jeu.heure_du_monde()`) : lire l'heure du **serveur**.
 
 ## 8. Ce que fait Engine
 
 1. Régler le conflit de #198 après les fusions, si besoin (contenu des `[bevy-patch]` inchangé).
 2. Lot 3e (validé, après la fusion de la pile) : `QualiteAmbiance { Haut, Bas }` dans le moteur, test : bascule à chaud sans fuite
-   d'entités ni de `FogVolume`.
+   d'entités ni de `FogVolume`. **Codé** (branche `ambiance/cycle-3e`) : `mcf_ambiance::qualite` — le jeu insère
+   la ressource et marque sa caméra (`CameraAmbiance`) et son soleil (`SoleilAmbiance`) ; le moteur pose / retire
+   `VolumetricFog` (pas 32) + `VolumetricFogHalfResolution` et `VolumetricLight` ; `BrumeDuMatin` ne pose aucun
+   `FogVolume` en Bas. Sans la ressource : rien n'est touché. Éditeur : case « Brume haute qualité » (Météo →
+   Heure du jour, cycle actif), nappe de brume du matin de 800 m qui suit la caméra 3D.
 3. Sondes de reflet : trouver la cause des +0,4 Gio, la régler, mesure avant / après.
 4. Au créneau de Boss : planche des 8 heures et coût GPU du cycle.
 5. Lot 3f (validé par Boss, après la pile, avec le lot 3e ; § 3 bis) : `jour_fixe` et `decalage_heure_h` dans `ReglagesCycle`, tests : lune qui
