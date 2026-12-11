@@ -10,7 +10,7 @@
 - Commit c532f5e60 (branche `ambiance/brume-budget`, poussée) : tableau dans ambiance.md + script
   `mcf/tools/mesure/mesures-brume.ps1` (8 mesures, contrôle mémoire < 1 Go = arrêt). Toujours **pas de PR**.
 - 2e créneau demandé à Boss (4 mesures ville, ≈ 3 min, mémoire libre > 3 Go de préférence). Au signal : lancer le
-  script avec seulement `'ville'` dans la liste des scènes (copie dans le scratchpad), puis compléter le tableau,
+  script avec seulement `'ville'` dans la liste des scènes (`G:\MCF-Engine-wt\brume\mcf\tools\mesure\mesures-brume.ps1`), puis compléter le tableau,
   réécrire les messages des 2 commits `[bevy-patch]` avec les chiffres (rebase, push forcé), PR vers main, compte
   rendu à Boss. Pile #193-#197 : attend toujours Aroun (Boss lui redemande).
 
