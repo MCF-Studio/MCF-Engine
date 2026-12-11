@@ -23,7 +23,7 @@ pub struct RoueVisuelle(pub usize);
 /// au centre de la roue), collision `<nom>-col`. Les noms `…Roue_FL|FR|RL|RR` sont aussi acceptés (deux essieux).
 /// Feux (section 4) : maillages `CLIGNOTANT_*`, `PHARE_*`, `FEU_*`, allumés selon [`Feux`] ; couleur allumée =
 /// émissif du modèle, luminance = celle d'un feu réel ([`RoleFeu::luminance_cd_m2`]). Lumière des phares : spots
-/// sur `SOCK_LUMIERE_PHARE_<G|D>`.
+/// sur `SOCK_LUMIERE_PHARE_<G|D|CENTRE>`.
 ///
 /// La position des roues vient de la fiche (la vérité de la physique) ; un écart avec le modèle de plus de
 /// 3 cm est signalé dans le journal.
@@ -156,7 +156,10 @@ fn construire(
                 }
                 continue;
             }
-            if matches!(nom.as_str(), "SOCK_LUMIERE_PHARE_G" | "SOCK_LUMIERE_PHARE_D") {
+            if matches!(
+                nom.as_str(),
+                "SOCK_LUMIERE_PHARE_G" | "SOCK_LUMIERE_PHARE_D" | "SOCK_LUMIERE_PHARE_CENTRE"
+            ) {
                 commandes.spawn((
                     PhareLumiere { vehicule: racine },
                     SpotLight {

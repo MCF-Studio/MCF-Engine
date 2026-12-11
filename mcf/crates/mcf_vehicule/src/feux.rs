@@ -65,7 +65,8 @@ pub enum RoleFeu {
 }
 
 impl RoleFeu {
-    /// Rôle d'un nœud du modèle d'après son nom exact.
+    /// Rôle d'un nœud du modèle d'après son nom exact. Phares et feux arrière : suffixe `_G`, `_D` ou `_CENTRE`
+    /// (feu unique, une moto par exemple) ; clignotants : `_G` ou `_D` seulement.
     pub fn du_nom(nom: &str) -> Option<Self> {
         let cote = |s: &str| match s {
             "G" => Some(true),
@@ -84,14 +85,11 @@ impl RoleFeu {
         } else if let Some(c) = nom.strip_prefix("FEU_POSITION_AR_") {
             (Self::Position, c)
         } else if let Some(c) = nom.strip_prefix("FEU_STOP_") {
-            if c == "CENTRE" {
-                return Some(Self::Stop);
-            }
             (Self::Stop, c)
         } else {
             (Self::Recul, nom.strip_prefix("FEU_RECUL_")?)
         };
-        cote(c).map(|_| role)
+        (c == "CENTRE" || cote(c).is_some()).then_some(role)
     }
 
     /// Luminance du feu allumé (cd/m²), ordre de grandeur des feux réels. La couleur vient du modèle.
@@ -208,6 +206,13 @@ mod tests {
         assert_eq!(RoleFeu::du_nom("FEU_RECUL_G"), Some(RoleFeu::Recul));
         assert_eq!(RoleFeu::du_nom("FEU_RECUL_G.001"), None);
         assert_eq!(RoleFeu::du_nom("SOCK_LUMIERE_PHARE_G"), None);
+        // Feux uniques (moto) : suffixe _CENTRE, sauf pour les clignotants (toujours par paire).
+        assert_eq!(RoleFeu::du_nom("PHARE_CENTRE"), Some(RoleFeu::Phare));
+        assert_eq!(RoleFeu::du_nom("FEU_POSITION_AR_CENTRE"), Some(RoleFeu::Position));
+        assert_eq!(RoleFeu::du_nom("FEU_RECUL_CENTRE"), Some(RoleFeu::Recul));
+        assert_eq!(RoleFeu::du_nom("CLIGNOTANT_AR_CENTRE"), None);
+        assert_eq!(RoleFeu::du_nom("PHARE_CENTRE.001"), None);
+        assert_eq!(RoleFeu::du_nom("PHARE_"), None);
     }
 
     #[test]
