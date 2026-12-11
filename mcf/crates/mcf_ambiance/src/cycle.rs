@@ -203,8 +203,8 @@ pub fn calculer(heure: &HeureDuMonde, reglages: &ReglagesCycle) -> EtatCycle {
     let heure_solaire = t.rem_euclid(1.0) * f64::from(HEURES_PAR_JOUR);
     let ah_soleil = (heure_solaire - 12.0) / f64::from(HEURES_PAR_JOUR) * TAU;
 
-    let phase = (f64::from(finie_ou(reglages.phase_lune_origine, 0.0)) + t / reglages.mois_lunaire())
-        .rem_euclid(1.0);
+    let phase =
+        (f64::from(finie_ou(reglages.phase_lune_origine, 0.0)) + t / reglages.mois_lunaire()).rem_euclid(1.0);
     let lambda_lune = lambda_soleil + TAU * phase;
     let (ad_lune, dec_lune) = equatoriales(lambda_lune, inclinaison);
     // Temps sidéral commun : angle horaire = temps sidéral − ascension droite.
@@ -225,7 +225,7 @@ pub fn lever_coucher(jour: u32, reglages: &ReglagesCycle) -> Option<(f32, f32)> 
     // Déclinaison prise à midi : elle change de moins de 0,5° par jour.
     let t = f64::from(jour) + 0.5;
     let depuis_equinoxe = t - f64::from(finie_ou(reglages.jour_equinoxe, 79.5));
-    let lambda =TAU * (depuis_equinoxe / reglages.jours_par_an()).rem_euclid(1.0);
+    let lambda = TAU * (depuis_equinoxe / reglages.jours_par_an()).rem_euclid(1.0);
     let (_, dec) = equatoriales(lambda, reglages.inclinaison());
     let cos_h0 = -reglages.latitude().tan() * dec.tan();
     if !(-1.0..=1.0).contains(&cos_h0) {
@@ -244,8 +244,7 @@ fn equatoriales(lambda: f64, inclinaison: f64) -> (f64, f64) {
 
 /// Équatoriales → horizontales : hauteur et azimut (depuis le nord, sens horaire) en degrés.
 fn horizontales(angle_horaire: f64, declinaison: f64, latitude: f64) -> PositionAstre {
-    let sin_h = latitude.sin() * declinaison.sin()
-        + latitude.cos() * declinaison.cos() * angle_horaire.cos();
+    let sin_h = latitude.sin() * declinaison.sin() + latitude.cos() * declinaison.cos() * angle_horaire.cos();
     let hauteur = sin_h.clamp(-1.0, 1.0).asin();
     // Azimut compté depuis le sud vers l'ouest, puis + 180° : depuis le nord, sens horaire.
     let depuis_sud = angle_horaire
@@ -305,13 +304,14 @@ mod tests {
         let c = soleil(EQUINOXE, 18.0);
         assert!(proche(c.hauteur_deg, 0.0, 0.15), "{c:?}");
         assert!(proche(c.azimut_deg, 270.0, 0.15), "{c:?}");
-        let (lever, coucher) = lever_coucher(EQUINOXE, &ReglagesCycle::default()).unwrap();
+        let (lever, coucher) =
+            lever_coucher(EQUINOXE, &ReglagesCycle::default()).expect("lever à l'équinoxe");
         assert!(proche(lever, 6.0, 0.02) && proche(coucher, 18.0, 0.02));
     }
 
     #[test]
     fn journee_d_ete_plus_longue() {
-        let (lever, coucher) = lever_coucher(SOLSTICE_ETE, &ReglagesCycle::default()).unwrap();
+        let (lever, coucher) = lever_coucher(SOLSTICE_ETE, &ReglagesCycle::default()).expect("lever en été");
         // Toulouse, solstice d'été, sans réfraction : ≈ 15 h 20 de jour.
         assert!(proche(coucher - lever, 15.3, 0.15), "{lever} {coucher}");
         let s = soleil(SOLSTICE_ETE, lever);
@@ -326,10 +326,7 @@ mod tests {
             for ecart in [1.0_f32, 3.0, 5.5, 9.0] {
                 let matin = soleil(jour, 12.0 - ecart);
                 let soir = soleil(jour, 12.0 + ecart);
-                assert!(
-                    proche(matin.hauteur_deg, soir.hauteur_deg, 0.5),
-                    "{jour} {ecart}"
-                );
+                assert!(proche(matin.hauteur_deg, soir.hauteur_deg, 0.5), "{jour} {ecart}");
                 assert!(
                     proche(matin.azimut_deg + soir.azimut_deg, 360.0, 1.0),
                     "{jour} {ecart} {matin:?} {soir:?}"
@@ -402,7 +399,7 @@ mod tests {
                     .abs()
                     .total_cmp(&(b.1.phase_lune - 0.5).abs())
             })
-            .unwrap()
+            .expect("365 jours")
             .0;
         let minuit = calculer(
             &HeureDuMonde {
@@ -446,7 +443,7 @@ mod tests {
                     (h, calculer(&HeureDuMonde { jour, heure: h }, &reglages).lune)
                 })
                 .max_by(|a, b| a.1.hauteur_deg.total_cmp(&b.1.hauteur_deg))
-                .unwrap()
+                .expect("1 440 minutes")
                 .0
         };
         let mut retard = passage(101) - passage(100);
@@ -458,29 +455,11 @@ mod tests {
 
     #[test]
     fn heure_normalisee_et_avancer() {
-        let h = HeureDuMonde {
-            jour: 3,
-            heure: 25.5,
-        }
-        .normalisee();
+        let h = HeureDuMonde { jour: 3, heure: 25.5 }.normalisee();
         assert_eq!(h, HeureDuMonde { jour: 4, heure: 1.5 });
-        let h = HeureDuMonde {
-            jour: 3,
-            heure: -1.0,
-        }
-        .normalisee();
-        assert_eq!(
-            h,
-            HeureDuMonde {
-                jour: 2,
-                heure: 23.0
-            }
-        );
-        let h = HeureDuMonde {
-            jour: 0,
-            heure: -5.0,
-        }
-        .normalisee();
+        let h = HeureDuMonde { jour: 3, heure: -1.0 }.normalisee();
+        assert_eq!(h, HeureDuMonde { jour: 2, heure: 23.0 });
+        let h = HeureDuMonde { jour: 0, heure: -5.0 }.normalisee();
         assert_eq!(h, HeureDuMonde { jour: 0, heure: 0.0 });
         assert_eq!(
             HeureDuMonde {
@@ -488,10 +467,7 @@ mod tests {
                 heure: f32::NAN
             }
             .normalisee(),
-            HeureDuMonde {
-                jour: 7,
-                heure: 12.0
-            }
+            HeureDuMonde { jour: 7, heure: 12.0 }
         );
 
         let mut h = HeureDuMonde {
