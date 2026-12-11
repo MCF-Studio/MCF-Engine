@@ -9,6 +9,7 @@
 //! Règle du chantier : pas de matériau modifié à chaque image, pas d'allocation par image. Ici, seules l'intensité
 //! et la couleur d'une lumière changent.
 
+pub mod lumieres;
 pub mod particules;
 
 use bevy::math::ops;
@@ -57,7 +58,7 @@ impl Default for LumiereVacillante {
 }
 
 /// Mélangeur 32 bits (splitmix) : graine → nombre pseudo-aléatoire stable sur toutes les plateformes.
-fn melange(mut x: u64) -> u64 {
+pub(crate) fn melange(mut x: u64) -> u64 {
     x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
     x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -120,6 +121,8 @@ impl Plugin for McfAmbiancePlugin {
     fn build(&self, app: &mut App) {
         #[cfg(feature = "rendu")]
         app.add_systems(Update, faire_vaciller);
+        #[cfg(feature = "rendu")]
+        lumieres::construire(app);
         #[cfg(not(feature = "rendu"))]
         let _ = app;
     }
