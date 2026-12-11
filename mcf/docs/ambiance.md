@@ -1,5 +1,15 @@
 # Ambiance : lumière, particules, feu (chantier E-9)
 
+## Direction artistique (Aroun, 2026-12-11, transmise par Boss)
+
+> « Les persos, les véhicules, etc. : on ne vise pas le photo-réaliste, mais des choses propres. L'ENVIRONNEMENT,
+> par contre : le plus réaliste possible. On veut des vues de villes et de paysages qui font plaisir à voir, avec de
+> belles couleurs et un beau rendu, comme la rue mouillée. »
+
+Conséquence : ciel, atmosphère, lumière du soleil, brume, eau, sol mouillé et matériaux du décor visent le réalisme
+(unités physiques, pas de raccourci qui se voit). Personnages et véhicules : propres et lisibles, sans viser la
+photo. Chaque étape de lumière livre une planche avant / après pour Aroun.
+
 ## Décision d'Aroun (2026-12-05)
 
 L'ambiance compte énormément. Le moteur doit avoir de beaux effets de particules, de belles flammes et de beaux
@@ -154,6 +164,45 @@ Le motif des lumières et le budget d'ombres ne coûtent presque rien. L'image (
 par le GPU (1,4 ms). La pire image de 93,6 ms (une seule) n'est pas expliquée : compilation d'un pipeline à la
 première vapeur ou bruit du système, à vérifier par une seconde mesure. Le banc écrit `commit = ?` (pas de git
 dans le dossier de l'exe croisé) : le commit est 299684c3a.
+
+### Étape 2 : soleil bas, rayons, brume (branche `ambiance/rayons-brume`)
+
+Demande d'Aroun : lever et coucher du soleil, rayons dans les arbres, lieux brumeux. Scènes de référence (Boss) :
+lisière au lever du soleil, vue large de ville au coucher. `demo_ambiance --scene aube|ville` (module `jour` de
+l'exemple) ; `--avant` = le ciel de l'éditeur (atmosphère de Bevy telle quelle, sans brume volumétrique).
+
+Briques : `mcf_ambiance::brume` (doc du module = référence).
+- `milieu_terre(aerosols)` : air de la Terre, aérosols réglables (× air pur ; `visibilite()` donne la distance).
+  Aube 25 (≈ 35 km), ville 45 (≈ 20 km).
+- `texture_densite(ProfilBrume)` : densité 3D en nappes, périodique en X et Z (plusieurs boîtes côte à côte se
+  raccordent sans couture), dense en bas, nulle au plafond. `ProfilBrume::vallee()`, `air_humide()`.
+- `BrumeDerivante` (la nappe glisse), `compensation_lumiere` (piège 1), `orientation_soleil(hauteur, azimut)`.
+
+Pièges de Bevy 0.20 (lus dans le code, voir la doc du module) :
+1. Lumière entrant dans la brume × `exp(−densité × demi-diagonale de la boîte × (absorption + diffusion))` : une
+   grande boîte est noire. Découper (vallée : 4 boîtes de 600 m), densité basse, `light_intensity` compensée.
+2. Ambiante de la brume inutilisable (pas d'exposition, décroît avec la longueur du rayon) : une brume à l'ombre
+   ne fait qu'assombrir. Poser les nappes au soleil (vallée ouverte vers le soleil levant).
+3. Brume éclairée seulement dans les cascades d'ombre du soleil (aube 2,8 km, ville 3,5 km).
+4. `step_count` pas sur la traversée de la boîte : boîte longue = rayons en marches.
+5. `ScatteringMedium::earth` : Mie avec absorption (3,996e-6) et diffusion (0,444e-6) inversées par rapport à
+   Hillaire 2020. `milieu_terre` les remet dans l'ordre.
+
+État : code et scènes écrits (commit b4ffbc0ae). Captures llvmpipe avant / après et coût GPU : à venir.
+
+### Étape 3 : cycle jour / nuit (demande d'Aroun, 2026-12-11 ; après l'étape 2 et la vitrine d'Alavak)
+
+Ordre fixé par Boss : étape 2 → vitrine de la place d'Alavak → étape 3.
+- Soleil qui se déplace selon l'heure (lever, midi, coucher ; latitude et saison réglables). Lune qui se déplace
+  (position et phase), lumière de lune bleutée la nuit. Étoiles la nuit.
+- Transitions douces (heure bleue, heure dorée, crépuscule), exposition automatique qui suit.
+- Lampadaires et enseignes allumés à la tombée de la nuit (seuil réglable). Brume du matin liée à l'heure.
+- **Le moteur ne possède pas l'horloge du jeu** : ressource d'entrée (ex. `HeureDuMonde` : jour, heure décimale)
+  que le jeu remplit depuis l'heure du serveur (règle du jeu : 1 jour = 48 min réelles). Éditeur et démo : curseur
+  d'heure et vitesse réglable.
+- Réglages (latitude, courbes de couleur, seuils) dans un fichier d'ambiance, rien en dur.
+- Recette : planche de 8 heures de la même vue (5 h, 7 h, 10 h, 13 h, 18 h, 19 h 30, 21 h, minuit) ; coût mesuré au
+  créneau de Boss (`mesurer-discret.ps1`).
 
 ### Étape 4 : rue mouillée, reflets (branche `ambiance/fenetre-position`, PR #188)
 

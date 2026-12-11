@@ -31,10 +31,14 @@ fn ciel_par_defaut(scene: Scene) -> (Vec2, f32) {
     match scene {
         // Lever à l'est-sud-est, air humide du matin (visibilité ≈ 35 km).
         Scene::Aube => (Vec2::new(6.0, 100.0), 25.0),
-        // Coucher à l'ouest-sud-ouest, brume de chaleur d'une ville (≈ 20 km).
-        _ => (Vec2::new(4.0, 255.0), 45.0),
+        // Coucher à l'ouest-sud-ouest, brume de chaleur d'une ville (≈ 30 km ; 45 laissait l'image laiteuse).
+        _ => (Vec2::new(4.0, 255.0), 30.0),
     }
 }
+
+/// Visée de chaque scène : azimut (depuis le nord), pente (degrés).
+const VISEE_AUBE: (f32, f32) = (122.0, -6.0);
+const VISEE_VILLE: (f32, f32) = (250.0, -4.0);
 
 /// Point visé depuis `depart`, à l'azimut (depuis le nord, sens horaire) et à la pente données, en degrés.
 fn visee(depart: Vec3, azimut_deg: f32, pente_deg: f32) -> Vec3 {
@@ -47,11 +51,12 @@ pub fn pose(scene: Scene) -> (Vec3, Vec3) {
     match scene {
         Scene::Aube => {
             let depart = Vec3::new(0.0, relief_aube(0.0, -260.0) + 1.7, -260.0);
-            (depart, visee(depart, 106.0, -3.0))
+            // Soleil en haut à gauche derrière les troncs, vallée brumeuse au centre et à droite.
+            (depart, visee(depart, VISEE_AUBE.0, VISEE_AUBE.1))
         }
         _ => {
-            let depart = Vec3::new(40.0, relief_ville(40.0, -10.0) + 1.7, -10.0);
-            (depart, visee(depart, 247.0, -1.5))
+            let depart = Vec3::new(-40.0, relief_ville(-40.0, -10.0) + 1.7, -10.0);
+            (depart, visee(depart, VISEE_VILLE.0, VISEE_VILLE.1))
         }
     }
 }
@@ -59,9 +64,9 @@ pub fn pose(scene: Scene) -> (Vec3, Vec3) {
 /// Clés du parcours de mesure : pan lent de part et d'autre de la visée, quelques mètres de marche.
 pub fn cles_parcours(scene: Scene) -> Vec<(f32, Vec3, Vec3)> {
     let (depart, _) = pose(scene);
-    let (relief, azimut, pente): (fn(f32, f32) -> f32, f32, f32) = match scene {
-        Scene::Aube => (relief_aube, 106.0, -3.0),
-        _ => (relief_ville, 247.0, -1.5),
+    let (relief, (azimut, pente)): (fn(f32, f32) -> f32, (f32, f32)) = match scene {
+        Scene::Aube => (relief_aube, VISEE_AUBE),
+        _ => (relief_ville, VISEE_VILLE),
     };
     let pas = |dx: f32, dz: f32| {
         let (x, z) = (depart.x + dx, depart.z + dz);
@@ -481,8 +486,9 @@ const RIVIERE: (f32, f32) = (475.0, 42.0);
 
 /// Relief de `ville` : plaine de la ville à 0 m, colline de la caméra à l'est, rivière, montagnes loin à l'ouest.
 fn relief_ville(x: f32, z: f32) -> f32 {
-    let (cx, cz) = (x - 160.0, z + 40.0);
-    let mut h = 72.0 * ops::exp(-(cx * cx + cz * cz) / (300.0 * 300.0));
+    // Colline de la caméra : la caméra se tient au rebord ouest, la pente descend vers la ville.
+    let (cx, cz) = (x - 200.0, z + 40.0);
+    let mut h = 105.0 * ops::exp(-(cx * cx + cz * cz) / (260.0 * 260.0));
     let hors_ville = transition(2_900.0, 3_600.0, -x).max(transition(1_500.0, 2_200.0, z.abs()));
     h += (0.3 + 0.7 * hors_ville) * 6.0 * (bruit_valeur(x, z, 260.0, 41) - 0.5);
     h += 520.0 * transition(6_500.0, 11_000.0, -x) * (0.55 + 0.45 * bruit_valeur(x, z, 1_800.0, 42));
@@ -649,7 +655,7 @@ pub fn scene_ville(
             ),
             Vec3::new(1_300.0, 100.0, 1_400.0),
             Quat::IDENTITY,
-            0.0045,
+            0.003,
             Vec2::new(0.0006, 0.0),
         );
     }
