@@ -193,7 +193,28 @@ Pièges de Bevy 0.20 (lus dans le code, voir la doc du module) :
 Vu : rayons nets entre les troncs, contre-jour doré, ciel du couchant, rivière qui reflète le ciel. Tonemap :
 Tony gardé (AgX plus terne sur ces vues, `*-apres-agx-v2.png`). **Limites honnêtes** : la vallée brumeuse se voit
 peu derrière les troncs (aube) ; les rayons des tours dans la brume restent discrets (ville) ; brume à l'ombre
-sombre (piège 2) ; blocs = repères, pas des modèles. **Coût GPU : pas mesuré** (créneau de Boss, `mesurer-discret.ps1`).
+sombre (piège 2) ; blocs = repères, pas des modèles.
+
+**Coût mesuré** (2026-12-11, exe croisé 20019af4b, PC d'Aroun : Ryzen 7 3700X, RTX 3060 Ti, Vulkan, pilote 610.88,
+1920 × 1080, `mesurer-discret.ps1` : fenêtre hors écran, focus jamais pris, aucun build ; 30 s ; parcours lent).
+Données : `I:\cargo-cibles\lumiere-brume\mesures\` (l'essai `1796972003_*` est refusé : un `cargo` court est passé).
+
+| | aube-avant | aube | ville-avant | ville |
+|---|---|---|---|---|
+| GPU total, moyen / p99 | 2,78 / 3,27 ms | 9,21 / 10,16 ms | 2,55 / 2,91 ms | 6,88 / 7,38 ms |
+| `volumetric_lighting`, moyen / p99 | absente | **6,52 / 7,35 ms** | absente | **4,26 / 4,68 ms** |
+| Boîtes de brume | 0 | 5 (sous-bois + 4 vallée) | 0 | 4 |
+| Passe opaque, moyen | 0,91 ms | 0,81 ms | 0,68 ms | 0,69 ms |
+| Mémoire du processus, moyenne | 0,62 Gio | 0,53 Gio | 0,56 Gio | 0,66 Gio |
+
+Lecture : les autres passes (atmosphère, ciel, sondes du ciel, bloom) ne changent pas ; le milieu `milieu_terre`
+ne coûte rien de plus. **La brume volumétrique de Bevy coûte ≈ 1,1 à 1,3 ms GPU par boîte** en 1080p (marche de
+64 pas en pleine résolution, une passe par boîte) : **trop cher pour le jeu en l'état** (budget de l'ambiance
+entière visé : quelques ms). Aube : `images_sans_focus` = toutes et 60 images/s plafonnées (fenêtre non active),
+les trois autres mesures non ; le temps GPU par passe reste comparable. Pistes, à mesurer avant tout usage en jeu :
+(1) `[bevy-patch]` du piège 1 → une boîte par zone au lieu de 4 ; (2) `--pas-brume 32` ; (3) brume en demi ou quart
+de résolution puis mise à l'échelle (`[bevy-patch]`) ; (4) brume lointaine par l'atmosphère seule, boîtes
+seulement près de la caméra.
 Pistes ensuite : `[bevy-patch]` mesuré de la lumière ambiante de la brume (ciel × exposition × densité) et de
 l'atténuation par la boîte (piège 1), pour une brume claire à l'ombre et des boîtes de toute taille.
 
