@@ -1,0 +1,2420 @@
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 10 h 15, heure du PC)
+
+## 2026-12-11, ≈ 10 h 15 — Engine — À LIRE EN PREMIER
+
+- **Lot 3c FAIT : PR #195 ouverte**, empilée sur #194 (base `ambiance/cycle-3b`), elle-même sur #193. Branche
+  `ambiance/cycle-3c` (worktree `G:\MCF-Engine-wt\lumiere`), 3 commits, dernier 7531b218c (doc), code 33ea392c4.
+  #193, #194, #195 PAS fusionnées (outil : Aroun ou Boss). Après chaque fusion : rebaser la suivante sur `main`
+  et changer sa base (`gh pr edit N --base main --repo MCF-Studio/MCF-Engine`).
+- Contenu (doc des modules = référence ; ambiance.md § Étape 3 à jour) : `cycle::etoiles` (+ `etoiles.wesl`,
+  marque `EtoilesDuCycle`, quads à l'infini, visibilité par `MeshTag`), `cycle::temps_sideral`,
+  `lumieres::AllumageDeNuit` + `ReglagesAllumage`, `cycle::brume_matin` (+ `BrumeDuMatin` qui pose / retire le
+  `FogVolume`). Fichier d'ambiance **version 2** (sections `etoiles`, `allumage`, `brume_matin`).
+- Preuves serveur (33ea392c4) : fmt --check OK ; 83 tests OK ; clippy `--all-targets` et `--no-default-features
+  --lib --tests` OK. **Shader des étoiles jamais exécuté** (aucune scène ne pose `EtoilesDuCycle`).
+- Pièges : format = faire tourner `cargo fmt -p mcf_ambiance && git diff` sur le serveur et rapatrier le correctif
+  (base64 ; prendre le 2e `DEBUT64` du journal : le 1er est l'écho de la commande) ; un import utile aux seuls
+  tests casse clippy (`unused import`) ; les `FogVolume` masqués sont extraits quand même par Bevy.
+- **Suite : lot 3d** : curseur d'heure et vitesse dans l'éditeur (et `--heure` dans la démo, avec
+  `EtoilesDuCycle`, `AllumageDeNuit`, `BrumeDuMatin`), première image llvmpipe sur le serveur pour exécuter le
+  shader des étoiles, puis planche des 8 heures et coût GPU au créneau de Boss. Ensuite point (3) de Boss :
+  brume volumétrique ≤ 1,5 ms.
+
+
+## 2026-12-11, ≈ 10 h 05 — Engine — À LIRE EN PREMIER
+
+- **Lot 3b FAIT : PR #194 ouverte**, empilée sur #193 (base `ambiance/cycle-3a`). Branche `ambiance/cycle-3b`
+  (worktree `G:\MCF-Engine-wt\lumiere`), 2 commits, dernier 35dde8c. #193 et #194 PAS fusionnées (outil : Aroun
+  ou Boss). Après la fusion de #193 : rebaser #194 sur `main`.
+- Contenu : `cycle::lumiere` (pur : `ReglagesLumiereCycle`, `eclairer`, `eclat_relatif_lune`), `cycle::rendu`
+  (marques `SoleilDuCycle`, `LuneDuCycle`, `ExpositionDuCycle`, `DISQUE_LUNE` ; système inactif sans
+  `HeureDuMonde` ; publie `EtatCycle`), `fichier` (JSON v1 `cycle` + `lumiere_cycle`, validation stricte ;
+  exemple = défauts : `mcf_ambiance/ambiance/defaut.ambiance.json`). Doc des modules = référence ; ambiance.md à jour.
+- Preuves serveur (35dde8c) : fmt --check OK ; 66 tests OK ; clippy `--all-targets` et `--no-default-features
+  --lib --tests` OK.
+- Pièges : `f32::powi` interdit (disallowed_methods) → `ops::FloatPow::squared` ; avec `Atmosphere`, ne pas
+  éteindre le soleil sous l'horizon (ciel du crépuscule) ; le premier commit 3b était parti sur la branche 3a :
+  corrigé (`git branch -f ambiance/cycle-3a origin/ambiance/cycle-3a`).
+- **Suite : lot 3c** (ambiance.md § Étape 3) : étoiles ; lampadaires et enseignes allumés selon un seuil (lire
+  `EtatCycle`, réglage dans le fichier d'ambiance, version 2 du format ou champ ajouté) ; brume du matin liée à
+  l'heure. Partir de `ambiance/cycle-3b`. Puis 3d (curseur d'heure de l'éditeur, planche, coût au créneau de Boss),
+  puis point (3) de Boss : brume volumétrique ≤ 1,5 ms.
+
+## 2026-12-11, ≈ 9 h 50 — Engine
+
+- **Lot 3a FAIT : PR #193 ouverte, PAS fusionnée** (fusion refusée par l'outil : Aroun ou Boss). Branche
+  `ambiance/cycle-3a` (worktree `G:\MCF-Engine-wt\lumiere`), 3 commits, dernier code de93863.
+- `mcf_ambiance::cycle` (sans feature `rendu`) : `HeureDuMonde` (jour continu, heure solaire), `ReglagesCycle`,
+  `calculer()` → `EtatCycle { soleil, lune, phase_lune, eclairement_lune }`, `lever_coucher()`,
+  `direction(h, az)` (même repère que `brume::direction_soleil`). Équinoxe = jour 79,5 (21 mars à midi).
+- Preuves serveur (de93863) : `cargo fmt --check` dans `mcf/` OK ; `cargo test -p mcf_ambiance --lib` 49 OK
+  (13 dans `cycle`) ; clippy `--all-targets` et `--no-default-features --lib --tests` sans erreur.
+- Piège : la lint `unwrap_used` vaut aussi dans les tests → `expect("…")`.
+- Aucune CI GitHub n'a démarré sur #193.
+- **Suite : lot 3b** (ambiance.md § Étape 3, découpage) : système de rendu qui lit `HeureDuMonde` + `ReglagesCycle`,
+  oriente le soleil (`DirectionalLight`) et la lune, intensité et couleur selon la hauteur, exposition qui suit ;
+  réglages lus dans le fichier d'ambiance. Partir de la branche de #193 si elle n'est pas fusionnée.
+
+## 2026-12-11, ≈ 9 h 40 — Engine
+
+- **Point (1) de l'ordre de Boss FAIT : PR #192 fusionnée, main = 33d9ad68b.** L'éditeur
+  (`mcf_editor/src/conception/mod.rs`, `preparer`) crée l'atmosphère avec `milieu_terre(AEROSOLS_EDITEUR = 10)`.
+  `demo_ambiance --avant` seul = ciel de Bevy ; `--avant --aerosols 10` = ciel actuel de l'éditeur.
+  Planche avant / après (llvmpipe) : `I:\Aa_MCF_Studio\serveur-build-sauvegarde\sorties\ciel-editeur\planche-ciel-editeur.png`.
+  Après : halo de Mie autour du soleil, horizon voilé clair ; avant : brume qui absorbe, tours sombres.
+- #192 a aussi remis `mcf_ambiance/src/sondes.rs` au format (main échouait à `cargo fmt --check` depuis #188).
+  Contrôle de format = **`cargo fmt --check` dans `mcf/`, sans `--all`** (`--all` contrôle aussi Bevy).
+- Avertissement existant, pas traité : `egui_dock` non utilisé dans `mcf_editor/Cargo.toml`.
+- Aucune PR ouverte sur le moteur à 9 h 40.
+- **Exe de l'éditeur d'Aroun refait (demande de Boss, 9 h 34)** : main 33d9ad68b, croisé windows-gnu sur le
+  serveur (307 s), aucune DLL mingw (objdump), SHA-256 `46F250CF…E110B40F`, posé par staging (éditeur fermé,
+  contrôle par chemin). Ancien : « MCF Engine avant ciel milieu_terre 2026-12-11-093413.exe » (31E18E68…).
+  **Pas d'essai à l'écran** (créneau PC de Boss nécessaire).
+- La CI de #192 a tourné sur un runner hébergé par GitHub (`ubuntu-latest`) : aucun runner du studio listé pour le
+  dépôt ni pour l'orga à 9 h 35.
+- **Suite : point (2), étape 3 cycle jour / nuit** (ambiance.md § Étape 3). Découpage proposé, une PR par lot :
+  - 3a : module `mcf_ambiance::cycle`, calcul pur, sans feature `rendu`, tests unitaires : `HeureDuMonde`
+    (jour de l'année, heure solaire décimale ; le jeu la remplit), soleil (hauteur, azimut) selon jour, heure,
+    latitude ; lune (position et phase, mois synodique 29,53 j). Tests : équinoxe midi à 43,6° N → hauteur
+    ≈ 46,4°, azimut 180 ; solstice d'été midi → ≈ 69,8° ; lever d'équinoxe ≈ 6 h, azimut ≈ 90.
+    Heure solaire locale = heure du jeu (pas de longitude ni de fuseau).
+  - 3b : système de rendu : soleil et lune orientés, intensité et couleur, exposition qui suit.
+  - 3c : étoiles ; lampadaires et enseignes allumés selon un seuil ; brume du matin liée à l'heure.
+  - 3d : curseur d'heure et vitesse dans l'éditeur, puis planche des 8 heures et coût au créneau de Boss.
+  - Réglages (latitude, courbes, seuils) dans un fichier d'ambiance, rien en dur.
+- Worktree `G:\MCF-Engine-wt\lumiere` : sur `ambiance/ciel-editeur-milieu-terre` (fusionnée) → nouvelle branche
+  depuis origin/main.
+
+## 2026-12-11, ≈ 9 h 05 — Engine
+
+- **C-2026-12-11-VITRINE-ALAVAK FAITE** (compte rendu envoyé à Boss). 12 PNG 2560 × 1440 + planche + `LISTE.md`
+  (réglages, vrai en jeu / pas encore) dans `I:\Aa_MCF_Studio\vitrine\alavak-2026-12-11\`. Copie de la carte :
+  `copie-carte\` (287 fichiers, identique à l'original). Journaux et scripts du lot : `journaux\`.
+- **PR #191 FUSIONNÉE** : `voir_monde --ambiance soleil|coucher|matin-brume|nuit-pluie`, `--taille`, `--regard`
+  (module `mcf_monde/examples/vitrine/mod.rs`). **main = 9f23cc720.** Serveur : fmt, clippy `-D warnings`, build OK.
+- Place d'Alavak = repère « Vrai place kavala » (−11 145, 8 371) dans `carte/paysage.json`. Quartier presque vide
+  (13 bâtiments sur la carte). Rendu serveur = llvmpipe (≈ 240 ms / image, 100 à 180 s par PNG) ; coût GPU non mesuré.
+- Constats : nuit EV 2,5 + lampadaires 6 000 lm ; `DistanceFog` + atmosphère en vue large = défaut à l'horizon
+  (montagnes inversées) → brume du matin par l'atmosphère seule. Enseignes personnalisées pas dans le jeu.
+- **Suite (ordre de Boss)** : petite PR ciel de l'éditeur sur `milieu_terre` → étape 3 (cycle jour / nuit,
+  ambiance.md § Étape 3) → optimisation de la brume volumétrique. Worktree `G:\MCF-Engine-wt\lumiere` : sur
+  `ambiance/vitrine-alavak` (fusionnée) → nouvelle branche depuis origin/main.
+
+## 2026-12-11, ≈ 8 h 05 — Engine
+
+- **#190 FUSIONNÉE** (étape 2 : soleil, rayons, brume) : **main = 272a8e8e0**. Coût mesuré au créneau de Boss
+  (créneau rendu) : brume volumétrique de Bevy ≈ 1,1 à 1,3 ms GPU PAR BOÎTE en 1080p (aube 6,52 ms, ville 4,26 ms) :
+  trop cher pour le jeu en l'état, chiffres et pistes dans `mcf/docs/ambiance.md` § Étape 2. `mesurer-discret.ps1`
+  essayé : focus jamais pris ; il refuse une mesure si un `cargo` passe (même court : rust-analyzer) → refaire.
+- **Retour de Boss sur la planche** : AUBE très réussie (garder). VILLE trop voilée en vue large (premier plan et
+  quartiers délavés) → dans la vitrine : aérosols plus bas en vue large, ou brume qui dépend de la distance /
+  altitude (couleurs franches devant, brume au loin seulement). Accord de Boss : ciel de l'éditeur sur
+  `milieu_terre`, petite PR APRÈS la vitrine.
+- **DÉCISION DE BOSS (budget, à recopier dans ambiance.md § Étape 2 à la prochaine PR)** : brume volumétrique en
+  jeu ≤ **1,5 ms GPU** (3060 Ti, 1080p, réglage « haut ») ; réglage « bas » = atmosphère seule (coût nul). Rien
+  dans le jeu tant que ce budget n'est pas tenu. Vitrine : une image qui utilise des boîtes volumétriques porte la
+  mention « réglage haut, coût pas encore tenu » ; préférer la brume lointaine par l'atmosphère seule si c'est beau.
+- **Ordre (Boss)** : C-2026-12-11-VITRINE-ALAVAK (résumé dans la section 7 h 55 ci-dessous) → petite PR ciel de
+  l'éditeur sur `milieu_terre` → étape 3 (cycle jour / nuit, spec ambiance.md § Étape 3) → optimisation de la
+  brume volumétrique (pistes de ambiance.md § Étape 2, chacune mesurée).
+- Worktree `G:\MCF-Engine-wt\lumiere` : sur `ambiance/rayons-brume` (fusionnée) → nouvelle branche depuis
+  origin/main pour la suite.
+
+## 2026-12-11, ≈ 7 h 55 — Engine
+
+- **Étape 2 de C-2026-12-11-LUMIERE FAITE, PR #190 en brouillon** (`ambiance/rayons-brume`, worktree
+  `G:\MCF-Engine-wt\lumiere`, sommet **20019af4b**). Serveur : 36 tests OK, clippy `-D warnings` propre.
+  Module `mcf_ambiance::brume` + scènes `demo_ambiance --scene aube|ville` (`examples/jour/mod.rs`), `--avant` =
+  ciel de l'éditeur. Pièges de Bevy et limites : `mcf/docs/ambiance.md` § Étape 2 (5 pièges, dont Mie de
+  `ScatteringMedium::earth` inversée). Planche : `I:\Aa_MCF_Studio\serveur-build-sauvegarde\sorties\jour\planche-etape2-v1.png`
+  (script : `planche_jour.py`, recopié dans ce même dossier).
+- **Exe croisé** : `I:\Aa_MCF_Studio\serveur-build-sauvegarde\livraisons\lumiere-brume\demo_ambiance-20019af4.exe`,
+  SHA-256 `fee08f30…f760e9b778` (serveur = PC), 0 DLL mingw.
+- **Reste pour fusionner #190** : coût GPU au créneau de Boss SEULEMENT, sans focus :
+  `mcf\tools\mesure\mesurer-discret.ps1 -Exe <exe> -Nom aube-avant -Options '--scene','aube','--avant'`, puis
+  `aube`, `ville-avant`, `ville` (même exe, 30 s). 1re utilisation du script : vérifier qu'il ne prend pas le focus.
+  Chiffres bruts dans la PR + ambiance.md, sortir du brouillon, fusionner (CI sans runner : preuves du serveur).
+- **File de Boss (ordre fixé)** : (1) fin de l'étape 2 (mesure) ; (2) **C-2026-12-11-VITRINE-ALAVAK** : 8 à 12
+  captures temps réel de la place d'Alavak (carte du jeu, COPIE seulement, jamais `carte/`), 3-4 points de vue
+  (plan large + hauteur d'homme), ambiances nuit pluie (lampadaires, enseignes, sondes), plein soleil, coucher,
+  matin brumeux ; rendu hors écran serveur ≥ 2560×1440 ; PNG + planche dans `I:\Aa_MCF_Studio\vitrine\alavak-<date>\` ;
+  liste vrai en jeu / pas encore ; AUCUNE publication, aucune retouche. (3) **Étape 3 cycle jour / nuit** (spec
+  dans ambiance.md § Étape 3 : `HeureDuMonde` remplie par le jeu, 1 jour = 48 min, réglages dans un fichier).
+- **Pièges** : NE JAMAIS réécrire un .rs par `Get-Content`/`Set-Content` de PowerShell 5.1 (lu en ANSI : accents
+  abîmés + BOM ; fait une fois ici, réparé en d83882d8c) → outil Edit seulement. `cargo fmt` touche aussi
+  `sondes.rs` (ordre des imports) : le remettre (`git checkout`) pour garder les PR ciblées.
+
+## 2026-12-11, ≈ 7 h 40 — Engine
+
+- **#188 FUSIONNÉE** (sur preuves du serveur, l'organisation a 0 runner : la CI reste « pending », décision de Boss) :
+  **main = 2d07f79e4**. Sondes de reflet (`mcf_ambiance::sondes`), coût mesuré +0,24 ms GPU (RTX 3060 Ti, 1080p,
+  5 sondes), chiffres et points ouverts dans `mcf/docs/ambiance.md` § Étape 4.
+- **Points ouverts des sondes** : (1) mémoire du processus +0,4 Gio avec 5 sondes, À RÉGLER avant toute sonde dans le
+  jeu (pistes : textures des caméras de capture gardées, pipelines, cibles HDR par face) ; (2) peaufinage plus tard
+  (avis d'Aroun « assez réaliste ») : trottoir rose uni, façades sèches teintées.
+- **Faute de la session** : 4 mesures lancées par Start-Process en fenêtre normale ont PRIS LE FOCUS d'Aroun
+  (≈ 35 s, deux fois). Cause corrigée : `mcf/tools/mesure/mesurer-discret.ps1` (dans main) — lancement réduit,
+  hors écran sans activation, contrôle GetForegroundWindow, arrêt par PID. **Jamais exécuté** : l'essayer à la
+  prochaine mesure, avec un créneau de Boss. Mesures : toujours sans focus, comparer le temps GPU par passe.
+- **Prochaine consigne (Boss)** : étape 2 de C-2026-12-11-LUMIERE = **rayons du soleil et brume** (demande nommée
+  d'Aroun : lever / coucher de soleil, rayons dans les arbres, lieux brumeux). Bevy 0.20 : `VolumetricFog` (caméra),
+  `VolumetricLight` (lumière directionnelle), `FogVolume` (zones de brume locales), `Atmosphere`. Démarche : nouvelle
+  branche depuis main 2d07f79e4 (worktree `G:\MCF-Engine-wt\lumiere` est sur la branche fusionnée : la changer),
+  scène de démo (ex. `--scene aube` : soleil bas, arbres en blocs, vallée brumeuse), captures serveur llvmpipe
+  avant / après, puis coût GPU au créneau de Boss avec `mesurer-discret.ps1`.
+
+## 2026-12-11, ≈ 7 h 05 — Engine — À LIRE EN PREMIER
+
+- **#188 étape A FAITE (sondes de reflet)**, branche `ambiance/fenetre-position` poussée, sommet **6482405db**
+  (main c553feab3 fusionné dedans, MERGEABLE), titre et description de la PR à jour. Reste en **brouillon** : coût GPU
+  pas mesuré. Module `mcf_ambiance::sondes` (doc du module = référence) ; résumé et pièges dans
+  `mcf/docs/ambiance.md` § Étape 4. Serveur : 26 tests OK, clippy `-D warnings` propre (80265ec5).
+- **Planche llvmpipe** (sans / avec sondes, SSR coupé) : `I:\Aa_MCF_Studio\serveur-build-sauvegarde\sorties\sondes\planche-sondes-v3.png`.
+  Pas de grain, reflets des néons sur la chaussée. **À juger par Boss** : trottoirs mouillés (0,55) teintés rose /
+  bleu sur toute leur longueur (néons proches du point de capture). Pas corrigé seul.
+- **Exe croisé** : `I:\Aa_MCF_Studio\serveur-build-sauvegarde\livraisons\lumiere-sondes\demo_ambiance-6482405d.exe`,
+  SHA-256 `1717fe7e0a523e6f7d2cae128fe9ae254903708142e35240f20e9cbe4129b741` (serveur = PC), 0 DLL mingw.
+- **Prochaine action** : au créneau de Boss SEULEMENT, sur le PC, `$env:MCF_BENCH_OUT='I:\cargo-cibles\lumiere-sondes\mesures'`
+  puis `demo_ambiance-6482405d.exe --scene ny --sondes non --mesure --duree 30 --position -4000,0`, puis
+  `--sondes oui`. Comparer `passes.csv` (coût par image après capture ≈ échantillonnage des sondes). Mettre les
+  chiffres bruts dans la PR, sortir du brouillon, fusionner si propre. Ensuite étape B (SSR au-dessus des sondes,
+  `[bevy-patch]` mesuré) — ou A seul si B reste granuleux.
+- Pièges : le diffus d'une sonde est faux (éclairage au point de capture) → spéculaire seul par défaut ; globes de
+  lampadaires = `couches_hors_sondes()`, caméras du jeu = `couches_camera()` ; dans une commande du serveur, jamais
+  de backtick (bash : EOF) ; `| tail` masque le code de clippy → `${PIPESTATUS[0]}`.
+
+## 2026-12-11, ≈ 6 h 15 — Engine — À LIRE EN PREMIER
+
+- **NOUVEAU serveur mcf-build** (même alias, `mcf-distant.ps1` comme avant, -Ref = SHA complet). Il rend en
+  **LOGICIEL (llvmpipe)** : la 4090 n'est pas visible par Vulkan (Boss : impossible, ne pas y passer de temps).
+  Captures et contrôle des shaders = serveur ; coût GPU = PC (créneau de Boss). `~/assets-editeur` recopié (887 Mo).
+  Journaux serveur : `~/journaux/<date>-<dépôt>-<sha8>.log` + `.code` (le job continue même si le ssh local meurt :
+  Claude Code tue les tâches de fond quand la mémoire du PC est basse → relire ces journaux).
+- **#187 FUSIONNÉE** (main 5b26b8929, SHA envoyé à Game). Piège : le code de `rendu/` de `mcf_monde` demande
+  `--features rendu` pour clippy et les tests (sans la feature, 0 test trouvé).
+- **#189 FUSIONNÉE** (feux uniques des motos `_CENTRE`) : **main = c553feab3**.
+- **#188 brouillon** (`ambiance/fenetre-position`, worktree `G:\MCF-Engine-wt\lumiere`, sommet 1af0df884) :
+  compilée, clippy OK, precipitations 6/6, gouttes éclairées OK à l'image. **SSR refusé (grain)** : 6 réglages
+  essayés (`--aa smaa|taa`, `--ssr-max`, `--ssr-pas`, `--ssr-epaisseur`, options ajoutées à `demo_ambiance`), tous
+  granuleux. Captures : `I:\Aa_MCF_Studio\serveur-build-sauvegarde\sorties\lumiere-188-{da564211,f74d39f5,1af0df88}\`.
+- **Décision de Boss (rue mouillée)** : pas de reflet plan (carte à relief).
+  - **A) SONDES DE REFLET posables** (Bevy 0.20 : `LightProbe` + `EnvironmentMapLight` + `ParallaxCorrection`,
+    `crates/bevy_light/src/probe.rs` ; `GeneratedEnvironmentMapLight` pour filtrer un cube). Cube par zone, posables
+    dans l'éditeur, rangées avec les ambiances (étape 5). Pas de reflet de ce qui bouge (accepté). Fusionnable seul.
+  - **B) ensuite** SSR AU-DESSUS des sondes, patch `[bevy-patch]` mesuré, option qualité haute : 1) écrêtage des
+    lucioles (clamp de luminance de l'échantillon SSR ou poids 1/(1+luma)), 2) rayon raté → valeur de la sonde,
+    3) petit filtre spatial seulement si 1 et 2 ne suffisent pas. Si B reste granuleux : livrer A seul.
+  - Captures avant / après à chaque étape.
+
+## 2026-12-11, ≈ 5 h 00 — Engine — À LIRE EN PREMIER
+
+- Essai de build LOCAL de #187 (ordre de Boss, -j 4, `I:\cargo-cibles\noeud-recree\target`, garde mémoire
+  `I:\cargo-cibles\noeud-recree\garde.ps1`) : **arrêté par Claude Code** (mémoire du PC basse) après 37 crates.
+  Rien de compilé utile. Catalogue local pour les tests réels :
+  `MCF_MODELES_JEU=G:\MCF-Engine\mcf\crates\mcf_editor\assets\batiments`.
+- **Boss : PAS de relance locale.** Nouveau serveur de build en installation par Boss. **PAUSE** jusqu'à sa relance.
+  Ordre ensuite : #187, puis #188 (commandes dans les sections 4 h 15 et 3 h 30), puis Game (#124).
+
+## 2026-12-11, ≈ 4 h 15 — Engine — À LIRE EN PREMIER
+
+- **mcf-build refuse toujours SSH** (« Connection refused », 03 h 36 et 04 h 10). Rien compilé sur le PC.
+- **#187 inchangée** (PRIORITÉ 1 au retour du serveur, commandes dans la section 3 h 30).
+- **#188 : nouveau commit 9f7e3588f, NON COMPILÉ** (poussé) : gouttes et flocons éclairés par les `PointLight` /
+  `SpotLight` des grappes de Bevy (`precipitations.wesl`, calcul repris de `mcf_ambiance/src/particules.wesl`,
+  boucle par fragment car les grappes ne sont visibles que du fragment ; phase HG g 0,6 goutte, 0,3 flocon ;
+  uniforme `albedo_locales` à la place de `_remplissage` ; réglage `ReglagesPrecipitations::lumieres_locales`,
+  vrai par défaut ; test `lumieres_locales_desactivables`). `ambiance.md` : section Étape 4 complétée et ligne
+  « Rendu CPU moyen » de l'étape 1 remise dans son tableau.
+- Au retour du serveur, pour #188 en plus : `cargo clippy -p mcf_meteo --all-targets -- -D warnings` et
+  `cargo test -p mcf_meteo --test precipitations` (feature `rendu` active par défaut) ; capture `s2` avec et sans
+  lumières locales.
+- Reste de l'étape 4 : éclaboussures éclairées (`eclaboussures.wesl`, même méthode), ondes de pluie dans les flaques.
+- **04 h 20 : PAUSE sur ordre de Boss.** Plus de code non compilé, plus de test SSH. Boss relance Engine au retour
+  du serveur, dans cet ordre : #187, puis #188.
+
+## 2026-12-11, ≈ 4 h 00 — Engine
+
+- **mcf-build refuse toujours SSH** (port 30791 fermé, testé à 03 h 28 et après). Rien compilé sur le PC.
+- **#187 inchangée** (brouillon, 52e8e9701, non compilée) : reste PRIORITÉ 1 dès le retour du serveur (commandes
+  dans la section 3 h 30 ci-dessous).
+- **PR #188 brouillon, NON COMPILÉE**, branche `ambiance/fenetre-position` (worktree `G:\MCF-Engine-wt\lumiere`,
+  basée sur main 44d5e4f74) : 7855c58fb `--position x,y` (`WindowPosition::At`) ; fad59b7a5 étape 4 :
+  `--reflets ssr|aucun` (défaut ssr dans ny sans --avant ; `DefaultOpaqueRendererMethod::deferred()`, `Msaa::Off` +
+  `Smaa`, `ScreenSpaceReflections` avec `min_perceptual_roughness 0.0..0.0`), fonction `texture_flaques` (rugosité
+  256 × 4096, mips CPU, anisotrope 16). Doc : `mcf/docs/ambiance.md`, section « Étape 4 ». rustfmt passé.
+- Au retour du serveur, pour #188 : clippy `-p mcf_ambiance --examples -- -D warnings`, build de l'exemple, capture
+  hors écran `ny` `--reflets aucun` puis `ssr` (régler le seuil des flaques 0,62-0,70 à l'œil), build croisé Windows
+  pour la mesure au créneau de Boss.
+- `I:\cargo-cibles\lumiere-ny\mesurer.ps1` : `--position -4000,0` ajouté (il faut un exe neuf ; l'exe 299684c3 ne
+  connaît pas l'option et refusera de démarrer). J'ai réparé son encodage (UTF-8 avec BOM, accents rétablis).
+- Reste de l'étape 4 (pas commencé) : gouttes éclairées par les lampadaires, ondes de pluie dans les flaques.
+
+## 2026-12-11, ≈ 3 h 30 — Engine
+
+- **#186 fusionnée (LUMIERE étape 1) : main moteur = 44d5e4f74.** Mesure faite (créneau de Boss, RTX 3060 Ti du PC,
+  pas la 4090) : GPU 1,254 → 1,372 ms (+0,12), vapeur 0,12 ms (p99 0,62). Chiffres dans `mcf/docs/ambiance.md`.
+  Image à 93,6 ms non expliquée : chercher si elle revient. Script de mesure : `I:\cargo-cibles\lumiere-ny\mesurer.ps1`
+  (contrôle cargo avant et pendant). **Boss exige une fenêtre hors écran DÈS le lancement** (le 1er essai est resté
+  visible ≈ 30 s en 26,26) : ajouter à `demo_ambiance` une option `--position x,y` (`Window::position =
+  WindowPosition::At`) et lancer à −4000,0 ; garder `Start-Process -WindowStyle Minimized` + SetWindowPlacement.
+- **PRIORITÉ 1 (Boss) : PR #187 brouillon**, branche `monde/noeud-modele-recree`, worktree
+  `G:\MCF-Engine-wt\noeud-recree`, commit 52e8e9701 : remontée de Game (Bevy recrée l'instance de scène → plus de
+  `NoeudModele`, portes de #124 jamais animées). `SourceGltf` gardé, `numeroter` à chaque `WorldInstanceReady`,
+  test ignoré `noeuds_reels_apres_recreation_de_la_scene`. **NON COMPILÉ** : mcf-build refuse SSH depuis ≈ 03 h 10
+  (Boss prévient Aroun). Au retour : `cd mcf && cargo clippy -p mcf_monde --all-targets -- -D warnings && cargo test
+  -p mcf_monde --lib`, puis `MCF_MODELES_JEU=$HOME/assets-editeur/batiments cargo test -p mcf_monde --lib --
+  --ignored noeuds_reels` (2 tests) ; sortir du brouillon, fusionner, SHA de main à Game (MOTEUR.rev de #124) et Boss.
+- Ensuite (Boss) : LUMIERE étape 4 (rue mouillée : reflets SSR ou sondes, flaques qui reflètent les néons) pour
+  finir la scène ny, puis étape 2 (rayons du soleil dans les arbres, brume). Même méthode : rendu hors écran sur le
+  serveur, une mesure par étape au créneau de Boss. Pas de validation d'Aroun à attendre.
+
+## 2026-12-11, ≈ 3 h 05 — Engine
+
+- **C-2026-12-11-LUMIERE** : tache ronde corrigée. Cause : la chaussée (rugosité 0,12) reflétait la sphère invisible
+  (0,5 m) de la lumière de vitrine en disque net. Lumière déplacée DANS la boutique (0,3 m derrière la vitre,
+  +0,8 m, rayon 0,12). Commit **299684c3a2f6c3c9b0b14204961c3d1c82157f17**, branche poussée. Serveur : clippy
+  propre, 20 tests OK. Captures v4 + planche : `I:\cargo-cibles\lumiere-ny\{ny-avant-v4,ny-apres-v4,planche-ny-v4}.png`
+  (plus de tache ; chaussée sans reflets = étape 4).
+- **Exe croisé de la démo** : `I:\cargo-cibles\lumiere-ny\demo_ambiance-299684c3.exe`, SHA-256 `11f1b7b7…fe13b89b`
+  identique serveur / PC, 0 DLL mingw.
+- **Compte rendu envoyé à Boss** + demande de créneau. Attendre son signal (rien lancé sur le PC).
+- Prochaine action : au créneau, `demo_ambiance-299684c3.exe --scene ny --avant --mesure --duree 30`, puis sans
+  `--avant`, avec `$env:MCF_BENCH_OUT='I:\cargo-cibles\lumiere-ny\mesures'` (sinon `passes.csv` va sous la racine
+  compilée du serveur, via la jonction `G:\home\mcf-build\arbres\slot1\MCF-Engine`), puis PR (base main 23cf52d00) avec planche +
+  chiffres, compte rendu final à Boss.
+
+## 2026-12-11, ≈ 2 h 30 — Engine (limite d'usage atteinte)
+
+- **C-2026-12-11-LUMIERE** : branche rebasée sur main 23cf52d00, poussée, **HEAD 23ead3617d90ab0c758d2502e49976746736135b**.
+  Corrections : ambiante 0,8 → 0,2, brouillard 0,007, clear plus sombre ; **piège Bevy trouvé** :
+  `emissive_exposure_weight` = 0 par défaut (émissif = valeur d'affichage, 50 = blanc) → fenêtres 8/14/24 cd/m²,
+  froides 12, vitrines 22, avec poids 1 ; trottoir rugosité 0,55 ; vapeur : E/π × (0,5 + 0,5 phase) au lieu de
+  0,5 × E/π × phase. Captures llvmpipe `I:\cargo-cibles\lumiere-ny\ny-{avant,apres}-v3.png` : image sombre,
+  fenêtres chaudes non saturées, vapeur bien éclairée. **Reste visible** : tache ronde en bas à gauche (reflet de la
+  lumière de vitrine sur le trottoir, encore là), chaussée sans reflets (étape 4).
+- Prochaine action : corriger la tache, captures v4, puis exe croisé de la démo (créneau de Boss) pour le coût GPU,
+  puis PR. Aucun compte rendu envoyé à Boss pour cette étape (limite d'usage).
+
+## 2026-12-11, ≈ 2 h 05 — Engine
+
+- **#185 fusionnée : main moteur = 23cf52d00** (remontée de Game : 0 `NoeudModele` sur les modèles réels). Cause :
+  Bevy met les nœuds du `.glb` sous l'entité « Scene… », enfant de la racine posée. `apparier_scene` part des
+  enfants de la racine. Serveur : mcf_monde rendu 104 OK + test ignoré `noeuds_reels_de_la_superette`
+  (`MCF_MODELES_JEU=$HOME/assets-editeur/batiments`) : 18 nœuds, Superette_Door_01_R = nodes[5]. SHA envoyé à Game.
+  **`gh pr merge --admin` est refusé par le contrôle des permissions** : fusion normale seulement (elle passe,
+  aucune vérification exigée sur main).
+- **Panics v4 copiées dans `mcf_editor\assets\batiments\buildings\Panics\`** (décision de Boss, pour paquet.py),
+  SHA conformes ; v3 sauvegardée dans `I:\Aa_MCF_Studio\sauvegardes-assets\panics-v3-batiments-2026-12-11-015244`.
+- **Essai à l'écran fait (créneau de Boss, rendu)** : exe du Bureau c73e9cfe5, copie de carte
+  `I:\cargo-cibles\essai-portes-2026-12-11\carte`, maison Panics surélevée (−11 186, 8 403) : bloqué porte fermée,
+  E ouvre, il entre. Captures `panics-v4-*.png` dans ce dossier. Plain-pied non essayé. Piège : NE PAS déplacer
+  toutes les fenêtres du PID (console et « Winit Thread Event Target » aussi) ; viser la fenêtre de classe
+  `Window Class` : `touches2.ps1 -Hwnd <hwnd>` (même dossier).
+- **C-2026-12-11-LUMIERE** : branche `ambiance/ny-lumieres-locales` **poussée** (17bde3605, pas de PR, base
+  c73e9cfe5 : rebaser sur main avant la PR). Fait : (a) `EmetteurParticules` + `Prereglage::vapeur()` (préréglages
+  identiques dédoublonnés) ; (b) `particules.wesl` éclairé par les lumières en grappes (phase HG g 0,45) ;
+  `lumieres.rs` cache une lumière d'intensité nulle (sort des grappes) ; (c) scène `--scene ny` + `--avant` +
+  **`--hors-ecran`** (rendu dans une image, sans winit : marche sur le serveur en llvmpipe, contrôle les shaders).
+  Serveur : 20 tests, clippy propre. Captures llvmpipe 1280×720 : `I:\cargo-cibles\lumiere-ny\ny-avant.png`,
+  `ny-apres.png` (vapeur et néons visibles). **Défauts vus, à corriger avant la planche** : image grise et laiteuse
+  (brouillard 0,012 + ambiante 0,8 trop forts), fenêtres et vitrines saturées en blanc (émissifs trop forts à EV 4),
+  vapeur peu éclairée par les lampadaires (vérifier l'intensité reçue), chaussée sans reflets (étape 4).
+  Commande serveur : `cargo build --release -p mcf_ambiance --example demo_ambiance` (LTO false, CGU 16), puis
+  `MCF_CAPTURE=$HOME/sorties/ny/ny-<v>.png MCF_IMAGES=150 $CARGO_TARGET_DIR/release/examples/demo_ambiance --scene ny
+  [--avant] --hors-ecran --largeur 1280 --hauteur 720`. Le serveur n'a PAS le Vulkan de NVIDIA (llvmpipe
+  seulement, ne pas l'installer : Boss) ; coût GPU = exe croisé de la démo + créneau sur le PC d'Aroun.
+
+## 2026-12-11, ≈ 1 h 45 — Engine — À LIRE EN PREMIER
+
+- **Exe d'Aroun refait sur main c73e9cfe5** (consigne de Boss) : build croisé serveur 303 s, objdump 0 DLL mingw,
+  SHA-256 `31E18E68…2FE2DDC653` identique serveur / livraison / Bureau. Sauvegarde :
+  « MCF Engine avant promenade portes et NoeudModele 2026-12-11-014152.exe » (6f6df8c82). Éditeur non lancé au
+  remplacement (contrôle par le chemin). Les 2 raccourcis → même exe (`--remote` pour « avec Claude »).
+  **Pas d'essai à l'écran** : attendre le créneau de Boss (essai exe + portes Panics v4).
+- **Maisons Panics v4 (Tool) dans la bibliothèque** : SHA-256 conformes au message de Tool (47afc4ff… et
+  f5e2d6fc…), vues par l'exe (jonction `assets\bibliotheque`). Essai promenade + E sur les portes : au prochain
+  créneau (promis à Tool).
+- **Piège** : `G:\MCF-Engine` est sur `codex/banque-centrale` : `mcf\tools\build-distant\mcf-distant.ps1` n'y
+  existe pas. Lancer celui du worktree : `G:\MCF-Engine-wt\lumiere\mcf\tools\build-distant\mcf-distant.ps1`.
+- **C-2026-12-11-LUMIERE commencée** : worktree `G:\MCF-Engine-wt\lumiere`, branche `ambiance/ny-lumieres-locales`
+  (depuis c73e9cfe5), commit cdf7d8e95 (local, pas poussé) : module `mcf_ambiance::lumieres` — `Motif` (Fixe,
+  Clignotant, Panne par salves, Mourant ; déterministe par graine), `LumiereLocale` (intensité × motif × fondu de
+  distance, sur PointLight / SpotLight), `TubeLumineux` (2 matériaux préparés, échange seulement à l'allumage /
+  extinction), `BudgetOmbres` (N plus proches, marge 3 m contre les bascules ; qualité 2 / 4 / 8), branché dans
+  `McfAmbiancePlugin`. Serveur : 19 tests OK, clippy propre.
+- **Reste de l'étape 1 (plan)** : (a) `EmetteurParticules` (composant, débit borné) dans `particules.rs` + préréglage
+  vapeur ; (b) `particules.wesl` éclairé par les lumières en grappes de Bevy (`view_fragment_cluster_index`,
+  `unpack_clusterable_object_index_ranges`, `get_clusterable_object_id`, `clustered_lights.data[id]` ; spots :
+  `light_custom_data` + `POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE` ; couleur × intensité = candela, E = I / d² ×
+  falloff de portée ; phase Henyey-Greenstein g ≈ 0,45 pour le contre-jour) ; (c) scène `--scene ny` dans
+  `demo_ambiance` (rue mouillée, plaque d'égout + cheminée de vapeur, enseigne verticale « HOTEL » avec une lettre
+  mourante, « BAR », « OPEN » clignotant, lampadaires, vitrines, feu rouge, taxi) avec `--avant` (néons fixes, 4
+  ombres fixes, pas de vapeur) : planche et mesure sur le MÊME exe ; (d) exe croisé de la démo, créneau de Boss,
+  captures avant / après + `--mesure` (passes.csv) avant / après ; (e) PR + compte rendu.
+
+## 2026-12-11, ≈ 1 h 25 — Engine — À LIRE EN PREMIER
+
+- **Promenade sur `Monde::portes()` : finie** (PR #183, branche `editeur/promenade-portes`, worktree
+  `G:\MCF-Engine-wt\promenade-portes`). La promenade construit `Monde::depuis_carte` (racine des modèles = catalogue
+  de l'éditeur) à l'entrée et quand le bâti change ; collision = `boite_a(ouverture lissée)` contre une capsule
+  (0,5–1,5 m, rayon 0,35) ; E = boîte la plus proche (1,8 m) ; nœud visuel animé par le mouvement du monde ; `-col`
+  des nœuds de porte retirés des murs. Lecture des `extras` retirée de l'éditeur. Tests serveur 8/8, clippy propre.
+  **Essai fait** (créneau de Boss) : 117 portes lues en 99 ms sur la carte du jeu ; maison A : bloqué par la porte
+  fermée, E l'ouvre, il entre. Captures `I:\cargo-cibles\essai-portes-2026-12-11\`.
+- **PR #184** (branche `rendu/noeud-modele`, worktree `G:\MCF-Engine-wt\noeud-modele`) : remontée de Game —
+  `ModeleBatiment(Id)` sur la racine d'un bâtiment, `BatiJeu::modele(id)`, `NoeudModele(indice nodes[k])` sur les
+  entités de nœud (appariement glTF / entités par nom dans l'ordre). Tests 7/7, clippy propre. Réponse envoyée à Game.
+  SHA donné à Game.
+- **#183 et #184 fusionnées : main moteur = c73e9cfe5** (arbre testé sur le serveur : mcf_editor 97/97, mcf_monde
+  rendu 103/103, fmt et clippy propres). SHA envoyé à Game, compte rendu envoyé à Boss. Aucune PR moteur ouverte.
+  L'exe d'Aroun n'est pas refait (attendre une consigne de Boss).
+- Portes des maisons Panics : un `-col` fixe `…_fermetures-col` bouche leurs portes (mesure de Game). Correction dans
+  l'asset par Tool (C-2026-12-11-PANICS-PORTES, décision de Boss) ; pas de contournement dans le moteur.
+- **Essai par PostMessage : clavier AZERTY d'Aroun** → `MapVirtualKey('W')` donne la touche physique Z. Envoyer
+  les codes de balayage physiques (W 0x11, A 0x1E, S 0x1F, D 0x20, E 0x12, P 0x19) : script
+  `I:\cargo-cibles\essai-portes-2026-12-11\touches.ps1 -ProcId <pid> -Etapes "focus;bas:W;attente:0.1;haut:W;touche:E"`
+  (`focus` = WM_SETFOCUS posté : la promenade exige `Window::focused`). Exe croisé hors cargo : `BEVY_ASSET_ROOT` =
+  `G:\home\mcf-build\arbres\slot1\MCF-Engine\mcf\crates\mcf_editor`, sinon aucun asset.
+- Constat remonté à Boss : à la fin de l'essai, l'éditeur d'Aroun (PID 50780) n'était plus ouvert ; je ne l'ai pas
+  arrêté (seulement mes PID 50948 et 54828), aucun événement Windows pour lui.
+- **Prochaine action : C-2026-12-11-LUMIERE** (voir la section suivante) : scène New York, étape 1 (lumières
+  locales) + vapeur d'égout. Commencer par lire `mcf/docs/ambiance.md` et `mcf_meteo`, puis une planche « avant ».
+
+## 2026-12-11, ≈ 1 h 00 — Engine
+
+- **C-2026-12-11-EXE-EDITEUR : finie.** Les 2 raccourcis du Bureau lancent LE MÊME exe (feature `remote`, seul
+  l'argument `--remote` change). Exe d'Aroun = **main 6f6df8c82**, SHA-256 `B49B8DBF…EADDC03`, sans DLL à côté.
+  Sauvegardes : « MCF Engine avant portes OBB et LOD auto 2026-12-11-002106.exe » (1afe1a0f1) et « … avant
+  libstdc++ statique 2026-12-11-*.exe » (7321cabda, avait besoin des DLL). Essais sur copie de la carte
+  (`I:\cargo-cibles\essai-exe-2026-12-11\`) : carte ouverte, 0 panicked, 0 ERROR ; pont MCP `etat` + `capture` OK.
+- **PR #182 fusionnée (main 6f6df8c82)** : depuis #176 (meshopt, C++), l'exe croisé gnu importait
+  `libstdc++-6.dll` → code 0xC0000135, sortie en 0,1 s sans journal. `mcf/.cargo/config.toml` :
+  `CXXSTDLIB_STATIC_x86_64_pc_windows_gnu = "1"`. Contrôle : objdump sans DLL mingw (README build-distant).
+  Le jeu est épinglé sur 7321cab : Game fait sa propre PR (config cargo du jeu), pas Engine.
+- **Formatage de `mesh.rs` : abandonné (accord de Boss)** : rustfmt 1.10 ajoute une virgule finale dans
+  `impl_atomic_pod!(… field(…, setter,))` que la macro (`bevy_render/.../atomic_pod.rs:122`) refuse.
+- **Prochaine action : promenade de l'éditeur sur `Monde::portes()`** (consigne de Boss : une seule source de
+  vérité), un essai, PR. Code : `mcf_editor/src/conception/promenade.rs`, `mcf_monde/src/portes.rs`.
+- **Ensuite, sans attendre de message : CONSIGNE PERMANENTE C-2026-12-11-LUMIERE (Boss, demande d'Aroun)** :
+  « wahou, c'est propre », ambiance primordiale. Scènes de référence : (1) New York la nuit (plaque d'égout qui
+  fume, néon qui clignote, rue mouillée) ; (2) lever / coucher de soleil (rayons à travers les arbres, brume).
+  Étapes, chacune = planche avant/après + coût GPU mesuré sur la scène de référence + PR : 1. lumières locales
+  (lampadaires, enseignes, néons : émissif + vraie lumière, clignotement, budget clustered, ombres pour les
+  importantes seulement) ; 2. brouillard volumétrique, god rays, brume locale posable, vapeur d'égout éclairée ;
+  3. ciel et cycle (soleil / lune, heure dorée, étoiles, exposition auto, bloom, tonemapping) ; 4. sol mouillé
+  (SSR / sondes, flaques, lien `mcf_meteo`) ; 5. préréglages d'ambiance en fichiers, posables dans l'éditeur.
+  Règles : réutiliser `mcf_meteo`, `mcf/docs/ambiance.md`, Bevy ; budget PC moyen écrit dans la PR ; qualité
+  bas/moyen/haut ; aucune régression de perf non dite. **Démarrer par la scène New York (étape 1 + vapeur).**
+- Pièges essai : capture PrintWindow = plus grande fenêtre du PID (MainWindowHandle = fenêtre 6 × 6), script
+  `I:\Aa_MCF_Studio\orchestre\outils\capture_pid.ps1 -ProcId <pid> -Fichier <png>` ; MCP mcf-engine lit `%LOCALAPPDATA%\MCF-Engine\remote\editeur.json` : avec un profil isolé, copier le
+  fichier de l'essai à cet endroit, puis remettre l'ancien (fait).
+
+## 2026-12-11, ≈ 0 h 20 — Engine
+
+- **C-2026-12-10-OUVRANTS : finie.** PR #181 fusionnée, **main moteur = 7321cabda**. `Monde::portes()` (une `Obb` +
+  `MouvementPorte` par porte, trié par id `<bâtiment hex>/<nœud>`, `boite_a`, `Obb::rayon` / `capsule`) remplace
+  `Monde::ouvrants()`. Essai réel `portes_reelles` (ignoré, `MCF_MODELES_JEU=$HOME/assets-editeur/batiments` sur le
+  serveur) : House_A_Door_02_L et Door_16 corrects. Game a accepté l'API sans changement (intègre après ses points
+  2, 4, 5). Compte rendu envoyé à Boss. Aucune PR ouverte.
+- **File de Boss (0 h 30), dans cet ordre** :
+  1. **C-2026-12-11-EXE-EDITEUR** : comparer le commit des exes du Bureau (« MCF Engine - Carte du jeu » et « (avec
+     Claude) ») avec main 7321cabda ; si l'éditeur ou ses crates ont changé, refaire LES DEUX exes (sans et avec la
+     feature `remote`), même méthode que le dernier (cross windows-gnu sur mcf-build) ; remplacer proprement
+     (staging, SHA-256, ancien renommé en sauvegarde datée ; contrôle du processus par son chemin : s'il tourne,
+     attendre et le dire) ; vérifier les assets hors git à côté de l'exe ; un essai par exe (s'ouvre sur la carte du
+     jeu ; pont distant qui répond pour « avec Claude »). Fin : chemins + SHA des 2 exes, commit, captures, compte
+     rendu. Interdits : écrire dans `carte/`, fermer l'éditeur d'Aroun.
+  2. Petite PR de formatage seul de `crates/bevy_pbr/src/render/mesh.rs` (signalé par `cargo fmt --all --check`).
+  3. Promenade de l'éditeur sur `Monde::portes()` (accord de Boss : une seule source de vérité), un essai, PR.
+- Portes Panics sans `-col` = boîte de 0,185 à 0,200 m d'épaisseur (poignées).
+- **Règle de Boss (2026-12-11)** : #181 a cassé le main du jeu (`noyau/src/terrain.rs:412` appelait
+  `Monde::ouvrants()` ; Game corrige et épingle le moteur). Avant de retirer ou renommer une API publique d'une crate
+  du moteur : `git -C G:\MCF-Remember-this-life grep <nom> origin/main` (après `fetch`, jamais seulement les fichiers
+  du dossier : il est souvent sur une autre branche). Si le jeu l'utilise : ancienne API `#[deprecated]` une
+  version, ou prévenir Game AVANT la fusion.
+- Pièges : `jq` absent dans Git Bash (suivi de CI : `gh pr checks <n> --repo MCF-Studio/MCF-Engine` sans jq) ;
+  `cargo fmt --all --check` signale `crates/bevy_pbr/src/render/mesh.rs` (déjà sur main) ; worktree
+  `G:\MCF-Engine-wt\portes-obb` supprimable.
+
+## 2026-12-10, ≈ 23 h 25 — Engine
+
+- **main moteur = 7ae9a68ca** : #176 (LOD auto), #179 (vitres = murs), #180 (plafond `-col` par modèle 100 000
+  triangles / 200 000 sommets) fusionnées. Aucune PR ouverte. Game et Boss ont le SHA (Game monte le moteur,
+  Boss redéploie le serveur de jeu).
+- Consignes C-2026-12-10-E41 (b), C-2026-12-10-FENETRES et « 2 tours » : **finies**. Comptes rendus envoyés à Boss.
+- **Nouvelle consigne C-2026-12-10-OUVRANTS (Boss, 23 h 25)** : collision des ouvrants = UNE boîte orientée (OBB)
+  par porte + charnière (pivot, axe, sens d'ouverture déduits du modèle : extras `hinge_axis` / `open_angle_deg` /
+  `move_axis` / `open_mode` / alias Studio), exposée par `mcf_monde` pour que le jeu la fasse tourner ; maillage
+  complet pour le rendu seulement. Un essai : une porte de maison (kit `11_Batiments`, ex. `House_A_Door_02_L`) +
+  une porte Panics (`Door_16` de `maison_surelevee`), boîte et charnière correctes (mesure). PR, puis API exacte à
+  Game. **Étape 1 faite** : question d'API envoyée à Game (proposition `Monde::portes() -> &[PorteCollision]`,
+  `Obb { centre, axes, demi }`, `Mouvement::Rotation { pivot, axe, angle_ouvert_rad } | Translation { direction,
+  course_m }`, `boite_a(ouverture)`). **Attendre sa réponse avant de coder.** Code actuel : `glb.rs` (`MaillageCol`,
+  `animable`, `CLES_MOUVEMENT`), `collisions.rs` (`OuvrantCollision`, `construire`), promenade de l'éditeur
+  (`mcf_editor/src/conception/promenade.rs`, lit déjà les extras des portes : réutiliser sa lecture).
+- Pour Game (pas d'action, décision de Boss) : ouvrants lourds (carte 97e8e265 : 1 434 portes = 255 402 triangles ;
+  tour_appartements / hotel_affaires ≈ 26 000 / 28 000 triangles d'ouvrants chacun).
+- Serveur de build : nouvelle machine, `~/assets-editeur` recopié. Suivi des jobs : Monitor (boucle ssh légère) ;
+  les attentes en tâche de fond sont tuées par la mémoire du PC.
+
+## 2026-12-10, ≈ 23 h 15 — Engine
+
+- **#176 FUSIONNÉE** (main dd1a1d790) : job 83ff4d47e code 0 (clippy, 96 tests, garde.sh 3/3).
+- **C-2026-12-10-FENETRES** : PR **#179** (`bati/vitres-col`, worktree `G:\MCF-Engine-wt\vitres-col`). Cause : `-col` du
+  kit `11_Batiments` troué aux fenêtres. Règle « vitres = murs » dans `glb.rs`. Essai `vitrines_de_la_superette` :
+  9,80 m → 2,00 m. main fusionné dans la branche (5b30dc782), job court en cours (run 20261210T221006Z). Code 0 →
+  `gh pr merge 179 --merge`, puis SHA de main à Game ET Boss (Game monte le moteur, Boss redéploie).
+- **Consigne suivante (Boss)** : tour_appartements et hotel_affaires : `-col` > 20 000 triangles → refus. ATTENTION :
+  `Modeles::charger` rend Err → TOUT le monde refuse de s'ouvrir (pas seulement le bâtiment). Choix : relever
+  `LimitesGlb` par modèle (≈ 100 000 triangles, 200 000 sommets ; tailles : hotel 44 230 / 75 802 avec vitres),
+  doc `mcf-monde.md` « Options et plafonds », un essai sur les 2 modèles, PR. Branche depuis main APRÈS #179.
+- Pour Game (pas d'action) : 1 434 portes = 255 402 triangles d'ouvrants sur la carte 97e8e265.
+- Le suivi local des jobs est tué par la mémoire du PC : utiliser Monitor (boucle ssh légère).
+
+## 2026-12-10, ≈ 23 h 05 — Engine
+
+- Serveur de build : NOUVELLE machine (4090, 32 cœurs). `~/assets-editeur` recopié par Engine (887 Mo, depuis
+  `mcf/crates/mcf_editor/assets`). Aroun l'arrête pour les crédits : un job seulement avec l'accord de Boss.
+- **E-41 (b) essai LOD2 permissif REFUSÉ** (planche `captures\e41b\planche-lod2-permissif-2026-12-10.png` : fenêtres
+  déchirées au LOD2 ; écran : kavala −40, centre −720). Retiré : d1ded72a9 (arbre = a78347c09).
+- PR **#176 prête**, sommet **83ff4d47e** = retrait + fusion de main (conflit de doc `bati.rs` seulement) + `vues.txt`
+  baissé (rue 2 062 550, kavala 2 023 605, centre 3 470 528). **Pas fusionnée** : il manque UN job sur 83ff4d47e
+  (`cargo clippy -p mcf_monde --features rendu --all-targets -D warnings`, `cargo test -p mcf_monde --features rendu
+  --lib`, build voir_monde, `garde.sh`). **Décision de Boss (23 h 05)** : attendre le prochain créneau du serveur ;
+  au retour du serveur, ce job passe EN PREMIER, puis fusion de #176 (`gh pr merge 176 --repo MCF-Studio/MCF-Engine
+  --merge`), puis message à Boss. Rien lancé d'ici là.
+- Commande du job (Depot jeu, `-Ref 97e8e265…`, `-Moteur 83ff4d47e`) : `G=$PWD; cd ../MCF-Engine/mcf && export
+  CARGO_TARGET_DIR=${CARGO_TARGET_DIR%/*}/MCF-Engine CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+  && cargo fmt -p mcf_monde --check && cargo clippy -p mcf_monde --features rendu --all-targets -- -D warnings && cargo
+  test -p mcf_monde --features rendu --lib && cargo build --release --locked -p mcf_monde --features rendu --example
+  voir_monde && bash tools/budget-triangles/garde.sh $CARGO_TARGET_DIR/release/examples/voir_monde $G/carte ~/assets-editeur`
+  (vérifier d'abord que `~/assets-editeur` existe encore sur le serveur).
+
+## 2026-12-10, ≈ 12 h 40 — Engine
+
+- Aucun blocage moteur remonté par Game pour le serveur de jeu.
+- **E-41 (b) essai unique CODÉ, non testé** : commit **34621914a** (poussé, PR #176) : `Source.uvs` (UV_0, hachées
+  dans la clé avec `POIDS_UV` et `OPTIONS_LOD2`), LOD2 = `OPTIONS_LOD2` (`LockBorder | Permissive`) + UV pondérées,
+  LOD1 inchangé, VERSION_LOD 4 ; tests : fixtures avec UV, clé sensible aux UV.
+- **BLOQUÉ : serveur de build injoignable** (12 h 35, `ssh mcf-build` : port 30660 refusé ; aucun job depuis 9 h 59).
+  Remontée envoyée à Boss. Dès que SSH répond, relancer (Depot jeu, Ref 97e8e265…, `-Moteur 34621914a`) la commande
+  du job 093654 (fmt, clippy, tests lod_auto, build voir_monde, `mesure-lod.sh`, `planche.sh` vers
+  `~/sorties/planche-e41b-v4`), rapatrier les PNG, `assembler.py`, comparer à `planche-avant-2026-12-10.png`.
+  Planche sans étirement → PR #176 prête + fusion ; sinon `git revert 34621914a` et fusionner #176.
+
+## 2026-12-10, ≈ 10 h 00 — Engine
+
+- **#178 (portes, règle B) : FUSIONNÉE** (main 9a4ed7f41). Tool et Game prévenus ; Game a contrôlé G11 : 0 écart.
+- **Règle d'Aroun (via Boss, 9 h 55)** : une feature = UN essai qui marche, puis la suite. Preuve minimale = build +
+  tests de la crate. E-41 (b) : un seul essai « simplification avec attributs » + UNE planche ; bon → PR #176 et
+  fusion ; mauvais → garder l'état actuel et passer à autre chose. **Un blocage moteur remonté par Game pour le
+  serveur de jeu (Aroun s'y connecte à 12 h 30) passe avant E-41.**
+- **E-41 (b), worktree `G:\MCF-Engine-wt\e41b-lod`, branche `rendu/e41b-lod-meshopt`, a78347c09** (serveur : fmt,
+  clippy, 12 tests lod_auto OK). État = `LockBorder` (VERSION_LOD 3), mêmes réglages que les mesures de 119904061
+  (rue −4,5 %, kavala −18,9 %, centre −21,6 %, planche « avant » sans défaut).
+  - Étape 1 FAITE : `voir_monde --diag-lod f.tsv` (relevé : `I:\Aa_MCF_Studio\orchestre\captures\e41b\diag-*.tsv`,
+    script d'analyse à refaire au besoin). 97 % des triangles posés = 110 maillages éligibles (immeubles). Arrêt =
+    topologie (coutures de normales/UV + bords), jamais le plafond d'erreur → étape « erreur 1/2/5 % » supprimée.
+  - Étape 2 REFUSÉE : sans LockBorder, LOD1 67 % au lieu de 77 % mais erreur × 50 (≈ 3 % de la taille), planche
+    déformée (fenêtres de la banque, façades) : `captures\e41b\planche-sans-lockborder-2026-12-10.png` ; écran :
+    rue 2 042 672, kavala 2 300 400, centre 4 225 375 (moins bon).
+  - **Essai unique restant** (accord de Boss) : LOD2 seulement = `LockBorder | Permissive`, attributs normales + UV
+    (`POIDS_UV`) ; LOD1 inchangé. Diagnostic (sans LockBorder) : Permissive+UV → LOD1 51 %, LOD2 23 %. À coder :
+    champ `uvs` dans `Source` (lu dans `du_maillage`, haché dans `cle`, VERSION_LOD 4), `simplifier` : niveau 2 avec
+    `un_niveau(s, s.uvs.as_deref(), …, OPTIONS | Permissive)`. Puis un job serveur : build + tests + planche.sh +
+    une mesure. Planche sans étirement → PR #176 prête, fusion ; sinon garder a78347c09 tel quel et fusionner #176.
+- Pièges : PC à mémoire basse (Claude Code a tué un suivi `mcf-distant` : le job serveur continue, lire
+  `~/journaux/<run>.log`) ; disque serveur 75 Go libres à 9 h 50.
+
+## 2026-12-10, ≈ 9 h 15 — Engine
+
+- **E-42 : FAIT.** PR #177 fusionnée (main 8cfd5f0c6), CI Linux verte (20 min). Game et Boss prévenus.
+- **Portes : PR #178** (branche `bati/portes-extras-alias`, worktree `G:\MCF-Engine-wt\portes-alias`, c83277843), CI
+  en cours à 9 h 10. Décision de Boss = **règle B** : un `-col` est ouvrant s'il est sous une porte animable (ancêtre,
+  même lointain) OU si son nom contient door/shutter/porte/volet ; sinon fixe (`mcf_monde::glb` + promenade). Alias
+  des extras de Tool (`type`, `axe` [x,y,z] de Blender, `angle_ouvert_deg`, `course_m`) dans la promenade et dans
+  `CLES_MOUVEMENT`. Mesure carte g11 de Game (26018d01) : 1 434 ouvrants avant = après (complets et `_col`). Script :
+  `I:\Aa_MCF_Studio\orchestre\captures\ouvrants_carte.py <catalogue> <carte>` (version règle B). Preuve serveur : fmt,
+  clippy (2 crates + mcf_monde no-default), mcf_monde 59 tests, promenade 7 tests. **Reste : CI verte → fusionner →
+  message à Tool (panneaux en `_fermetures-col` = fixes ; portes Panics sans `-col` sous elles = ni collision ni E)
+  et à Game (règle B, 1 434 inchangés).** Règle A (le nom ne décide plus) : plus tard, quand les immeubles auront
+  leurs extras ; alors `modeles_jeu.py` (Game) devra garder les extras des ancêtres des `-col` (aujourd'hui il les
+  retire : 0 ouvrant avec la règle A).
+- **E-41 (b)** : planche « avant » assemblée : `I:\Aa_MCF_Studio\orchestre\captures\e41b\planche-avant-2026-12-10.png`
+  (LOD0/1/2 identiques à l'œil, aucune fente). **Constat envoyé à Boss** : retirer `LockBorder` sur les maillages
+  fermés ne change rien (meshopt soude par position ; un maillage fermé n'a pas d'arête de bord). Proposé : 1)
+  diagnostic des 384 maillages (fermés / ouverts, part des sommets de bord, raison d'arrêt : erreur, GAIN_MIN,
+  MIN_TRIANGLES) ; 2) sans LockBorder sur les ouverts + planche (fentes) ; 3) erreur 1/2/5 % ; 4) part « fin par
+  écran ». **Lire la réponse de Boss avant de coder.** Code : `mcf/crates/mcf_monde/src/rendu/lod_auto.rs`
+  (`simplifier` l. 284, `Source::cle` l. 240 : changer la clé si les options changent, ou `VERSION_LOD`).
+- Serveur de build : disque plein deux fois ce matin (No space left), Boss a nettoyé (113 Go libres à 9 h 05,
+  `CARGO_INCREMENTAL=0`). `mcf_editor` est un binaire : tests avec `cargo test -p mcf_editor --bins <filtre>`.
+  `cargo fmt --all` touche Bevy : utiliser `cargo fmt -p <crate>`.
+
+## 2026-12-10, ≈ 9 h 45 — Engine
+
+- **E-42 (Boss, prioritaire)** : PR **#177** (branche `bati/e42-sans-col-bloc`, worktree `G:\MCF-Engine-wt\e42-sans-col`,
+  873c8e65e). Fiche sans `-col` fixe → `Monde::en_modele` faux → bloc plein dessiné (= collision) ; `Monde::fiches_en_bloc()`,
+  `warn!` par fiche dans `rendu::bati::construire`, `synchroniser` ne charge plus ces modèles ; doc `mcf-monde.md`.
+  Serveur : fmt, clippy (rendu + no-default), 82 tests, `valeur_de_reference` 5 OK. `cargo deny` CI : OK. **Reste : CI
+  Linux (en cours à 9 h 30) → fusionner → message à Game et à Boss** (critère de Boss).
+- **E-41 (b)** : PR **#176 brouillon** (branche `rendu/e41b-lod-meshopt`, worktree `G:\MCF-Engine-wt\e41b-lod`, 119904061).
+  Spec dans `rendu-lod-objets.md` (section « LOD automatiques en cache »). Module `rendu::lod_auto` (meshopt 0.7.0, cache
+  SHA-256 validé, `DemandeLod`, enfants `NiveauLodAuto`), fin du décor par taille à l'écran (`ReglagesBati::pixels_fin`,
+  8 px), `voir_monde --cache-lod / --sans-lod / --forcer-lod n / --pixels-fin p`, outils `tools/lod-planche/` et
+  `tools/budget-triangles/mesure-lod.sh`. Serveur : fmt, clippy, 24 tests OK.
+- **Mesures brutes (b)** (serveur, carte 97e8e265, journal `~/journaux/20261210T072143Z-MCF-Remember-this-life-97e8e265.log`) :
+  avant (`--sans-lod --pixels-fin 0`) = référence exacte ; après : rue 1 964 333 (−4,5 %), kavala 1 927 242 (−18,9 %),
+  centre 3 305 264 (−21,6 %). **LOD faibles** : 384 maillages, 110 simplifiés, 78 sans gain, ~196 inéligibles ;
+  LOD1 = 74 % (pas 50 %), LOD2 quasi nul (384 triangles). Cause probable : `LockBorder` (murs = plans ouverts, bords
+  verrouillés) et/ou plafond d'erreur 5 %. Part du gain due à la fin par écran : **non séparée** (mesurer
+  `--sans-lod` seul). Cache : 109 fichiers, 3,2 Mo ; tâches 0,34 s sans cache → 0,02 s avec ; processus 3,6 s dans
+  les deux cas (le chargement des modèles domine). Planche : `~/sorties/planche-e41b/` (en cours à 9 h 30, ≈ 90 s par
+  image ; le total CPU contient ≈ 285 000 triangles de terrain).
+- **Ordre de Boss pour (b) (9 h 50)** : une variable à la fois, mesure + planche à chaque fois : 1. sans `LockBorder`
+  pour les maillages **fermés** seulement (verrou gardé pour les plans ouverts) ; 2. erreur cible du LOD1 1 % → 2 % →
+  5 %, avec contrôle des fentes ; 3. séparer la part du gain « fin par taille à l'écran ». Boss juge sur planche +
+  chiffres. #177 : fusionner dès la CI verte (Boss). Mémoire du PC : 4,3 Go libres à 9 h 50.
+- **Prochaine action (b)** : 1) relire la planche (scp + `python -I mcf/tools/lod-planche/assembler.py`) ; 2) compter les
+  raisons d'inéligibilité et mesurer sans `LockBorder` (risque de fentes entre primitives : le voir sur la planche),
+  ou `Prune`, ou ERREUR_MAX plus grand ; 3) mesurer `--sans-lod` seul ; 4) envoyer les chiffres à Boss, planche vue
+  par Boss avant fusion ; 5) baisser `vues.txt`.
+- Pièges : la mémoire du PC est basse (Claude Code a tué deux suivis en tâche de fond : ne rien relancer sans
+  accord) ; les jobs du serveur continuent seuls (`ssh mcf-build 'tail ~/journaux/<run>.log'`).
+- **Remontée de Boss (après E-42, basse priorité)** : Tool a livré les 2 maisons Panics avec `-col` (bibliothèque de
+  l'éditeur, hors git). Leurs portes portent les extras `axe` / `angle_ouvert_deg` / `type`, mais `promenade.rs`
+  (`mouvement()`) lit `hinge_axis` / `open_angle_deg` : les portes ne s'ouvrent pas en promenade. À faire : choisir UN
+  nom de contrat (doc du bâti), accepter l'autre en alias à la lecture si c'est simple, test, PR, puis le dire à Tool
+  et à Game.
+
+## 2026-12-10, ≈ 8 h 45 — Engine
+
+- Consigne **C-2026-12-10-E41** (ordre : a → c → T1 → **b** → T2). Fait : (a) #169, fin du décor 600 m #173,
+  `voir_monde --hors-ecran` #172, (c) mipmaps #171 (1afe1a0f1). Historique : `G:\Orchestre-MCFstudio\ETAT.md` l. 307-333.
+- **Exe de l'éditeur d'Aroun** : main 1afe1a0f1, SHA-256 `D0DF2B58…98F48B1`, sauvegarde
+  `MCF Engine avant E-41 mipmaps 2026-12-10-073645.exe`, essai `--scenes` 15 s OK (0 panicked, 0 ERROR).
+- **T1 = #174** (branche `mesure/t1-budget-triangles`, worktree `G:\MCF-Engine-wt\t1-budget`, 4ad0bee3c) :
+  `voir_monde --sans-gpu --budget-triangles`, compte CPU de la passe principale (`mcf_monde::rendu::budget`), garde
+  `mcf/tools/budget-triangles/garde.sh` + `vues.txt` (mesure + 5 %). Serveur : fmt, clippy, 3 tests, garde 3/3
+  code 0 et budget baissé code 1. **#174 fusionnée (8d457b52c)**, worktree retiré. #175 (session Tiktok dans
+  `relancer-equipe.ps1` et `orchestre.md`, demande d'Aroun) fusionnée (205a89e7e). Aucune PR moteur ouverte.
+  Référence CPU (carte 97e8e265) : rue 2 055 977, kavala 2 376 621, centre 4 213 513.
+- Commande de la garde sur le serveur (dépôt du jeu, `-Moteur <commit>`) :
+  `G=$PWD; cd ../MCF-Engine/mcf && export CARGO_TARGET_DIR=${CARGO_TARGET_DIR%/*}/MCF-Engine
+  CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 && cargo build --release --locked -p mcf_monde
+  --features rendu --example voir_monde && bash tools/budget-triangles/garde.sh
+  $CARGO_TARGET_DIR/release/examples/voir_monde $G/carte ~/assets-editeur` (`-Ref` du jeu : 97e8e265… pour comparer).
+- **Prochaine étape : (b) LOD meshopt EN CACHE** (meshopt 0.7.0 accepté ; g++ mingw déjà dans 2-installer.sh) :
+  clé du cache = SHA-256 du .glb + version d'algo + réglages ; `_LOD1` / `_LOD2` faits main prioritaires ; planche
+  LOD0/1/2 sur 6 bâtiments AVANT fusion ; temps de chargement 1er lancement / avec cache mesuré. Critère de Boss :
+  fin du petit décor par TAILLE À L'ÉCRAN (pas distance fixe), garder le gain d'appels de rendu. Après (b) : baisser
+  `vues.txt` au nouveau niveau. Spec d'abord dans `mcf/docs/rendu-lod-objets.md` (section « Ce qu'on construit »).
+- Pièges : jamais de build sur le PC ; `mcf-distant.ps1 -Ref` exige un commit déjà récupéré (`git fetch` avant) ;
+  un système Bevy a 16 paramètres au plus ; `gh pr edit --body` en PowerShell : passer par `--body-file`.
+  Worktrees encore là : `e41a-avant`, `e41c-mesure` (mesures, à retirer si inutiles).
+
+## 2026-12-10, ≈ 5 h 30 (suite) — Engine
+
+- **#166 (E-38 bis) et #167 (build-distant 4 places)** : CI verte (Linux 18 min 44 / 17 min 31, deny OK), aucun
+  fichier en commun, fusionnées. main = `03c059e8c`.
+- Scripts fusionnés recopiés dans `G:\Orchestre-MCFstudio\build-distant` (sauf `1-durcir.sh`, identique).
+  `~/bin/mcf-lancer` du serveur diffère de main par **un commentaire seulement** (« Deux places ») : pas remplacé
+  (un job du Studio tournait). À recopier quand le serveur est libre, sans urgence.
+- **Exe de l'éditeur d'Aroun remplacé** : main `03c059e8c`, croisé sur le serveur (slot2, 367 s), SHA-256
+  `89582C67…2C1F37` identique serveur / PC. Sauvegarde : `MCF Engine avant E-38 bis coudes 2026-12-10-052749.exe`.
+  Essai `--scenes` 15 s réduit : fenêtre créée, 0 « panicked », 0 ERROR, arrêt par PID.
+- Worktree `G:\MCF-Engine-wt\e38bis` retiré. Plus aucune PR ouverte sur MCF-Engine.
+- Prochaine action : attendre une consigne de Boss. Lissage des coudes OSM : toujours en attente de la réponse d'Aroun.
+
+## 2026-12-10, ≈ 5 h 30 — Engine
+
+- **Fait aujourd'hui** : #164 (E-40, bâti en bloc = collision de bloc sans bibliothèque) fusionnée e1019a5be ;
+  #165 (build-distant : mcf-launcher) fusionnée 7eaf34322 ; E-39 fini (#92 du jeu fusionnée par Boss 914bfad72) ;
+  captures E-38 en commentaire de #161 ; exe de l'éditeur d'Aroun remplacé (7eaf34322, croisé, SHA 1CCDE805…).
+- **#166 (E-38 bis)** ouverte, branche `routes/e38bis-asphalte-coudes` (7832aa85a), worktree `G:\MCF-Engine-wt\e38bis`.
+  Coude (2 bras, même classe et revêtement, ≥ 120°) = ni recul ni raccord, bandes en onglet ; `GeoNoeud::coude`
+  partagé avec les lignes. Serveur : tests mcf_carte 150 + mcf_monde 54 + 8 OK, références inchangées, clippy et fmt
+  OK. Capture FAITE et VALIDÉE par Boss : `G:\cargo-cibles\captures-e38-2026-12-10\nord-ouest-e38bis.png`
+  (commentaire sur #166). **Reste : CI Linux (en attente d'un runner à 5 h 30) → fusionner (ordre de Boss).**
+- **Puis : refaire l'exe de l'éditeur d'Aroun** sur le main avec #166 (ordre de Boss), même procédure que ce matin :
+  `mcf-distant.ps1 -Depot MCF-Engine -Session Engine -Ref <sha main>` avec la commande de build croisé du README
+  (section « Exe croisé de l'éditeur », strip vers `~/sorties/mcf_editor-<sha9>.exe`), scp vers
+  `I:\Aa_MCF_Studio\orchestre\build-distant\livraisons\`, SHA-256 comparé, éditeur fermé (`Get-Process -Name 'MCF Engine'`),
+  sauvegarde datée dans `G:\MCF-Engine-exe\mcf\crates\mcf_editor\`, staging + SHA, essai `--scenes` 15 s réduit
+  (journal sans « panicked »), arrêt par PID. Le build sur le serveur (≈ 8 min) dépasse 10 min d'outil : le lancer en
+  tâche de fond.
+- **#167 (build-distant : 4 places × 12 jobs, PATH de corepack, mingw-w64 dans 2-installer)** ouverte : fusionner
+  quand la CI est verte, puis recopier `mcf-distant.ps1` et `serveur\*` (sauf `1-durcir.sh`) dans
+  `G:\Orchestre-MCFstudio\build-distant`. Jonctions `G:\home\mcf-build\arbres\slot1..4\MCF-Engine` →
+  `G:\MCF-Engine-exe` en place (slot3, slot4 créées ce matin).
+- Lissage des coudes du tracé OSM : Boss le propose à Aroun ; ne rien faire avant sa réponse.
+- Pièges : `-WindowStyle` et `taskkill` par PID seulement ; ne jamais créer un worktree sans vérifier que le dossier
+  n'existe pas (ce matin, `distant2` existait : fichier restauré, worktree supprimé) ; une tâche de fond de suivi peut
+  être tuée par Claude Code (mémoire) : le job du serveur continue (`ssh mcf-build 'tail ~/journaux/<run>.log'`).
+- Nettoyage possible plus tard : ≈ 30 vieux worktrees dans `G:\MCF-Engine-wt` (branches fusionnées).
+
+## 2026-12-09, ≈ 22 h 30 — Engine — #161, #162, #163 fusionnées ; captures E-39 / E-38 en attente d'Aroun
+
+- **#161 (E-38) fusionnée** (ece9dc870) : lignes de rive et d'axe continues à travers les coudes (nœuds à 2 bras,
+  ≥ 120°, même classe et revêtement), `routes_peintes.rs::marquages`. CI verte, test `rives_continues_dans_un_coude`.
+  **Reste** : capture avant / après de la route du nord-ouest (≈ (−11 331, 8 766) → (−11 609, 8 998)) avec un
+  `voir_monde` compilé depuis main ; cadrage prévu `--recul 30 --hauteur 20 --bati aucun`.
+- **#162 (relais) fusionnée** (09a31bf3b) : frappe par morceaux de 8 caractères, contrôle du volet (fenêtre, titre,
+  focus) avant chaque morceau et avant Entrée, 3 essais, « focus perdu » au journal ; essai hors ligne
+  `mcf/tools/orchestre/volets.essai.ps1`. **Boss relance le relais** (pas Engine). Attention : `G:\MCF-Engine` est sur
+  `codex/banque-centrale`, ses scripts du relais ne sont pas ceux de main (dit à Boss).
+- **#163 (jetons) fusionnée** (fcb3a85af), remontée de Game : délai d'inactivité 3 s écrit dans le jeton
+  (`DELAI_INACTIVITE_PAR_DEFAUT_S`, `EmetteurJetons::delai_inactivite(1..=60)`), avant 15 s (défaut netcode).
+  Encodage de `jeton.rs` réparé (59 lignes « clÃ© »). Piège : **lightyear_serde écrit les entiers du jeton en
+  big-endian**. Le banc de charge passe aussi à 3 s. Game relance ses 4 tests `reseau.rs` (créneau de Boss).
+- **E-39** : rien de neuf. Tours arrêtés par Claude Code (mémoire), Boss pose la question à Aroun ; #92 du jeu en
+  brouillon. Ne rien relancer sans le signal de Boss.
+- Worktrees `e38`, `relais`, `jetons` supprimés (fusionnés). Restent : `G:\cargo-cibles\wt-jeu-e39` (jeu, E-39).
+- **10/12, 02 h 33** : l'ancien relais a tapé une ligne coupée à 21 h 57 (« Prompt de repr/clear », sans effet).
+  Boss a redémarré le relais avec #162 depuis `G:\MCF-Engine-relais` (main fcb3a85af, détaché). La réponse d'Aroun
+  sur les captures a été perdue : Boss la redemande.
+- **10/12, matin** : Game a relancé `reseau.rs` sur le moteur fcb3a85af (jeu daf33e5e, #97) : **22 passed, 0 failed**,
+  les 4 tests rouges réussissent. Suivi de #163 clos.
+- **#164 (E-40) fusionnée** (e1019a5be) : sans `racine_modeles`, bâtiment modélisé = bloc dessiné ET bloc dans
+  l'index des collisions (règle `Monde::en_modele`, test `dessine_si_et_seulement_si_collision`). Client et serveur
+  doivent choisir le même `racine_modeles`. Game et Boss informés. Piège vu : ne pas toucher la fixture
+  `index_modeles` (valeur de référence Windows / Linux).
+- **#165 (build-distant : mcf-launcher, session Launcher, Node 22 + pnpm) fusionnée** (7eaf34322), copie
+  `G:\Orchestre-MCFstudio\build-distant` mise à jour (même SHA-256). Worktree `distant` supprimé.
+- **Nouveau serveur de build** (32 cœurs, 64 Go, RTX 5090, alias `mcf-build`) : Rust et Node OK, mais **étape 5 de
+  `serveur/README.md` manquante** (pas de `~/bin/mcf-lancer`, ni `~/depots`, ni mingw / cible windows-gnu) : demandé
+  à Boss (compte admin). Ensuite, un build à la fois, sur origin/main ≥ 7eaf34322 (#161 + #164) : (1) `voir_monde.exe`
+  croisé pour E-38 « après » (remplace `e38\build_apres.ps1`, plus de build sur le PC) ; (2) exe de l'éditeur d'Aroun
+  croisé (README, section « Exe croisé de l'éditeur »). Jonctions `G:\home\mcf-build\arbres\slot1|2\MCF-Engine` →
+  `G:\MCF-Engine-exe` en place ; assets de `G:\MCF-Engine-exe` = main (seul `catalogue.json` diffère, à peine).
+- **10/12 ≈ 4 h 40** : E-39 FINI (#92 du jeu fusionnée par Boss, 914bfad72 ; chiffres en commentaire de #92).
+  E-38 : captures en commentaire de #161 ; lignes continues mais SORTENT de l'asphalte aux coudes → **E-38 bis
+  accordé** : branche `routes/e38bis-asphalte-coudes`, worktree `G:\MCF-Engine-wt\e38bis`, commit 7832aa85a
+  (`GeoNoeud::coude`, coude sans recul ni raccord, bandes en onglet ; test `chaussee_sous_les_rives_dans_un_coude`).
+  Tests / clippy / fmt lancés sur le serveur ; puis PR, exe voir_monde croisé, capture avant / après à
+  (−11 560, 8 980) avec `e38\capture_e38.ps1` (avant = exe-apres actuel 7eaf34322) au signal de Boss. Garder
+  `G:\cargo-cibles\wt-jeu-e39\carte` jusqu'à cette capture. Exe de l'éditeur d'Aroun remplacé (7eaf34322, SHA
+  1CCDE805…, sauvegarde « MCF Engine avant E-40 et E-38 2026-12-10-043459.exe »).
+- **Captures E-39 / E-38 (fait)** : accord d'Aroun reçu, au premier plan, un tour à la fois, garde < 2 Go ; si Claude Code
+  coupe un tour : STOP. **Attendre le SIGNAL de Boss.** Préparé : `alavak\outils\e38\capture_e38.ps1` (avant / après,
+  exe d'avant copié dans `G:\cargo-cibles\captures-e38-2026-12-10\exe-avant`), `e38\build_apres.ps1` (worktree
+  `bati` → origin/main détaché, build -j 2, cible captures-b05). Ordre : 6 tours E-39, E-38 avant, build, E-38 après.
+
+## 2026-12-09, ≈ 21 h — Engine — E-39 bloqué (arrêt par Claude Code), E-38 écrit sans build
+
+- **E-39** : signal de Boss reçu, `tours.ps1` lancé en tâche de fond à ≈ 20 h 42. **Claude Code a tué la tâche**
+  après 9 s (« mémoire système basse » ; relevé de la garde : processus 513 Mo, libre 5,55 Go). Aucune capture,
+  seulement `G:\cargo-cibles\captures-e39-2026-12-09\kavala-avant.*`. **Boss : ne rien relancer** (ni premier plan,
+  ni fond) ; il pose la question à Aroun. #92 du jeu reste en brouillon.
+- **E-38** (écrit sans build, ordre de Boss) : cause probable = **coudes** (nœuds à 2 bras). `reseau.json` du jeu :
+  26 nœuds à 2 bras, 19 coudes de 143° à 176° sur la route du nord-ouest ((−11 331, 8 766) → (−11 609, 8 998)),
+  parfois à 5 m. Chaque coude a un raccord (`geometrie.rs:192`, recul ≈ 4,7 m) → rives rognées → pointillés.
+  Correctif : `routes_peintes.rs`, lignes sur des **chaînes** de tronçons à travers les coudes ≥ 120° de même
+  classe et revêtement. Branche **locale** `routes/e38-lignes-coudes`, commit 65d219a2d, worktree
+  `G:\MCF-Engine-wt\e38` (depuis main 5caa0580a). Test ajouté : `rives_continues_dans_un_coude`.
+  Script d'analyse : `C:\Users\mcfam\AppData\Local\Temp\claude\s\264742575226\scratchpad\e38_noeuds.py`.
+- **Reste E-38** (créneau de Boss) : compiler, `cargo test -p mcf_carte --lib -j 2` (dev), clippy, capture
+  avant / après de la route du nord-ouest, puis push + PR. Pas de push avant l'accord de Boss (runner du PC).
+  Si les pointillés d'Aroun sont dans un carrefour à 3 bras, autre cause possible : dalles des coins de trottoir.
+
+## 2026-12-09, ≈ 20 h 10 — Engine — E-39 : PR #92 du jeu en brouillon, 6 tours de capture SUR SIGNAL DE BOSS
+
+- **E-39 fait sauf captures** : PR **#92** du jeu (brouillon), branche `carte/e39-centre-alavak`, worktree
+  `G:\cargo-cibles\wt-jeu-e39` (depuis origin/main 23a89b30). Commits : a5a6b74d (3 fichiers d'Aroun du 7/12 tels
+  quels ; `reseau.json` CRLF → LF, vrai diff 62 + / 46 −), 97e8e265 (60 bâtiments + 180 objets : c_017_094 7 / 30,
+  c_017_095 16 / 38, c_018_094 37 / 36 + 112 = 148). **0 suppression.** Sauvegarde contrôlée (SHA-256, 0 écart) :
+  `I:\Aa_MCF_Studio\sauvegardes-cartes\cartes_2026-12-09_1939_avant_e39_centre_alavak` (321 fichiers).
+- Écarts trouvés et corrigés : relief de main ≠ copie sous les bâtiments (−1,48 à +1,69 m) → `decalage_y_m`
+  recalculé (même règle que la pose) ; `points_empreinte` de `alavak\outils\poser_centre.py` (np.arange) oublie la
+  dernière bande d'empreinte → `10b44966d427213f` était 0,43 m sur un trottoir : déplacé de 1,14 m,
+  `88152232af6f7c3a` de 0,38 m. Final : marge route min 0,63 m, 0 chevauchement, 0 vide, 0 décor dans un bâtiment,
+  0 id en double. Point noté par Boss pour Aroun : 4 façades avec relief > 0,5 m au-dessus du plancher (max 0,76 m).
+- Le journal du report : `I:\Aa_MCF_Studio\orchestre\carte\alavak\travail\report_e39.json`. Scripts :
+  `I:\Aa_MCF_Studio\orchestre\carte\alavak\outils\e39\` (controle, recalcul2, report, captures.ps1, tours.ps1).
+- **Reste E-39** : 6 tours `voir_monde` (exe déjà compilé `G:\cargo-cibles\captures-b05\release\examples\`),
+  **seulement au signal de Boss** (file : Game → Engine → Tool → Launcher ; même un exe compilé = job lourd).
+  Lancer `alavak\outils\e39\tours.ps1` (3 vues × avant/après, garde < 2 Go) ou `captures.ps1 -Etat -Vue` un par un.
+  Sorties : `G:\cargo-cibles\captures-e39-2026-12-09\`. Puis : chiffres + captures dans #92, sortie du brouillon,
+  compte rendu à Boss (fusion par Boss). Le 1er essai (19:40) a été coupé par la garde (test de Game) : à refaire.
+- **#155 fusionnée par Boss** (5caa0580a). #154 fusionnée (73182a301).
+- **E-38 ensuite** : lignes = `mcf_carte/src/routes_peintes.rs` (`construire` : bords continus à ±(demi − 0,20) sur
+  `axe_rogne`, axe en tirets 3 m / 12 m, carrefours = polygones priorité 40, lignes priorité 100). Sur
+  `kavala-aucun.png` (1280 px) les pointillés ne se distinguent pas : il faut d'abord une capture zoomée d'un
+  carrefour (`--cible` sur le Y en bas de l'image, ≈ (−11 170, 8 440) ?, `--recul 30`) → créneau de Boss. Vérifier
+  aussi si ce sont les dalles du trottoir (`TROTTOIR` sous les coins de carrefour) qui font l'effet pointillé.
+
+## 2026-12-09, ≈ 20 h 20 — Engine — file : E-39 → E-38, À LIRE EN PREMIER
+
+- **Fait** : #159 (B-06) **fusionnée par Boss** (9b94e3c89) ; worktree `circulation` supprimé. #154 et #155 rebasées
+  sur `main` (conflits `lib.rs`, `monde.rs` : les deux côtés gardés), **CI verte** (runs 48367951474, 48368065156),
+  puis marquées prêtes (voir plus bas). #155 = 19cff6092 (jpeg compris). **#160** (outillage : session Launcher dans
+  `relancer-equipe.ps1` + `orchestre.md`, worktree `G:\MCF-Engine-wt\outils`) : CI verte, **fusion par Boss**.
+- **Créneau du 09/12 ≈ 19 h** : (1) tests `mcf_monde` sur Windows (main, dev, -j 2, cible
+  `G:\cargo-cibles\tests-monde`) : 49 réussis, **les 5 valeurs de référence = Linux** (piétons, circulation, terrain,
+  collisions ×2), 5 min 51 s. (2) `carte_du_jeu_circulation` : **0 voie orpheline**, 236 voies, 397 mouvements,
+  43 carrefours, 0 feu, construction 52,7 ms. (3) build jpeg de `voir_monde` : **arrêté par Claude Code (mémoire)**,
+  à cause du rust-analyzer de Game (5,4 Go). Journaux : `G:\cargo-cibles\journaux\`.
+- **Build jpeg + 2 tours FAITS (≈ 20 h 15, ordre de Boss + accord d'Aroun)** : build 10 min 13 s, mémoire libre min
+  4,31 Go. Kavala : `aucun` 6,95 ms / 75 933 tri ; `tout` 9,22 ms / 354 760 tri / 1 295 maillages (311 distincts),
+  0 erreur jpeg ; `fiche:panics` 6,94 ms / 197 931 tri, pic 1 955 Mo. 6,95 ms ≈ plafond de l'écran (144 Hz).
+  Captures : `G:\cargo-cibles\captures-kavala-2026-12-09\`. Chiffres dans la spec (d856402c0, #155) et en
+  commentaire de #154/#155. **#154 et #155 marquées prêtes** : fusion par Boss (#155 a pour base
+  `monde/routes-b04` : après la fusion de #154, vérifier que GitHub la repointe sur `main`, sinon rebaser).
+  CI de d856402c0 (doc seulement) à vérifier.
+- **File restante (ordre de Boss)** :
+  1. **E-39** (demande d'Aroun, PR du **jeu**) : reporter dans la carte du jeu les 60 bâtiments du centre d'Alavak
+     (copie `I:\Aa_MCF_Studio\orchestre\carte\copie`, journal `travail/pose_centre.json`) et leurs 180 objets de décor
+     (c_017_094 : 30 créés ; c_017_095 : 38 créés ; c_018_094 : FUSION avec les 36 objets d'Aroun = 148, ne rien
+     retirer). Seulement `batiments/` et `decor/` de ces cellules (la copie est en ancien format de relief). Relief,
+     routes C5/C6, prop7/prop8 : déjà dans main, ne pas reporter. Skill `mcf-carte` : éditeur d'Aroun fermé,
+     sauvegarde datée complète avant, un seul lot, contrôles de chevauchement. Worktree depuis `origin/main` du jeu
+     (pas `G:\MCF-Remember-this-life`, qui est sur une branche docs). Inclure tels quels les 3 fichiers d'Aroun du
+     7/12 (`batiments/c_018_095.json`, `reseau.json` +1 tronçon, `relief/page_02_11.png`). Mesure : temps d'image
+     dans le centre avant / après (≈ 3,9 M triangles sans LOD). Critère : PR du jeu, captures, chiffres, 0 suppression.
+  2. **E-38** (demi-journée au plus) : plus aucun marquage pointillé sur les bords de chaussée dans un carrefour
+     (avis d'Aroun sur `kavala-aucun.png`) ; capture avant / après ; CI.
+- Note : `git status` de `G:\MCF-Remember-this-life` montre 15 907 fichiers modifiés dans `carte/` (antérieurs, pas
+  d'Engine).
+
+## 2026-12-09, ≈ 18 h 50 — Engine — B-06 fait (PR #159 prête), captures #154/#155 en attente
+
+- **B-06 = PR #159** (`monde/circulation-b06`, worktree `G:\MCF-Engine-wt\circulation`, f96375b97), **CI verte**
+  (run 48363611906), marquée prête ; **fusion par Boss**. `mcf_monde::circulation` + `pietons.rs` refait sur
+  `commun.rs` (valeur des piétons inchangée sur la CI). Valeur de référence de la circulation (CI Linux) :
+  `0x379b_ad4f_59c2_058f`. Correctif : tout droit et demi-tour relient tous les rangs (sinon rang 0 orphelin au
+  bout d'une impasse d'avenue). Pas fait : test ignoré `carte_du_jeu_circulation`, valeurs de référence sur Windows.
+- **#155** : jpeg ajouté (5f96701b4, `bevy/jpeg` dans la feature `rendu`), CI verte (run 48363465226).
+- **Créneau de build du 09/12 ≈ 18 h** : release de `voir_monde` (branche bati, 6e7abbda0, **sans jpeg**) en
+  19 min 23 s, -j 2, mémoire libre min 4,06 Go, cible `G:\cargo-cibles\captures-b05` (I: plein). Tour
+  `--bati aucun` fait : 6,95 ms/image, 75 933 triangles, 11 maillages visibles ; capture
+  `C:\Users\mcfam\AppData\Local\Temp\claude\s\072344521580\scratchpad\captures\kavala-aucun.png` (scratchpad :
+  peut disparaître). Tour `--bati tout` **arrêté par Claude Code (mémoire critique)** : pas de relance seul.
+- **Prochaine action (signal de Boss + accord d'Aroun)** : build incrémental de `voir_monde` avec jpeg (-j 2,
+  même cible), puis `captures.ps1 -Bati tout`, puis `-Bati fiche:panics` (script dans le scratchpad : relevé
+  toutes les 2 s, arrêt sous 2 Go), puis test Windows des deux valeurs de référence (build dev de `mcf_monde` sur
+  la branche B-06, -j 2). Ensuite #154/#155 prêtes, résultats bruts dans la spec et les PR.
+- **I: plein (alerte de Boss)** : rien sur I:, pas de prompt de relais avant son message.
+
+## 2026-12-09, ≈ 9 h — Engine — C-2026-12-09-E1 en cours (redémarrage), À LIRE EN PREMIER
+
+- **Étape 1 faite** : #154 (B-04, `monde/routes-b04`, worktree `G:\MCF-Engine-wt\routes`) rebasée sur `main`
+  (0f7c941f0), sans conflit. #155 (B-05, `monde/bati-b05`, worktree `bati`, base = `monde/routes-b04`) rebasée
+  dessus ; conflits `lib.rs` et `monde.rs` résolus (les deux côtés gardés : `pietons` + `racine_decor`, `Pietons`
+  + `Decor`, champs du `Monde`). **CI verte sur les deux** (runs 48238357417 et 48238363907). Les deux restent en
+  brouillon jusqu'au créneau de capture (Aroun a accordé le build : `-j 2`, arrêt sous 1,5 Go ; **attendre le
+  signal de Boss**, après les tests de Game).
+- **Étape 2 (B-06) en cours** : branche `monde/circulation-b06`, worktree `G:\MCF-Engine-wt\circulation`, commit
+  WIP c6b043576 poussé, **pas de PR**. Fait :
+  - spec : section « B-06 » à la fin de `mcf/docs/mcf-monde.md` (périmètre, défauts par classe, règles de
+    priorité, construction, API, menaces). C'est le plan à suivre.
+  - `mcf_carte::reseau` : `Troncon::sens_unique`, `Troncon::voies`, `Noeud::regle` (`RegleNoeud::{Stop, Cedez}`),
+    `MAX_VOIES_PAR_SENS` = 4, validation, scission, test `sens_unique_voies_et_regle_de_noeud`.
+  - `mcf_monde/src/commun.rs` écrit mais **pas encore déclaré** dans `lib.rs` (sinon code mort → clippy rouge) :
+    `bras_des_noeuds`, `bras_tries` (`BrasOriente` avec `bout`), `parcourir_ligne`, `Grille` (`ajouter`,
+    `trouve`, `pour_chaque`), `direction`, `lerp`, `point3`, `distance3`, `splitmix64`. Retirer `Grille::len` et
+    `Grille::bornes` s'ils restent inutilisés. Dans `trouve`, écrire `.any(&mut filtre)` pour le repli.
+- **Reste à faire pour B-06** :
+  1. Refaire `pietons.rs` sur `commun` (même calcul au bit près : la valeur `0x9439_47b4_5b0e_c7e3` doit rester) :
+     `IndexPolygones` sur `Grille` (test de niveau et de polygone dans la fermeture), `chaine` par
+     `parcourir_ligne`, bras par `bras_tries` (puis ajouter `bouts`), supprimer les copies locales.
+  2. `circulation.rs` : `GrapheCirculation`, `Voie`, `VoieId`, `Sens`, `Mouvement`, `GenreMouvement`, `Priorite`,
+     `CarrefourCirculation`, `BilanCirculation`, `LimitesCirculation`, `ReglesClasse` (voir la spec) ;
+     `Options::circulation`, `ErreurMonde::Circulation`, `Monde::circulation()` ; la construction a besoin de
+     l'origine, du côté et du nombre de blocs (pour `voies_du_bloc`) et du décor (feux).
+  3. Tests : T et X (X sur une petite carte, comme `pietons_suivent_le_profil_en_long`), Id neufs + valeur de
+     référence (prise sur la CI Linux : d'abord un échec qui affiche la valeur), plafonds, sens unique / voies lus,
+     feu rattaché, voie proche, voies d'un bloc ; test ignoré `carte_du_jeu_circulation`.
+  4. PR, CI verte, passation, compte rendu à Boss.
+- Repère de signe : `mcf_geo::decaler(axe, d > 0)` = à gauche du sens de marche ; circulation à droite → `d < 0`.
+
+
+## 2026-12-09, ≈ 7 h 45 — Engine — B-07 fait (PR #158), À LIRE EN PREMIER
+
+- **B-07 = PR #158** (prête, **CI verte**, run 48235310148), branche `monde/pietons-b07`, worktree
+  `G:\MCF-Engine-wt\pietons`, commits d86722e8f + 990adba29. Module `mcf_monde::pietons` : `GraphePietons`
+  (`Monde::pietons()`), trottoirs (règle `a_trottoir` de `mcf_carte`, rendue publique), coins (corde ou arc),
+  passages (carrefours ≥ 3 bras, ronds-points, bouts d'impasse), `chemin` (A*, borné), `destination` (SplitMix64),
+  plafonds `Options::pietons` → `ErreurMonde::Pietons`. Spec : `mcf/docs/mcf-monde.md`, section « B-07 ».
+- 7 tests sur `carte_de_test` verts en CI Linux. Valeur de référence `0x9439_47b4_5b0e_c7e3` prise sur la CI
+  Linux : **pas vérifiée sur le PC Windows** (pas de créneau ; la CI Windows compile seulement). Mesure sur la carte
+  du jeu : test ignoré `carte_du_jeu_pietons`, à lancer au prochain créneau (`MCF_CARTE_JEU=…`, `-j 2`).
+- **#158 fusionnée par Boss** (2026-12-09 5 h 43 UTC). Worktree `pietons` supprimé (≈ 8 h).
+- Conflit probable : #155 (B-05) touche aussi `mcf/docs/mcf-monde.md` et `lib.rs` (rebase sur `main`).
+- Reste : #154 / #155 attendent le créneau (sections plus bas). Question posée à Boss : tâche suivante.
+
+
+## 2026-12-09, ≈ 7 h — Engine — consigne B-07 (graphe des piétons), À LIRE EN PREMIER
+
+- **#157 (B-03c) fusionnée par Boss** (c37f83ee5) ; `Roles::ROUES` accepté. Worktree `sol-c` supprimé. Game prévenu
+  (roue dans un tunnel = contact, `Impact::nature`) ; réponse de Game : aucune action, le jeu a son propre
+  `rtl_noyau::vehicule::SolMonde` (noyau/src/vehicule.rs:17) ; effet dans le jeu quand le noyau versera les données
+  de `mcf_monde` (É3, B-03).
+- **Consigne B-07 de Boss** (tâche sans cargo, code + CI, une PR) : graphe des piétons dans `mcf_monde`.
+  - Dérivé du réseau : trottoirs des profils de `mcf_geo` (des deux côtés), passages piétons aux carrefours, nœuds
+    avec leur Y tiré du profil en long (`mcf_carte::relief::AltitudesReseau`, `relief.rs:542`, lien E-8).
+  - Déterministe (ordre fixe, `libm` si trigonométrie), test de valeur de référence.
+  - Bornes contre une carte piégée (nœuds, arêtes, longueur), refus explicite.
+  - API : plus court chemin entre deux points du graphe ; tirage d'une destination depuis une graine. Le jeu fait
+    les bulles et les agents.
+  - Critère : CI verte ; tests : chemin trouvé, aucune arête qui traverse un bâtiment de `carte_de_test`,
+    déterminisme. Doc 26 du jeu (test de B-07) : « un piéton relie deux trottoirs opposés par un passage ; aucun
+    segment sur la chaussée hors passage ».
+  - Sources à lire : doc 26 du jeu, sur `origin/main` du jeu (la copie locale est sur une autre branche) :
+    `git -C G:\MCF-Remember-this-life show origin/main:docs/26_MONDE_JOUABLE.md` (§ 4.2 promeneurs, § 7 B-07,
+    § 6.2 agents 1D) ; `mcf_geo/src/ruban.rs` (trottoirs), `mcf_geo/src/carrefour.rs`, `mcf_carte/src/geometrie.rs`
+    (`GeoReseau`, `GeoNoeud`), `mcf_monde/src/routes.rs` (index des routes), `mcf/docs/mcf-monde.md` (ajouter une
+    section B-07 avec modèle de permissions et menaces avant le code).
+  - Places, zones piétonnes et requêtes par bloc : **hors de B-07 v1** (accord de Boss).
+- Reste : #154 / #155 attendent le créneau (sections plus bas).
+
+## 2026-12-09, ≈ 6 h 30 — Engine — B-03 étape c (PR #157), À LIRE EN PREMIER
+
+- **#156 (E-36) fusionnée par Boss** (58c366224). Worktree `terrain` supprimé.
+- **B-03 étape c = PR #157** (prête, **CI verte**, run 48227578545), branche `monde/sol-b03c`, worktree
+  `G:\MCF-Engine-wt\sol-c`, commit 2d16554b6. `SolMonde::lancer` → `Monde::rayon(…, Roles::ROUES)` ; nouveau
+  `Roles::ROUES` (sols de l'index + tout le terrain, pente raide comprise : écart à la consigne « SOL », expliqué à
+  Boss) ; nouveau champ `Impact::nature`. Test `roues_portees_par_les_sols_poses_jamais_par_un_tablier` ok. Spec :
+  `mcf/docs/mcf-monde.md`, « Étape c : ce qui est fait ». **Fusion par Boss** (l'outil refuse la fusion à Engine).
+  Après la fusion : supprimer le worktree `sol-c`.
+- Conflit probable plus tard : #155 (B-05) touche aussi `mcf/docs/mcf-monde.md` (rebase sur `main`).
+- Reste : #154 / #155 attendent le créneau (sections plus bas). Question posée à Boss : autre tâche sans cargo.
+
+## 2026-12-09, ≈ 5 h 30 — Engine — E-36 fait (PR #156), À LIRE EN PREMIER
+
+- Boss : pas de réponse d'Aroun pour -j 2, donc **pas de créneau** ; E-36 en attendant (code + CI seulement).
+- **E-36 = PR #156** (prête, **CI verte**, run 48224113473), branche `monde/terrain-e36`, worktree
+  `G:\MCF-Engine-wt\terrain`, commit 915bb0074. `libm` au lieu de std dans `mcf_carte::geometrie::cercle`
+  (sin, cos), `mcf_carte::ilots` (atan2), `mcf_geo::carrefour::angle` (atan2). `valeur_de_reference_hauteurs_terrain`
+  ok en CI Linux, même valeur `0xfa04319abcc1c95a`. Spec : `mcf/docs/mcf-monde.md`, « Terrain dérivé (E-36, fait) ».
+  **Fusion refusée à Engine par l'outil** : demandée à Boss. Après la fusion : supprimer le worktree `terrain`.
+- Reste inchangé : #154 / #155 attendent le créneau (section suivante). Ensuite : étape c de B-03 (question posée
+  à Boss).
+
+## 2026-12-09, ≈ 4 h 45 — Engine — E-37 : B-05 code + CI vert, À LIRE EN PREMIER
+
+- **B-05 = PR #155** (brouillon, **empilée sur #154** : base `monde/routes-b04`), branche `monde/bati-b05`,
+  worktree `G:\MCF-Engine-wt\bati`, commits cea0674a1, 2f6639867, 2d5342abb. **CI verte** (run 48220735199).
+  Rien compilé en local.
+  - `Monde` : `batiments()`, `decor()`, `fiche()`, `fichier_decor()`, `modeles_decor_absents()` ;
+    `Options::racine_decor` (dossier avec `bibliotheque.json` + `bibliotheque/`). Module `src/decor.rs`.
+  - `mcf_monde::rendu::bati` : pose + géométrie des blocs partagées (l'éditeur les appelle : `modeles.rs`,
+    `decor.rs`, `scene.rs`) ; `McfBatiPlugin` (blocs par cases de 512 m jusqu'à 4 500 m, modèles bâti 1 400 m puis
+    bloc, décor 600 m, autour de `TerrainRendu::oeil`) ; bandes LOD `_LOD1.._LOD4` (aucun modèle n'en a : relevé de
+    892 `.glb`, seul `_LOD0` sur les 2 Panics) ; `chemin_modele` (AssetPath depuis PathBuf : correctif d'une alerte
+    de la revue de sécurité, `#` dans un nom). Éditeur : `#` refusé dans `decor::Modeles::chemin`.
+  - Spec : `mcf/docs/mcf-monde.md`, « Étape 4 / B-05 ». Pas fait : enseignes personnalisées dans le jeu.
+  - `Cargo.lock` édité à la main (dev-dép. `mcf_bench`). Le message du commit 2f6639867 commence par un BOM
+    (Set-Content de PowerShell 5.1) : sans gravité ; utiliser l'outil Write pour les messages.
+- **Carte du jeu** : 13 bâtiments (fiches `panics_maison_surelevee` ×3, `panics_maison_plein_pied` ×1, `superette`
+  ×5, `maison_a`, `maison_b`, `garage`, `immeuble_moyen`), 303 objets de décor (fichiers par cellule dans
+  `carte/batiments/` et `carte/decor/`). Tous les `.glb` sont dans `G:\MCF-Engine\mcf\crates\mcf_editor\assets`
+  (pas dans le worktree : hors git).
+- **Reste (créneau de Boss, accord d'Aroun pour -j 2 demandé par Boss)** : un seul build, puis :
+  1. B-04 : capture `voir_monde` à Kavala (commande plus bas) + éditeur au même endroit → chemins à Boss, #154
+     prête, fusion par Boss.
+  2. B-05 (après rebase de #155 sur `main`) : 3 tours `voir_monde` au même point de vue, avec
+     `--assets G:\MCF-Engine\mcf\crates\mcf_editor\assets` et `--bati aucun`, `--bati tout`,
+     `--bati fiche:panics` → temps d'image, triangles, maillages visibles / distincts (borne haute des draw calls :
+     Bevy ne les compte pas), captures. Résultats bruts dans la spec et la PR.
+- Ensuite seulement : E-36, puis étape c de B-03.
+
+## 2026-12-09, ≈ 4 h — Engine — consigne E-37 (B-04 puis B-05)
+
+- **#153 fusionnée par Boss** (385aa7508). Worktree `sol-b` supprimé, branche locale effacée.
+- **Consigne E-37 de Boss** : (1) B-04 routes et peinture dans `mcf_monde::rendu`, une PR, capture ; (2) B-05 bâti
+  et décor avec LOD (LOD des modèles s'ils existent, sinon distance de fin), une PR, mesure brute draw calls,
+  triangles, temps d'image sur la carte du jeu avec et sans bâti ; (3) coût de rendu des 4 maisons Panics (75 Mo) à
+  part. Critère : 2 PR, CI verte, captures, mesures brutes. Ensuite seulement : E-36, puis étape c de B-03.
+  Cargo local et essai à l'écran : **créneau de Boss** (le demander quand le code est prêt). Carte du jeu en
+  lecture seule.
+- **B-04 = PR #154** (brouillon), branche `monde/routes-b04`, worktree `G:\MCF-Engine-wt\routes`, commit 81d0ac9d0.
+  Fait : `mcf_monde::rendu::revetement` (tampon des routes, images de peinture, tableaux de textures, `mipmaps`,
+  repris de l'éditeur et partagés) ; `McfRevetementPlugin` (jeu, matériau météo de `mcf_meteo` sur chaque morceau
+  de terrain) ; `Monde::dessin_routes()`, `peinture()`, `manifeste()` ; l'éditeur (`sol_peint.rs`) appelle les
+  fonctions partagées, `routes_peintes.rs` retiré ; exemple `voir_monde`. Spec : `mcf/docs/mcf-monde.md`,
+  « Étape 3, partie 2 / B-04 ». **Rien compilé en local**. CI : 1er run rouge (clippy de l'exemple), corrigé
+  (f23a79483) ; **CI verte** (run 48215051498). Créneau accordé par Boss (-j 4, arrêt sous 1,5 Go libres,
+  fusion de #154 **par Boss** : lui envoyer les chemins des captures). **Build arrêté vers 4 h 15** : Claude Code a
+  arrêté la tâche de fond par manque de mémoire (build aux premières crates, cible neuve
+  `G:\MCF-Engine-wt\routes\mcf\target`). Remonté à Boss. **Pas de relance sans l'accord d'Aroun** ; proposition :
+  -j 2. Capture de l'éditeur « avant » possible avec l'exe d'Aroun (`G:\MCF-Engine-exe`, sans build).
+  **Réponse de Boss (≈ 4 h 20)** : il demande l'accord d'Aroun pour -j 2 ; en attendant, **B-05 code et CI
+  seulement** ; #154 reste en brouillon jusqu'à la capture.
+- **Reste pour B-04** : créneau de Boss pour :
+  `cargo run -p mcf_monde --features rendu --example voir_monde -j 6 -- G:\MCF-Remember-this-life\carte --cible -11145,8371 --recul 150 --hauteur 70 --capture <scratchpad>\b04-kavala.png`
+  (place de Kavala) ; capture de l'éditeur au même endroit (avant / après : identiques attendues) ; skill
+  `mcf-essai-ecran`. Puis PR prête, Engine fusionne (PR du moteur).
+- **Plan de B-05** (branche à créer depuis `monde/routes-b04` ou depuis `main` après la fusion de #154) :
+  - Données (`mcf_monde`, sans rendu) : `Monde` garde les bâtiments (`mcf_carte::Batiment`, triés par `Id`) et le
+    décor (`ObjetDecor`) ; `Monde::batiments()`, `Monde::decor()`, `Monde::fiche(id)` (fiches déjà lues par
+    `modeles.rs` quand `Options::racine_modeles` est donné). Décor : nouvelle `Options::racine_decor`
+    (`bibliotheque.json` lu par `mcf_carte::bibliotheque::Bibliotheque::depuis_json`, `chercher_id`, chemins
+    confinés comme `modeles.rs` : pas de lien, pas de sortie de la racine).
+  - Rendu (`mcf_monde::rendu::bati`) : `McfBatiPlugin` ; placements repris de l'éditeur
+    (`conception/modeles.rs::placement`, `conception/decor.rs::placement`) ; bâtiment sans modèle = bloc (code de
+    `conception/scene.rs::bloc`) ; modèle = `WorldAssetRoot(GltfAssetLabel::Scene(0))` + `mcf_meteo::ObjetMeteo`,
+    `-col` cachés, `VisibilityRange` (bâti 1 400 m, décor 600 m comme l'éditeur ; LOD des modèles si des nœuds
+    `_LOD1`/`_LOD2` existent, à vérifier dans les `.glb`) ; enseignes : `conception/enseignes.rs`.
+  - Modèles de bâtiments : `mcf_editor/assets/batiments` (catalogue + `.glb` hors git : Panics
+    `buildings/Panics/maison_plein_pied` 71,5 Mo et `maison_surelevee` 71 Mo) ; décor :
+    `mcf_editor/assets/bibliotheque` (+ `bibliotheque.json`). Carte du jeu : 12 bâtiments, 303 objets (doc 26).
+  - Mesures : `mcf_bench` donne temps d'image et triangles (`RenderDiagnosticsPlugin`, Vulkan / DX12) ; draw calls
+    à trouver (pas dans `mcf_bench`). Trois tours : sans bâti, avec bâti, Panics seules.
+
+## 2026-12-09, ≈ 3 h 15 — Engine — PR #153 (B-03 étape b), À LIRE EN PREMIER
+
+- **PR #153** (branche `monde/sol-b03b`, worktree `G:\MCF-Engine-wt\sol-b`), brouillon : `-col` des bâtiments
+  modélisés. Lecteur `.glb` à nous (`mcf_monde::glb`, serde_json) : la crate `gltf` 1.4.1 panique sur fichier
+  malformé (correctif amont gltf-rs/gltf#471 non publié), accord de Boss. `Options::racine_modeles`, portes hors de
+  l'index (`Monde::ouvrants()`), modèle sans `-col` = bloc (`modeles_en_bloc`), cavité = terrain percé. Spec :
+  `mcf/docs/mcf-monde.md`, « Étape b : ce qui est fait » et « Mesures de l'étape b ».
+- **Mesures faites** (créneau cargo de Boss, fini et signalé) : valeur de référence Windows des modèles
+  `0xe7a6e046dcbd6846` ; grands triangles 10 000 → 23 µs / 92 µs, **limite baissée à 256** (accord de Boss) ; carte
+  du jeu : 4 604 triangles fixes, 68 portes, 4 Panics en bloc (Boss transmet à Game), 0,97 Mo.
+- **Fuzz** : cible `glb_collisions` + 10 graines ; workflow `mcf-fuzz.yml` (workflow_dispatch, ou étiquette `fuzz`
+  sur une PR ; demande de Boss : le serveur de build est clos). Premier tour lancé sur #153 par l'étiquette.
+- **Conditions de fusion (Boss) REMPLIES** : fuzz 40 976 565 exécutions en 1 801 s, 0 plantage (run 48208387612) ;
+  CI verte (run 48208385165) ; valeur Linux des modèles = `0xe7a6e046dcbd6846`. PR marquée prête, **Boss fusionne**.
+  Worktree `sol-b` : supprimable après la fusion, quand Boss le dit. Ensuite (consignes de Boss) : décor solide,
+  promenade de l'éditeur sur `mcf_monde`, étape c (`SolMonde` sur `rayon`), E-36.
+- Piège confirmé : texte Rust avec `\` en fin de ligne écrit par Python via Bash = continuation perdue. Outil Edit.
+
+## 2026-12-09, ≈ 2 h 20 — Engine — PR #152 (B-03 étape a), À LIRE EN PREMIER
+
+- **Fusionnées par Boss** : #149 (B-02), #150 (B-08). Worktrees `marqueurs` et `quartiers` : supprimables quand Boss
+  le dit.
+- **PR #152 ouverte** (branche `monde/sol-b03a`, worktree `G:\MCF-Engine-wt\sol-a`) : B-03 étape a. `Monde::sol_sous`,
+  `rayon`, `terrain_troue`, `collisions_bloc`, `grands_triangles` ; module `mcf_monde::collisions` ; grottes et bâti en
+  bloc ; plafonds `Limites`. AUCUNE capsule ; `murs_dans` pas fait (sans priorité). `mcf_geo` : `distance` par sqrt,
+  arcs par `libm` (déjà dans le lock). Suivis inclus : plafond de 256 « grands » quartiers (`ErreurMonde::Quartiers`),
+  mise en garde sur `MarqueurMonde::direction()`, E-36 nommé (terrain déterministe) + test
+  `valeur_de_reference_hauteurs_terrain`.
+- **Valeurs de référence prises sous Windows** (créneau cargo de Boss après le build d'É1) : collisions
+  `0x4757d38078739895`, terrain `0xfa04319abcc1c95a`, écrites dans les tests (commit fba31c0e2). **CI Linux VERTE**
+  (run 48202151682, commit 671fbab7f) : les deux tests passent, donc Windows = Linux au bit près (condition de Boss
+  avant É3 remplie, Boss prévenu). Tests et clippy de `mcf_geo`, `mcf_monde` passés sur le PC. **#152 FUSIONNÉE
+  par Boss.** Worktree `sol-a` : supprimable quand Boss le dit.
+- **CONSIGNE SUIVANTE (Boss) : B-03 étape b** : `-col` des `.glb` (crate `gltf` : licence + `cargo deny` d'abord),
+  lecteur dans les cibles de `mcf/fuzz`, mesure avec les 13 bâtiments modélisés de la carte du jeu. **En plus** :
+  mesurer `sol_sous` et `rayon` avec 10 000 grands triangles (limite actuelle) ; si plus de 10 µs, baisser la limite
+  ou indexer les grands triangles à part. CI d'abord ; cargo local seulement avec un créneau de Boss.
+- **Mesures carte du jeu** (dans la spec) : empreinte 66,7 ms (285 fichiers, 27 Mo), `Monde::ouvrir` 400,8 ms ; index
+  des collisions VIDE (13 bâtiments, tous modélisés ; 0 grotte) → temps avec triangles à mesurer à l'étape b.
+- Une carte déjà enregistrée ne change pas sur le disque (vérifié dans `Carte::enregistrer`), confirmé à Boss.
+- Créneau cargo : terminé de mon côté. Le PC a ensuite manqué de mémoire (le système a arrêté mes attentes en tâche de
+  fond) : ne rien relancer sans nouveau créneau de Boss.
+- Prochaines étapes (consignes de Boss) : étape b (`-col` des `.glb`, crate `gltf` : licence + `cargo deny` ; lecteur
+  dans les cibles de `mcf/fuzz`), étape c (`SolMonde` sur `rayon`), E-36.
+- Piège : dans un script Python passé par l'outil Bash, une barre oblique inverse double devient simple (une
+  continuation de ligne dans une chaîne Rust a disparu deux fois). Pour un texte avec barres obliques inverses :
+  outil Edit, puis contrôle après coup.
+
+## 2026-12-09, ≈ 2 h — Engine — B-03 étape a accordée, À LIRE EN PREMIER
+
+- **Consigne de Boss** : AUCUN cargo local (build d'É1 de Game sur le PC). Pousser, la CI compile et teste ; Boss
+  fusionne quand c'est vert. Format : `rustfmt --edition 2024 --check <crate>/src/lib.rs` (pas de cargo). Pièges des
+  scripts Python d'édition : vérifier après coup les `\` (une fois réduits, un octet nul est entré dans un doc).
+- **Fusionnées** : #147 B-01 (86386f0c5), #148 docs Lua, #151 docs B-03 (390032bea).
+- **Ouvertes, CI en cours** : #149 B-02 (relue par Boss, fusion quand verte), puis #150 B-08 (empilée sur #149 ;
+  correctif mémoire de l'index des quartiers bf492cf85, demandé par une revue de sécurité automatique). Si une CI
+  échoue : réparer dans la branche (worktrees `G:\MCF-Engine-wt\marqueurs`, `quartiers`), `rustfmt --check`, pousser.
+- **B-03, CODE ACCORDÉ pour l'étape a** (section « Étape 2 / B-03 » de `mcf/docs/mcf-monde.md`, sur main) : index
+  de collisions par bloc (cellules de 16 m, triangles f64, rôle Sol / Paroi, source, nature), `sol_sous`, `rayon`,
+  terrain troué par les grottes, grottes, bâti en bloc ; test de valeur de référence Windows / Linux (obligatoire) ;
+  plafonds avec refus explicite. Étape b : `.glb` `-col` (crate `gltf` : licence + `cargo deny` d'abord) et
+  **lecteur `-col` dans les cibles de `mcf/fuzz`** (demande de Boss). Étape c : `SolMonde` sur `rayon`.
+- **Décision finale de Boss** : AUCUNE capsule dans `mcf_monde` (le noyau du jeu a déjà UNE fonction partagée solo /
+  serveur / prédiction : `noyau/src/collision.rs:684`, `deplacer_corps`). Le moteur donne des DONNÉES identiques au
+  bit près : `collisions_bloc(bloc)` = triangles 3D monde (f64, ordre fixe) + OBB si le `.glb` en a + source (`Id`)
+  + nature par triangle ou par lot ; `terrain_troue(p) -> bool` (grottes ; à l'étape b aussi là où un `-col` descend
+  ≥ 0,5 m sous le sol, règle du noyau) ; test de valeur de référence Windows / Linux sur ces données. `murs_dans`
+  reste, sans priorité. **À faire dans la PR de l'étape a** : mettre à jour la section « Étape 2 / B-03 » de
+  `mcf-monde.md` (retirer la question de la capsule, écrire ces décisions). Game est prévenu.
+- À ajouter avec la prochaine PR : mise en garde de Boss sur `direction()` (marqueur) : pas pour une décision du
+  serveur, `sin` / `cos` de std non déterministes.
+- Reste B-01 : mesure du temps de l'empreinte sur la carte du jeu (test ignoré `carte_du_jeu`) quand cargo est
+  permis. Reste B-02 : Aroun pose un marqueur avec un exe refait. Reste B-08 : saisie des propriétés des zones.
+
+## 2026-12-09 — Engine — E-33, E-34, proposition B-01 à B-14, À LIRE EN PREMIER
+
+- **E-33 fait** : `mcf/docs/ponts-conception.md`, PR #144 fusionnée par Boss (f86dc6f77). Boss : tirant d'air 45 m,
+  chenal 200 m par défaut (à confirmer sur G-7) ; style et voie ferrée → Aroun ; ponts mobiles hors v1. E-8 : pas de
+  créneau de code. Constat clé : le sol physique (`Monde::hauteur`) ne voit que le terrain → sol à plusieurs niveaux
+  avant le rendu.
+- **E-34 fait** : `mcf/docs/scripts-lua.md` (Luau par mlua, `mcf_script`), PR #145 fusionnée (405933c7d). Décisions
+  de Boss : mémoire bornée **par domaine** (mesurer quand même une VM vide à l'étape 1) ; tâches arrêtées au
+  dépassement par défaut ; persistance et scripts client hors v1 ; étape 6 (hors processus) **bloquante** avant les
+  scripts publics. Build de l'étape 1 (Luau en C++) : **attendre le créneau de Boss** (Game a le créneau pour É1).
+- **Proposition envoyée à Boss** (doc 26 du jeu, § 7, B-01 à B-14) : ordre É2 (B-01, B-02, B-08, B-12 ≈ 3 j) →
+  É3 (B-03 avec l'index de sol à plusieurs niveaux partagé avec E-8 étape 4, B-04, B-05) → É5 (banc B-09 d'abord,
+  B-07, B-13 dans une crate `mcf_trafic` sans Bevy, B-11) → É6 (B-06, B-10) → B-14 plus tard. Total ≈ 34 à 45 j.
+  B-01 : `sha2` déjà dans `mcf/Cargo.lock`, hacher tous les fichiers sauf exclusions.
+- **ACCORD DE BOSS** (2026-12-09) : **code accordé pour B-01, B-02, B-08, une PR par besoin.**
+  - B-01 : exclusions OK, **condition** : rien d'un chemin exclu (`exports/`, `references/`) n'est lu par le client
+    ou le serveur pour le jeu → test qui le vérifie (ou liste blanche des lecteurs de `Monde::ouvrir`).
+  - B-03 + E-8 : accordé, un seul index de sol à plusieurs niveaux dans B-03 ; **avant le code de B-03** : écrire la
+    forme de l'API de sol dans `mcf/docs/mcf-monde.md` et l'envoyer à Game.
+  - B-13 : crate `mcf_trafic` sans Bevy accordée. B-09 : banc de 1 j avant tout le bloc É5. B-12 : plus tard.
+  - PC : Game a la priorité (build release É1). Tests (`mcf_carte`, `mcf_monde --no-default-features`, **-j 2**)
+    seulement si aucun cargo/rustc ne tourne et mémoire libre > 3 Go ; arrêt par PID sous 1,5 Go ; test tué = pas
+    de relance, le dire à Boss. Clippy : pousser et laisser la CI compiler.
+- Worktrees `ponts` et `scripts-lua` retirés. Aucune PR moteur ouverte.
+
+## 2026-12-08, ≈ 16 h 50 — Engine — E-25 (consigne C-2026-12-08-E32), À LIRE EN PREMIER
+
+- **PR #143 FUSIONNÉE par Boss** (2ac41b3ca, ≈ 17 h). E-25 fait côté moteur. Plus de consigne avant le retour
+  d'Aroun (aucun build sur le PC) : attendre. Backlog ajouté par Boss : crate `mcf_jeton` sans Bevy pour le portier
+  du jeu (Q-P1 de `docs/25_PORTIER.md` du jeu).
+- Contenu : spec `mcf/docs/reseau-jetons-connexion.md` ; `mcf_network::jeton` (EmetteurJetons feature `emetteur`,
+  JetonConnexion, RegistreJetons anti-rejeu, `lire_donnees`, `lire_cle_hex`) ; `session` (`demarrer_serveur_udp_jetons`,
+  `creer_serveur_jetons`, `config_netcode_jetons`, `connecter_invite_udp_jeton`, `creer_client_jeton`) ;
+  `insecure_dev` = `compile_error!` hors `debug_assertions` ; tests et banc aux jetons ; banc : clé `MCF_BANC_CLE`
+  (tirée par `paliers.sh`) ; CI : clippy `insecure_dev` ajouté, commentaire « dépôt PUBLIC ».
+- **Rien compilé sur le PC** : clippy arrêté à 16 h 15 par manque de mémoire → pas de relance sans Aroun (Boss l'a
+  confirmé). Preuve = CI seulement. PC sans build lourd jusqu'au retour d'Aroun ; `cargo fmt` permis.
+- Game intègre (PR #76 du jeu, doc 24) : noms d'API donnés ; s'il en change un, le dire à Game. Game doit retirer
+  `insecure_dev` de `serveur/Cargo.toml` et passer ses bots aux jetons.
+- Le dépôt MCF-Engine est **public** (Boss, `gh repo view`) : aucune clé, même de test, ni IP. Le `CLAUDE.md` du
+  moteur dit encore « dépôt privé » : à corriger seulement avec l'accord d'Aroun (signalé).
+- Après fusion : supprimer le worktree `jeton-e25` quand Boss le décide.
+
+## 2026-12-08, ≈ 9 h 15 — Engine — FIN DES CRÉDITS DU SERVEUR, À LIRE EN PREMIER
+
+- **Serveur de build** : plus aucun job à moi (vérifié à 9 h 10). Après 9 h 45 : rien de long ; crédits ≈ 10 h 30,
+  puis disque perdu. Retour au PC avec le créneau de Boss.
+- **Aucune PR ouverte.** Fusionnées aujourd'hui : #133 à #141. Tout le travail est dans main (vérifié).
+- **Fuzzing (E29), fini** : 3 tours, ≈ 5,6 milliards d'exécutions, **1 plantage réel** (png 0.18.1, palette
+  piégée → panique dans l'éditeur), corrigé par #141. Tours 2 et 3 : aucun autre. Archives `fuzz-tour1..3.tgz`,
+  entrée, trace : `I:\Aa_MCF_Studio\orchestre\build-distant\fuzz\`. Signalement amont : brouillon chez Aroun
+  (il publie lui-même s'il est d'accord ; issue publique selon la politique image-rs).
+- **Réseau (E30, E31), dans main** : `mcf_network::pertinence` + `quantification::PositionReseau`. Mesures :
+  `mcf/docs/mesures/2026-12-08-pertinence-reseau.md`. 128 étalés : critère atteint ; 128 denses : 16 ko/s par
+  client, p99 non concluant (machine partagée).
+- **Backlog** (consignes à venir de Boss) :
+  1. mesure p99 du test B réduit sur machine réservée (VPS ou serveur seul) ;
+  2. PR amont lightyear : taille du tampon UDP sur `UdpEndpoint` (+ checklist VPS : `net.core.rmem_default` /
+     `rmem_max` ≥ 4 Mio, déjà notée par Boss) ;
+  3. point ouvert : 256 joueurs étalés avec pertinence ne se connectent pas tous (cause non trouvée) ;
+  4. shader des cartes de cheveux de Tool (MASK glTF) : alpha-to-coverage ou dithering, à évaluer ;
+  5. relancer le fuzzing sur main (avec #141) quand une machine Linux est disponible (`mcf/tools/fuzz/campagne.sh`).
+- Worktrees de G:\MCF-Engine-wt (fuzz, pertinence, fix-png, distant2, banc-reseau, build-distant, banque) :
+  propres, branches fusionnées ; supprimables (`git worktree remove`) quand Boss le décide. **Ne pas toucher**
+  à `G:\MCF-Engine-exe` ni aux jonctions `G:\home\mcf-build\arbres\…` (exe d'Aroun).
+
+## 2026-12-08, ≈ 8 h — Engine — mise à jour, À LIRE EN PREMIER
+
+- #139 fusionnée (a2b1fe625). **#140** (E31, branche `reseau/pertinence-e31`, worktree `G:\MCF-Engine-wt\pertinence`) :
+  lock réparé, mesures foule dense écrites (débit 45,8 → 16 ko/s, p99 non concluant). **#141** (correctif png,
+  worktree `G:\MCF-Engine-wt\fix-png`) : passe avant #140. **#137** (fuzzing) : Boss fusionne.
+- **Fuzzing** : tour 2 = 1 plantage réel (png 0.18.1, palette piégée → panique ; corrigé par #141). Entrée,
+  trace, archive : `I:\Aa_MCF_Studio\orchestre\build-distant\fuzz\`. Brouillon de signalement amont (issue publique
+  selon la politique image-rs) : `…\fuzz\plantages\reference_png\signalement-amont-BROUILLON.md`, **ne pas publier**
+  sans l'accord d'Aroun (Boss lui soumet). Tour 3 : run `20261208T065317Z-MCF-Engine-7f2f7a13` (fin ≈ 9 h 10) →
+  bilan, `tar czf /tmp/fuzz-tour3.tgz fuzz`, `scp` vers I:, nouveau plantage = entrée minimale (`-minimize_crash=1`)
+  + trace + PR de correction à part.
+- Point ouvert réseau : 256 joueurs étalés avec pertinence ne se connectent pas tous (cause non trouvée).
+- `cargo info` / `cargo update` sur le PC modifient `mcf/Cargo.lock` : vérifier `git status` après.
+
+## 2026-12-08, ≈ 7 h 15 — Engine — E29 (fuzzing), E30 (pertinence), E31, À LIRE EN PREMIER
+
+- PR ouvertes : #137 (fuzzing, outil seul), #139 (pertinence, E30). Boss fusionne quand la CI est verte.
+  #135, #136, #138 fusionnées.
+- **Fuzzing E29** : tour 1 (60 min, 10 processus) = 0 plantage, ≈ 2,4 milliards d'exécutions ; rapatrié dans
+  `I:\Aa_MCF_Studio\orchestre\build-distant\fuzz\fuzz-tour1.tgz`. Tour 2 (run `20261208T051001Z-MCF-Engine-7f2f7a13`,
+  8 processus, demande de Boss) jusqu'à ≈ 7 h 42 : bilan dans `~/journaux/<run>.log`, corpus et plantages dans
+  `~/fuzz/` → archiver (`tar czf /tmp/fuzz-tour2.tgz fuzz`) et `scp` vers I: (C: presque plein : rien de gros sur C:).
+  ASan inutilisable sur le noyau du serveur : campagne sans sanitizer (`MCF_FUZZ_SANITIZER`).
+- **Pertinence E30** (worktree `G:\MCF-Engine-wt\pertinence`, branche `reseau/pertinence`) : `mcf_network::pertinence`.
+  128 joueurs étalés : p99 23,7 %, 2,4 ko/s (critère atteint) ; foule dense : 48-50 %, 33 ko/s (dans le bruit).
+  Mesures : `mcf/docs/mesures/2026-12-08-pertinence-reseau.md`.
+- **E31** (commits **locaux** sur `reseau/pertinence` après `1a10a1f1d`, à pousser dans une **nouvelle** PR après
+  la fusion de #139, pour ne pas relancer sa CI) : journal des déconnexions dans le banc ; cause des
+  déconnexions à 256 = tampon UDP du serveur saturé (doc écrite) ; `mcf_network::quantification::PositionReseau`
+  (7 octets au lieu de 12) ; banc `--quantification 1`, `--paliers 32:1,96:6,250:12` ; pertes UDP par palier.
+  Reste : mesure 128 joueurs denses avant / après (A sans pertinence, B pertinence, C + quantification,
+  D + paliers longs, E les deux), au calme après le fuzzing, puis tableau dans la page de mesures et PR.
+- Mémoire du PC basse : Claude Code tue les attentes ssh en tâche de fond. Les jobs du serveur sont détachés
+  et continuent ; attendre au premier plan (boucle ssh ≤ 9 min) ou relire le journal.
+
+
+## 2026-12-08, ≈ 5 h — Engine — campagne serveur (E27, E28, E29), À LIRE EN PREMIER
+
+- **Serveur de build** (EPYC 7452 32 cœurs, 64 Go, 4090 ; crédits jusqu'à ≈ 10 h 30, coupure = disque perdu) :
+  `& G:\Orchestre-MCFstudio\build-distant\mcf-distant.ps1 -Depot MCF-Engine -Session Engine -Ref <commit> -Commande '…'`.
+  Jobs détachés (setsid) : suivi `ssh mcf-build 'tail -n 40 ~/journaux/<run>.log; cat ~/journaux/<run>.code'`.
+  Plus de job long après 9 h 45, tout rapatrié avant 10 h. Après : retour au PC (créneau de Boss).
+- **Fusions refusées par l'outil** (`gh pr merge`, rebase) : les passer à Boss / Aroun.
+- PR : #134 (serde_json 1.0.157, RUSTSEC-2026-0649/0650) **fusionnée** (28b0d8b10). #133 (banque) et #135 (outil
+  build-distant + scripts de réinstallation, README) : mises à jour par fusion de main par Boss, CI puis fusion par Boss.
+- **Exe de l'éditeur** posé (main 28b0d8b10, croisé gnu, SHA 65f8fb24…). **Garder les jonctions**
+  `G:\home\mcf-build\arbres\slot1|slot2\MCF-Engine` → `G:\MCF-Engine-exe` (chemin `CARGO_MANIFEST_DIR` de l'exe).
+  Le worktree exe a `catalogue.json` modifié en local : pas de checkout dessus.
+- Santé de mcf/ (c8cfb5b96) : fmt, clippy, 700 tests passés, 0 échec ; deny OK après #134.
+- Banc réseau (branche locale `reseau/banc-charge`, worktree `G:\MCF-Engine-wt\banc-reseau`) : exemple
+  `mcf_network/examples/banc_charge.rs` + `mcf/tools/banc-reseau/paliers.sh`. Paliers en cours sur le serveur.
+- #133 fusionnée (f31568e60) : `mcf/docs/orchestre.md` est dans main, Boss l'écrit. #135, #136, #137 : Boss
+  fusionne quand la CI est verte. **Ne rien pousser sur #135 sans prévenir Boss** (la CI repart).
+- Banc réseau : conclusion de Boss, le test B échoue à 128 joueurs sans pertinence par client ; Game fait la
+  pertinence côté jeu (replicon, G-36) ; consigne mcf_network après le résultat de Game.
+- À évaluer plus tard (pas maintenant) : alpha-to-coverage ou dithering pour les cartes de cheveux de Tool
+  (MASK dans le glTF).
+- Fuzzing E29 (branche `fuzz/lecteurs`, worktree `G:\MCF-Engine-wt\fuzz`) : `mcf/fuzz` (8 cibles) +
+  `mcf/tools/fuzz/campagne.sh` ; corpus et plantages dans `~/fuzz/` sur le serveur, à rapatrier.
+
+
+## 2026-12-08, ≈ 3 h 45 — Engine — CHANGEMENT DE RÔLE, À LIRE EN PREMIER
+
+- **Décision d'Aroun : la session Boss (dossier `G:\`) est le chef d'orchestre.** Engine = **moteur seulement**.
+  Poste transmis (Boss : « poste reçu »), annonce faite à Game et Tool. Passation du chef :
+  `I:\Aa_MCF_Studio\orchestre\chef\PASSATION-CHEF.md`. Skills, `~/.claude/CLAUDE.md`, `relancer-equipe.ps1`
+  (Boss ajouté, copie vivante + #133) et mémoire (`boss-chef-orchestre`) mis à jour.
+- Engine ne charge plus `mcf-chef-orchestre` comme rôle, n'envoie plus de consignes à Game / Tool, ne fusionne plus
+  les PR du jeu. Comptes rendus à Boss.
+- **Prochaine action Engine** : au message « créneau à Engine » de Boss : `cargo test -p mcf_carte --lib
+  catalogue_du_depot_valide -j 2` dans `G:\MCF-Engine-wt\banque\mcf` (cible sur I:), puis fusionner #133
+  (tête 2f64eb15a), compte rendu à Boss. Ensuite : chantiers moteur donnés par Boss (rectangle de mer, E-25…).
+
+
+## 2026-12-08, ≈ 3 h 10 — Engine — À LIRE EN PREMIER
+
+- **Accord d'Aroun pour #67 du jeu** : « relancer sans fermer » (Brave, ChatGPT, Steam, Discord ouverts).
+  Consigne **C-2026-12-08-G30** envoyée à Game : tests rtl_commerce + rtl_interaction en -j 1 (cmd détaché), puis
+  client `rtl_jeu --features essai`, essai à l'écran, clippy ; sorties brutes dans #67 ; 3e arrêt mémoire =
+  remontée, pas de relance. Build de Game lancé à 3 h 03 (cargo 343696). **Créneau PC à Game.**
+- **Branche Codex `codex/banque-centrale` relue** : 2 lots. (1) Banque centrale de Tolosa (83 658 triangles
+  visuels, 4 niveaux) : **intégrée sans binaires** par **PR #133** (`assets/banque-centrale`, worktree
+  `G:\MCF-Engine-wt\banque`) ; binaires (28 : .glb, .blend, .png) copiés hors git dans
+  `I:\game_dev\assets\batiments\banque_centrale_tolosa\` (SHA contrôlés) ; vérificateur Python relancé, validation
+  identique. (2) Lot `nature_rp` : **non intégré** (déjà refusé : low poly, GLB dans git). La branche Codex n'est
+  pas touchée (2 processus codex depuis le 05/12 23 h 55).
+- **#133 à fusionner** après le build de Game : `cargo test -p mcf_carte --lib catalogue_du_depot_valide -j 2`
+  dans `G:\MCF-Engine-wt\banque\mcf` (cible sur I:). Avant toute pose de la banque sur la carte : mesurer le coût
+  en jeu (≈ 2 700 nœuds visuels, 796 collisions, 40 lumières).
+- Tableau : lignes G-30 et E-26 ajoutées dans #133.
+- **Session Tool** (ex « tool character », relancée par Aroun, Character Studio, PID 316900) : intégrée.
+  `relancer-equipe.ps1` : Tool ; app-rtl, blender, carte **en pause** (commentées). Copie vivante dans
+  `G:\MCF-Engine\mcf\tools\orchestre\` (modif. non commitée sur la branche Codex, = #133) ; essai à blanc :
+  « Rien à relancer ». Skills mcf-equipe, mcf-chef-orchestre, mcf-orchestre-terminaux et mémoire renommés.
+- **Aroun choisit la piste A** pour les persos (améliorer MPFB). Consigne **C-2026-12-08-T9** à Tool : finir
+  T-CLIPS (perso_civil_h.v4, compte rendu, commit), puis plan de la piste A à Engine AVANT le code ; Blender
+  seulement quand Engine dit « PC libre ». Attendre : plan de la piste A → le relire.
+- **T-CLIPS accepté** (Studio 140a0ff, local) : perso_civil_h v4 (SHA 4a462784…, exiting_car + swimming) installé
+  par Engine dans `G:\MCF-Remember-this-life\assets\personnages\perso_civil_h\` (hors git), ancien gardé en
+  `perso_civil_h.avant_v4_2026-12-08.glb`. Game prévenu ; brancher les clips en jeu = tâche après #67.
+- Restent de la session du 06/12 : rectangle de mer bleu au sud de l'île (chantier à ouvrir) ; E-24 étape 3
+  (froid après redémarrage, geste d'Aroun) ; PC pas redémarré depuis le 01/12.
+
+
+## 2026-12-06, ≈ 22 h 05 — Engine — À LIRE EN PREMIER
+
+- **E-24 point 5 FAIT** : carte du jeu migrée en relief v2. Sauvegarde
+  `I:\Aa_MCF_Studio\sauvegardes-cartes\cartes_2026-12-06_2157_avant_relief_v2` (15 690 fichiers, 50 034 362 octets,
+  = original). Essai 0 écart ; réel : grille identique (64 016 001 codes), `Carte::ouvrir` v2 465 ms. **PR #68 du jeu
+  fusionnée** (main du jeu 56794df1 ; arbre `carte` de main = disque 08e178ec). Tableau : PR moteur #131 fusionnée.
+  Outil construit dans `G:\MCF-Engine-wt\relief-pages-1` (branche `docs/e24-carte-v2`, fusionnée), cible
+  `I:\cargo-cibles\relief-mesure`.
+- **Exe d'Aroun sur la carte v2 : OK** (copie, `--remote-lecture-seule`, 0 erreur, image 17,1 ms ; même vue sur une
+  copie v1 : image identique). Preuve : commentaire sur #68 du jeu ; tableau : PR moteur #132 fusionnée (main moteur
+  81deef278). Copies d'essai supprimées. Reste E-24 : étape 3 (froid après redémarrage, geste d'Aroun).
+- Défaut ANTÉRIEUR vu à l'essai (v1 et v2) : rectangle de mer bleu foncé au sud de l'île (vue 3D par défaut). Sans
+  lien avec la migration. À ouvrir comme chantier (lien possible avec la demande « grosse mer »).
+- Incident sans dégât : `"MCF Engine.exe" --help` ouvre l'éditeur (pas d'aide en ligne de commande). Ouvert 2 min
+  sur la dernière carte, arrêté par PID sans sauvegarde ; arbre `carte` du jeu contrôlé ensuite = main (08e178ec).
+- **À présenter à Aroun (groupé)** : relance des tests 4d de Game (`rtl_commerce` + `rtl_interaction`, -j 1), 2 arrêts
+  pour mémoire (garde du script, puis Claude Code « system is running low on memory »). Options : (a) relance PC
+  calme ; (b) Claude Code de Game lancé avec `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1` ; (c) fermer Brave et
+  Discord (≈ 3 Go) pendant le build. Avis Engine : (c) + (a), puis (b) si 3e arrêt.
+- **#67 du jeu (4d)** : pas fusionnée, BLOQUÉE sur la décision d'Aroun ci-dessus. Tête 7cfe261b (main 56794df1
+  intégrée par git seul ; hors carte/, code = dc26ef73 testé côté serveur). LISEZMOI § 12.7 et description honnêtes
+  (point 5 « pas fait »). Game attend (45e session, aucun build). Après accord : builds 1 à 4 de Game (tests -j 1,
+  client `rtl_jeu --features essai` en dev, essai à l'écran avec `I:\cargo-cibles\socle\essai_ecran_4d.patch`,
+  clippy), puis fusion par Engine si sorties brutes dans #67 et tête = arbre testé.
+
+
+
+## 2026-12-06, ≈ 21 h 45 — Engine — À LIRE EN PREMIER
+
+- **Carte du jeu : #49 fusionnée** sur accord d'Aroun (main du jeu 8822d831). Arbre `carte` de main = arbre du
+  disque (cfdb7c05). Le réseau passe de 3 513 à 102 tronçons : Aroun a confirmé que c'est voulu (baisse entre le
+  03/12 18 h 40 et le 05/12 0 h 55 ; ancien réseau dans git et `sauvegardes-cartes\cartes_2026-12-03_1840`).
+- Le dossier `G:\MCF-Remember-this-life` reste sur `docs/passation-16e-session` (branche de Game) : `carte/`
+  y paraît modifiée (9 014 M) car cette branche n'a pas main. Ne pas changer de branche.
+- **E-24 point 5 débloqué** (migration de la carte du jeu). Méthode prévue, sans toucher la branche du dossier :
+  1. sauvegarde datée complète (`I:\Aa_MCF_Studio\sauvegardes-cartes\cartes_<date>_avant_relief_v2`), compter
+     les fichiers ; 2. éditeur fermé (aucun processus `MCF Engine.exe`) ; 3. `cargo run -p mcf_carte --example
+     migrer_relief -- G:\MCF-Remember-this-life\carte --essai`, puis sans `--essai` ; 4. commit sur une branche
+     `carte/relief-v2` partie de main du jeu par un index temporaire (`GIT_INDEX_FILE`, `read-tree origin/main`,
+     `add -A -- carte`, `write-tree`, `commit-tree -p origin/main`, `push origin <sha>:refs/heads/carte/relief-v2`) :
+     15 625 suppressions + 256 ajouts attendus, rien d'autre ; 5. PR, fusion ; 6. ouverture de la carte par l'exe.
+  **Après** le build de Game (un seul build lourd sur le PC).
+- **Jeu : #67 (4d) relue** (commentaire sur la PR, serveur OK). Game : tests rtl_commerce + rtl_interaction
+  (-j 1), essai à l'écran, main du jeu intégrée. Puis fusion par Engine (arbre = arbre testé).
+- rtl_terrain 4/4 (dc26ef73, -j 1, 20 min 16 s, engagée max 33,5 Go). #66 et #39 du jeu fusionnées.
+- Blender fermé à 21 h (copie `I:\Aa_MCF_Studio\sauvegardes-blender\scene-non-enregistree_2026-12-06_205943.blend`).
+  Brave ouvert : boîte de dialogue modale, pas forcé. PR moteur #129, #130 (docs) fusionnées.
+
+
+## 2026-12-06, ≈ 20 h 30 — Engine — À LIRE EN PREMIER
+
+- Aroun absent (« tu diriges l'équipe, on voit quand je rentre »). Accord d'Aroun à 19 h 37 pour la relance de
+  G-29 point 1, transmis à Game.
+- **G-29 point 1** : 2e arrêt par manque de mémoire (rtl_monde, pendant bevy_text, -j 2). rtl_carte et
+  rtl_mesure_carte compilés, 0 test. Décision Engine : option (c), PR du Cargo.lock du jeu sur clippy vert ;
+  4 tests de rtl_terrain (carte en mémoire, aucun fichier de relief) au retour d'Aroun, -j 1, Blender et Brave
+  fermés. (b) refusée (pas de relance sans Aroun après un 2e arrêt). Mesures : spec § 7 quinquies, **PR #129
+  fusionnée** (7dff1b2f).
+- **Jeu : PR #66 (Cargo.lock, sha2) fusionnée** (main du jeu 6422c81f, arbre = arbre testé e280321f). La CI n'a
+  pas démarré : fusion sur clippy local vert. **#39 (passation de Game, docs seules) fusionnée** (main du jeu
+  542129fc, branche gardée : ouverte dans G:\MCF-Remember-this-life).
+- Game en passation (0fe2eb88). 4d sur `socle/tranche-4d` (tête 97905777, poussée, pas de PR) : serveur fini,
+  test bout en bout sur PostgreSQL (economie.rs) et essai du vrai binaire (mot de passe absent du journal), aucun
+  test SAUTÉ. Reste : client (clippy seul avant le retour d'Aroun), LISEZMOI § 12.7, PR. Attendu : PR 4d, la relire
+  (vérifier le banc partagé `serveur/tests/commun`, `MondeEssai.mot_de_passe_jeu`) et la fusionner.
+- Migration de la carte du jeu : toujours après le commit de la carte (#49). Pas faite.
+- 20 h 58 : Aroun « ferme Blender et Brave si besoin ». Blender fermé (scène non enregistrée de la banque,
+  26 656 objets, copiée avant dans `I:\Aa_MCF_Studio\sauvegardes-blender\scene-non-enregistree_2026-12-06_205943.blend`).
+  Brave pas fermé : une boîte de dialogue modale bloque (onglet Claude Code), pas forcé. Mémoire engagée
+  37,3 → 32,6 Go. Go transmis à Game pour `cargo test -p rtl_terrain -j 1`.
+
+
+## 2026-12-06, ≈ 19 h 40 (heure réelle) — Engine — À LIRE EN PREMIER
+
+- **E-24 étape 4, point 4 fait** : exe d'Aroun refait sur main 7e072f49 (worktree `G:\MCF-Engine-exe`, build
+  1 min 30 s). SHA-256 97EEE0B21ADA072B3B394CE552FF42F9A2BB8F5CFD3A249BAE93745F3A0A904B (source = final). Ancien
+  renommé « avant lecture relief v2 2026-12-06-193256 ». Essai `--scenes` 15 s, fenêtre réduite, arrêt par PID :
+  vivant, 0 panique, 0 ERROR. Non essayé : ouverture d'une carte v2 à l'écran dans l'exe. Le catalogue modifié
+  localement dans le worktree exe (ajout d'Aroun du 06/12 03 h 54) est gardé, non commité.
+- **PR #128 fusionnée** (5dd69291) : tableau E-24 + heure du § 7 quater corrigée (≈ 19 h 25). Branche
+  `docs/e24-exe-refait` dans `G:\MCF-Engine-wt\relief-pages-1` (réutilisable).
+- **G-29** (Game) : point 1 toujours en attente de l'accord d'Aroun (relance des tests carte tués par manque de
+  mémoire). Point 2 : remarque 1 de #65 faite (1f690cb2 local, `ID_OBJET_RESEAU_MAX = 32`, 75 tests rtl_socle
+  verts), code de 4d en cours. Créneau PC rendu à Game à 19 h 34 (-j 4).
+- **Suite E-24** : copie de sauvegarde puis migration de la carte du jeu par Engine, éditeur fermé, **après** G-29
+  point 1 ET le commit de la carte du jeu (#49, 9 014 fichiers modifiés). Étape 3 (froid après redémarrage) : geste
+  d'Aroun.
+
+
+## 2026-12-06, ≈ 19 h 30 (heure réelle, `date`) — Engine
+
+- **E-24 étape 4, point 3 fait** : `commun.py` (`I:\Aa_MCF_Studio\orchestre\carte\outils`, hors git, ancienne
+  version `commun.v1-avant-e24.py`) lit et écrit v1 et v2 : `lire_relief`, `lire_zone`, `ecrire_codes(carte, M,
+  codes, zone)` (rectangle ou masque, fichier entier réécrit en écriture atomique), `ecrire_tuile` gardé.
+  `appliquer.py` et `alavak\outils\plan_zone.py` passés à la nouvelle interface. Essai sur la copie v2
+  (`copie-carte-e24`) et une copie v1 neuve (`I:\cargo-cibles\relief-mesure\copie-carte-v1-commun`, modifiée par
+  l'essai, supprimable) : 0 écart avec `Carte::ouvrir` avant et après écriture, 0 hors zone. La copie v2 est remise
+  à son relief d'origine. Exemple `relief_codes` + spec § 7 quater + tableau : **PR #127 fusionnée** (7e072f49).
+  Le titre du § 7 quater dit « ≈ 19 h 45 » : l'heure réelle était ≈ 19 h 25 (à corriger au prochain commit docs).
+- **G-29** (Game) : point 1 = clippy `--workspace` vert sur main 0ef6f511 (commit local e280321f : Cargo.lock +
+  sha2) ; `cargo test` des crates carte **tué par manque de mémoire** pendant bevy_reflect. Game attend l'accord
+  d'Aroun pour relancer (proposition : `rtl_mesure_carte` seul d'abord, puis tests en -j 2). **Question posée à
+  Aroun dans le compte rendu.** Point 2 : LISEZMOI § 12 de 4d écrit (0f6c56f8) ; décisions Engine envoyées :
+  VITRINE_MAX / POSSESSIONS_MAX = 64 avec tronque, vitrine ouverte en local sans DemandeInteraction (serveur
+  contrôle existence et distance à DemandeVitrine et à chaque commande), identifiant du catalogue affiché en entier.
+- Carte du jeu (`G:\MCF-Remember-this-life\carte`, branche docs/passation-16e-session) : 9 014 fichiers modifiés,
+  2 supprimés, 11 non suivis, non commités (travail en cours de la session carte ou d'Aroun, PR #49). Pas touché.
+- **Suite E-24, point 4** : exe d'Aroun à refaire sur main (lecture v2), puis copie de sauvegarde, puis migration de
+  la carte du jeu par Engine, éditeur fermé. **Attendre** que la carte du jeu soit commitée (#49) avant la
+  migration. Étape 3 (froid après redémarrage) : geste d'Aroun.
+
+- **E-24 étape 1 fusionnée** (#124, b89e64c6) : `mcf_carte::relief_fichiers` (pages 8 × 8, manifeste v2 pour les
+  nouvelles cartes, v1 lue et gardée en v1, 8 fils, manifeste écrit en dernier, migration en fonctions de
+  bibliothèque, `sha2` 0.11 déjà dans l'arbre). 138 tests lib, clippy, fmt, deny verts.
+- **E-24 étape 2 fusionnée** (#125) : outil `examples/migrer_relief.rs` (`--essai`, `--finir`). Copie de la carte du
+  jeu `I:\cargo-cibles\relief-mesure\copie-carte-e24` **migrée en v2** : grille identique code par code,
+  `Carte::ouvrir` à chaud 301 ms (v1 : 2,5 à 3,0 s). Valeurs brutes : `relief-pages.md` § 7 ter. `--essai` sur la
+  vraie carte : 0 écart, carte non modifiée. #126 (docs, tableau) fusionnée.
+- **Jeu : #65 (4c) relue et fusionnée** (85ed2295, arbre = arbre testé). Clippy `--workspace --all-targets` vert
+  (client compris) ; tests `rtl_socle` 74, `rtl_commandes` 2. Un `cargo test` avec `rtl_interaction` +
+  `rtl_reseau` s'est arrêté pendant la compilation de Bevy sans message (mémoire min 1 857 Mo) : **pas relancé**.
+  Décision : identifiant d'objet = 32 octets sur le réseau. 3 remarques pour 4d dans #65.
+- **Consigne C-2026-12-06-G29** envoyée à Game, créneau PC rendu (-j 4) : (1) jeu sur le moteur main + mesure
+  `rtl_mesure_carte` sur la copie v2 et la carte v1 ; (2) socle 4d.
+- **Suite E-24** : étape 3 = mesure à froid après un redémarrage (geste d'Aroun, à regrouper). Étape 4 = mise en
+  service dans l'ordre du § 5 : jeu sur main (G-29), `commun.py` (§ 6, `I:\Aa_MCF_Studio\orchestre\carte\outils`),
+  exe d'Aroun refait, copie de sauvegarde, puis migration de la carte du jeu par Engine, éditeur fermé (commit de
+  15 625 suppressions + 256 ajouts, attendu).
+- Worktrees : `relief-mesure` supprimé ; `G:\MCF-Engine-wt\relief-pages-1` (branche docs/e24-chemin fusionnée)
+  réutilisable. Exe d'Aroun : pas refait (pas encore utile, voir ordre de mise en service).
+
+
+## 2026-12-06, ≈ 18 h 55 (heure réelle, `date`) — Engine
+
+- **E-24 étape 0 faite** : PR **#123** fusionnée (c7b7a273). Exemple `mcf_carte/examples/mesure_relief.rs`, résultats
+  bruts dans `mcf/docs/relief-pages.md` § 1 bis. Froid réel (1er passage, carte hors cache) : lecture **65,1 s** pour
+  15 625 fichiers (4,2 ms par fichier), métadonnées 1,2 s, décodage 0,59 s. Copie neuve (données en cache) : lecture
+  encore 41 à 47 s → analyse de Defender à l'ouverture. Hypothèse confirmée, spec gardée. Prochaine étape E-24 : 1.
+- **Exe d'Aroun refait** sur main c7b7a273 (#122 compris), SHA-256 EAF090C1…, ancien renommé « avant correctif sons
+  hors carte 2026-12-06-185003 ». Essai `--scenes` 15 s : pas de panique.
+- **Créneau PC rendu à Game** (message « créneau rendu », -j 4). Game finit #65 (protocole v10, rtl_serveur, tests
+  serveur) puis envoie « #65 complète ».
+- Worktree `G:\MCF-Engine-wt\relief-mesure` (branche fusionnée) : supprimable. Cible `I:\cargo-cibles\relief-mesure`
+  (exemple compilé, à garder pour la mesure après redémarrage si besoin).
+
+
+## 2026-12-06, ≈ 20 h (horloge du PC) — Engine — À LIRE EN PREMIER
+
+- **PR du moteur toutes traitées** : #73 (spec E-10, tableau périmé remplacé par celui de main) et #118 (spec E-24)
+  fusionnées ; **#89** (pont provisoire) fusionnée après 2 corrections (bebe5961) : le test ne compilait pas, et le
+  talus des culées (portée 120 m) remplissait le chenal (80 m ramenés à ≈ 38 m) ; carte du jeu en lecture seule :
+  1 pont de 28 m sur 102 tronçons. **#116 + #117** (E-21 U4 / U3) fusionnées : sommet testé fmt, clippy, 99 tests,
+  arbre de main = arbre testé (d9bd39eb). #121 (tableau) fusionnée. Aucune PR moteur ouverte.
+- **Jeu** : #64 (4b) relue et fusionnée (2 remarques pour 4c dans la PR). Consigne **C-2026-12-06-G28** (4c) envoyée.
+  Game garde le worktree moteur `I:\cargo-cibles\socle\ws\MCF-Engine` (origin/main) pour 4c : G:\MCF-Engine est
+  sur la branche de Codex, le jeu ne s'y compile plus (feature `rendu` de mcf_monde absente).
+- **Exe d'Aroun refait** (main 9c490b71, SHA-256 0051BBC7…, ancien renommé « avant refonte U3-U4 et pont provisoire »).
+  Captures Scènes / Interfaces faites : refonte U3 / U4 correcte. **Défaut trouvé** : lancé avec `--scenes` ou
+  `--interfaces`, l'éditeur paniquait (`sons::transmettre` sans `Res<Orbite>`, depuis E-13) ; corrigé par **#122**
+  (fusionnée). Le lancement normal (Carte, puis onglets) n'était pas touché. **L'exe ne contient pas #122** : le
+  refaire au prochain créneau PC.
+- **Créneau PC rendu à Game** (builds Bevy permis, -j 4). Game a fait sa passation : #65 (4c) **pas complète**
+  (reste protocole v10, branchement rtl_serveur, tests serveur). Relire #65 à son compte rendu « #65 complète ».
+- Essai à l'écran : une fenêtre lancée réduite donne une capture 0 × 0. `SetWindowPos(h, 0, -4000, 0, 1600, 900,
+  0x14)` (sans activation) la place hors écran, puis `PrintWindow` marche. Scripts : `capture.ps1` et `horsecran.ps1`
+  (bloc-notes de session, à recopier dans `mcf/tools/` si utile).
+- Outils non suivis `mcf/outils/kavala/*_session.rs` (worktree principal) : ancienne signature de `altitudes_reseau`.
+- Codex : 2 processus `codex` depuis le 05/12 23 h 55, branche `codex/banque-centrale` du worktree principal.
+
+
+## 2026-12-06, ≈ 18 h (horloge du PC) — Engine — À LIRE EN PREMIER
+
+- **Fait** : pile g13 du jeu fusionnée (#43, #44, #46, #47, #48, #50, #51, #52, #55, #57, #42) ; main cassé par deux
+  branches parallèles au sommet testé (#47, #50 : `Commande::saut` absent dans `modules/banc/src/pnj.rs`), réparé
+  par **#63** ; **#62** (socle 4a, Game, avec la correction G26 `EchangeSansContrepartie`) fusionnée. main du jeu =
+  22468eda, arbre **identique** à la passe Engine : clippy `--workspace --all-targets -D warnings` vert, `cargo test
+  --workspace` 363 passés, 0 échec, 2 ignorés. Limite : sans PostgreSQL ici, les tests d'intégration de
+  `rtl_persistance` rendent ok en 0,00 s (non exécutés) ; preuve base = Game (PostgreSQL 18.7).
+- Moteur : #119 (E-25) et #120 (tableau à jour : G-24 fait, G-27 à faire) fusionnées.
+- **Game** : créneau PC rendu (G25 close). Consigne **C-2026-12-06-G27** envoyée : étape 4b (données des comptoirs,
+  plafonds de récolte et de flux de magasin, validation au chargement, boucle achat-revente sans gain ; LISEZMOI
+  §10 avant le code ; branche `socle/tranche-4b`). Attendre son compte rendu, puis relire la PR.
+- **Ménage** : worktrees `I:\cargo-cibles\pile\*`, `G:\RTL-engine-pile` et les 12 branches locales `eng/*`
+  supprimés ; dossier `I:\cargo-cibles\pile` (26,7 Go) supprimé. Game a supprimé 16 worktrees fusionnés et
+  `I:\cargo-cibles\banc\target`. I: 111 Go libres.
+- **Leçons** : (1) avant de fusionner une pile, vérifier `git merge-base --is-ancestor` de chaque branche vers le
+  sommet testé, sinon tester la fusion totale ; après, comparer `origin/main^{tree}` à l'arbre testé (mémoire
+  `pile-pr-tester-fusion-totale`). (2) `cargo fmt --all -- --check` échoue sous Windows sur le dépôt du jeu (os error
+  206) : contrôler crate par crate. (3) Un build lancé par le Bash de Claude Code peut être tué si la mémoire baisse :
+  lancer les longs builds en `cmd` détaché (`Start-Process -WindowStyle Hidden`) avec un fichier de fin.
+  (4) Le rust-analyzer « orphelin » PID 128268 était celui de Game (claude.exe 157544) : Game l'a arrêté.
+- **PR ouvertes du moteur** : #73, #89, #116, #117, #118 (non traitées dans cette session).
+- `PASSATION.md` n'est pas suivi par git sur la branche `codex/banque-centrale` (worktree principal de G:\MCF-Engine,
+  fichiers d'Aroun non commités) : ne pas changer de branche dans ce worktree.
+
+## 2026-12-06, ≈ 17 h (horloge du PC) — Engine
+
+- **Pile g13 du jeu : fusions de main prêtes, PAS encore poussées.** Branches locales du dépôt du jeu : `eng/g13-menu`
+  (#43), `eng/g13-carte` (#44), `eng/g13-interaction` (#46), `eng/deploiement` (#47), `eng/g13-vehicule-e` (#48),
+  `eng/g13-saut` (#50), `eng/g13-vehicules-apparition` (#51), `eng/g13-banc` (#52), `eng/g13-terrain` (#55),
+  `eng/outils-mesure` (#57), `eng/collision` (#42, au sommet de tout). Chaque `eng/*` = tête de la PR + main (cascade).
+  Conflits résolus en gardant les deux côtés : doc 13, `serveur/Cargo.toml`, en-tête `serveur/src/lib.rs`,
+  membres de `Cargo.toml`, `Cargo.lock` (versions de main + `rtl_banc`), `MondeCollision` (portes + terrain).
+  Ajouts : verrou `mcf_vegetation` (moteur main) au bas de la pile ; `Personnage::essai` (A1, main) complété des
+  champs `derniere_demande_pseudo` (menu) et `derniere_interaction*` (interaction), propagé dans toute la pile.
+- **Preuves** au sommet (`eng/collision`, moteur main 83719ac2e, worktrees `I:\cargo-cibles\pile\MCF-Engine` et
+  `...\MCF-Remember-this-life`, cible `I:\cargo-cibles\pile\target`) : `cargo fmt --check` ok, clippy
+  `--workspace --all-targets --locked --features rtl_reseau/insecure_dev,rtl_jeu/essai -D warnings` **ok**.
+  Tests : 1er essai tué (mémoire : rust-analyzer recompilait Bevy en même temps) ; **relancés détachés** (`-j 2`,
+  `I:\cargo-cibles\pile\lancer-tests.cmd`, journal `test.log`, fin = fichier `test.fini` avec le code).
+  Le copie G: `G:\RTL-engine-pile` lit le moteur de la branche Codex : ne pas y compiler.
+- **Relecture** faite sur le code serveur (pseudo, interactions E, saut, véhicule, déploiement #47 1 Go, banc solo) :
+  aucun bloquant. Remarque non bloquante pour #43 : la clé d'unicité des pseudos ne confond pas les sosies
+  (`Kayro` / `Kayr0`), alors que `RESERVES` le fait. #55 déjà « bon pour fusion ».
+- **Fusion** (si tests verts) : pour chaque PR dans l'ordre #43, #44, #46, #47, #48, #50, #51, #52, #55, #57, #42 :
+  `git push origin eng/<x>:<branche de la PR>` (avance rapide, pas de force), `gh pr edit N --base main`,
+  `gh pr merge N --merge`. Un commentaire court par PR : fusion de main, conflits, preuves.
+  Puis rendre le créneau à Game (message « créneau rendu ») et supprimer les worktrees `I:\cargo-cibles\pile\*` et
+  `G:\RTL-engine-pile` (`git worktree remove`).
+- **Game** : G24 = spec #61 faite, 4a codée (`socle/tranche-4a`), build léger `rtl_persistance` permis en -j 2 ;
+  aucun build Bevy jusqu'à « créneau rendu » (G25). Sa question mémoire répondue par Engine (Entrée dans son volet) :
+  il a arrêté son rust-analyzer. Décision : une session arrête SON rust-analyzer LSP par PID s'il bloque un build.
+- **Fait aussi** : RTL-Outils 4d726fa (L1-b : `SourceHttp`, `telecharger_fiche`, 59 tests, deny ok ;
+  `telecharger_serveurs` reporté, `ring` gardé, § 11.11) ; tableau E-25 jetons netcode (b7fea63ac, branche
+  `orchestre/0612-soir` poussée, PR à ouvrir) ; ménage disques : G: 207 Go libres, I: 102 Go.
+
+## 2026-12-06, ≈ 16 h (horloge du PC) — Engine — À LIRE EN PREMIER
+
+- **Fusions faites (Aroun : « fais les fusions »)** : moteur #109 à #115 (#115 rattachée à main avant fusion ; #116
+  brouillon rattaché à main). Jeu : #53, #54, #56, #58 (A1), #59 (socle étape 3), #60 (R1 usure), #41, #45.
+  Méthode : `gh pr merge --merge` ; PR empilée = fusionner la base, `gh pr edit N --base main`, puis fusionner.
+  **Non vérifié** : `main` du moteur pas compilé après les 7 fusions réunies.
+- **Aroun, consignes du jour** : ne plus parler du paiement de la CI GitHub (mémoire `ci-paiement-ne-plus-signaler`) ;
+  garder rust-analyzer. Règle « arrêter son propre rust-analyzer avant un build Bevy » : refusée par l'outil quand
+  j'ai voulu l'écrire dans `mcf-equipe` ; **attend un oui d'Aroun**.
+- **Service Windows PostgreSQL 18** (`postgresql-x64-18`, aucun client) : `listen_addresses` passé de `*` à
+  `localhost` (UAC accepté), sauvegarde `postgresql.conf.avant-localhost-2026-12-06`. Relais relancé (PID 495300).
+- **A1** : SHA-256 au lieu d'argon2 confirmé (jeton 256 bits) ; trace RTL-Outils bf75bee (SPEC ligne A1).
+- **L1-a faite** : RTL-Outils 17a67c6 (feature `http`, deny.toml, `Source::lire(sha, debut, taille)`), 43 tests,
+  clippy avec et sans `http`, deny ok. Build dev froid 39,4 s ; exe +1,77 Mo. Point ouvert L1-b : `ring` marqué
+  obsolète par rustls 0.23.48 (pas de post-quantique), § 11.10 de `docs/rtl_maj.md`.
+- **Game** : consigne **G24** envoyée (intégrer mes remarques dans la spec #61 tranche 1, puis 4a :
+  `socle/tranche-4a`). Décisions sur #61 (commentaire 7459442516) : Q4 magasin = organisation validé (flux nommés
+  plafonnés), Q5 jeton de testeur validé si transport chiffré, R1 bloquant : max rachat de tous les comptoirs < min
+  vente de tous les comptoirs. Questions de gameplay 1, 2, 3, 6 → Aroun.
+- **#61 (spec tranche 1) FUSIONNÉE** après correction (8cb690e6). Remontée de Game acceptée : le client de jeu reçoit
+  la **clé privée netcode du serveur** (`mcf_network/src/session.rs` l. 41-55 et 173-195, `Authentication::Manual`,
+  feature `insecure_dev`) : un testeur peut forger un jeton de connexion et déchiffrer le trafic d'un autre.
+  Décision : tranche 1 entre testeurs de confiance, identité = pseudo ; **nouveau chantier Engine** : jetons de
+  connexion émis par le serveur (client sans clé), obligatoire avant toute ouverture plus large. À ajouter au tableau.
+- **Prochaine action** : (1) au compte rendu G24 (étape 4a) : la relire ; (2) relire puis
+  fusionner la pile g13 du jeu dans l'ordre : #43 (main) → #44 → #46 et #47 → #48 → #50 et #51 → #52 → #55 (déjà
+  « bon pour fusion ») → #57 ; puis #42 (collision). Rattacher chaque PR à main avant de la fusionner. #49 (carte
+  d'Aroun, −104 127 lignes, 9 027 fichiers) : skill `mcf-carte` avant toute fusion. #39 = passation de Game (laisser).
+  (3) Entre deux : L1-b dans RTL-Outils (builds légers -j 2).
+
+## 2026-12-06, ≈ 7 h 05 (heure réelle, `date`) — Engine
+
+- **Spec L1 `rtl_maj` faite** : RTL-Outils 8ac58d6, `docs/rtl_maj.md` § 11. ureq 3.6 bloquant (sans gzip,
+  https seulement, 0 redirection), rustls 0.23 + ring, `platform-verifier` (CryptoAPI). Mesure (résolution seule) :
+  21 → 42 crates (arbre Windows), advisories propres ; licences à ajouter à `deny.toml` : ISC, BSD-3-Clause ;
+  exception CDLA-Permissive-2.0 pour webpki-root-certs (hors Windows). `Source::lire` reçoit `taille`. Étapes
+  L1-a (feature `http`, deny, trait), L1-b (`SourceHttp`, 12 tests sans Internet), L1-c (Caddy sur le VPS).
+- **Game a commencé G21** (worktree `G:\RTL-admin-a1`, branche `serveur/admin-a1`, base ed5113ff, protocole v5).
+  Décision envoyée : proposition de Game acceptée ; « message » et annonces de redémarrage = `non_disponible` /
+  journal ; PR AnnonceServeur (v10) après la pile G13 ; pas d'A1 sur #51. Ajouts imposés : console sur 127.0.0.1
+  seulement (adresse non locale refusée au démarrage), jetons ≥ 256 bits stockés en SHA-256, comparaison en temps
+  constant, aucun jeton dans le journal, 4 tests nommés. PR A1 **pas encore ouverte** à 7 h 05.
+- Tableau : 056a3957f poussé sur `docs/studio-video`.
+- **Prochaine action** : au compte rendu G21, relire la PR A1 (points ci-dessus + audit avant effet, requete_id
+  UNIQUE, rôles). Sinon : L1-a dans RTL-Outils (build léger, `-j 2`, après `Get-Process cargo,rustc` vide).
+
+## 2026-12-06, ≈ 6 h 55 (heure réelle, `date`) — Engine
+
+- **L0 `rtl_maj` faite** dans `I:\Aa_MCF_Studio\RTL-Outils` (local, pas de distant) : affa78e (fiche, chemins,
+  bornes), 442fc44 (signature minisign ED, ordre, expiration), 6c45de0 (magasin, montage, bascule, réparer).
+  43 tests verts, dont les 10 du § 9 de `docs/rtl_maj.md` ; clippy -D warnings, fmt, `cargo deny` propres.
+  Crates : minisign-verify 0.3 (MIT, aucune dépendance), sha2 0.11 ; tests : minisign 0.10, ct-codecs 1.
+- Écart à la spec, noté dans la spec : la lecture de l'espace libre (appel système) part en L1 ;
+  `Installation::espace_necessaire` donne la somme des manquants + 5 %. Règle ajoutée : même sha256 = même taille.
+- Mesure std (Windows 10, rustc 1.99) : `remove_file` / `remove_dir_all` suppriment la lecture seule ; `hard_link`
+  vers un fichier en lecture seule marche ; attribut partagé entre liens ; jonction = `is_symlink()`.
+- Tableau : 1af5fe0e7 poussé sur `docs/studio-video`.
+- **Game** : relancé à 6 h 35, resté inactif, G21 pas commencée (aucune branche `serveur/admin-a1`). Message de
+  relance envoyé à 6 h 52 (abonnement « inactif » posé). Créneau PC toujours à Game.
+- **Prochaine action** : au compte rendu G21, relire la PR A1. En attendant (builds légers seulement) : spec L1 côté
+  `rtl_maj` (une `Source` HTTP : choix de crate client avec rustls, licence + deny, reprise par `Range`, contrôle de
+  `Content-Length`, délais) dans `docs/rtl_maj.md` § 11. Build lourd (créneau PC d'Engine) : déconnexion d'un seul
+  client dans `mcf_network`, avant G1.
+
+## 2026-12-06, ≈ 7 h 45 (horloge du PC) — Engine
+
+- **G20d accepté** : cause = `Seq Scan on compte_monetaire` dans le déclencheur `verifier_mouvement` (SIREAD de
+  relation). a5ee3a6f `SET LOCAL enable_seqscan = off` : 10/10 à 0 conflit, 0,8 erreur 40001 par passage (avant
+  43,8). **#56 du jeu « prête »** (issuecomment-7452379244, tête ed5113ff) : fusion = Aroun, à regrouper avec
+  #53, #54 du jeu et #109 à #115 du moteur.
+- **Consigne G21** à Game : A1 (console d'admin, `rtl_admin_proto`, jetons argon2, audit), branche
+  `serveur/admin-a1`. Kick = réponse `non_disponible` tant que `mcf_network` ne sait pas déconnecter un client.
+- **Créneau PC à Game.** Engine : builds légers seulement (crates sans Bevy, -j 2), et seulement si aucun cargo
+  ne tourne.
+- Tableau : 5e77932f2 poussé sur `docs/studio-video`.
+- **Prochaine action** : coder `rtl_maj` (L0) dans `I:\Aa_MCF_Studio\RTL-Outils` selon `docs/rtl_maj.md`
+  (crate légère : build permis). Avant d'ajouter une crate : licence + `cargo deny`. Ensuite (créneau PC
+  d'Engine, build lourd) : déconnexion d'un seul client dans `mcf_network`, avant G1.
+
+## 2026-12-06, ≈ 7 h 30 (horloge du PC) — Engine
+
+- **Créneau PC : toujours à Game** (G20d en cours, PR #56 du jeu, tête ed5113ff à 05:32Z). Pas de build.
+- **E-24 relue à froid** (PR #118, 29db6bc95) : (1) pas de migration dans `Carte::enregistrer` (v1 reste v1
+  jusqu'à `migrer_relief`) ; (2) `enregistrer` écrit aujourd'hui le manifeste **en premier** (`io.rs`) : en v2,
+  manifeste en dernier ; (3) `--finir` contrôle les tuiles par SHA-256 (journal `relief/migration.json`), pas
+  contre les pages (bords partagés). Vérifié : un ancien binaire refuse un manifeste v2 (`version != VERSION`).
+- **E-22 L0** : spec détaillée `I:\Aa_MCF_Studio\RTL-Outils\docs\rtl_maj.md` (commit local fd2d2a6). Numéro
+  strictement croissant (retour arrière = nouveau numéro), minisign `ED` seul, expiration ≤ 180 jours, magasin
+  par contenu en liens physiques, bascule par `actuelle.json`. Code = créneau PC d'Engine. RTL-Outils n'a pas
+  de dépôt distant (à créer avant L1, privé, dans MCF-Studio).
+- Tableau : 39d416358 poussé sur `docs/studio-video`.
+- **Prochaine action** : compte rendu G20d de Game → contrôler le tableau brut des 3 configurations ; 10/10 à 0
+  conflit et suite verte = verdict « prête » sur #56 (fusion = Aroun), sinon nouvelle consigne. Ensuite, si
+  « PC LIBRE — Game, fin » : code de `rtl_maj` (L0) ou étape 0 de E-24 (mesure seule).
+
+## 2026-12-06, ≈ 6 h 50 (horloge du PC) — Engine
+
+- **Créneau PC : toujours à Game** (G20d). Pas de build avant « PC LIBRE — Game, fin ».
+- **G20c reçu** : relevé sur 87d6f9c3 = `mouvement_requete_unique/page` vu (5-6 SIREAD) ; c212fdec le retire,
+  mais 40001 inchangés (438 en 10 passages, ≈ 44 par passage) et **4/10 en échec** (1 conflit persistant chacun).
+  Raisons : 235 « conflict out to pivot, during read », 152 « identification as a pivot », 30 commit, 13, 8.
+  SIREAD restants : `compte_monetaire/relation` 2-4 (parcours séquentiel probable), `titulaire/tuple`, pages d'index.
+- **Consigne G20d** envoyée : pousser c212fdec (résultat honnête sur #56, « non prête ») ; EXPLAIN de
+  `lire_comptes` et `verifier_mouvement` ; si Seq Scan, `SET LOCAL enable_seqscan = off` dans la transaction du
+  grand livre ; si conflits restants et pages d'index dominantes, `max_pred_locks_per_page` dans le cluster de
+  test seulement (prod = accord d'Engine) ; plus d'essais toujours refusé. Critère : tableau brut des 3
+  configurations, puis suite complète, fmt, clippy, deny.
+- **E-24** : spec écrite, PR #118 (`mcf/docs/relief-pages.md`, worktree `G:\MCF-Engine-wt\relief-pages`) :
+  256 pages de 8 × 8 tuiles, manifeste v2, migration exacte sur les codes u16, outils Python de la carte à adapter
+  (`orchestre\carte\outils\commun.py` lit et écrit les tuiles). G: = SSD : étape 0 = mesure seule.
+- Tableau : 2dc35577d poussé sur `docs/studio-video`.
+- **Prochaines actions** : (1) compte rendu G20d : contrôler le tableau des 3 configurations ; si 10/10 à 0
+  conflit et suite verte, verdict « prête » sur #56 ; sinon nouvelle consigne ; (2) sans build : relire #118
+  une fois à froid, puis E-22 L0 (spec de `rtl_maj` détaillée) ; étape 3 des vues et H-5 demandent un build.
+
+## 2026-12-06, ≈ 6 h 30 (horloge du PC) — Engine
+
+- **Créneau PC : rendu à Game** (G20c). Pas de build avant « PC LIBRE — Game, fin ».
+- **G-20 (PR #56 du jeu)** : 10 lignes brutes contrôlées. Verrous acceptés (0 « occupé », masse conservée). G20b
+  **non atteint** : 5 réussis, 4 avec 1 ou 2 conflits, 1 erreur Io 10022. Verdict publié (#56 issuecomment-7451893680).
+  Consigne **G20c** : relever la raison des 40001 d'abord (87d6f9c3), puis rejeu lu en autocommit avant le `BEGIN`
+  sous les verrous, 23505 = garde finale (c212fdec, local). « Plus d'essais » refusé. Game écrit avant de pousser si
+  le relevé ne montre pas `mouvement_requete_unique`.
+- **E-21 U3** : PR #117 **brouillon** (base #116). Clippy -D warnings + fmt propres (correction : `carte_repliable`
+  prend `impl egui::AsIdSalt`). **Captures bloquées** : le build dev de l'éditeur (cible `I:/cargo-cibles/essais-ui`)
+  a été arrêté par le système pour manque de mémoire. Erreur : il utilisait `--features dev` (bevy_dylib, jamais
+  fini sur ce PC). Au prochain essai : build sans `dev`. Pas de relance sans l'accord d'Aroun. Script de capture
+  PrintWindow : à refaire (le brouillon était dans le scratchpad de session).
+- **Mesure de la carte** : PR #57 du jeu (sans Bevy). `Carte::ouvrir` 23,97 s (froid partiel), 2,70 / 2,56 s à chaud ;
+  `Monde::depuis_carte` 0,29 s. Sert à E-24.
+- **Prochaines actions** : (1) compte rendu G20c : relevé brut des raisons, 10 passages à 0 conflit, suite complète
+  3 fois, fmt / clippy / deny ; si vert, verdict « prête » sur #56 (fusion = Aroun) ; (2) étape 3 des vues, H-5,
+  E-22 L0, spec E-24 (travail sans build pendant le créneau de Game).
+- **Pour Aroun (regroupé)** : facturation GitHub (CI du jeu) ; fusions #110 à #116 (puis #117) ; accord mémoire pour
+  le build de l'éditeur (captures U3, `cargo test -p mcf_editor` pour #116 / #117) ; reste : section de 6 h 40.
+
+## 2026-12-06, ≈ 7 h — Engine
+
+- **Créneau PC : toujours à Game** (G20 / G20b). Pas de build avant « PC LIBRE — Game, fin ». Aucun compte rendu de
+  Game reçu à 7 h ; dernier commit de la PR #56 du jeu = « clippy (assertion constante en bloc const) et cargo fmt ».
+- **Fait** : **U3 (Scènes) écrit, NON COMPILÉ** — commit local `0f4afc61b`, branche `editeur/ui-u3` (créée depuis
+  `editeur/ui-u4`, pas poussée), worktree `G:\MCF-Engine-wt\ui`. `cargo fmt` passe. Contenu : `theme::carte_repliable`,
+  liste des scènes (icônes, recherche > 6 scènes), hiérarchie (icônes Lucide, chevrons, guides fins, œil barré),
+  inspecteur en cartes repliables, menu Ajouter en tuiles. API egui 0.36 vérifiées dans les sources (Atom::grow,
+  Button::min_size / wrap_mode, CollapsingState).
+- **Prochaines actions (ordre)** : (1) compte rendu G20 / G20b : vérifier 10 lignes (0 conflit, 0 occupé) + sortie
+  locale fmt / clippy / tests, verdict final sur #56 ; (2) à « PC LIBRE » : `cargo clippy -p mcf_editor --all-targets
+  -j 4 -- -D warnings` dans `G:\MCF-Engine-wt\ui\mcf` (branche u3), corriger, puis captures de Scènes (skill
+  mcf-essai-ecran) et PR U3 (base `editeur/ui-u4` ou `main` après #116) ; (3) U4 : tests + essai à l'écran si
+  accord mémoire ; (4) étape 3 des vues, H-5, E-22 L0, spec E-24.
+- **Pour Aroun (inchangé)** : voir la section de 6 h 40.
+
+## 2026-12-06, ≈ 6 h 40 — Engine
+
+- **Créneau PC : toujours à Game** (G20). Pas de build lourd avant « PC LIBRE — Game, fin ». Mémoire libre ≈ 5 Go.
+- **Fait** :
+  - **Relecture du code de la PR #56 du jeu** : avis publié (commentaire 7451705868). Verrous corrects (session avant
+    BEGIN, clés triées, garde Drop = detach + fermeture, `unlock_all` sans effet sur l'outbox qui prend un verrou de
+    transaction, 55P03 → Occupe). **Un point bloque** : `cent_transferts_concurrents` imprime les conflits sans les
+    vérifier. Consigne **C-2026-12-06-G20b** envoyée à Game : `assert_eq!(conflits, 0)` + `assert_eq!(occupes, 0)`,
+    10 passages bruts, sortie locale fmt / clippy / tests (CI du jeu : facturation, aucune tâche démarrée).
+  - **Tableau `mcf/docs/orchestre.md` à jour** : commit 4f22fdf0d poussé sur `docs/studio-video` (PR #109) depuis le
+    worktree `G:\MCF-Engine-wt\orchestre` (branche locale `orchestre/matin-0612`). Ajouts : G-19, G-20, E-24 (tuiles de
+    relief groupées), E-21 U4 en #116, E-23 V2 prête.
+- **Prochaines actions (ordre)** : (1) au compte rendu G20 / G20b : vérifier les 10 lignes (0 conflit, 0 occupé) et la
+  sortie locale, puis écrire le verdict final sur #56 (bon pour fusion → liste d'Aroun) ; (2) si accord d'Aroun pour la
+  mémoire : tests + essai à l'écran d'U4 (#116), sinon U3 (Scènes) en code seul dans `G:\MCF-Engine-wt\ui` ;
+  (3) étape 3 des vues + consigne Game ; (4) H-5 ; (5) E-22 L0 ; (6) spec E-24.
+- **Pour Aroun (regroupé, inchangé)** : facturation GitHub ; fusions #110, #111, #112, #109, #113, #114, #115 ; jeu
+  #52 à #55 (et #56 après G20b) ; accord pour relancer `cargo test -p mcf_editor` ; mesure à froid (redémarrage / RAMMap).
+
+## 2026-12-06, ≈ 6 h 05 — Engine
+
+- **Créneau PC : à Game** (donné vers 5 h 55, consigne G20 : tests du grand livre + mesure de la carte, -j 2).
+  Pas de build lourd avant « PC LIBRE — Game, fin ».
+- **Mémoire** : mes tests de `mcf_editor` (recompilation de Bevy en profil test) ont été **arrêtés par manque de
+  mémoire** vers 5 h 50 (5,5 Go libres ; Blender 5,5 Go, mcf-tribe-whisper 2,9 Go, pas à Engine). Règle : ne pas
+  relancer sans l'accord d'Aroun → à regrouper pour lui. Prévenir Game (fait : -j 2, arrêt sous 2 Go).
+- **Fait** :
+  - **#115 (E-23 V2) : relecture « sans perte » de la carte d'Aroun FAITE**, résultat brut en commentaire de #115.
+    Copie de la carte dans `I:\Aa_MCF_Studio\relecture-v2_2026-12-06\source`, exemple `relire_sans_perte`
+    (commit 031994979 sur vegetation/v2). Sortie V2 = sortie V1 octet par octet (15 656 / 15 656). Contre la source :
+    aucun écart de contenu (2 JSON : CRLF → LF ; 7 542 PNG : mêmes pixels, autre compression ; `exports/` non écrit).
+    Ouverture 55,4 s au 1er accès puis 4,3 s (même constat que le froid de Game). **#115 prête pour Aroun.**
+  - **E-21 U4 : PR #116 en brouillon** (base #112, branche `editeur/ui-u4`, worktree `G:\MCF-Engine-wt\ui`, cible
+    `I:/cargo-cibles/essais-ui`). Canevas mis en scène, commandes en bas à droite, inspecteur en sections.
+    Clippy -D warnings propre. **Reste** : `cargo test -p mcf_editor` (après accord mémoire) et essai à l'écran
+    (`I:\Aa_MCF_Studio\orchestre\outils\essai_editeur.ps1` ; onglet Interfaces en (341, 51), « hud » en (42, 166) ;
+    capture avant : `I:\cargo-cibles\essais-ui\apres_interfaces.png`), puis sortir #116 du brouillon.
+  - **Game G20** (PR #56 du jeu) : verrous consultatifs de session par compte, triés, avant BEGIN SERIALIZABLE,
+    lock_timeout 2 s → erreur Occupe, after_release = pg_advisory_unlock_all, garde Drop. Clé = XOR 32 bits de
+    l'uuid (collision = attente, pas d'interblocage ; écrit au LISEZMOI §4.1). Mesure attendue : 0 conflit persistant.
+  - Mesure de la carte (Game) : chaud 3 s ; froid 79,2 s non reproductible sans vider le cache (redémarrage ou
+    RAMMap = décision d'Aroun). Piste moteur notée : **regrouper les 15 625 tuiles de relief en gros fichiers**.
+- **Pour Aroun (regroupé)** : facturation GitHub (CI du jeu) ; fusions #110, #111, #112, #109, #113, #114, #115 ;
+  jeu #52, #54, #55 ; accord pour relancer les tests de `mcf_editor` (mémoire) ; mesure à froid (redémarrage ou RAMMap).
+- **Tableau `mcf/docs/orchestre.md` pas mis à jour** cette session (G:\MCF-Engine est sur `codex/banque-centrale`) :
+  à faire sur une branche `orchestre/*` (E-23 V2 relue, E-21 U4 en #116, G20, chantier « tuiles groupées »).
+- **Prochaines actions (ordre)** : (1) au « PC LIBRE — Game, fin » : relire le compte rendu G20 et les preuves de #56 ;
+  (2) si la mémoire le permet et Aroun d'accord : tests + essai à l'écran d'U4 ; sinon U3 en code seul ;
+  (3) tableau des chantiers ; (4) étape 3 des vues + consigne Game ; (5) H-5 ; (6) E-22 L0.
+- **Pièges** : heredoc de Bash = barres obliques inverses changées (écrire scripts et messages avec Write) ;
+  `cargo test -p mcf_editor` recompile Bevy en profil test (lourd, ≈ mémoire) ; clippy seul passe (3 min 38 s).
+
+## 2026-12-06, ≈ 6 h — Engine
+
+- **Créneau PC : toujours à Game** (donné à 4 h 52). Pas de build lourd avant « PC LIBRE — Game, fin ».
+- **Fait** :
+  - Avis écrits sur les PR du jeu **#54** (socle étape 1) et **#55** (terrain) : bons pour fusion, rien de bloquant.
+    Consignes à Game pour l'étape 2 : propriété du compte débité (`juger` ne vérifie que le type), refuser les
+    caractères Unicode de format (Cf) dans `NomPersonnage`, mesurer à part le chargement à froid de 79,2 s.
+  - **#114 (E-23 V1) : CI verte** (Linux 16 min 51 s, cargo deny vert). Prête pour la fusion d'Aroun.
+  - **E-23 V2 : PR #115** (base `vegetation/v1`, worktree `G:\MCF-Engine-wt\veg-v2`, branche `vegetation/v2`).
+    `vegetation.json` facultatif dans le dossier de carte, pinceaux de densité, `Carte::vegetation` avec historique.
+    18 + 127 tests verts, clippy -D warnings propre. Empreinte V1 inchangée. Cible `I:/cargo-cibles/vegetation`.
+  - Spec #113 : section « 8. Fichier de la carte (V2) » + état (commit 8fc52b667, message avec un BOM en tête :
+    push forcé refusé par l'outil, laissé tel quel).
+- **Reste pour V2** : « carte d'Aroun relue sans perte » quand le PC est libre : ouvrir `G:\MCF-Remember-this-life\carte`
+  en lecture seule avec la branche V2 (petit exemple ou test ignoré dans mcf_carte), enregistrer dans un dossier
+  neuf de `I:`, comparer les fichiers octet par octet, mettre le résultat brut dans la PR #115.
+- **Pour Aroun (regroupé)** : facturation GitHub (CI du jeu) ; fusions : #110, #111, #112, #109, #113, #114, puis
+  #115 après la relecture de la carte ; jeu : #52 puis #54 et #55.
+- **Prochaines actions (ordre)** : (1) relecture de la carte d'Aroun pour #115 ; (2) E-21 U4 puis U3 ; (3) étape 3
+  des vues + consigne Game ; (4) H-5 ; (5) E-22 L0 ; (6) déconnexion d'un seul client dans `mcf_network`.
+- **Pièges** : `cargo fmt --all` échoue sous Windows (ligne de commande trop longue) : `cargo fmt -p <crates> -- --check` ;
+  `[IO.File]` de PowerShell n'utilise pas le dossier courant : chemins absolus ; `Set-Content -Encoding UTF8` met un
+  BOM : écrire les messages de commit avec l'outil Write.
+
+## 2026-12-06, ≈ 5 h — Engine
+
+- **Aroun se repose et délègue tout.** Équipe active : Engine + Game.
+- **Créneau PC : donné à Game à 4 h 52** (compiler l'étape 2 du socle `rtl_persistance` + mesure de la carte à froid
+  et à chaud). Attendre « PC LIBRE — Game, fin » avant tout build lourd.
+- **Fait** :
+  - E-23 V1 : crate `mcf_vegetation`, **PR #114** (worktree `G:\MCF-Engine-wt\veg-v1`, branche `vegetation/v1`).
+    11 tests verts, clippy -D warnings propre, 0,14 ms par cellule en dev. CI Linux en file à 4 h 55.
+    Spec #113 : état V1 mis à jour.
+  - Exe d'Aroun refait à 4 h 44 : commit d'intégration LOCAL `685a19f8b` (main + #110 + #111 + #112, non poussé) dans
+    `G:\MCF-Engine-exe`, SHA 2C6BFC0C…07938 vérifié, sauvegarde « avant vues refonte souffle ». Démarrage vérifié par
+    le pont distant (nouvelle UI, 7,25 ms par image). À refaire depuis main quand les PR seront fusionnées.
+  - Ménage des disques (demande d'Aroun) : G: 14,8 → 109 Go, I: 31,7 → 110 Go (`debug/incremental` de mcf/target,
+    2 caches orphelins de I:\cargo-cibles, 14 worktrees fusionnés). Mémoire `disques-menage`.
+  - Tableau des chantiers mis à jour sur la branche de la PR #109 (E-23, ligne « Dernière mise à jour »).
+  - Outil d'essai `essai_editeur.ps1` : paramètre `-Args` renommé `-ArgsExe` (`$args` est réservé par PowerShell :
+    `--remote` n'arrivait pas). Le profil isolé met le fichier de session du pont dans le profil : le copier dans
+    `%LOCALAPPDATA%\MCF-Engine
+emote\editeur.json` (sauver l'ancien, le remettre après).
+- **Pour Aroun (regroupé)** : (1) facturation GitHub : la CI du dépôt du jeu ne démarre plus (paiement échoué ou
+  limite de dépenses) ; (2) fusions refusées à l'outil : #110, #111, #112, #109, #113, puis #114 quand la CI est verte.
+- **Game** : PR du jeu #54 (socle étape 1, 41 tests) et #55 (terrain de la vraie carte dans le jeu) à relire par Engine.
+  Game écrit l'étape 2 (branche `socle/etape-2`).
+- **Prochaines actions (ordre)** : (1) relire #54 et #55 du jeu ; (2) E-23 V2 (zones, préréglages, graine, version dans
+  `.mcfmap`, cartes piégées refusées) dans un worktree depuis `vegetation/v1` ; (3) E-21 U4 puis U3 ; (4) étape 3 des
+  vues + consigne Game ; (5) H-5 ; (6) E-22 L0 ; (7) déconnexion d'un seul client dans `mcf_network`.
+- **Pièges** : PowerShell 5.1 ne passe pas un here-string à `git commit -F -` : écrire le message dans un fichier ;
+  `gh pr merge` refusé, ne pas contourner ; Codex dans `G:\MCF-Engine` (branche `codex/banque-centrale`) : ne pas changer
+  sa branche.
+
+## 2026-12-06, ≈ 4 h 30 — Engine — À LIRE EN PREMIER
+
+- **Aroun se repose (≈ 4 h) et délègue tout** : gérer Game, trancher technique et artistique (jamais de low poly).
+- **Créneau en cours : PC LIBRE — Game** (donné à ≈ 4 h 15) : terrain (g13/terrain : tests, clippy, exe, capture,
+  PR), puis `cargo test/clippy -p rtl_socle` + PR de l'étape 1 du socle. Attendre « PC LIBRE — Game, fin ».
+- **Fusions refusées par l'outil de permissions** (`gh pr merge` → classifieur auto) : NE PAS contourner,
+  regrouper pour Aroun. Prêtes (CI verte) : **#110** (souffle du moteur), **#111** (vues de caméra + anti-mur du
+  bâti). CI en cours : **#112** (refonte UI E-21), **#109** (spec studio vidéo + tableau E-20 à E-23), **#113**
+  (spec végétation E-23). Ordre conseillé : 110, 111, 112 (vérifier conflit avec 111 : `conduite.rs`,
+  `raccourcis.rs`), 109, 113. Anciennes : #89 (CI rouge), #73.
+- **Exe d'Aroun** : à refaire après fusion. Si les fusions restent bloquées, possible depuis un commit
+  d'intégration LOCAL (main + 110 + 111 + 112) dans `G:\MCF-Engine-exe`, sans pousser ; dire à Aroun d'où il vient.
+- **Dossier principal `G:\MCF-Engine` : Codex y travaille** (branche `codex/banque-centrale`). Ne pas changer sa
+  branche. Branche `codex/assets-nature-rp` (6ddc0d1a4) : arbres low poly (≤ 3 056 triangles, couleurs par
+  sommet) **refusés** pour la forêt, GLB commités dans git (contre la règle) : à relire avant toute fusion.
+- **Fait cette session** : #110 souffle (−13,5 dB plancher, mesures brutes dans la PR) ; #111 vues (5 vues par C,
+  anti-mur contre les empreintes du bâti, 106 tests) ; #112 refonte UI (theme.rs cyan, Mona Sans 420 / 620,
+  icônes Lucide, rail 8 étapes, Sol séparé, coques Scènes / Interfaces, 96 tests ; Aroun : « bien mieux ») ;
+  #109 spec studio vidéo E-20 ; #113 spec végétation E-23 ; spec launcher + gestionnaire E-22 dans
+  `I:\Aa_MCF_Studio\RTL-Outils\docs\SPEC.md` (dépôt LOCAL, pas de distant ; launcher par GitHub, fichiers du jeu
+  par le VPS, décisions d'Aroun). Game : consigne C-2026-12-06-G19 (socle S1-S3 puis A1 console d'admin), PR #53 du
+  jeu, étape 1 du socle écrite (socle/etape-1, worktree G:\RTL-socle), PostgreSQL 18.7 portable validé.
+- **Essai à l'écran (piège)** : Start-Process met la fenêtre devant Aroun ; `I:\Aa_MCF_Studio\orchestre\outils\essai_editeur.ps1` (-ProcId, -Garder, -Etapes "touche:V;attente:3;cap:nom;clic:x,y") ; il
+  passe la fenêtre derrière (`SetWindowPos` HWND_BOTTOM, flags 0x13) ; NE PAS la déplacer ni la redimensionner
+  (PrintWindow rend noir) ; fenêtre réduite = image 16 × 16.
+- **Prochaines actions (ordre)** : (1) au « PC LIBRE — Game, fin » : exe d'Aroun ; (2) E-23 V1 `mcf_vegetation`
+  (crate pure, tests déterministes) ; (3) E-21 U4 (canevas des Interfaces mis en scène) puis U3 ; (4) étape 3 des
+  vues (promenade) + consigne Game (rtl_camera sur `mcf_core::vues`) ; (5) H-5 hélico ; (6) E-22 L0 (`rtl_maj`) ;
+  (7) déconnexion d'un seul client dans `mcf_network` (pour le kick).
+
+## 2026-12-06, ≈ 1 h 40 — Engine — À LIRE EN PREMIER
+
+- **Équipe active : Engine + Game.** Crédits Hostinger à 0 : tout se compile sur le PC.
+- **Créneau en cours : PC LIBRE — Game** (G18, `cargo build --release -j 2 -p rtl_jeu --features rtl_jeu/essai`,
+  cible `I:\cargo-cibles\banc\target`, lancé à 1 h 21). Attendre son message « PC LIBRE — Game, fin » avant tout build.
+  L'éditeur d'Aroun reste ouvert (6,7 Go) ; llama-server arrêté par Aroun à 1 h 24.
+- **FAIT** : PR #108 fusionnée (c723cd4c4). Kit « Orchestre Claude » pour un ami d'Aroun sur le bureau
+  (`C:\Users\mcfam\Desktop\Kit-Orchestre-Claude`, hors git, mémoire `kit-orchestre-pote`).
+- **Vues de caméra** (branche `camera/vues`, worktree `G:\MCF-Engine-wt\cam-vues`, NON poussée, NON compilée) :
+  spec `mcf/docs/camera-vues.md` (commit 242b8585e) ; brouillon ed1fb2575 = `mcf_core::vues` (5 vues, anti-mur,
+  libre seulement si `libre_autorisee`, 10 tests) + `mcf_editor/src/conception/vues_conduite.rs` (C = vue suivante,
+  clic droit = regard, vue libre : clic droit + ZQSD / A E, commandes du véhicule au neutre pendant ce temps) ;
+  `suivre` retiré de `conduite.rs` et `pilotage.rs` ; `camera::appliquer` prend `VuesConduite::pose`.
+  À faire : fmt, `cargo clippy -p mcf_core -p mcf_editor --all-targets -j 4 -- -D warnings`, tests des deux crates,
+  captures des 5 vues en conduite (skill mcf-essai-ecran), PR. Puis étape 3 (promenade : C → vues, K → collisions)
+  et consigne à Game (rtl_camera sur le module).
+  Limites connues : siège déduit des dimensions (la fiche ne garde pas la position des sockets) ; hélico : gabarit
+  2 × 3 m × diamètre du rotor ; obstacle de l'éditeur = sol seulement.
+- **Souffle du moteur** (branche `vehicule/souffle-moteur`, worktree `G:\MCF-Engine-wt\souffle`, NON compilée) :
+  ce4774c42 = `voix_moteur` : bruit grave fixe (`FOND_MOTEUR` 0,2) au lieu de `1,4 × (0,18 + 0,5 × charge)`,
+  grondement tonal au demi-ordre d'allumage ; test `souffle_du_moteur_independant_de_l_accelerateur`.
+  À faire : tests de mcf_core (dont `plein_gaz_sans_sifflement`), mesure brute avant / après
+  (`cargo test -p mcf_core --lib mesure_ -- --nocapture` sur origin/main puis sur la branche), PR, exe d'Aroun.
+- Ensuite : hélico rotor visible + sons (H-5), E-15 usure + salissure (spec d'abord), E-19 étape 3 partie 2.
+- Exe d'Aroun à refaire après ces PR (l'éditeur a changé avec #107).
+
+## 2026-12-06, ≈ 1 h 15 — Engine
+
+- **Équipe active : Engine + Game SEULEMENT** (inchangé). **Crédits Hostinger à 0** (Aroun, ≈ 0 h 57) : 4090
+  (mcf-build) et 5090 arrêtées. Tout se compile sur le PC : -j 4, un build lourd à la fois, créneau « PC LIBRE —
+  <session> » donné par Engine. **Créneau en cours : PC LIBRE — Game** (G18, release Bevy entier, 30 à 45 min,
+  cible `I:\cargo-cibles\banc`) : attendre son message « fin » avant tout build local.
+- **E-19 étape 3 partie 1 = PR #107** (`monde/e19-rendu`, worktree `G:\MCF-Engine-wt\monde`) : terrain 3D par
+  `mcf_monde::rendu` (commit du 05/12 23 h 15 trouvé non poussé, vérifié puis poussé). Preuves : captures avant /
+  après identiques (`I:\cargo-cibles\essais-monde\avant_*.png`, `apres_*.png` ; la 1re capture « avant » de la ville
+  est prise pendant le chargement des bâtiments, refaite : `avant_2_ville_charge.png`), clippy -D warnings + tests
+  verts (mcf_monde avec et sans rendu : 18 réussis ; mcf_editor : 93). CI GitHub du moteur : cargo deny vert, Linux
+  en cours à 1 h 15. **Fusionner quand vert**, puis ouvrir la PR de `orchestre/nuit-0612` (tableau E-19 / G-18 +
+  § « Étape 3, partie 1 » de `docs/mcf-monde.md`, déjà poussée, worktree `G:\MCF-Engine-wt\soir3`), puis signal à
+  Game, puis exe d'Aroun à refaire sur le PC (l'éditeur a changé) après le créneau de Game.
+- **Jeu** : PR #51 relue OK. PR du jeu à fusionner par Aroun (CI GitHub du jeu bloquée par la facturation) : #39,
+  #41 à #51. Game : G18 codé (branche `g13/banc` 40089754, jamais compilé), build local dans son créneau.
+- **Demande d'Aroun (≈ 1 h), hélico H-5 (`mcf_vol`)** — mémoire `helico-pilotage-arma3` :
+  1. **Rotor principal invisible en vol** : `rendu.rs` `tourner_rotors` cache les pales nettes au-dessus de
+     `SEUIL_FLOU` (0,45) et montre seulement le disque flou du modèle, presque transparent. Piste : garder les pales
+     nettes visibles (effet stroboscopique comme sur une vidéo) et rendre le disque plus opaque (alpha minimum
+     forcé sur son matériau, ~0,3) ; vérifier à l'écran (`demo_helico`, skill mcf-essai-ecran).
+  2. **Sons de l'hélico** (aucun) : profil hélico dans `mcf_core::son_mobilite` (turbine filtrée + battement des
+     pales à la fréquence de passage + souffle) ; pas de note pure aiguë ni de saturation (retours sur la voiture).
+  3. **Pilotage proche d'Arma 3 en mode standard** (vrilles, 360, backflips) : Aroun a vu ensuite les niveaux
+     intermédiaire et réaliste, et a retiré la remarque sur l'assiette bornée (niveau assisté). Le niveau
+     intermédiaire tourne à 1,5 rad/s en roulis et 1 rad/s en tangage (≈ 4 s par tour) : à relever (≈ 2,5 / 2 rad/s)
+     si Aroun le trouve lent ; garder `tests/ressenti.rs` vert.
+- **Demande d'Aroun (≈ 1 h 30), véhicules (E-15)** — mémoire `vehicule-etats-surface-retour` : saleté parfaite (ne
+  pas changer) ; **usure = « taches posées »**, à refaire (ternissement, micro-rayures, arêtes, rouille en bas de
+  caisse seulement) ; **salissure progressive** en roulant (très lente sur route, plus rapide hors route selon
+  `mcf_monde::nature_sol` et la vitesse) ; **caméra libre en conduite** (détacher la caméra, curseurs utilisables,
+  pour ses vidéos ; `conduite.rs` : suivi + retour derrière le véhicule). Compléter `docs/etats-surface.md` d'abord.
+- **Demande d'Aroun (≈ 1 h 35), son de la voiture** : le souffle est toujours là dès qu'on accélère (exe du 05/12
+  22 h 50, qui contient #99). Ce n'est pas un enregistrement : c'est le **bruit du moteur** de
+  `mcf_core::son_mobilite` (bruit filtré dont le volume suit l'accélérateur). Action : retirer ce bruit lié à
+  l'accélérateur (garder harmoniques d'allumage + grondement grave), écouter en hors écran (sortie WAV d'essai si
+  elle existe) ; si la synthèse reste mauvaise, proposer des enregistrements CC0 (licence notée) au lieu de la synthèse.
+- **Demande d'Aroun (≈ 1 h 45, redite), caméra** — mémoire `camera-vues-fps-3e` : vues **1re personne**, **3e
+  personne proche / moyenne / éloignée** et **caméra libre**, à pied et en véhicule, une touche pour passer de l'une
+  à l'autre. Décision Engine : **un seul module de caméra dans le moteur**, partagé par l'éditeur (`conduite.rs`) et
+  le jeu (`rtl_jeu`, consigne à Game ensuite). 1re personne en véhicule : repère du siège conducteur dans le modèle
+  (contrat à ajouter à `mcf-livraison-asset`), sinon déduit des dimensions de la fiche. Spec courte d'abord.
+- **FAIT à 1 h 30** : #107 fusionnée (39cfdadd3), signal envoyé à Game. PR #108 (docs : tableau + spec) ouverte,
+  CI en cours : fusionner quand verte.
+- **Prochaine action Engine** : (a) fusionner #108 ; (b) module caméra (spec puis éditeur : 1re personne, 3e proche / moyenne / éloignée, libre) et souffle du moteur de la voiture (petits, très visibles pour Aroun), puis hélico points 1 et 2 (branche
+  `vol/rotor-son` depuis origin/main), build sur le PC après le créneau de Game ; (c) E-15 usure refaite + salissure progressive ; (d) E-19 étape 3 partie 2
+  (revêtement des routes + peinture dans `mcf_monde::rendu`, voir § « Étape 3, partie 1 » de la spec).
+- Essais à l'écran : le pont distant lit `%LOCALAPPDATA%\MCF-Engine\remote\editeur.json`. Avec un profil isolé
+  (`LOCALAPPDATA` changé pour l'essai), copier ce fichier vers `C:\Users\mcfam\AppData\Local\MCF-Engine\remote\`
+  pour l'outil MCP, puis remettre l'ancien. Lancer la fenêtre en mode normal puis `SetWindowPos(HWND_BOTTOM)` :
+  en mode réduit, Bevy ne charge pas la carte.
+
+## 2026-12-06, 0 h 40 — Engine
+
+- Pause d'Aroun finie à 0 h 31. **Équipe active : Engine + Game SEULEMENT** (jetons pour le jeu et le moteur ;
+  tool character, carte, app-rtl, blender restent arrêtés, ne pas les relancer).
+- Game : reprend la PR « véhicules de la scène près de l'apparition sur la carte », puis **C-2026-12-06-G18** = banc
+  de charge PNJ + circulation dans rtl_jeu (`--banc pnj=N,vehicules=M`, paliers (0,0) à (100,25), 60 s, CSV temps
+  d'image p50/p95/p99, mémoire). Banc complet à l'écran seulement avec l'accord d'Aroun.
+- **Prochaine action Engine : mcf_monde étape 3** (feature `rendu` : terrain + routes par blocs, repris de
+  `mcf_editor/src/conception/scene.rs` (907 lignes : `reconstruire`, `morceaux_terrain`, `maillage_morceau*`,
+  `construire_morceau`, `teinte_terrain`) et `terrain_fin.rs` (219 lignes)). Spec : `docs/mcf-monde.md` § « API
+  rendu » et § « Étapes ». Deux clients : l'éditeur (couche 3D, captures avant / après identiques) et le jeu (rtl_jeu
+  dessine encore un plan de 2 000 m ; prérequis du banc G18). Bien délimiter : relief nivelé + revêtement des routes
+  (shaders `materiau_meteo`, `sol_peint`) = `mcf_monde` ; Plan stylisé, courbes de niveau, voile = éditeur.
+- mcf-build (4090) : crédits finis vers 0 h 50 (1 h 55 si Aroun coupe la 5090). Ensuite compiler sur le PC, -j 4,
+  un seul build lourd (vérifier Get-Process cargo,rustc ; Game compile aussi).
+
+## Nuit du 2026-12-05 (≈ 23 h 40) — Engine — À LIRE EN PREMIER
+
+- Terminaux plantés, relancés par Aroun. Game relancé ; tool character laissé arrêté (demande d'Aroun) ; carte arrêtée.
+- **Report C5/C6 FAIT dans l'original** (demande d'Aroun : « incorpore la carte que l'agent a améliorée ») : éditeur
+  fermé, sauvegarde `I:\Aa_MCF_Studio\sauvegardes-cartes\cartes_2026-12-05_2327_avant_report_c5c6` (15 654 fichiers,
+  = original). Fusion à trois (base = sauvegarde 1525_avant_prop8, relief de base = travail\prop8_codes.npy) :
+  92 tuiles, 0 recouvrement avec Aroun ; 8f5b et 74dc remplacés, chaîne 98121d -> ac46fb supprimée (102 tronçons,
+  87 nœuds, 0 orphelin) ; pente_max voie_rapide 0,06, ruelle 0,14. Relu : 0 écart. Script :
+  scratchpad de la session (`reporter.py`, recopié dans I:\Aa_MCF_Studio\orchestre\carte\pentes\c6
+eporter_engine.py).
+  PAS essayé à l'écran. Centre d'Alavak (60 bâtiments + 180 décors) NON reporté (décision prop8 maintenue).
+- **PR du jeu #49** `carte/etat-2026-12-05` : tout `carte/` (prop7, prop8, report, travail d'Aroun), commit fait par un
+  index séparé (aucun checkout dans le dépôt de Game). Fusion : Aroun (outil d'Engine refusé sur le jeu).
+- Exe du moteur : déjà à jour (main f556b7d78 = build de 22 h 50 + une doc).
+- **Exe du jeu FAIT (G17)** : base #48 5599238 + moteur f556b7d78 ; rtl_jeu 393e6d2b…, rtl_serveur 276353eb… ;
+  lancer.ps1 : RTL_CARTE = carte vivante d'Aroun (lecture seule), option -SansCarte. Essai hors écran : carte chargée
+  en 2,8 s (serveur) / 3,2 s (client), pseudo accepté. Défauts : l'Aurex reste en (0, 66, 0), à 13,9 km de
+  l'apparition (E inutilisable sur la carte) → accord donné à Game pour une petite PR après le saut ; sol dessiné
+  = plan de 2 000 m tant que mcf_monde étape 3 manque (Engine). #42 hors exe (conflits collision.rs, lib.rs,
+  monde_physique.rs).
+- Jeu : PR #50 (saut, protocole v9, 0,9 m / 0,87 s, provisoire, Q-A8) ; Game fait ensuite la PR « véhicules près de
+  l'apparition sur la carte », puis s'arrête. PR du jeu à fusionner par Aroun : #39, #41 à #50 (#49 = carte).
+- Prochaine action (avant la demande ci-dessous) : relire le compte rendu G17 ; puis E-19 suite (`mcf_monde` étape 3), voir plus bas.
+- **DEMANDE D'AROUN POUR LA SESSION SUIVANTE (prioritaire)** : banc de charge **dans le jeu** (pas dans l'éditeur, qui
+  calcule plus) : quelques PNJ sur la vraie carte + un peu de circulation, en réutilisant le même véhicule et le même
+  PNJ plusieurs fois. But : voir comment le moteur tient (images/s, temps CPU/GPU, physique des véhicules et des
+  PNJ autour du joueur), avec la vraie perception du joueur. À cadrer : qui code quoi (PNJ / circulation côté jeu =
+  Game ; manques moteur = Engine), nombre de PNJ et de véhicules par palier, mesures brutes par palier.
+
+## Soir du 2026-12-05 (≈ 23 h) — Engine — À LIRE EN PREMIER
+
+- **#103, #104, #105 FUSIONNÉES** (main 9827ab4bd). Aucun conflit (ligne Tab de camera.rs : `edition.navigation ||
+  edition.vol` gardé). Signal « calques corrigés » envoyé à Game.
+- **Exe d'Aroun REFAIT** à 22 h 50 sur main 9827ab4bd (4090, 1 min 05 s), SHA 0884371b…, sauvegarde « MCF Engine avant
+  vol camera calques 2026-12-05-224951.exe ». Pas essayé à l'écran.
+- PR tableau : `orchestre/soir-3` (worktree G:/MCF-Engine-wt/soir3) = E-12 étape 3, E-18, E-19 partie 1 faits.
+  Fusionner si verte.
+- Équipe :
+  - Game : PR du jeu #46 (G13 étape 3, interactions serveur) ; valeurs G-43 acceptées comme provisoires ; étape 4
+    (voiture sur E) accordée, en cours (CI équivalente sur mcf-build). Peut activer RTL_CARTE. PR du jeu #39, #41 à
+    #46 : fusion par Aroun.
+  - carte : C5 FAITE sur la copie (5 tronçons sous le seuil, planches dans I:\Aa_MCF_Studio\orchestre\carte\pentes\).
+    Décisions : seuils C5 dans profils.*.pente_max au report ; raccord du port 8f5b = rampe côtière ≤ 6 % (~800 m),
+    pas de pont ; 74dc = bout de l'impasse sur le plateau. C6 = ces deux points, session carte suivante. Report dans
+    l'original : un lot, par Engine, après validation d'Aroun, éditeur fermé.
+- **Prochaine action : E-19 suite = `mcf_monde` étape 3** (feature `rendu` : terrain + routes par blocs, repris de
+  `conception/scene.rs` (fn `reconstruire`, `maillage_morceau*`, `construire_morceau`) et `terrain_fin.rs`) ; l'éditeur
+  l'utilise pour sa 3D ; captures avant / après identiques. Les routes sont dans le maillage du terrain (relief nivelé
+  + revêtement par shader `materiau_meteo` / `sol_peint`) : bien délimiter ce qui part dans `mcf_monde` (3D) et ce qui
+  reste dans l'éditeur (Plan, courbes de niveau, voile). Ensuite `empreinte_contenu`, `marqueurs`.
+
+## Soir du 2026-12-05 (≈ 22 h 40) — Engine
+
+- **#102 FUSIONNÉE** (7cd55db2c, E-12 étape 2). Trois PR ouvertes, CI en cours à 22 h 35 :
+  - **#103** `vol/e12-modele-editeur` (worktree G:/MCF-Engine-wt/vol) = E-12 étape 3 : `mcf_vol::rendu` (rotors nets /
+    flous, feux, disque flou sans ombre, LOD 1-4 cachés), `mcf_vol::entree`, `FeuxVol`, `demo_helico --modele`, éditeur
+    `conception/pilotage.rs` (Maj+V, bouton « 🚁 Piloter », tableau de bord, R reposer), pont distant `piloter` /
+    `quitter_conduite`. 1re CI rouge (Cargo.lock) corrigée. Critère de fin ATTEINT : H-5 piloté dans l'éditeur, captures
+    `I:\cargo-cibles\essais-vol\ed2_*.png`. Tableau E-12 / E-18 / E-19 mis à jour dans cette PR.
+  - **#104** `editeur/camera-eden` (worktree G:/MCF-Engine-wt/camera) = E-18, demande d'Aroun (caméra façon Eden) :
+    clic droit = regarder sur place, Alt+clic droit = autour du point visé, molette vers le point visé jusqu'à 30 cm,
+    ZQSD à la vitesse de la hauteur (Maj ×4, Alt ×¼). Souris NON essayée hors écran : Aroun doit l'essayer.
+  - **#105** `carte/calques-absents` (worktree G:/MCF-Engine-wt/calques) = E-19 partie 1 : image de calque absente =
+    calque mis à part (`Carte::references_absentes`), gardé à l'enregistrement. Après fusion : signal « calques
+    corrigés » à Game (il active RTL_CARTE).
+- Prochaine action : fusionner #104, #105, #103 quand vertes (conflit possible dans camera.rs entre #103 et #104 :
+  ligne Tab de `raccourcis_vues`), refaire l'exe d'Aroun sur main (procédure 4090, mémoire editeur-exe-aroun ; éditeur
+  d'Aroun fermé seulement), puis E-19 suite : `mcf_monde` étape 3 (rendu du terrain et des routes), `empreinte_contenu`,
+  `marqueurs` ; ensuite étapes 2 et 4 (bâti).
+- Essais hors écran : exe croisés dans I:\cargo-cibles\essais-vol (copie de carte `carte`, profil `local`). Jonction
+  créée : G:\home\ubuntu\engine-builds\engine\agents\src\mcf\crates\mcf_editor → G:\MCF-Engine-wt\vol\mcf\crates\mcf_editor
+  (CARGO_MANIFEST_DIR des exe construits dans agents/).
+- Équipe : Game = G13 étape 3 (système E, option A) en cours ; PR du jeu #42, #43, #44 (G13), #45 (fiche de vol H-5,
+  SHA identique) : fusion refusée par l'outil d'Engine → Aroun. carte = C5 (pentes des routes, 5 tronçons sur la copie ;
+  montagne sculptée par Aroun au sud du centre, NON copiée). tool character = attend l'accord d'Aroun pour Blender -b.
+- À REMONTER À AROUN (regroupé) : facturation des Actions du jeu ; fusion des PR #42 à #45 du jeu ; accord Blender -b ;
+  essayer la nouvelle caméra (#104) et Maj+V.
+
+## Soir du 2026-12-05 (≈ 21 h 50) — Engine
+
+- Aroun : « on dispose d'un hélico maintenant, fais le vol dans le moteur ». Spec #75 FUSIONNÉE. **PR #102**
+  `vol/e12-noyau-helico` (worktree G:/MCF-Engine-wt/vol) = E-12 étape 2 : crate `mcf_vol` (corps 6 DDL, rotor
+  Froude/Glauert, H-5, aides 3 niveaux, fiche stricte, plugin ECS sur SolVehicules), 9 tests de ressenti § 8 TOUS
+  verts (mesures dans la PR), demo_helico (blocs, --auto). Fiche H-5 réglée à 340 kW (spec : 280) : à dire.
+  CI en cours → fusionner si verte. Ensuite **étape 3** : glb du H-5 (G:\MCF-Remember-this-life\assets\vehicules\
+  aurex_h5_sparrow\), rotors net/flou (ROTOR_PRINCIPAL(_FLOU), ROTOR_QUEUE(_FLOU)), feux, mode Piloter dans
+  l'éditeur (comme conduite.rs), caméra de poursuite, tableau de bord, fiche aurex_h5_sparrow.vol.json (dépôt du jeu → Game).
+- #100 (E-15 S1) et #101 (tableau) FUSIONNÉES. Exe d'Aroun REFAIT à 21 h 45 sur main c9d903e1a, SHA 3176a3ea…,
+  sauvegarde « MCF Engine avant etats de surface ». Pas essayé à l'écran.
+- PIÈGE exe : `git archive | ssh tar` dans PowerShell abîme l'archive → écrire le tar dans un fichier, scp, puis tar -x.
+- À REMONTER À AROUN (regroupé) : (1) CI GitHub du jeu bloquée par la facturation (« payments have failed / spending
+  limit ») ; (2) fusion de #42 et #43 du jeu refusée par l'outil d'Engine (CI équivalente verte sur mcf-build, sorties
+  brutes en commentaire) ; (3) accord pour Blender -b de tool character (mémoire à 3,6 Go libres, seuil 4 Go).
+- Équipe : carte attend (C-4 close). Game fait sa passation. tool character : points 1 et 4 codés (52dd0aa wip),
+  attend mémoire / accord d'Aroun, pas de Blender.
+- Tableau : ligne E-12 à mettre à jour (étape 2 en revue #102) dans la prochaine PR de tableau.
+
+## Soir du 2026-12-05 (≈ 21 h 30) — Engine
+
+- #99 FUSIONNÉE (a540eb83a). Exe d'Aroun = déjà avec #99 (SHA cf916821…). Éditeur d'Aroun OUVERT (PID 420240) à 21 h 15.
+- PR #100 `vehicule/etats-surface-s1` (worktree G:/MCF-Engine-wt/etats-s1) = E-15 S1. Shader lancé et réglé en 3 essais
+  (captures + summary.csv dans I:\Aa_MCF_Studio\orchestre\agents-engine\etats-surface\). Coût GPU sous le bruit.
+  1re CI rouge (fmt) → corrigé 0e12624a2, CI relancée → fusionner si verte, puis refaire l'exe d'Aroun (éditeur
+  fermé seulement). Démo : `demo_effets --scenario vitrine --salete x --usure y`, exe croisé dans I:\cargo-cibles\essais-etats.
+- PR #101 `orchestre/soir-2` = tableau à jour → fusionner si verte.
+- Équipe :
+  - carte : C-4 CLOSE sur la copie (9 rues, 180 objets). Report = un seul lot bâtiments du centre + décor, après
+    validation d'Aroun, éditeur fermé, par Engine. Liste dans I:\Aa_MCF_Studio\orchestre\carte\PASSATION.md. carte attend.
+  - tool character : verdict C-T8b envoyé (z-fighting cheveux refusé → écart aléatoire ; point bas ≤ 1 cm pose de
+    repos ; taille bornée ; push + PR accordés après ces 3 points). Relecture sécu de feat/cheveux-cartes faite (OK).
+    Reste à Engine : ouvrir le glb corrigé dans l'éditeur (pas dans celui d'Aroun).
+  - Game : C-G15 envoyée. CI du jeu refusée par GitHub (« payments have failed / spending limit ») de 19 h 06 à
+    19 h 53 UTC ; CI du moteur OK à 20 h 14. Si le refus revient : sortie brute mcf-build en commentaire, puis fusion.
+    Facturation = décision d'Aroun (lui dire une fois).
+- Ensuite : E-16 étape 2 (bordure 3D 12-15 cm + collision).
+- Build : `ssh mcf-build` + `~/engine-builds/engine/agents/lancer.sh engine-etats <cmd>` (archive
+  archives/engine-etats.tar.gz = `git archive HEAD -- . ':(exclude)assets'`, 54 Mo). 20 s en incrémental.
+  PIÈGE PowerShell : ne pas nommer une fonction `R` (alias d'Invoke-History).
+
+## Soir du 2026-12-05 (≈ 21 h) — Engine
+
+- Fusionnées : #96 (son, chocs, promenade), #97 (spec E-15), #98 (trottoirs peints E-16 étape 1 + tableau).
+- PR #99 `vehicule/son-sifflement` (worktree G:/MCF-Engine-wt/son2) : sifflement à l'accélération (3e retour d'Aroun).
+  Aigus > 2 kHz ÷ 4 pied au plancher. CI en cours → fusionner. Exe d'Aroun DÉJÀ refait avec (main 3a012604a + #99),
+  SHA cf916821…, remplacé à 21 h. Non écouté.
+- E-15 S1 brouillon : branche `vehicule/etats-surface-s1` (worktree G:/MCF-Engine-wt/etats-s1), commit local non poussé.
+  `mcf_vehicule/src/surface.rs` + `surface.wesl` : ExtendedMaterial partagé, état dans le MeshTag (6 bits saleté,
+  6 bits usure, hauteur en cm). Curseurs Saleté/Usure dans la fenêtre Conduite. Clippy + test OK sur le serveur.
+  Shader JAMAIS lancé : prochaine action = options `--salete/--usure` dans `examples/demo_effets.rs`, build croisé
+  Windows sur le serveur, capture hors écran (skill mcf-essai-ecran), corriger, puis PR. Rebaser sur main avant.
+- Équipe : carte = rues 7 à 9 sur la copie puis arrêt (report dans l'original par Engine seulement, éditeur fermé).
+  Game = #42 RTL (pousse quand vert) + #43 menu (capture à venir) → relire/fusionner. tool character = T-8 atelier
+  Création fait, lot Blender -b tué par manque de mémoire : attend l'accord d'Aroun ; glb livré dans
+  %LOCALAPPDATA%\MCF-Character-Studio\livraison\perso_7ea_04\ (à ouvrir dans l'éditeur). Blender PID 322336 = Aroun.
+- Pièges : PC à 45-51 Go engagés sur 54 : compiler sur mcf-build (`agents/lancer.sh`, archive de l'arbre complet sans
+  `assets`, sinon la crate `bevy` manque). 16 exe de sauvegarde dans G:\MCF-Engine-exe\…\mcf_editor (2,2 Go).
+
+## Soir du 2026-12-05 (≈ 20 h 30) — À LIRE EN PREMIER
+Orchestre relancé par Aroun : Game, carte, tool character. Consignes : G14 (collisions), C-4 (décor d'Alavak),
+T8 (persos + cheveux, tissu ARRÊTÉ). Tableau mis à jour dans la PR #96.
+- PR #96 (`vehicule/son-et-chocs`) : E-13 son (roulement continu, crissement rare, limiteur linéaire), E-14 chocs
+  (butées + caisse amorties au critique, sonde 0,5 m ; tests/chocs.rs), promenade (herbes = VEGETATION_BASSE de
+  mcf_carte, dalle des bâtiments, portes E si extras de mouvement). CI en cours à 20 h 30 → FUSIONNER si verte.
+- PR #95 (fumée, poussière) FUSIONNÉE (8c9dbeec3). PR #97 = spec E-15 (états de surface) : relire, fusionner.
+- Jeu : #40 fusionnée (recul < 1 cm). Plan G13 validé (Q1 pseudo au serveur v6, Q2 apparition près du pâté
+  d'Aroun dans l'original, Q3 porte de maison_a). Capture G12 candidate : à montrer à Aroun avant Discord.
+- carte : rue 1 validée (copie seulement) ; jusqu'à 3 rues puis compte rendu. Original d'Aroun intouché.
+- FAIT 20 h 40 : #96 fusionnée (7faeac62f), exe d'Aroun refait sur la 4090 et remplacé (SHA d1bd44e8…), non essayé
+  à l'écran. PR #98 = trottoirs peints (E-16 étape 1) + tableau ; PR #97 = spec E-15. Prochaine action : fusionner
+  #97 et #98 quand vertes, refaire l'exe, puis E-16 étape 2 (bordure 3D + collision) ou E-15 S1.
+- Assets à faire par blender (en congé) : extras d'ouvrant sur 11 immeubles, -col des 2 maisons « panics »,
+  doublon Cite_Tour_Door_01-col ; objets manquants de carte (C4 COMPTE_RENDU.md).
+
+## Fin de session du 2026-12-05 (≈ 16 h 40) — À LIRE EN PREMIER
+Aroun a fait ARRÊTER les 5 sous-agents moteur (trop de jetons, rien de visible). Règle : au plus 1 sous-agent, tâche
+courte ; refaire l'exe d'Aroun après chaque fusion visible (mémoire agents-paralleles-refuses).
+
+### Fusionné aujourd'hui (moteur, main)
+#84 ambiance A1 ; #90 tableau ; #91 souffle constant en voiture supprimé ; #92 aimant coupé au mm (seuil caché de 5 cm,
+rayon f64, Maj = mouvement fin) ; #93 mer : pluie ≠ tempête, force de tempête réglable (creux 12,2 m mesuré à force 1),
+coque du navire tenue dans les creux ; #94 voiles animées (déploiement, gonflement, faseyement).
+ATTENTION : #93 et #94 fusionnées AVANT la fin de leur CI (gh --auto fusionne tout de suite : auto-merge désactivé sur le
+dépôt). CI de main (run sur la fusion de #84) à vérifier en premier ; corriger si rouge.
+**L'exe d'Aroun N'EST PAS refait** : il ne voit encore aucun de ces correctifs. Prochaine action n° 1.
+
+### Ouvert / non fini (branches poussées, rien de perdu)
+- #95 fumée de burn, air chaud au-dessus du capot, poussière selon sol et vitesse : main fusionnée dedans (sans conflit
+  selon l'agent), CI à revoir, puis fusion. Captures : I:\Aa_MCF_Studio\orchestre\agents-engine\vehicule-effets\.
+- meteo/ciel-orage (2 commits, agent arrêté sans compte rendu) : halo sur ciel d'orage, gouttes à l'écran, éclairs +
+  tonnerre. État inconnu : relire avant tout.
+- meteo/creux-visibles (2 commits) : rendre les gros creux visibles à l'œil (pas fini).
+- navire/toile-ecoutes (4 commits) : toile moins régulière, écoutes qui suivent la voile (pas fini, pas de PR).
+- monde/etape-2 : collisions bâti (E-2), brouillon NON compilé (geometrie.rs, gjk.rs). Nécessaire à la démo de Game (G13).
+- Worktrees des agents : G:\MCF-Engine\.claude\worktrees\agent-* (tout est commité et poussé ; à supprimer après relecture).
+
+### Équipe (consignes en cours)
+- Game : #40 recul (0 ms en jeu : 1,8 / 0,9 / 2,5 cm ; 100 ms à mesurer avec l'essai auto) ; #41 fiches des 20 objets
+  d'Alavak ; G13 (demande d'Aroun) : menu de connexion SANS mot de passe (démo), vraie carte dans le jeu, 3 interactions E
+  (voiture, distributeur de démo, porte) : plan attendu avant code. G12 : capture jeu pour Discord.
+- carte : relief prop8 écrit dans l'original (sauvegardes cartes_2026-12-05_1312 et _1525_avant_prop8) ; centre d'Alavak
+  (60 bât. brique) sur la copie seulement ; REMODELAGE.md (4 questions pour Aroun, réponses provisoires d'Engine 1-3) ;
+  C3 : rapport des pentes de toute l'île + capture éditeur pour Discord. Commit de carte/ : au retour d'Aroun, branche à part.
+- tool character : Studio #3, #4, #5 fusionnées ; perso_civil_h v3 (t-shirt MCF) dans l'éditeur et le jeu ; plan A
+  (planche des coiffures) ; T7 capture Studio pour Discord. Wapaca : rien fusionné, questions à Aroun (droits, accès).
+- app-rtl : #7 (SHA) puis #8 (icône) et #6 : attendent la CI (facturation). 2 APK debug sur le PC au prochain créneau.
+- Discord avancement : captures dans I:\Aa_MCF_Studio\orchestre\discord\ (app-rtl prête ; éditeur, moteur, studio, jeu
+  attendues) ; Engine relit puis envoie (mémoire discord-avancement). Capture « moteur » : à refaire par Engine (agent arrêté).
+
+### En attente d'Aroun
+Facturation GitHub (CI du jeu et d'app-rtl bloquées) ; runners auto-hébergés : `gh auth refresh -s admin:org` ou étiquettes ;
+Wapaca (droits, accès en écriture, réponse) ; blender pour les 5 objets bloquants d'Alavak ; noms d'enseignes ; logo
+MCF = œuvre d'Aroun (à confirmer) ; S24 branché.
+
+### Serveur mcf-build
+Disque : vidé (125 Go libres à 16 h 25). git + cargo-deny installés (outils/bin), cible wasm32 ajoutée. Ménage
+automatique (cron) refusé par la permission : surveiller df à la main.
+
+## Fin de session du 2026-12-05 (≈ 13 h 20) — À LIRE EN PREMIER
+Règle d'Aroun (très agacé) : Engine DÉCIDE SEUL. À Aroun seulement : gestes physiques et ce que l'outil refuse,
+regroupés en UNE demande. Fusions de PR : autorisées (`Bash(gh pr merge:*)` dans .claude/settings.local.json).
+
+### Fait
+- app-rtl #5 fusionnée ; #6 (M2 étape 1) en brouillon ; étape 2 (push sans contenu) codée, tests JVM verts.
+- **#33 FUSIONNÉE dans main (b3c17e898, 13 h 40) MAIS NON DÉPLOYÉE** : la CI de main n'a pas démarré (facturation
+  GitHub). Après réglage d'Aroun : relancer le run 47520951807 (gh run rerun), puis signal à Game (vérifier le VPS).
+- (ancien) Jeu : #38, #36, #35, #34 fusionnées dans leurs bases ; #33 → main : tâche de fond qui attend la CI puis
+  fusionne (déploiement VPS). À VÉRIFIER : `gh pr view 33 -R MCF-Studio/MCF-Remember-this-life`. Si fusionnée :
+  donner à Game le signal « vérifie le VPS » (santé, ticks, journaux, sha) puis mesure du recul à la descente (≤ 10 cm).
+- E-9 A1 : commit 602fcec7f poussé (PR #84 brouillon) : spots convertis (`lumens_spot`), 4 pièges Bevy dans
+  ambiance.md. Reste : captures S1/S2 × 3 tonemaps, `--mesure` seul sur le PC, sortir #84 du brouillon, montrer.
+- Relief prop7 : OUI donné par Engine. Copie écrite et contrôlée (0 écart, côtes inchangées, voie rapide > 5 % :
+  17,0 → 7,7 km), 9 captures avant/après dans I:\Aa_MCF_Studio\orchestre\carte\captures\, sauvegarde
+  cartes_2026-12-05_1312. RESTE : feu vert déjà donné → carte écrit l'original (appliquer.py --ecrire --original,
+  ~4 min, éditeur d'Aroun fermé).
+- app-rtl : #6 brouillon (étapes 1 et 2), CI à revérifier ; essai S24 = APK à refaire sur ec904be.
+- Toutes les sessions arrêtées sur ordre d'Aroun (≈ 13 h 25) ; RELAIS ARRÊTÉ (PID 458444) : le relancer avec
+  relancer-equipe.ps1 à la reprise. Engine compile les exe sur la 4090.
+- PR #89 (brouillon, worktree G:\MCF-Engine-wt\carte-pentes) : pont provisoire au-dessus de la mer. NON TESTÉE :
+  `cargo test -p mcf_carte` sur mcf-build d'abord. Reste : exemple CLI `rapport_pentes` (km trop raides par classe,
+  liste des portions ; demande de carte), essai sur une copie de la carte.
+- Serveur 4090 : mingw-w64 + cible x86_64-pc-windows-gnu installés (exe Windows compilés dessus, demande d'Aroun).
+- Studio T-C phase 1 : 10 persos, planche OK. Décisions : licences en registre, PR autorisée, phase 2 = coiffures
+  « casque » (afro01, short02 blanc, bob02) à remplacer.
+
+### À regrouper pour Aroun (une seule demande)
+1. Changement VPS des sauvegardes du bot (Game) : `powershell -NoProfile -ExecutionPolicy Bypass -File
+   "I:\Aa_MCF_Studio\sauvegardes-vps\outils\changement-bot\installer.ps1" -Mode installer` (dans la session Game).
+2. Essai S24 d'app-rtl : téléphone déverrouillé et branché.
+
+
+
+## Suite du 2026-12-05 (≈ 9 h) — À LIRE EN PREMIER
+- #79 fusionnée, G:\MCF-Engine sur main. PR #80 (tableau : blender en congé) en fusion automatique.
+- blender **en congé** (Aroun ; C-2026-12-05-B3, compte rendu reçu, aucun processus). Ne rien lui envoyer sans Aroun.
+- tool character : B épaules acceptée ; piste C (deltoïde, mannequin.rs dégelé) donnée, code SANS build (C-2026-12-05-T3).
+- Game : build des tests 4b (#36) TUÉ par manque de mémoire (3,6 Go libres ; éditeur d'Aroun ≈ 6 Go privés). Relance
+  seulement avec l'accord d'Aroun, en -j 2. #35 (CI verte) et #36 sans fusion.
+- Clé age : demandée par Aroun dans `I:\Aa_MCF_Studio\MCF RP` → absente (7 691 fichiers texte + 3 zip). Nom prévu par
+  le modèle du bot : `cle-privee-sauvegardes.txt`, sur le poste de qui l'a générée.
+
+## Reprise du 2026-12-05 (≈ 8 h, après le plantage de 6 h 45)
+
+### Cause des plantages (mesurée)
+Mémoire ENGAGÉE à 47,7 / 59,4 Go (pas la RAM libre). Arrêtés : MySQL + MariaDB (services, UAC accepté par Aroun),
+mcf-tribe-whisper ; Blender redémarré. rust-analyzer part tout seul (greffon LSP) quand une session édite un .rs :
+Aroun GARDE le greffon ; on demande à la session d'arrêter son rust-analyzer par PID avant un build. Mesure :
+`Win32_PerfFormattedData_PerfOS_Memory` (CommittedBytes / CommitLimit). Builds : un seul à la fois, -j 4.
+
+### Fait dans cette session
+- Équipe relancée (5 sessions, blender comprise). Session renommée « Engine ».
+- Fusionnées : moteur #76 (orchestre), #77 (roues motrices), #78 (tableau) ; Studio #2 ; app-rtl #4 (push FCM).
+- **PR #79 moteur** (`vehicule/pilote-externe-etat`, G:\MCF-Engine est sur cette branche) : `PiloteExterne` +
+  `Vehicule::etat_dynamique/restaurer` (demande de Game, B1 4a). Tests locaux verts. CI en cours → FUSIONNER, puis
+  `git switch main` dans G:\MCF-Engine (Game compile contre ce dossier) et prévenir Game.
+- **Exe d'Aroun refait** sur d88b7b490 (main, roues motrices #77) : SHA-256 126B0820950855FD88FD89E757A1FACCA53C455D89F54DE24646973BD746C919, 3 min 27 s à -j 3. Sauvegarde « MCF Engine avant roues motrices 2026-12-05-*.exe ».
+
+### En attente d'Aroun (ne pas relancer)
+- Jeu #33 puis #34 (CI verte / en cours) : fusion = déploiement VPS, la permission me la refuse.
+- Pushs avec accord direct dans le volet : tool character (`feat/squelette-mixamo`), app-rtl (`m1/finitions`, + S24
+  à brancher pour la capture de la barre d'état).
+- Clé age (G-10) : expliquée à Aroun pour Joaquine ; proposé que Game lise la clé publique sur le VPS (pas de réponse).
+
+### Agents (état à ~8 h)
+- tool character : épaules. Poids b2747b7 (gain mesuré) + décision B d'Engine : clavicule en rotation relative au repos du clip (retarget.rs, comme les pieds), test de pente ≤ ~3°, test perso_civil_h, capture 0,21 s avant/après. PC LIBRE donné à 8 h 05.
+- Game : #35 (4a) adaptée à #79, 4b écrite ; créneau APRÈS tool character (tests + essai à l'écran).
+- blender : **LIVRAISON H-5 Sparrow reçue** (8 h 05) : `G:\MCF-Remember-this-life\assets\vehicules\aurex_h5_sparrow\aurex_h5_sparrow.glb`, SHA ed3ddcb1…, LOD0-4 = 37 331 / 19 936 / 9 166 / 2 866 / 672 tris, qa_check pass. Rapport `…\Aurex_H5_Sparrow\validation\rapport_production.md` (§ 7 : 9 choix à valider par Aroun). Reste à Engine : essai dans le moteur (LOD, portes, rotors), `.vehicule.json` + physique du vol (E-12, PR #75). Versionnage du dossier = Aroun/Game. blender : consigne B2 finie, en attente.
+- app-rtl : M1 prêt (9 commits, clippy Android, A-18 + contrôle rustls dans ci.yml), attend Aroun.
+
+### Prochaine action
+1. CI #79 verte → `gh pr merge 79 --merge`, puis G:\MCF-Engine sur main, prévenir Game (sa CI #35 clone main).
+2. Exe : FAIT (8 h 04). Après la fusion de #79, le refaire seulement si Aroun le demande.
+3. Créneaux : tool character (en cours, épaules) → Game (tests 4a/4b + essai à l'écran). Garder un seul build à la fois.
+## Reprise du 2026-12-05 (≈ 6 h 25, horloge du PC) — À LIRE EN PREMIER
+
+### Fait
+- **PR #72 fusionnée** (merge e339f5205) : E-2 `mcf_monde` étape 1 = fait.
+- **Exe d'Aroun refait** sur e339f5205 : SHA-256 82C5012A5B58BCE8DDF5605A383431F2F3AD7A1940887EB2FB95573801C6D91A
+  (source = final). Sauvegarde : `MCF Engine avant mcf_monde etape 1 2026-12-05-055023.exe`. Build release 2 min 30 s.
+- **Conduite essayée** sur l'exe refait (copie de carte, `--remote-lecture-seule`, touches par PostMessage, script
+  `touche.ps1` du scratchpad) : V pose l'Aurex au nœud (7 546, −9 051) de l'île NE ; 43 km/h en 2e puis 53 km/h en
+  3e sur l'herbe, virage à droite tenu, sortie propre (« Conduite terminée »). Mémoire du processus : 1,5 Go (pic 1,7).
+  Copie de carte supprimée, éditeur fermé par son PID.
+- **PR du jeu #25, #27, #28, #29, #30, #31 fusionnées** (relues : aucun secret, aucune IP ajoutée, capture d'Arma 3 sortie).
+- **PR #73** (`docs/depot-assets`) : spec E-10 `mcf/docs/depot-assets.md` (R2 reco, SHA-256, manifeste dans git,
+  outil `mcf-assets`, 3 niveaux) + tableau à jour. CI en cours.
+- **PR #74** (`vehicule/sans-rendu`) : E-11, `tests/sans_rendu.rs` (600 pas identiques au bit près, égaux à la boucle
+  directe, 74,03 m) + clippy `--no-default-features --lib` dans la CI. CI en cours. Résultat envoyé à Game.
+- Game (relais des réponses d'Aroun) : **B1 « Conduire l'Aurex à deux » choisi** ; G-37/G-38/G-39 tranchés dans le
+  doc 13 du jeu (branche `docs/reponses-aroun-g9`, PR à venir) ; réseau à 97 nœuds de `carte/reseau.json` voulu.
+- **Créneau PC donné à Game** (6 h 15) pour l'essai 2-A à deux fenêtres : Engine ne lance aucun build lourd avant
+  le message « PC LIBRE » de Game.
+
+### Prochaine action
+1. PR #73 et #74 : CI verte → fusionner (merge commit). Puis E-11 « fait » au tableau.
+2. Attendre « PC LIBRE » de Game avant tout build lourd. Puis E-9 A1 (`demo_ambiance` + mesure GPU par passe).
+3. Relire la PR de Game `docs/reponses-aroun-g9` quand elle arrive.
+4. PR T5 du Studio quand elle arrive.
+
+### En attente d'Aroun
+- E-10 : fournisseur (R2 reco) et création du compte (§ 11 de la spec). Accord direct du push de tool character (T5).
+  Message test Firebase (R-6). Distant MCF-Tissu. G-10 (clé age) en pause : ne plus en parler.
+
+### Pièges
+- Branche locale du moteur : `docs/depot-assets`. `todo.md` modifié = fichier d'Aroun, ne pas commiter.
+- Une branche créée par `git switch -c X origin/main` suit `origin/main` : pousser avec `git push -u origin X`.
+
+## Reprise du 2026-12-05 (≈ 5 h 50, horloge du PC)
+
+### Fait
+- **E-2 `mcf_monde` étape 1** : branche `monde/etape-1`, **PR #72** ouverte (4 commits, CI en cours à 5 h 45).
+  Crate `mcf/crates/mcf_monde` (sol affiché, normale, eau mer + rivières, `nature_sol` codes stables + Dalles=12,
+  PierreQuai=13, adhérence, blocs, Id uniques entre collections, `correspondance()`, `SolMonde` feature `vehicule`).
+  `mcf_carte` : `Derive::terrain` en `Arc<Relief>`, `derive_a_jour()`, clé JSON en double refusée, format
+  `correspondances.json`. Conduite de l'éditeur sur `SolMonde`. Tests : mcf_carte 122, mcf_monde 11 (+1 ignoré),
+  clippy propre (éditeur avec `remote` compris). Mesure carte du jeu (dev) : ouvrir 128 s (existant), monde 68 ms,
+  0,27 µs par requête. Détail : `mcf/docs/mcf-monde.md` § « Étape 1 ».
+- Revue de sécurité automatique : boucles des correspondances quadratiques → corrigé (temps linéaire, test 200 000).
+- Consignes envoyées : **C-2026-12-05-G8** à Game (G-10 en pause, Aroun ne veut plus entendre parler de la clé ;
+  sortir `aurex_s9r.glb` de git, Q-A1..A5, plan île NE, docs). **C-2026-12-05-B2** à blender (Hummingbird / MD 500E
+  = référence de cotes seulement ; p3d binarisé, pas de débinariseur ; blockout v2 aux cotes 7,28 m / rotor 8,05 m ;
+  stabilisateur oui, 2 + 2 pales ; feux : 1 matériau par feu, hors plafond de 8).
+- Demande d'Aroun notée **E-10** : point de téléchargement des assets hors git (spec d'abord, coût à faire valider).
+
+### Prochaine action
+1. PR #72 : CI verte → fusionner (merge commit), mettre E-2 « fait » au tableau, refaire l'exe d'Aroun (skill
+   chef § 6), essai de la conduite (adhérence de l'herbe 0,55, plus de fenêtre de terrain).
+2. Relire et fusionner les PR du jeu, empilées : #25 (base main) → #27 → #28 et #29. R1-R6 de #25 restent « à
+   valider par Aroun » dans le texte.
+3. E-10 : écrire `mcf/docs/depot-assets.md` (permissions, menaces, R2/S3, manifeste SHA-256, URL signées, licences).
+4. E-9 A1 (`demo_ambiance`). 5. PR T5 du Studio quand elle arrive.
+
+### Pièges
+- Le message du commit cd7d8a75d commence par un BOM (amend + push forcé refusés par le classifieur : laisser).
+- `[IO.File]` ne suit pas le dossier courant de PowerShell : chemins absolus. Messages de commit : fichier
+  `-F` sans BOM.
+
+## Reprise du 2026-12-05 (≈ 6 h 30)
+
+### Fait
+- **PR #1 du Studio fusionnée** (merge b2b9623) après une relecture en 3 zones (cœur, API + Tauri, front) et des tests
+  sur la tête dc48f5f : drapeo-core 105, mcf-studio-api 48, vitest 39, vue-tsc 0. Commentaire de relecture sur la PR.
+  Défauts → consigne **C-2026-12-05-T5** (tool character l'a commencée, branche `fix/relecture-pr1`). Push de T5 :
+  la permission de la session tool character le refuse, il faut l'accord direct d'Aroun dans ce volet.
+- **Discord du jeu** (demande d'Aroun) : consigne C-2026-12-05-G7 à Game. Webhook dans
+  `I:\Aa_MCF_Studio\orchestre\secrets\discord-game.webhook` (hors git). Message 1 envoyé, texte et image vus par Aroun.
+  Permanent : un message par étape terminée.
+- **Nouvelle session `blender`** (hélicoptère Aurex H-5 Sparrow). Engine décide, Game répond pour le gameplay.
+  Contrat écrit : `convention-vehicules.md` § 8 (PR #71). Le moteur ne lit pas encore ces noms (support hélicoptère
+  à faire dans `mcf_vehicule`).
+- PR moteur #70 (tableau) et #71 fusionnées ; main = 0d37efa05.
+- tool character : A7 fini (semelles 0,0 mm sur 5 clips, genou d'idle_crouching 4,4 cm sous le sol, à noter).
+
+### Prochaine action
+1. **E-2 `mcf_monde` étape 1** (`mcf/docs/mcf-monde.md`) : sol, `nature_sol`, Id stables.
+2. E-9 A1 (`demo_ambiance`). 3. Relire la PR T5 du Studio quand elle arrive.
+
+### Points ouverts
+- Dépendance `path = "../../../MCF-Tissu"` du Studio : aucun clone propre ne compile, pas de CI possible. MCF-Tissu
+  n'a pas de distant. Décision à prendre (dépôt distant privé pour MCF-Tissu ?).
+- Session inconnue `mcf-character-studio-ab` vue dans ListAgents à 6 h : demander à Aroun.
+
+## Reprise du 2026-12-05 (≈ 5 h 15)
+
+### Fait
+- Exe d'Aroun refait sur 9feec7f3b (contient #67), SHA-256 `45800260…8889F9A` vérifié ; ancien exe gardé
+  (`MCF Engine avant nuages sans liseré 2026-12-05-*.exe`).
+- PR #68 (spec morceaux) et #69 (tableau + spec ambiance) fusionnées ; main = bd127a45c. PR #3 d'app-rtl (FLAG_SECURE) fusionnée.
+- Discord (demande d'Aroun) : message de présentation du moteur + capture `demo_navire` envoyé par webhook,
+  texte validé par Aroun (« go »). Id du message 1578610982098567360. L'URL du webhook n'est écrite nulle part.
+- **Décision d'Aroun : l'ambiance est de premier rang** (lumière, particules, flammes, ville de nuit, feu de camp).
+  Spec `mcf/docs/ambiance.md`, chantier E-9, mémoire `ambiance-premier-rang`.
+- Consignes : app-rtl C-2026-12-05-R6 (push FCM, plugin maison accepté, message test envoyé par Aroun dans la
+  console Firebase — procédure donnée à Aroun) ; Game G5 puis G6 faites (PR du jeu #27 docs, #28 besoins E-5) ;
+  tool character : décisions A7 (semelles = décalage constant par clip qui garde la relation au sol du clip source ;
+  t-shirt bras levés → critère de T-B, asset du jeu pas corrigé à la main).
+- Nouveau chantier E-8 : outil pont dans `mcf_carte` (île nord-est de Game).
+
+### Prochaine action
+1. **Relire la PR #1 du Studio** (`MCF-Studio/MCF-Character-Studio`, `feat/character-morphology`, 21 588 lignes,
+   138 fichiers, sans CI, ouverte depuis le 2026-12-02). `feat/squelette-mixamo` part de cette branche
+   (26 commits de plus). Relecture par zone ; ajouter une CI légère si possible ; fusionner, puis la branche suivante.
+2. E-2 `mcf_monde` étape 1, puis E-9 A1 (`demo_ambiance` S1 feu de camp + S2 rue de nuit, mesure GPU par passe).
+3. Répondre aux questions de Game : Q-E1 à Q-E13 (doc 21 du jeu, E-6) et Q-E1 à Q-E15 (doc 22, E-5) au début de ces chantiers.
+4. PR du jeu : #25 attend Aroun (R1-R6) ; puis #27 ; puis #28 (petit conflit PASSATION / 00_INDEX, Game le résout).
+
+### En attente
+Clé age (Joaquine dort ; G-10) ; validation R1-R6 et G-22 à G-34 par Aroun ; message test Firebase par Aroun ;
+accord direct d'Aroun pour le push du Studio (volet tool character).
+
+## Reprise du 2026-12-05 (≈ 4 h 30)
+
+Plantage des terminaux à 2 h 04 : équipe relancée (skill `mcf-orchestre-terminaux`, script
+`mcf/tools/orchestre/relancer-equipe.ps1`, relais protégé contre les erreurs, PR #66 fusionnée). Session nommée `Engine`.
+
+### Fait cette nuit
+- **E-7 nuages, PR #67 fusionnée** : passe `nuages_agrandissement.wesl` (bilatéral par la profondeur), plus de liseré
+  autour des voiles (captures avant / après dans `demo_navire`, qui a maintenant les nuages ; `MCF_NUAGES=0` : sans).
+  Piège : WESL = `@if(MULTISAMPLED)` / `@else`, jamais `#ifdef` (shader refusé = nuages invisibles, sans erreur de build).
+  Coût GPU de la passe : non mesuré.
+- PR #68 ouverte (docs) : `morceaux` facultatif, non vide seulement pour `cassable` + tableau. À fusionner (CI).
+- app-rtl : PR #1 et #2 fusionnées (CI, A-17 TLS validé sur S24). Game : PR #26 du jeu (catalogue décor, 52 types) fusionnée ;
+  site PR #58 (copie des sauvegardes tirée par le PC d'Aroun) fusionnée, copie quotidienne 9 h 30 active.
+- Permissions données sur demande d'Aroun (fichiers `.claude/settings.local.json` ignorés par git) : Game =
+  `gh workflow run deploy.yml` ; Studio = deux push exacts + `gh pr create` (tool character attend quand même l'accord
+  DIRECT d'Aroun dans son volet, c'est correct).
+
+### Prochaine action
+1. **Exe d'Aroun à refaire** sur main (contient #67) quand aucun build ne tourne (app-rtl fait un APK release) ;
+   recette `mcf-chef-orchestre` § 6, ne pas remplacer l'exe s'il est ouvert.
+2. Fusionner PR #68 quand la CI est verte.
+3. Attendre : clé age (ticket #59 du site, Joaquine ; « Jeff » = Joaquine), accord d'Aroun pour le push du Studio,
+   validation de la PR #25 du jeu et des règles R1-R6.
+4. Suite moteur : E-2 `mcf_monde` étape 1, puis E-4 / E-5 / E-6.
+
+### Pièges
+- Relais « mort » à tort : une liste de processus mêlée à d'autres sorties était vide. Vérifier avec `Get-CimInstance Win32_Process … relais.ps1` lancé seul.
+- Python en heredoc : les barres obliques inverses des chemins Windows (r, t, nombres) deviennent des caractères de contrôle ; utiliser `chr(92)`.
+- Branche de travail courante : `docs/objets-morceaux` (fichiers d'Aroun non commités : `todo.md`, `relief/`, sauvegardes
+  de cartes ; ses essais d'UI sont rangés dans `I:\Aa_MCF_Studio\sauvegardes-essais-ui\2026-12-05`).
+
+## Reprise du 2026-12-03 (≈ 20 h 45, après plantage du terminal)
+
+- **PR #58 fusionnée** (CI verte). Dépôt local revenu sur `main` (aaf534db9).
+- **Carte déménagée** : `G:\MCF-Remember-this-life\carte` identique à l'ancienne (16 997 fichiers, MD5 vérifiés).
+  Raccourcis Bureau basculés dessus. Ancien dossier renommé (pas supprimé) :
+  `mcf/cartes_ancienne_avant-demenagement_2026-12-03` → à supprimer seulement sur confirmation d'Aroun.
+  Ouverture vérifiée (exe, lecture seule) : 16 533 bâtiments, 3 513 tronçons.
+- Côté jeu : `carte/` encore non commitée sur la branche `carte/demenagement` (travail de la session RTL).
+- `mcf_monde` : toujours en attente de la réponse de RTL sur `mcf/docs/mcf-monde.md`.
+
+## Suite du 2026-12-03 soir (≈ 20 h 30)
+
+- **PR #57 fusionnée.** **PR #58** (`editeur/jouer-d-ici`) : clic droit sans bouger → menu « jouer d'ici »
+  (promenade / conduite / navire au point exact, repère + flèche au sol) ; P/V/N partent du point sous la souris.
+  Module `conception/depart.rs`. Essayé à l'écran : voiture et promenade posées au point. + `mcf/branding/mcf_engine.ico`.
+- Exe refait à 20 h 28 sur e61e2e4ea (main + #58). Icône des deux raccourcis = logo (`G:\MCF-Engine-exe\MCF Engine.ico`).
+- Carte : copie **pas encore faite** (RTL attend le feu vert d'Aroun) → raccourcis pas basculés.
+- `mcf_monde` : proposition `mcf/docs/mcf-monde.md` envoyée à RTL, en attente de réponse avant de coder.
+
+## Session du 2026-12-03 soir — À LIRE EN PREMIER
+
+Lire ensuite `ROADMAP.md`, `mcf/README.md`. Les sections plus bas (2026-12-02) sont l'historique.
+
+### Fait et fusionné
+- **PR #55** : l'éditeur branchait la météo sans `McfNuagesPlugin` → aucun nuage par temps nuageux / pluie / tempête.
+  Plugin ajouté (`conception/meteo.rs`), `NuagesVolumetriques` sur la caméra 3D seule (`conception/camera.rs`).
+- **PR #56** : `demo_vehicule` lit la fiche voisine du modèle (`MCF_FICHE`, sinon `<modèle>.vehicule.json`, sinon
+  BERLINE). Essai de l'Aurex S9-R fait par la session Remember This Life : OK, plus d'avertissement de roues.
+
+### Ouvert : PR #57 (branche `editeur/mode-conduire`) — CI à surveiller, puis fusionner
+1. **Nuages « au ras du sol »** (signalé par Aroun) : `nuages_marche.wesl` et `eclaboussures_calcul.wesl` lisaient la
+   profondeur comme si la vue couvrait toute la cible ; dans l'éditeur la 3D est un **viewport** entre les panneaux →
+   nuages devant le sol. Lecture décalée / bornée par `view.viewport`. Vérifié à l'écran (46 m d'altitude, nuageux).
+   Piège à retenir : tout shader qui lit la profondeur doit passer par `view.viewport`.
+2. **Mode Conduire (V)** : `mcf_editor/src/conception/conduite.rs`. Aurex S9-R par défaut
+   (`G:/MCF-Remember-this-life/assets/vehicules/aurex_s9r/aurex_s9r.glb`, ou `MCF_MODELE`), source d'assets
+   `vehicule://`, fiche via `mcf_vehicule::fiche::fiche_du_modele()` (nouvelle, testée). Sol = terrain final copié par
+   fenêtres de 2 km (`meteo::FenetreFond::copier_maillage`, mêmes triangles que le maillage affiché). Pas fixe 120 Hz
+   pendant la conduite. Raccourcis de l'éditeur coupés en conduite (`edition.conduite`). Essayé : 61 km/h en 2e.
+   **Limites** : aucune collision (bâti, décor, eau).
+
+### Exe d'Aroun
+`G:\MCF-Engine-exe\mcf\crates\mcf_editor\MCF Engine.exe`, refait à 19 h 58 sur `editeur/mode-conduire` (contient
+#55 + #57). Recette dans la mémoire `editeur-exe-aroun`. **Ne jamais `taskkill` par nom d'image** (Aroun peut avoir
+l'éditeur ouvert) : lancer ses essais en tâche de fond, les arrêter par TaskStop. Capture sans gêner Aroun : éditeur
+lancé avec `--remote-lecture-seule` + outils `mcf-engine` (capture `fenetre`), touches par PostMessage.
+
+### Décisions prises avec la session Remember This Life (`mcf-remember-this-life-c7`)
+- **Carte du jeu = `G:\MCF-Remember-this-life\carte`** (décision d'Aroun, ADR-012 du jeu, PR #16 du jeu fusionnée) :
+  JSON + relief + bâti + `decor/` + `peinture/` versionnés dans git (exception assumée par Aroun, contre ma
+  recommandation) ; `exports/` et `references/` hors git. Script de copie vérifiée : `tools/carte/demenager_carte.py`
+  (côté jeu). **En attente** : la copie se fait quand Aroun a fermé l'éditeur (le 1er essai a refusé : il peignait).
+  À ce moment, **à faire ici** : changer l'argument des deux raccourcis Bureau (« MCF Engine - Carte du jeu » et
+  « (avec Claude) ») de `G:\MCF-Engine\mcf\cartes` vers `G:\MCF-Remember-this-life\carte` ; l'ancien dossier est
+  renommé, pas supprimé, jusqu'à confirmation d'Aroun. Aucun chemin absolu dans les JSON de la carte (vérifié).
+- Sauvegarde datée de la carte : `I:\Aa_MCF_Studio\sauvegardes-cartes\cartes_2026-12-03_1840` (identique, 83 Mo).
+- **Prochain chantier moteur : crate `mcf_monde`** (nom provisoire), extraite de l'éditeur : « ouvrir un projet de
+  carte → terrain, routes, bâti », deux niveaux : sans rendu (hauteur du sol, emprises / collisions, serveur dédié)
+  et feature `rendu` (maillages, matériaux, streaming plus tard). L'éditeur passera par elle (un seul chemin de
+  construction). **Envoyer l'API proposée à la session RTL avant de coder** ; elle ne duplique rien côté jeu.
+
+### Restes connus
+- Routes : pli de pente sur la bissectrice — **traité**, PR #59 fusionnée, exe refait à 21 h 41 : 3 terrassements les plus
+  proches fondus sur 8 m ; pente 1,84 → 0,71, cassure 0,76 → 0,25 ; terrain complet 32 km 8,65 s → 1,8 s (8 fils).
+- Conduite : collisions avec le bâti (reprendre les murs coupés de `promenade.rs`), l'eau.
+- La branche `codex/routes-carrefours-kavala` (travail cartographie, contient `mcf/docs/passation-claude-cartographie-
+  2026-12-03.md`) n'est pas la mienne : ne pas la toucher sans demander.
+
+---
+
+À lire en premier par la session suivante (puis `ROADMAP.md`, `mcf/README.md`, `mcf/docs/navire.md`).
+
+## Rôle
+
+Aroun délègue les décisions techniques : la session moteur tranche (visée semi-réaliste, entre GTA IV et GTA V),
+donne les consignes à Character Studio et aux jeux, et traite les PR elle-même (relire, réparer la CI, fusionner).
+Un défaut visible (peau à travers un vêtement, eau dans une coque) se refuse. Machine : 16 Go, compiler en `-j 6`,
+jamais deux builds lourds en parallèle. Toujours chaîner les commits sur la réussite des tests (`&&`).
+
+## Fusionné aujourd'hui
+
+- #40 doc des pièges du paintball ; #41 **MCF Engine unifié** (`cargo editor` : onglets Carte / Scènes /
+  Interfaces, `mcf_editor/src/moteur.rs`) ; #42 navires dans la Carte (⛵ N), coques étanches
+  (`mcf_meteo::coques`), pavillon / flamme / girouette, navigation simple / experte.
+
+## Ouvert
+
+- #43 (eau embarquée) **fusionnée**.
+- **#44 fusionnée** `navires/vidange-visuelle` : chutes d'eau du pont (`mcf_navire/src/chutes.rs`, `dessiner_chutes`) :
+  filets des sabords (un tous les 2 m) qui longent le bordé jusqu'à la mer, lame de la vague au pavois, gerbe et
+  éclaboussures (`Embruns::ajouter`). Essai à l'écran :
+  `MCF_PRESET=clair MCF_EAU_PONT=0.15 MCF_SUIVI=4.71,0.12,13` (de profil ; vu d'en haut la préceinte les cache).
+  Piège trouvé : modifier un `StandardMaterial` à chaque image l'empêche d'être dessiné → défiler dans les UV.
+
+## Fin de session du 2026-12-02 (≈ 21 h 45) — À LIRE EN PREMIER
+
+**En cours : véhicules terrestres, étape 1**, branche `vehicules/base` (poussée, **PR #46 ouverte**, CI à surveiller puis fusionner).
+Spec : `mcf/docs/vehicule.md` (permissions, menaces, critères). Crate `mcf/crates/mcf_vehicule` :
+- `fiche.rs` (`<modele>.vehicule.json`, validation stricte, `part_couple` par essieu), `pneu.rs` (Pacejka simplifié,
+  ellipse), `transmission.rs` (moteur, frein moteur, embrayage auto / pédale, boîte auto / manuelle), `sol.rs`
+  (trait `Sol`, plan, `SolHauteur`), `physique.rs` (corps rigide, suspensions par rayon, antiroulis, Ackermann,
+  ABS, antipatinage, maintien à l'arrêt ; roues + embrayage implicites, sous-pas 2 ms), `rendu.rs` (`RoueVisuelle`),
+  `lib.rs` (plugin `FixedUpdate`, `SolVehicules`), `fiches/berline.vehicule.json`.
+- Tests `tests/ressenti.rs` (profil dev, ~3 min) : 0-100 8,33 s ; 100-0 38,9 m ; braquage 11,52 m ; immobile plat
+  et pente 10 % ; frein moteur 2e/5e ; F1/F2/F3 0-100 = 8,33 / 8,52 / 7,59 s ; 10 min aléatoires sans divergence.
+  Clippy `-D warnings` propre (penser `bevy::math::ops`, les fonctions trigo de std sont interdites).
+- Démo : `cd mcf && cargo run -p mcf_vehicule --example demo_vehicule --release` (W/S gaz/frein, A/D, Espace frein
+  à main, B auto/manuelle, E/Q rapports, F1/F2/F3, H aides, R remettre). `MCF_AUTO=1 MCF_CAPTURE=x.png` pour les
+  essais sans clavier. Vérifiée à l'écran (142 images/s, roues visibles, virage au pic d'adhérence).
+- Écarts assumés vs fiches RTL : braquage 30° (35° donnait 9,8 m, incohérent avec 11,5 m), adhérence pneu 1,05.
+
+**Demande d'Aroun (fin de session) : remplacer la voiture en cubes de la démo par la vraie berline du jeu**
+`G:/MCF-Remember-this-life/assets/vehicules/berline_a/export.glb` (110 Kio). Nœuds actuels (PAS encore renommés par
+RTL) : `SM_Berline_A` (caisse), `SM_Berline_A-col` (collision : à cacher), `SM_Berline_A_Roue_FL|FR|RL|RR`,
+`SM_Berline_A_SOCK_*` (wheel_FL…, bumper, hood, roof, spoiler, exhaust). À faire en premier : `VehiculeAuto`
+(rendu) qui, au chargement de la scène, trouve les roues par nom (accepter les deux conventions : `ROUE_<e>_<G|D>`
+et `Roue_FL/FR/RL/RR` → essieu 0/1, G/D), leur met `RoueVisuelle(i)` sous un pivot au centre de roue (vérifier
+l'origine des maillages de roue et le sens avant du modèle, −Z attendu), cache `-col` ; démo : `MCF_MODELE` ou ce
+chemin par défaut (asset hors du dépôt moteur : le copier n'est pas permis sans accord, le charger par chemin absolu
+via `BEVY_ASSET_ROOT` ou un `AssetSource`). Mesurer empattement / voie / rayon sur le modèle et comparer à la fiche.
+
+**Prochaines étapes** : 1) ouvrir la PR `vehicules/base` → main, attendre la CI, fusionner (les PR se traitent
+soi-même) ; 2) dire à RTL (session `mcf-remember-this-life-*`) que le schéma n'est pas figé avant les essais d'Aroun ;
+3) construction depuis le glTF (`VehiculeAuto` : `Carrosserie`, `ROUE_<essieu>_<G|D>`, `SOCK_*`) + **feux**
+(convention validée avec RTL : `CLIGNOTANT_AV/AR/LAT_G|D`, `PHARE_G|D`, `FEU_POSITION_AR_G|D`, `FEU_STOP_G|D`,
+`FEU_STOP_CENTRE`, `FEU_RECUL_G|D`, `SOCK_LUMIERE_PHARE_G|D` ; deux matériaux éteint/allumé, échange de handle,
+1,5 Hz sur le temps serveur, stop/recul automatiques, annulation du clignotant après virage) ; 4) étape 2 sol réel
+(`mcf_collision` repris de rtl_noyau::collision, prévenir RTL avant), puis camion, moto, chocs, réseau.
+Interpolation de rendu entre pas fixes à faire (démo en 120 Hz fixe pour l'instant).
+
+**Machine** : le Character Studio et MCF-Tissu sont maintenant dans `I:\Aa_MCF_Studio\` (voisins obligatoires,
+chemin relatif). G: avait saturé (18 Go libres après le déplacement) : surveiller l'espace avant un gros build.
+Exe renommé `mcf/target/release/examples/demo_navire_ouvert_18h56.exe` : supprimable.
+
+## Soir du 2026-12-02 (20 h 30)
+
+- **#45 fusionnée** `navires/pont-mouille` : eau embarquée dessinée dans le matériau du pont (`PontMouille`, carte
+  d'eau en `UV_1`), nappe retirée (elle faisait « calque », remarque d'Aroun) ; bleu océan au large + diffusion
+  turquoise des crêtes (`ocean.wesl`, couleur propre `ocean.rs`). À surveiller : une capture au ras de l'eau à
+  300 images a montré la mer en aplat marron (shader pas prêt ?), non reproduite à 900.
+- Tests : jamais `cargo test --release` (LTO par binaire de test, 40 min) ; profil dev, crate ciblée.
+- **Suite décidée** : véhicules terrestres, crate `mcf_vehicule` (voir ROADMAP phase 7 et la spec
+  `mcf/docs/vehicule.md`). Fiches de réglages proposées par RTL : `G:/MCF-Remember-this-life/docs/16_VEHICULES_FICHES.md`
+  (PROPOSITION, non validée par Aroun). Collision du jeu (rtl_noyau::collision) à reprendre dans `mcf_collision` :
+  prévenir RTL avant.
+- Demandes notées : navire submersible + vue sous l'eau (`navire.md`) ; `ZoneSouterraine` (soleil + environnement +
+  voile atmosphérique baissés selon la profondeur, adaptation de l'œil ~1,5 s) dans `mcf_meteo`.
+
+## Suite (eau et navires, demande d'Aroun : une eau « incroyable », réaliste)
+
+1. ~~Visuel de la vidange~~ (PR #44). Le débordement pont → mer n'est pas dessiné (pont noyé seulement).
+2. **Priorité** : par tempête toile pleine, le voilier pirate embarque 60 à 90 m³ et passe sous les crêtes (pont
+   noyé, coque masquée) : défaut visible, donc refusé. Poids de l'eau embarquée
+   (`ReglagesNavigation::eau_embarquee_pese`, coupé ; activé, le navire chavire et diverge) : inertie de l'eau,
+   limite de charge, réduction de toile (l'IA / l'équipage réduit au-delà d'un vent), essais par tempête.
+3. Démo : `cargo run -p mcf_navire --example demo_navire --release` **depuis `mcf/`** (workspace séparé),
+   `MCF_PRESET=tempete`, `MCF_SANS=eau,coques,pavillons`. Exe sans cargo : `BEVY_ASSET_ROOT` et
+   `CARGO_MANIFEST_DIR` = `mcf/crates/mcf_navire`. Disque G: presque plein (saturé une fois pendant un build).
+
+## Character Studio (session `mcf-character-studio-1a`) — terminé
+
+Genou 80 % en course, masque du corps (`mcf.bodymask`), liaison des bords à 6 cm (`mcf.edgebinding`, garde-fous
+0,2 m), épaisseur de rendu 4 mm (`renderThicknessM`, mcf-tissu v0.13.0) : critère tenu (pixels isolés 1–4 px).
+Ordre d'application en jeu : `I:\Aa_MCF_Studio\MCF Character Studio\docs\ORDRE-EN-JEU.md` (à reprendre tel quel en phase 7).
+**Rien n'est poussé côté Studio** (règle d'Aroun, et mcf-tissu n'a pas de dépôt distant) : c'est à Aroun de
+décider de la poussée.
+
+Studio (17 h) : ORDRE-EN-JEU.md corrigé (liaison refaite à chaque image, jamais idempotente) ; décision moteur :
+vêtement seulement skinné = schéma de l'aperçu du Studio (skinner les sommets liés + coins des triangles du corps,
+apply_counted, position liée juste après le skinning, avant les capsules). Référence prête en local (commit Studio 312d577,
+non poussé) : `I:\Aa_MCF_Studio\MCF Character Studio\docs\reference-phase7\` (skirt.glb, tank-top.glb hors git, sha256 dans
+reference.json, contre-test `cargo test --release -p mcf-studio-api phase7_edge_binding_reference -- --ignored`) ;
+attentes (jupe 15/51/86/50/15/60/72/60, débardeur 0) = test d'acceptation de l'étape 5 en phase 7.
+Attention : le Studio dit avoir poussé `feat/character-morphology` (51 commits) — à vérifier avec Aroun, sa règle
+était « rien n'est poussé ».
+
+## Asset de test des poids lourds (décision d'Aroun, 2026-12-02)
+
+Le bus optimisé `I:\game_dev\assets\camions\Bus_City_A\Bus_City_A.glb` (README à côté) sert aux tests PL de`nmcf_vehicule` (étape 3). Exporté pour Godot : avant en +Z glTF (le moteur veut −Z), roues `Wheel_FL/FR/RL/RR`nà mapper sur `ROUE_<essieu>_<G|D>`, 2 essieux rigides (pas de semi-remorque).
+
+
+
+## Coordination cartographie — 3 décembre 2026
+
+Claude reprend le moteur ; Codex continue Kavala. Lire la [passation cartographie](mcf/docs/passation-claude-cartographie-2026-12-03.md) : correctif local `57aa1dc84`, mesures et points restant à traiter. Ne pas modifier `mcf/cartes` en parallèle de Codex.
