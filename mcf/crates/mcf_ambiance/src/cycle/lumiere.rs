@@ -70,7 +70,7 @@ pub struct ReglagesLumiereCycle {
     /// coupées.
     pub hauteur_ombres_soleil_deg: f32,
     /// Éclairement de la pleine lune hors atmosphère, en lux, dans [0, 1 000]. La vraie fait ≈ 0,3 lux, illisible
-    /// à l'écran : la démo prend 3 lux (lune « de jeu »).
+    /// à l'écran : le jeu prend 8 lux (lune « de jeu », ombres visibles).
     pub lune_lux: f32,
     /// Couleur de la lumière de la lune, sRGB, chaque composante dans [0, 1] (bleutée : vision de nuit).
     pub lune_couleur_srgb: [f32; 3],
@@ -79,6 +79,23 @@ pub struct ReglagesLumiereCycle {
     /// Éclat relatif minimal de la lune ([`eclat_relatif_lune`], dans [0, 1]) pour qu'elle porte les ombres. Sous
     /// ce seuil, une ombre de lune serait invisible : les cascades restent coupées.
     pub eclat_min_ombres_lune: f32,
+    /// Exposant de l'éclat de la lune selon la phase ([`eclat_relatif_lune`]), dans [0, 1]. 1 = loi d'Allen (un
+    /// quartier éclaire ≈ 9 % de la pleine lune) ; 0,5 = lune « de jeu » lisible à toutes les phases (quartier
+    /// ≈ 30 %, nouvelle lune ≈ 2 %) ; 0 = même lumière à toutes les phases.
+    pub exposant_phase_lune: f32,
+    /// Nuit lisible (caméras [`super::rendu::NuitLisibleDuCycle`]) : luminance de la lumière ambiante du ciel de
+    /// nuit sans lune (étoiles, lueur de l'air et des villes), en cd/m², dans [0, 100]. Valeur « de jeu » : le vrai
+    /// ciel fait ≈ 0,001 cd/m², illisible à l'écran.
+    pub ciel_nuit_cd_m2: f32,
+    /// Luminance ambiante ajoutée par une pleine lune levée (× éclat de la phase), en cd/m², dans [0, 100].
+    pub ciel_lune_cd_m2: f32,
+    /// Couleur de la lumière ambiante de nuit, sRGB, chaque composante dans [0, 1] (bleutée : vision de nuit). Sa
+    /// luminance est ramenée à 1 : seule la teinte compte, la force vient des deux champs précédents.
+    pub ciel_nuit_couleur_srgb: [f32; 3],
+    /// Nuit lisible : exposition de nuit plafonnée (EV100, dans [[`EV100_MIN`], [`EV100_MAX`]]). Soleil sous −6°,
+    /// l'exposition des caméras [`super::rendu::NuitLisibleDuCycle`] ne dépasse pas cette valeur (scène plus
+    /// claire) ; transition entre 0° et −6°. Sans effet si la courbe d'exposition est déjà plus basse.
+    pub ev100_nuit_lisible: f32,
     /// Sans ciel : part de l'éclairement et filtre de couleur selon la hauteur de l'astre (1 à [`POINTS_MAX`]
     /// points, triés). Valeur bornée aux extrémités.
     pub courbe_sans_ciel: Vec<PointLumiere>,
@@ -87,7 +104,7 @@ pub struct ReglagesLumiereCycle {
 }
 
 impl Default for ReglagesLumiereCycle {
-    /// Ciel de Bevy, soleil de la Terre, lune « de jeu » de la démo (3 lux, bleutée), exposition de la démo.
+    /// Ciel de Bevy, soleil de la Terre, lune « de jeu » (8 lux, bleutée), exposition de la démo.
     fn default() -> Self {
         let lumiere = |hauteur_deg, facteur, couleur_srgb| PointLumiere {
             hauteur_deg,
@@ -103,10 +120,15 @@ impl Default for ReglagesLumiereCycle {
             soleil_lux: 130_000.0,
             soleil_couleur_srgb: [1.0, 1.0, 1.0],
             hauteur_ombres_soleil_deg: -1.0,
-            lune_lux: 3.0,
+            lune_lux: 8.0,
             lune_couleur_srgb: [0.72, 0.80, 1.0],
             ombres_lune: true,
             eclat_min_ombres_lune: 0.2,
+            exposant_phase_lune: 0.5,
+            ciel_nuit_cd_m2: 2.5,
+            ciel_lune_cd_m2: 1.5,
+            ciel_nuit_couleur_srgb: [0.60, 0.70, 1.0],
+            ev100_nuit_lisible: 3.0,
             // Éclairement direct d'une surface face à l'astre, air de beau temps : ≈ 100 klx au zénith, ≈ 45 klx à
             // 10°, quelques klx à l'horizon, rougi par la longue traversée de l'air.
             courbe_sans_ciel: vec![
@@ -157,6 +179,44 @@ pub struct LumiereCycle {
     pub lune: LumiereAstre,
     /// Exposition de la caméra (EV100), dans [[`EV100_MIN`], [`EV100_MAX`]].
     pub ev100: f32,
+    /// Exposition des caméras « nuit lisible » : [`LumiereCycle::ev100`] plafonnée la nuit.
+    pub ev100_nuit_lisible: f32,
+    /// Lumière ambiante du ciel de nuit pour les caméras « nuit lisible » (cd/m², ≥ 0 ; 0 le jour).
+    pub ambiante_nuit_cd_m2: f32,
+    /// Teinte de cette lumière (luminance 1).
+    pub ambiante_nuit_couleur: Color,
+}
+
+/// Transition douce de 0 (`x <= bas`) à 1 (`x >= haut`) ; `x` non fini → 0.
+fn lisse(bas: f32, haut: f32, x: f32) -> f32 {
+    if !x.is_finite() {
+        return 0.0;
+    }
+    let t = ((x - bas) / (haut - bas)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Teinte sRGB ramenée à une luminance de 1 (linéaire). Teinte noire ou non finie → blanc.
+fn teinte_luminance_un(srgb: [f32; 3]) -> Color {
+    let c = Color::srgb(
+        finie_ou(srgb[0], 1.0).clamp(0.0, 1.0),
+        finie_ou(srgb[1], 1.0).clamp(0.0, 1.0),
+        finie_ou(srgb[2], 1.0).clamp(0.0, 1.0),
+    )
+    .to_linear();
+    let y = 0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue;
+    if y > 1e-4 {
+        Color::LinearRgba(LinearRgba::rgb(c.red / y, c.green / y, c.blue / y))
+    } else {
+        Color::WHITE
+    }
+}
+
+/// Éclat « de jeu » de la lune pour sa phase : [`eclat_relatif_lune`] à la puissance
+/// [`ReglagesLumiereCycle::exposant_phase_lune`], dans [0, 1].
+pub fn eclat_jeu_lune(phase: f32, reglages: &ReglagesLumiereCycle) -> f32 {
+    let exposant = finie_ou(reglages.exposant_phase_lune, 1.0).clamp(0.0, 1.0);
+    ops::powf(eclat_relatif_lune(phase), exposant).clamp(0.0, 1.0)
 }
 
 /// Éclat de la lune par rapport à la pleine lune, dans [0, 1], pour un âge `phase` (0 = nouvelle, 0,5 = pleine).
@@ -190,7 +250,7 @@ pub fn eclairer(etat: &EtatCycle, reglages: &ReglagesLumiereCycle) -> LumiereCyc
         ombres: soleil_porte_les_ombres && lux > 0.0,
     };
 
-    let eclat = eclat_relatif_lune(etat.phase_lune);
+    let eclat = eclat_jeu_lune(etat.phase_lune, reglages);
     let (lux, couleur) = astre(
         reglages,
         etat.lune.hauteur_deg,
@@ -214,10 +274,23 @@ pub fn eclairer(etat: &EtatCycle, reglages: &ReglagesLumiereCycle) -> LumiereCyc
         |p| [p.ev100],
     )
     .map_or(EV100_SANS_COURBE, |[ev]| ev);
+    let ev100 = finie_ou(ev100, EV100_SANS_COURBE).clamp(EV100_MIN, EV100_MAX);
+
+    // Nuit lisible : 1 quand le soleil est sous −6°, 0 au-dessus de l'horizon.
+    let nuit = 1.0 - lisse(-6.0, 0.0, etat.soleil.hauteur_deg);
+    let plafond = finie_ou(reglages.ev100_nuit_lisible, ev100).clamp(EV100_MIN, EV100_MAX);
+    let ev100_nuit_lisible = ev100 - nuit * (ev100 - plafond).max(0.0);
+    // Ciel éclairé par la lune : même fondu à l'horizon que les étoiles qu'elle efface.
+    let lune_levee = lisse(-2.0, 5.0, etat.lune.hauteur_deg);
+    let ciel = finie_ou(reglages.ciel_nuit_cd_m2, 0.0).clamp(0.0, 100.0)
+        + finie_ou(reglages.ciel_lune_cd_m2, 0.0).clamp(0.0, 100.0) * eclat * lune_levee;
     LumiereCycle {
         soleil,
         lune,
-        ev100: finie_ou(ev100, EV100_SANS_COURBE).clamp(EV100_MIN, EV100_MAX),
+        ev100,
+        ev100_nuit_lisible,
+        ambiante_nuit_cd_m2: nuit * ciel,
+        ambiante_nuit_couleur: teinte_luminance_un(reglages.ciel_nuit_couleur_srgb),
     }
 }
 
@@ -367,7 +440,7 @@ mod tests {
         // Nuit, pleine lune levée : la lune porte les ombres.
         let nuit = eclairer(&etat(-30.0, 40.0, 0.5), &r);
         assert!(nuit.lune.ombres && !nuit.soleil.ombres);
-        assert!((nuit.lune.lux - 3.0).abs() < 1e-4);
+        assert!((nuit.lune.lux - 8.0).abs() < 1e-4);
         // Lune couchée, mince croissant ou ombres de lune coupées : pas d'ombres.
         assert!(!eclairer(&etat(-30.0, -5.0, 0.5), &r).lune.ombres);
         assert!(!eclairer(&etat(-30.0, 40.0, 0.1), &r).lune.ombres);
@@ -407,6 +480,62 @@ mod tests {
     }
 
     #[test]
+    fn lune_de_jeu_visible_a_toutes_les_phases() {
+        let r = ReglagesLumiereCycle::default();
+        // Pleine lune : l'éclairement du réglage. Quartier : ≈ 30 % (exposant 0,5), pas 9 %.
+        assert!((eclairer(&etat(-30.0, 40.0, 0.5), &r).lune.lux - 8.0).abs() < 1e-4);
+        let quartier = eclairer(&etat(-30.0, 40.0, 0.25), &r).lune.lux / 8.0;
+        assert!((0.25..0.36).contains(&quartier), "{quartier}");
+        // Exposant 1 : loi d'Allen. Exposant 0 : même lumière à toutes les phases.
+        let allen = ReglagesLumiereCycle {
+            exposant_phase_lune: 1.0,
+            ..default()
+        };
+        let quartier = eclairer(&etat(-30.0, 40.0, 0.25), &allen).lune.lux / 8.0;
+        assert!((0.07..0.12).contains(&quartier), "{quartier}");
+        let plate = ReglagesLumiereCycle {
+            exposant_phase_lune: 0.0,
+            ..default()
+        };
+        assert!((eclairer(&etat(-30.0, 40.0, 0.25), &plate).lune.lux - 8.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn nuit_lisible_plancher_bleute_et_exposition_plafonnee() {
+        let r = ReglagesLumiereCycle::default();
+        // Jour : ni lumière ambiante ni changement d'exposition.
+        let jour = eclairer(&etat(30.0, 40.0, 0.5), &r);
+        assert_eq!(jour.ambiante_nuit_cd_m2, 0.0);
+        assert_eq!(jour.ev100_nuit_lisible, jour.ev100);
+        // Nuit sans lune : le plancher du ciel seul. Pleine lune levée : plancher + lune.
+        let sans_lune = eclairer(&etat(-30.0, -20.0, 0.0), &r);
+        assert!((sans_lune.ambiante_nuit_cd_m2 - 2.5).abs() < 1e-4);
+        let pleine = eclairer(&etat(-30.0, 40.0, 0.5), &r);
+        assert!((pleine.ambiante_nuit_cd_m2 - 4.0).abs() < 1e-4);
+        // Nouvelle lune levée : presque rien de plus que le plancher.
+        let nouvelle = eclairer(&etat(-30.0, 40.0, 0.0), &r);
+        assert!(nouvelle.ambiante_nuit_cd_m2 - 2.5 < 0.2, "{nouvelle:?}");
+        // Exposition plafonnée la nuit (courbe 4, plafond 3), pas au-dessus de l'horizon.
+        assert!((pleine.ev100_nuit_lisible - 3.0).abs() < 1e-4);
+        assert_eq!(pleine.ev100, 4.0);
+        // Teinte bleutée de luminance 1.
+        let c = pleine.ambiante_nuit_couleur.to_linear();
+        assert!(c.blue > c.red, "{c:?}");
+        let y = 0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue;
+        assert!((y - 1.0).abs() < 1e-3, "{y}");
+        // Transition sans saut du coucher à la nuit.
+        let mut avant: Option<LumiereCycle> = None;
+        for i in 0..=100 {
+            let l = eclairer(&etat(2.0 - i as f32 * 0.1, -20.0, 0.0), &r);
+            if let Some(a) = avant {
+                assert!((l.ambiante_nuit_cd_m2 - a.ambiante_nuit_cd_m2).abs() < 0.2);
+                assert!((l.ev100_nuit_lisible - a.ev100_nuit_lisible).abs() < 0.4);
+            }
+            avant = Some(l);
+        }
+    }
+
+    #[test]
     fn courbes_vides_et_reglages_non_finis_sans_danger() {
         let vide = ReglagesLumiereCycle {
             courbe_sans_ciel: Vec::new(),
@@ -424,6 +553,11 @@ mod tests {
             hauteur_ombres_soleil_deg: f32::NAN,
             lune_lux: f32::INFINITY,
             eclat_min_ombres_lune: f32::NAN,
+            exposant_phase_lune: f32::NAN,
+            ciel_nuit_cd_m2: f32::INFINITY,
+            ciel_lune_cd_m2: f32::NAN,
+            ciel_nuit_couleur_srgb: [f32::NAN, 0.0, f32::INFINITY],
+            ev100_nuit_lisible: f32::NAN,
             exposition: vec![PointExposition {
                 hauteur_soleil_deg: 0.0,
                 ev100: f32::INFINITY,
@@ -436,6 +570,19 @@ mod tests {
                 assert!(lux.is_finite() && lux >= 0.0, "{l:?}");
             }
             assert!((EV100_MIN..=EV100_MAX).contains(&l.ev100), "{l:?}");
+            assert!(
+                (EV100_MIN..=EV100_MAX).contains(&l.ev100_nuit_lisible),
+                "{l:?}"
+            );
+            assert!(
+                l.ambiante_nuit_cd_m2.is_finite() && l.ambiante_nuit_cd_m2 >= 0.0,
+                "{l:?}"
+            );
+            let a = l.ambiante_nuit_couleur.to_linear();
+            assert!(
+                [a.red, a.green, a.blue].iter().all(|x| x.is_finite() && *x >= 0.0),
+                "{a:?}"
+            );
             let c = l.soleil.couleur.to_srgba();
             assert!(
                 [c.red, c.green, c.blue].iter().all(|x| (0.0..=1.0).contains(x)),

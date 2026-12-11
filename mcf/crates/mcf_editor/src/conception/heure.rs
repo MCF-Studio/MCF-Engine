@@ -5,7 +5,8 @@
 //! - l'éditeur insère [`HeureDuMonde`] (le moteur ne possède pas l'horloge : ici, c'est le curseur) et la fait
 //!   avancer à la vitesse choisie (1 = règle du jeu, 1 jour en 48 min réelles) ;
 //! - le soleil de l'éditeur reçoit [`SoleilDuCycle`], une lune ([`LuneDuCycle`], [`DISQUE_LUNE`]) et le ciel étoilé
-//!   ([`EtoilesDuCycle`], vue 3D seulement) apparaissent, la caméra 3D reçoit [`ExpositionDuCycle`].
+//!   ([`EtoilesDuCycle`], vue 3D seulement) apparaissent, la caméra 3D reçoit [`NuitLisibleDuCycle`] (exposition
+//!   du cycle, plancher bleuté du ciel de nuit, exposition de nuit plafonnée : on voit le relief hors des villes).
 //!
 //! Couper le cycle remet le soleil fixe et l'exposition de plein jour, et retire la lune et les étoiles.
 //! La météo garde la main sur la force du soleil : sous les nuages, elle baisse `soleil_lux` et `lune_lux` de
@@ -21,7 +22,7 @@ use mcf_ambiance::cycle::{
     etoiles::EtoilesDuCycle,
     lever_coucher,
     lumiere::ReglagesLumiereCycle,
-    rendu::{DISQUE_LUNE, ExpositionDuCycle, LuneDuCycle, SoleilDuCycle},
+    rendu::{DISQUE_LUNE, ExpositionDuCycle, LuneDuCycle, NuitLisibleDuCycle, SoleilDuCycle},
 };
 
 use super::{COUCHE_3D, camera::Vue};
@@ -144,7 +145,7 @@ fn synchroniser(
     mut soleils: Soleils,
     lunes: Query<Entity, With<LuneDuCycle>>,
     etoiles: Query<Entity, With<EtoilesDuCycle>>,
-    mut cameras: Query<(Entity, &Vue, Has<ExpositionDuCycle>, &mut Exposure)>,
+    mut cameras: Query<(Entity, &Vue, Has<NuitLisibleDuCycle>, &mut Exposure)>,
 ) {
     if panneau.actif {
         match heure {
@@ -181,7 +182,7 @@ fn synchroniser(
         }
         for (entite, vue, marque, _) in &mut cameras {
             if *vue == Vue::Perspective && !marque {
-                commandes.entity(entite).insert(ExpositionDuCycle);
+                commandes.entity(entite).insert(NuitLisibleDuCycle);
             }
         }
         return;
@@ -205,7 +206,9 @@ fn synchroniser(
     }
     for (entite, _, marque, mut exposition) in &mut cameras {
         if marque {
-            commandes.entity(entite).remove::<ExpositionDuCycle>();
+            commandes
+                .entity(entite)
+                .remove::<(NuitLisibleDuCycle, ExpositionDuCycle, AmbientLight)>();
             *exposition = Exposure::SUNLIGHT;
         }
     }
@@ -437,6 +440,8 @@ mod tests {
         assert_eq!(*w.resource::<HeureDuMonde>(), HeureDuMonde::default());
         assert!(w.get::<SoleilDuCycle>(soleil).is_some());
         assert!(w.get::<ExpositionDuCycle>(camera).is_some());
+        assert!(w.get::<NuitLisibleDuCycle>(camera).is_some());
+        assert!(w.get::<AmbientLight>(camera).is_some());
         assert_eq!(w.query::<&ExpositionDuCycle>().iter(w).count(), 1, "Plan exclu");
         assert_eq!(w.query::<&LuneDuCycle>().iter(w).count(), 1);
         assert_eq!(
@@ -464,6 +469,8 @@ mod tests {
         assert!(w.get_resource::<HeureDuMonde>().is_none());
         assert!(w.get::<SoleilDuCycle>(soleil).is_none());
         assert!(w.get::<ExpositionDuCycle>(camera).is_none());
+        assert!(w.get::<NuitLisibleDuCycle>(camera).is_none());
+        assert!(w.get::<AmbientLight>(camera).is_none(), "ambiance de la scène rendue");
         assert_eq!(
             w.get::<Exposure>(camera).expect("Exposure").ev100,
             Exposure::SUNLIGHT.ev100

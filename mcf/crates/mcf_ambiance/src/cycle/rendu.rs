@@ -4,7 +4,9 @@
 //! Utilisation :
 //! - poser [`SoleilDuCycle`] sur la `DirectionalLight` du soleil, [`LuneDuCycle`] sur une seconde
 //!   `DirectionalLight` (avec le ciel de Bevy : `SunDisk::EARTH` sur le soleil, [`DISQUE_LUNE`] sur la lune) ;
-//! - poser [`ExpositionDuCycle`] sur la caméra (elle reçoit `Exposure`) ;
+//! - poser [`ExpositionDuCycle`] sur la caméra (elle reçoit `Exposure`), ou [`NuitLisibleDuCycle`] pour une
+//!   caméra de jeu dont la nuit doit rester lisible hors des villes (lumière ambiante du ciel de nuit, exposition
+//!   plafonnée) ;
 //! - insérer [`HeureDuMonde`] et la faire avancer (le jeu : heure du serveur ; l'éditeur : curseur). **Sans cette
 //!   ressource, le système ne fait rien** : les scènes à lumière fixe ne changent pas.
 //!
@@ -25,7 +27,7 @@ use bevy::light::SunDisk;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
-use super::lumiere::{LumiereAstre, ReglagesLumiereCycle, eclairer};
+use super::lumiere::{LumiereAstre, LumiereCycle, ReglagesLumiereCycle, eclairer};
 use super::{EtatCycle, HeureDuMonde, ReglagesCycle, calculer};
 
 /// Disque de la lune pour le ciel de Bevy : diamètre apparent moyen 0,518° (31′), éclat physique.
@@ -48,6 +50,15 @@ pub struct LuneDuCycle;
 #[derive(Component, Debug, Default, Clone, Copy)]
 #[require(Exposure)]
 pub struct ExpositionDuCycle;
+
+/// Marque une caméra de jeu dont la nuit reste lisible, même loin des lumières : en plus de
+/// [`ExpositionDuCycle`], elle reçoit une `AmbientLight` (lumière du ciel de nuit, plus forte sous la lune) ajoutée
+/// à la `GlobalAmbientLight` de la scène, et son exposition est plafonnée la nuit
+/// ([`ReglagesLumiereCycle::ev100_nuit_lisible`]). Le jour, l'`AmbientLight` est égale à la `GlobalAmbientLight`.
+/// Une scène de ville déjà éclairée (rues, néons) peut s'en passer.
+#[derive(Component, Debug, Default, Clone, Copy)]
+#[require(ExpositionDuCycle, AmbientLight)]
+pub struct NuitLisibleDuCycle;
 
 /// Réglages par défaut et système du cycle.
 pub(crate) fn construire(app: &mut App) {
@@ -75,12 +86,22 @@ fn appliquer_cycle(
     etat_publie: Option<ResMut<EtatCycle>>,
     mut soleils: Query<(Ref<SoleilDuCycle>, &mut DirectionalLight, &mut Transform), Without<LuneDuCycle>>,
     mut lunes: Query<(Ref<LuneDuCycle>, &mut DirectionalLight, &mut Transform), Without<SoleilDuCycle>>,
-    mut cameras: Query<(Ref<ExpositionDuCycle>, &mut Exposure)>,
+    ambiante_globale: Option<Res<GlobalAmbientLight>>,
+    mut cameras: Query<(
+        Ref<ExpositionDuCycle>,
+        &mut Exposure,
+        Option<(Ref<NuitLisibleDuCycle>, &mut AmbientLight)>,
+    )>,
 ) {
-    let change = heure.is_changed() || reglages.is_changed() || reglages_lumiere.is_changed();
+    let change = heure.is_changed()
+        || reglages.is_changed()
+        || reglages_lumiere.is_changed()
+        || ambiante_globale.as_ref().is_some_and(|a| a.is_changed());
     let arrivees = soleils.iter().any(|(m, ..)| m.is_added())
         || lunes.iter().any(|(m, ..)| m.is_added())
-        || cameras.iter().any(|(m, _)| m.is_added());
+        || cameras
+            .iter()
+            .any(|(m, _, n)| m.is_added() || n.is_some_and(|(n, _)| n.is_added()));
     if !change && !arrivees && etat_publie.is_some() {
         return;
     }
@@ -104,10 +125,41 @@ fn appliquer_cycle(
             appliquer(&mut l, &mut t, etat.lune.direction(), &lumiere.lune);
         }
     }
-    for (marque, mut exposition) in &mut cameras {
-        if change || marque.is_added() {
-            exposition.ev100 = lumiere.ev100;
+    let globale = ambiante_globale.as_deref();
+    for (marque, mut exposition, nuit_lisible) in &mut cameras {
+        match nuit_lisible {
+            Some((nuit, mut ambiante)) => {
+                if change || marque.is_added() || nuit.is_added() {
+                    exposition.ev100 = lumiere.ev100_nuit_lisible;
+                    *ambiante = ambiante_nuit(globale, &lumiere);
+                }
+            }
+            None => {
+                if change || marque.is_added() {
+                    exposition.ev100 = lumiere.ev100;
+                }
+            }
         }
+    }
+}
+
+/// `AmbientLight` d'une caméra « nuit lisible » : la lumière ambiante de la scène plus celle du ciel de nuit.
+fn ambiante_nuit(globale: Option<&GlobalAmbientLight>, lumiere: &LumiereCycle) -> AmbientLight {
+    let (base, lumieres_cuites) = globale.map_or((LinearRgba::BLACK, true), |g| {
+        (
+            g.color.to_linear() * g.brightness.max(0.0),
+            g.affects_lightmapped_meshes,
+        )
+    });
+    let nuit = lumiere.ambiante_nuit_couleur.to_linear() * lumiere.ambiante_nuit_cd_m2;
+    AmbientLight {
+        color: Color::LinearRgba(LinearRgba::rgb(
+            base.red + nuit.red,
+            base.green + nuit.green,
+            base.blue + nuit.blue,
+        )),
+        brightness: 1.0,
+        affects_lightmapped_meshes: lumieres_cuites,
     }
 }
 
@@ -182,7 +234,7 @@ mod tests {
         assert!(!lumiere(&app, soleil).shadow_maps_enabled);
         let l = lumiere(&app, lune);
         assert!(l.shadow_maps_enabled, "pleine lune levée");
-        assert!((l.illuminance - 3.0).abs() < 0.01, "{}", l.illuminance);
+        assert!((l.illuminance - 8.0).abs() < 0.01, "{}", l.illuminance);
         // Pleine lune au sud vers minuit : lumière vers le nord, du haut vers le bas.
         let v = eclaire_vers(&app, lune);
         assert!(v.z < -0.3 && v.y < -0.3, "{v}");
@@ -205,6 +257,44 @@ mod tests {
         app.update();
         let ev = app.world().get::<Exposure>(camera).expect("Exposure").ev100;
         assert!(ev > 14.5, "{ev}");
+    }
+
+    #[test]
+    fn camera_nuit_lisible() {
+        let mut app = App::new();
+        construire(&mut app);
+        app.insert_resource(GlobalAmbientLight {
+            color: Color::WHITE,
+            brightness: 0.5,
+            affects_lightmapped_meshes: false,
+        });
+        app.insert_resource(HeureDuMonde {
+            jour: 79,
+            heure: 12.0,
+        });
+        let camera = app.world_mut().spawn(NuitLisibleDuCycle).id();
+        let simple = app.world_mut().spawn(ExpositionDuCycle).id();
+        app.update();
+        let luminance = |app: &App| {
+            let a = app.world().get::<AmbientLight>(camera).expect("AmbientLight");
+            let c = a.color.to_linear() * a.brightness;
+            (0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue, c, a.affects_lightmapped_meshes)
+        };
+        let ev = |app: &App, e: Entity| app.world().get::<Exposure>(e).expect("Exposure").ev100;
+        // Midi : la lumière ambiante de la scène seule, exposition de la courbe.
+        let (y, _, cuites) = luminance(&app);
+        assert!((y - 0.5).abs() < 1e-3, "{y}");
+        assert!(!cuites);
+        assert_eq!(ev(&app, camera), ev(&app, simple));
+
+        // Minuit : plancher bleuté ajouté, exposition plafonnée sous celle de la caméra simple.
+        app.world_mut().resource_mut::<HeureDuMonde>().heure = 0.0;
+        app.update();
+        let (y, c, _) = luminance(&app);
+        assert!(y > 0.5 + 2.0, "{y}");
+        assert!(c.blue > c.red, "{c:?}");
+        assert_eq!(ev(&app, simple), 4.0);
+        assert_eq!(ev(&app, camera), 3.0);
     }
 
     #[test]

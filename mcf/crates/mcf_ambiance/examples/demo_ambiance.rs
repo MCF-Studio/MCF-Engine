@@ -26,7 +26,8 @@
 //!   (jour de l'année, 79 = 21 mars par défaut), `--vitesse <× jeu>` (0 par défaut = heure figée ; 1 = règle du jeu,
 //!   1 jour en 48 min ; 120 = 1 h de jeu par seconde). Avec `--heure` : `HeureDuMonde` insérée, ciel étoilé
 //!   (`EtoilesDuCycle`), exposition qui suit le soleil (`ExpositionDuCycle`, sauf avec `--ev`). `aube` et `ville` :
-//!   soleil et lune du cycle (`--soleil` ignoré) ; nappes de `aube` en brume du matin (`BrumeDuMatin`). `ny` : ciel
+//!   soleil et lune du cycle (`--soleil` ignoré), nuit lisible (`NuitLisibleDuCycle` : plancher bleuté du ciel de
+//!   nuit, plus fort sous la lune, exposition de nuit plafonnée) ; nappes de `aube` en brume du matin (`BrumeDuMatin`). `ny` : ciel
 //!   physique, soleil et lune du cycle à la place du ciel noir et du brouillard fixe ; lampadaires, vitrines et
 //!   enseignes allumés selon le soleil (`AllumageDeNuit`), pas de sondes de reflet par défaut (capturées une seule
 //!   fois, elles ne suivent pas l'heure). Planche des 8 heures : `ny --heure 5`, 7, 10, 13, 18, 19.5, 21, 0.
@@ -55,7 +56,7 @@ use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::window::{PresentMode, WindowResolution};
 use mcf_ambiance::cycle::HeureDuMonde;
 use mcf_ambiance::cycle::etoiles::EtoilesDuCycle;
-use mcf_ambiance::cycle::rendu::ExpositionDuCycle;
+use mcf_ambiance::cycle::rendu::{ExpositionDuCycle, NuitLisibleDuCycle};
 use mcf_ambiance::lumieres::{AllumageDeNuit, LumiereLocale, Motif, TubeLumineux};
 use mcf_ambiance::particules::{EmetteurParticules, McfParticulesPlugin, Prereglage, VentParticules};
 use mcf_ambiance::{LumiereVacillante, McfAmbiancePlugin};
@@ -613,8 +614,13 @@ fn camera(mut commandes: Commands, args: Res<Args>, mut images: ResMut<Assets<Im
         camera.insert(bevy::camera::RenderTarget::Image(cible.into()));
     }
     if args.heure.is_some() && args.ev100.is_none() {
-        // L'exposition suit la hauteur du soleil (`--ev` la fixe).
-        camera.insert(ExpositionDuCycle);
+        // L'exposition suit la hauteur du soleil (`--ev` la fixe). Hors de la ville, la nuit reste lisible ; `ny`
+        // a ses rues éclairées et sa propre lumière ambiante.
+        if args.scene == Scene::Ny {
+            camera.insert(ExpositionDuCycle);
+        } else {
+            camera.insert(NuitLisibleDuCycle);
+        }
     }
     if args.reflets {
         // Rendu différé = pas de MSAA : SMAA par défaut (TAA écarté d'abord : traînées sur les néons qui clignotent
