@@ -1,6 +1,20 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 11 h 35, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 11 h 50, heure du PC)
 
-## 2026-12-11, ≈ 11 h 35 — Engine — À LIRE EN PREMIER
+## 2026-12-11, ≈ 11 h 50 — Engine — À LIRE EN PREMIER
+
+- **Brume ≤ 1,5 ms : aube mesurée, budget TENU avec `--brume-demi`** ; ville PAS mesurée. `volumetric_lighting`
+  (moyenne / p99 / pic, ms), 3060 Ti, 1080p : main 6,54 / 7,54 / 7,84 ; A 3,65 / 4,15 / 4,30 ; A + B (demi)
+  **1,23 / 1,46** / 1,56 ; A + B pas 32 0,78 / 1,05 / 1,19. Réserve : main à 90 i/s, brume à 60 i/s (sans focus).
+- Créneau de Boss reçu et **rendu**. La série s'est arrêtée au début de ville-main : Claude Code a tué la tâche de
+  fond (mémoire du PC critique, 92 à 95 % ; mémoire libre ≥ 1,6 Go à mes contrôles). Aucune démo restée ouverte.
+- Commit c532f5e60 (branche `ambiance/brume-budget`, poussée) : tableau dans ambiance.md + script
+  `mcf/tools/mesure/mesures-brume.ps1` (8 mesures, contrôle mémoire < 1 Go = arrêt). Toujours **pas de PR**.
+- 2e créneau demandé à Boss (4 mesures ville, ≈ 3 min, mémoire libre > 3 Go de préférence). Au signal : lancer le
+  script avec seulement `'ville'` dans la liste des scènes (copie dans le scratchpad), puis compléter le tableau,
+  réécrire les messages des 2 commits `[bevy-patch]` avec les chiffres (rebase, push forcé), PR vers main, compte
+  rendu à Boss. Pile #193-#197 : attend toujours Aroun (Boss lui redemande).
+
+## 2026-12-11, ≈ 11 h 35 — Engine
 
 - **Point (3) brume ≤ 1,5 ms : code fait, coût GPU PAS mesuré.** Branche `ambiance/brume-budget` (worktree
   `G:\MCF-Engine-wt\brume`, depuis `origin/main`, hors pile), poussée, **pas de PR encore**. Commits :
