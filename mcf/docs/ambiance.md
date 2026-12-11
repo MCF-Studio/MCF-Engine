@@ -244,6 +244,17 @@ Ordre fixé par Boss : étape 2 → vitrine de la place d'Alavak → étape 3.
 - Réglages (latitude, courbes de couleur, seuils) dans un fichier d'ambiance, rien en dur.
 - Recette : planche de 8 heures de la même vue (5 h, 7 h, 10 h, 13 h, 18 h, 19 h 30, 21 h, minuit) ; coût mesuré au
   créneau de Boss (`mesurer-discret.ps1`).
+- Découpage, une PR par lot :
+  - **3a fait (2026-12-11)** : `mcf_ambiance::cycle`, calcul pur sans feature `rendu` (doc du module = référence).
+    `HeureDuMonde` (jour continu depuis l'origine, heure solaire décimale), `ReglagesCycle` (latitude 43,6° N,
+    inclinaison 23,44°, 365 jours, équinoxe le jour 79,5, mois lunaire 29,53 j), `calculer` → soleil, lune, phase,
+    éclairement ; `lever_coucher`. Orbite circulaire, lune dans l'écliptique : précision ≈ 1°. 13 tests (équinoxe
+    midi 46,4°, solstices 69,8° et 23,0°, lever à 6 h à l'est, jour polaire, hémisphère sud, pleine lune au sud à
+    minuit, retard de la lune ≈ 49 min par jour).
+  - 3b : système de rendu : soleil et lune orientés, intensité et couleur, exposition qui suit ; réglages lus dans
+    le fichier d'ambiance.
+  - 3c : étoiles ; lampadaires et enseignes allumés selon un seuil ; brume du matin liée à l'heure.
+  - 3d : curseur d'heure et vitesse dans l'éditeur, puis planche des 8 heures et coût au créneau de Boss.
 
 ### Étape 4 : rue mouillée, reflets (branche `ambiance/fenetre-position`, PR #188)
 
