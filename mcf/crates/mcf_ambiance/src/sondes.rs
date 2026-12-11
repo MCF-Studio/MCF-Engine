@@ -25,9 +25,15 @@
 //! dans `ny` : façades blanchies, taches projetées par la parallaxe). Le diffus vient alors de la lumière ambiante,
 //! comme sans sonde ; un vrai éclairage indirect demande des volumes d'irradiance (autre chantier).
 //!
+//! Les sources déjà représentées par une lumière analytique (globe d'un lampadaire, feu tricolore) restent hors du
+//! cube : à quelques mètres du point de capture, un globe de ~10⁵ cd/m² domine la moyenne du cube, donc les mips
+//! rugueux, et grise toutes les façades (vu dans `ny`). Leur reflet sur une chaussée lisse vient déjà de leur
+//! lumière. Les poser sur [`couches_hors_sondes`] ; les caméras du jeu prennent [`couches_camera`].
+//!
 //! Limites acceptées (décision de Boss) : pas de reflet de ce qui bouge (capture figée), recapture seulement si la
 //! sonde change ([`SondeReflet`] ou sa position).
 
+use bevy::camera::visibility::{Layer, RenderLayers};
 use bevy::camera::{CameraProjection, Exposure, Hdr, RenderTarget, SubCameraView};
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
@@ -68,6 +74,19 @@ pub const IMAGES_MAX_CAPTURE: u32 = 600;
 pub const RESOLUTION_MIN: u32 = 32;
 /// Voir [`RESOLUTION_MIN`].
 pub const RESOLUTION_MAX: u32 = 1024;
+
+/// Couche de rendu vue par les caméras du jeu mais pas par les caméras de capture des sondes.
+pub const COUCHE_HORS_SONDES: Layer = 30;
+
+/// Couches d'un objet que les sondes ne capturent pas (source déjà rendue par une lumière analytique).
+pub fn couches_hors_sondes() -> RenderLayers {
+    RenderLayers::layer(COUCHE_HORS_SONDES)
+}
+
+/// Couches d'une caméra du jeu : la couche par défaut et [`COUCHE_HORS_SONDES`].
+pub fn couches_camera() -> RenderLayers {
+    RenderLayers::from_layers(&[0, COUCHE_HORS_SONDES])
+}
 
 /// Sonde de reflet posable. Voir la doc du module.
 #[derive(Component, Debug, Clone, PartialEq)]
@@ -359,6 +378,7 @@ fn lancer_captures(
                 DebandDither::Disabled,
                 Msaa::Off,
                 Exposure { ev100: reglage.ev100 },
+                RenderLayers::layer(0),
             ));
             if differe {
                 // Sans passe différée, une vue ne dessine pas les matériaux opaques en rendu différé.
@@ -602,7 +622,7 @@ mod tests {
     #[test]
     fn boite_cubique_donne_90_degres() {
         for i in 0..6 {
-            let (fov, rapport) = parametres_face(Vec3::splat(20.0), i).unwrap();
+            let (fov, rapport) = parametres_face(Vec3::splat(20.0), i).expect("boîte valide");
             assert!((fov - core::f32::consts::FRAC_PI_2).abs() < 1e-5);
             assert!((rapport - 1.0).abs() < 1e-5);
         }
@@ -612,9 +632,9 @@ mod tests {
     fn boite_allongee_suit_l_espace_de_la_sonde() {
         let echelle = Vec3::new(12.0, 8.0, 60.0);
         for i in 0..6 {
-            let (fov, rapport) = parametres_face(echelle, i).unwrap();
+            let (fov, rapport) = parametres_face(echelle, i).expect("boîte valide");
             let r = rotation_face(i);
-            let tan_y = (0.5 * fov).tan();
+            let tan_y = ops::tan(0.5 * fov);
             let tan_x = tan_y * rapport;
             for (u, v) in [(1.0, 0.0), (0.0, 1.0), (0.6, -0.3)] {
                 // Texel (u, v) : direction d dans l'espace de la sonde ; la caméra doit viser échelle × d.

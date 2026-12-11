@@ -481,6 +481,8 @@ fn camera(mut commandes: Commands, args: Res<Args>, mut images: ResMut<Assets<Im
         Bloom::NATURAL,
         Exposure { ev100: args.ev100() },
         Msaa::Sample4,
+        // Voit aussi les globes et feux que les sondes de reflet ne capturent pas.
+        mcf_ambiance::sondes::couches_camera(),
     ));
     if let Some(cible) = cible {
         camera.insert(bevy::camera::RenderTarget::Image(cible.into()));
@@ -1406,6 +1408,8 @@ fn scene_new_york(
             MeshMaterial3d(mat_lanterne.clone()),
             Transform::from_xyz(x + vers_route * 1.5, 8.35, z),
             bevy::light::NotShadowCaster,
+            // Hors des sondes : le reflet du globe vient de son spot (voir mcf_ambiance::sondes).
+            mcf_ambiance::sondes::couches_hors_sondes(),
         ));
         let mut l = commandes.spawn((
             Name::new(format!("Lampadaire {idx}")),
@@ -1569,6 +1573,7 @@ fn scene_new_york(
         })),
         Transform::from_xyz(6.6, 5.7, CARREFOUR[1] + 0.68),
         bevy::light::NotShadowCaster,
+        mcf_ambiance::sondes::couches_hors_sondes(),
     ));
     commandes.spawn((
         PointLight {
