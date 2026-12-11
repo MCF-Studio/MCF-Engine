@@ -252,10 +252,19 @@ fn main() -> AppExit {
     conception::declarer_source_vehicule(&mut app);
     // Et la source `aeronef://` de l'hélicoptère piloté dans la Carte.
     conception::declarer_source_aeronef(&mut app);
+    // `MCF_HORS_ECRAN=1` : fenêtre hors de l'écran et sans le focus (captures d'essai pendant qu'Aroun travaille),
+    // comme les démos. Sans la variable : fenêtre normale.
+    let hors_ecran = std::env::var("MCF_HORS_ECRAN").as_deref() == Ok("1");
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
             title: format!("MCF Engine — {}", module.nom()),
             resolution: (1600, 900).into(),
+            position: if hors_ecran {
+                WindowPosition::At(IVec2::new(-6000, 40))
+            } else {
+                WindowPosition::Automatic
+            },
+            focused: !hors_ecran,
             ..default()
         }),
         ..default()
