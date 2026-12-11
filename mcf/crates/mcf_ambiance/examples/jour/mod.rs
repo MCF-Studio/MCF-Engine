@@ -18,7 +18,7 @@ use bevy::light::atmosphere::ScatteringMedium;
 use bevy::light::light_consts::lux;
 use bevy::light::{
     Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfigBuilder, FogVolume, SunDisk, VolumetricFog,
-    VolumetricLight,
+    VolumetricFogHalfResolution, VolumetricLight,
 };
 use bevy::math::ops;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -103,6 +103,10 @@ pub fn camera_jour(camera: &mut EntityCommands, args: &Args) {
             jitter: 0.0,
             ..default()
         });
+        if args.brume_demi {
+            // `[bevy-patch]` : 4 fois moins de pixels à parcourir, agrandissement qui suit la profondeur.
+            camera.insert(VolumetricFogHalfResolution);
+        }
     }
 }
 
