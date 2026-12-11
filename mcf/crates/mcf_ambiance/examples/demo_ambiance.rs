@@ -18,7 +18,8 @@
 //!   les plus proches, pas de vapeur) : planche avant / après et mesure sur le même exe.
 //! - `aube` et `ville` (étape 2 de C-2026-12-11-LUMIERE, module `jour`) : lever du soleil sur une lisière et une
 //!   vallée brumeuse, coucher du soleil sur une ville. Ciel physique, rayons du soleil, nappes de brume
-//!   (`mcf_ambiance::brume`). `--avant` : le ciel de l'éditeur, sans brume volumétrique ni rayons. Réglages :
+//!   (`mcf_ambiance::brume`). `--avant` : sans brume volumétrique ni rayons, ciel de Bevy tel quel
+//!   (`--avant --aerosols 10` : ciel actuel de l'éditeur). Réglages :
 //!   `--soleil <hauteur>,<azimut>`, `--aerosols <×air pur>`, `--densite-brume <facteur>`, `--pas-brume <n>`,
 //!   `--pose px,py,pz,vx,vy,vz` (caméra libre, toutes les scènes).
 //!
