@@ -19,12 +19,18 @@
 //!
 //! Options : `--tonemap tony|agx|aces` (comparaison, brique 1), `--ev <ev100>` (exposition fixe), `--mesure`
 //! (parcours caméra lent puis `passes.csv` dans `mcf/bench/results/<date>_ambiance_<scène>_<tonemap>/`), `--duree`,
-//! `--largeur`, `--hauteur`, `--lampes point|spot` (lampadaires de S2), `--clustering cpu|gpu` (tri des lumières). Capture : `MCF_CAPTURE=<chemin.png>` (après `MCF_IMAGES` images, 600 par défaut), puis
+//! `--largeur`, `--hauteur`, `--position x,y` (coin de la fenêtre dès sa création : `-4000,0` = hors écran pour une
+//! mesure sur le PC d'Aroun), `--reflets ssr|aucun` (reflets écran en rendu différé + SMAA ; `aucun` par défaut :
+//! SSR refusé pour son grain, #188), `--sondes oui|non` (sondes de reflet de `mcf_ambiance::sondes` le long de la
+//! rue ; `oui` par défaut dans `ny` sans `--avant`), `--aa smaa|taa`
+//! (avec les reflets ; SMAA par défaut), `--ssr-max <rugosité>` (début de l'effacement du SSR, 0,32), `--ssr-pas <n>` (16),
+//! `--ssr-epaisseur <m>` (0,25), `--lampes point|spot` (lampadaires de S2), `--clustering cpu|gpu` (tri des lumières). Capture : `MCF_CAPTURE=<chemin.png>` (après `MCF_IMAGES` images, 600 par défaut), puis
 //! la démo se ferme. `--hors-ecran` : rendu dans une image, sans fenêtre (serveur sans écran : captures et
 //! contrôle des shaders, jamais de mesure de coût).
 //!
 //! Ce qui manque encore (étapes suivantes) : particules, vraies flammes, fumée, braises (A2-A3) ; sol mouillé avec
-//! reflets, halos dans la pluie (A4) ; étoiles, exposition automatique (A5). Ne mesurer que sur un vrai GPU.
+//! reflets ailleurs que dans `ny`, halos dans la pluie (A4) ; étoiles, exposition automatique (A5). Les gouttes de
+//! `s2` sont éclairées par les lampadaires (`mcf_meteo`, lumières des grappes). Ne mesurer que sur un vrai GPU.
 
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -66,6 +72,22 @@ struct Args {
     duree: f32,
     largeur: u32,
     hauteur: u32,
+    /// Coin haut gauche de la fenêtre, en pixels de l'écran, dès sa création (`--position -4000,0` : fenêtre hors
+    /// écran pour une mesure sur le PC d'Aroun, sans jamais apparaître devant lui).
+    position: Option<IVec2>,
+    /// Reflets écran (SSR, rendu différé). Refusés par défaut (grain, #188) : `--reflets ssr` pour les essais.
+    reflets: bool,
+    /// Sondes de reflet le long de la rue (`ny`). Par défaut : dans `ny` sans `--avant`.
+    sondes: bool,
+    /// Avec les reflets : TAA au lieu de SMAA (`--aa taa`). Le SSR de Bevy tire ses rayons au hasard (bruit bleu)
+    /// et compte sur TAA pour lisser ce bruit : avec SMAA, le grain reste à l'image.
+    taa: bool,
+    /// Rugosité à partir de laquelle le SSR s'efface (`--ssr-max`, éteint à +0,10). 0,32 par défaut.
+    ssr_max: f32,
+    /// Pas de la marche du rayon SSR (`--ssr-pas`, 16 par défaut).
+    ssr_pas: u32,
+    /// Épaisseur supposée des surfaces du tampon de profondeur, en mètres (`--ssr-epaisseur`, 0,25 par défaut).
+    ssr_epaisseur: f32,
 }
 
 impl Args {
@@ -83,7 +105,15 @@ impl Args {
             duree: 30.0,
             largeur: 1920,
             hauteur: 1080,
+            position: None,
+            reflets: false,
+            sondes: false,
+            taa: false,
+            ssr_max: 0.32,
+            ssr_pas: 16,
+            ssr_epaisseur: 0.25,
         };
+        let mut sondes = None;
         let mut it = std::env::args().skip(1);
         while let Some(option) = it.next() {
             let mut valeur = |nom: &str| it.next().ok_or_else(|| format!("valeur manquante après {nom}"));
@@ -127,9 +157,37 @@ impl Args {
                 "--duree" => a.duree = nombre::<f32>(&valeur("--duree")?)?.clamp(10.0, 3600.0),
                 "--largeur" => a.largeur = nombre::<u32>(&valeur("--largeur")?)?.clamp(320, 7680),
                 "--hauteur" => a.hauteur = nombre::<u32>(&valeur("--hauteur")?)?.clamp(240, 4320),
+                "--position" => a.position = Some(position(&valeur("--position")?)?),
+                "--reflets" => {
+                    a.reflets = match valeur("--reflets")?.as_str() {
+                        "ssr" => true,
+                        "aucun" => false,
+                        autre => return Err(format!("--reflets : ssr ou aucun, pas {autre}")),
+                    }
+                }
+                "--sondes" => {
+                    sondes = Some(match valeur("--sondes")?.as_str() {
+                        "oui" => true,
+                        "non" => false,
+                        autre => return Err(format!("--sondes : oui ou non, pas {autre}")),
+                    })
+                }
+                "--aa" => {
+                    a.taa = match valeur("--aa")?.as_str() {
+                        "taa" => true,
+                        "smaa" => false,
+                        autre => return Err(format!("--aa : smaa ou taa, pas {autre}")),
+                    }
+                }
+                "--ssr-max" => a.ssr_max = nombre::<f32>(&valeur("--ssr-max")?)?.clamp(0.0, 0.9),
+                "--ssr-pas" => a.ssr_pas = nombre::<u32>(&valeur("--ssr-pas")?)?.clamp(1, 256),
+                "--ssr-epaisseur" => {
+                    a.ssr_epaisseur = nombre::<f32>(&valeur("--ssr-epaisseur")?)?.clamp(0.01, 10.0)
+                }
                 autre => return Err(format!("option inconnue : {autre}")),
             }
         }
+        a.sondes = sondes.unwrap_or(a.scene == Scene::Ny && !a.avant);
         Ok(a)
     }
 
@@ -157,6 +215,15 @@ fn nombre<T: std::str::FromStr>(s: &str) -> Result<T, String> {
     s.parse().map_err(|_| format!("nombre invalide : {s}"))
 }
 
+/// `x,y` en pixels de l'écran (négatifs permis), bornés à ±32 000 : au-delà, Windows refuse la position.
+fn position(s: &str) -> Result<IVec2, String> {
+    let (x, y) = s
+        .split_once(',')
+        .ok_or_else(|| format!("--position : x,y attendu, pas {s}"))?;
+    let borne = |v: i32| v.clamp(-32_000, 32_000);
+    Ok(IVec2::new(borne(nombre(x.trim())?), borne(nombre(y.trim())?)))
+}
+
 /// Tirage stable dans [0, 1) pour un indice (disposition des arbres, des fenêtres…) : même scène à chaque lancement.
 fn tirage(i: u32, sel: u32) -> f32 {
     let mut x = (u64::from(i) << 32 | u64::from(sel)).wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -164,6 +231,106 @@ fn tirage(i: u32, sel: u32) -> f32 {
     x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     x ^= x >> 31;
     (x >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// Transition douce de 0 (`x <= bas`) à 1 (`x >= haut`).
+fn transition(bas: f32, haut: f32, x: f32) -> f32 {
+    let t = ((x - bas) / (haut - bas)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Bruit de valeur lissé dans [0, 1), stable (même tirage que la disposition de la scène). `pas` en mètres.
+fn bruit_valeur(x: f32, z: f32, pas: f32, sel: u32) -> f32 {
+    let (gx, gz) = (x / pas, z / pas);
+    let (ix, iz) = (gx.floor(), gz.floor());
+    let coin = |dx: i32, dz: i32| {
+        let i = (ix as i32 + dx) as u32;
+        let k = (iz as i32 + dz) as u32;
+        tirage(i.wrapping_mul(73_856_093) ^ k.wrapping_mul(19_349_663), sel)
+    };
+    let (sx, sz) = (transition(0.0, 1.0, gx - ix), transition(0.0, 1.0, gz - iz));
+    let haut = coin(0, 0) + (coin(1, 0) - coin(0, 0)) * sx;
+    let bas = coin(0, 1) + (coin(1, 1) - coin(0, 1)) * sx;
+    haut + (bas - haut) * sz
+}
+
+/// Rugosité de la chaussée mouillée de `ny` (canal vert = rugosité perceptuelle, bleu = métal nul) : flaques (0,03)
+/// dans les caniveaux et les ornières, asphalte mouillé ailleurs (0,16 à 0,28). Environ 4,7 cm par texel. Niveaux de
+/// mip calculés ici (sans eux, la rugosité scintille au loin) et filtrage anisotrope (rue vue en rasant).
+fn texture_flaques(images: &mut Assets<Image>, largeur: f32, longueur: f32) -> Handle<Image> {
+    use bevy::image::{ImageSampler, ImageSamplerDescriptor};
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    // Texels le long de x (largeur de la chaussée) et le long de z (u = x, v = z dans `Plane3d`).
+    const L: usize = 256;
+    const H: usize = 4096;
+    // Voies de 4 m centrées en −4, 0 et 4 : une ornière à 0,8 m de part et d'autre du centre.
+    const ORNIERES: [f32; 6] = [-4.8, -3.2, -0.8, 0.8, 3.2, 4.8];
+    let mut niveau = vec![0u8; L * H * 4];
+    for j in 0..H {
+        let z = (j as f32 + 0.5) / H as f32 * longueur;
+        for i in 0..L {
+            let x = (i as f32 + 0.5) / L as f32 * largeur - largeur * 0.5;
+            // L'eau descend vers les trottoirs (chaussée bombée) et reste dans les ornières.
+            let caniveau = transition(largeur * 0.5 - 1.4, largeur * 0.5 - 0.2, x.abs());
+            let orniere = ORNIERES
+                .iter()
+                .map(|o| {
+                    let d = (x - o) / 0.35;
+                    ops::exp(-d * d)
+                })
+                .fold(0.0_f32, f32::max);
+            let forme = 0.55 * bruit_valeur(x, z, 3.0, 11)
+                + 0.30 * bruit_valeur(x, z, 1.2, 12)
+                + 0.15 * bruit_valeur(x, z, 0.5, 13);
+            let eau = transition(0.62, 0.70, forme + 0.30 * caniveau + 0.12 * orniere);
+            let asphalte = 0.16 + 0.12 * bruit_valeur(x, z, 0.8, 14);
+            let rugosite = asphalte + (0.03 - asphalte) * eau;
+            let p = (j * L + i) * 4;
+            niveau[p..p + 4].copy_from_slice(&[0, (rugosite * 255.0).round() as u8, 0, 255]);
+        }
+    }
+    // Niveaux de mip : moyenne 2 × 2, jusqu'à 1 × 1 (13 niveaux, ≈ 5,6 Mo en tout).
+    let mut donnees = niveau.clone();
+    let (mut l, mut h, mut niveaux) = (L, H, 1u32);
+    while l > 1 || h > 1 {
+        let (l2, h2) = ((l / 2).max(1), (h / 2).max(1));
+        let mut suivant = vec![0u8; l2 * h2 * 4];
+        for j in 0..h2 {
+            for i in 0..l2 {
+                for c in 0..4 {
+                    let somme: u32 = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                        .iter()
+                        .map(|&(di, dj)| {
+                            let (si, sj) = ((2 * i + di).min(l - 1), (2 * j + dj).min(h - 1));
+                            u32::from(niveau[(sj * l + si) * 4 + c])
+                        })
+                        .sum();
+                    suivant[(j * l2 + i) * 4 + c] = ((somme + 2) / 4) as u8;
+                }
+            }
+        }
+        donnees.extend_from_slice(&suivant);
+        niveau = suivant;
+        (l, h, niveaux) = (l2, h2, niveaux + 1);
+    }
+    let mut image = Image::new_uninit(
+        Extent3d {
+            width: L as u32,
+            height: H as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        // Linéaire (pas sRGB) : la rugosité est une donnée, pas une couleur.
+        TextureFormat::Rgba8Unorm,
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_descriptor.mip_level_count = niveaux;
+    image.data = Some(donnees);
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        anisotropy_clamp: 16,
+        ..ImageSamplerDescriptor::linear()
+    });
+    images.add(image)
 }
 
 fn main() -> AppExit {
@@ -190,19 +357,30 @@ fn main() -> AppExit {
             std::time::Duration::from_secs_f64(1.0 / 60.0),
         ));
     } else {
-        app.add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: format!("MCF — ambiance {} ({})", args.nom_scene(), args.nom_tonemap),
-                present_mode: if args.mesure {
-                    PresentMode::AutoNoVsync
-                } else {
-                    PresentMode::AutoVsync
-                },
-                resolution: WindowResolution::new(args.largeur, args.hauteur).with_scale_factor_override(1.0),
+        app.add_plugins(
+            DefaultPlugins.set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: format!("MCF — ambiance {} ({})", args.nom_scene(), args.nom_tonemap),
+                    present_mode: if args.mesure {
+                        PresentMode::AutoNoVsync
+                    } else {
+                        PresentMode::AutoVsync
+                    },
+                    resolution: WindowResolution::new(args.largeur, args.hauteur)
+                        .with_scale_factor_override(1.0),
+                    position: args
+                        .position
+                        .map_or(WindowPosition::Automatic, WindowPosition::At),
+                    ..default()
+                }),
                 ..default()
             }),
-            ..default()
-        }));
+        );
+    }
+    if args.reflets {
+        // Bevy 0.20 ne fait les reflets écran (SSR) qu'en rendu différé : tous les matériaux opaques y passent
+        // (les transparents, dont la vapeur, restent en rendu direct).
+        app.insert_resource(bevy::pbr::DefaultOpaqueRendererMethod::deferred());
     }
     app.add_plugins(McfAmbiancePlugin);
     if args.scene == Scene::Ny && !args.avant {
@@ -303,9 +481,36 @@ fn camera(mut commandes: Commands, args: Res<Args>, mut images: ResMut<Assets<Im
         Bloom::NATURAL,
         Exposure { ev100: args.ev100() },
         Msaa::Sample4,
+        // Voit aussi les globes et feux que les sondes de reflet ne capturent pas.
+        mcf_ambiance::sondes::couches_camera(),
     ));
     if let Some(cible) = cible {
         camera.insert(bevy::camera::RenderTarget::Image(cible.into()));
+    }
+    if args.reflets {
+        // Rendu différé = pas de MSAA : SMAA par défaut (TAA écarté d'abord : traînées sur les néons qui clignotent
+        // et sur la vapeur). `--aa taa` : essai du lissage du grain du SSR.
+        if args.taa {
+            camera.insert(bevy::anti_alias::taa::TemporalAntiAliasing::default());
+        } else {
+            camera.insert(bevy::anti_alias::smaa::Smaa::default());
+        }
+        camera.insert((
+            Msaa::Off,
+            bevy::pbr::ScreenSpaceReflections {
+                // Piège : par défaut, Bevy coupe le SSR sous une rugosité de 0,08, donc sur les flaques (0,03).
+                min_perceptual_roughness: 0.0..0.0,
+                // Chaussée 0,12 à 0,30 : reflets pleins ; trottoir (0,55) : taches floues de la lumière directe
+                // seulement (un reflet écran flou y coûterait sans se voir).
+                max_perceptual_roughness: args.ssr_max..args.ssr_max + 0.10,
+                // Rue longue et rasante : plus de pas que par défaut (10) pour ne pas rater les enseignes.
+                linear_steps: args.ssr_pas,
+                thickness: args.ssr_epaisseur,
+                // Bords de l'écran : fondu au lieu d'une coupure nette du reflet.
+                edge_fadeout: 0.0..0.06,
+                ..default()
+            },
+        ));
     }
     match args.scene {
         Scene::S1 => {
@@ -866,6 +1071,7 @@ fn scene_new_york(
     mut commandes: Commands,
     mut maillages: ResMut<Assets<Mesh>>,
     mut materiaux: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     args: Res<Args>,
 ) {
     let avant = args.avant;
@@ -892,12 +1098,16 @@ fn scene_new_york(
     const CARREFOUR: [f32; 2] = [-70.0, -56.0];
     let centre_z = -LONGUEUR * 0.5 + 20.0;
     // Chaussée mouillée : asphalte ≈ 5 % (sRGB 0,22), très lisse (les lumières s'y reflètent en traînées).
+    // Étape 4 (sans `--avant`) : rugosité lue dans une texture de flaques (caniveaux, ornières), 0,03 à 0,28.
+    let flaques = (!args.avant).then(|| texture_flaques(&mut images, 2.0 * DEMI_CHAUSSEE, LONGUEUR));
     commandes.spawn((
         Name::new("Chaussée"),
         Mesh3d(maillages.add(Plane3d::default().mesh().size(2.0 * DEMI_CHAUSSEE, LONGUEUR))),
         MeshMaterial3d(materiaux.add(StandardMaterial {
             base_color: Color::srgb(0.20, 0.20, 0.21),
-            perceptual_roughness: 0.12,
+            // Avec la texture, la rugosité est celle du canal vert (facteur 1).
+            perceptual_roughness: if flaques.is_some() { 1.0 } else { 0.12 },
+            metallic_roughness_texture: flaques,
             ..default()
         })),
         Transform::from_xyz(0.0, 0.0, centre_z),
@@ -1198,6 +1408,8 @@ fn scene_new_york(
             MeshMaterial3d(mat_lanterne.clone()),
             Transform::from_xyz(x + vers_route * 1.5, 8.35, z),
             bevy::light::NotShadowCaster,
+            // Hors des sondes : le reflet du globe vient de son spot (voir mcf_ambiance::sondes).
+            mcf_ambiance::sondes::couches_hors_sondes(),
         ));
         let mut l = commandes.spawn((
             Name::new(format!("Lampadaire {idx}")),
@@ -1361,6 +1573,7 @@ fn scene_new_york(
         })),
         Transform::from_xyz(6.6, 5.7, CARREFOUR[1] + 0.68),
         bevy::light::NotShadowCaster,
+        mcf_ambiance::sondes::couches_hors_sondes(),
     ));
     commandes.spawn((
         PointLight {
@@ -1397,6 +1610,21 @@ fn scene_new_york(
             Transform::from_translation(taxi + Vec3::new(cote * 0.7, 0.95, 2.52)),
             bevy::light::NotShadowCaster,
         ));
+    }
+    if args.sondes {
+        // Sondes de reflet (#188, étape A) : boîtes de 22 m (façade à façade, x = ±10) sur 24 m de haut
+        // (y = −6 à 18 : point de capture à 6 m, au niveau des enseignes) et 44 m de long, posées tous les 40 m.
+        // 4 m de recouvrement et un fondu sur z : pas de couture entre deux sondes.
+        for k in 0..5 {
+            commandes.spawn((
+                Name::new(format!("Sonde de reflet {k}")),
+                mcf_ambiance::sondes::SondeReflet::default(),
+                bevy::light::LightProbe {
+                    falloff: Vec3::new(0.0, 0.0, 0.18),
+                },
+                Transform::from_xyz(0.0, 6.0, 0.0 - 40.0 * k as f32).with_scale(Vec3::new(22.0, 24.0, 44.0)),
+            ));
+        }
     }
     info!(
         "ny{} : {} lampadaires, {vitrines_eclairees} vitrines éclairées, 4 enseignes",

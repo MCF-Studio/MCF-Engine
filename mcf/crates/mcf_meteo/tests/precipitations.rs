@@ -52,6 +52,38 @@ fn quantite_selon_les_precipitations() {
 }
 
 #[test]
+fn lumieres_locales_desactivables() {
+    let meteo = PresetMeteo::Tempete.etat();
+    let avec = ReglagesPrecipitations::default();
+    assert!(
+        avec.lumieres_locales,
+        "actives par défaut (pluie visible la nuit en ville)"
+    );
+    let sans = ReglagesPrecipitations {
+        lumieres_locales: false,
+        ..default()
+    };
+    let u_avec = calculer_uniformes(&meteo, Vec3::ZERO, &avec, None, Vec3::ZERO, 0.0);
+    let u_sans = calculer_uniformes(&meteo, Vec3::ZERO, &sans, None, Vec3::ZERO, 0.0);
+    // `albedo_locales` est privé : seul ce champ diffère entre les deux réglages.
+    assert_ne!(u_avec, u_sans);
+    let sans_albedo = ReglagesPrecipitations {
+        albedo: 0.0,
+        ..default()
+    };
+    let sans_albedo_ni_locales = ReglagesPrecipitations {
+        albedo: 0.0,
+        lumieres_locales: false,
+        ..default()
+    };
+    // Albédo nul : les lumières locales n'ajoutent rien, même actives.
+    assert_eq!(
+        calculer_uniformes(&meteo, Vec3::ZERO, &sans_albedo, None, Vec3::ZERO, 0.0),
+        calculer_uniformes(&meteo, Vec3::ZERO, &sans_albedo_ni_locales, None, Vec3::ZERO, 0.0),
+    );
+}
+
+#[test]
 fn transport_boucle_sur_la_boite_et_la_periode() {
     let mut e = EtatPrecipitations::default();
     let boite = Vec3::new(70.0, 30.0, 70.0);

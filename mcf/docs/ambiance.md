@@ -154,3 +154,50 @@ Le motif des lumières et le budget d'ombres ne coûtent presque rien. L'image (
 par le GPU (1,4 ms). La pire image de 93,6 ms (une seule) n'est pas expliquée : compilation d'un pipeline à la
 première vapeur ou bruit du système, à vérifier par une seconde mesure. Le banc écrit `commit = ?` (pas de git
 dans le dossier de l'exe croisé) : le commit est 299684c3a.
+
+### Étape 4 : rue mouillée, reflets (branche `ambiance/fenetre-position`, PR #188)
+
+- **Décision de Boss (2026-12-11)** : SSR refusé (grain à tous les réglages essayés). A) **sondes de reflet
+  posables** d'abord, fusionnables seules ; B) ensuite, SSR au-dessus des sondes (`[bevy-patch]` mesuré : écrêtage
+  des lucioles, rayon raté → valeur de la sonde). Pas de reflet plan (carte à relief).
+- **A fait : `mcf_ambiance::sondes`** (doc du module = référence). `SondeReflet` + `Transform` (translation = point
+  de capture, échelle = boîte en m, zone d'effet = boîte de parallaxe). 6 caméras HDR → 6 images → copie dans un
+  cube (seulement si aucun pipeline n'attend), `GeneratedEnvironmentMapLight` filtre puis s'arrête : plus aucun
+  coût par image après ≈ 10 images. **Pièges trouvés** : (1) Bevy lit le cube dans l'espace de la sonde, échelle
+  comprise → projection anisotrope par face (sinon reflets faux dans une boîte non cubique) ; (2) le diffus d'un
+  cube = éclairage AU POINT DE CAPTURE → façades blanchies : **spéculaire seul par défaut** ; (3) un globe de
+  lampadaire près du point de capture grise toutes les façades (mips rugueux) → **`couches_hors_sondes()`** pour
+  les sources déjà analytiques, `couches_camera()` sur les caméras du jeu ; (4) un matériau en rendu différé n'est
+  pas dessiné par une vue sans `DeferredPrepass` (les caméras de capture le reçoivent si besoin). `demo_ambiance` :
+  `--sondes oui|non` (oui dans `ny`), 5 sondes de 22 × 24 × 44 m, `--reflets` à `aucun` par défaut.
+  Planche llvmpipe : `I:\Aa_MCF_Studio\serveur-build-sauvegarde\sorties\sondes\planche-sondes-v3.png`. À juger :
+  trottoirs mouillés (0,55) teintés rose / bleu sur toute leur longueur (néons proches du point de capture).
+  **Coût mesuré** (2026-12-11, RTX 3060 Ti, 1080p, `ny`, 30 s, exe 6482405d, mesures avec le focus complet
+  seulement) : rendu GPU 1,382 → 1,626 ms en moyenne (+0,24 ms ; p99 2,288 → 2,475), passe opaque 0,460 → 0,645 ms.
+  Les autres passes ne changent pas. Données : `I:\cargo-cibles\lumiere-sondes\mesures*`. **Point ouvert** : mémoire
+  du processus 0,45 → 0,85 Gio avec les sondes, cause pas trouvée (cubes ≈ 10 Mo).
+- **Plus tard (avis d'Aroun : « assez réaliste, on peaufinera »)** : trottoir mouillé (0,55) teinté rose uni sur
+  toute sa longueur, façades sèches teintées par la sonde. Pistes : points de capture au centre de la chaussée à
+  1,5 m, loin des néons ; sondes plus petites avec fondu ; pas d'apport de la sonde au-dessus d'une rugosité seuil.
+
+- **Reflets écran (SSR) de Bevy 0.20** (essai, refusé) : `--reflets ssr|aucun` (défaut `aucun`). Le SSR de
+  Bevy exige le **rendu différé** (`DefaultOpaqueRendererMethod::deferred()`), donc **pas de MSAA** : SMAA à la
+  place (TAA écarté : traînées sur les néons qui clignotent et sur la vapeur). La vapeur reste en rendu direct.
+- **Piège** : par défaut, Bevy coupe le SSR **sous** une rugosité de 0,08 (`min_perceptual_roughness: 0.08..0.12`),
+  donc sur une flaque presque miroir. Réglage de la démo : `0.0..0.0` ; fin du SSR entre 0,32 et 0,42 (le trottoir
+  à 0,55 garde seulement les taches de la lumière directe) ; 16 pas linéaires ; fondu sur 6 % des bords.
+- **Flaques sans géométrie** (aucun plan superposé, donc aucun risque de scintillement de profondeur) : texture de
+  rugosité 256 × 4096 sur la chaussée (≈ 4,7 cm par texel), bruit stable, eau dans les caniveaux et les ornières :
+  flaque 0,03, asphalte mouillé 0,16 à 0,28. Mips calculés sur le CPU et filtrage anisotrope ×16 (contre le
+  scintillement au loin). Pour le jeu : à remplacer par un masque de flaques par tuile de route (pas encore spécifié).
+- **Limite connue du SSR** : il ne reflète que ce qui est à l'écran (une enseigne hors du cadre disparaît du
+  reflet). Repli possible : sonde de lumière (`LightProbe` + `EnvironmentMapLight`) cuite pour la rue, statique.
+- **Gouttes éclairées par les lumières locales** (constat A1, NON COMPILÉ) : `precipitations.wesl` lit les
+  `PointLight` et `SpotLight` de la grappe de chaque fragment de pluie (même calcul que la vapeur de
+  `particules.wesl`, sans ombre). Phase de Henyey-Greenstein vers l'avant : goutte g = 0,6 (≈ 7 fois en
+  contre-jour, ≈ 0,4 fois du côté de la lumière), flocon g = 0,3. Les grappes de Bevy sont visibles du fragment
+  seulement, donc la boucle est par fragment ; les fragments presque transparents sont rejetés avant. Réglage
+  `ReglagesPrecipitations::lumieres_locales` (vrai par défaut). Pas encore fait : les éclaboussures au sol.
+  À vérifier : capture `s2` avant / après, coût de la passe transparente en tempête.
+- **Reste de l'étape 4** : ondes de pluie dans les flaques (carte de normales animée). Planche avant / après (`--reflets aucun` / `ssr`) et mesure au créneau de Boss,
+  sur le même exe, avec `--position -4000,0`.
