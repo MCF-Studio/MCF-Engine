@@ -28,7 +28,8 @@
 //! `--largeur`, `--hauteur`, `--position x,y` (coin de la fenêtre dès sa création : `-4000,0` = hors écran pour une
 //! mesure sur le PC d'Aroun), `--reflets ssr|aucun` (reflets écran en rendu différé + SMAA ; `aucun` par défaut :
 //! SSR refusé pour son grain, #188), `--sondes oui|non` (sondes de reflet de `mcf_ambiance::sondes` le long de la
-//! rue ; `oui` par défaut dans `ny` sans `--avant`), `--aa smaa|taa`
+//! rue ; `oui` par défaut dans `ny` sans `--avant`), `--sondes-px <côté>` (face des sondes, 256 par défaut, 32 à
+//! 1024), `--aa smaa|taa`
 //! (avec les reflets ; SMAA par défaut), `--ssr-max <rugosité>` (début de l'effacement du SSR, 0,32), `--ssr-pas <n>` (16),
 //! `--ssr-epaisseur <m>` (0,25), `--lampes point|spot` (lampadaires de S2), `--clustering cpu|gpu` (tri des lumières). Capture : `MCF_CAPTURE=<chemin.png>` (après `MCF_IMAGES` images, 600 par défaut), puis
 //! la démo se ferme. `--hors-ecran` : rendu dans une image, sans fenêtre (serveur sans écran : captures et
@@ -90,6 +91,8 @@ struct Args {
     reflets: bool,
     /// Sondes de reflet le long de la rue (`ny`). Par défaut : dans `ny` sans `--avant`.
     sondes: bool,
+    /// Côté d'une face des sondes en pixels (`--sondes-px`, 256 par défaut, borné par la sonde).
+    sondes_px: u32,
     /// Avec les reflets : TAA au lieu de SMAA (`--aa taa`). Le SSR de Bevy tire ses rayons au hasard (bruit bleu)
     /// et compte sur TAA pour lisser ce bruit : avec SMAA, le grain reste à l'image.
     taa: bool,
@@ -129,6 +132,7 @@ impl Args {
             position: None,
             reflets: false,
             sondes: false,
+            sondes_px: 256,
             taa: false,
             ssr_max: 0.32,
             ssr_pas: 16,
@@ -199,6 +203,12 @@ impl Args {
                         "non" => false,
                         autre => return Err(format!("--sondes : oui ou non, pas {autre}")),
                     })
+                }
+                "--sondes-px" => {
+                    a.sondes_px = nombre::<u32>(&valeur("--sondes-px")?)?.clamp(
+                        mcf_ambiance::sondes::RESOLUTION_MIN,
+                        mcf_ambiance::sondes::RESOLUTION_MAX,
+                    )
                 }
                 "--aa" => {
                     a.taa = match valeur("--aa")?.as_str() {
@@ -459,7 +469,15 @@ fn main() -> AppExit {
             .note("scene", args.nom_scene())
             .note("tonemap", &args.nom_tonemap)
             .note("ev100", args.ev100())
-            .note("resolution", format!("{}x{}", args.largeur, args.hauteur));
+            .note("resolution", format!("{}x{}", args.largeur, args.hauteur))
+            .note(
+                "sondes",
+                if args.sondes {
+                    format!("{} px", args.sondes_px)
+                } else {
+                    "non".to_owned()
+                },
+            );
         reglages.warmup_secs = 5.0;
         reglages.duration_secs = args.duree;
         app.add_plugins(BenchPlugin(reglages));
@@ -1690,7 +1708,10 @@ fn scene_new_york(
         for k in 0..5 {
             commandes.spawn((
                 Name::new(format!("Sonde de reflet {k}")),
-                mcf_ambiance::sondes::SondeReflet::default(),
+                mcf_ambiance::sondes::SondeReflet {
+                    resolution: args.sondes_px,
+                    ..default()
+                },
                 bevy::light::LightProbe {
                     falloff: Vec3::new(0.0, 0.0, 0.18),
                 },
