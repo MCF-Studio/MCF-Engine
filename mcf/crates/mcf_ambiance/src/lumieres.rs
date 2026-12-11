@@ -221,10 +221,7 @@ pub const OMBRES_MAX: usize = 16;
 
 impl Default for BudgetOmbres {
     fn default() -> Self {
-        Self {
-            max: 4,
-            marge_m: 3.0,
-        }
+        Self { max: 4, marge_m: 3.0 }
     }
 }
 
@@ -310,10 +307,12 @@ mod rendu {
             &'static GlobalTransform,
             Option<&'static mut PointLight>,
             Option<&'static mut SpotLight>,
+            Option<&'static mut Visibility>,
         ),
     >;
 
-    /// Motif, fondu, intensité et budget d'ombres. Une valeur est écrite seulement si elle change.
+    /// Motif, fondu, intensité et budget d'ombres. Une valeur est écrite seulement si elle change. Une lumière
+    /// d'intensité nulle (éteinte ou effacée au loin) est cachée : elle sort des grappes de Bevy et ne coûte rien.
     fn mettre_a_jour_lumieres(
         temps: Res<Time>,
         budget: Res<BudgetOmbres>,
@@ -328,7 +327,7 @@ mod rendu {
             .max_by_key(|(c, _)| c.order)
             .map(|(_, g)| g.translation());
         candidates.clear();
-        for (entite, locale, mut etat, global, point, spot) in &mut lumieres {
+        for (entite, locale, mut etat, global, point, spot, visibilite) in &mut lumieres {
             let distance_m = camera.map_or(0.0, |c| c.distance(global.translation()));
             let allumee = locale.motif.allume(t, locale.graine);
             let intensite = locale.intensite_a(allumee, distance_m);
@@ -340,6 +339,16 @@ mod rendu {
                 && s.intensity != intensite
             {
                 s.intensity = intensite;
+            }
+            if let Some(mut v) = visibilite {
+                let voulue = if intensite > 0.0 {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                };
+                if *v != voulue {
+                    *v = voulue;
+                }
             }
             // Une lumière éteinte ou effacée ne prend pas de place dans le budget d'ombres.
             if locale.candidate_ombre && intensite > 0.0 {
@@ -357,7 +366,7 @@ mod rendu {
         let gagnantes = choisir_ombres(&mut candidates, *budget);
         for (k, (_, _, entite)) in candidates.iter().enumerate() {
             let ombre = k < gagnantes;
-            if let Ok((_, _, mut etat, _, point, spot)) = lumieres.get_mut(*entite) {
+            if let Ok((_, _, mut etat, _, point, spot, _)) = lumieres.get_mut(*entite) {
                 if etat.ombre != ombre {
                     etat.ombre = ombre;
                 }
@@ -373,7 +382,7 @@ mod rendu {
             }
         }
         // Les candidates sorties du budget (éteintes, effacées) perdent leur ombre.
-        for (_, locale, etat, _, point, spot) in &mut lumieres {
+        for (_, locale, etat, _, point, spot, _) in &mut lumieres {
             if !locale.candidate_ombre || etat.ombre {
                 continue;
             }
@@ -393,7 +402,11 @@ mod rendu {
     fn mettre_a_jour_tubes(
         temps: Res<Time>,
         lumieres: Query<&EtatLumiere>,
-        mut tubes: Query<(&TubeLumineux, &mut EtatTube, &mut MeshMaterial3d<StandardMaterial>)>,
+        mut tubes: Query<(
+            &TubeLumineux,
+            &mut EtatTube,
+            &mut MeshMaterial3d<StandardMaterial>,
+        )>,
     ) {
         let t = temps.elapsed_secs_f64();
         for (tube, mut etat, mut materiau) in &mut tubes {
@@ -418,9 +431,7 @@ mod tests {
 
     fn part_allumee(m: Motif, graine: u32, duree_s: f64) -> f64 {
         let n = (duree_s / 0.01) as u32;
-        let allumes = (0..n)
-            .filter(|i| m.allume(f64::from(*i) * 0.01, graine))
-            .count();
+        let allumes = (0..n).filter(|i| m.allume(f64::from(*i) * 0.01, graine)).count();
         allumes as f64 / f64::from(n)
     }
 
@@ -454,15 +465,11 @@ mod tests {
 
     #[test]
     fn panne_surtout_allumee_mais_coupe() {
-        let m = Motif::Panne {
-            salves_par_min: 6.0,
-        };
+        let m = Motif::Panne { salves_par_min: 6.0 };
         let p = part_allumee(m, 9, 600.0);
         assert!(p > 0.9 && p < 0.999, "part allumée {p}");
         // Aucune salve demandée : toujours allumé.
-        let calme = Motif::Panne {
-            salves_par_min: 0.0,
-        };
+        let calme = Motif::Panne { salves_par_min: 0.0 };
         assert_eq!(part_allumee(calme, 9, 60.0), 1.0);
         // Valeur folle bornée.
         assert_eq!(
@@ -470,9 +477,7 @@ mod tests {
                 salves_par_min: f32::INFINITY
             }
             .borne(),
-            Motif::Panne {
-                salves_par_min: 3.0
-            }
+            Motif::Panne { salves_par_min: 3.0 }
         );
     }
 
@@ -484,9 +489,7 @@ mod tests {
 
     #[test]
     fn motifs_deterministes_et_dependants_de_la_graine() {
-        let m = Motif::Panne {
-            salves_par_min: 20.0,
-        };
+        let m = Motif::Panne { salves_par_min: 20.0 };
         let a: Vec<bool> = (0..6000).map(|i| m.allume(f64::from(i) * 0.01, 1)).collect();
         let b: Vec<bool> = (0..6000).map(|i| m.allume(f64::from(i) * 0.01, 1)).collect();
         let c: Vec<bool> = (0..6000).map(|i| m.allume(f64::from(i) * 0.01, 2)).collect();
@@ -513,11 +516,13 @@ mod tests {
 
     #[test]
     fn budget_ombres_plus_proches_avec_marge() {
-        let budget = BudgetOmbres {
-            max: 2,
-            marge_m: 3.0,
-        };
-        let mut c = vec![(10.0, false, 'a'), (4.0, false, 'b'), (f32::NAN, false, 'n'), (6.0, false, 'c')];
+        let budget = BudgetOmbres { max: 2, marge_m: 3.0 };
+        let mut c = vec![
+            (10.0, false, 'a'),
+            (4.0, false, 'b'),
+            (f32::NAN, false, 'n'),
+            (6.0, false, 'c'),
+        ];
         let n = choisir_ombres(&mut c, budget);
         assert_eq!(n, 2);
         assert_eq!((c[0].2, c[1].2), ('b', 'c'));
