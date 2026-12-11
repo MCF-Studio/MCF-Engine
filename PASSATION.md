@@ -10,7 +10,14 @@
   Après la fusion de la pile par Aroun : rebaser sur main, comparer les arbres à 703689322, 2 PR séparées
   (`--repo MCF-Studio/MCF-Engine`), clippy. Texte des PR : chiffres dans les messages de commit.
 - Défaut connu : en Haut, le vide sous le bord de la carte de l'éditeur se remplit de brume (boîte de 800 m).
+- **Lot suivant (Boss, exe 2 validé)** : à 6 h 45 la brume est TROP DENSE pour la DA réaliste (bâtiments à 200 m
+  sans contraste). Faire : réglage de densité (ou densité selon l'heure et la météo) + planche de 3 densités pour
+  qu'Aroun choisisse (démo ou éditeur, même pose contre-jour) + nappe limitée au-dessus de la carte (vide du bord).
+  Réglages actuels : `brume_editeur.rs` DENSITE_NAPPE 0,012, absorption 0,02, diffusion 0,30 ; facteur de
+  `BrumeDuMatin` ≈ 1 à 6 h 45, 0 après ≈ 9 h. Build seulement au créneau de Boss.
 - Ensuite : mesure des sondes (en pause), lot 3f.
+- Essais à l'écran : la fenêtre a pris le focus 2 fois de suite à 21 h 10 (Aroun absent). Mon script d'essai
+  l'arrête par PID si elle prend le premier plan (option `-FocusPermis` seulement avec l'accord d'Aroun, cas par cas).
 
 ## 2026-12-11, ≈ 20 h 35 (heure du PC) — Engine — À LIRE EN PREMIER
 
