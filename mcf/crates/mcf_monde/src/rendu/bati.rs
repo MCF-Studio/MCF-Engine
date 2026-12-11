@@ -865,6 +865,26 @@ fn poser(
     e.observe(preparer).observe(numeroter).id()
 }
 
+/// Apparie les nœuds du `.glb` sous la racine d'un modèle posé. Le chargeur glTF de Bevy
+/// (`bevy_gltf/src/loader/mod.rs`, « world_root ») met les nœuds racines du fichier SOUS une entité de scène
+/// nommée d'après la scène (« Scene », « Scene0 »…), elle-même enfant de la racine posée : l'appariement part donc
+/// de chaque enfant de la racine. Repli : nœuds directement sous la racine (arbre sans entité de scène).
+fn apparier_scene<E: Copy>(
+    racine: E,
+    noeuds: &HashMap<usize, NoeudLu>,
+    fils: &impl Fn(E) -> Vec<E>,
+    nom: &impl Fn(E, &str) -> bool,
+) -> Vec<(E, usize)> {
+    let mut paires: Vec<(E, usize)> = fils(racine)
+        .into_iter()
+        .flat_map(|scene| apparier(scene, noeuds, fils, nom))
+        .collect();
+    if paires.is_empty() {
+        paires = apparier(racine, noeuds, fils, nom);
+    }
+    paires
+}
+
 /// Nœud du `.glb` pour l'appariement : nom (celui que Bevy donne à l'entité) et enfants, dans l'ordre du fichier.
 struct NoeudLu {
     nom: String,
@@ -879,8 +899,8 @@ struct NoeudLu {
 fn apparier<E: Copy>(
     racine: E,
     noeuds: &HashMap<usize, NoeudLu>,
-    fils: impl Fn(E) -> Vec<E>,
-    nom: impl Fn(E, &str) -> bool,
+    fils: &impl Fn(E) -> Vec<E>,
+    nom: &impl Fn(E, &str) -> bool,
 ) -> Vec<(E, usize)> {
     let enfants: HashSet<usize> = noeuds.values().flat_map(|n| n.enfants.iter().copied()).collect();
     let mut racines: Vec<usize> = noeuds.keys().copied().filter(|k| !enfants.contains(k)).collect();
@@ -905,7 +925,7 @@ fn apparier<E: Copy>(
     paires
 }
 
-/// Scène d'un modèle prête : [`NoeudModele`] sur chaque entité de nœud ([`apparier`]).
+/// Scène d'un modèle prête : [`NoeudModele`] sur chaque entité de nœud ([`apparier_scene`]).
 #[allow(clippy::type_complexity)]
 fn numeroter(
     pret: On<WorldInstanceReady>,
@@ -962,7 +982,14 @@ fn numeroter(
             .unwrap_or_default()
     };
     let nom = |e: Entity, n: &str| noms.get(e).is_ok_and(|x| x.as_str() == n);
-    for (e, k) in apparier(racine, &noeuds, fils, nom) {
+    let paires = apparier_scene(racine, &noeuds, &fils, &nom);
+    if paires.is_empty() && !noeuds.is_empty() {
+        warn!(
+            "bâti : aucun nœud du modèle reconnu sous sa racine ({} nœuds dans le glTF)",
+            noeuds.len()
+        );
+    }
+    for (e, k) in paires {
         commands.entity(e).insert(NoeudModele(k));
     }
 }
@@ -1182,9 +1209,145 @@ mod tests {
             };
             n == s
         };
-        let mut p = apparier(100, &noeuds, fils, nom);
+        let mut p = apparier(100, &noeuds, &fils, &nom);
         p.sort_unstable();
         assert_eq!(p, vec![(10, 0), (12, 1), (13, 2), (30, 3)]);
+        // Sans entité de scène, `apparier_scene` se replie sur la racine : même résultat.
+        let mut p = apparier_scene(100, &noeuds, &fils, &nom);
+        p.sort_unstable();
+        assert_eq!(p, vec![(10, 0), (12, 1), (13, 2), (30, 3)]);
+    }
+
+    /// Arbre réel de Bevy (remontée de Game sur #184) : racine posée (200) → entité de scène « Scene » (201) →
+    /// nœuds racines du `.glb`. Avant la correction : 0 paire (les nœuds étaient cherchés sous la racine).
+    #[test]
+    fn noeuds_apparies_sous_l_entite_de_scene_de_bevy() {
+        let n = |nom: &str, enfants: &[usize]| NoeudLu {
+            nom: nom.into(),
+            enfants: enfants.to_vec(),
+        };
+        let noeuds: HashMap<usize, NoeudLu> = [
+            (17, n("Superette", &[2, 5])),
+            (2, n("Superette_Door_01_R", &[])),
+            (5, n("Superette_Door_01_L", &[])),
+        ]
+        .into();
+        let fils = |e: u32| -> Vec<u32> {
+            match e {
+                200 => vec![201],
+                201 => vec![10],
+                10 => vec![12, 15],
+                _ => vec![],
+            }
+        };
+        let nom = |e: u32, s: &str| {
+            let n = match e {
+                201 => "Scene",
+                10 => "Superette",
+                12 => "Superette_Door_01_R",
+                15 => "Superette_Door_01_L",
+                _ => "Autre",
+            };
+            n == s
+        };
+        assert!(
+            apparier(200, &noeuds, &fils, &nom).is_empty(),
+            "cause de la remontée"
+        );
+        let mut p = apparier_scene(200, &noeuds, &fils, &nom);
+        p.sort_unstable();
+        assert_eq!(p, vec![(10, 17), (12, 2), (15, 5)]);
+    }
+
+    /// Vrai modèle, vrai chargeur glTF de Bevy (sans GPU) : la supérette posée reçoit ses [`NoeudModele`], et la
+    /// porte `Superette_Door_01_R` porte l'indice de son nœud dans le fichier. Ignoré par défaut :
+    /// `MCF_MODELES_JEU=<racine du catalogue des bâtiments> cargo test -p mcf_monde --lib -- --ignored noeuds_reels`.
+    #[test]
+    #[ignore = "besoin du modèle Superette.glb (MCF_MODELES_JEU)"]
+    fn noeuds_reels_de_la_superette() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::render::RenderPlugin;
+        use bevy::render::settings::WgpuSettings;
+        let Some(racine) = std::env::var_os("MCF_MODELES_JEU") else {
+            panic!("MCF_MODELES_JEU absent");
+        };
+        let mut app = App::new();
+        app.add_plugins(
+            DefaultPlugins
+                .set(AssetPlugin {
+                    file_path: racine.to_string_lossy().into_owned(),
+                    ..default()
+                })
+                .set(RenderPlugin {
+                    render_creation: WgpuSettings {
+                        backends: None,
+                        ..default()
+                    }
+                    .into(),
+                    ..default()
+                })
+                .set(WindowPlugin {
+                    primary_window: None,
+                    exit_condition: bevy::window::ExitCondition::DontExit,
+                    ..default()
+                })
+                .disable::<bevy::winit::WinitPlugin>(),
+        );
+        // Ressources lues par l'observateur `preparer` (posées d'habitude par `McfBatiPlugin`).
+        app.init_resource::<ReglagesBati>()
+            .init_resource::<ReglagesLod>()
+            .init_resource::<BatiJeu>();
+        app.finish();
+        app.cleanup();
+        let racine = app
+            .world_mut()
+            .run_system_once(|mut commands: Commands, assets: Res<AssetServer>| {
+                poser(
+                    &mut commands,
+                    &assets,
+                    chemin_modele("11_Batiments/Superette", "Superette.glb"),
+                    Transform::IDENTITY,
+                    ModeleMonde(None),
+                    Some(Id(1)),
+                )
+            })
+            .expect("pose");
+        let mut q = app.world_mut().query::<(&NoeudModele, &Name)>();
+        for _ in 0..3000 {
+            app.update();
+            if q.iter(app.world()).next().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let noeuds: Vec<(usize, String)> = q
+            .iter(app.world())
+            .map(|(n, nom)| (n.0, nom.as_str().to_owned()))
+            .collect();
+        assert!(!noeuds.is_empty(), "aucun NoeudModele sous {racine:?}");
+        let porte = noeuds
+            .iter()
+            .find(|(_, nom)| nom == "Superette_Door_01_R")
+            .expect("porte Superette_Door_01_R numérotée");
+        // L'indice doit désigner le nœud de même nom dans le fichier.
+        let gltf = app
+            .world()
+            .resource::<AssetServer>()
+            .get_handle::<Gltf>(chemin_modele("11_Batiments/Superette", "Superette.glb"))
+            .expect("handle du glTF");
+        let gltfs = app.world().resource::<Assets<Gltf>>();
+        let noeuds_gltf = app.world().resource::<Assets<GltfNode>>();
+        let nom_fichier = gltfs
+            .get(&gltf)
+            .and_then(|g| g.nodes.get(porte.0))
+            .and_then(|h| noeuds_gltf.get(h))
+            .map(|n| n.name.clone());
+        assert_eq!(nom_fichier.as_deref(), Some("Superette_Door_01_R"));
+        eprintln!(
+            "supérette : {} nœuds numérotés, Superette_Door_01_R = nodes[{}]",
+            noeuds.len(),
+            porte.0
+        );
     }
     use std::path::Path;
 
