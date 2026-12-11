@@ -22,7 +22,8 @@
 //! `--largeur`, `--hauteur`, `--position x,y` (coin de la fenêtre dès sa création : `-4000,0` = hors écran pour une
 //! mesure sur le PC d'Aroun), `--reflets ssr|aucun` (reflets écran en rendu différé + SMAA ; par défaut `ssr` dans
 //! `ny` sans `--avant`, `aucun` ailleurs : même exe pour la planche et la mesure de l'étape 4), `--aa smaa|taa`
-//! (avec les reflets ; SMAA par défaut), `--ssr-max <rugosité>` (début de l'effacement du SSR, 0,32), `--lampes point|spot` (lampadaires de S2), `--clustering cpu|gpu` (tri des lumières). Capture : `MCF_CAPTURE=<chemin.png>` (après `MCF_IMAGES` images, 600 par défaut), puis
+//! (avec les reflets ; SMAA par défaut), `--ssr-max <rugosité>` (début de l'effacement du SSR, 0,32), `--ssr-pas <n>` (16),
+//! `--ssr-epaisseur <m>` (0,25), `--lampes point|spot` (lampadaires de S2), `--clustering cpu|gpu` (tri des lumières). Capture : `MCF_CAPTURE=<chemin.png>` (après `MCF_IMAGES` images, 600 par défaut), puis
 //! la démo se ferme. `--hors-ecran` : rendu dans une image, sans fenêtre (serveur sans écran : captures et
 //! contrôle des shaders, jamais de mesure de coût).
 //!
@@ -80,6 +81,10 @@ struct Args {
     taa: bool,
     /// Rugosité à partir de laquelle le SSR s'efface (`--ssr-max`, éteint à +0,10). 0,32 par défaut.
     ssr_max: f32,
+    /// Pas de la marche du rayon SSR (`--ssr-pas`, 16 par défaut).
+    ssr_pas: u32,
+    /// Épaisseur supposée des surfaces du tampon de profondeur, en mètres (`--ssr-epaisseur`, 0,25 par défaut).
+    ssr_epaisseur: f32,
 }
 
 impl Args {
@@ -101,6 +106,8 @@ impl Args {
             reflets: false,
             taa: false,
             ssr_max: 0.32,
+            ssr_pas: 16,
+            ssr_epaisseur: 0.25,
         };
         let mut reflets = None;
         let mut it = std::env::args().skip(1);
@@ -162,6 +169,10 @@ impl Args {
                     }
                 }
                 "--ssr-max" => a.ssr_max = nombre::<f32>(&valeur("--ssr-max")?)?.clamp(0.0, 0.9),
+                "--ssr-pas" => a.ssr_pas = nombre::<u32>(&valeur("--ssr-pas")?)?.clamp(1, 256),
+                "--ssr-epaisseur" => {
+                    a.ssr_epaisseur = nombre::<f32>(&valeur("--ssr-epaisseur")?)?.clamp(0.01, 10.0)
+                }
                 autre => return Err(format!("option inconnue : {autre}")),
             }
         }
@@ -480,7 +491,8 @@ fn camera(mut commandes: Commands, args: Res<Args>, mut images: ResMut<Assets<Im
                 // seulement (un reflet écran flou y coûterait sans se voir).
                 max_perceptual_roughness: args.ssr_max..args.ssr_max + 0.10,
                 // Rue longue et rasante : plus de pas que par défaut (10) pour ne pas rater les enseignes.
-                linear_steps: 16,
+                linear_steps: args.ssr_pas,
+                thickness: args.ssr_epaisseur,
                 // Bords de l'écran : fondu au lieu d'une coupure nette du reflet.
                 edge_fadeout: 0.0..0.06,
                 ..default()
