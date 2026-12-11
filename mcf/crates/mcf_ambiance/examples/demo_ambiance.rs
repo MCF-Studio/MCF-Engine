@@ -21,7 +21,8 @@
 //! (parcours caméra lent puis `passes.csv` dans `mcf/bench/results/<date>_ambiance_<scène>_<tonemap>/`), `--duree`,
 //! `--largeur`, `--hauteur`, `--position x,y` (coin de la fenêtre dès sa création : `-4000,0` = hors écran pour une
 //! mesure sur le PC d'Aroun), `--reflets ssr|aucun` (reflets écran en rendu différé + SMAA ; par défaut `ssr` dans
-//! `ny` sans `--avant`, `aucun` ailleurs : même exe pour la planche et la mesure de l'étape 4), `--lampes point|spot` (lampadaires de S2), `--clustering cpu|gpu` (tri des lumières). Capture : `MCF_CAPTURE=<chemin.png>` (après `MCF_IMAGES` images, 600 par défaut), puis
+//! `ny` sans `--avant`, `aucun` ailleurs : même exe pour la planche et la mesure de l'étape 4), `--aa smaa|taa`
+//! (avec les reflets ; SMAA par défaut), `--ssr-max <rugosité>` (début de l'effacement du SSR, 0,32), `--lampes point|spot` (lampadaires de S2), `--clustering cpu|gpu` (tri des lumières). Capture : `MCF_CAPTURE=<chemin.png>` (après `MCF_IMAGES` images, 600 par défaut), puis
 //! la démo se ferme. `--hors-ecran` : rendu dans une image, sans fenêtre (serveur sans écran : captures et
 //! contrôle des shaders, jamais de mesure de coût).
 //!
@@ -74,6 +75,11 @@ struct Args {
     position: Option<IVec2>,
     /// Reflets écran (SSR, rendu différé) et flaques. Par défaut : seulement dans `ny` sans `--avant` (étape 4).
     reflets: bool,
+    /// Avec les reflets : TAA au lieu de SMAA (`--aa taa`). Le SSR de Bevy tire ses rayons au hasard (bruit bleu)
+    /// et compte sur TAA pour lisser ce bruit : avec SMAA, le grain reste à l'image.
+    taa: bool,
+    /// Rugosité à partir de laquelle le SSR s'efface (`--ssr-max`, éteint à +0,10). 0,32 par défaut.
+    ssr_max: f32,
 }
 
 impl Args {
@@ -93,6 +99,8 @@ impl Args {
             hauteur: 1080,
             position: None,
             reflets: false,
+            taa: false,
+            ssr_max: 0.32,
         };
         let mut reflets = None;
         let mut it = std::env::args().skip(1);
@@ -146,6 +154,14 @@ impl Args {
                         autre => return Err(format!("--reflets : ssr ou aucun, pas {autre}")),
                     })
                 }
+                "--aa" => {
+                    a.taa = match valeur("--aa")?.as_str() {
+                        "taa" => true,
+                        "smaa" => false,
+                        autre => return Err(format!("--aa : smaa ou taa, pas {autre}")),
+                    }
+                }
+                "--ssr-max" => a.ssr_max = nombre::<f32>(&valeur("--ssr-max")?)?.clamp(0.0, 0.9),
                 autre => return Err(format!("option inconnue : {autre}")),
             }
         }
@@ -448,17 +464,21 @@ fn camera(mut commandes: Commands, args: Res<Args>, mut images: ResMut<Assets<Im
         camera.insert(bevy::camera::RenderTarget::Image(cible.into()));
     }
     if args.reflets {
+        // Rendu différé = pas de MSAA : SMAA par défaut (TAA écarté d'abord : traînées sur les néons qui clignotent
+        // et sur la vapeur). `--aa taa` : essai du lissage du grain du SSR.
+        if args.taa {
+            camera.insert(bevy::anti_alias::taa::TemporalAntiAliasing::default());
+        } else {
+            camera.insert(bevy::anti_alias::smaa::Smaa::default());
+        }
         camera.insert((
-            // Rendu différé = pas de MSAA : SMAA à la place (TAA écarté : traînées sur les néons qui clignotent
-            // et sur la vapeur).
             Msaa::Off,
-            bevy::anti_alias::smaa::Smaa::default(),
             bevy::pbr::ScreenSpaceReflections {
                 // Piège : par défaut, Bevy coupe le SSR sous une rugosité de 0,08, donc sur les flaques (0,03).
                 min_perceptual_roughness: 0.0..0.0,
                 // Chaussée 0,12 à 0,30 : reflets pleins ; trottoir (0,55) : taches floues de la lumière directe
                 // seulement (un reflet écran flou y coûterait sans se voir).
-                max_perceptual_roughness: 0.32..0.42,
+                max_perceptual_roughness: args.ssr_max..args.ssr_max + 0.10,
                 // Rue longue et rasante : plus de pas que par défaut (10) pour ne pas rater les enseignes.
                 linear_steps: 16,
                 // Bords de l'écran : fondu au lieu d'une coupure nette du reflet.
