@@ -49,9 +49,21 @@ New-Item -ItemType Directory -Force $env:MCF_BENCH_OUT | Out-Null
 $journal = Join-Path $Dossier "$Nom.log"
 $args_ = $Options + @('--mesure', '--duree', "$Duree", '--largeur', '1920', '--hauteur', '1080', '--position', '-4000,0')
 if (Get-Process cargo, rustc -ErrorAction SilentlyContinue) { throw 'build cargo en cours : pas de mesure' }
-$p = Start-Process -FilePath $exe -ArgumentList $args_ -WindowStyle Minimized -PassThru `
-    -RedirectStandardError $journal -RedirectStandardOutput "$journal.out" -WorkingDirectory $Dossier
-"PID $($p.Id) lancé : $($args_ -join ' ')"
+# Lancement par WMI (parent WmiPrvSE) : hors de l'arbre de Windows Terminal, donc pas de droit de premier plan
+# hérité quand le terminal est au premier plan (cas du 2026-12-11 : la démo a pris le focus, winit fait SW_SHOW).
+# ShowWindow 7 = SW_SHOWMINNOACTIVE (le 1er ShowWindow de winit le reprend) ; CreateFlags 8 = DETACHED_PROCESS.
+# EnvironmentVariables remplace tout l'environnement : on passe l'environnement complet + MCF_BENCH_OUT.
+# Pas de journal stderr / stdout dans ce mode (les CSV de mcf_bench suffisent).
+$st = ([wmiclass]'Win32_ProcessStartup').CreateInstance()
+$st.ShowWindow = 7
+$st.CreateFlags = 8
+$st.EnvironmentVariables = @(Get-ChildItem Env: | Where-Object { $_.Name -notmatch '^=' } |
+    ForEach-Object { "$($_.Name)=$($_.Value)" })
+$ligne = "`"$Exe`" " + ($args_ -join ' ')
+$cr = ([wmiclass]'Win32_Process').Create($ligne, $Dossier, $st)
+if ($cr.ReturnValue -ne 0) { throw "Win32_Process.Create : code $($cr.ReturnValue)" }
+$p = Get-Process -Id $cr.ProcessId
+"PID $($p.Id) lancé (WMI) : $($args_ -join ' ')"
 $h = [IntPtr]::Zero
 for ($i = 0; $i -lt 100 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 200; $h = [W]::Trouver([uint32]$p.Id) }
 if ($h -eq [IntPtr]::Zero) { Stop-Process -Id $p.Id -Force; throw 'fenêtre introuvable' }
