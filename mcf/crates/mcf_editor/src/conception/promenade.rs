@@ -340,10 +340,8 @@ impl PortesCarte {
             .filter_map(|b| b.modele.as_ref())
             .map(|m| (m.fiche.clone(), HashSet::new()))
             .collect();
-        let options = mcf_monde::Options {
-            racine_modeles: Some(super::modeles::dossier()),
-            ..Default::default()
-        };
+        let mut options = mcf_monde::Options::default();
+        options.racine_modeles = Some(super::modeles::dossier());
         let resultat = mcf_monde::Monde::depuis_carte(carte, &options)
             .map(|m| m.portes().to_vec())
             .map_err(|e| e.to_string());
