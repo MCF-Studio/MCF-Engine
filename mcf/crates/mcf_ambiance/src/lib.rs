@@ -2,7 +2,9 @@
 //!
 //! Soleil bas, rayons et brume (étape 2 de C-2026-12-11-LUMIERE) : [`brume`].
 //!
-//! Cycle jour / nuit (étape 3, lot 3a) : heure du monde, soleil et lune, calcul pur sans rendu ([`cycle`]).
+//! Cycle jour / nuit (étape 3) : heure du monde, soleil et lune, calcul pur sans rendu ([`cycle`], lot 3a) ;
+//! lumière des astres, ombres et exposition qui suivent l'heure ([`cycle::lumiere`], [`cycle::rendu`], lot 3b).
+//! Réglages lus dans le fichier d'ambiance ([`fichier`]).
 //!
 //! Rue mouillée (#188, étape A) : sondes de reflet posables ([`sondes`]).
 //!
@@ -18,6 +20,7 @@
 #[cfg(feature = "rendu")]
 pub mod brume;
 pub mod cycle;
+pub mod fichier;
 pub mod lumieres;
 pub mod particules;
 #[cfg(feature = "rendu")]
@@ -138,6 +141,8 @@ impl Plugin for McfAmbiancePlugin {
         sondes::construire(app);
         #[cfg(feature = "rendu")]
         brume::construire(app);
+        #[cfg(feature = "rendu")]
+        cycle::rendu::construire(app);
         #[cfg(not(feature = "rendu"))]
         let _ = app;
     }
