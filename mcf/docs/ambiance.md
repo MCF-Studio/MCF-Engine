@@ -188,7 +188,14 @@ Pièges de Bevy 0.20 (lus dans le code, voir la doc du module) :
 5. `ScatteringMedium::earth` : Mie avec absorption (3,996e-6) et diffusion (0,444e-6) inversées par rapport à
    Hillaire 2020. `milieu_terre` les remet dans l'ordre.
 
-État : code et scènes écrits (commit b4ffbc0ae). Captures llvmpipe avant / après et coût GPU : à venir.
+État (2026-12-11) : serveur 36 tests OK, clippy `-D warnings` propre. Planche llvmpipe avant / après :
+`I:\Aa_MCF_Studio\serveur-build-sauvegarde\sorties\jour\planche-etape2-v1.png` (images `aube-*-v2`, `ville-*-v4`).
+Vu : rayons nets entre les troncs, contre-jour doré, ciel du couchant, rivière qui reflète le ciel. Tonemap :
+Tony gardé (AgX plus terne sur ces vues, `*-apres-agx-v2.png`). **Limites honnêtes** : la vallée brumeuse se voit
+peu derrière les troncs (aube) ; les rayons des tours dans la brume restent discrets (ville) ; brume à l'ombre
+sombre (piège 2) ; blocs = repères, pas des modèles. **Coût GPU : pas mesuré** (créneau de Boss, `mesurer-discret.ps1`).
+Pistes ensuite : `[bevy-patch]` mesuré de la lumière ambiante de la brume (ciel × exposition × densité) et de
+l'atténuation par la boîte (piège 1), pour une brume claire à l'ombre et des boîtes de toute taille.
 
 ### Étape 3 : cycle jour / nuit (demande d'Aroun, 2026-12-11 ; après l'étape 2 et la vitrine d'Alavak)
 
