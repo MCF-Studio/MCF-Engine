@@ -20,6 +20,11 @@
 //! la sonde) montre la scène dans la direction `rotation × échelle × d`, ce que le shader attend. Une boîte très
 //! allongée (rapport > 3) étire les texels : poser plusieurs sondes le long d'une longue rue.
 //!
+//! Spéculaire seulement par défaut ([`SondeReflet::diffus`] = faux) : l'éclairage diffus d'un cube est celui reçu
+//! AU POINT DE CAPTURE. Près d'une lanterne ou d'une enseigne, il éclaire toute la boîte comme en plein jour (vu
+//! dans `ny` : façades blanchies, taches projetées par la parallaxe). Le diffus vient alors de la lumière ambiante,
+//! comme sans sonde ; un vrai éclairage indirect demande des volumes d'irradiance (autre chantier).
+//!
 //! Limites acceptées (décision de Boss) : pas de reflet de ce qui bouge (capture figée), recapture seulement si la
 //! sonde change ([`SondeReflet`] ou sa position).
 
@@ -27,7 +32,7 @@ use bevy::camera::{CameraProjection, Exposure, Hdr, RenderTarget, SubCameraView}
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::light::{GeneratedEnvironmentMapLight, LightProbe};
-use bevy::math::Vec3A;
+use bevy::math::{ops, Vec3A};
 use bevy::pbr::generate::{
     downsampling_system, filtering_system, GeneratorBindGroups, GeneratorPipelines, RenderEnvironmentMap,
 };
@@ -75,6 +80,8 @@ pub struct SondeReflet {
     pub ev100: f32,
     /// Distance de vue des caméras de capture (m).
     pub portee: f32,
+    /// Garder aussi l'éclairage diffus du cube (faux par défaut : voir la doc du module).
+    pub diffus: bool,
 }
 
 impl Default for SondeReflet {
@@ -83,6 +90,7 @@ impl Default for SondeReflet {
             resolution: 256,
             ev100: 4.0,
             portee: 1000.0,
+            diffus: false,
         }
     }
 }
@@ -104,7 +112,7 @@ impl SondeReflet {
         } else {
             4.0
         };
-        1.2 * ev.exp2()
+        1.2 * ops::exp2(ev)
     }
 }
 
@@ -168,7 +176,7 @@ pub fn parametres_face(echelle: Vec3, i: usize) -> Option<(f32, f32)> {
     // Axes de la caméra, alignés sur ceux de la sonde : l'échelle « vue » par chaque axe.
     let le_long = |axe: Vec3| (rotation * axe).abs().dot(echelle);
     let (sx, sy, sz) = (le_long(Vec3::X), le_long(Vec3::Y), le_long(Vec3::Z));
-    Some((2.0 * (sy / sz).atan(), sx / sy))
+    Some((2.0 * ops::atan(sy / sz), sx / sy))
 }
 
 /// Projection d'une face : perspective fixe, que Bevy ne recalcule pas d'après la taille de l'image (le rapport
@@ -380,9 +388,11 @@ fn lancer_captures(
 fn avancer_captures(
     mut commandes: Commands,
     retour: Res<RetourSondes>,
-    mut sondes: Query<(Entity, &SondeReflet, &mut EtatSonde)>,
+    mut images: ResMut<Assets<Image>>,
+    mut cube_noir: Local<Option<Handle<Image>>>,
+    mut sondes: Query<(Entity, &SondeReflet, &mut EtatSonde, Option<&mut EnvironmentMapLight>)>,
 ) {
-    for (sonde, reglage, mut etat) in &mut sondes {
+    for (sonde, reglage, mut etat, carte_env) in &mut sondes {
         etat.images = etat.images.saturating_add(1);
         let vu = retour.avec(|carte| carte.get(&sonde).copied()).unwrap_or_default();
         match &etat.phase {
@@ -424,6 +434,15 @@ fn avancer_captures(
                 }
                 // Le filtre s'arrête ; l'EnvironmentMapLight qu'il a posée reste (images déjà filtrées).
                 commandes.entity(sonde).remove::<GeneratedEnvironmentMapLight>();
+                if !reglage.diffus
+                    && let Some(mut carte_env) = carte_env
+                {
+                    // Cube noir 1 × 1 partagé : plus de diffus venant de la sonde (l'irradiance filtrée est libérée).
+                    let noir = cube_noir.get_or_insert_with(|| {
+                        EnvironmentMapLight::solid_color(&mut images, Color::BLACK).diffuse_map
+                    });
+                    carte_env.diffuse_map = noir.clone();
+                }
                 retour.avec(|carte| carte.remove(&sonde));
                 etat.phase = Phase::Prete;
                 info!("sonde de reflet {sonde} prête ({} images de filtrage)", etat.images);
