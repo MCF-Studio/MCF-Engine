@@ -1,6 +1,27 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 11 h 10, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 11 h 35, heure du PC)
 
-## 2026-12-11, ≈ 11 h 10 — Engine — À LIRE EN PREMIER
+## 2026-12-11, ≈ 11 h 35 — Engine — À LIRE EN PREMIER
+
+- **Point (3) brume ≤ 1,5 ms : code fait, coût GPU PAS mesuré.** Branche `ambiance/brume-budget` (worktree
+  `G:\MCF-Engine-wt\brume`, depuis `origin/main`, hors pile), poussée, **pas de PR encore**. Commits :
+  a300f232f `[bevy-patch]` A (marche des lampes ponctuelles sautée sans lampe ponctuelle volumétrique ;
+  transmittance du soleil interpolée), 2bb1adbaf `[bevy-patch]` B (`VolumetricFogHalfResolution`, texture
+  Rgba16Float + `volumetric_fog_upsample.wesl`), 6f5024f08 démo `--brume-demi`, 640749097 doc (ambiance.md).
+- Preuves serveur (arbre de 6f5024f08) : rustfmt de mes fichiers OK, clippy `--no-deps -p bevy_pbr -p bevy_light`
+  OK, clippy mcf_ambiance (2 variantes) OK, fmt mcf OK, 36 tests OK. Planche llvmpipe :
+  `I:\Aa_MCF_Studio\serveur-build-sauvegarde\sorties\brume\planche-brume-budget.png` (A = main à 3/255 près ; B =
+  écart moyen 0,06/255).
+- Exe croisés (SHA-256 contrôlés, aucune DLL mingw) : `I:\cargo-cibles\brume-budget\demo_ambiance-main-33d9ad68b.exe`
+  (avant) et `demo_ambiance-brume-6f5024f08.exe` (après). **Créneau GPU demandé à Boss (11 h 30), pas de réponse.**
+- Au signal de Boss : `mesurer-discret.ps1` (worktree brume), 8 mesures : aube / ville × {main, brume plein,
+  brume `--brume-demi`, brume `--brume-demi --pas-brume 32`} ; lire `volumetric_lighting` (moyenne, p99) dans
+  `passes.csv`. Puis : chiffres dans les messages des 2 commits `[bevy-patch]` (rebase, push forcé de la branche),
+  ambiance.md, PR vers main, compte rendu à Boss.
+- Pièges : `cargo fmt -p bevy_pbr --check` et `cargo clippy -p bevy_pbr` échouent en amont (rustfmt / clippy plus
+  récents sur `mesh.rs`, `bevy_ecs`) → `rustfmt --edition 2024 --check <mes fichiers>` et `clippy --no-deps`.
+  Python : numpy est dans le site utilisateur (ne pas lancer `python -I`).
+
+## 2026-12-11, ≈ 11 h 10 — Engine
 
 - **Nuit lisible FAITE DANS #197** (retour de Boss : nuit hors ville noire). Sommet `ambiance/cycle-3d` =
   21a911552 (code 1fb2b88fc + format / doc). Pile #193 → #194 → #195 → #197, **rien de fusionné**.
