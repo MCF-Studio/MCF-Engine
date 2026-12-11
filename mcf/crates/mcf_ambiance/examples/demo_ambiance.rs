@@ -903,8 +903,7 @@ fn scene_new_york(
         Transform::from_xyz(0.0, 0.0, centre_z),
     ));
     let trottoir = maillages.add(Cuboid::new(TROTTOIR, 0.15, LONGUEUR));
-    // Trottoir à peine humide : à 0,3, le reflet de la sphère des lumières de vitrine faisait une tache ronde
-    // (sans le reflet de la vitrine elle-même, qui viendra avec les reflets de la chaussée).
+    // Trottoir à peine humide (rugosité 0,55) : plus lisse, il reflète les lumières de vitrine en taches rondes.
     let mat_trottoir = materiaux.add(StandardMaterial {
         base_color: Color::srgb(0.30, 0.30, 0.31),
         perceptual_roughness: 0.55,
@@ -1080,15 +1079,20 @@ fn scene_new_york(
                 ));
                 if vitrines_eclairees < 8 {
                     vitrines_eclairees += 1;
+                    // Lumière DANS la boutique (0,3 m derrière la vitre, en haut de la vitrine), petite sphère.
+                    // Avant : sphère de 0,5 m à 0,8 m devant la vitre ; la chaussée mouillée (rugosité 0,12)
+                    // reflétait cette sphère invisible en un disque net, sans lien avec la vitrine. Ici, le reflet
+                    // tombe là où tomberait celui de la vitrine, et il est petit. La façade n'est pas éclairée
+                    // (lumière derrière son plan) ; sans ombres, la lumière traverse le bloc de l'immeuble.
                     let mut l = commandes.spawn((
                         PointLight {
                             intensity: 900.0,
                             range: 9.0,
-                            radius: 0.5,
+                            radius: 0.12,
                             color: Color::srgb(1.0, 0.80, 0.58),
                             ..default()
                         },
-                        Transform::from_translation(p - Vec3::X * cote * 0.8),
+                        Transform::from_translation(p + Vec3::new(cote * 0.3, 0.8, 0.0)),
                     ));
                     if !avant {
                         l.insert(LumiereLocale::new(900.0).fondu(45.0, 70.0));
