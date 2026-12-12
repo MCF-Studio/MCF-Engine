@@ -1,6 +1,6 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-12, ≈ 11 h 50, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-12, ≈ 12 h 25, heure du PC)
 
-## 2026-12-12, 11 h 50 — C-2026-12-12-E1 : PILE #193-#199 FUSIONNÉE, 3 PR OUVERTES (À LIRE EN PREMIER)
+## 2026-12-12, 12 h 25 — C-2026-12-12-E1 FAIT : PILE #193-#199 FUSIONNÉE, #200 À #202 CI VERTE (À LIRE EN PREMIER)
 
 - Pile fusionnée en merge commit, dans l'ordre de Boss : #196 (b652e3812), #193 (8f8fcd858), #194 (bf562d604),
   #195 (4aa408dcc), #197 (305abfd13), #198 (502ca7373), #199 (dfc93192c). **main = dfc93192c**. Base des PR
@@ -20,7 +20,15 @@
     Après la fusion de #201 : base de #202 sur main.
 - Aucun cargo local (créneau PC à Game). Exe 3 (b018b685e) posé, densité par défaut 0,5 dedans : la valeur 0,4
   sera dans le prochain exe.
-- Prochaine action : CI verte de #200, #201, #202 → compte rendu à Boss ; fusion (ordre #200, #201, #202) seulement sur sa décision.
+- 1re CI de #201 et #202 : échec à l'étape Format seulement (`qualite.rs` : appel en chaîne d'un test ;
+  `heure.rs` : liste des systèmes, l'« écart rustfmt ancien » noté le 11/12). Commit ac2658cdb (rustfmt sur
+  `ambiance/cycle-3e`), `ambiance/brume-densite` rebasée dessus (range-diff identique, tête b9292db18).
+- **CI verte** : #200 (17 min 43), #201 (17 min 38), #202 (15 min 14), `cargo deny` OK partout.
+- #203 : cette passation + `ROADMAP.md` (doc seulement), ouverte, pas fusionnée.
+- Piège : vérifier le format avant de pousser sans cargo : `rustfmt --check --edition 2024 --config-path
+  mcf/rustfmt.toml <fichiers>` (formateur seul, pas un build ; sur `main.rs`/`lib.rs` il couvre la crate).
+- Prochaine action : fusion #200, puis #201, puis base de #202 sur main et fusion, seulement sur décision de Boss.
+  Ensuite : nouvel exe (densité 0,4) au créneau de Boss ; mesure des sondes (en pause) ; lot 3f.
 
 ## 2026-12-11, 23 h 55 — PLANCHE DES DENSITÉS FAITE, envoyée à Boss (À LIRE EN PREMIER)
 
