@@ -1,6 +1,6 @@
 # Ensembles d'objets : créer dans Scènes, poser sur la carte
 
-État : **spec, à valider par Boss avant le code** (consigne C-2026-12-12-E4, point 6, 2026-12-12).
+État : **spec validée par Boss le 2026-12-12** (consigne C-2026-12-12-E4, point 6). Code : étapes E1 à E6.
 
 ## But (note d'Aroun dans `todo.md`)
 
@@ -60,8 +60,8 @@ et l'onglet Scènes ne pourrait pas l'éditer.
   `groupe`. Donc, comme pour les fondations : « Publier sur le jeu » refuse une carte avec des groupes tant que le
   jeu n'a pas monté le moteur (message clair), et Boss prévient Game à la fusion de E5.
 
-Lien vivant (modifier l'ensemble met à jour toutes les poses) : **pas en v1**. Il demande un contrat de carte
-nouveau et une lecture côté jeu. À rouvrir si Aroun le demande.
+Lien vivant (modifier l'ensemble met à jour toutes les poses) : **v2** (décision de Boss). Il demande un contrat
+de carte nouveau et une lecture côté jeu.
 
 Contenu d'un ensemble posable sur la carte, v1 :
 
@@ -72,7 +72,8 @@ Contenu d'un ensemble posable sur la carte, v1 :
 | lumière, caméra, collision seule | ignorée, avec un compte dans le message (« 2 lumières ignorées ») |
 | modèle absent de la bibliothèque | ensemble refusé, message avec l'identifiant |
 
-Bâtiments modélisés dans un ensemble (station-service = bâtiment + pompes) : **v2**. Il faut une entité de scène
+Bâtiments modélisés dans un ensemble (station-service = bâtiment + pompes, « bâtiment + décor autour », le cas
+d'usage d'Aroun) : **étape E6, juste après F2 des fondations** (décision de Boss). Il faut une entité de scène
 « fiche du catalogue », absente de `mcf_scene` aujourd'hui.
 
 ## Permissions
@@ -96,6 +97,8 @@ devient un identifiant de scène validé par `mcf_scene` (caractères permis, lo
 3. **E3** : onglet Scènes : gizmo, Ctrl+Z, pose au sol, dossier Ensembles (après essai à l'écran au créneau).
 4. **E4** : onglet « Ensembles » de la bibliothèque de la carte, aperçu fantôme, pose en une étape d'historique.
 5. **E5** : champ `groupe`, sélection du groupe, « Dissocier ».
+6. **E6** (juste après F2 des fondations) : bâtiments modélisés dans un ensemble.
+7. v2 : lien vivant.
 
 ## Critère de fin
 
@@ -103,8 +106,7 @@ Aroun crée une terrasse de café de 10 objets depuis la carte, la retouche dans
 3 fois sur une pente : chaque objet est au sol, Ctrl+Z retire une pose entière, un clic sélectionne le groupe
 (captures au créneau, tests de la conversion).
 
-## Questions pour Boss
+## Décisions de Boss (2026-12-12)
 
-1. Valider « prefab de `mcf_scene` » comme format des ensembles, et la pose en copies dépliées (pas de lien vivant
-   en v1).
-2. Bâtiments dans les ensembles : en v2 (proposé), ou nécessaire dès v1 ?
+1. Format prefab `mcf_scene`, pose en copies dépliées. Lien vivant en v2.
+2. Bâtiments dans les ensembles : étape E6, juste après F2 des fondations.
