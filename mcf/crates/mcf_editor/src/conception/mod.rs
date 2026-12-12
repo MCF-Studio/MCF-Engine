@@ -35,6 +35,7 @@ mod paysage;
 mod pilotage;
 mod pose_ligne;
 mod promenade;
+mod publication;
 mod raccourcis;
 mod references;
 mod releve;
@@ -446,6 +447,8 @@ pub struct Edition {
     pub nouvelle_taille: f64,
     /// Autoriser le remplacement d'un export existant.
     pub ecraser_export: bool,
+    /// « Publier sur le jeu » (étape Exporter) : dépôt du jeu, état du fil de fond.
+    pub publication: publication::Publication,
     /// Bâtiments en conflit avec une emprise (recalculé avec la scène).
     pub conflits: Vec<Id>,
     /// Durée du dernier recalcul de la scène (ms), pour les budgets du §12.
@@ -559,6 +562,7 @@ impl Default for Edition {
             nouveau_nom: "ma_carte".into(),
             nouvelle_taille: 1536.0,
             ecraser_export: false,
+            publication: publication::Publication::default(),
             conflits: Vec::new(),
             duree_scene_ms: 0.0,
             plan_pinceau: None,

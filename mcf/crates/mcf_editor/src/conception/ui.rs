@@ -1939,6 +1939,9 @@ fn pose(
 }
 
 fn etape_export(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition) {
+    theme::titre_section(ui, "Publier sur le jeu", None);
+    super::publication::panneau(ui, projet, edition);
+    ui.separator();
     theme::titre_section(ui, "Aperçu (PNG, ≤ 2048 px)", None);
     ui.horizontal_wrapped(|ui| {
         for (s, nom) in [(StylePlan::Complet, "Plan stylisé"), (StylePlan::Jeu, "Minimap")] {
