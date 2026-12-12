@@ -21,6 +21,7 @@ mod commun;
 mod decor;
 pub mod distances;
 mod eau;
+pub mod fondations;
 pub mod glb;
 mod marqueurs;
 mod modeles;
