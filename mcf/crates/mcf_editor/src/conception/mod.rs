@@ -21,6 +21,7 @@ mod depart;
 mod distant;
 mod fichiers;
 mod gizmo;
+mod heure;
 mod marqueurs;
 #[cfg(feature = "mesures")]
 pub(crate) mod mesure_terrain;
@@ -719,6 +720,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         depart::DepartPlugin,
         semblables::SemblablesPlugin,
         pose_ligne::PoseLignePlugin,
+        heure::HeurePlugin,
     ))
     .add_systems(
         OnEnter(crate::moteur::Module::Carte),
@@ -778,6 +780,9 @@ fn preparer(mut commands: Commands, mut milieux: ResMut<Assets<ScatteringMedium>
     let (a, b) = projet.carte.manifeste.bornes();
     let cote = (b[0] - a[0]).max(b[1] - a[1]) as f32;
     commands.spawn((
+        Name::new("Soleil"),
+        // Soleil fixe, sauf quand le cycle jour / nuit est actif (`heure`).
+        heure::SoleilEditeur,
         DirectionalLight {
             illuminance: lux::RAW_SUNLIGHT,
             shadow_maps_enabled: true,

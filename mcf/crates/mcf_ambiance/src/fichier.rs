@@ -235,6 +235,27 @@ fn valider_lumiere(l: &ReglagesLumiereCycle) -> Result<(), ErreurFichier> {
         0.0,
         1.0,
     )?;
+    borne(
+        "lumiere_cycle.exposant_phase_lune",
+        l.exposant_phase_lune,
+        0.0,
+        1.0,
+    )?;
+    borne("lumiere_cycle.ciel_nuit_cd_m2", l.ciel_nuit_cd_m2, 0.0, 100.0)?;
+    borne("lumiere_cycle.ciel_lune_cd_m2", l.ciel_lune_cd_m2, 0.0, 100.0)?;
+    couleur("lumiere_cycle.ciel_nuit_couleur_srgb", l.ciel_nuit_couleur_srgb)?;
+    if l.ciel_nuit_couleur_srgb.iter().all(|c| *c == 0.0) {
+        return Err(invalide(
+            "lumiere_cycle.ciel_nuit_couleur_srgb",
+            "noire : seule la teinte compte, la force vient de ciel_nuit_cd_m2".to_owned(),
+        ));
+    }
+    borne(
+        "lumiere_cycle.ev100_nuit_lisible",
+        l.ev100_nuit_lisible,
+        EV100_MIN,
+        EV100_MAX,
+    )?;
     courbe("lumiere_cycle.courbe_sans_ciel", &l.courbe_sans_ciel, |p| {
         p.hauteur_deg
     })?;
@@ -416,7 +437,7 @@ mod tests {
             "cycle.phase_lune_origine"
         );
         assert_eq!(
-            champ_refuse(&modifie("\"lune_lux\": 3.0", "\"lune_lux\": -1.0")),
+            champ_refuse(&modifie("\"lune_lux\": 8.0", "\"lune_lux\": -1.0")),
             "lumiere_cycle.lune_lux"
         );
         assert_eq!(
@@ -429,6 +450,31 @@ mod tests {
         assert_eq!(
             champ_refuse(&modifie("\"ev100\": 15.0", "\"ev100\": 40.0")),
             "lumiere_cycle.exposition[8].ev100"
+        );
+        assert_eq!(
+            champ_refuse(&modifie("\"ciel_nuit_cd_m2\": 2.5", "\"ciel_nuit_cd_m2\": 101.0")),
+            "lumiere_cycle.ciel_nuit_cd_m2"
+        );
+        assert_eq!(
+            champ_refuse(&modifie(
+                "\"ciel_nuit_couleur_srgb\": [0.6, 0.7, 1.0]",
+                "\"ciel_nuit_couleur_srgb\": [0.0, 0.0, 0.0]"
+            )),
+            "lumiere_cycle.ciel_nuit_couleur_srgb"
+        );
+        assert_eq!(
+            champ_refuse(&modifie(
+                "\"exposant_phase_lune\": 0.5",
+                "\"exposant_phase_lune\": 2.0"
+            )),
+            "lumiere_cycle.exposant_phase_lune"
+        );
+        assert_eq!(
+            champ_refuse(&modifie(
+                "\"ev100_nuit_lisible\": 3.0",
+                "\"ev100_nuit_lisible\": -7.0"
+            )),
+            "lumiere_cycle.ev100_nuit_lisible"
         );
         assert_eq!(
             champ_refuse(&modifie("\"nombre\": 4000", "\"nombre\": 20001")),

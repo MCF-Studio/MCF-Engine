@@ -23,6 +23,11 @@ use std::collections::HashMap;
 
 use bevy::{camera::visibility::RenderLayers, light::light_consts::lux, prelude::*};
 use bevy_egui::{EguiContexts, egui};
+use mcf_ambiance::cycle::{
+    EtatCycle, ReglagesCycle,
+    lumiere::ReglagesLumiereCycle,
+    rendu::{LuneDuCycle, SoleilDuCycle},
+};
 use mcf_meteo::{
     ChangerMeteo, EtatMeteo, McfMateriauMeteoPlugin, McfMeteoPlugin, McfNuagesPlugin, McfOceanPlugin,
     McfPrecipitationsPlugin, Ocean, PresetMeteo, SurfacesMeteo, TransitionMeteo,
@@ -255,12 +260,25 @@ fn synchroniser_ocean(
     }
 }
 
-/// Le soleil faiblit sous les nuages (l'exposition de la caméra reste celle du plein jour : la scène s'assombrit).
-fn soleil(etat: Res<EtatMeteo>, mut soleils: Query<&mut DirectionalLight>) {
+/// Le soleil faiblit sous les nuages (l'exposition de la caméra ne suit pas la météo : la scène s'assombrit).
+/// Les forces du soleil et de la lune du cycle jour / nuit (`ReglagesLumiereCycle`) suivent aussi : le cycle les
+/// applique quand il est actif. Les lumières du cycle (`SoleilDuCycle`, `LuneDuCycle`) ne sont jamais écrites ici.
+#[allow(clippy::type_complexity)]
+fn soleil(
+    etat: Res<EtatMeteo>,
+    mut reglages: ResMut<ReglagesLumiereCycle>,
+    mut soleils: Query<&mut DirectionalLight, (Without<SoleilDuCycle>, Without<LuneDuCycle>)>,
+) {
     if !etat.is_changed() {
         return;
     }
-    let voulue = lux::RAW_SUNLIGHT * (0.12 + 0.88 * etat.intensite_soleil.clamp(0.0, 1.0));
+    let facteur = 0.12 + 0.88 * etat.intensite_soleil.clamp(0.0, 1.0);
+    let voulue = lux::RAW_SUNLIGHT * facteur;
+    let lune = ReglagesLumiereCycle::default().lune_lux * facteur;
+    if (reglages.soleil_lux - voulue).abs() > 1.0 || (reglages.lune_lux - lune).abs() > 0.01 {
+        reglages.soleil_lux = voulue;
+        reglages.lune_lux = lune;
+    }
     for mut s in &mut soleils {
         if (s.illuminance - voulue).abs() > 1.0 {
             s.illuminance = voulue;
@@ -340,10 +358,14 @@ fn rafraichir_materiaux(
     }
 }
 
-/// Fenêtre « Météo » (ouverte depuis la barre du haut).
+/// Fenêtre « Météo » (ouverte depuis la barre du haut), avec la section « Heure du jour » (`super::heure`).
+#[allow(clippy::too_many_arguments)]
 pub fn fenetre(
     mut contexts: EguiContexts,
     mut panneau: ResMut<PanneauMeteo>,
+    mut heure: ResMut<super::heure::PanneauHeure>,
+    cycle: Res<ReglagesCycle>,
+    etat_cycle: Option<Res<EtatCycle>>,
     etat: Res<EtatMeteo>,
     transition: Res<TransitionMeteo>,
     surfaces: Res<SurfacesMeteo>,
@@ -364,6 +386,14 @@ pub fn fenetre(
         .default_width(300.0)
         .default_pos([420.0, 80.0])
         .show(ctx, |ui| {
+            // Sur une copie : le panneau ne passe pour « changé » que si une valeur change vraiment (pas à chaque
+            // image où la fenêtre est ouverte).
+            let mut copie = heure.clone();
+            super::heure::section(ui, &mut copie, &cycle, etat_cycle.as_deref());
+            if copie != *heure {
+                *heure = copie;
+            }
+            ui.separator();
             ui.label(egui::RichText::new("Préréglages").strong());
             ui.horizontal_wrapped(|ui| {
                 for (touche, p) in TOUCHES {

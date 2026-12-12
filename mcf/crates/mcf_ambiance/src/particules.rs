@@ -425,6 +425,22 @@ pub fn luminance(eclairement: f32, ambiante: f32) -> f32 {
     (e * (0.5 + 0.2)) / std::f32::consts::PI + a
 }
 
+/// Part d'une lumière directionnelle qui atteint les particules, selon le sens où elle éclaire (`vers`, unitaire) :
+/// 1 quand elle vient d'au moins 2° au-dessus de l'horizon, 0 quand elle vient d'au moins 2° en dessous, transition
+/// douce entre les deux. Le soleil du cycle jour / nuit garde son éclairement sous l'horizon (il éclaire le ciel du
+/// crépuscule, et l'atmosphère de Bevy le filtre sur les surfaces) : sans cette part, la vapeur brillait en
+/// plein soleil la nuit.
+pub fn part_au_dessus_horizon(vers: Vec3) -> f32 {
+    if !vers.is_finite() {
+        return 0.0;
+    }
+    // Hauteur de la source : la lumière descend (vers.y < 0) quand la source est au-dessus de l'horizon.
+    let sinus = (-vers.y).clamp(-1.0, 1.0);
+    let bord = bevy::math::ops::sin(2.0_f32.to_radians());
+    let t = ((sinus + bord) / (2.0 * bord)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// Facteur de distance pour le tri : tiré à part pour être testé.
 #[cfg_attr(not(feature = "rendu"), allow(dead_code))]
 fn profondeur(camera: Vec3, avant: Vec3, p: Vec3) -> f32 {
@@ -673,7 +689,7 @@ mod rendu {
         reglages: Res<ReglagesParticules>,
         porteur: Option<Res<PorteurParticules>>,
         cameras: Query<(&Camera, &GlobalTransform, &Projection)>,
-        lumieres: Query<&DirectionalLight>,
+        lumieres: Query<(&DirectionalLight, &GlobalTransform)>,
         ambiante: Option<Res<GlobalAmbientLight>>,
         mut tampons: ResMut<TamponsParticules>,
         mut maillages: ResMut<Assets<Mesh>>,
@@ -752,7 +768,10 @@ mod rendu {
         *ecrites = n;
         mesures.maillage_ms = debut.elapsed().as_secs_f32() * 1000.0;
         // Éclairage : mis à jour seulement s'il change de plus de 2 % (pas de matériau réécrit à chaque image).
-        let eclairement = lumieres.iter().map(|l| l.illuminance).fold(0.0, f32::max);
+        let eclairement = lumieres
+            .iter()
+            .map(|(l, g)| l.illuminance * part_au_dessus_horizon(g.forward().as_vec3()))
+            .fold(0.0, f32::max);
         let uniformes = UniformesParticules {
             lumiere: Vec3::splat(luminance(eclairement, ambiante.map_or(0.0, |a| a.brightness))),
             douceur: reglages.douceur_m.max(0.01),
@@ -778,6 +797,23 @@ mod tests {
         let mut r = ReserveParticules::default();
         let id = r.enregistrer(Prereglage::default()).expect("place libre");
         (r, id)
+    }
+
+    #[test]
+    fn soleil_sous_l_horizon_n_eclaire_pas_la_vapeur() {
+        let vers = |hauteur_deg: f32| {
+            let h = hauteur_deg.to_radians();
+            // Lumière qui vient du sud à cette hauteur : elle part vers le nord et descend si h > 0.
+            Vec3::new(0.0, -bevy::math::ops::sin(h), -bevy::math::ops::cos(h))
+        };
+        assert_eq!(part_au_dessus_horizon(vers(38.0)), 1.0);
+        assert_eq!(part_au_dessus_horizon(vers(2.0)), 1.0);
+        assert!((part_au_dessus_horizon(vers(0.0)) - 0.5).abs() < 1e-4);
+        assert_eq!(part_au_dessus_horizon(vers(-2.0)), 0.0);
+        assert_eq!(part_au_dessus_horizon(vers(-25.0)), 0.0);
+        // Lumière fixe de nuit (0,05 lux qui descend presque à la verticale) : comptée entière.
+        assert_eq!(part_au_dessus_horizon(Vec3::NEG_Y), 1.0);
+        assert_eq!(part_au_dessus_horizon(Vec3::NAN), 0.0);
     }
 
     #[test]
