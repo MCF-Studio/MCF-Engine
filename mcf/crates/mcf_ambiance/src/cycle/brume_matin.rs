@@ -87,6 +87,23 @@ pub fn facteur_brume_matin(
     (maximum * formation * dissipation).clamp(0.0, maximum)
 }
 
+/// Vent à 10 m (m/s) sous lequel la brume du matin garde toute sa densité : l'air calme laisse la brume de
+/// rayonnement se former.
+pub const VENT_CALME_M_S: f32 = 3.0;
+/// Vent à 10 m (m/s) au-delà duquel le brassage de l'air a dissipé la brume du matin.
+pub const VENT_DISSIPE_M_S: f32 = 10.0;
+
+/// Facteur de la météo sur la brume du matin, dans [0, 1] : 1 par air calme, décroissance lisse entre
+/// [`VENT_CALME_M_S`] et [`VENT_DISSIPE_M_S`], moitié moins sous des précipitations pleines (la pluie lave la
+/// brume). À multiplier par [`facteur_brume_matin`]. Calcul pur, sans dépendance à `mcf_meteo` (le jeu et
+/// l'éditeur passent `EtatMeteo::vent_vitesse` et `EtatMeteo::precipitations`). Valeurs non finies : air calme, sec.
+pub fn facteur_meteo_brume(vent_m_s: f32, precipitations: f32) -> f32 {
+    let vent = finie_ou(vent_m_s, 0.0).max(0.0);
+    let pluie = finie_ou(precipitations, 0.0).clamp(0.0, 1.0);
+    let brassage = lisse(VENT_CALME_M_S, VENT_DISSIPE_M_S, vent);
+    ((1.0 - brassage) * (1.0 - 0.5 * pluie)).clamp(0.0, 1.0)
+}
+
 #[cfg(feature = "rendu")]
 pub use rendu::BrumeDuMatin;
 
@@ -316,6 +333,40 @@ mod tests {
         // se dissipe déjà à 6 h.
         assert_eq!(f(355, 7.0), 1.0);
         assert!(f(172, 6.0) < 0.6, "{}", f(172, 6.0));
+    }
+
+    #[test]
+    fn la_meteo_dissipe_la_brume() {
+        assert_eq!(facteur_meteo_brume(0.0, 0.0), 1.0);
+        assert_eq!(facteur_meteo_brume(VENT_CALME_M_S, 0.0), 1.0);
+        // Préréglages de `mcf_meteo` : Clair (vent 5 m/s) ≈ 0,8 ; Nuageux (9 m/s) presque rien.
+        let clair = facteur_meteo_brume(5.0, 0.0);
+        assert!(clair > 0.75 && clair < 0.85, "{clair}");
+        let nuageux = facteur_meteo_brume(9.0, 0.0);
+        assert!(nuageux > 0.0 && nuageux < 0.1, "{nuageux}");
+        assert_eq!(facteur_meteo_brume(VENT_DISSIPE_M_S, 0.0), 0.0);
+        assert_eq!(facteur_meteo_brume(25.0, 1.0), 0.0);
+        assert_eq!(facteur_meteo_brume(1.0, 1.0), 0.5);
+        // Décroît avec le vent, sans saut.
+        let mut avant = 1.0;
+        for i in 0..=120 {
+            let x = facteur_meteo_brume(i as f32 * 0.1, 0.0);
+            assert!(
+                x <= avant && avant - x < 0.03,
+                "vent {} : {avant} → {x}",
+                i as f32 * 0.1
+            );
+            avant = x;
+        }
+        for (v, p) in [
+            (f32::NAN, f32::NAN),
+            (f32::INFINITY, 0.0),
+            (-5.0, -1.0),
+            (0.0, 7.0),
+        ] {
+            let x = facteur_meteo_brume(v, p);
+            assert!(x.is_finite() && (0.0..=1.0).contains(&x), "{v} {p} → {x}");
+        }
     }
 
     #[test]

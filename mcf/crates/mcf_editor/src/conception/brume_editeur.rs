@@ -5,9 +5,13 @@
 //!   défaut) et marque la caméra 3D ([`CameraAmbiance`]) et le soleil de l'éditeur ([`SoleilAmbiance`]). Le moteur
 //!   (`mcf_ambiance::qualite`) pose et retire la brume de la caméra et les rayons du soleil ;
 //! - [`nappe`] pose en Haut une nappe de brume du matin ([`BrumeDuMatin`], texture de vallée qui dérive) de
-//!   [`COTE_NAPPE_M`] m autour de la caméra 3D, posée sur le sol (ou sur l'eau) sous la caméra. Elle suit la caméra
-//!   par sauts de [`RECENTRAGE_NAPPE_M`] m ; le décalage de la texture compense le saut (même nappe au même endroit
-//!   du monde). En Bas, la nappe est retirée.
+//!   [`COTE_NAPPE_M`] m autour de la caméra 3D, posée sur le sol (ou sur l'eau) sous son centre. Elle suit la
+//!   caméra par sauts de [`RECENTRAGE_NAPPE_M`] m ; le décalage de la texture compense le saut (même nappe au même
+//!   endroit du monde). La boîte reste **dans les bornes de la carte** ([`boite_dans_carte`]) : pas de brume
+//!   au-dessus du vide, hors du bord. En Bas, la nappe est retirée.
+//! - Densité ([`densite_nappe`]) : curseur « densité de la brume » du panneau (relative à la nappe de la démo
+//!   `aube`) × facteur de la météo ([`facteur_meteo_brume`] : vent, précipitations). L'heure s'y ajoute dans le
+//!   moteur ([`BrumeDuMatin`] : formation la nuit, dissipation après le lever).
 //!
 //! Une seule boîte (pas de grille) : Bevy marche chaque `FogVolume` à part, et une grande boîte s'assombrit
 //! (piège 1 de `mcf_ambiance::brume`, compensé). La brume n'est éclairée que dans les cascades du soleil (4 km au
@@ -16,23 +20,26 @@
 use bevy::light::FogVolume;
 use bevy::prelude::*;
 use mcf_ambiance::brume::{self, BrumeDerivante, ProfilBrume};
-use mcf_ambiance::cycle::brume_matin::BrumeDuMatin;
+use mcf_ambiance::cycle::brume_matin::{BrumeDuMatin, facteur_meteo_brume};
 use mcf_ambiance::qualite::{CameraAmbiance, QualiteAmbiance, SoleilAmbiance};
+use mcf_meteo::EtatMeteo;
 
 use super::Projet;
 use super::camera::Vue;
-use super::heure::{PanneauHeure, SoleilEditeur};
+use super::heure::{DENSITE_BRUME_MAX, PanneauHeure, SoleilEditeur};
 
-/// Côté de la nappe (m).
+/// Côté de la nappe (m), réduit à la taille de la carte si elle est plus petite.
 pub const COTE_NAPPE_M: f32 = 800.0;
 /// Hauteur de la boîte de la nappe (m) : la densité décroît vers le haut et s'annule au plafond.
 pub const HAUTEUR_NAPPE_M: f32 = 40.0;
-/// La nappe se recentre quand la caméra s'éloigne de plus de cette distance de son centre (m, à plat).
+/// La nappe se recentre quand sa place voulue s'éloigne de plus de cette distance de son centre (m, à plat).
 pub const RECENTRAGE_NAPPE_M: f32 = 150.0;
 /// Le bas de la boîte passe sous le sol de cette hauteur (m) : pas de bande claire au ras du terrain.
 const ENFOUISSEMENT_M: f32 = 5.0;
-/// Densité de la nappe pleine (celle des nappes de vallée de la démo `aube`).
-const DENSITE_NAPPE: f32 = 0.012;
+/// Densité de la nappe à la densité relative 1 (celle des nappes de vallée de la démo `aube`).
+const DENSITE_NAPPE_REFERENCE: f32 = 0.012;
+/// Pas du facteur de la météo (1/64) : pendant une transition, la densité change par petits paliers.
+const PAS_METEO: f32 = 64.0;
 /// Dérive de la texture (part de la boîte par seconde) : ≈ 1,2 m/s vers l'est, un peu vers le sud.
 const DERIVE_NAPPE: Vec2 = Vec2::new(0.0015, 0.0004);
 
@@ -47,6 +54,19 @@ pub fn qualite_voulue(panneau: &PanneauHeure) -> QualiteAmbiance {
     } else {
         QualiteAmbiance::Bas
     }
+}
+
+/// Densité de la nappe pleine (avant le facteur de l'heure) : densité relative du panneau × facteur de la météo
+/// (arrondi au pas de 1/64). Sans météo : air calme. Valeurs non finies : 0.
+pub fn densite_nappe(densite_relative: f32, meteo: Option<&EtatMeteo>) -> f32 {
+    let relative = if densite_relative.is_finite() {
+        densite_relative.clamp(0.0, DENSITE_BRUME_MAX)
+    } else {
+        0.0
+    };
+    let facteur = meteo.map_or(1.0, |m| facteur_meteo_brume(m.vent_vitesse, m.precipitations));
+    let facteur = (facteur.clamp(0.0, 1.0) * PAS_METEO).round() / PAS_METEO;
+    DENSITE_NAPPE_REFERENCE * relative * facteur
 }
 
 /// Tient [`QualiteAmbiance`] à jour et marque la caméra 3D et le soleil (une fois).
@@ -74,16 +94,32 @@ pub fn regler(
     }
 }
 
+/// Place de la nappe dans la carte : `(centre, côtés x et z)`. Côtés au plus [`COTE_NAPPE_M`] (la taille de la
+/// carte si elle est plus petite), centre le plus près possible de `oeil` sans que la boîte sorte des bornes
+/// `min`..`max` (coins `(x, z)` de la carte). `None` : valeurs non finies ou carte de moins de 1 m.
+pub fn boite_dans_carte(oeil: Vec2, min: Vec2, max: Vec2) -> Option<(Vec2, Vec2)> {
+    if !(oeil.is_finite() && min.is_finite() && max.is_finite()) {
+        return None;
+    }
+    let etendue = max - min;
+    if etendue.x < 1.0 || etendue.y < 1.0 {
+        return None;
+    }
+    let cote = etendue.min(Vec2::splat(COTE_NAPPE_M));
+    let demi = 0.5 * cote;
+    Some((oeil.clamp(min + demi, max - demi), cote))
+}
+
 /// Décalage de texture (part de la boîte, ramené dans [0, 1)) qui garde la nappe au même endroit du monde quand
-/// la boîte avance de `saut` (m, à plat) : le shader lit la texture en `uvw + décalage`.
-pub fn decalage_apres_saut(decalage: Vec3, saut: Vec2, cote: f32) -> Vec3 {
-    if !(saut.is_finite() && cote.is_finite() && cote > 0.0) {
+/// la boîte avance de `saut` (m, à plat) : le shader lit la texture en `uvw + décalage`. `cote` : côtés x et z.
+pub fn decalage_apres_saut(decalage: Vec3, saut: Vec2, cote: Vec2) -> Vec3 {
+    if !(saut.is_finite() && cote.is_finite() && cote.x > 0.0 && cote.y > 0.0) {
         return decalage;
     }
     Vec3::new(
-        (decalage.x + saut.x / cote).rem_euclid(1.0),
+        (decalage.x + saut.x / cote.x).rem_euclid(1.0),
         decalage.y,
-        (decalage.z + saut.y / cote).rem_euclid(1.0),
+        (decalage.z + saut.y / cote.y).rem_euclid(1.0),
     )
 }
 
@@ -96,11 +132,13 @@ fn sol_sous(projet: &mut Projet, point: Vec2) -> f32 {
     if sol.is_finite() { sol } else { 0.0 }
 }
 
-/// Pose, déplace ou retire la nappe selon le réglage et la caméra 3D.
-#[allow(clippy::type_complexity)]
+/// Pose, déplace ou retire la nappe selon le réglage, la caméra 3D, la carte, le panneau et la météo.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn nappe(
     mut commandes: Commands,
     qualite: Option<Res<QualiteAmbiance>>,
+    panneau: Res<PanneauHeure>,
+    meteo: Option<Res<EtatMeteo>>,
     mut projet: ResMut<Projet>,
     mut images: ResMut<Assets<Image>>,
     cameras: Query<(&GlobalTransform, &Vue)>,
@@ -123,37 +161,54 @@ pub fn nappe(
     else {
         return;
     };
-    if !oeil.is_finite() {
-        return;
-    }
     // Lire le terrain dérivé ne modifie pas le projet.
     let projet = projet.bypass_change_detection();
+    let (a, b) = projet.carte.manifeste.bornes();
+    let bornes = (
+        Vec2::new(a[0] as f32, a[1] as f32),
+        Vec2::new(b[0] as f32, b[1] as f32),
+    );
+    let Some((cible, cote)) = boite_dans_carte(oeil, bornes.0, bornes.1) else {
+        for (entite, ..) in &nappes {
+            commandes.entity(entite).despawn();
+        }
+        return;
+    };
+    let densite = densite_nappe(panneau.densite_brume, meteo.as_deref());
     let hauteur_centre = |sol: f32| sol + 0.5 * HAUTEUR_NAPPE_M - ENFOUISSEMENT_M;
-    if let Some((_, mut transform, mut brume, volume)) = nappes.iter_mut().next() {
-        let centre = transform.translation.xz();
-        if centre.distance(oeil) <= RECENTRAGE_NAPPE_M {
+    if let Some((entite, mut transform, mut brume, volume)) = nappes.iter_mut().next() {
+        if (transform.scale.xz() - cote).abs().max_element() > 0.5 {
+            // Carte redimensionnée : nouvelle nappe à l'image suivante.
+            commandes.entity(entite).despawn();
             return;
         }
-        let saut = oeil - centre;
-        transform.translation = Vec3::new(oeil.x, hauteur_centre(sol_sous(projet, oeil)), oeil.y);
+        // Le moteur (`BrumeDuMatin`) applique le facteur de l'heure à cette densité pleine.
+        if brume.volume.density_factor != densite {
+            brume.volume.density_factor = densite;
+        }
+        let centre = transform.translation.xz();
+        if centre.distance(cible) <= RECENTRAGE_NAPPE_M {
+            return;
+        }
+        let saut = cible - centre;
+        transform.translation = Vec3::new(cible.x, hauteur_centre(sol_sous(projet, cible)), cible.y);
         brume.volume.density_texture_offset =
-            decalage_apres_saut(brume.volume.density_texture_offset, saut, COTE_NAPPE_M);
+            decalage_apres_saut(brume.volume.density_texture_offset, saut, cote);
         if let Some(mut v) = volume {
-            v.density_texture_offset = decalage_apres_saut(v.density_texture_offset, saut, COTE_NAPPE_M);
+            v.density_texture_offset = decalage_apres_saut(v.density_texture_offset, saut, cote);
         }
         return;
     }
     let texture = texture
         .get_or_insert_with(|| brume::texture_densite(&mut images, &ProfilBrume::vallee()))
         .clone();
-    let echelle = Vec3::new(COTE_NAPPE_M, HAUTEUR_NAPPE_M, COTE_NAPPE_M);
     commandes.spawn((
         Name::new("Brume du matin (éditeur)"),
         NappeEditeur,
         Transform {
-            translation: Vec3::new(oeil.x, hauteur_centre(sol_sous(projet, oeil)), oeil.y),
+            translation: Vec3::new(cible.x, hauteur_centre(sol_sous(projet, cible)), cible.y),
             rotation: Quat::IDENTITY,
-            scale: echelle,
+            scale: Vec3::new(cote.x, HAUTEUR_NAPPE_M, cote.y),
         },
         BrumeDerivante {
             vitesse: DERIVE_NAPPE,
@@ -161,7 +216,7 @@ pub fn nappe(
         BrumeDuMatin {
             // Gouttelettes d'eau : elles diffusent beaucoup, absorbent peu, surtout vers l'avant (contre-jour).
             volume: FogVolume {
-                density_factor: DENSITE_NAPPE,
+                density_factor: densite,
                 density_texture: Some(texture),
                 absorption: 0.02,
                 scattering: 0.30,
@@ -193,7 +248,7 @@ mod tests {
     #[test]
     fn le_saut_garde_la_nappe_en_place() {
         // Point du monde fixe : uvw = (p − centre) / côté + 0,5. Après un saut, uvw + décalage ne change pas.
-        let cote = COTE_NAPPE_M;
+        let cote = Vec2::new(COTE_NAPPE_M, 600.0);
         let p = Vec2::new(123.0, -47.0);
         let centre = Vec2::new(10.0, 20.0);
         let saut = Vec2::new(170.0, -260.0);
@@ -204,7 +259,53 @@ mod tests {
         assert!((a - b).length() < 1e-5, "{a} ≠ {b}");
         assert!((0.0..1.0).contains(&apres.x) && (0.0..1.0).contains(&apres.z));
         assert_eq!(decalage_apres_saut(avant, Vec2::NAN, cote), avant);
-        assert_eq!(decalage_apres_saut(avant, saut, 0.0), avant);
+        assert_eq!(decalage_apres_saut(avant, saut, Vec2::new(0.0, 1.0)), avant);
+    }
+
+    #[test]
+    fn la_nappe_reste_dans_la_carte() {
+        let (min, max) = (Vec2::splat(-2000.0), Vec2::splat(2000.0));
+        // Loin des bords : centrée sur l'œil.
+        let (c, cote) = boite_dans_carte(Vec2::new(100.0, -300.0), min, max).expect("boîte");
+        assert_eq!(c, Vec2::new(100.0, -300.0));
+        assert_eq!(cote, Vec2::splat(COTE_NAPPE_M));
+        // Près du bord est et hors de la carte au nord : la boîte touche le bord sans le passer.
+        let (c, cote) = boite_dans_carte(Vec2::new(1900.0, -5000.0), min, max).expect("boîte");
+        assert_eq!(c, Vec2::new(1600.0, -1600.0));
+        assert_eq!((c + 0.5 * cote).x, 2000.0, "bord est");
+        assert_eq!((c - 0.5 * cote).y, -2000.0, "bord nord");
+        // Carte plus petite que la nappe : la boîte prend toute la carte.
+        let (c, cote) =
+            boite_dans_carte(Vec2::ZERO, Vec2::new(-300.0, -100.0), Vec2::new(300.0, 100.0)).expect("boîte");
+        assert_eq!((c, cote), (Vec2::ZERO, Vec2::new(600.0, 200.0)));
+        // Valeurs folles : pas de nappe.
+        assert!(boite_dans_carte(Vec2::NAN, min, max).is_none());
+        assert!(boite_dans_carte(Vec2::ZERO, min, Vec2::new(f32::INFINITY, 0.0)).is_none());
+        assert!(boite_dans_carte(Vec2::ZERO, max, min).is_none());
+    }
+
+    #[test]
+    fn densite_selon_le_panneau_et_la_meteo() {
+        let reference = DENSITE_NAPPE_REFERENCE;
+        assert_eq!(densite_nappe(1.0, None), reference);
+        assert_eq!(densite_nappe(0.5, None), 0.5 * reference);
+        let calme = EtatMeteo {
+            vent_vitesse: 1.0,
+            precipitations: 0.0,
+            ..default()
+        };
+        assert_eq!(densite_nappe(0.5, Some(&calme)), 0.5 * reference);
+        let tempete = EtatMeteo {
+            vent_vitesse: 25.0,
+            precipitations: 1.0,
+            ..default()
+        };
+        assert_eq!(densite_nappe(1.0, Some(&tempete)), 0.0);
+        // Préréglage Clair (météo par défaut, vent 5 m/s) : ≈ 80 % de la densité du curseur.
+        let clair = densite_nappe(1.0, Some(&EtatMeteo::default())) / reference;
+        assert!(clair > 0.75 && clair < 0.85, "{clair}");
+        assert_eq!(densite_nappe(f32::NAN, None), 0.0);
+        assert_eq!(densite_nappe(99.0, None), DENSITE_BRUME_MAX * reference);
     }
 
     #[test]
