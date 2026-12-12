@@ -11,6 +11,7 @@ use mcf_geo::{ClasseRoute, P2, polygone};
 use crate::batiments::{Batiment, Origine, Transformation};
 use crate::contours::{Contour, Contours, UsageContour};
 use crate::decor::ObjetDecor;
+use crate::fondations::{self, Assise};
 use crate::gabarits::{Densite, Famille};
 use crate::geometrie::{self, GeoReseau};
 use crate::ids::Id;
@@ -189,6 +190,9 @@ pub struct Derive {
     pub rivieres: BTreeMap<Id, (Riviere, ProfilRiviere)>,
     /// Géométrie des grottes.
     pub grottes: BTreeMap<Id, GeoGrotte>,
+    /// Assises des bâtiments avec fondation (altitude de la dalle sur le relief source). Leur déblai est creusé
+    /// dans `terrain` ; le rendu et les collisions de ces bâtiments lisent `y0` ici, pas le terrain.
+    pub assises: BTreeMap<Id, Assise>,
     /// Révisions des sources ayant servi.
     pub revisions: Revisions,
     /// Dernière mise à jour du terrain final (ce que l'affichage doit refaire).
@@ -1013,24 +1017,31 @@ impl Carte {
     /// calcul complet (test `derives_incrementaux_identiques`).
     pub fn derive(&mut self) -> &Derive {
         let r = self.revisions;
-        let a_jour = self.derive.as_ref().is_some_and(|d| {
+        let sources_a_jour = self.derive.as_ref().is_some_and(|d| {
             d.revisions.reseau == r.reseau
                 && d.revisions.relief == r.relief
                 && d.revisions.manifeste == r.manifeste
                 && d.revisions.paysage == r.paysage
         });
-        if !a_jour {
+        let bati_a_jour = self
+            .derive
+            .as_ref()
+            .is_some_and(|d| d.revisions.batiments == r.batiments);
+        if !(sources_a_jour && bati_a_jour) {
             let relief_touche = self.relief_touche.take();
             let ancien = self.derive.take();
-            let reprise = ancien.filter(|d| {
-                d.revisions.manifeste == r.manifeste
-                    && d.terrain.nx == self.relief.nx
-                    && d.terrain.nz == self.relief.nz
-                    && (d.revisions.relief == r.relief || relief_touche.is_some())
-            });
-            let nouveau = match reprise {
-                Some(d) => self.derive_partiel(d, relief_touche),
-                None => self.derive_complet(),
+            let nouveau = match ancien {
+                // Seul le bâti a bougé : seulement les déblais des fondations (ni réseau, ni îlots, ni rivières).
+                Some(d) if sources_a_jour && relief_touche.is_none() => self.derive_deblais(d),
+                ancien => match ancien.filter(|d| {
+                    d.revisions.manifeste == r.manifeste
+                        && d.terrain.nx == self.relief.nx
+                        && d.terrain.nz == self.relief.nz
+                        && (d.revisions.relief == r.relief || relief_touche.is_some())
+                }) {
+                    Some(d) => self.derive_partiel(d, relief_touche),
+                    None => self.derive_complet(),
+                },
             };
             let maj = nouveau.maj_terrain.clone();
             self.version_terrain = maj.a;
@@ -1051,7 +1062,9 @@ impl Carte {
     }
 
     /// Dérivés déjà calculés et à jour des sources, sans recalcul (`None` : appeler [`Carte::derive`] avant). Permet
-    /// de lire les dérivés et les sources en même temps.
+    /// de lire les dérivés et les sources en même temps. Le bâti n'entre pas dans ce contrôle : après une retouche
+    /// d'un bâtiment avec fondation, ses déblais et son assise restent ceux d'avant jusqu'au prochain
+    /// [`Carte::derive`].
     pub fn derive_a_jour(&self) -> Option<&Derive> {
         let r = self.revisions;
         self.derive.as_ref().filter(|d| {
@@ -1081,6 +1094,8 @@ impl Carte {
             rivieres.values().map(|(r, p)| (r, p)),
             None,
         );
+        let assises = fondations::assises(&self.batiments, &self.relief);
+        fondations::creuser_deblais(&mut terrain, &assises, None);
         let grottes = self.geo_grottes();
         let ilots = ilots::calculer(&self.reseau, &geo, profils);
         let version = self.version_terrain + 1;
@@ -1091,6 +1106,7 @@ impl Carte {
             terrain: Arc::new(terrain),
             rivieres,
             grottes,
+            assises,
             revisions: self.revisions,
             maj_terrain: MajTerrain {
                 de: version - 1,
@@ -1167,20 +1183,13 @@ impl Carte {
                 }
             }
         }
+        // Fondations : blocs des assises changées (le relief sous un bâtiment change son `y0`).
+        let assises = fondations::assises(&self.batiments, &self.relief);
+        blocs.extend(fondations::blocs_changes(terrain_src, &d.assises, &assises));
         let mut terrain = d.terrain;
         // Aucun bloc à refaire : le terrain partagé n'est pas recopié.
         if !blocs.is_empty() {
-            let t = Arc::make_mut(&mut terrain);
-            for &bloc in &blocs {
-                let zone = self.relief.zone_bloc_terrain(bloc);
-                t.coller(zone, &self.relief.copier(zone));
-            }
-            paysage::creuser_rivieres(
-                t,
-                &self.relief,
-                rivieres.values().map(|(r, p)| (r, p)),
-                Some(&blocs),
-            );
+            self.refaire_blocs(Arc::make_mut(&mut terrain), &rivieres, &assises, &blocs);
         }
         let ilots = if reseau_change {
             ilots::calculer(&self.reseau, &geo, profils)
@@ -1208,9 +1217,51 @@ impl Carte {
             terrain,
             rivieres,
             grottes,
+            assises,
             revisions: self.revisions,
             maj_terrain,
         }
+    }
+
+    /// Remet les blocs `blocs` du terrain final `t` à partir du relief source : rivières, puis déblais des
+    /// fondations. Même résultat que le calcul complet sur ces blocs.
+    fn refaire_blocs(
+        &self,
+        t: &mut Relief,
+        rivieres: &BTreeMap<Id, (Riviere, ProfilRiviere)>,
+        assises: &BTreeMap<Id, Assise>,
+        blocs: &BTreeSet<(usize, usize)>,
+    ) {
+        for &bloc in blocs {
+            let zone = self.relief.zone_bloc_terrain(bloc);
+            t.coller(zone, &self.relief.copier(zone));
+        }
+        paysage::creuser_rivieres(
+            t,
+            &self.relief,
+            rivieres.values().map(|(r, p)| (r, p)),
+            Some(blocs),
+        );
+        fondations::creuser_deblais(t, assises, Some(blocs));
+    }
+
+    /// Reprend les dérivés `d` quand seul le bâti a changé : assises recalculées, blocs des assises changées
+    /// refaits, tout le reste gardé sans copie.
+    fn derive_deblais(&self, mut d: Derive) -> Derive {
+        let assises = fondations::assises(&self.batiments, &self.relief);
+        let blocs = fondations::blocs_changes(&self.relief, &d.assises, &assises);
+        let version = self.version_terrain;
+        if !blocs.is_empty() {
+            self.refaire_blocs(Arc::make_mut(&mut d.terrain), &d.rivieres, &assises, &blocs);
+        }
+        d.maj_terrain = MajTerrain {
+            de: version,
+            a: if blocs.is_empty() { version } else { version + 1 },
+            blocs: Some(blocs),
+        };
+        d.assises = assises;
+        d.revisions = self.revisions;
+        d
     }
 
     /// Profils de l'eau des rivières, lus sur le relief source (un point tous les 2 m : rapide).
@@ -2338,6 +2389,102 @@ mod tests {
 
     /// Les dérivés repris après une retouche (réseau, relief, annulation) sont exactement ceux d'un calcul complet,
     /// et seule une partie du terrain est refaite.
+    /// Fondations (F2 b) : poser, déplacer, retirer un bâtiment avec fondation refait seulement les blocs de son
+    /// déblai, et le terrain final reste identique au calcul complet, au bit près.
+    #[test]
+    fn deblais_incrementaux_identiques() {
+        let mut c = quartier();
+        // Une butte : un côté amont pour le déblai.
+        c.pinceau(Pinceau::Lever, [-150.0, 150.0], 80.0, 12.0, 0.0);
+        c.fin_trait();
+        c.derive();
+        let total = {
+            let t = &c.derive().terrain;
+            t.nx.div_ceil(relief::BLOC_TERRAIN) * t.nz.div_ceil(relief::BLOC_TERRAIN)
+        };
+        let verifier = |c: &mut Carte, quoi: &str, blocs_attendus: bool| {
+            let partiel = c.derive().clone();
+            let complet = c.derive_complet();
+            assert_eq!(partiel.assises, complet.assises, "{quoi} : assises");
+            let ecart = partiel
+                .terrain
+                .h
+                .iter()
+                .zip(&complet.terrain.h)
+                .filter(|(a, b)| a.to_bits() != b.to_bits())
+                .count();
+            assert_eq!(
+                ecart, 0,
+                "{quoi} : {ecart} échantillon(s) de terrain différent(s)"
+            );
+            let n = partiel.maj_terrain.blocs.as_ref().map(BTreeSet::len);
+            if blocs_attendus {
+                assert!(
+                    n.is_some_and(|n| n > 0 && n < total),
+                    "{quoi} : {n:?} bloc(s) refait(s) sur {total}"
+                );
+            } else {
+                assert_eq!(n, Some(0), "{quoi}");
+            }
+        };
+        let batiment = |fondation: Option<crate::batiments::Fondation>| Batiment {
+            empreinte: vec![[-160.0, 130.0], [-140.0, 130.0], [-140.0, 142.0], [-160.0, 142.0]],
+            niveaux: 2,
+            hauteur_niveau_m: 3.0,
+            famille: Famille::Residentiel,
+            origine: Origine::Manuel,
+            verrou: false,
+            affectation: None,
+            modele: None,
+            decalage_y_m: 0.0,
+            fondation,
+        };
+        let (sans, avec) = (Id::nouveau(), Id::nouveau());
+        c.modifier("poser sans fondation", |tx| {
+            tx.poser_batiment(sans, batiment(None));
+            Ok(())
+        })
+        .expect("pose");
+        verifier(&mut c, "bâtiment sans fondation", false);
+        assert!(c.derive().assises.is_empty());
+        let source_avant = c.relief.h.clone();
+        c.modifier("poser avec fondation", |tx| {
+            tx.poser_batiment(avec, batiment(Some(crate::batiments::Fondation::JUPE)));
+            Ok(())
+        })
+        .expect("pose");
+        verifier(&mut c, "bâtiment avec fondation posé", true);
+        assert_eq!(
+            c.relief.h, source_avant,
+            "le déblai ne touche pas le relief source"
+        );
+        let creuses = {
+            let d = c.derive();
+            d.terrain
+                .h
+                .iter()
+                .zip(&source_avant)
+                .filter(|(t, s)| t < s)
+                .count()
+        };
+        assert!(creuses > 0, "aucun échantillon creusé sous le bâtiment");
+        c.deplacer_batiments(&[avec], [40.0, -25.0]).expect("déplacement");
+        verifier(&mut c, "bâtiment avec fondation déplacé", true);
+        c.pinceau(Pinceau::Lever, [-110.0, 110.0], 15.0, 3.0, 0.0);
+        verifier(&mut c, "relief retouché sous le bâtiment", true);
+        c.fin_trait();
+        c.modifier("retirer", |tx| {
+            tx.retirer_batiment(avec);
+            Ok(())
+        })
+        .expect("retrait");
+        verifier(&mut c, "bâtiment avec fondation retiré", true);
+        c.annuler();
+        verifier(&mut c, "retrait annulé", true);
+        c.annuler();
+        verifier(&mut c, "trait annulé", true);
+    }
+
     #[test]
     fn derives_incrementaux_identiques() {
         let mut c = quartier();

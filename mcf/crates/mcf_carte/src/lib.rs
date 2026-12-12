@@ -13,6 +13,7 @@ pub mod correspondances;
 pub mod decor;
 pub mod empreinte;
 pub mod export;
+pub mod fondations;
 pub mod gabarits;
 pub mod geometrie;
 pub mod graphe;

@@ -2,50 +2,28 @@
 //! stockée. Une seule source pour l'éditeur, le jeu et le serveur dédié : même calcul, au bit près (opérations
 //! `f64` élémentaires seulement, aucune fonction trigonométrique).
 //!
-//! Étape F2 a (cette version) : sol du bâtiment et jupe (géométrie pure, testée). Ensuite : déblai dérivé côté amont
-//! dans le terrain final (F2 b), rendu et collisions de la jupe (F2 c), escaliers (F3), rampes (F4), talus (F5).
+//! Étapes F2 a et b : jupe (géométrie pure, testée) ; le sol du bâtiment et le déblai dérivé côté amont sont dans
+//! `mcf_carte::fondations`. Ensuite : rendu et collisions de la jupe (F2 c), escaliers (F3), rampes (F4), talus (F5).
 //!
 //! Menaces (carte non fiable) : entrées non finies refusées (`None`), échantillons de jupe plafonnés
 //! ([`ECHANTILLONS_JUPE_MAX`]), hauteur de jupe plafonnée ([`HAUTEUR_JUPE_MAX_M`]).
 
-use mcf_carte::Batiment;
 use mcf_geo::{P2, distance, polygone};
+
+/// Règle du sol et profondeur du pied des murs : une seule source, dans `mcf_carte` (le déblai du terrain final en
+/// dépend).
+pub use mcf_carte::fondations::{ENFOUISSEMENT_M, sol_batiment};
 
 /// Pas maximal d'échantillonnage de la jupe le long de l'empreinte (m) : celui du relief.
 pub const PAS_JUPE_M: f64 = 1.0;
 /// Débord de la jupe hors de l'empreinte (m) : il couvre le raccord avec les murs du modèle.
 pub const DEBORD_JUPE_M: f64 = 0.05;
-/// Profondeur du pied de la jupe sous le terrain (m) : aucun jour visible au raccord avec le sol.
-pub const ENFOUISSEMENT_M: f64 = 0.3;
 /// Hauteur maximale de la jupe sous la dalle (m). Au-delà : jupe coupée et avertissement dans l'éditeur.
 pub const HAUTEUR_JUPE_MAX_M: f64 = 12.0;
 /// Échantillons maximum de la jupe d'un bâtiment (au-delà, le pas grandit).
 pub const ECHANTILLONS_JUPE_MAX: usize = 4096;
 /// Hauteur sous laquelle un morceau de jupe est omis (m) : terrain au niveau de la dalle.
 const HAUTEUR_NEGLIGEABLE_M: f64 = 1e-3;
-
-/// Altitude du sol (dalle du rez-de-chaussée) du bâtiment `b` sur le terrain `terrain` (altitude en un point du
-/// plan `(x, z)`), décalage vertical compris. Même règle que le rendu et les collisions actuels :
-///
-/// - bâtiment modélisé : terrain sous le centre de l'empreinte + décalage ;
-/// - bloc : idem, relevé au besoin au-dessus du point le plus bas de l'empreinte (murs prolongés jusque-là).
-///
-/// Le terrain à passer est celui **d'avant** le déblai des fondations (sinon le bâtiment s'enfoncerait dans son
-/// propre déblai).
-pub fn sol_batiment(b: &Batiment, terrain: impl Fn(P2) -> f64) -> f64 {
-    let centre = terrain(b.centre());
-    if b.modele.is_some() {
-        return centre + b.decalage_y_m;
-    }
-    let bas = b
-        .empreinte
-        .iter()
-        .map(|p| terrain(*p))
-        .fold(f64::INFINITY, f64::min)
-        - ENFOUISSEMENT_M
-        + b.decalage_y_m.min(0.0);
-    centre.max(bas + ENFOUISSEMENT_M) + b.decalage_y_m
-}
 
 /// Jupe d'un bâtiment : murs verticaux en béton, de la dalle jusque sous le terrain, le long de l'empreinte.
 /// Un maillage (sommets séparés par face pour des normales nettes), coordonnées en mètres.
@@ -177,7 +155,7 @@ pub fn jupe(empreinte: &[P2], y0: f64, terrain: impl Fn(P2) -> f64) -> Option<Ju
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mcf_carte::{Famille, Origine};
+    use mcf_carte::{Batiment, Famille, Origine};
 
     fn rectangle(l: f64, p: f64) -> Vec<P2> {
         vec![[0.0, 0.0], [l, 0.0], [l, p], [0.0, p]]
