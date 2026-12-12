@@ -1,7 +1,12 @@
 // Éclaboussures des gouttes de pluie : une petite couronne et quelques gouttelettes à chaque point d'impact
 // calculé par `eclaboussures_calcul.wesl`. Maillage : un quad par éclaboussure, position = (coin.x, coin.y, indice).
+// Éclairées par le ciel et le soleil (uniforme) et par les lumières locales de la grappe du fragment
+// (lampadaires, phares), même calcul que la pluie (`precipitations.wesl`).
 
-import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::mesh_view_bindings::{view, clustered_lights};
+import bevy_pbr::render::clustered_forward::{
+    view_fragment_cluster_index, unpack_clusterable_object_index_ranges, get_clusterable_object_id,
+};
 
 struct Uniformes {
     couleur: vec3<f32>,   // éclairage des gouttes (linéaire, cd/m²)
@@ -9,7 +14,7 @@ struct Uniformes {
     taille: f32,          // demi-largeur de la couronne à pleine ouverture (m)
     demi_largeur: f32,    // demi-côté de la zone autour de la caméra (m)
     actives: f32,         // nombre d'éclaboussures vivantes
-    _remplissage: f32,
+    albedo_locales: f32,  // albédo pour les lumières locales (lampadaires, phares) ; 0 = pas lues
 };
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> u: Uniformes;
 // xyz = point d'impact, w = âge normalisé (négatif : pas d'impact).
@@ -37,6 +42,9 @@ struct VersFragment {
     @location(2) @interpolate(flat) alpha: f32,
     @location(3) @interpolate(flat) graine: u32,
     @location(4) @interpolate(flat) elevation: f32,
+    // Position monde et profondeur de vue (négative devant la caméra) du fragment : lumières locales.
+    @location(5) monde: vec3<f32>,
+    @location(6) profondeur: f32,
 };
 
 @vertex
@@ -51,6 +59,8 @@ fn vertex(s: Sommet) -> VersFragment {
     o.alpha = 0.0;
     o.graine = hachage(i ^ 0xB5297A4Du);
     o.elevation = 0.0;
+    o.monde = vec3<f32>(0.0);
+    o.profondeur = 0.0;
     if (e.w < 0.0 || f32(i) >= u.actives) {
         // Sommet dégénéré : le triangle est éliminé.
         return o;
@@ -67,8 +77,54 @@ fn vertex(s: Sommet) -> VersFragment {
     let monde = e.xyz + (droite * s.position.x + haut * (s.position.y * 1.2 - 0.2)) * l + vers_camera * 0.02;
     o.elevation = abs(vers_camera.y);
     o.clip = view.clip_from_world * vec4<f32>(monde, 1.0);
+    o.monde = monde;
+    o.profondeur = (view.view_from_world * vec4<f32>(monde, 1.0)).z;
     o.alpha = saturate(1.0 - distance / u.demi_largeur) * saturate(distance / 0.3) * u.luminosite;
     return o;
+}
+
+// Copie de `POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE` (bevy_pbr/src/render/mesh_view_types.wesl, Bevy 0.20) : ce
+// module n'est pas importable depuis un shader hors de bevy_pbr (même choix que `precipitations.wesl`).
+const SPOT_Y_NEGATIF: u32 = 1u << 1u;
+
+// Henyey-Greenstein, normalisée à 1 en moyenne sur la sphère.
+fn phase(cos_t: f32, g: f32) -> f32 {
+    let d = 1.0 + g * g - 2.0 * g * cos_t;
+    return (1.0 - g * g) / (d * sqrt(d));
+}
+
+// Lumières ponctuelles et spots de la grappe du fragment (sans ombre) : luminance d'une eau d'albédo 1 (cd/m²).
+// Même calcul et même phase que les gouttes de `precipitations.wesl` (g = 0,6 : l'eau renvoie surtout vers
+// l'avant, donc une éclaboussure en contre-jour d'un lampadaire brille plus que vue du côté de la lumière).
+fn lumieres_locales(p: vec3<f32>, frag: vec2<f32>, profondeur: f32) -> vec3<f32> {
+    let grappe = view_fragment_cluster_index(frag, profondeur, false);
+    let plages = unpack_clusterable_object_index_ranges(grappe);
+    let vers_camera = normalize(view.world_position - p);
+    let g = 0.6;
+    let part = 0.7;
+    var somme = vec3<f32>(0.0);
+    for (var i = plages.first_point_light_index_offset; i < plages.first_rect_light_index_offset; i = i + 1u) {
+        let id = get_clusterable_object_id(i);
+        let l = &clustered_lights.data[id];
+        let vers_lumiere = (*l).position_radius.xyz - p;
+        let d2 = max(dot(vers_lumiere, vers_lumiere), 0.0001);
+        let f = d2 * (*l).color_inverse_square_range.w;
+        let portee = saturate(1.0 - f * f);
+        let dir = vers_lumiere * inverseSqrt(d2);
+        var e = (*l).color_inverse_square_range.rgb * (portee * portee / d2);
+        if (i >= plages.first_spot_light_index_offset) {
+            var axe = vec3<f32>((*l).light_custom_data.x, 0.0, (*l).light_custom_data.y);
+            axe.y = sqrt(max(0.0, 1.0 - axe.x * axe.x - axe.z * axe.z));
+            if (((*l).flags & SPOT_Y_NEGATIF) != 0u) {
+                axe.y = -axe.y;
+            }
+            let a = saturate(dot(-axe, dir) * (*l).light_custom_data.z + (*l).light_custom_data.w);
+            e = e * (a * a);
+        }
+        // Angle entre la propagation (lumière → eau) et la vue (eau → caméra).
+        somme = somme + e * ((1.0 - part) + part * phase(dot(-dir, vers_camera), g));
+    }
+    return somme * (1.0 / PI);
 }
 
 @fragment
@@ -112,9 +168,17 @@ fn fragment(i: VersFragment) -> @location(0) vec4<f32> {
     }
 
     let eau = saturate(rond * 0.55 + couronne * 0.8 + gouttes * (1.0 - t * t));
-    let lumiere = u.couleur * view.exposure * 1.3;
     // Alpha prémultiplié : l'eau ajoute sa lumière et ne cache qu'un peu ce qui est derrière (jamais de point
     // sombre devant une surface plus lumineuse qu'elle).
     let a = eau * i.alpha;
+    // Rien à ajouter : la boucle des lumières est évitée hors de l'eau (la plus grande partie du quad).
+    if (a <= 0.001) {
+        discard;
+    }
+    var recu = u.couleur;
+    if (u.albedo_locales > 0.0) {
+        recu = recu + u.albedo_locales * lumieres_locales(i.monde, i.clip.xy, i.profondeur);
+    }
+    let lumiere = recu * view.exposure * 1.3;
     return vec4<f32>(lumiere * a, a * 0.3);
 }
