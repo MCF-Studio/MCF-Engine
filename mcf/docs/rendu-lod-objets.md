@@ -59,6 +59,14 @@ Règles qui comptent plus que le nombre de triangles :
 - **Partager maillages et matériaux** : c'est ce qui permet le regroupement automatique de Bevy.
 - **Peu de matériaux par objet** (idéalement 1–2) : chaque matériau d'un objet = une partie à dessiner.
 - Textures en **KTX2 compressé** avec mipmaps (jamais de PNG brut en jeu).
+- **Atlas partagé d'une famille** (armes, petits objets ; décision de Boss, 2026-12-12) : images **externes** par
+  URI relative, pas copiées dans chaque GLB. Le serveur d'assets charge une image une seule fois par chemin, pour
+  tous les GLB (`bevy_gltf` `loader/mod.rs:2030`). Conditions :
+  - un dossier d'atlas par famille, **sous la racine d'assets** (un `..` qui sort de la racine est refusé) ;
+  - un fichier = un seul usage : couleur (sRGB) **ou** normale / ORM (linéaire). Les réglages du **premier**
+    chargement (`is_srgb`, sampler) valent pour tous les GLB (test `same_asset_different_settings` de `bevy_asset`, PR amont bevyengine/bevy#21564) ;
+  - le même sampler dans tous les GLB de la famille ;
+  - formats lus : KTX2 (+ zstd) et PNG ; JPEG dans l'éditeur seulement ; pas de Basis ni de WebP.
 - Lampes : **sans ombre par défaut**, l'ombre est une exception budgétée.
 
 ## Budget de triangles sans GPU (E-41, T1, 2026-12-10)

@@ -1,6 +1,25 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-12, ≈ 21 h 40, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-12, ≈ 22 h 10, heure du PC)
 
-## 2026-12-12, 21 h 40 — #207, #211, #212, #214 fusionnées ; F2 a (#215) et F2 b (#216) en CI (À LIRE EN PREMIER)
+## 2026-12-12, 22 h 10 — #215, #216, #217 fusionnées ; prochaine étape F2 c (À LIRE EN PREMIER)
+
+- **Fusionnées** (merge commit, CR à Boss) : #217 (passation), #215 F2 a (84c8ebf4c), #216 F2 b (**6460f25eb =
+  main**). Consigne C-2026-12-12-E4 : critère de fin atteint.
+- #216 : 1re CI rouge (clippy `unnecessary_lazy_evaluations`, `fondations.rs:101`, `then` → `then_some`).
+  **Piège** : `gh pr edit --base main` ne relance pas la CI (l'exécution garde l'ancienne base). Fusionner main
+  dans la branche et pousser, puis annuler l'ancienne exécution.
+- **Atlas externe validé par Boss** : règle écrite dans `mcf/docs/rendu-lod-objets.md` (section des règles de
+  rendu) et dans le skill `mcf-livraison-asset` § 3 (par Boss).
+- Créneau cargo pour F2 c **accordé par Boss, au signal « SIGNAL créneau Engine »** (mémoire ≥ 4 Go). Au signal
+  seulement : `cargo check` + `cargo test -p mcf_monde -p mcf_carte --lib`, profil dev, **-j 4**, cible
+  `G:/cargo-cibles`. Pas de rust-analyzer. Avant le signal : écrire F2 c sans cargo.
+- Prochaine action : **F2 c** = maillage de béton de la jupe par bâtiment (`mcf_monde::fondations::jupe`, rendu
+  `mcf_monde/src/rendu/bati.rs:151`), collisions de la jupe (`collisions.rs:621`), lecture de `Derive::assises`
+  par le rendu, les collisions et l'éditeur (`outils.rs:1860`, `modeles.rs:220`, `promenade.rs:590`). Worktree :
+  `G:\MCF-Engine-wt\fondations-f2` (branche `bati/fondations-f2b`, fusionnée : créer `bati/fondations-f2c` depuis
+  origin/main).
+- Interdits : inchangés (voir ci-dessous).
+
+## 2026-12-12, 21 h 40 — #207, #211, #212, #214 fusionnées ; F2 a (#215) et F2 b (#216) en CI
 
 - **Fusionnées** (merge commit, CR à Boss après chaque) : #207 (f3ea37da2), #211 (6dc309636), #214, #212.
   **main = 46fe20951**. Avant chaque fusion : `git merge-tree --write-tree` avec main + `rustfmt --check` des
