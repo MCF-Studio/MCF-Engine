@@ -98,7 +98,7 @@ impl Assise {
                 .map(|k| distance_segment(p, self.empreinte[k], self.empreinte[(k + 1) % n]))
                 .fold(f64::INFINITY, f64::min)
         };
-        (d <= PORTEE_DEBLAI_M).then(|| self.y0 - RETRAIT_DEBLAI_M + d * PENTE_DEBLAI)
+        (d <= PORTEE_DEBLAI_M).then_some(self.y0 - RETRAIT_DEBLAI_M + d * PENTE_DEBLAI)
     }
 }
 
