@@ -87,7 +87,12 @@ impl Plugin for HeurePlugin {
             )
             .add_systems(
                 Update,
-                (avancer, synchroniser, super::brume_editeur::regler, super::brume_editeur::nappe)
+                (
+                    avancer,
+                    synchroniser,
+                    super::brume_editeur::regler,
+                    super::brume_editeur::nappe,
+                )
                     .chain()
                     .in_set(crate::moteur::CARTE),
             );

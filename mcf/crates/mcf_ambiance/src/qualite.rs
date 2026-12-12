@@ -117,7 +117,10 @@ mod tests {
     fn sans_la_ressource_rien_ne_change() {
         let mut app = app();
         let camera = app.world_mut().spawn(CameraAmbiance).id();
-        let pose_a_la_main = app.world_mut().spawn((CameraAmbiance, VolumetricFog::default())).id();
+        let pose_a_la_main = app
+            .world_mut()
+            .spawn((CameraAmbiance, VolumetricFog::default()))
+            .id();
         app.update();
         assert!(app.world().get::<VolumetricFog>(camera).is_none());
         assert!(app.world().get::<VolumetricFog>(pose_a_la_main).is_some());
