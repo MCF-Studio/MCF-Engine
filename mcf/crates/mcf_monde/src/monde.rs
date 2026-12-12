@@ -326,6 +326,7 @@ impl Monde {
             nb_blocs,
             &derive.grottes,
             &carte.batiments,
+            &derive.assises,
             modeles.as_ref(),
             &options.limites,
         )
