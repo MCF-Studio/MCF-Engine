@@ -7,6 +7,9 @@
 //! - [`calculer`] : position du soleil et de la lune, phase et éclairement de la lune.
 //! - Lot 3b : [`lumiere`] (intensité, couleur, ombres et exposition selon la hauteur des astres, calcul pur) et
 //!   [`rendu`] (feature `rendu` : soleil, lune et exposition appliqués aux entités marquées).
+//! - Lot 3c : [`etoiles`] (ciel étoilé qui tourne autour du pôle céleste, visible la nuit) et [`brume_matin`]
+//!   (brume qui se forme la nuit et se dissipe après le lever du soleil). L'allumage des lampadaires et des
+//!   enseignes est dans [`crate::lumieres`] ([`crate::lumieres::AllumageDeNuit`]).
 //!
 //! Modèle (précision visée : environ 1°, assez pour une image, pas pour un éphéméride) :
 //! - année de [`ReglagesCycle::jours_par_an`] jours, orbite circulaire : longitude écliptique du soleil
@@ -18,6 +21,8 @@
 //! Repère MCF : Y en haut, nord = −Z, est = +X. Azimut depuis le nord, sens horaire vu du dessus (90 = est),
 //! comme `brume::orientation_soleil` (feature `rendu`).
 
+pub mod brume_matin;
+pub mod etoiles;
 pub mod lumiere;
 #[cfg(feature = "rendu")]
 pub mod rendu;
@@ -204,15 +209,12 @@ pub fn calculer(heure: &HeureDuMonde, reglages: &ReglagesCycle) -> EtatCycle {
     let t = heure.jours_continus();
     let latitude = reglages.latitude();
     let inclinaison = reglages.inclinaison();
-
-    // Longitude écliptique du soleil : 0 à l'équinoxe de printemps, 90° au solstice d'été.
-    let depuis_equinoxe = t - f64::from(finie_ou(reglages.jour_equinoxe, 79.5));
-    let lambda_soleil = TAU * (depuis_equinoxe / reglages.jours_par_an()).rem_euclid(1.0);
-    let (ad_soleil, dec_soleil) = equatoriales(lambda_soleil, inclinaison);
-
-    // Angle horaire du soleil : 0 à midi solaire, négatif le matin.
-    let heure_solaire = t.rem_euclid(1.0) * f64::from(HEURES_PAR_JOUR);
-    let ah_soleil = (heure_solaire - 12.0) / f64::from(HEURES_PAR_JOUR) * TAU;
+    let Soleil {
+        lambda: lambda_soleil,
+        ascension_droite: ad_soleil,
+        declinaison: dec_soleil,
+        angle_horaire: ah_soleil,
+    } = soleil_equatorial(t, reglages);
 
     let phase =
         (f64::from(finie_ou(reglages.phase_lune_origine, 0.0)) + t / reglages.mois_lunaire()).rem_euclid(1.0);
@@ -244,6 +246,37 @@ pub fn lever_coucher(jour: u32, reglages: &ReglagesCycle) -> Option<(f32, f32)> 
     }
     let demi_jour = cos_h0.acos() / TAU * f64::from(HEURES_PAR_JOUR);
     Some(((12.0 - demi_jour) as f32, (12.0 + demi_jour) as f32))
+}
+
+/// Soleil à l'instant `t` (jours continus), en radians.
+struct Soleil {
+    /// Longitude écliptique : 0 à l'équinoxe de printemps, π/2 au solstice d'été.
+    lambda: f64,
+    ascension_droite: f64,
+    declinaison: f64,
+    /// Angle horaire : 0 à midi solaire, négatif le matin.
+    angle_horaire: f64,
+}
+
+fn soleil_equatorial(t: f64, reglages: &ReglagesCycle) -> Soleil {
+    let depuis_equinoxe = t - f64::from(finie_ou(reglages.jour_equinoxe, 79.5));
+    let lambda = TAU * (depuis_equinoxe / reglages.jours_par_an()).rem_euclid(1.0);
+    let (ascension_droite, declinaison) = equatoriales(lambda, reglages.inclinaison());
+    let heure_solaire = t.rem_euclid(1.0) * f64::from(HEURES_PAR_JOUR);
+    Soleil {
+        lambda,
+        ascension_droite,
+        declinaison,
+        angle_horaire: (heure_solaire - 12.0) / f64::from(HEURES_PAR_JOUR) * TAU,
+    }
+}
+
+/// Temps sidéral local en radians, dans [0, 2π) : angle horaire du point vernal. L'angle horaire d'un astre est
+/// `temps sidéral − ascension droite`. Il fait un tour de plus par an que le soleil : les étoiles se lèvent
+/// 24 h / jours_par_an plus tôt chaque jour.
+pub fn temps_sideral(heure: &HeureDuMonde, reglages: &ReglagesCycle) -> f64 {
+    let s = soleil_equatorial(heure.jours_continus(), reglages);
+    (s.angle_horaire + s.ascension_droite).rem_euclid(TAU)
 }
 
 /// Écliptique → équatoriales : (ascension droite, déclinaison) en radians pour une longitude `lambda`.

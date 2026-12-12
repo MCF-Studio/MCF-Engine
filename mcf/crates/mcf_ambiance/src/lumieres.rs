@@ -12,10 +12,15 @@
 //!   image. Un tube peut avoir son propre motif (une lettre qui meurt dans une enseigne).
 //!
 //! Au loin, la lumière s'efface par un fondu (pas de saut) ; le tube émissif reste visible et le bloom fait le halo.
+//!
+//! Cycle jour / nuit (lot 3c) : [`AllumageDeNuit`] à côté d'une [`LumiereLocale`] l'éteint le jour, selon la hauteur
+//! du soleil et les seuils de [`ReglagesAllumage`] (fichier d'ambiance). Le soleil est calculé depuis
+//! [`crate::cycle::HeureDuMonde`] dans la même image : pas d'image de retard.
 
 use crate::melange;
 use crate::particules::lisse;
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 /// Période la plus courte d'un clignotement (s) : en dessous, l'œil voit un scintillement, pas un clignotement.
 pub const PERIODE_MIN_S: f32 = 0.1;
@@ -251,6 +256,74 @@ pub fn choisir_ombres<K>(candidates: &mut [(f32, bool, K)], budget: BudgetOmbres
     budget.max.min(OMBRES_MAX).min(candidates.len())
 }
 
+/// Lumière allumée seulement la nuit (lot 3c du cycle, `mcf/docs/ambiance.md` § Étape 3). À poser à côté d'une
+/// [`LumiereLocale`]. Le seuil (hauteur du soleil) vient de [`ReglagesAllumage`] selon la sorte. Sans la ressource
+/// [`crate::cycle::HeureDuMonde`], la lumière reste allumée (scène à lumière fixe). Ses tubes lumineux suivent.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AllumageDeNuit {
+    /// Lampadaire : allumé à la tombée de la nuit.
+    Lampadaire,
+    /// Enseigne, vitrine : allumée plus tôt, soleil encore levé.
+    Enseigne,
+}
+
+/// Seuils d'allumage : section `allumage` du fichier d'ambiance ([`crate::fichier`]).
+#[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReglagesAllumage {
+    /// Les lampadaires s'allument quand le soleil passe sous cette hauteur (degrés, dans [−18, 18]) et s'éteignent
+    /// le matin quand il la repasse.
+    pub lampadaires_hauteur_soleil_deg: f32,
+    /// Même seuil pour les enseignes (degrés, dans [−18, 18]).
+    pub enseignes_hauteur_soleil_deg: f32,
+    /// Écart maximal (degrés, dans [0, 10]) autour du seuil, tiré de la position de chaque lumière : la rue
+    /// s'allume lampe par lampe, pas toutes à la même image. Même position = même écart sur toutes les machines.
+    pub ecart_deg: f32,
+}
+
+impl Default for ReglagesAllumage {
+    /// Lampadaires vers −1° (± 1°), enseignes vers +3° (± 1°).
+    fn default() -> Self {
+        Self {
+            lampadaires_hauteur_soleil_deg: -1.0,
+            enseignes_hauteur_soleil_deg: 3.0,
+            ecart_deg: 1.0,
+        }
+    }
+}
+
+/// Vrai si une lumière de sorte `sorte`, à la `position` (m, repère MCF), est allumée quand le soleil est à
+/// `hauteur_soleil_deg`. Hauteur non finie → allumée.
+pub fn allumee_de_nuit(
+    sorte: AllumageDeNuit,
+    hauteur_soleil_deg: f32,
+    position: Vec3,
+    reglages: &ReglagesAllumage,
+) -> bool {
+    if !hauteur_soleil_deg.is_finite() {
+        return true;
+    }
+    let seuil = match sorte {
+        AllumageDeNuit::Lampadaire => fini(reglages.lampadaires_hauteur_soleil_deg, -18.0, 18.0, -1.0),
+        AllumageDeNuit::Enseigne => fini(reglages.enseignes_hauteur_soleil_deg, -18.0, 18.0, 3.0),
+    };
+    let ecart = fini(reglages.ecart_deg, 0.0, 10.0, 0.0);
+    // Position arrondie au mètre : un écart stable même si la lumière bouge de quelques centimètres.
+    let cellule = |v: f32| u64::from(if v.is_finite() { v.round() as i32 as u32 } else { 0 });
+    let cle = (cellule(position.x) << 32) ^ cellule(position.z) ^ cellule(position.y).rotate_left(16);
+    let u = (melange(cle) >> 40) as f32 / (1u64 << 24) as f32;
+    hauteur_soleil_deg < seuil + ecart * (2.0 * u - 1.0)
+}
+
+/// Hauteur du soleil (degrés) à l'heure du monde, `None` sans heure du monde.
+#[cfg(feature = "rendu")]
+fn hauteur_soleil(
+    heure: Option<&crate::cycle::HeureDuMonde>,
+    cycle: &crate::cycle::ReglagesCycle,
+) -> Option<f32> {
+    heure.map(|h| crate::cycle::calculer(h, cycle).soleil.hauteur_deg)
+}
+
 #[cfg(feature = "rendu")]
 pub use rendu::{MiseAJourLumieres, TubeLumineux};
 
@@ -289,12 +362,15 @@ mod rendu {
     pub struct EtatTube(Option<bool>);
 
     pub(super) fn construire(app: &mut App) {
-        app.init_resource::<BudgetOmbres>().add_systems(
-            Update,
-            (mettre_a_jour_lumieres, mettre_a_jour_tubes)
-                .chain()
-                .in_set(MiseAJourLumieres),
-        );
+        app.init_resource::<BudgetOmbres>()
+            .init_resource::<ReglagesAllumage>()
+            .init_resource::<crate::cycle::ReglagesCycle>()
+            .add_systems(
+                Update,
+                (mettre_a_jour_lumieres, mettre_a_jour_tubes)
+                    .chain()
+                    .in_set(MiseAJourLumieres),
+            );
     }
 
     type Lumieres<'w, 's> = Query<
@@ -308,14 +384,20 @@ mod rendu {
             Option<&'static mut PointLight>,
             Option<&'static mut SpotLight>,
             Option<&'static mut Visibility>,
+            Option<&'static AllumageDeNuit>,
         ),
     >;
 
     /// Motif, fondu, intensité et budget d'ombres. Une valeur est écrite seulement si elle change. Une lumière
     /// d'intensité nulle (éteinte ou effacée au loin) est cachée : elle sort des grappes de Bevy et ne coûte rien.
+    /// Une lumière [`AllumageDeNuit`] est éteinte le jour (soleil calculé depuis l'heure du monde).
+    #[allow(clippy::too_many_arguments)]
     fn mettre_a_jour_lumieres(
         temps: Res<Time>,
         budget: Res<BudgetOmbres>,
+        heure: Option<Res<crate::cycle::HeureDuMonde>>,
+        cycle: Res<crate::cycle::ReglagesCycle>,
+        allumage: Res<ReglagesAllumage>,
         cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
         mut lumieres: Lumieres,
         mut candidates: Local<Vec<(f32, bool, Entity)>>,
@@ -327,9 +409,14 @@ mod rendu {
             .max_by_key(|(c, _)| c.order)
             .map(|(_, g)| g.translation());
         candidates.clear();
-        for (entite, locale, mut etat, global, point, spot, visibilite) in &mut lumieres {
+        let soleil = hauteur_soleil(heure.as_deref(), &cycle);
+        for (entite, locale, mut etat, global, point, spot, visibilite, de_nuit) in &mut lumieres {
             let distance_m = camera.map_or(0.0, |c| c.distance(global.translation()));
-            let allumee = locale.motif.allume(t, locale.graine);
+            let nuit = match (soleil, de_nuit) {
+                (Some(h), Some(sorte)) => allumee_de_nuit(*sorte, h, global.translation(), &allumage),
+                _ => true,
+            };
+            let allumee = nuit && locale.motif.allume(t, locale.graine);
             let intensite = locale.intensite_a(allumee, distance_m);
             if let Some(mut p) = point {
                 if p.intensity != intensite {
@@ -366,7 +453,7 @@ mod rendu {
         let gagnantes = choisir_ombres(&mut candidates, *budget);
         for (k, (_, _, entite)) in candidates.iter().enumerate() {
             let ombre = k < gagnantes;
-            if let Ok((_, _, mut etat, _, point, spot, _)) = lumieres.get_mut(*entite) {
+            if let Ok((_, _, mut etat, _, point, spot, _, _)) = lumieres.get_mut(*entite) {
                 if etat.ombre != ombre {
                     etat.ombre = ombre;
                 }
@@ -382,7 +469,7 @@ mod rendu {
             }
         }
         // Les candidates sorties du budget (éteintes, effacées) perdent leur ombre.
-        for (_, locale, etat, _, point, spot, _) in &mut lumieres {
+        for (_, locale, etat, _, point, spot, _, _) in &mut lumieres {
             if !locale.candidate_ombre || etat.ombre {
                 continue;
             }
@@ -540,5 +627,118 @@ mod tests {
         assert_eq!(choisir_ombres(&mut c, budget), OMBRES_MAX);
         assert_eq!(BudgetOmbres::qualite(0).max, 2);
         assert_eq!(BudgetOmbres::qualite(9).max, 8);
+    }
+
+    #[test]
+    fn allumage_selon_le_soleil_et_la_sorte() {
+        let r = ReglagesAllumage::default();
+        let p = Vec3::new(12.0, 3.0, -40.0);
+        for sorte in [AllumageDeNuit::Lampadaire, AllumageDeNuit::Enseigne] {
+            assert!(!allumee_de_nuit(sorte, 30.0, p, &r), "plein jour : éteinte");
+            assert!(allumee_de_nuit(sorte, -10.0, p, &r), "nuit : allumée");
+            assert!(
+                allumee_de_nuit(sorte, f32::NAN, p, &r),
+                "hauteur inconnue : allumée"
+            );
+        }
+        // Soleil à +1° : enseignes allumées (seuil 3 ± 1), lampadaires éteints (seuil −1 ± 1).
+        assert!(allumee_de_nuit(AllumageDeNuit::Enseigne, 1.0, p, &r));
+        assert!(!allumee_de_nuit(AllumageDeNuit::Lampadaire, 1.0, p, &r));
+    }
+
+    #[test]
+    fn la_rue_s_allume_lampe_par_lampe() {
+        let r = ReglagesAllumage::default();
+        let lampes: Vec<Vec3> = (0..200).map(|i| Vec3::new(i as f32 * 25.0, 0.0, 7.0)).collect();
+        let allumees = |h: f32| {
+            lampes
+                .iter()
+                .filter(|p| allumee_de_nuit(AllumageDeNuit::Lampadaire, h, **p, &r))
+                .count()
+        };
+        // Au seuil, environ la moitié ; à ± l'écart, toutes ou aucune.
+        let moitie = allumees(-1.0);
+        assert!((70..130).contains(&moitie), "{moitie}");
+        assert_eq!(allumees(-2.01), 200);
+        assert_eq!(allumees(0.01), 0);
+        // Même position = même écart (déterministe), à quelques centimètres près.
+        let a = Vec3::new(100.2, 4.0, -3.1);
+        let b = Vec3::new(100.1, 4.05, -3.0);
+        for i in 0..50 {
+            let h = -2.0 + i as f32 * 0.04;
+            assert_eq!(
+                allumee_de_nuit(AllumageDeNuit::Lampadaire, h, a, &r),
+                allumee_de_nuit(AllumageDeNuit::Lampadaire, h, b, &r)
+            );
+        }
+        // Écart nul : seuil net.
+        let net = ReglagesAllumage { ecart_deg: 0.0, ..r };
+        assert!(
+            lampes
+                .iter()
+                .all(|p| allumee_de_nuit(AllumageDeNuit::Lampadaire, -1.01, *p, &net))
+        );
+        assert!(
+            !lampes
+                .iter()
+                .any(|p| allumee_de_nuit(AllumageDeNuit::Lampadaire, -0.99, *p, &net))
+        );
+    }
+
+    #[cfg(feature = "rendu")]
+    #[test]
+    fn le_systeme_eteint_le_jour_et_allume_la_nuit() {
+        use crate::cycle::HeureDuMonde;
+        let mut app = App::new();
+        app.init_resource::<Time>();
+        construire(&mut app);
+        app.insert_resource(HeureDuMonde {
+            jour: 79,
+            heure: 12.0,
+        });
+        let de_nuit = app
+            .world_mut()
+            .spawn((
+                LumiereLocale::new(6_000.0),
+                AllumageDeNuit::Lampadaire,
+                PointLight::default(),
+                Transform::default(),
+                GlobalTransform::default(),
+                Visibility::default(),
+            ))
+            .id();
+        let toujours = app
+            .world_mut()
+            .spawn((
+                LumiereLocale::new(500.0),
+                PointLight::default(),
+                Transform::default(),
+                GlobalTransform::default(),
+            ))
+            .id();
+        let intensite = |app: &App, e: Entity| {
+            app.world()
+                .get::<PointLight>(e)
+                .expect("PointLight posée")
+                .intensity
+        };
+        app.update();
+        assert_eq!(intensite(&app, de_nuit), 0.0);
+        assert_eq!(app.world().get::<Visibility>(de_nuit), Some(&Visibility::Hidden));
+        assert_eq!(intensite(&app, toujours), 500.0);
+        app.world_mut().resource_mut::<HeureDuMonde>().heure = 22.0;
+        app.update();
+        assert_eq!(intensite(&app, de_nuit), 6_000.0);
+        assert_eq!(
+            app.world().get::<Visibility>(de_nuit),
+            Some(&Visibility::Inherited)
+        );
+        // Retour à midi (éteinte), puis sans heure du monde : allumée (scène fixe).
+        app.world_mut().resource_mut::<HeureDuMonde>().heure = 12.0;
+        app.update();
+        assert_eq!(intensite(&app, de_nuit), 0.0);
+        app.world_mut().remove_resource::<HeureDuMonde>();
+        app.update();
+        assert_eq!(intensite(&app, de_nuit), 6_000.0);
     }
 }

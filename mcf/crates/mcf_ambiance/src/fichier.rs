@@ -7,8 +7,10 @@
 //! Exemple complet, égal aux valeurs par défaut (un test le vérifie) :
 //! `mcf/crates/mcf_ambiance/ambiance/defaut.ambiance.json`.
 //!
-//! Sections (version 1) : `cycle` ([`ReglagesCycle`]) et `lumiere_cycle` ([`ReglagesLumiereCycle`]). Le lot 3c
-//! ajoutera les seuils des lampadaires et la brume du matin.
+//! Sections (version 2) : `cycle` ([`ReglagesCycle`]), `lumiere_cycle` ([`ReglagesLumiereCycle`]), `etoiles`
+//! ([`ReglagesEtoiles`]), `allumage` ([`ReglagesAllumage`], lampadaires et enseignes) et `brume_matin`
+//! ([`ReglagesBrumeMatin`]). La version 1 (lot 3b, sans les trois dernières sections) n'est plus lue : elle n'a
+//! jamais quitté sa branche.
 
 use std::io::Read;
 use std::path::Path;
@@ -18,12 +20,15 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::cycle::ReglagesCycle;
+use crate::cycle::brume_matin::ReglagesBrumeMatin;
+use crate::cycle::etoiles::{NOMBRE_MAX, ReglagesEtoiles};
 use crate::cycle::lumiere::{EV100_MAX, EV100_MIN, POINTS_MAX, ReglagesLumiereCycle};
+use crate::lumieres::ReglagesAllumage;
 
 /// Taille maximale d'un fichier d'ambiance (octets).
 pub const TAILLE_MAX: usize = 64 * 1024;
 /// Version du format lue par ce code.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// Fichier d'ambiance refusé.
 #[derive(Debug, Error, PartialEq)]
@@ -57,6 +62,12 @@ pub struct FichierAmbiance {
     pub cycle: ReglagesCycle,
     /// Lumière du cycle : soleil, lune, ombres, exposition.
     pub lumiere_cycle: ReglagesLumiereCycle,
+    /// Ciel étoilé.
+    pub etoiles: ReglagesEtoiles,
+    /// Seuils d'allumage des lampadaires et des enseignes.
+    pub allumage: ReglagesAllumage,
+    /// Brume du matin.
+    pub brume_matin: ReglagesBrumeMatin,
 }
 
 impl Default for FichierAmbiance {
@@ -65,6 +76,9 @@ impl Default for FichierAmbiance {
             version: VERSION,
             cycle: ReglagesCycle::default(),
             lumiere_cycle: ReglagesLumiereCycle::default(),
+            etoiles: ReglagesEtoiles::default(),
+            allumage: ReglagesAllumage::default(),
+            brume_matin: ReglagesBrumeMatin::default(),
         }
     }
 }
@@ -94,11 +108,20 @@ impl FichierAmbiance {
         Self::lire(&octets)
     }
 
-    /// Remplace les réglages de l'ambiance dans `monde` (ressources [`ReglagesCycle`] et
-    /// [`ReglagesLumiereCycle`]) : le cycle les applique à l'image suivante.
+    /// Remplace les réglages de l'ambiance dans `monde` (ressources [`ReglagesCycle`], [`ReglagesLumiereCycle`],
+    /// [`ReglagesEtoiles`], [`ReglagesAllumage`] et [`ReglagesBrumeMatin`]) : le cycle les applique à l'image
+    /// suivante. Le ciel étoilé est refait seulement si ses réglages changent vraiment.
     pub fn inserer(self, monde: &mut World) {
         monde.insert_resource(self.cycle);
         monde.insert_resource(self.lumiere_cycle);
+        let etoiles_identiques = monde
+            .get_resource::<ReglagesEtoiles>()
+            .is_some_and(|e| *e == self.etoiles);
+        if !etoiles_identiques {
+            monde.insert_resource(self.etoiles);
+        }
+        monde.insert_resource(self.allumage);
+        monde.insert_resource(self.brume_matin);
     }
 
     /// Vérifie chaque valeur. Appelée par [`FichierAmbiance::lire`] ; utile aussi avant d'enregistrer un fichier
@@ -111,7 +134,10 @@ impl FichierAmbiance {
             ));
         }
         valider_cycle(&self.cycle)?;
-        valider_lumiere(&self.lumiere_cycle)
+        valider_lumiere(&self.lumiere_cycle)?;
+        valider_etoiles(&self.etoiles)?;
+        valider_allumage(&self.allumage)?;
+        valider_brume_matin(&self.brume_matin)
     }
 }
 
@@ -231,6 +257,83 @@ fn valider_lumiere(l: &ReglagesLumiereCycle) -> Result<(), ErreurFichier> {
     Ok(())
 }
 
+fn valider_etoiles(e: &ReglagesEtoiles) -> Result<(), ErreurFichier> {
+    if e.nombre > NOMBRE_MAX {
+        return Err(invalide(
+            "etoiles.nombre",
+            format!("{} hors de [0, {NOMBRE_MAX}]", e.nombre),
+        ));
+    }
+    borne("etoiles.taille_deg", e.taille_deg, 0.005, 1.0)?;
+    borne("etoiles.eclat", e.eclat, 0.0, 100.0)?;
+    borne("etoiles.scintillement", e.scintillement, 0.0, 1.0)?;
+    borne(
+        "etoiles.hauteur_soleil_apparition_deg",
+        e.hauteur_soleil_apparition_deg,
+        -90.0,
+        90.0,
+    )?;
+    borne(
+        "etoiles.hauteur_soleil_pleine_deg",
+        e.hauteur_soleil_pleine_deg,
+        -90.0,
+        90.0,
+    )?;
+    if e.hauteur_soleil_pleine_deg >= e.hauteur_soleil_apparition_deg {
+        return Err(invalide(
+            "etoiles.hauteur_soleil_pleine_deg",
+            format!(
+                "{} : doit être plus basse que l'apparition ({})",
+                e.hauteur_soleil_pleine_deg, e.hauteur_soleil_apparition_deg
+            ),
+        ));
+    }
+    borne(
+        "etoiles.attenuation_pleine_lune",
+        e.attenuation_pleine_lune,
+        0.0,
+        1.0,
+    )
+}
+
+fn valider_allumage(a: &ReglagesAllumage) -> Result<(), ErreurFichier> {
+    borne(
+        "allumage.lampadaires_hauteur_soleil_deg",
+        a.lampadaires_hauteur_soleil_deg,
+        -18.0,
+        18.0,
+    )?;
+    borne(
+        "allumage.enseignes_hauteur_soleil_deg",
+        a.enseignes_hauteur_soleil_deg,
+        -18.0,
+        18.0,
+    )?;
+    borne("allumage.ecart_deg", a.ecart_deg, 0.0, 10.0)
+}
+
+fn valider_brume_matin(b: &ReglagesBrumeMatin) -> Result<(), ErreurFichier> {
+    borne("brume_matin.maximum", b.maximum, 0.0, 1.0)?;
+    borne("brume_matin.formation_h", b.formation_h, 0.1, 24.0)?;
+    borne(
+        "brume_matin.dissipation_debut_h",
+        b.dissipation_debut_h,
+        -6.0,
+        12.0,
+    )?;
+    borne("brume_matin.dissipation_fin_h", b.dissipation_fin_h, -6.0, 12.0)?;
+    if b.dissipation_fin_h <= b.dissipation_debut_h {
+        return Err(invalide(
+            "brume_matin.dissipation_fin_h",
+            format!(
+                "{} : doit être après le début de la dissipation ({})",
+                b.dissipation_fin_h, b.dissipation_debut_h
+            ),
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,7 +393,7 @@ mod tests {
     #[test]
     fn valeurs_hors_bornes_refusees_avec_le_champ() {
         assert_eq!(
-            champ_refuse(&modifie("\"version\": 1", "\"version\": 2")),
+            champ_refuse(&modifie("\"version\": 2", "\"version\": 1")),
             "version"
         );
         assert_eq!(
@@ -326,6 +429,32 @@ mod tests {
         assert_eq!(
             champ_refuse(&modifie("\"ev100\": 15.0", "\"ev100\": 40.0")),
             "lumiere_cycle.exposition[8].ev100"
+        );
+        assert_eq!(
+            champ_refuse(&modifie("\"nombre\": 4000", "\"nombre\": 20001")),
+            "etoiles.nombre"
+        );
+        assert_eq!(
+            champ_refuse(&modifie(
+                "\"hauteur_soleil_pleine_deg\": -14.0",
+                "\"hauteur_soleil_pleine_deg\": -2.0"
+            )),
+            "etoiles.hauteur_soleil_pleine_deg"
+        );
+        assert_eq!(
+            champ_refuse(&modifie("\"ecart_deg\": 1.0", "\"ecart_deg\": 11.0")),
+            "allumage.ecart_deg"
+        );
+        assert_eq!(
+            champ_refuse(&modifie(
+                "\"dissipation_fin_h\": 3.0",
+                "\"dissipation_fin_h\": 0.5"
+            )),
+            "brume_matin.dissipation_fin_h"
+        );
+        assert_eq!(
+            champ_refuse(&modifie("\"maximum\": 1.0", "\"maximum\": 1.5")),
+            "brume_matin.maximum"
         );
     }
 
@@ -387,8 +516,19 @@ mod tests {
         let mut f = FichierAmbiance::default();
         f.cycle.latitude_deg = -33.9;
         f.lumiere_cycle.lune_lux = 1.0;
-        f.inserer(&mut monde);
+        f.etoiles.nombre = 10;
+        f.allumage.ecart_deg = 0.0;
+        f.brume_matin.maximum = 0.5;
+        f.clone().inserer(&mut monde);
         assert_eq!(monde.resource::<ReglagesCycle>().latitude_deg, -33.9);
         assert_eq!(monde.resource::<ReglagesLumiereCycle>().lune_lux, 1.0);
+        assert_eq!(monde.resource::<ReglagesEtoiles>().nombre, 10);
+        assert_eq!(monde.resource::<ReglagesAllumage>().ecart_deg, 0.0);
+        assert_eq!(monde.resource::<ReglagesBrumeMatin>().maximum, 0.5);
+        // Même ciel relu : la ressource n'est pas remplacée (le maillage des étoiles n'est pas refait).
+        let avant = monde.resource_ref::<ReglagesEtoiles>().last_changed();
+        monde.increment_change_tick();
+        f.inserer(&mut monde);
+        assert_eq!(monde.resource_ref::<ReglagesEtoiles>().last_changed(), avant);
     }
 }
