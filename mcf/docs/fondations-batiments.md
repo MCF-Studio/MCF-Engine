@@ -1,6 +1,6 @@
 # Fondations des bâtiments
 
-État : **spec, à valider par Boss avant le code** (consigne C-2026-12-12-E4, point 5, 2026-12-12).
+État : **spec validée par Boss le 2026-12-12** (consigne C-2026-12-12-E4, point 5). Code : étapes F1 à F6 ci-dessous.
 
 ## But
 
@@ -33,9 +33,28 @@ pub struct Fondation {
 }
 ```
 
-- Nouveau bâtiment modélisé posé dans l'éditeur : `Fondation { Jupe, escaliers: true, rampes: true }`.
-- Bâtiments déjà posés : bouton « Fondations » dans l'inspecteur, et « Fondations sur toute la sélection ».
+- **Bâtiments déjà posés : aucune fondation** (décision de Boss, 2026-12-12). Rien ne change sur la carte d'Aroun
+  sans un geste de sa part.
+- **Tout nouveau bâtiment posé** (modélisé ou bloc, collé ou dupliqué compris) reçoit
+  `Fondation { Jupe, escaliers: true, rampes: true }`.
+- Action **« Ajouter une fondation »** sur la sélection : plusieurs bâtiments à la fois, une seule étape
+  d'historique (Ctrl+Z annule tout). Action inverse « Retirer la fondation ».
 - La géométrie est **dérivée** (recalculée à partir du terrain), jamais stockée dans le fichier.
+
+### Contrat partagé (éditeur, jeu, serveur dédié), dès F2
+
+- Fichier : `batiments/c_<x>_<z>.json`, format `mcfbatiments`, version **3** (la version 2 se lit toujours, sans
+  fondation). Champ facultatif `fondation` d'un bâtiment :
+  `{"genre": "jupe"}` ou `{"genre": "talus", "pente_deg": 45}`, plus `"escaliers": bool` et `"rampes": bool`
+  (absents = `true`).
+- **Champ absent = aucune fondation**, comportement actuel.
+- La géométrie vient de `mcf_monde::fondations` (une seule source) : l'éditeur, le jeu et le serveur dédié la
+  calculent pareil, au bit près.
+- Le contrat est écrit aussi dans la doc du format (doc du module `mcf_carte::batiments`) à l'étape F1.
+- Tant que le jeu ne lit pas `fondation` : **« Publier sur le jeu » refuse une carte qui en contient**, avec un
+  message clair (« la carte contient N bâtiments avec fondation : le jeu ne les lit pas encore, publication
+  refusée »). Sinon le jeu montre un défaut visible (bâtiment qui flotte). Boss prévient Game quand F2 est
+  fusionnée.
 
 ## Géométrie (pure, dans `mcf_monde::fondations`, testée)
 
@@ -96,12 +115,14 @@ Repère : Y vers le haut, mètres. `y0` = sol du bâtiment (calcul actuel, déca
 
 ## Étapes (une PR par étape, tests à chaque étape)
 
-1. **F1** : donnée `Fondation`, validation, lecture et écriture, tests de bornes.
+1. **F1** : donnée `Fondation`, validation, lecture et écriture (format v3), doc du format, refus de « Publier sur
+   le jeu », tests de bornes.
 2. **F2** : jupe (géométrie, rendu, collisions) et déblai dérivé côté amont.
 3. **F3** : escaliers aux portes.
 4. **F4** : rampes aux portes de garage.
 5. **F5** : talus (option).
-6. **F6** : éditeur : inspecteur, sélection multiple, avertissements.
+6. **F6** : éditeur : jupe par défaut sur tout nouveau bâtiment, « Ajouter / Retirer une fondation » sur la
+   sélection (une étape d'historique), inspecteur, avertissements.
 
 ## Critère de fin
 
@@ -111,8 +132,7 @@ Un bâtiment modélisé (banque centrale ou maison du catalogue) posé sur une p
 - chaque porte atteinte à pied dans la promenade, garage atteint en voiture (essai à l'écran) ;
 - tests unitaires de la géométrie (hauteurs, nombre de marches, pente de rampe, bornes).
 
-## Questions pour Boss
+## Décisions de Boss (2026-12-12)
 
-1. Défaut des bâtiments déjà posés : sans fondation (proposé, aucun changement visible sans geste d'Aroun) ou
-   jupe pour tous ?
-2. Le jeu doit-il lire `fondation` dès F2 (contrat avec Game), ou seulement l'éditeur d'abord ?
+1. Bâtiments déjà posés : aucune fondation. Nouveaux bâtiments : jupe par défaut. Action sur la sélection.
+2. Contrat partagé dès F2 ; « Publier sur le jeu » refuse les fondations tant que le jeu ne les lit pas.
