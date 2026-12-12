@@ -275,6 +275,51 @@ Ordre fixé par Boss : étape 2 → vitrine de la place d'Alavak → étape 3.
 - Réglages (latitude, courbes de couleur, seuils) dans un fichier d'ambiance, rien en dur.
 - Recette : planche de 8 heures de la même vue (5 h, 7 h, 10 h, 13 h, 18 h, 19 h 30, 21 h, minuit) ; coût mesuré au
   créneau de Boss (`mesurer-discret.ps1`).
+- Découpage, une PR par lot :
+  - **3a fait (2026-12-11)** : `mcf_ambiance::cycle`, calcul pur sans feature `rendu` (doc du module = référence).
+    `HeureDuMonde` (jour continu depuis l'origine, heure solaire décimale), `ReglagesCycle` (latitude 43,6° N,
+    inclinaison 23,44°, 365 jours, équinoxe le jour 79,5, mois lunaire 29,53 j), `calculer` → soleil, lune, phase,
+    éclairement ; `lever_coucher`. Orbite circulaire, lune dans l'écliptique : précision ≈ 1°. 13 tests (équinoxe
+    midi 46,4°, solstices 69,8° et 23,0°, lever à 6 h à l'est, jour polaire, hémisphère sud, pleine lune au sud à
+    minuit, retard de la lune ≈ 49 min par jour).
+  - **3b fait (2026-12-11, code seulement, pas d'image)** : `cycle::lumiere` (calcul pur), `cycle::rendu`
+    (feature `rendu`), `fichier` (doc des modules = référence). Marques `SoleilDuCycle`, `LuneDuCycle`,
+    `ExpositionDuCycle` ; le système ne fait rien sans la ressource `HeureDuMonde`. Avec le ciel de Bevy, le
+    soleil garde 130 klx à toute heure (Bevy filtre la couleur et éteint le disque sous l'horizon ; sous l'horizon,
+    il éclaire encore le ciel du crépuscule) ; sans ciel, courbe de part d'éclairement et de couleur. Une seule
+    lumière à ombres : soleil au-dessus de −1°, sinon lune levée assez pleine. Lune « de jeu » 3 lux bleutée, éclat
+    selon la phase par la loi d'Allen (quartier ≈ 9 %). Exposition : courbe EV100 selon la hauteur du soleil (nuit
+    4, soleil bas 12, midi 15), sans histogramme. Fichier d'ambiance JSON version 1 (`cycle`, `lumiere_cycle`),
+    validation stricte ; exemple = valeurs par défaut : `mcf_ambiance/ambiance/defaut.ambiance.json`. Limite :
+    disque de la lune toujours plein.
+  - **3c fait (2026-12-11, code seulement, pas d'image ; shader des étoiles pas encore exécuté)** : doc des modules
+    = référence. `cycle::etoiles` : ciel tiré d'une graine (4 000 étoiles, déterministe), tourné par le temps
+    sidéral (`cycle::temps_sideral`, un tour de plus par an ; test : identique à la formule horizontale classique),
+    marque `EtoilesDuCycle` (le moteur pose maillage et matériau) ; quads dessinés à l'infini (profondeur 0 du Z
+    inversé) : seulement sur le ciel, jamais devant le décor ; effacés sous l'horizon ; 1,5 pixel au moins ;
+    scintillement ; visibles du soleil à −4° (début) à −14° (plein), 60 % effacés par une pleine lune levée ;
+    visibilité par `MeshTag`, aucun matériau modifié à chaque image, un appel de dessin, masqué le jour.
+    `lumieres::AllumageDeNuit` (`Lampadaire`, `Enseigne`) à côté d'une `LumiereLocale` : éteinte le jour,
+    seuils −1° et +3° de hauteur du soleil, écart ± 1° tiré de la position (la rue s'allume lampe par lampe) ; sans
+    `HeureDuMonde`, allumée. `cycle::brume_matin` : brume formée en 5 h après le coucher, dissipée de 0 h 30 à 3 h
+    après le lever (suit les saisons, continue à toute heure) ; `BrumeDuMatin { volume, compensation }` pose le
+    `FogVolume` (densité × facteur, paliers de 1/64) et le **retire** à 0 (un volume masqué coûte encore sa marche).
+    Fichier d'ambiance **version 2** : sections `etoiles`, `allumage`, `brume_matin` (la version 1 n'est plus lue).
+    83 tests.
+  - **3d fait (2026-12-11, code ; images llvmpipe : voir la PR)** : éditeur, section « Heure du jour » de la
+    fenêtre Météo (`mcf_editor::conception::heure`, doc du module = référence) : cycle **coupé par défaut** (soleil
+    fixe d'après-midi, comme avant) ; actif : heure, jour de l'année, vitesse × règle du jeu (1 = 1 jour en
+    48 min), pause ; soleil `SoleilDuCycle`, lune, étoiles (vue 3D seule), `ExpositionDuCycle` sur la caméra 3D.
+    `MCF_HEURE` / `MCF_JOUR` : cycle actif au lancement, en pause (captures `--remote`). La météo règle
+    `soleil_lux` / `lune_lux` du cycle (nuages) et n'écrit plus les lumières du cycle. Démo : `--heure`, `--jour`,
+    `--vitesse` ; `ny --heure` = ciel physique, soleil et lune du cycle, `AllumageDeNuit` sur les lumières
+    locales (globes des lampadaires éteints avec leur lampe) ; `aube --heure` = nappes en `BrumeDuMatin`.
+    **Nuit lisible** (retour de Boss : nuit hors ville noire) : lune « de jeu » 8 lux, éclat selon la phase adouci
+    (`exposant_phase_lune` 0,5 : quartier ≈ 30 %) ; caméra `NuitLisibleDuCycle` = `AmbientLight` de la caméra
+    (ambiance de la scène + ciel de nuit bleuté 2,5 cd/m², + 1,5 sous une pleine lune levée, fondu entre 0° et
+    −6°) et exposition de nuit plafonnée à EV 3 ; cinq champs de plus dans `lumiere_cycle`. Éditeur et démo `aube`
+    / `ville` l'utilisent ; `ny` non (rues éclairées). Limite : les particules ne reçoivent pas ce plancher.
+    Reste : planche des 8 heures (`ny --heure 5`, 7, 10, 13, 18, 19.5, 21, 0) et coût GPU au créneau de Boss.
 
 ### Étape 4 : rue mouillée, reflets (branche `ambiance/fenetre-position`, PR #188)
 

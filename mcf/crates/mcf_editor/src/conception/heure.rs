@@ -1,0 +1,494 @@
+//! Heure du jour dans l'éditeur (cycle jour / nuit, lot 3d, `mcf/docs/ambiance.md` § Étape 3).
+//!
+//! Section « Heure du jour » de la fenêtre Météo. Le cycle est **coupé par défaut** : soleil fixe d'après-midi
+//! (38°, sud-ouest), exposition de plein jour, comme avant. Cycle actif :
+//! - l'éditeur insère [`HeureDuMonde`] (le moteur ne possède pas l'horloge : ici, c'est le curseur) et la fait
+//!   avancer à la vitesse choisie (1 = règle du jeu, 1 jour en 48 min réelles) ;
+//! - le soleil de l'éditeur reçoit [`SoleilDuCycle`], une lune ([`LuneDuCycle`], [`DISQUE_LUNE`]) et le ciel étoilé
+//!   ([`EtoilesDuCycle`], vue 3D seulement) apparaissent, la caméra 3D reçoit [`NuitLisibleDuCycle`] (exposition
+//!   du cycle, plancher bleuté du ciel de nuit, exposition de nuit plafonnée : on voit le relief hors des villes).
+//!
+//! Couper le cycle remet le soleil fixe et l'exposition de plein jour, et retire la lune et les étoiles.
+//! La météo garde la main sur la force du soleil : sous les nuages, elle baisse `soleil_lux` et `lune_lux` de
+//! [`ReglagesLumiereCycle`] (voir `meteo::soleil`).
+//!
+//! `MCF_HEURE` (variable d'environnement, ex. `21.5` ou `21,5`) : cycle actif dès le lancement, à cette heure, en
+//! pause (captures par le pilotage `--remote`). `MCF_JOUR` : jour de l'année (0 à 364, 79 = 21 mars).
+
+use bevy::{camera::Exposure, camera::visibility::RenderLayers, light::CascadeShadowConfig, prelude::*};
+use bevy_egui::egui;
+use mcf_ambiance::cycle::{
+    EtatCycle, HeureDuMonde, ReglagesCycle,
+    etoiles::EtoilesDuCycle,
+    lever_coucher,
+    lumiere::ReglagesLumiereCycle,
+    rendu::{DISQUE_LUNE, ExpositionDuCycle, LuneDuCycle, NuitLisibleDuCycle, SoleilDuCycle},
+};
+
+use super::{COUCHE_3D, camera::Vue};
+
+/// Heures du jeu par seconde réelle à la vitesse 1 (règle du jeu : 1 jour = 48 min réelles).
+pub const HEURES_PAR_SECONDE_JEU: f64 = 24.0 / (48.0 * 60.0);
+/// Vitesse maximale du curseur (× règle du jeu) : 500 = un jour en moins de 6 s.
+pub const VITESSE_MAX: f32 = 500.0;
+
+/// Marque le soleil de l'éditeur (posé par `preparer`).
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct SoleilEditeur;
+
+/// État de la section « Heure du jour ».
+#[derive(Resource, Debug, Clone, PartialEq)]
+pub struct PanneauHeure {
+    /// Cycle jour / nuit actif. Coupé : soleil fixe d'après-midi.
+    pub actif: bool,
+    /// Heure montrée (gardée quand le cycle est coupé, reprise quand il revient).
+    pub heure: HeureDuMonde,
+    /// Vitesse en multiple de la règle du jeu, dans [0, [`VITESSE_MAX`]].
+    pub vitesse: f32,
+    /// Heure figée.
+    pub pause: bool,
+}
+
+impl Default for PanneauHeure {
+    fn default() -> Self {
+        Self {
+            actif: false,
+            heure: HeureDuMonde::default(),
+            vitesse: 1.0,
+            pause: true,
+        }
+    }
+}
+
+impl PanneauHeure {
+    /// Heures du jeu à ajouter pour `secondes` réelles (0 en pause, cycle coupé ou vitesse non finie).
+    pub fn avance_h(&self, secondes: f64) -> f64 {
+        if !self.actif || self.pause || !self.vitesse.is_finite() || !secondes.is_finite() {
+            return 0.0;
+        }
+        f64::from(self.vitesse.clamp(0.0, VITESSE_MAX)) * HEURES_PAR_SECONDE_JEU * secondes.max(0.0)
+    }
+}
+
+pub struct HeurePlugin;
+
+impl Plugin for HeurePlugin {
+    fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<mcf_ambiance::McfAmbiancePlugin>() {
+            app.add_plugins(mcf_ambiance::McfAmbiancePlugin);
+        }
+        app.init_resource::<PanneauHeure>()
+            .add_systems(
+                OnEnter(crate::moteur::Module::Carte),
+                heure_de_depart.in_set(crate::moteur::Preparation::Principale),
+            )
+            .add_systems(
+                Update,
+                (avancer, synchroniser).chain().in_set(crate::moteur::CARTE),
+            );
+    }
+}
+
+/// Nombre décimal écrit avec un point ou une virgule.
+fn lire_nombre(texte: &str) -> Option<f32> {
+    texte
+        .trim()
+        .replace(',', ".")
+        .parse::<f32>()
+        .ok()
+        .filter(|v| v.is_finite())
+}
+
+/// `MCF_HEURE` et `MCF_JOUR` : cycle actif dès le lancement, en pause.
+fn heure_de_depart(mut panneau: ResMut<PanneauHeure>, reglages: Res<ReglagesCycle>) {
+    let Some(h) = std::env::var("MCF_HEURE").ok().as_deref().and_then(lire_nombre) else {
+        return;
+    };
+    panneau.actif = true;
+    panneau.pause = true;
+    panneau.heure.heure = h.rem_euclid(24.0);
+    if let Some(j) = std::env::var("MCF_JOUR").ok().as_deref().and_then(lire_nombre) {
+        let par_an = reglages.jours_par_an.max(1);
+        panneau.heure.jour = (j.max(0.0) as u32).min(par_an - 1);
+    }
+    panneau.heure = panneau.heure.normalisee();
+}
+
+fn avancer(temps: Res<Time>, mut panneau: ResMut<PanneauHeure>) {
+    let pas = panneau.avance_h(temps.delta_secs_f64());
+    if pas > 0.0 {
+        panneau.heure.avancer(pas);
+    }
+}
+
+/// Soleil de l'éditeur (ses cascades d'ombre servent aussi à la lune, qui porte les ombres la nuit).
+type Soleils<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut DirectionalLight,
+        &'static mut Transform,
+        Option<&'static CascadeShadowConfig>,
+        Has<SoleilDuCycle>,
+    ),
+    (With<SoleilEditeur>, Without<LuneDuCycle>),
+>;
+
+/// Pose ou retire tout ce que le cycle demande, et recopie l'heure du panneau dans [`HeureDuMonde`].
+#[allow(clippy::too_many_arguments)]
+fn synchroniser(
+    mut commandes: Commands,
+    panneau: Res<PanneauHeure>,
+    heure: Option<ResMut<HeureDuMonde>>,
+    reglages_lumiere: Res<ReglagesLumiereCycle>,
+    mut soleils: Soleils,
+    lunes: Query<Entity, With<LuneDuCycle>>,
+    etoiles: Query<Entity, With<EtoilesDuCycle>>,
+    mut cameras: Query<(Entity, &Vue, Has<NuitLisibleDuCycle>, &mut Exposure)>,
+) {
+    if panneau.actif {
+        match heure {
+            Some(mut h) => {
+                h.set_if_neq(panneau.heure);
+            }
+            None => commandes.insert_resource(panneau.heure),
+        }
+        let mut cascades = None;
+        for (entite, _, _, config, marque) in &soleils {
+            cascades = cascades.or(config.cloned());
+            if !marque {
+                commandes.entity(entite).insert(SoleilDuCycle);
+            }
+        }
+        if lunes.is_empty() {
+            let mut lune = commandes.spawn((
+                Name::new("Lune"),
+                DirectionalLight {
+                    illuminance: 0.0,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                DISQUE_LUNE,
+                LuneDuCycle,
+            ));
+            if let Some(c) = cascades {
+                lune.insert(c);
+            }
+        }
+        if etoiles.is_empty() {
+            // Vue 3D seulement : le Plan est orthographique, des quads « à l'infini » n'y ont pas de sens.
+            commandes.spawn((EtoilesDuCycle, RenderLayers::layer(COUCHE_3D)));
+        }
+        for (entite, vue, marque, _) in &mut cameras {
+            if *vue == Vue::Perspective && !marque {
+                commandes.entity(entite).insert(NuitLisibleDuCycle);
+            }
+        }
+        return;
+    }
+    // Cycle coupé : rien à faire s'il n'a jamais tourné ou s'il est déjà défait.
+    if heure.is_none() && lunes.is_empty() && etoiles.is_empty() {
+        return;
+    }
+    commandes.remove_resource::<HeureDuMonde>();
+    for (entite, mut lumiere, mut transform, _, marque) in &mut soleils {
+        if marque {
+            commandes.entity(entite).remove::<SoleilDuCycle>();
+        }
+        lumiere.illuminance = reglages_lumiere.soleil_lux;
+        lumiere.color = Color::WHITE;
+        lumiere.shadow_maps_enabled = true;
+        transform.rotation = super::soleil(super::HAUTEUR_SOLEIL_DEG, super::AZIMUT_SOLEIL_DEG);
+    }
+    for e in lunes.iter().chain(etoiles.iter()) {
+        commandes.entity(e).despawn();
+    }
+    for (entite, _, marque, mut exposition) in &mut cameras {
+        if marque {
+            commandes
+                .entity(entite)
+                .remove::<(NuitLisibleDuCycle, ExpositionDuCycle, AmbientLight)>();
+            *exposition = Exposure::SUNLIGHT;
+        }
+    }
+}
+
+/// `13 h 05`.
+pub fn libelle_heure(heure: f32) -> String {
+    let minutes = (f64::from(heure.clamp(0.0, 24.0)) * 60.0).round() as u32 % (24 * 60);
+    format!("{} h {:02}", minutes / 60, minutes % 60)
+}
+
+/// Date d'un jour de l'année (0 = 1er janvier) pour une année de 365 jours, sinon « jour N ».
+pub fn libelle_jour(jour_de_l_annee: u32, jours_par_an: u32) -> String {
+    const MOIS: [(&str, u32); 12] = [
+        ("janvier", 31),
+        ("février", 28),
+        ("mars", 31),
+        ("avril", 30),
+        ("mai", 31),
+        ("juin", 30),
+        ("juillet", 31),
+        ("août", 31),
+        ("septembre", 30),
+        ("octobre", 31),
+        ("novembre", 30),
+        ("décembre", 31),
+    ];
+    if jours_par_an != 365 {
+        return format!("jour {jour_de_l_annee}");
+    }
+    let mut reste = jour_de_l_annee % 365;
+    for (nom, jours) in MOIS {
+        if reste < jours {
+            return format!("{} {nom}", reste + 1);
+        }
+        reste -= jours;
+    }
+    format!("jour {jour_de_l_annee}")
+}
+
+/// Phase de la lune en mots (0 = nouvelle, 0,5 = pleine).
+fn libelle_phase(phase: f32) -> &'static str {
+    match (phase.rem_euclid(1.0) * 8.0).round() as u32 % 8 {
+        0 => "nouvelle lune",
+        1 => "premier croissant",
+        2 => "premier quartier",
+        3 => "gibbeuse croissante",
+        4 => "pleine lune",
+        5 => "gibbeuse décroissante",
+        6 => "dernier quartier",
+        _ => "dernier croissant",
+    }
+}
+
+/// Section « Heure du jour » de la fenêtre Météo.
+pub fn section(
+    ui: &mut egui::Ui,
+    panneau: &mut PanneauHeure,
+    reglages: &ReglagesCycle,
+    etat: Option<&EtatCycle>,
+) {
+    ui.label(egui::RichText::new("Heure du jour").strong());
+    ui.checkbox(&mut panneau.actif, "Cycle jour / nuit")
+        .on_hover_text(
+            "Soleil, lune, étoiles et exposition suivent l'heure. Coupé : soleil fixe d'après-midi (38°, \
+             sud-ouest), exposition de plein jour.",
+        );
+    if !panneau.actif {
+        return;
+    }
+    let par_an = reglages.jours_par_an.max(1);
+    let mut h = panneau.heure.normalisee();
+    let mut heure = h.heure;
+    if ui
+        .add(
+            egui::Slider::new(&mut heure, 0.0..=23.99)
+                .text("heure")
+                .custom_formatter(|v, _| libelle_heure(v as f32))
+                .custom_parser(|t| {
+                    let (a, b) = t.split_once('h').unwrap_or((t, "0"));
+                    let heures = lire_nombre(a)?;
+                    let minutes = if b.trim().is_empty() { 0.0 } else { lire_nombre(b)? };
+                    Some(f64::from(heures + minutes / 60.0))
+                }),
+        )
+        .changed()
+    {
+        h.heure = heure;
+    }
+    let annee = h.jour / par_an;
+    let mut jour = h.jour % par_an;
+    if ui
+        .add(
+            egui::Slider::new(&mut jour, 0..=par_an - 1)
+                .text("jour")
+                .custom_formatter(|v, _| libelle_jour(v as u32, par_an)),
+        )
+        .on_hover_text("Saison : hauteur du soleil à midi, heures du lever et du coucher, ciel étoilé.")
+        .changed()
+    {
+        h.jour = annee * par_an + jour;
+    }
+    if h != panneau.heure.normalisee() {
+        panneau.heure = h;
+    }
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut panneau.pause, "pause");
+        ui.add_enabled(
+            !panneau.pause,
+            egui::Slider::new(&mut panneau.vitesse, 0.0..=VITESSE_MAX)
+                .logarithmic(true)
+                .smallest_positive(0.1)
+                .text("× jeu")
+                .fixed_decimals(1),
+        )
+        .on_hover_text(
+            "1 = règle du jeu : 1 jour en 48 min réelles. 120 = 1 heure de jeu par seconde. 500 = un jour en \
+             moins de 6 s.",
+        );
+    });
+    let mut lignes = Vec::new();
+    if let Some(e) = etat {
+        lignes.push((
+            "Soleil",
+            format!(
+                "{:+.1}° · azimut {:.0}°",
+                e.soleil.hauteur_deg, e.soleil.azimut_deg
+            ),
+        ));
+        lignes.push((
+            "Lune",
+            format!("{:+.1}° · {}", e.lune.hauteur_deg, libelle_phase(e.phase_lune)),
+        ));
+    }
+    lignes.push((
+        "Lever, coucher",
+        match lever_coucher(h.jour, reglages) {
+            Some((lever, coucher)) => format!("{} · {}", libelle_heure(lever), libelle_heure(coucher)),
+            None => "soleil toujours levé ou toujours couché".into(),
+        },
+    ));
+    egui::Grid::new("heure_etat")
+        .num_columns(2)
+        .spacing([16.0, 4.0])
+        .show(ui, |ui| {
+            for (nom, valeur) in lignes {
+                ui.label(egui::RichText::new(nom).weak());
+                ui.monospace(valeur);
+                ui.end_row();
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vitesse_du_jeu_un_jour_en_48_minutes() {
+        let mut p = PanneauHeure {
+            actif: true,
+            pause: false,
+            ..default()
+        };
+        assert!((p.avance_h(48.0 * 60.0) - 24.0).abs() < 1e-9);
+        p.vitesse = 120.0;
+        assert!((p.avance_h(1.0) - 1.0).abs() < 1e-9);
+        // Bornes : vitesse folle, pause, cycle coupé, temps non fini.
+        p.vitesse = f32::NAN;
+        assert_eq!(p.avance_h(1.0), 0.0);
+        p.vitesse = 1e9;
+        assert!((p.avance_h(1.0) - f64::from(VITESSE_MAX) / 120.0).abs() < 1e-9);
+        p.pause = true;
+        assert_eq!(p.avance_h(1.0), 0.0);
+        p.pause = false;
+        p.actif = false;
+        assert_eq!(p.avance_h(1.0), 0.0);
+        p.actif = true;
+        assert_eq!(p.avance_h(f64::INFINITY), 0.0);
+        assert_eq!(p.avance_h(-3.0), 0.0);
+    }
+
+    #[test]
+    fn libelles() {
+        assert_eq!(libelle_heure(13.083_333), "13 h 05");
+        assert_eq!(libelle_heure(0.0), "0 h 00");
+        assert_eq!(libelle_heure(23.999), "0 h 00");
+        assert_eq!(libelle_heure(f32::NAN), "0 h 00");
+        assert_eq!(libelle_jour(0, 365), "1 janvier");
+        assert_eq!(libelle_jour(79, 365), "21 mars");
+        assert_eq!(libelle_jour(364, 365), "31 décembre");
+        assert_eq!(libelle_jour(12, 360), "jour 12");
+        assert_eq!(libelle_phase(0.5), "pleine lune");
+        assert_eq!(libelle_phase(0.99), "nouvelle lune");
+        assert_eq!(lire_nombre("21,5"), Some(21.5));
+        assert_eq!(lire_nombre("nan"), None);
+    }
+
+    fn app_de_test() -> (App, Entity, Entity) {
+        let mut app = App::new();
+        app.init_resource::<PanneauHeure>()
+            .init_resource::<ReglagesLumiereCycle>()
+            .add_systems(Update, synchroniser);
+        let soleil = app
+            .world_mut()
+            .spawn((
+                SoleilEditeur,
+                DirectionalLight::default(),
+                CascadeShadowConfig::default(),
+                Transform::default(),
+            ))
+            .id();
+        let camera = app.world_mut().spawn((Vue::Perspective, Exposure::SUNLIGHT)).id();
+        app.world_mut().spawn((Vue::Plan, Exposure::SUNLIGHT));
+        (app, soleil, camera)
+    }
+
+    #[test]
+    fn le_cycle_se_pose_puis_se_defait() {
+        let (mut app, soleil, camera) = app_de_test();
+        app.update();
+        // Coupé par défaut : rien n'est posé.
+        assert!(app.world().get_resource::<HeureDuMonde>().is_none());
+        assert!(app.world().get::<SoleilDuCycle>(soleil).is_none());
+
+        app.world_mut().resource_mut::<PanneauHeure>().actif = true;
+        app.update();
+        let w = app.world_mut();
+        assert_eq!(*w.resource::<HeureDuMonde>(), HeureDuMonde::default());
+        assert!(w.get::<SoleilDuCycle>(soleil).is_some());
+        assert!(w.get::<ExpositionDuCycle>(camera).is_some());
+        assert!(w.get::<NuitLisibleDuCycle>(camera).is_some());
+        assert!(w.get::<AmbientLight>(camera).is_some());
+        assert_eq!(w.query::<&ExpositionDuCycle>().iter(w).count(), 1, "Plan exclu");
+        assert_eq!(w.query::<&LuneDuCycle>().iter(w).count(), 1);
+        assert_eq!(
+            w.query::<(&LuneDuCycle, &CascadeShadowConfig)>().iter(w).count(),
+            1
+        );
+        assert_eq!(w.query::<&EtoilesDuCycle>().iter(w).count(), 1);
+        // Une seconde image ne double rien ; l'heure du panneau passe dans la ressource.
+        w.resource_mut::<PanneauHeure>().heure.heure = 21.5;
+        app.update();
+        let w = app.world_mut();
+        assert_eq!(w.resource::<HeureDuMonde>().heure, 21.5);
+        assert_eq!(w.query::<&LuneDuCycle>().iter(w).count(), 1);
+        assert_eq!(w.query::<&EtoilesDuCycle>().iter(w).count(), 1);
+
+        // Le cycle (simulé) avait tourné le soleil et changé l'exposition : couper remet l'état fixe.
+        w.get_mut::<Transform>(soleil).expect("Transform").rotation = Quat::from_rotation_x(1.0);
+        w.get_mut::<DirectionalLight>(soleil)
+            .expect("lumière")
+            .shadow_maps_enabled = false;
+        w.get_mut::<Exposure>(camera).expect("Exposure").ev100 = 4.0;
+        w.resource_mut::<PanneauHeure>().actif = false;
+        app.update();
+        let w = app.world_mut();
+        assert!(w.get_resource::<HeureDuMonde>().is_none());
+        assert!(w.get::<SoleilDuCycle>(soleil).is_none());
+        assert!(w.get::<ExpositionDuCycle>(camera).is_none());
+        assert!(w.get::<NuitLisibleDuCycle>(camera).is_none());
+        assert!(
+            w.get::<AmbientLight>(camera).is_none(),
+            "ambiance de la scène rendue"
+        );
+        assert_eq!(
+            w.get::<Exposure>(camera).expect("Exposure").ev100,
+            Exposure::SUNLIGHT.ev100
+        );
+        let l = *w.get::<DirectionalLight>(soleil).expect("lumière");
+        assert!(l.shadow_maps_enabled && l.illuminance == 130_000.0);
+        let attendue =
+            super::super::soleil(super::super::HAUTEUR_SOLEIL_DEG, super::super::AZIMUT_SOLEIL_DEG);
+        assert!(
+            w.get::<Transform>(soleil)
+                .expect("Transform")
+                .rotation
+                .abs_diff_eq(attendue, 1e-6)
+        );
+        assert_eq!(w.query::<&LuneDuCycle>().iter(w).count(), 0);
+        assert_eq!(w.query::<&EtoilesDuCycle>().iter(w).count(), 0);
+    }
+}

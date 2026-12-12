@@ -11,20 +11,25 @@
 //! `--avant` : sans brume volumétrique ni rayons, ciel de Bevy tel quel (`ScatteringMedium::earth`, l'ancien ciel
 //! de l'éditeur) ; avec `--aerosols 10`, le ciel de l'éditeur actuel (`milieu_terre(10)`). Même soleil, même caméra. Réglages sans recompiler : `--soleil <hauteur>,<azimut>` (degrés, azimut depuis le nord),
 //! `--aerosols <×air pur>`, `--densite-brume <facteur>`, `--pas-brume <n>`, `--pose px,py,pz,vx,vy,vz`.
+//!
+//! `--heure` (cycle jour / nuit, lot 3d) : soleil et lune du cycle ; nappes de `aube` en brume du matin. Aussi le
+//! ciel de la rue `ny` ([`ciel_de_rue`], [`camera_rue_du_cycle`]).
 
 use super::{Args, Scene, bruit_valeur, tirage, transition};
 use bevy::asset::RenderAssetUsages;
 use bevy::light::atmosphere::ScatteringMedium;
 use bevy::light::light_consts::lux;
 use bevy::light::{
-    Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfigBuilder, FogVolume, SunDisk, VolumetricFog,
-    VolumetricFogHalfResolution, VolumetricLight,
+    Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfig, CascadeShadowConfigBuilder, FogVolume,
+    SunDisk, VolumetricFog, VolumetricFogHalfResolution, VolumetricLight,
 };
 use bevy::math::ops;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::AtmosphereSettings;
 use bevy::prelude::*;
 use mcf_ambiance::brume::{self, BrumeDerivante, ProfilBrume};
+use mcf_ambiance::cycle::brume_matin::BrumeDuMatin;
+use mcf_ambiance::cycle::rendu::{DISQUE_LUNE, LuneDuCycle, SoleilDuCycle};
 
 /// Soleil par défaut (hauteur, azimut en degrés) et aérosols (× air pur) de chaque scène.
 fn ciel_par_defaut(scene: Scene) -> (Vec2, f32) {
@@ -130,6 +135,14 @@ fn ciel_et_soleil(
     };
     commandes.spawn((Name::new("Atmosphère"), Atmosphere::earth(milieux.add(milieu))));
     let s = args.soleil.unwrap_or(soleil);
+    // Piège 3 de `mcf_ambiance::brume` : la brume n'est éclairée que dans les cascades.
+    let cascades = CascadeShadowConfigBuilder {
+        num_cascades: 4,
+        first_cascade_far_bound: premiere,
+        maximum_distance: portee,
+        ..default()
+    }
+    .build();
     let mut lumiere = commandes.spawn((
         Name::new("Soleil"),
         DirectionalLight {
@@ -139,23 +152,76 @@ fn ciel_et_soleil(
             ..default()
         },
         SunDisk::EARTH,
-        // Piège 3 de `mcf_ambiance::brume` : la brume n'est éclairée que dans les cascades.
-        CascadeShadowConfigBuilder {
-            num_cascades: 4,
-            first_cascade_far_bound: premiere,
-            maximum_distance: portee,
-            ..default()
-        }
-        .build(),
+        cascades.clone(),
         Transform::from_rotation(brume::orientation_soleil(s.x, s.y)),
     ));
     if !args.avant {
         lumiere.insert(VolumetricLight);
     }
+    if args.heure.is_some() {
+        // `--heure` : le cycle oriente le soleil (`--soleil` ignoré) et ajoute la lune.
+        lumiere.insert(SoleilDuCycle);
+        lune(commandes, cascades);
+    }
+}
+
+/// Lune du cycle (`--heure`) : mêmes cascades que le soleil, elle porte les ombres la nuit quand elle est levée.
+fn lune(commandes: &mut Commands, cascades: CascadeShadowConfig) {
+    commandes.spawn((
+        Name::new("Lune"),
+        DirectionalLight {
+            illuminance: 0.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        DISQUE_LUNE,
+        cascades,
+        LuneDuCycle,
+    ));
+}
+
+/// Ciel de la rue `ny` avec `--heure` : air de ville (30 × l'air pur), soleil et lune du cycle, ombres sur 250 m.
+pub fn ciel_de_rue(commandes: &mut Commands, milieux: &mut Assets<ScatteringMedium>) {
+    commandes.spawn((
+        Name::new("Atmosphère"),
+        Atmosphere::earth(milieux.add(brume::milieu_terre(30.0))),
+    ));
+    let cascades = CascadeShadowConfigBuilder {
+        num_cascades: 4,
+        first_cascade_far_bound: 12.0,
+        maximum_distance: 250.0,
+        ..default()
+    }
+    .build();
+    commandes.spawn((
+        Name::new("Soleil"),
+        DirectionalLight {
+            illuminance: lux::RAW_SUNLIGHT,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        SunDisk::EARTH,
+        cascades.clone(),
+        SoleilDuCycle,
+    ));
+    lune(commandes, cascades);
+}
+
+/// Caméra de la rue `ny` avec `--heure` : ciel physique et sa lumière à la place du brouillard fixe de nuit (la
+/// perspective aérienne de l'atmosphère fait la brume, de jour comme de nuit).
+pub fn camera_rue_du_cycle(camera: &mut EntityCommands) {
+    camera.insert((
+        AtmosphereSettings {
+            aerial_view_lut_max_distance: 4_000.0,
+            ..default()
+        },
+        AtmosphereEnvironmentMapLight::default(),
+    ));
 }
 
 /// Nappe de brume : boîte `echelle` (m) au `centre`, densité de base × `--densite-brume`, lumière compensée
-/// (piège 1 de `mcf_ambiance::brume`), dérive lente.
+/// (piège 1 de `mcf_ambiance::brume`), dérive lente. `du_matin` et `--heure` : brume du matin (`BrumeDuMatin`, elle
+/// se forme la nuit et se dissipe après le lever du soleil) au lieu d'une brume fixe.
 #[allow(clippy::too_many_arguments)]
 fn nappe(
     commandes: &mut Commands,
@@ -166,6 +232,7 @@ fn nappe(
     rotation: Quat,
     densite: f32,
     derive: Vec2,
+    du_matin: bool,
 ) {
     let mut volume = FogVolume {
         density_factor: densite * args.densite_brume,
@@ -177,9 +244,8 @@ fn nappe(
         ..default()
     };
     volume.light_intensity = brume::compensation_lumiere(&volume, echelle, 0.5);
-    commandes.spawn((
+    let mut entite = commandes.spawn((
         Name::new("Brume"),
-        volume,
         Transform {
             translation: centre,
             rotation,
@@ -187,6 +253,14 @@ fn nappe(
         },
         BrumeDerivante { vitesse: derive },
     ));
+    if du_matin && args.heure.is_some() {
+        entite.insert(BrumeDuMatin {
+            volume,
+            compensation: Some(0.5),
+        });
+    } else {
+        entite.insert(volume);
+    }
 }
 
 /// Coordonnées d'un axe de la grille du relief : `n` + 1 valeurs de `min` à `max`, serrées autour de `centre`
@@ -462,6 +536,7 @@ pub fn scene_aube(
         Quat::from_rotation_x(pente),
         0.04,
         Vec2::new(0.004, 0.0),
+        true,
     );
     // Brume de vallée : 4 boîtes de 600 m (une seule boîte de 2,4 km serait noire, piège 1), même texture
     // périodique : raccord sans couture. Au soleil : la vallée est ouverte vers l'est.
@@ -476,6 +551,7 @@ pub fn scene_aube(
             Quat::IDENTITY,
             0.012,
             Vec2::new(0.002, 0.0005),
+            true,
         );
     }
 }
@@ -663,6 +739,8 @@ pub fn scene_ville(
             Quat::IDENTITY,
             0.003,
             Vec2::new(0.0006, 0.0),
+            // Brume de chaleur de la ville : fixe, même avec `--heure`.
+            false,
         );
     }
 }

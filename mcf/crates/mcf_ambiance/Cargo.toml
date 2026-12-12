@@ -15,6 +15,10 @@ rendu = ["bevy/bevy_light", "bevy/3d_bevy_render"]
 [dependencies]
 # `bevy_color` : la couleur d'une flamme reste une donnée lisible sans rendu (aucun GPU).
 bevy = { workspace = true, features = ["std", "bevy_color"] }
+# Fichier d'ambiance (`fichier`) : lecture JSON stricte. Déjà dans le workspace (mcf_vehicule, mcf_vol).
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
 
 [dev-dependencies]
 # Démo et mesure (`cargo run -p mcf_ambiance --example demo_ambiance --release -- --scene s1`).

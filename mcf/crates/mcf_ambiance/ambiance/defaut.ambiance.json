@@ -1,0 +1,70 @@
+{
+  "version": 2,
+  "cycle": {
+    "latitude_deg": 43.6,
+    "inclinaison_axe_deg": 23.44,
+    "jours_par_an": 365,
+    "jour_equinoxe": 79.5,
+    "mois_lunaire_jours": 29.53059,
+    "phase_lune_origine": 0.0
+  },
+  "lumiere_cycle": {
+    "couleur_par_le_ciel": true,
+    "soleil_lux": 130000.0,
+    "soleil_couleur_srgb": [1.0, 1.0, 1.0],
+    "hauteur_ombres_soleil_deg": -1.0,
+    "lune_lux": 8.0,
+    "lune_couleur_srgb": [0.72, 0.8, 1.0],
+    "ombres_lune": true,
+    "eclat_min_ombres_lune": 0.2,
+    "exposant_phase_lune": 0.5,
+    "ciel_nuit_cd_m2": 2.5,
+    "ciel_lune_cd_m2": 1.5,
+    "ciel_nuit_couleur_srgb": [0.6, 0.7, 1.0],
+    "ev100_nuit_lisible": 3.0,
+    "courbe_sans_ciel": [
+      { "hauteur_deg": -4.0, "facteur": 0.0, "couleur_srgb": [1.0, 0.3, 0.12] },
+      { "hauteur_deg": -1.0, "facteur": 0.0, "couleur_srgb": [1.0, 0.36, 0.15] },
+      { "hauteur_deg": 0.0, "facteur": 0.02, "couleur_srgb": [1.0, 0.42, 0.18] },
+      { "hauteur_deg": 2.0, "facteur": 0.06, "couleur_srgb": [1.0, 0.52, 0.26] },
+      { "hauteur_deg": 5.0, "facteur": 0.16, "couleur_srgb": [1.0, 0.66, 0.4] },
+      { "hauteur_deg": 10.0, "facteur": 0.33, "couleur_srgb": [1.0, 0.8, 0.6] },
+      { "hauteur_deg": 20.0, "facteur": 0.55, "couleur_srgb": [1.0, 0.9, 0.78] },
+      { "hauteur_deg": 35.0, "facteur": 0.7, "couleur_srgb": [1.0, 0.95, 0.88] },
+      { "hauteur_deg": 60.0, "facteur": 0.77, "couleur_srgb": [1.0, 0.97, 0.93] },
+      { "hauteur_deg": 90.0, "facteur": 0.8, "couleur_srgb": [1.0, 0.98, 0.95] }
+    ],
+    "exposition": [
+      { "hauteur_soleil_deg": -18.0, "ev100": 4.0 },
+      { "hauteur_soleil_deg": -8.0, "ev100": 4.5 },
+      { "hauteur_soleil_deg": -4.0, "ev100": 6.0 },
+      { "hauteur_soleil_deg": 0.0, "ev100": 9.0 },
+      { "hauteur_soleil_deg": 4.0, "ev100": 11.5 },
+      { "hauteur_soleil_deg": 8.0, "ev100": 12.5 },
+      { "hauteur_soleil_deg": 15.0, "ev100": 13.5 },
+      { "hauteur_soleil_deg": 30.0, "ev100": 14.5 },
+      { "hauteur_soleil_deg": 50.0, "ev100": 15.0 }
+    ]
+  },
+  "etoiles": {
+    "nombre": 4000,
+    "graine": 1,
+    "taille_deg": 0.08,
+    "eclat": 2.0,
+    "scintillement": 0.3,
+    "hauteur_soleil_apparition_deg": -4.0,
+    "hauteur_soleil_pleine_deg": -14.0,
+    "attenuation_pleine_lune": 0.6
+  },
+  "allumage": {
+    "lampadaires_hauteur_soleil_deg": -1.0,
+    "enseignes_hauteur_soleil_deg": 3.0,
+    "ecart_deg": 1.0
+  },
+  "brume_matin": {
+    "maximum": 1.0,
+    "formation_h": 5.0,
+    "dissipation_debut_h": 0.5,
+    "dissipation_fin_h": 3.0
+  }
+}

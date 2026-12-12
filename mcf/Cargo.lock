@@ -5689,6 +5689,9 @@ dependencies = [
  "bevy",
  "mcf_bench",
  "mcf_meteo",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
