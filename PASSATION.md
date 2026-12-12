@@ -1,4 +1,82 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-11, ≈ 21 h 40, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-12, ≈ 11 h 50, heure du PC)
+
+## 2026-12-12, 11 h 50 — C-2026-12-12-E1 : PILE #193-#199 FUSIONNÉE, 3 PR OUVERTES (À LIRE EN PREMIER)
+
+- Pile fusionnée en merge commit, dans l'ordre de Boss : #196 (b652e3812), #193 (8f8fcd858), #194 (bf562d604),
+  #195 (4aa408dcc), #197 (305abfd13), #198 (502ca7373), #199 (dfc93192c). **main = dfc93192c**. Base des PR
+  empilées remise sur main (`gh pr edit --base main`) avant chaque fusion. Branches pas supprimées.
+- Conflit de #198 (démo seulement : `demo_ambiance.rs`, `jour/mod.rs`) : arrêt, remontée, signal de Boss.
+  Résolu dans le worktree `G:\MCF-Engine-wt\fusion-198` (HEAD détachée) : fusion de main dans
+  `ambiance/brume-budget`, les 2 fichiers repris de 53f2f6ed4 (`git diff 53f2f6ed4` vide), commit ef1914d61,
+  CI verte (23 min 47), puis fusion. Le worktree `G:\MCF-Engine-wt\brume` garde l'ancienne tête c1b212b41.
+- Écart main ↔ arbre de l'exe 1 (a5721aff9) : `PASSATION.md` (59 lignes, passation plus récente) et
+  `mcf/docs/cycle-jour-nuit-jeu.md` (+14 lignes : les 2 défauts de Bevy, ajoutés après l'exe 1). Aucun code.
+- Rebase sur main (`git range-diff` : commits identiques) puis PR :
+  - **#200** `ambiance/brume-viewport` → main : 2 `[bevy-patch]` (viewport de la brume, volumétriques d'abord)
+    + `--viewport` de la démo. À fusionner EN PREMIER (le Haut du lot 3e en dépend).
+  - **#201** `ambiance/cycle-3e` → main : lot 3e (`QualiteAmbiance`).
+  - **#202** `ambiance/brume-densite` → base `ambiance/cycle-3e` (empilée) : densité réglable + nouveau commit
+    8c4d55ed5 **`DENSITE_BRUME_DEFAUT` = 0,4** (décision de Boss, Aroun : « mets une valeur logique »).
+    Après la fusion de #201 : base de #202 sur main.
+- Aucun cargo local (créneau PC à Game). Exe 3 (b018b685e) posé, densité par défaut 0,5 dedans : la valeur 0,4
+  sera dans le prochain exe.
+- Prochaine action : CI verte de #200, #201, #202 → compte rendu à Boss ; fusion (ordre #200, #201, #202) seulement sur sa décision.
+
+## 2026-12-11, 23 h 55 — PLANCHE DES DENSITÉS FAITE, envoyée à Boss (À LIRE EN PREMIER)
+
+- Accord d'Aroun pour le focus (via Boss, cette planche seulement). Planche
+  `I:\cargo-cibles\essai-densite\planche-densites.png` (script `planche.ps1` du scratchpad : recadrage vue 3D
+  432,78 → 1290,872, luminance des bâtiments). Exe b018b685e, SHA-256 `4E54403F…BAEB`, PAS posé.
+- Luminance bâtiments : 0,25 → 79,9 ; 0,5 → 84,7 ; 1,0 → 94,1 ; exe 2 (t-haut.png, 21 h 37) → 160,3.
+  Écart faible entre densités : la nappe est limitée à la petite carte de test et la caméra (250 m) est hors de
+  la nappe. Vide sous le bord : plus de brume (corrigé). Proposé à Boss : 2e pose caméra DANS la carte si besoin.
+- Boss : la planche ne permet pas de choisir → **EXE 3 POSÉ** (23 h 45, accord de Boss) : `MCF Engine.exe` =
+  b018b685e, SHA-256 `4E54403FE02E6721BC20074C68AE158987E2493D432145343C7A6C8F62E1BAEB` ; exe 2 gardé « MCF Engine
+  avant densite brume 2026-12-11-234455.exe ». Notice du curseur envoyée à Boss. Aroun choisit sur sa vraie carte.
+- Attente : valeur choisie par Aroun (→ `DENSITE_BRUME_DEFAUT` dans `heure.rs`), fusion de la pile #193-#199, puis
+  rebase des 3 branches et PR.
+
+## 2026-12-11, 23 h 45 — densité COMPILÉE et testée, planche PAS faite (focus pris 2 fois) — À LIRE EN PREMIER
+
+- Créneau de Boss (23 h 35, -j 4) : `G:\MCF-Engine-exe` = 21ed4869d (fusion de 12e67bafc) puis b018b685e (fusion de
+  6d5310fca). Tests release LTO coupé : mcf_ambiance 93/93, mcf_editor 112/112 (`--features remote --bins`).
+  Build éditeur 1 min 14 puis 1 min 06, mémoire libre min 4,77 Go. Exe NON posé :
+  `I:\cargo-cibles\mcf-exe\release\mcf_editor.exe` (arbre b018b685e).
+- Nouveau commit **6d5310fca** sur `ambiance/brume-densite` (poussé) : `MCF_HORS_ECRAN=1` dans l'éditeur
+  (position −6000,40, `focused: false`, comme les démos ; défaut inchangé). Accord de Boss.
+- **Planche pas faite** : essai 1 (sans la variable) focus pris ≈ 10 s après le lancement ; essai 2
+  (`MCF_HORS_ECRAN=1`) focus pris ≈ 5 s après (23:41:15). Arrêt par PID les 2 fois, aucune capture.
+  `focused: false` ne suffit donc pas. Hypothèse : Aroun absent → aucune fenêtre au premier plan → Windows active
+  la nouvelle fenêtre (même constat à 21 h 10, Aroun absent). Autre piste : `SetWindowPlacement` (show 4) du
+  script `essai-editeur.ps1` qui restaure la fenêtre lancée réduite (WMI, ShowWindow 7).
+- Boss : 1 seul nouvel essai accordé → plus d'essai ce soir. Prochain essai : quand Aroun est au PC, ou avec son
+  accord pour le focus. Scripts dans le scratchpad de la session (cargo-garde, essai-editeur corrigé : retour à la
+  ligne manquant avant `$st =`, garde-focus = arrêt par PID dès le premier plan).
+- Pose : `MCF_HEURE=6.75 MCF_BRUME=<d> MCF_HORS_ECRAN=1 BEVY_ASSET_ROOT=G:\MCF-Engine-exe\mcf\crates\mcf_editor`,
+  `--remote-lecture-seule` (carte de test en mémoire), puis outil MCP `camera` perspective 250 m / 4° / lacet 270.
+
+## 2026-12-11, 22 h 05 — densité de la brume CODÉE, pas compilée
+
+- Branche `ambiance/brume-densite` (worktree `G:\MCF-Engine-wt\cycle-3e`, qui a quitté `ambiance/cycle-3e`),
+  commit **12e67bafc** sur b902abcd5, poussée, pas de PR. Contenu : `mcf_ambiance::cycle::brume_matin::
+  facteur_meteo_brume(vent, précipitations)` (1 sous 3 m/s, 0 au-delà de 10 m/s, ×0,5 sous pluie pleine ;
+  Clair 5 m/s ≈ 0,8) ; éditeur : `PanneauHeure::densite_brume` (curseur 0,05 à 1,5, défaut 0,5),
+  `brume_editeur::densite_nappe` = 0,012 × curseur × météo (pas 1/64), `boite_dans_carte` (nappe dans les bornes
+  du manifeste, côtés réduits si carte < 800 m), `MCF_BRUME=<densité>` (avec `MCF_HEURE`) coche la case.
+  Tests écrits, **pas lancés**. rustfmt appliqué aux 2 fichiers touchés ; `heure.rs` a un écart rustfmt ANCIEN
+  (liste des systèmes) : pas touché.
+- Compte rendu et demande de créneau envoyés à Boss (22 h). Au signal : dans `G:\MCF-Engine-exe` fusionner
+  12e67bafc sur 703689322 ; `cargo test -p mcf_ambiance --lib` et `-p mcf_editor --bins` (dev, -j 6) ; build de
+  l'éditeur seul (cible `I:\cargo-cibles\mcf-exe`, garde-fou mémoire < 1 Go) ; 3 captures `MCF_HEURE=6.75`
+  `MCF_BRUME=0.25 / 0.5 / 1.0`, caméra 250 m / 4° / lacet 270 (pose de l'exe 2) ; planche à Boss. Pas de pose
+  d'exe sans accord de Boss.
+- **Réponse de Boss (22 h 05)** : plan (a)-(e) OK, MAIS le PC est à Game (créneau long #148, #149, #153). Mon
+  créneau vient APRÈS le « créneau rendu » de Game, signal de Boss. Captures : méthode sans focus ; si la fenêtre
+  prend le focus, arrêt par PID et le dire à Boss (l'accord d'Aroun de 21 h ne s'étend pas).
+- Pile #193-#199 toujours ouverte à 21 h 40. Après fusion : rebaser `ambiance/cycle-3e`, `ambiance/brume-viewport`
+  puis `ambiance/brume-densite` sur main, comparer les arbres, PR séparées.
+- Piège : `git commit -F -` avec un here-string PowerShell échoue (texte pris comme chemin) → message dans un
+  fichier du scratchpad, `git commit -F <fichier>`.
 
 ## 2026-12-11, 21 h 40 — EXE 2 POSÉ, créneau rendu (remplace le point « 20 h 50 » plus bas)
 
