@@ -39,6 +39,7 @@ mod publication;
 mod raccourcis;
 mod references;
 mod releve;
+mod sante;
 mod scene;
 mod semblables;
 mod sol_peint;
@@ -729,6 +730,8 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         semblables::SemblablesPlugin,
         pose_ligne::PoseLignePlugin,
         heure::HeurePlugin,
+        // Journal de santé (temps d'image, entités, assets, mémoire, historique) : une ligne par minute.
+        sante::SantePlugin,
     ))
     .add_systems(
         OnEnter(crate::moteur::Module::Carte),
