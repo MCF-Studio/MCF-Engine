@@ -583,7 +583,7 @@ impl Carte {
                     &d.join(&nom),
                     &FichierBatiments {
                         format: batiments::FORMAT.into(),
-                        version: batiments::VERSION,
+                        version: batiments::version_requise(contenu.values()),
                         batiments: contenu,
                     },
                 )?;

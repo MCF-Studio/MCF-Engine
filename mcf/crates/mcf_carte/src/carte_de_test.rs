@@ -214,6 +214,7 @@ pub fn construire() -> Result<Carte, String> {
                         affectation: Some(zone),
                         modele: None,
                         decalage_y_m: 0.0,
+                        fondation: None,
                     },
                 );
             }

@@ -35,7 +35,7 @@ pub mod relief_image;
 pub mod reseau;
 pub mod routes_peintes;
 
-pub use batiments::{Batiment, ModelePose, Origine, Transformation};
+pub use batiments::{Batiment, Fondation, GenreFondation, ModelePose, Origine, Transformation};
 pub use bibliotheque::Bibliotheque;
 pub use carte::{BilanHistorique, Carte, Derive, HISTORIQUE_OCTETS_MAX, Revisions, Sale, Transaction};
 pub use catalogue::{CatalogueBatiments, Fiche};

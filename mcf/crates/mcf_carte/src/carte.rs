@@ -1874,6 +1874,7 @@ impl Carte {
                         affectation: Some(id),
                         modele: None,
                         decalage_y_m: 0.0,
+                        fondation: None,
                     },
                 );
             }
