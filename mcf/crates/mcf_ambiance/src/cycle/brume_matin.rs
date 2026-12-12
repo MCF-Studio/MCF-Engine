@@ -138,12 +138,18 @@ mod rendu {
         heure: Option<Res<HeureDuMonde>>,
         cycle: Res<ReglagesCycle>,
         reglages: Res<ReglagesBrumeMatin>,
+        qualite: Option<Res<crate::qualite::QualiteAmbiance>>,
         mut nappes: Query<(Entity, &BrumeDuMatin, &Transform, Option<&mut FogVolume>)>,
     ) {
         // Sans heure du monde : brume pleine (scène fixe, comme le reste du cycle qui ne touche à rien).
-        let facteur = heure
-            .as_deref()
-            .map_or(1.0, |h| palier(facteur_brume_matin(h, &cycle, &reglages)));
+        // Réglage Bas (lot 3e) : aucun `FogVolume`, comme un facteur nul.
+        let facteur = if qualite.is_some_and(|q| !q.brume()) {
+            0.0
+        } else {
+            heure
+                .as_deref()
+                .map_or(1.0, |h| palier(facteur_brume_matin(h, &cycle, &reglages)))
+        };
         for (entite, brume, transform, volume) in &mut nappes {
             if facteur <= 0.0 {
                 if volume.is_some() {
@@ -218,6 +224,35 @@ mod rendu {
             app.update();
             app.update();
             assert!(densite(&app, e).is_some_and(|d| d > 0.0));
+        }
+
+        #[test]
+        fn reglage_bas_retire_la_brume_et_haut_la_rend() {
+            use crate::qualite::QualiteAmbiance;
+            let mut app = App::new();
+            construire(&mut app);
+            app.insert_resource(HeureDuMonde { jour: 79, heure: 5.0 });
+            app.insert_resource(QualiteAmbiance::Haut);
+            let e = app
+                .world_mut()
+                .spawn(BrumeDuMatin {
+                    volume: FogVolume {
+                        density_factor: 0.2,
+                        ..default()
+                    },
+                    compensation: None,
+                })
+                .id();
+            app.update();
+            assert_eq!(densite(&app, e), Some(0.2));
+            *app.world_mut().resource_mut::<QualiteAmbiance>() = QualiteAmbiance::Bas;
+            app.update();
+            app.update();
+            assert_eq!(densite(&app, e), None, "Bas : aucun FogVolume");
+            *app.world_mut().resource_mut::<QualiteAmbiance>() = QualiteAmbiance::Haut;
+            app.update();
+            app.update();
+            assert_eq!(densite(&app, e), Some(0.2));
         }
 
         #[test]

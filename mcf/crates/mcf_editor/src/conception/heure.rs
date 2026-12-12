@@ -47,6 +47,8 @@ pub struct PanneauHeure {
     pub vitesse: f32,
     /// Heure figée.
     pub pause: bool,
+    /// Brume volumétrique (réglage Haut de `QualiteAmbiance`, lot 3e), avec le cycle seulement. Coupée par défaut.
+    pub brume_haute: bool,
 }
 
 impl Default for PanneauHeure {
@@ -56,6 +58,7 @@ impl Default for PanneauHeure {
             heure: HeureDuMonde::default(),
             vitesse: 1.0,
             pause: true,
+            brume_haute: false,
         }
     }
 }
@@ -84,7 +87,14 @@ impl Plugin for HeurePlugin {
             )
             .add_systems(
                 Update,
-                (avancer, synchroniser).chain().in_set(crate::moteur::CARTE),
+                (
+                    avancer,
+                    synchroniser,
+                    super::brume_editeur::regler,
+                    super::brume_editeur::nappe,
+                )
+                    .chain()
+                    .in_set(crate::moteur::CARTE),
             );
     }
 }
@@ -329,6 +339,12 @@ pub fn section(
              moins de 6 s.",
         );
     });
+    ui.checkbox(&mut panneau.brume_haute, "Brume haute qualité")
+        .on_hover_text(
+            "Brume volumétrique et rayons du soleil (≈ 1 ms de GPU en plus). La brume du matin se forme après le \
+             coucher du soleil et se dissipe dans les 3 h qui suivent le lever : à midi, rien à voir. Coupé : \
+             réglage Bas, sans brume volumétrique.",
+        );
     let mut lignes = Vec::new();
     if let Some(e) = etat {
         lignes.push((

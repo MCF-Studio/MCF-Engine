@@ -5,7 +5,8 @@
 //! Cycle jour / nuit (étape 3) : heure du monde, soleil et lune, calcul pur sans rendu ([`cycle`], lot 3a) ;
 //! lumière des astres, ombres et exposition qui suivent l'heure ([`cycle::lumiere`], [`cycle::rendu`], lot 3b) ;
 //! étoiles, brume du matin, lampadaires et enseignes allumés la nuit ([`cycle::etoiles`], [`cycle::brume_matin`],
-//! [`lumieres::AllumageDeNuit`], lot 3c). Réglages lus dans le fichier d'ambiance ([`fichier`]).
+//! [`lumieres::AllumageDeNuit`], lot 3c). Réglages lus dans le fichier d'ambiance ([`fichier`]). Réglage Haut / Bas
+//! de la brume volumétrique, à chaud ([`qualite::QualiteAmbiance`], lot 3e).
 //!
 //! Rue mouillée (#188, étape A) : sondes de reflet posables ([`sondes`]).
 //!
@@ -24,6 +25,8 @@ pub mod cycle;
 pub mod fichier;
 pub mod lumieres;
 pub mod particules;
+#[cfg(feature = "rendu")]
+pub mod qualite;
 #[cfg(feature = "rendu")]
 pub mod sondes;
 
@@ -148,6 +151,8 @@ impl Plugin for McfAmbiancePlugin {
         cycle::etoiles::construire(app);
         #[cfg(feature = "rendu")]
         cycle::brume_matin::construire(app);
+        #[cfg(feature = "rendu")]
+        qualite::construire(app);
         #[cfg(not(feature = "rendu"))]
         let _ = app;
     }
