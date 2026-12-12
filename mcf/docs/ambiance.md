@@ -363,7 +363,11 @@ Ordre fixé par Boss : étape 2 → vitrine de la place d'Alavak → étape 3.
   `particules.wesl`, sans ombre). Phase de Henyey-Greenstein vers l'avant : goutte g = 0,6 (≈ 7 fois en
   contre-jour, ≈ 0,4 fois du côté de la lumière), flocon g = 0,3. Les grappes de Bevy sont visibles du fragment
   seulement, donc la boucle est par fragment ; les fragments presque transparents sont rejetés avant. Réglage
-  `ReglagesPrecipitations::lumieres_locales` (vrai par défaut). Pas encore fait : les éclaboussures au sol.
+  `ReglagesPrecipitations::lumieres_locales` (vrai par défaut). Éclaboussures au sol : même calcul (2026-12-12,
+  `eclaboussures.wesl`, mêmes réglages, NON COMPILÉ en local).
   À vérifier : capture `s2` avant / après, coût de la passe transparente en tempête.
-- **Reste de l'étape 4** : ondes de pluie dans les flaques (carte de normales animée). Planche avant / après (`--reflets aucun` / `ssr`) et mesure au créneau de Boss,
+- **Ondes de pluie dans les flaques** : déjà dans le matériau météo du jeu (`materiau_meteo.wesl`, `ondulations` :
+  anneaux par cellule, 2 couches, à moins de 35 m de la caméra). Aucune scène de recette ne les montrait : option
+  `--sol-meteo` de `s2` (2026-12-12), chaussée en `MateriauMeteo` mouillée par la pluie de la scène.
+- **Reste de l'étape 4** : captures avant / après (`s2` sans / avec `--sol-meteo`, éclaboussures éclairées) et coût GPU. Planche avant / après (`--reflets aucun` / `ssr`) et mesure au créneau de Boss,
   sur le même exe, avec `--position -4000,0`.
