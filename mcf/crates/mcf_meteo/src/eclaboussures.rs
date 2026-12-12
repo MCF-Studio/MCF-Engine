@@ -39,7 +39,7 @@ use crate::MiseAJourMeteo;
 use crate::abris::CarteAbris;
 use crate::etat::EtatMeteo;
 use crate::precipitations::{
-    EtatPrecipitations, ReglagesPrecipitations, luminance_precipitations, maillage_particules,
+    EtatPrecipitations, ReglagesPrecipitations, albedo_locales, luminance_precipitations, maillage_particules,
 };
 
 /// Côté de la texture des impacts : `COTE × COTE` éclaboussures au plus.
@@ -162,7 +162,9 @@ pub struct UniformesEclaboussures {
     taille: f32,
     demi_largeur: f32,
     actives: f32,
-    remplissage: f32,
+    /// Albédo appliqué aux lumières locales (lampadaires, phares) ; 0 = lumières locales non lues. Mêmes
+    /// réglages que la pluie (`ReglagesPrecipitations::albedo` et `lumieres_locales`).
+    albedo_locales: f32,
 }
 
 /// Matériau des éclaboussures.
@@ -332,7 +334,7 @@ fn mettre_a_jour_eclaboussures(
         taille: reglages.taille.max(0.001),
         demi_largeur: nouveaux.demi_largeur,
         actives: nouveaux.actives,
-        remplissage: 0.0,
+        albedo_locales: albedo_locales(&reglages_pluie),
     };
     if materiaux
         .get(&porteur.0)
