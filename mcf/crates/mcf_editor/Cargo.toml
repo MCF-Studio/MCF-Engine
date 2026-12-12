@@ -23,7 +23,8 @@ profil-fichier = ["bevy/trace_chrome"]
 
 [dependencies]
 # jpeg : textures Poly Haven des bâtiments modélisés (.jpg), refusées sans elle (murs et toits invisibles).
-bevy = { workspace = true, features = ["3d", "ui", "jpeg"] }
+# sysinfo_plugin : mémoire du processus dans le journal de santé (`conception/sante.rs`) ; crate déjà dans Cargo.lock.
+bevy = { workspace = true, features = ["3d", "ui", "jpeg", "sysinfo_plugin"] }
 bevy_egui.workspace = true
 egui_dock.workspace = true
 # Jeton de session du pilotage (aléa du système). MIT / Apache-2.0, déjà dans Cargo.lock.

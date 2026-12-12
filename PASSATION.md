@@ -1,4 +1,58 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-12, ≈ 12 h 25, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-12, ≈ 17 h 45, heure du PC)
+
+## 2026-12-12, 17 h 45 — exe d'Aroun posé (#206 + #208), F2 a commité (À LIRE EN PREMIER)
+
+- **Fusionnées** : #206 (perso v11, e3eef6c0b), #208 (points de route, ff7a22f03). CR envoyés à Boss.
+- **Restent ouvertes** (CI Linux en file, un runner ; Boss : merge commit dès CI verte, CR après chaque fusion) :
+  #207 `editeur/lag-mesure`, #211 `bati/fondations-f1`, #212 `ensembles/e1-conversion`.
+- **Exe d'Aroun posé** (créneau de Boss, rendu) : `G:\MCF-Engine-exe` détaché sur ff7a22f03, SHA-256 `4698AE35…36D7`,
+  ancien gardé « MCF Engine avant perso v11 et points de route 2026-12-12-171750.exe ». Builds 2,2 min puis 1,0 min,
+  mémoire libre min 2,86 Go. Capture : perso v11 debout dans la promenade (OK). **Non vérifié** : la marche (touches
+  postées sans effet sans le vrai focus) et les points de route : à voir par Aroun.
+- **Recette de l'exe (nouvelle cible, décision de Boss : I: plein)** :
+  `cd G:/MCF-Engine-exe/mcf; $env:CARGO_TARGET_DIR='G:/cargo-cibles/mcf-exe'; $env:CARGO_PROFILE_RELEASE_LTO='false';
+  $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS='16'; cargo build --release -j 6 -p mcf_editor --features remote`,
+  puis pose : staging, SHA, ancien renommé daté, exe d'Aroun non ouvert (contrôle par chemin).
+- **Essai à l'écran de l'éditeur** : copie de la carte dans le scratchpad, `MCF_HORS_ECRAN=1`, `BEVY_ASSET_ROOT`,
+  `LOCALAPPDATA` isolé, `--remote-lecture-seule <copie>` ; copier `…\profil\MCF-Engine\remote\editeur.json` vers
+  `%LOCALAPPDATA%\MCF-Engine\remote\` pour l'outil MCP (garder et remettre l'ancien). Promenade : clic PostMessage
+  sur le bouton de la barre d'outils (≈ 532, 60 en coordonnées client 1600 × 900). Bâtiment repère : `186d968a72439aa2`.
+- **F2 a** (branche locale `bati/fondations-f2`, worktree `G:\MCF-Engine-wt\fondations-f2`, basée sur #211, PAS
+  poussée) : `mcf_monde::fondations` (`sol_batiment`, `jupe`, 8 tests) + découpage F2 a / b / c écrit dans la spec.
+  Pousser et ouvrir la PR (base `bati/fondations-f1`, ou `main` après #211) quand le runner est libre.
+- Prochaine action : fusionner #207, #211, #212 dès CI verte ; pousser F2 a (PR) ; coder F2 b (déblai, voir la spec).
+- Interdits : pas de cargo sans signal de Boss ; ne pas changer la branche de `G:\MCF-Engine`
+  (`codex/banque-centrale`) ; ne pas commiter `todo.md` ni `cartes_sauvegarde_*`.
+
+## 2026-12-12, 17 h 15 — C-2026-12-12-E4 : #205 fusionnée, 5 PR en CI, 2 specs validées et fusionnées (À LIRE EN PREMIER)
+
+- **#205 fusionnée** (merge commit 8c193704b). #204 reste en brouillon (créneau plus tard).
+- **Specs validées par Boss et fusionnées** : #209 `mcf/docs/fondations-batiments.md`, #210
+  `mcf/docs/ensembles-carte.md` (main = dbd6c7f51). Décisions de Boss écrites dans les specs.
+- **PR ouvertes, CI en attente** (un seul runner Linux, ≈ 20 min par PR ; Boss : fusionner en merge commit dès CI
+  verte, accord donné) :
+  - **#206** `editeur/perso-v11` (point 2) : promenade + `scene_test.rs` → `perso_joueur_std` v11, clips
+    idle/walk/running, 1,4 / 4,5 m/s, découpe alpha des yeux/cheveux. GLB copié (hors git, SHA OK) dans
+    `G:\MCF-Engine\...\mcf_editor\assets\personnages\perso_joueur_std\` et dans `G:\MCF-Engine-exe\...` ;
+    `.gitignore` : `personnages/**/*.glb`. Critère restant : capture de la promenade dans l'exe (créneau).
+  - **#207** `editeur/lag-mesure` (point 3) : journal de santé `%LOCALAPPDATA%\MCF-Engine\sante-editeur.csv`
+    (1 ligne/min : temps d'image, entités, assets, mémoire sysinfo, historiques) + historique de la carte borné à
+    1 Gio (`HISTORIQUE_OCTETS_MAX`, `empiler`) + historique de l'onglet Scènes borné à 512 Mio. Critère restant :
+    **mesure longue 1 h 30 au créneau**, cause nommée avec les chiffres bruts.
+  - **#208** `editeur/points-route` (point 4) : prise = cercle dessiné à l'écran, au moins 14 px, point le plus
+    proche, survol cyan (`Edition::poignee_survolee`). Critère : essai à l'écran.
+  - **#211** `bati/fondations-f1` (F1) : `Fondation` (format `mcfbatiments` v3, v2 écrit sans fondation),
+    `JEU_LIT_FONDATIONS = false` → « Publier sur le jeu » refuse. Note Game : 6 littéraux `Batiment` du jeu à
+    compléter (`fondation: None`) à la montée du moteur.
+  - **#212** `ensembles/e1-conversion` (E1) : `conception/ensembles.rs`, conversion pure prefab ↔ décor.
+- Écrit sans aucun cargo local (créneau PC à Game) : seuls `rustfmt --check` et la CI font la preuve. Si une CI
+  échoue (clippy, test), réparer sur la branche, pousser, attendre.
+- Prochaine action : fusionner #206 → #207 → #208 → #211 → #212 dès CI verte (compte rendu à Boss après chaque
+  fusion), puis F2 des fondations (jupe + déblai dérivé, `mcf_monde::fondations`), puis E2 des ensembles.
+  Ordre de la consigne ensuite : point 7 (chunks + streaming du bâti, orienté par la mesure du lag), point 8.
+- Interdits : pas de cargo sans signal de Boss ; ne pas changer la branche de `G:\MCF-Engine`
+  (`codex/banque-centrale`) ; ne pas commiter `todo.md` ni `cartes_sauvegarde_*` ; rien dans
+  `G:\MCF-Remember-this-life\carte`.
 
 ## 2026-12-12, 12 h 25 — C-2026-12-12-E1 FAIT : PILE #193-#199 FUSIONNÉE, #200 À #202 CI VERTE (À LIRE EN PREMIER)
 

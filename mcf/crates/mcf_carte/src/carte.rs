@@ -30,6 +30,30 @@ use mcf_vegetation::VegetationCarte;
 const BLOC: usize = 32;
 /// Étapes d'historique conservées.
 pub const HISTORIQUE_MAX: usize = 300;
+/// Budget de mémoire de l'historique (passé et futur) pour les données dont la taille est connue exactement : blocs
+/// de relief, blocs de peinture du sol, pixels des calques de référence. Au-delà, les étapes les plus anciennes sont
+/// oubliées (la dernière reste toujours annulable). Sans ce budget, 300 gestes de pinceau sur de grandes zones
+/// gardaient plusieurs Gio en mémoire.
+pub const HISTORIQUE_OCTETS_MAX: usize = 1 << 30;
+
+/// Poids de l'historique d'annulation, pour le journal de l'éditeur.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BilanHistorique {
+    /// Étapes annulables.
+    pub passe: usize,
+    /// Étapes à refaire.
+    pub futur: usize,
+    /// Octets mesurés (relief, peinture du sol, pixels des calques ; voir [`HISTORIQUE_OCTETS_MAX`]).
+    pub octets: usize,
+    /// Étapes qui gardent une copie entière du réseau routier.
+    pub copies_reseau: usize,
+    /// Étapes qui gardent une copie entière de la végétation.
+    pub copies_vegetation: usize,
+    /// Étapes qui gardent une copie entière du manifeste.
+    pub copies_manifeste: usize,
+    /// Calques d'objets copiés, toutes étapes confondues.
+    pub copies_calques: usize,
+}
 
 /// Image « avant » d'une étape : ce qu'il faut remettre pour l'annuler.
 #[derive(Debug, Clone, Default)]
@@ -53,6 +77,15 @@ struct Etape {
 }
 
 impl Etape {
+    /// Octets des données dont la taille est connue exactement (voir [`HISTORIQUE_OCTETS_MAX`]). Les pixels d'un
+    /// calque sont comptés même s'ils sont partagés avec la carte : borne haute.
+    fn octets(&self) -> usize {
+        let relief: usize = self.relief.values().map(|v| v.len() * size_of::<f32>()).sum();
+        let peinture: usize = self.peinture.values().flatten().map(|b| b.octets()).sum();
+        let images: usize = self.images.values().map(|i| i.rgba.len()).sum();
+        relief + peinture + images
+    }
+
     fn vide(&self) -> bool {
         self.peinture.is_empty() && self.vide_hors_peinture()
     }
@@ -579,11 +612,7 @@ impl Carte {
             Ok(r) => {
                 if !etape.vide() {
                     self.marquer(&etape);
-                    self.passe.push(etape);
-                    if self.passe.len() > HISTORIQUE_MAX {
-                        self.passe.remove(0);
-                    }
-                    self.futur.clear();
+                    self.empiler(etape);
                 }
                 Ok(r)
             }
@@ -764,6 +793,44 @@ impl Carte {
         Some(libelle)
     }
 
+    /// Ajoute une étape annulable (le futur est oublié), puis oublie les plus anciennes au-delà de
+    /// [`HISTORIQUE_MAX`] étapes ou de [`HISTORIQUE_OCTETS_MAX`] octets mesurés. La dernière étape reste toujours.
+    fn empiler(&mut self, etape: Etape) {
+        self.empiler_borne(etape, HISTORIQUE_OCTETS_MAX);
+    }
+
+    /// [`Self::empiler`] avec un budget d'octets donné (tests).
+    fn empiler_borne(&mut self, etape: Etape, octets_max: usize) {
+        self.passe.push(etape);
+        self.futur.clear();
+        let mut octets: usize = self.passe.iter().map(Etape::octets).sum();
+        let mut retirees = 0;
+        while self.passe.len() - retirees > 1
+            && (self.passe.len() - retirees > HISTORIQUE_MAX || octets > octets_max)
+        {
+            octets -= self.passe[retirees].octets();
+            retirees += 1;
+        }
+        self.passe.drain(..retirees);
+    }
+
+    /// Poids de l'historique (journal de l'éditeur).
+    pub fn bilan_historique(&self) -> BilanHistorique {
+        let mut b = BilanHistorique {
+            passe: self.passe.len(),
+            futur: self.futur.len(),
+            ..Default::default()
+        };
+        for e in self.passe.iter().chain(&self.futur) {
+            b.octets += e.octets();
+            b.copies_reseau += usize::from(e.reseau.is_some());
+            b.copies_vegetation += usize::from(e.vegetation.is_some());
+            b.copies_manifeste += usize::from(e.manifeste.is_some());
+            b.copies_calques += e.calques.values().flatten().count();
+        }
+        b
+    }
+
     /// Libellés de l'historique (passé, futur).
     pub fn historique(&self) -> (Vec<&str>, Vec<&str>) {
         (
@@ -873,11 +940,7 @@ impl Carte {
             .retain(|k, avant| self.peinture.bloc(*k) != avant.as_ref());
         if !etape.vide() {
             self.marquer(&etape);
-            self.passe.push(etape);
-            if self.passe.len() > HISTORIQUE_MAX {
-                self.passe.remove(0);
-            }
-            self.futur.clear();
+            self.empiler(etape);
         }
         if complet {
             Ok(())
@@ -895,11 +958,7 @@ impl Carte {
             && !e.vide()
         {
             self.marquer(&e);
-            self.passe.push(e);
-            if self.passe.len() > HISTORIQUE_MAX {
-                self.passe.remove(0);
-            }
-            self.futur.clear();
+            self.empiler(e);
         }
     }
 
@@ -1521,11 +1580,7 @@ impl Carte {
             }
         }
         self.marquer(&etape);
-        self.passe.push(etape);
-        if self.passe.len() > HISTORIQUE_MAX {
-            self.passe.remove(0);
-        }
-        self.futur.clear();
+        self.empiler(etape);
         Ok(abaisses)
     }
 
@@ -1636,11 +1691,7 @@ impl Carte {
             return Err("aucun échantillon de relief modifié (calque transparent, hors de la carte, ou déjà appliqué)".into());
         }
         self.marquer(&etape);
-        self.passe.push(etape);
-        if self.passe.len() > HISTORIQUE_MAX {
-            self.passe.remove(0);
-        }
-        self.futur.clear();
+        self.empiler(etape);
         Ok(modifies)
     }
 
@@ -2042,6 +2093,53 @@ impl Carte {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Étape de test : `blocs` blocs de relief de 32 × 32 échantillons (4 Kio chacun).
+    fn etape_relief(libelle: &str, blocs: usize) -> Etape {
+        let mut e = Etape {
+            libelle: libelle.into(),
+            ..Default::default()
+        };
+        for k in 0..blocs {
+            e.relief.insert((k, 0), vec![0.0; BLOC * BLOC]);
+        }
+        e
+    }
+
+    #[test]
+    fn historique_borne_en_octets_garde_la_derniere_etape() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 1024.0)).expect("carte");
+        let bloc = BLOC * BLOC * size_of::<f32>();
+        // Budget de 10 blocs, étapes de 4 blocs : deux tiennent, pas trois.
+        let budget = 10 * bloc;
+        for k in 0..5 {
+            c.empiler_borne(etape_relief(&format!("geste {k}"), 4), budget);
+        }
+        let b = c.bilan_historique();
+        assert_eq!(b.passe, 2, "{b:?}");
+        assert_eq!(b.octets, 8 * bloc, "{b:?}");
+        assert_eq!(
+            c.historique().0,
+            ["geste 3", "geste 4"],
+            "les plus anciennes partent"
+        );
+        // Une seule étape plus grosse que le budget reste annulable.
+        c.empiler_borne(etape_relief("énorme", 11), budget);
+        assert_eq!(c.historique().0, ["énorme"]);
+        assert_eq!(c.bilan_historique().octets, 11 * bloc);
+    }
+
+    #[test]
+    fn historique_borne_en_etapes() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 1024.0)).expect("carte");
+        for k in 0..HISTORIQUE_MAX + 7 {
+            c.empiler(etape_relief(&format!("geste {k}"), 1));
+        }
+        let b = c.bilan_historique();
+        assert_eq!((b.passe, b.futur), (HISTORIQUE_MAX, 0));
+        assert_eq!(b.octets, HISTORIQUE_MAX * BLOC * BLOC * size_of::<f32>());
+        assert_eq!(c.historique().0[0], "geste 7");
+    }
 
     fn quartier() -> Carte {
         let mut c = Carte::nouvelle(Manifeste::nouveau("t", 1024.0)).expect("carte");

@@ -39,6 +39,7 @@ mod publication;
 mod raccourcis;
 mod references;
 mod releve;
+mod sante;
 mod scene;
 mod semblables;
 mod sol_peint;
@@ -421,6 +422,8 @@ pub struct Edition {
     pub selection: Selection,
     /// Glisser en cours.
     pub glisse: Option<Glisse>,
+    /// Point du tronçon sélectionné sous le curseur (indice dans son tracé) : surligné, pris au clic.
+    pub poignee_survolee: Option<usize>,
     /// Disposition des vues.
     pub disposition: Disposition,
     /// Promenade en cours (personnage au sol, voir `promenade`).
@@ -549,6 +552,7 @@ impl Default for Edition {
             points: Vec::new(),
             selection: Selection::Rien,
             glisse: None,
+            poignee_survolee: None,
             disposition: Disposition::Perspective,
             promenade: false,
             navigation: false,
@@ -726,6 +730,8 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         semblables::SemblablesPlugin,
         pose_ligne::PoseLignePlugin,
         heure::HeurePlugin,
+        // Journal de santé (temps d'image, entités, assets, mémoire, historique) : une ligne par minute.
+        sante::SantePlugin,
     ))
     .add_systems(
         OnEnter(crate::moteur::Module::Carte),
