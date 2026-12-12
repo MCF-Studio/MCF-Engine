@@ -1,0 +1,919 @@
+//! « Publier sur le jeu » (consigne C-2026-12-12-E3, étape 1) : envoie la carte ouverte au dépôt du jeu par une PR.
+//!
+//! Déroulé (bouton de l'étape Exporter) :
+//! 1. l'éditeur enregistre la carte ;
+//! 2. un fil de fond prépare un **worktree dédié** du dépôt du jeu, créé depuis `origin/main` (jamais la copie de
+//!    travail de l'utilisateur, souvent sur une autre branche) : `<dépôt>-publication`, à côté du dépôt ;
+//! 3. il lit la carte publiée (`origin/main:carte`), puis la remplace par la carte enregistrée (sans `exports/` ni
+//!    `references/`, que le jeu ne lit pas) ;
+//! 4. il valide la copie **comme le jeu** : `mcf_monde::Monde::ouvrir` (qui passe par `Carte::ouvrir_pour_jeu`), avec
+//!    la racine des collisions des bâtiments modélisés (`assets/batiments_col`) du même `origin/main`, contrôlée avec
+//!    les règles du jeu ([`verifier_racine_collisions`]), et le catalogue `assets/bibliotheque.json` (chaque objet de
+//!    décor doit y exister) ;
+//! 5. il compare les objets (décor, bâtiments, marqueurs) à la carte publiée. Plus de [`SEUIL_RETRAITS`] objets
+//!    retirés : l'éditeur demande une confirmation avec la liste (règle de la carte : contrôle des suppressions) ;
+//! 6. il commite sur `carte/publication-<horodatage UTC>`, pousse et ouvre la PR (`gh`), dont le lien s'affiche.
+//!
+//! Aucune clé de signature ici : la mise en ligne sur le serveur reste dans la chaîne signée du jeu. `git` et `gh`
+//! doivent être installés et connectés (compte qui peut pousser sur le dépôt du jeu).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Mutex, mpsc};
+
+use bevy_egui::egui;
+use mcf_carte::{Carte, Id};
+
+use super::{Edition, Projet};
+
+/// Dépôt GitHub du jeu (PR ouvertes par `gh`).
+pub const DEPOT_GITHUB_JEU: &str = "MCF-Studio/MCF-Remember-this-life";
+/// Au-delà de ce nombre d'objets retirés, la publication attend une confirmation.
+pub const SEUIL_RETRAITS: usize = 20;
+/// Variable d'environnement : dossier du dépôt du jeu (sinon : dossier parent de la carte qui contient `.git`).
+pub const VARIABLE_DEPOT: &str = "MCF_DEPOT_JEU";
+/// Dossier de la carte dans le dépôt du jeu.
+const DOSSIER_CARTE: &str = "carte";
+/// Dossiers du projet de carte que le jeu ne lit pas (`Carte::ouvrir_pour_jeu`) : jamais publiés.
+const DOSSIERS_EXCLUS: [&str; 2] = ["exports", "references"];
+/// Retraits listés au plus dans la PR (le nombre total est toujours donné).
+const RETRAITS_LISTES_MAX: usize = 200;
+
+// Règles de la racine des collisions : copie de `rtl_noyau::terrain` (dépôt du jeu, décision de Boss du 2026-12-10).
+// Le moteur ne peut pas dépendre du jeu : garder ces valeurs égales à celles du jeu.
+const DOSSIER_COLLISIONS: &str = "batiments_col";
+const COLLISION_FICHIER_MAX: u64 = 512 * 1024;
+const COLLISIONS_MAX: u64 = 4 * 1024 * 1024;
+const COLLISIONS_FICHIERS_MAX: usize = 1024;
+const COLLISIONS_PROFONDEUR_MAX: usize = 8;
+
+/// Objets d'une carte, par genre, pour comparer deux versions.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Inventaire {
+    /// Décor : identifiant → modèle de la bibliothèque.
+    pub decor: BTreeMap<Id, String>,
+    /// Bâtiments.
+    pub batiments: BTreeSet<Id>,
+    /// Marqueurs : identifiant → nom affiché.
+    pub marqueurs: BTreeMap<Id, String>,
+}
+
+impl Inventaire {
+    /// Inventaire d'une carte ouverte.
+    pub fn depuis(carte: &Carte) -> Self {
+        Self {
+            decor: carte
+                .decor
+                .iter()
+                .map(|(id, o)| (*id, o.modele.clone()))
+                .collect(),
+            batiments: carte.batiments.keys().copied().collect(),
+            marqueurs: carte
+                .paysage
+                .marqueurs
+                .iter()
+                .map(|(id, m)| (*id, m.nom.clone()))
+                .collect(),
+        }
+    }
+}
+
+/// Écart d'un genre d'objets entre la carte publiée et la nouvelle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ecart {
+    /// Genre (« décor », « bâtiments », « marqueurs »).
+    pub genre: &'static str,
+    /// Objets ajoutés.
+    pub ajoutes: usize,
+    /// Objets retirés, décrits (identifiant et modèle ou nom).
+    pub retires: Vec<String>,
+}
+
+/// Écarts par genre, de `ancienne` (publiée) à `nouvelle`.
+pub fn ecarts(ancienne: &Inventaire, nouvelle: &Inventaire) -> Vec<Ecart> {
+    fn compter<V>(
+        genre: &'static str,
+        a: &BTreeMap<Id, V>,
+        n: &BTreeMap<Id, V>,
+        decrire: impl Fn(&Id, &V) -> String,
+    ) -> Ecart {
+        Ecart {
+            genre,
+            ajoutes: n.keys().filter(|id| !a.contains_key(id)).count(),
+            retires: a
+                .iter()
+                .filter(|(id, _)| !n.contains_key(id))
+                .map(|(id, v)| decrire(id, v))
+                .collect(),
+        }
+    }
+    let bat = |s: &BTreeSet<Id>| s.iter().map(|id| (*id, ())).collect::<BTreeMap<_, _>>();
+    vec![
+        compter("décor", &ancienne.decor, &nouvelle.decor, |id, m| {
+            format!("décor {id} ({m})")
+        }),
+        compter(
+            "bâtiments",
+            &bat(&ancienne.batiments),
+            &bat(&nouvelle.batiments),
+            |id, _| format!("bâtiment {id}"),
+        ),
+        compter(
+            "marqueurs",
+            &ancienne.marqueurs,
+            &nouvelle.marqueurs,
+            |id, nom| format!("marqueur {id} (« {nom} »)"),
+        ),
+    ]
+}
+
+/// Modèles de décor de la carte absents du catalogue du jeu (triés, sans doublon).
+pub fn modeles_absents(inventaire: &Inventaire, catalogue: &BTreeSet<String>) -> Vec<String> {
+    inventaire
+        .decor
+        .values()
+        .filter(|m| !catalogue.contains(*m))
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// Identifiants des modèles de `<assets>/bibliotheque.json`, lu comme le jeu (`rtl_noyau::bibliotheque`) : fichier
+/// ordinaire de 8 Mo au plus, contenu validé par `mcf_carte`.
+pub fn lire_catalogue_jeu(assets: &Path) -> Result<BTreeSet<String>, String> {
+    let chemin = assets.join(mcf_monde::FICHIER_BIBLIOTHEQUE);
+    let meta = std::fs::symlink_metadata(&chemin).map_err(|e| format!("{} : {e}", chemin.display()))?;
+    if !meta.is_file() || meta.len() > mcf_carte::bibliotheque::MAX_OCTETS {
+        return Err(format!(
+            "{} : fichier ordinaire de 8 Mo au plus attendu",
+            chemin.display()
+        ));
+    }
+    let texte = std::fs::read_to_string(&chemin).map_err(|e| format!("{} : {e}", chemin.display()))?;
+    let biblio = mcf_carte::Bibliotheque::depuis_json(&texte)?;
+    Ok(biblio
+        .sections
+        .iter()
+        .flat_map(|s| &s.familles)
+        .flat_map(|f| &f.objets)
+        .map(|o| o.id.clone())
+        .collect())
+}
+
+/// Contrôle la racine des collisions avec les règles du jeu (`rtl_noyau::terrain::empreinte_collisions`, sans le
+/// hachage) : dossier réel ; seulement des dossiers (profondeur ≤ 8) et des fichiers `.glb`, `.json` ou `.md` ; noms
+/// UTF-8 ; au plus 1 024 fichiers `.glb` / `.json`, 512 Kio par fichier, 4 Mio en tout.
+pub fn verifier_racine_collisions(racine: &Path) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(racine)
+        .map_err(|e| format!("racine des collisions absente : {} ({e})", racine.display()))?;
+    if !meta.is_dir() {
+        return Err(format!(
+            "racine des collisions : {} n'est pas un dossier",
+            racine.display()
+        ));
+    }
+    let mut fichiers = 0usize;
+    let mut total = 0u64;
+    let mut a_lire = vec![(racine.to_path_buf(), 0usize)];
+    while let Some((dossier, profondeur)) = a_lire.pop() {
+        let entrees = std::fs::read_dir(&dossier)
+            .map_err(|e| format!("racine des collisions : {} ({e})", dossier.display()))?;
+        for entree in entrees {
+            let entree = entree.map_err(|e| format!("racine des collisions : {e}"))?;
+            let chemin = entree.path();
+            let nom = entree
+                .file_name()
+                .into_string()
+                .map_err(|_| format!("racine des collisions : nom non UTF-8 dans {}", dossier.display()))?;
+            let genre = entree
+                .file_type()
+                .map_err(|e| format!("{} : {e}", chemin.display()))?;
+            if genre.is_dir() && profondeur < COLLISIONS_PROFONDEUR_MAX {
+                a_lire.push((chemin, profondeur + 1));
+            } else if genre.is_file() && nom.ends_with(".md") {
+                continue;
+            } else if genre.is_file() && (nom.ends_with(".glb") || nom.ends_with(".json")) {
+                fichiers += 1;
+                if fichiers > COLLISIONS_FICHIERS_MAX {
+                    return Err(format!(
+                        "racine des collisions : plus de {COLLISIONS_FICHIERS_MAX} fichiers"
+                    ));
+                }
+                let taille = entree
+                    .metadata()
+                    .map_err(|e| format!("{} : {e}", chemin.display()))?
+                    .len();
+                if taille > COLLISION_FICHIER_MAX {
+                    return Err(format!(
+                        "racine des collisions : {} dépasse {COLLISION_FICHIER_MAX} octets",
+                        chemin.display()
+                    ));
+                }
+                total += taille;
+                if total > COLLISIONS_MAX {
+                    return Err(format!(
+                        "racine des collisions : plus de {COLLISIONS_MAX} octets en tout"
+                    ));
+                }
+            } else {
+                return Err(format!(
+                    "racine des collisions : {} refusé (lien, trop profond, fichier spécial ou extension)",
+                    chemin.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Dossier du dépôt du jeu : la variable [`VARIABLE_DEPOT`], sinon le premier parent de la carte qui contient
+/// `.git` et `assets/bibliotheque.json`.
+pub fn trouver_depot(dossier_carte: Option<&Path>, variable: Option<String>) -> Option<PathBuf> {
+    if let Some(v) = variable.filter(|v| !v.trim().is_empty()) {
+        return Some(PathBuf::from(v.trim()));
+    }
+    dossier_carte?
+        .ancestors()
+        .skip(1)
+        .find(|d| d.join(".git").exists() && d.join("assets").join(mcf_monde::FICHIER_BIBLIOTHEQUE).is_file())
+        .map(Path::to_path_buf)
+}
+
+/// Worktree dédié à la publication : `<dépôt>-publication`, à côté du dépôt.
+pub fn dossier_worktree(depot: &Path) -> PathBuf {
+    let nom = depot
+        .file_name()
+        .map_or_else(|| "jeu".into(), |n| n.to_string_lossy().into_owned());
+    depot.with_file_name(format!("{nom}-publication"))
+}
+
+/// Horodatage UTC `AAAAMMJJ-HHMMSS` d'un nombre de secondes depuis 1970 (calendrier grégorien).
+pub fn horodatage(secondes: u64) -> String {
+    let jours = (secondes / 86_400) as i64;
+    let s = secondes % 86_400;
+    // Jours depuis 1970-01-01 → date civile (algorithme de H. Hinnant).
+    let z = jours + 719_468;
+    let ere = z.div_euclid(146_097);
+    let doe = z - ere * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let jour = doy - (153 * mp + 2) / 5 + 1;
+    let mois = if mp < 10 { mp + 3 } else { mp - 9 };
+    let annee = yoe + ere * 400 + i64::from(mois <= 2);
+    format!(
+        "{annee:04}{mois:02}{jour:02}-{:02}{:02}{:02}",
+        s / 3_600,
+        (s / 60) % 60,
+        s % 60
+    )
+}
+
+/// Remplace le contenu de `cible` par celui de `source`, sans [`DOSSIERS_EXCLUS`] à la racine. Refuse les liens
+/// symboliques et les fichiers spéciaux (rien n'est suivi hors du projet).
+pub fn copier_carte(source: &Path, cible: &Path) -> Result<u64, String> {
+    if cible.exists() {
+        std::fs::remove_dir_all(cible).map_err(|e| format!("{} : {e}", cible.display()))?;
+    }
+    let mut copies = 0u64;
+    let mut a_copier = vec![(source.to_path_buf(), cible.to_path_buf(), true)];
+    while let Some((de, vers, racine)) = a_copier.pop() {
+        std::fs::create_dir_all(&vers).map_err(|e| format!("{} : {e}", vers.display()))?;
+        for entree in std::fs::read_dir(&de).map_err(|e| format!("{} : {e}", de.display()))? {
+            let entree = entree.map_err(|e| format!("{} : {e}", de.display()))?;
+            let nom = entree.file_name();
+            let chemin = entree.path();
+            let genre = entree
+                .file_type()
+                .map_err(|e| format!("{} : {e}", chemin.display()))?;
+            if genre.is_dir() {
+                if racine && DOSSIERS_EXCLUS.iter().any(|x| nom.as_os_str() == *x) {
+                    continue;
+                }
+                a_copier.push((chemin, vers.join(&nom), false));
+            } else if genre.is_file() {
+                std::fs::copy(&chemin, vers.join(&nom)).map_err(|e| format!("{} : {e}", chemin.display()))?;
+                copies += 1;
+            } else {
+                return Err(format!("{} : lien ou fichier spécial refusé", chemin.display()));
+            }
+        }
+    }
+    Ok(copies)
+}
+
+/// Résultat de la préparation (worktree prêt, carte copiée, validée et comparée).
+#[derive(Debug, Clone, Default)]
+pub struct Rapport {
+    /// Worktree de publication.
+    pub worktree: PathBuf,
+    /// Erreurs de validation : non vide = publication refusée.
+    pub erreurs: Vec<String>,
+    /// Écarts avec la carte publiée.
+    pub ecarts: Vec<Ecart>,
+    /// La carte publiée n'a pas pu être lue (les écarts comptent alors tout comme ajouté).
+    pub ancienne_illisible: Option<String>,
+    /// Empreinte de la carte copiée (SHA-256 hexadécimal), fichiers et octets hachés.
+    pub empreinte: Option<(String, u64, u64)>,
+}
+
+impl Rapport {
+    /// Nombre total d'objets retirés.
+    pub fn retires(&self) -> usize {
+        self.ecarts.iter().map(|e| e.retires.len()).sum()
+    }
+
+    /// Résumé en une ligne par genre.
+    pub fn resume(&self) -> String {
+        self.ecarts
+            .iter()
+            .map(|e| format!("{} : +{} / −{}", e.genre, e.ajoutes, e.retires.len()))
+            .collect::<Vec<_>>()
+            .join(" ; ")
+    }
+
+    /// Corps de la PR du jeu (Markdown).
+    pub fn corps_pr(&self) -> String {
+        let mut t = String::from("Carte publiée depuis l'éditeur MCF Engine (« Publier sur le jeu »).\n\n");
+        t.push_str("## Validation\n");
+        t.push_str("Même contrôle que le jeu : `Monde::ouvrir` (via `Carte::ouvrir_pour_jeu`), racine des ");
+        t.push_str(
+            "collisions `assets/batiments_col` et catalogue `assets/bibliotheque.json` de `origin/main`. ",
+        );
+        t.push_str("Résultat : OK.\n\n");
+        if let Some((hex, fichiers, octets)) = &self.empreinte {
+            t.push_str(&format!(
+                "Empreinte de la carte : `{hex}` ({fichiers} fichiers, {octets} octets).\n\n"
+            ));
+        }
+        t.push_str("## Écarts avec la carte publiée\n");
+        if let Some(e) = &self.ancienne_illisible {
+            t.push_str(&format!(
+                "Carte publiée illisible ({e}) : tous les objets comptent comme ajoutés.\n\n"
+            ));
+        }
+        for e in &self.ecarts {
+            t.push_str(&format!(
+                "- {} : {} ajouté(s), {} retiré(s)\n",
+                e.genre,
+                e.ajoutes,
+                e.retires.len()
+            ));
+        }
+        let retires: Vec<&String> = self.ecarts.iter().flat_map(|e| &e.retires).collect();
+        if !retires.is_empty() {
+            t.push_str("\n### Retirés\n");
+            for r in retires.iter().take(RETRAITS_LISTES_MAX) {
+                t.push_str(&format!("- {r}\n"));
+            }
+            if retires.len() > RETRAITS_LISTES_MAX {
+                t.push_str(&format!(
+                    "- … et {} autre(s)\n",
+                    retires.len() - RETRAITS_LISTES_MAX
+                ));
+            }
+        }
+        t
+    }
+}
+
+/// Commande sans fenêtre de console (Windows).
+fn commande(programme: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(programme);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    c
+}
+
+/// Lance `programme args` dans `dossier` ; renvoie la sortie standard, ou une erreur avec la sortie d'erreur.
+fn lancer(dossier: &Path, programme: &str, args: &[&str]) -> Result<String, String> {
+    let sortie = commande(programme)
+        .args(args)
+        .current_dir(dossier)
+        .output()
+        .map_err(|e| format!("{programme} introuvable ou refusé : {e}"))?;
+    if sortie.status.success() {
+        Ok(String::from_utf8_lossy(&sortie.stdout).trim().to_owned())
+    } else {
+        Err(format!(
+            "{programme} {} : {}",
+            args.join(" "),
+            String::from_utf8_lossy(&sortie.stderr).trim()
+        ))
+    }
+}
+
+/// Worktree de publication à jour sur `origin/main` (créé s'il manque). Refuse un dossier qui n'est pas un worktree
+/// du même dépôt.
+fn preparer_worktree(depot: &Path) -> Result<PathBuf, String> {
+    lancer(depot, "git", &["fetch", "origin", "main"])?;
+    let wt = dossier_worktree(depot);
+    if wt.exists() {
+        let commun = |d: &Path| {
+            lancer(
+                d,
+                "git",
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            )
+            .map(|s| PathBuf::from(s.replace('\\', "/")))
+        };
+        if !wt.join(".git").is_file() || commun(&wt)? != commun(depot)? {
+            return Err(format!(
+                "{} existe mais n'est pas un worktree du dépôt du jeu : le déplacer, puis recommencer.",
+                wt.display()
+            ));
+        }
+        lancer(&wt, "git", &["checkout", "--force", "--detach", "origin/main"])?;
+        lancer(&wt, "git", &["clean", "-fd", "--", DOSSIER_CARTE])?;
+    } else {
+        // Une entrée de worktree dont le dossier a disparu bloquerait `worktree add`.
+        lancer(depot, "git", &["worktree", "prune"])?;
+        let chemin = wt.to_string_lossy().into_owned();
+        lancer(
+            depot,
+            "git",
+            &["worktree", "add", "--detach", &chemin, "origin/main"],
+        )?;
+    }
+    Ok(wt)
+}
+
+/// Étapes 2 à 5 (fil de fond).
+fn preparer(source: &Path, depot: &Path, etape: &dyn Fn(&str)) -> Result<Rapport, String> {
+    etape("Préparation du worktree de publication (origin/main du jeu)…");
+    let wt = preparer_worktree(depot)?;
+    let cible = wt.join(DOSSIER_CARTE);
+    if source.starts_with(&wt) {
+        return Err(
+            "La carte ouverte est dans le worktree de publication : ouvrir la carte de travail.".into(),
+        );
+    }
+    let mut rapport = Rapport {
+        worktree: wt.clone(),
+        ..Default::default()
+    };
+    etape("Lecture de la carte publiée…");
+    let ancienne = match Carte::ouvrir_pour_jeu(&cible) {
+        Ok(c) => Inventaire::depuis(&c),
+        Err(e) => {
+            rapport.ancienne_illisible = Some(e);
+            Inventaire::default()
+        }
+    };
+    etape("Copie de la carte enregistrée…");
+    copier_carte(source, &cible)?;
+    etape("Validation comme le jeu (carte, collisions, catalogue)…");
+    let assets = wt.join("assets");
+    let racine = assets.join(DOSSIER_COLLISIONS);
+    if let Err(e) = verifier_racine_collisions(&racine) {
+        rapport.erreurs.push(e);
+    }
+    let mut options = mcf_monde::Options::default();
+    options.racine_modeles = Some(racine);
+    match mcf_monde::Monde::ouvrir(&cible, &options) {
+        Ok(monde) => {
+            rapport.empreinte = monde.empreinte_contenu().map(|e| (e.hex(), e.fichiers, e.octets));
+        }
+        Err(e) => rapport.erreurs.push(format!("carte refusée par le jeu : {e}")),
+    }
+    let nouvelle = match Carte::ouvrir_pour_jeu(&cible) {
+        Ok(c) => Inventaire::depuis(&c),
+        Err(e) => {
+            // Déjà signalé par `Monde::ouvrir`.
+            if rapport.erreurs.is_empty() {
+                rapport.erreurs.push(format!("carte illisible : {e}"));
+            }
+            return Ok(rapport);
+        }
+    };
+    match lire_catalogue_jeu(&assets) {
+        Ok(catalogue) => {
+            for m in modeles_absents(&nouvelle, &catalogue) {
+                rapport
+                    .erreurs
+                    .push(format!("modèle de décor « {m} » absent du catalogue du jeu"));
+            }
+        }
+        Err(e) => rapport.erreurs.push(format!("catalogue du jeu illisible : {e}")),
+    }
+    rapport.ecarts = ecarts(&ancienne, &nouvelle);
+    Ok(rapport)
+}
+
+/// Fin de la publication.
+#[derive(Debug, Clone)]
+pub enum Issue {
+    /// PR ouverte (lien).
+    Pr(String),
+    /// La carte est identique à la version publiée.
+    RienAPublier,
+}
+
+/// Étape 6 (fil de fond) : commit, push, PR.
+fn publier(rapport: &Rapport, etape: &dyn Fn(&str)) -> Result<Issue, String> {
+    let wt = &rapport.worktree;
+    lancer(wt, "git", &["add", "-A", "--", DOSSIER_CARTE])?;
+    if lancer(wt, "git", &["diff", "--cached", "--quiet"]).is_ok() {
+        return Ok(Issue::RienAPublier);
+    }
+    let secondes = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let quand = horodatage(secondes);
+    let branche = format!("carte/publication-{quand}");
+    etape(&format!("Commit sur {branche}…"));
+    lancer(wt, "git", &["switch", "-c", &branche])?;
+    let titre = format!("Carte : publication {quand} (UTC) — {}", rapport.resume());
+    let message = std::env::temp_dir().join(format!("mcf-publication-{quand}.txt"));
+    std::fs::write(&message, format!("{titre}\n\n{}", rapport.corps_pr()))
+        .map_err(|e| format!("{} : {e}", message.display()))?;
+    let r = envoyer(wt, &branche, &titre, &message, rapport, etape);
+    let _ = std::fs::remove_file(&message);
+    let sortie = r?;
+    let lien = sortie
+        .lines()
+        .rev()
+        .find(|l| l.starts_with("https://"))
+        .unwrap_or(&sortie)
+        .to_owned();
+    Ok(Issue::Pr(lien))
+}
+
+/// Commit (message dans le fichier `message`), push, puis PR (le même fichier reçoit le corps de la PR).
+/// Renvoie la sortie de `gh pr create`.
+fn envoyer(
+    wt: &Path,
+    branche: &str,
+    titre: &str,
+    message: &Path,
+    rapport: &Rapport,
+    etape: &dyn Fn(&str),
+) -> Result<String, String> {
+    let chemin_message = message.to_string_lossy().into_owned();
+    lancer(wt, "git", &["commit", "-F", &chemin_message])?;
+    etape("Envoi (git push)…");
+    lancer(wt, "git", &["push", "-u", "origin", branche])?;
+    etape("Ouverture de la PR (gh)…");
+    std::fs::write(message, rapport.corps_pr()).map_err(|e| format!("{} : {e}", message.display()))?;
+    lancer(
+        wt,
+        "gh",
+        &[
+            "pr",
+            "create",
+            "--repo",
+            DEPOT_GITHUB_JEU,
+            "--base",
+            "main",
+            "--head",
+            branche,
+            "--title",
+            titre,
+            "--body-file",
+            &chemin_message,
+        ],
+    )
+}
+
+/// Message du fil de fond vers l'interface.
+enum Message {
+    /// Étape en cours (texte affiché).
+    Etape(String),
+    /// Fin de la préparation (étapes 2 à 5).
+    Prepare(Result<Rapport, String>),
+    /// Fin de la publication (étape 6).
+    Publie(Result<Issue, String>),
+}
+
+/// État affiché.
+#[derive(Debug, Clone, Default)]
+enum Etat {
+    /// Rien en cours.
+    #[default]
+    Repos,
+    /// Fil de fond en cours.
+    EnCours,
+    /// Trop d'objets retirés : la liste attend une confirmation.
+    Confirmation(Rapport),
+    /// Validation refusée : erreurs.
+    Refusee(Vec<String>),
+    /// Publication finie : issue et dernière étape.
+    Faite(Issue, String),
+    /// Arrêt sur une erreur (git, gh, disque).
+    Echec(String),
+}
+
+/// État de la publication (dans [`Edition`]).
+#[derive(Default)]
+pub struct Publication {
+    /// Dossier du dépôt du jeu (saisi ou détecté).
+    pub depot: String,
+    etat: Etat,
+    etape: String,
+    recepteur: Option<Mutex<mpsc::Receiver<Message>>>,
+}
+
+impl Publication {
+    fn lancer_fil(&mut self, travail: impl FnOnce(&mpsc::Sender<Message>) + Send + 'static) {
+        let (tx, rx) = mpsc::channel();
+        self.recepteur = Some(Mutex::new(rx));
+        self.etat = Etat::EnCours;
+        std::thread::spawn(move || travail(&tx));
+    }
+
+    fn demarrer(&mut self, source: PathBuf, depot: PathBuf) {
+        self.etape = "Démarrage…".into();
+        self.lancer_fil(move |tx| {
+            let etape = |s: &str| {
+                let _ = tx.send(Message::Etape(s.to_owned()));
+            };
+            let _ = tx.send(Message::Prepare(preparer(&source, &depot, &etape)));
+        });
+    }
+
+    fn continuer(&mut self, rapport: Rapport) {
+        self.lancer_fil(move |tx| {
+            let etape = |s: &str| {
+                let _ = tx.send(Message::Etape(s.to_owned()));
+            };
+            let _ = tx.send(Message::Publie(publier(&rapport, &etape)));
+        });
+    }
+
+    /// Relève les messages du fil de fond.
+    fn relever(&mut self, projet: &mut Projet) {
+        let messages: Vec<Message> = match &self.recepteur {
+            Some(rx) => rx.lock().map(|rx| rx.try_iter().collect()).unwrap_or_default(),
+            None => return,
+        };
+        for m in messages {
+            match m {
+                Message::Etape(s) => self.etape = s,
+                Message::Prepare(Err(e)) | Message::Publie(Err(e)) => {
+                    projet.echec(format!("Publication arrêtée : {e}"));
+                    self.etat = Etat::Echec(e);
+                }
+                Message::Prepare(Ok(r)) if !r.erreurs.is_empty() => {
+                    projet.echec(format!("Publication refusée : {} erreur(s).", r.erreurs.len()));
+                    self.etat = Etat::Refusee(r.erreurs);
+                }
+                Message::Prepare(Ok(r)) if r.retires() > SEUIL_RETRAITS => {
+                    projet.attention(format!(
+                        "{} objets retirés depuis la version publiée : confirmation demandée.",
+                        r.retires()
+                    ));
+                    self.etat = Etat::Confirmation(r);
+                }
+                Message::Prepare(Ok(r)) => {
+                    let resume = r.resume();
+                    self.continuer(r);
+                    self.etape = format!("Validation OK ({resume}).");
+                }
+                Message::Publie(Ok(issue)) => {
+                    match &issue {
+                        Issue::Pr(lien) => {
+                            projet.succes("Carte publiée", format!("PR du jeu ouverte : {lien}"))
+                        }
+                        Issue::RienAPublier => {
+                            projet.info("Rien à publier : la carte est identique à la version publiée.")
+                        }
+                    }
+                    self.etat = Etat::Faite(issue, self.etape.clone());
+                }
+            }
+        }
+    }
+}
+
+/// Section « Publier sur le jeu » de l'étape Exporter.
+pub fn panneau(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition) {
+    let p = &mut edition.publication;
+    p.relever(projet);
+    if p.depot.is_empty()
+        && let Some(d) = trouver_depot(
+            projet.carte.dossier.as_deref(),
+            std::env::var(VARIABLE_DEPOT).ok(),
+        )
+    {
+        p.depot = d.to_string_lossy().into_owned();
+    }
+    ui.horizontal(|ui| {
+        ui.label("Dépôt du jeu :");
+        ui.text_edit_singleline(&mut p.depot);
+    });
+    let occupe = matches!(p.etat, Etat::EnCours | Etat::Confirmation(_));
+    let bouton = ui
+        .add_enabled(!occupe, egui::Button::new("Publier sur le jeu"))
+        .on_hover_text("Enregistre, valide comme le jeu, puis ouvre une PR du dépôt du jeu avec la carte.");
+    if bouton.clicked() {
+        let depot = PathBuf::from(p.depot.trim());
+        if p.depot.trim().is_empty() || !depot.join(".git").exists() {
+            projet.echec("Indiquez le dossier du dépôt du jeu (il contient .git).");
+        } else {
+            super::outils::enregistrer(projet, edition);
+            let p = &mut edition.publication;
+            match (&projet.carte.dossier, projet.erreur) {
+                (Some(source), false) => p.demarrer(source.clone(), depot),
+                (None, _) => projet.echec("Enregistrez d'abord la carte dans un dossier."),
+                (_, true) => {} // L'échec de l'enregistrement est déjà affiché.
+            }
+        }
+    }
+    let p = &mut edition.publication;
+    match p.etat.clone() {
+        Etat::Repos => {}
+        Etat::EnCours => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(p.etape.as_str());
+            });
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        Etat::Refusee(erreurs) => {
+            ui.colored_label(
+                egui::Color32::LIGHT_RED,
+                "Publication refusée : la carte ne passe pas la validation du jeu.",
+            );
+            egui::ScrollArea::vertical().max_height(160.0).show(ui, |ui| {
+                for e in &erreurs {
+                    ui.label(format!("• {e}"));
+                }
+            });
+        }
+        Etat::Echec(e) => {
+            ui.colored_label(egui::Color32::LIGHT_RED, format!("Publication arrêtée : {e}"));
+        }
+        Etat::Faite(Issue::Pr(lien), etape) => {
+            ui.label(etape);
+            ui.hyperlink_to(format!("PR du jeu : {lien}"), lien);
+        }
+        Etat::Faite(Issue::RienAPublier, _) => {
+            ui.label("Rien à publier : la carte est identique à la version publiée.");
+        }
+        Etat::Confirmation(rapport) => {
+            let mut decision = None;
+            egui::Window::new("Confirmer la publication")
+                .collapsible(false)
+                .resizable(true)
+                .show(ui.ctx(), |ui| {
+                    ui.label(format!(
+                        "{} objets seront retirés de la carte du jeu (plus de {SEUIL_RETRAITS}).",
+                        rapport.retires()
+                    ));
+                    ui.label(rapport.resume());
+                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                        for r in rapport.ecarts.iter().flat_map(|e| &e.retires) {
+                            ui.label(r);
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("Publier quand même").clicked() {
+                            decision = Some(true);
+                        }
+                        if ui.button("Annuler").clicked() {
+                            decision = Some(false);
+                        }
+                    });
+                });
+            match decision {
+                Some(true) => p.continuer(rapport),
+                Some(false) => {
+                    p.etat = Etat::Repos;
+                    projet.info("Publication annulée.");
+                }
+                None => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dossier_temp(nom: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mcf-publication-test-{nom}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).expect("fichier de test");
+        d
+    }
+
+    #[test]
+    fn horodatage_utc() {
+        assert_eq!(horodatage(0), "19700101-000000");
+        // 2026-12-11 13:45:07 UTC.
+        assert_eq!(horodatage(1_796_996_707), "20261211-134507");
+        // 29 février 2024, 23:59:59.
+        assert_eq!(horodatage(1_709_251_199), "20240229-235959");
+    }
+
+    #[test]
+    fn ecarts_par_genre() {
+        let mut a = Inventaire::default();
+        a.decor.insert(Id(1), "banc".into());
+        a.decor.insert(Id(2), "lampadaire".into());
+        a.batiments.insert(Id(10));
+        let mut n = Inventaire::default();
+        n.decor.insert(Id(2), "lampadaire".into());
+        n.decor.insert(Id(3), "arbre".into());
+        n.marqueurs.insert(Id(20), "Police".into());
+        let e = ecarts(&a, &n);
+        assert_eq!((e[0].ajoutes, e[0].retires.len()), (1, 1));
+        assert!(e[0].retires[0].contains("banc"));
+        assert_eq!((e[1].ajoutes, e[1].retires.len()), (0, 1));
+        assert_eq!((e[2].ajoutes, e[2].retires.len()), (1, 0));
+        let r = Rapport {
+            ecarts: e,
+            ..Default::default()
+        };
+        assert_eq!(r.retires(), 2);
+        assert!(r.corps_pr().contains("bâtiment 000000000000000a"));
+    }
+
+    #[test]
+    fn modeles_hors_catalogue() {
+        let mut inv = Inventaire::default();
+        inv.decor.insert(Id(1), "banc".into());
+        inv.decor.insert(Id(2), "inconnu".into());
+        inv.decor.insert(Id(3), "inconnu".into());
+        let catalogue: BTreeSet<String> = ["banc".to_owned()].into();
+        assert_eq!(modeles_absents(&inv, &catalogue), vec!["inconnu".to_owned()]);
+    }
+
+    #[test]
+    fn racine_des_collisions() {
+        let d = dossier_temp("collisions");
+        assert!(verifier_racine_collisions(&d.join("absente")).is_err());
+        std::fs::create_dir_all(d.join("banque")).expect("fichier de test");
+        std::fs::write(d.join("banque/banque-col.glb"), [0u8; 16]).expect("fichier de test");
+        std::fs::write(d.join("LISEZMOI.md"), "notice").expect("fichier de test");
+        assert_eq!(verifier_racine_collisions(&d), Ok(()));
+        std::fs::write(d.join("trop.glb"), vec![0u8; COLLISION_FICHIER_MAX as usize + 1])
+            .expect("fichier de test");
+        assert!(verifier_racine_collisions(&d).is_err(), "fichier trop gros");
+        std::fs::remove_file(d.join("trop.glb")).expect("fichier de test");
+        std::fs::write(d.join("script.exe"), [0u8; 4]).expect("fichier de test");
+        assert!(verifier_racine_collisions(&d).is_err(), "extension refusée");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn copie_sans_exports_ni_references() {
+        let d = dossier_temp("copie");
+        let src = d.join("carte");
+        std::fs::create_dir_all(src.join("relief")).expect("fichier de test");
+        std::fs::create_dir_all(src.join("exports")).expect("fichier de test");
+        std::fs::create_dir_all(src.join("references")).expect("fichier de test");
+        std::fs::write(src.join("carte.mcfcarte.json"), "{}").expect("fichier de test");
+        std::fs::write(src.join("relief/0.bin"), [1u8, 2]).expect("fichier de test");
+        std::fs::write(src.join("exports/plan.png"), [0u8]).expect("fichier de test");
+        std::fs::write(src.join("references/calque.png"), [0u8]).expect("fichier de test");
+        let cible = d.join("wt/carte");
+        std::fs::create_dir_all(&cible).expect("fichier de test");
+        std::fs::write(cible.join("ancien.json"), "x").expect("fichier de test");
+        assert_eq!(copier_carte(&src, &cible), Ok(2));
+        assert!(cible.join("relief/0.bin").is_file());
+        assert!(
+            !cible.join("ancien.json").exists(),
+            "l'ancienne carte est remplacée"
+        );
+        assert!(!cible.join("exports").exists());
+        assert!(!cible.join("references").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn depot_et_worktree() {
+        let d = dossier_temp("depot");
+        let depot = d.join("Jeu");
+        std::fs::create_dir_all(depot.join(".git")).expect("fichier de test");
+        std::fs::create_dir_all(depot.join("assets")).expect("fichier de test");
+        std::fs::write(depot.join("assets").join(mcf_monde::FICHIER_BIBLIOTHEQUE), "{}")
+            .expect("fichier de test");
+        std::fs::create_dir_all(depot.join("carte")).expect("fichier de test");
+        assert_eq!(
+            trouver_depot(Some(&depot.join("carte")), None),
+            Some(depot.clone())
+        );
+        assert_eq!(
+            trouver_depot(Some(&depot.join("carte")), Some("  ".into())),
+            Some(depot.clone()),
+            "variable vide : ignorée"
+        );
+        assert_eq!(
+            trouver_depot(None, Some("X:/autre".into())),
+            Some(PathBuf::from("X:/autre"))
+        );
+        assert_eq!(trouver_depot(Some(&d.join("ailleurs")), None), None);
+        assert_eq!(dossier_worktree(&depot), d.join("Jeu-publication"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
