@@ -7,7 +7,8 @@
 //! - assets en mémoire par type (maillages, matériaux, images, glTF, scènes, clips, graphes d'animation) ;
 //! - mémoire du processus (greffon `sysinfo` de Bevy, mémoire résidente) et du système (%) ;
 //! - historique d'annulation de la carte : étapes, octets mesurés, copies entières du réseau, de la végétation, du
-//!   manifeste et des calques.
+//!   manifeste et des calques ;
+//! - historique d'annulation de l'onglet Scènes : instantanés et octets estimés.
 //!
 //! But : voir ce qui croît avec le temps. Une valeur qui monte sans redescendre pendant que le temps d'image monte
 //! désigne la cause. Coût : une lecture des compteurs par minute.
@@ -35,7 +36,8 @@ const FICHIER: &str = "sante-editeur.csv";
 /// En-tête du fichier : une colonne par champ de [`Mesure`], dans l'ordre de [`Mesure::ligne`].
 const EN_TETE: &str = "minutes;images;image_moy_ms;image_max_ms;images_lentes;entites;maillages;materiaux;\
 images_gpu;gltf;scenes;clips;graphes;memoire_processus_gio;memoire_systeme_pct;hist_passe;hist_futur;hist_mio;\
-hist_copies_reseau;hist_copies_vegetation;hist_copies_manifeste;hist_copies_calques";
+hist_copies_reseau;hist_copies_vegetation;hist_copies_manifeste;hist_copies_calques;scenes_hist_etapes;\
+scenes_hist_mio";
 
 pub struct SantePlugin;
 
@@ -83,6 +85,8 @@ struct Mesure {
     memoire_processus_gio: Option<f64>,
     memoire_systeme_pct: Option<f64>,
     historique: BilanHistorique,
+    /// Onglet Scènes : instantanés d'annulation (passés + futurs) et octets estimés.
+    scenes_hist: (usize, usize),
 }
 
 impl Mesure {
@@ -94,7 +98,7 @@ impl Mesure {
         };
         let h = &self.historique;
         format!(
-            "{:.1};{};{:.2};{:.1};{};{};{};{};{};{};{};{};{};{};{};{};{};{:.1};{};{};{};{}",
+            "{:.1};{};{:.2};{:.1};{};{};{};{};{};{};{};{};{};{};{};{};{};{:.1};{};{};{};{};{};{:.1}",
             self.minutes,
             self.images,
             self.image_moy_ms,
@@ -117,6 +121,8 @@ impl Mesure {
             h.copies_vegetation,
             h.copies_manifeste,
             h.copies_calques,
+            self.scenes_hist.0,
+            self.scenes_hist.1 as f64 / (1024.0 * 1024.0),
         )
     }
 }
@@ -150,6 +156,7 @@ fn journaliser(
     clips: Res<Assets<AnimationClip>>,
     graphes: Res<Assets<AnimationGraph>>,
     projet: Res<Projet>,
+    scenes_editeur: Option<Res<crate::scenes::Editeur>>,
     diagnostics: Res<DiagnosticsStore>,
 ) {
     let maintenant = temps.elapsed_secs_f64();
@@ -183,6 +190,10 @@ fn journaliser(
         memoire_processus_gio: valeur(&SystemInformationDiagnosticsPlugin::PROCESS_MEM_USAGE),
         memoire_systeme_pct: valeur(&SystemInformationDiagnosticsPlugin::SYSTEM_MEM_USAGE),
         historique: projet.carte.bilan_historique(),
+        scenes_hist: scenes_editeur.map_or((0, 0), |e| {
+            let (passe, futur, octets) = e.doc.bilan_historique();
+            (passe + futur, octets)
+        }),
     };
     let ligne = mesure.ligne();
     info!("Santé : {ligne}");
