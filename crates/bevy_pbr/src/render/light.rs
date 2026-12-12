@@ -1286,9 +1286,13 @@ pub fn prepare_lights(
     //   shadows
     // - then by entity as a stable key to ensure that a consistent set of
     //   lights are chosen if the light count limit is exceeded.
+    // [MCF] `!` : un booléen se trie `false` d'abord. Avec `light.volumetric` tel quel, une lumière sans
+    // `VolumetricLight` (lune du cycle jour / nuit) passait devant le soleil : le shader de brume s'arrête à la
+    // première lumière non volumétrique, et le drapeau VOLUMETRIC exige `index < nombre de volumétriques`. La
+    // brume ne recevait alors aucune lumière directionnelle (elle ne faisait qu'assombrir).
     directional_light_entities.sort_by_cached_key(|entity| {
         let light = directional_lights.get(*entity).unwrap().2;
-        (light.volumetric, light.shadow_maps_enabled, *entity)
+        (!light.volumetric, !light.shadow_maps_enabled, *entity)
     });
 
     if global_clusterable_object_meta.entity_to_index.capacity() < point_light_entities.len() {

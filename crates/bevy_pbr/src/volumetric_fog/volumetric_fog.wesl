@@ -136,9 +136,11 @@ fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     // sample 0; this is approximate but good enough.
     var frag_coord = position;
     // [MCF] Demi-résolution : le texel parcourt le rayon du pixel en haut à gauche de son bloc 2×2 dans la
-    // vue (`volumetric_fog_upsample.wesl` relit la profondeur de ce même pixel).
+    // vue (`volumetric_fog_upsample.wesl` relit la profondeur de ce même pixel). La texture a la taille du
+    // rectangle de la caméra / 2 : l'origine de ce rectangle dans la cible s'ajoute (profondeur et
+    // `frag_coord_to_ndc` travaillent en pixels de la cible).
 @if(HALF_RESOLUTION) {
-    frag_coord = vec4(floor(position.xy) * 2.0 + 0.5, position.zw);
+    frag_coord = vec4(floor(position.xy) * 2.0 + 0.5 + view.viewport.xy, position.zw);
 }
     let ndc_end_depth_from_buffer = textureLoad(depth_texture, vec2<i32>(frag_coord.xy), 0);
     let view_end_depth_from_buffer = -position_ndc_to_view(

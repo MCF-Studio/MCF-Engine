@@ -22,7 +22,8 @@
 //!   (`--avant --aerosols 10` : ciel actuel de l'éditeur). Réglages :
 //!   `--soleil <hauteur>,<azimut>`, `--aerosols <×air pur>`, `--densite-brume <facteur>`, `--pas-brume <n>`,
 //!   `--brume-demi` (brume en demi-résolution, budget de C-2026-12-11 point 3), `--pose px,py,pz,vx,vy,vz`
-//!   (caméra libre, toutes les scènes).
+//!   (caméra libre, toutes les scènes), `--viewport x,y,l,h` (la caméra ne dessine que ce rectangle de la fenêtre,
+//!   en pixels physiques, comme la vue 3D de l'éditeur : essai du `[bevy-patch]` du viewport de la brume).
 //! - Cycle jour / nuit (étape 3, lot 3d) : `--heure <h>` (heure solaire décimale, 19.5 = 19 h 30), `--jour <n>`
 //!   (jour de l'année, 79 = 21 mars par défaut), `--vitesse <× jeu>` (0 par défaut = heure figée ; 1 = règle du jeu,
 //!   1 jour en 48 min ; 120 = 1 h de jeu par seconde). Avec `--heure` : `HeureDuMonde` insérée, ciel étoilé
@@ -124,6 +125,8 @@ struct Args {
     brume_demi: bool,
     /// Pose libre de la caméra (position, point visé), à la place de celle de la scène.
     pose: Option<(Vec3, Vec3)>,
+    /// Rectangle de la fenêtre où la caméra dessine (x, y, largeur, hauteur en pixels physiques).
+    viewport: Option<UVec4>,
     /// Cycle jour / nuit : heure solaire de départ, dans [0, 24). `None` : lumière fixe de la scène.
     heure: Option<f32>,
     /// Cycle jour / nuit : jour de l'année (79 = 21 mars).
@@ -160,6 +163,7 @@ impl Args {
             pas_brume: 64,
             brume_demi: false,
             pose: None,
+            viewport: None,
             heure: None,
             jour: 79,
             vitesse: 0.0,
@@ -254,6 +258,11 @@ impl Args {
                         Vec3::new(borne(v[0]), borne(v[1]), borne(v[2])),
                         Vec3::new(borne(v[3]), borne(v[4]), borne(v[5])),
                     ));
+                }
+                "--viewport" => {
+                    let v = nombres(&valeur("--viewport")?, 4, "--viewport x,y,l,h")?;
+                    let entier = |x: f32| x.clamp(0.0, 7680.0) as u32;
+                    a.viewport = Some(UVec4::new(entier(v[0]), entier(v[1]), entier(v[2]), entier(v[3])));
                 }
                 "--heure" => {
                     let v = nombre::<f32>(&valeur("--heure")?)?;
@@ -617,6 +626,20 @@ fn camera(mut commandes: Commands, args: Res<Args>, mut images: ResMut<Assets<Im
     ));
     if let Some(cible) = cible {
         camera.insert(bevy::camera::RenderTarget::Image(cible.into()));
+    }
+    if let Some(v) = args.viewport {
+        // Rectangle borné à la fenêtre (au moins 1 pixel) : la caméra ne dessine que là, comme la vue 3D de
+        // l'éditeur entre ses panneaux.
+        let x = v.x.min(args.largeur - 1);
+        let y = v.y.min(args.hauteur - 1);
+        camera.insert(Camera {
+            viewport: Some(bevy::camera::Viewport {
+                physical_position: UVec2::new(x, y),
+                physical_size: UVec2::new(v.z.clamp(1, args.largeur - x), v.w.clamp(1, args.hauteur - y)),
+                ..default()
+            }),
+            ..default()
+        });
     }
     if args.heure.is_some() && args.ev100.is_none() {
         // L'exposition suit la hauteur du soleil (`--ev` la fixe). Hors de la ville, la nuit reste lisible ; `ny`
