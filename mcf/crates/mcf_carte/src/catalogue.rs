@@ -121,6 +121,7 @@ impl Fiche {
                 roulis_deg: 0.0,
             }),
             decalage_y_m: 0.0,
+            fondation: None,
         }
     }
 }

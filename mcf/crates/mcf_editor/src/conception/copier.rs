@@ -288,6 +288,7 @@ mod tests {
             affectation: Some(Id::nouveau()),
             modele: None,
             decalage_y_m: 0.0,
+            fondation: None,
         };
         let id = Id::nouveau();
         p.carte

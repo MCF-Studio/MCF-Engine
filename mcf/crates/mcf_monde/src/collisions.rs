@@ -1408,6 +1408,7 @@ mod tests {
             affectation: None,
             modele: None,
             decalage_y_m: decalage,
+            fondation: None,
         }
     }
 

@@ -35,6 +35,21 @@ pub const SEUIL_RETRAITS: usize = 20;
 pub const VARIABLE_DEPOT: &str = "MCF_DEPOT_JEU";
 /// Dossier de la carte dans le dépôt du jeu.
 const DOSSIER_CARTE: &str = "carte";
+/// Le jeu lit les fondations des bâtiments (format `mcfbatiments` v3, `mcf/docs/fondations-batiments.md`). Tant que
+/// c'est faux, une carte avec des fondations est refusée : le jeu montrerait le bâtiment sans sa fondation (défaut
+/// visible). Passer à `true` quand Game a monté le moteur avec l'étape F2 (avis de Boss).
+pub const JEU_LIT_FONDATIONS: bool = false;
+
+/// Refus de publication d'une carte dont des bâtiments ont une fondation, tant que le jeu ne les lit pas.
+fn refus_fondations(carte: &Carte, jeu_lit_fondations: bool) -> Option<String> {
+    let n = carte.batiments.values().filter(|b| b.fondation.is_some()).count();
+    (n > 0 && !jeu_lit_fondations).then(|| {
+        format!(
+            "la carte contient {n} bâtiment(s) avec fondation : le jeu ne lit pas encore les fondations, \
+             publication refusée (retirer les fondations, ou attendre la mise à jour du moteur du jeu)"
+        )
+    })
+}
 /// Dossiers du projet de carte que le jeu ne lit pas (`Carte::ouvrir_pour_jeu`) : jamais publiés.
 const DOSSIERS_EXCLUS: [&str; 2] = ["exports", "references"];
 /// Retraits listés au plus dans la PR (le nombre total est toujours donné).
@@ -484,7 +499,12 @@ fn preparer(source: &Path, depot: &Path, etape: &dyn Fn(&str)) -> Result<Rapport
         Err(e) => rapport.erreurs.push(format!("carte refusée par le jeu : {e}")),
     }
     let nouvelle = match Carte::ouvrir_pour_jeu(&cible) {
-        Ok(c) => Inventaire::depuis(&c),
+        Ok(c) => {
+            if let Some(e) = refus_fondations(&c, JEU_LIT_FONDATIONS) {
+                rapport.erreurs.push(e);
+            }
+            Inventaire::depuis(&c)
+        }
         Err(e) => {
             // Déjà signalé par `Monde::ouvrir`.
             if rapport.erreurs.is_empty() {
@@ -813,6 +833,34 @@ mod tests {
         assert_eq!(horodatage(1_796_996_707), "20261211-134507");
         // 29 février 2024, 23:59:59.
         assert_eq!(horodatage(1_709_251_199), "20240229-235959");
+    }
+
+    #[test]
+    fn fondations_refusees_tant_que_le_jeu_ne_les_lit_pas() {
+        let mut carte = Carte::nouvelle(mcf_carte::Manifeste::nouveau("t", 512.0)).expect("carte");
+        let mut b = mcf_carte::Batiment {
+            empreinte: mcf_carte::batiments::empreinte_rectangle([0.0, 0.0], 10.0, 8.0, 0.0),
+            niveaux: 2,
+            hauteur_niveau_m: 3.0,
+            famille: mcf_carte::Famille::Residentiel,
+            origine: mcf_carte::Origine::Manuel,
+            verrou: false,
+            affectation: None,
+            modele: None,
+            decalage_y_m: 0.0,
+            fondation: None,
+        };
+        carte.batiments.insert(Id::nouveau(), b.clone());
+        assert_eq!(
+            refus_fondations(&carte, false),
+            None,
+            "sans fondation : publiable"
+        );
+        b.fondation = Some(mcf_carte::batiments::Fondation::JUPE);
+        carte.batiments.insert(Id::nouveau(), b);
+        let e = refus_fondations(&carte, false).expect("refus");
+        assert!(e.contains("1 bâtiment(s) avec fondation"), "{e}");
+        assert_eq!(refus_fondations(&carte, true), None, "jeu à jour : publiable");
     }
 
     #[test]

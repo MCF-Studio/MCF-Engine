@@ -1506,6 +1506,7 @@ mod tests {
                     affectation: None,
                     modele: None,
                     decalage_y_m: 0.0,
+                    fondation: None,
                 },
             );
             Ok(())

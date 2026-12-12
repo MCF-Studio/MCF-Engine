@@ -4,6 +4,22 @@
 //!
 //! Version 2 : champ facultatif `modele`. Son extension `enseigne` est facultative (absente : aspect original).
 //! La version 1 (sans modèles) se lit toujours, telle quelle.
+//!
+//! Version 3 : champ facultatif `fondation` (spec `mcf/docs/fondations-batiments.md`, contrat partagé par l'éditeur,
+//! le jeu et le serveur dédié) :
+//!
+//! ```json
+//! "fondation": { "genre": "jupe" }
+//! "fondation": { "genre": "talus", "pente_deg": 45, "escaliers": false, "rampes": true }
+//! ```
+//!
+//! - `genre` : `jupe` (socle vertical en béton de la dalle jusqu'au terrain) ou `talus` (bords inclinés) ;
+//! - `pente_deg` : talus seulement, de 30 à 60 degrés ([`PENTE_TALUS_MIN_DEG`], [`PENTE_TALUS_MAX_DEG`]), absent = 45 ;
+//! - `escaliers`, `rampes` : escaliers aux portes, rampes aux portes de garage ; absents = `true` ;
+//! - **champ absent = aucune fondation** (comportement des versions 1 et 2).
+//!
+//! La géométrie des fondations est dérivée du terrain (`mcf_monde`), jamais stockée. Un fichier de cellule sans
+//! fondation s'écrit toujours en version 2 ([`version_requise`]) : un jeu plus ancien le lit encore.
 
 use std::collections::BTreeMap;
 
@@ -16,10 +32,18 @@ use crate::manifeste::Manifeste;
 
 /// Valeur du champ `format`.
 pub const FORMAT: &str = "mcfbatiments";
-/// Version écrite.
-pub const VERSION: u32 = 2;
-/// Versions lues (la 1 n'a pas de bâtiments modélisés : même structure, champ absent).
-pub const VERSIONS_LUES: [u32; 2] = [1, 2];
+/// Version la plus récente (fondations). Un fichier sans fondation s'écrit en [`VERSION_SANS_FONDATION`].
+pub const VERSION: u32 = 3;
+/// Version écrite quand aucun bâtiment de la cellule n'a de fondation.
+pub const VERSION_SANS_FONDATION: u32 = 2;
+/// Versions lues (la 1 n'a pas de bâtiments modélisés, la 2 pas de fondations : même structure, champs absents).
+pub const VERSIONS_LUES: [u32; 3] = [1, 2, 3];
+/// Pente minimale d'un talus de fondation (degrés).
+pub const PENTE_TALUS_MIN_DEG: f64 = 30.0;
+/// Pente maximale d'un talus de fondation (degrés).
+pub const PENTE_TALUS_MAX_DEG: f64 = 60.0;
+/// Pente d'un talus sans `pente_deg` (degrés).
+pub const PENTE_TALUS_DEFAUT_DEG: f64 = 45.0;
 /// Bâtiments maximum sur une carte.
 pub const MAX_BATIMENTS: usize = 200_000;
 /// Sommets maximum d'une empreinte.
@@ -31,6 +55,81 @@ pub const INCLINAISON_MAX_DEG: f64 = 45.0;
 
 fn est_zero(v: &f64) -> bool {
     *v == 0.0
+}
+
+fn vrai() -> bool {
+    true
+}
+
+fn est_vrai(v: &bool) -> bool {
+    *v
+}
+
+/// Forme d'une fondation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GenreFondation {
+    /// Socle vertical en béton, de la dalle du rez-de-chaussée jusqu'au terrain.
+    Jupe,
+    /// Bloc à bords inclinés (`Fondation::pente_deg`).
+    Talus,
+}
+
+/// Fondation d'un bâtiment (version 3 du format, voir la doc du module).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fondation {
+    /// Forme.
+    pub genre: GenreFondation,
+    /// Pente des bords d'un talus (degrés) ; interdite pour une jupe. Absente : [`PENTE_TALUS_DEFAUT_DEG`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pente_deg: Option<f64>,
+    /// Escaliers en béton aux portes dont le seuil est au-dessus du terrain.
+    #[serde(default = "vrai", skip_serializing_if = "est_vrai")]
+    pub escaliers: bool,
+    /// Rampes en béton aux portes de garage.
+    #[serde(default = "vrai", skip_serializing_if = "est_vrai")]
+    pub rampes: bool,
+}
+
+impl Fondation {
+    /// Jupe avec escaliers et rampes : la fondation d'un nouveau bâtiment posé.
+    pub const JUPE: Self = Self {
+        genre: GenreFondation::Jupe,
+        pente_deg: None,
+        escaliers: true,
+        rampes: true,
+    };
+
+    /// Pente effective d'un talus (degrés) ; `None` pour une jupe.
+    pub fn pente_talus_deg(&self) -> Option<f64> {
+        (self.genre == GenreFondation::Talus).then(|| self.pente_deg.unwrap_or(PENTE_TALUS_DEFAUT_DEG))
+    }
+
+    /// Donnée de carte non fiable : genre fermé, pente bornée et finie, pente seulement pour un talus.
+    pub fn valider(&self) -> Result<(), String> {
+        match (self.genre, self.pente_deg) {
+            (GenreFondation::Jupe, Some(_)) => Err("fondation : `pente_deg` réservé au talus".into()),
+            (GenreFondation::Talus, Some(p))
+                if !(p.is_finite() && (PENTE_TALUS_MIN_DEG..=PENTE_TALUS_MAX_DEG).contains(&p)) =>
+            {
+                Err(format!(
+                    "fondation : pente du talus hors de [{PENTE_TALUS_MIN_DEG} ; {PENTE_TALUS_MAX_DEG}]°"
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Version de fichier à écrire pour ces bâtiments : [`VERSION`] si l'un d'eux a une fondation, sinon
+/// [`VERSION_SANS_FONDATION`] (lisible par un jeu dont le moteur ne connaît pas les fondations).
+pub fn version_requise<'a>(batiments: impl IntoIterator<Item = &'a Batiment>) -> u32 {
+    if batiments.into_iter().any(|b| b.fondation.is_some()) {
+        VERSION
+    } else {
+        VERSION_SANS_FONDATION
+    }
 }
 
 /// D'où vient un bâtiment.
@@ -70,6 +169,9 @@ pub struct Batiment {
     /// une pente. Borné à ± [`DECALAGE_Y_MAX_M`].
     #[serde(default, skip_serializing_if = "est_zero")]
     pub decalage_y_m: f64,
+    /// Fondation (version 3) ; absente : aucune, comportement des versions 1 et 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fondation: Option<Fondation>,
 }
 
 /// Fiche de catalogue posée et son orientation.
@@ -246,6 +348,9 @@ impl Batiment {
         if !(self.decalage_y_m.is_finite() && self.decalage_y_m.abs() <= DECALAGE_Y_MAX_M) {
             return Err(format!("décalage vertical hors de ± {DECALAGE_Y_MAX_M} m"));
         }
+        if let Some(f) = &self.fondation {
+            f.valider()?;
+        }
         if let Some(m) = &self.modele {
             if let Some(e) = &m.enseigne {
                 e.valider()?;
@@ -308,6 +413,64 @@ pub fn par_cellule(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lire(json: &str) -> Result<Fondation, String> {
+        serde_json::from_str::<Fondation>(json)
+            .map_err(|e| e.to_string())
+            .and_then(|f| f.valider().map(|()| f))
+    }
+
+    #[test]
+    fn fondation_lue_selon_le_contrat() {
+        assert_eq!(lire(r#"{"genre":"jupe"}"#), Ok(Fondation::JUPE));
+        let t = lire(r#"{"genre":"talus","pente_deg":30,"escaliers":false}"#).expect("talus");
+        assert_eq!(t.pente_talus_deg(), Some(30.0));
+        assert!(!t.escaliers && t.rampes, "absent = vrai");
+        assert_eq!(
+            lire(r#"{"genre":"talus"}"#).expect("défaut").pente_talus_deg(),
+            Some(45.0)
+        );
+        assert_eq!(Fondation::JUPE.pente_talus_deg(), None);
+        // Écriture minimale : les valeurs par défaut ne s'écrivent pas.
+        assert_eq!(
+            serde_json::to_string(&Fondation::JUPE).expect("json"),
+            r#"{"genre":"jupe"}"#
+        );
+    }
+
+    #[test]
+    fn fondation_hors_contrat_refusee() {
+        for json in [
+            r#"{"genre":"pilotis"}"#,
+            r#"{"genre":"jupe","pente_deg":45}"#,
+            r#"{"genre":"talus","pente_deg":29.9}"#,
+            r#"{"genre":"talus","pente_deg":61}"#,
+            r#"{"genre":"jupe","hauteur":3}"#,
+            r#"{"escaliers":true}"#,
+        ] {
+            assert!(lire(json).is_err(), "{json}");
+        }
+        let nan = Fondation {
+            genre: GenreFondation::Talus,
+            pente_deg: Some(f64::NAN),
+            ..Fondation::JUPE
+        };
+        assert!(nan.valider().is_err());
+    }
+
+    #[test]
+    fn version_2_sans_fondation_3_avec() {
+        let mut b: Batiment = serde_json::from_str(
+            r#"{"empreinte":[[0,0],[10,0],[10,10],[0,10]],"niveaux":2,"hauteur_niveau_m":3,
+                "famille":"residentiel","origine":"manuel"}"#,
+        )
+        .expect("bâtiment v2");
+        assert_eq!(b.fondation, None, "champ absent = aucune fondation");
+        assert_eq!(version_requise([&b]), VERSION_SANS_FONDATION);
+        b.fondation = Some(Fondation::JUPE);
+        assert_eq!(version_requise([&b]), VERSION);
+        assert!(VERSIONS_LUES.contains(&VERSION) && VERSIONS_LUES.contains(&VERSION_SANS_FONDATION));
+    }
 
     /// Un demi-millimètre (ou un millième de degré) est une vraie transformation : seul le « rien du tout » est nul.
     #[test]
