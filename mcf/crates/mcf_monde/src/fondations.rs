@@ -219,9 +219,10 @@ mod tests {
         let y0 = 98.5;
         let j = jupe(&r, y0, pente).expect("jupe");
         assert!(!j.coupee);
-        // Périmètre ≈ 64 m, pas de 1 m : 128 triangles au plus, moins les morceaux omis (amont).
-        assert!(j.triangles() <= 2 * 66, "{}", j.triangles());
-        assert!(j.triangles() >= 80, "{}", j.triangles());
+        // Jupe seulement là où le pied (terrain − 0,3) passe sous la dalle : x > 8 m. Arêtes z = 0 et z = 12 : 13
+        // morceaux de 1 m chacune ; arête aval x = 20 : 12 ; arête amont x = 0 : aucun. 38 morceaux, 76 à 78
+        // triangles (les morceaux de bord dépendent du débord de 5 cm).
+        assert!((74..=80).contains(&j.triangles()), "{}", j.triangles());
         assert_eq!(j.positions.len(), j.normales.len());
         assert_eq!(j.positions.len(), j.uv.len());
         // Le haut est à y0, le bas jamais au-dessus de y0 ni sous y0 − 12 m.
