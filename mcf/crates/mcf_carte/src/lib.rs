@@ -37,7 +37,7 @@ pub mod routes_peintes;
 
 pub use batiments::{Batiment, ModelePose, Origine, Transformation};
 pub use bibliotheque::Bibliotheque;
-pub use carte::{Carte, Derive, Revisions, Sale, Transaction};
+pub use carte::{BilanHistorique, Carte, Derive, HISTORIQUE_OCTETS_MAX, Revisions, Sale, Transaction};
 pub use catalogue::{CatalogueBatiments, Fiche};
 pub use contours::{Contour, Contours, UsageContour};
 pub use decor::ObjetDecor;
