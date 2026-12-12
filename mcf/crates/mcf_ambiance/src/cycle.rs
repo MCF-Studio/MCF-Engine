@@ -2,8 +2,11 @@
 //!
 //! - [`HeureDuMonde`] : ressource d'entrée. **Le moteur ne possède pas l'horloge du jeu** : le jeu la remplit depuis
 //!   l'heure du serveur (1 jour = 48 min réelles), l'éditeur et la démo depuis un curseur.
-//! - [`ReglagesCycle`] : latitude, inclinaison de l'axe, mois lunaire. Le lot 3b les lit dans le fichier d'ambiance.
+//! - [`ReglagesCycle`] : latitude, inclinaison de l'axe, mois lunaire. Lus dans le fichier d'ambiance
+//!   ([`crate::fichier`], section `cycle`).
 //! - [`calculer`] : position du soleil et de la lune, phase et éclairement de la lune.
+//! - Lot 3b : [`lumiere`] (intensité, couleur, ombres et exposition selon la hauteur des astres, calcul pur) et
+//!   [`rendu`] (feature `rendu` : soleil, lune et exposition appliqués aux entités marquées).
 //!
 //! Modèle (précision visée : environ 1°, assez pour une image, pas pour un éphéméride) :
 //! - année de [`ReglagesCycle::jours_par_an`] jours, orbite circulaire : longitude écliptique du soleil
@@ -15,9 +18,14 @@
 //! Repère MCF : Y en haut, nord = −Z, est = +X. Azimut depuis le nord, sens horaire vu du dessus (90 = est),
 //! comme `brume::orientation_soleil` (feature `rendu`).
 
+pub mod lumiere;
+#[cfg(feature = "rendu")]
+pub mod rendu;
+
 use bevy::math::ops;
 use bevy::prelude::*;
 use core::f64::consts::TAU;
+use serde::{Deserialize, Serialize};
 
 /// Heures dans une journée.
 pub const HEURES_PAR_JOUR: f32 = 24.0;
@@ -92,8 +100,10 @@ impl HeureDuMonde {
     }
 }
 
-/// Réglages du cycle. Valeurs par défaut : Terre, latitude de Toulouse (43,6° N).
-#[derive(Resource, Debug, Clone, PartialEq)]
+/// Réglages du cycle. Valeurs par défaut : Terre, latitude de Toulouse (43,6° N). Section `cycle` du fichier
+/// d'ambiance (bornes vérifiées par [`crate::fichier`]).
+#[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReglagesCycle {
     /// Latitude du monde en degrés (positive au nord), bornée à [−89, 89].
     pub latitude_deg: f32,
@@ -174,8 +184,9 @@ pub fn direction(hauteur_deg: f32, azimut_deg: f32) -> Vec3 {
     )
 }
 
-/// État du ciel à une heure donnée : sortie de [`calculer`].
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// État du ciel à une heure donnée : sortie de [`calculer`]. Avec la feature `rendu`, le système du cycle publie
+/// aussi l'état courant en ressource (lot 3c : lampadaires, étoiles).
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct EtatCycle {
     /// Position du soleil (centre du disque, sans réfraction).
     pub soleil: PositionAstre,

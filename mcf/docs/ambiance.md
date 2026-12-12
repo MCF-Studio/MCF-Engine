@@ -251,8 +251,16 @@ Ordre fixé par Boss : étape 2 → vitrine de la place d'Alavak → étape 3.
     éclairement ; `lever_coucher`. Orbite circulaire, lune dans l'écliptique : précision ≈ 1°. 13 tests (équinoxe
     midi 46,4°, solstices 69,8° et 23,0°, lever à 6 h à l'est, jour polaire, hémisphère sud, pleine lune au sud à
     minuit, retard de la lune ≈ 49 min par jour).
-  - 3b : système de rendu : soleil et lune orientés, intensité et couleur, exposition qui suit ; réglages lus dans
-    le fichier d'ambiance.
+  - **3b fait (2026-12-11, code seulement, pas d'image)** : `cycle::lumiere` (calcul pur), `cycle::rendu`
+    (feature `rendu`), `fichier` (doc des modules = référence). Marques `SoleilDuCycle`, `LuneDuCycle`,
+    `ExpositionDuCycle` ; le système ne fait rien sans la ressource `HeureDuMonde`. Avec le ciel de Bevy, le
+    soleil garde 130 klx à toute heure (Bevy filtre la couleur et éteint le disque sous l'horizon ; sous l'horizon,
+    il éclaire encore le ciel du crépuscule) ; sans ciel, courbe de part d'éclairement et de couleur. Une seule
+    lumière à ombres : soleil au-dessus de −1°, sinon lune levée assez pleine. Lune « de jeu » 3 lux bleutée, éclat
+    selon la phase par la loi d'Allen (quartier ≈ 9 %). Exposition : courbe EV100 selon la hauteur du soleil (nuit
+    4, soleil bas 12, midi 15), sans histogramme. Fichier d'ambiance JSON version 1 (`cycle`, `lumiere_cycle`),
+    validation stricte ; exemple = valeurs par défaut : `mcf_ambiance/ambiance/defaut.ambiance.json`. Limite :
+    disque de la lune toujours plein.
   - 3c : étoiles ; lampadaires et enseignes allumés selon un seuil ; brume du matin liée à l'heure.
   - 3d : curseur d'heure et vitesse dans l'éditeur, puis planche des 8 heures et coût au créneau de Boss.
 
