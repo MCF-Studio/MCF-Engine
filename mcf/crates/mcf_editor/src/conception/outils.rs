@@ -532,6 +532,25 @@ fn souris(
         _ => None,
     };
     edition.vue_curseur = edition.curseur.and(vue);
+    // Point du tronçon sélectionné sous le curseur : surligné par `dessiner`, pris au clic par `selectionner`.
+    let troncon = match edition.selection {
+        Selection::Troncon(id) => Some(id),
+        _ => None,
+    };
+    edition.poignee_survolee = match (troncon, camera, curseur) {
+        (Some(id), Some((_, cam, gt)), Some(c)) => {
+            let carte = &mut projet.carte;
+            let controle = carte
+                .reseau
+                .troncons
+                .get(&id)
+                .filter(|t| !t.verrou)
+                .and_then(|t| carte.reseau.controle(t))
+                .map(|(pts, _)| pts);
+            controle.and_then(|pts| poignee_sous_curseur(&pts, &carte.derive().terrain, cam, gt, c))
+        }
+        _ => None,
+    };
     // Coup de pinceau en 3D : on vise le plan horizontal pris au début du geste.
     let pinceau = matches!(edition.outil, Outil::Pinceau(_)) && boutons.pressed(MouseButton::Left);
     match (pinceau, edition.plan_pinceau, curseur, camera) {
@@ -944,12 +963,9 @@ fn selectionner(
             .map(|(pts, _)| pts)
             .unwrap_or_default();
         let terrain = &projet.carte.derive().terrain;
-        let proche = viseur.and_then(|(cam, gt, c)| {
-            controle.iter().enumerate().find(|(_, q)| {
-                let w = Vec3::new(q[0] as f32, terrain.hauteur(**q) as f32, q[1] as f32);
-                cam.world_to_viewport(gt, w).is_ok_and(|s| s.distance(c) <= 10.0)
-            })
-        });
+        let proche = viseur
+            .and_then(|(cam, gt, c)| poignee_sous_curseur(&controle, terrain, cam, gt, c))
+            .map(|i| (i, &controle[i]));
         match (proche, ctrl) {
             (Some((index, _)), true) => {
                 supprimer_point(projet, id, index, controle.len());
@@ -1254,6 +1270,45 @@ pub fn dessiner_rectangle(mut contexts: bevy_egui::EguiContexts, edition: Res<Ed
         egui::StrokeKind::Inside,
     );
     Ok(())
+}
+
+/// Rayon minimal (px) où le clic prend un point de route, quel que soit le zoom : plus large que le cercle dessiné
+/// quand celui-ci est petit à l'écran (vue éloignée).
+const PRISE_POIGNEE_PX: f32 = 14.0;
+/// Rayon (m) du cercle dessiné autour d'un point de route, et sa hauteur au-dessus du terrain (m).
+const RAYON_POIGNEE_M: f32 = 2.0;
+const DESSUS_POIGNEE_M: f64 = 0.6;
+
+/// Point du tracé `controle` sous le curseur `c` (pixels de la fenêtre) : le plus proche du curseur à l'écran parmi
+/// ceux dont le cercle dessiné, ou au moins un disque de [`PRISE_POIGNEE_PX`], contient le curseur. Deux points
+/// voisins se départagent ainsi par la distance, pas par leur ordre dans le tracé.
+fn poignee_sous_curseur(
+    controle: &[P2],
+    terrain: &mcf_carte::relief::Relief,
+    cam: &Camera,
+    gt: &GlobalTransform,
+    c: Vec2,
+) -> Option<usize> {
+    plus_proche_dans_rayon(controle.iter().enumerate().filter_map(|(i, q)| {
+        let w = Vec3::new(
+            q[0] as f32,
+            (terrain.hauteur(*q) + DESSUS_POIGNEE_M) as f32,
+            q[1] as f32,
+        );
+        let s = cam.world_to_viewport(gt, w).ok()?;
+        let cercle = cam
+            .world_to_viewport(gt, w + Vec3::X * RAYON_POIGNEE_M)
+            .map_or(0.0, |b| b.distance(s));
+        Some((i, s.distance(c), cercle.max(PRISE_POIGNEE_PX)))
+    }))
+}
+
+/// Parmi des candidats `(indice, distance au curseur, rayon de prise)` (px) : l'indice le plus proche dans son rayon.
+fn plus_proche_dans_rayon(candidats: impl Iterator<Item = (usize, f32, f32)>) -> Option<usize> {
+    candidats
+        .filter(|(_, d, rayon)| d <= rayon)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, ..)| i)
 }
 
 /// Distance (m) qui fait `TOLERANCE_PX` pixels à l'écran autour de `p` : une route se clique à quelques pixels
@@ -2090,10 +2145,22 @@ fn dessiner(
                     *q = actuel;
                     dessus.linestrip(drape(terrain, &pts, false, 0.6), Color::WHITE);
                 }
+                let survol = edition.poignee_survolee.filter(|_| edition.glisse.is_none());
                 for (i, q) in pts.iter().enumerate() {
-                    let c = Vec3::new(q[0] as f32, (terrain.hauteur(*q) + 0.6) as f32, q[1] as f32);
+                    let c = Vec3::new(
+                        q[0] as f32,
+                        (terrain.hauteur(*q) + DESSUS_POIGNEE_M) as f32,
+                        q[1] as f32,
+                    );
                     let extremite = i == 0 || i + 1 == pts.len();
-                    dessus.circle(horizontal(c), 2.0, if extremite { Color::WHITE } else { jaune });
+                    let couleur = if extremite { Color::WHITE } else { jaune };
+                    dessus.circle(horizontal(c), RAYON_POIGNEE_M, couleur);
+                    // Point survolé : celui que le clic prendra (double cercle cyan).
+                    if survol == Some(i) {
+                        let cyan = Color::srgb(0.2, 0.9, 1.0);
+                        dessus.circle(horizontal(c), RAYON_POIGNEE_M * 1.5, cyan);
+                        dessus.circle(horizontal(c), RAYON_POIGNEE_M * 0.5, cyan);
+                    }
                 }
             }
         }
@@ -2269,6 +2336,24 @@ fn dessiner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn point_de_route_le_plus_proche_dans_son_rayon() {
+        // (indice, distance au curseur, rayon de prise) en pixels.
+        let c = [(0, 9.0, 14.0), (1, 4.0, 14.0), (2, 30.0, 40.0), (3, 15.0, 14.0)];
+        assert_eq!(
+            plus_proche_dans_rayon(c.into_iter()),
+            Some(1),
+            "le plus proche, pas le premier"
+        );
+        // Cercle dessiné grand à l'écran (vue rapprochée) : un clic sur son bord le prend.
+        assert_eq!(
+            plus_proche_dans_rayon([(3, 15.0, 14.0), (2, 30.0, 40.0)].into_iter()),
+            Some(2)
+        );
+        assert_eq!(plus_proche_dans_rayon([(3, 15.0, 14.0)].into_iter()), None);
+        assert_eq!(plus_proche_dans_rayon(std::iter::empty()), None);
+    }
     use crate::conception::gizmo::{Aimant, Poignee, Saisie};
     use bevy::math::DVec2;
 
