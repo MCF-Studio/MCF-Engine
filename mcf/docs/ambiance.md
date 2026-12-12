@@ -221,6 +221,37 @@ l'atténuation par la boîte (piège 1), pour une brume claire à l'ombre et des
 **Décision de Boss (2026-12-11, budget)** : brume volumétrique en jeu ≤ **1,5 ms GPU** (3060 Ti, 1080p, réglage
 « haut ») ; réglage « bas » = atmosphère seule (coût nul). Rien dans le jeu tant que ce budget n'est pas tenu.
 
+**Budget de la brume (point 3 de Boss, branche `ambiance/brume-budget`)** : deux `[bevy-patch]` dans
+`crates/bevy_pbr/src/volumetric_fog/` (repères `[MCF]` dans le code).
+- A (automatique) : la 2e marche du shader (lampes ponctuelles et spots, `step_count` pas, densité + grappes à
+  chaque pas) est sautée quand aucune lampe ponctuelle ne porte `VolumetricLight` ; la transmittance de
+  l'atmosphère vers le soleil est lue aux deux bouts du rayon puis interpolée (2 lectures au lieu de 64).
+- B (option) : `bevy::light::VolumetricFogHalfResolution` sur la caméra. Boîtes calculées dans une texture
+  Rgba16Float de demi-résolution, puis `volumetric_fog_upsample.wesl` les agrandit sur la vue : le pixel en haut à
+  gauche de chaque bloc 2×2 est exact, les 3 autres mélangent les texels voisins selon l'écart de profondeur (pas de
+  brume qui déborde sur un tronc). Démo : `--brume-demi`.
+- Images llvmpipe 1280 × 720 (`I:\Aa_MCF_Studio\serveur-build-sauvegarde\sorties\brume\planche-brume-budget.png`) :
+  A = image de `main` (écart max 3/255) ; B = écart moyen 0,06/255, max 42 sur 0,002 % des pixels (bords).
+- Coût GPU mesuré (2026-12-11, créneau de Boss, `mesurer-discret.ps1`, 3060 Ti, Vulkan, 1920 × 1080, 30 s,
+  passe `volumetric_lighting`, moyenne / p99 / pic en ms) :
+
+  | Scène | `main` (avant) | A (brume pleine) | A + B (`--brume-demi`) | A + B, `--pas-brume 32` |
+  |---|---|---|---|---|
+  | aube | 6,54 / 7,54 / 7,84 | 3,65 / 4,15 / 4,30 | **1,23 / 1,46** / 1,56 | 0,78 / 1,05 / 1,19 |
+  | ville | 3,68 / 4,73 / 5,11 | 2,05 / 2,74 / 3,12 | **0,72 / 1,10** / 1,43 | 0,43 / 0,48 / 1,05 |
+
+  Budget ≤ 1,5 ms tenu avec B dans les deux scènes : aube en moyenne et p99 (un pic à 1,56 ms), ville en moyenne,
+  p99 et pic. Gain de A + B sur `main` : ÷ 5,3 (aube), ÷ 5,1 (ville). Réserves sur les images par seconde :
+  - aube (lancement `Start-Process`) : `main` à 90 i/s, mesures brume à 60 i/s (limite sans focus) ; une carte
+    moins chargée baisse ses fréquences, donc les chiffres brume de l'aube sont plutôt pessimistes ;
+  - ville (lancement par WMI, voir plus bas) : pas de limite, `main` 146 i/s, A 195, A + B 243, pas 32 244. Les
+    4 mesures ville sont comparables entre elles ; une comparaison aube / ville est moins sûre.
+  Lancement par WMI : le 1er essai ville a pris le focus (Windows Terminal au premier plan, ancêtre de la session :
+  la démo hérite du droit de premier plan, winit fait `SW_SHOW`), le garde-fou l'a arrêtée en 2 s.
+  `mesurer-discret.ps1` lance maintenant la démo par `Win32_Process.Create` (`SW_SHOWMINNOACTIVE`) : aucun focus pris
+  sur 5 lancements. Une 1re mesure ville-demi a été faussée par un build d'une autre session (refaite).
+  Mesures : `I:\cargo-cibles\brume-budget\mesures\` (`summary.csv`, un dossier par mesure).
+
 ### Vitrine de la place d'Alavak (C-2026-12-11-VITRINE-ALAVAK, branche `ambiance/vitrine-alavak`)
 
 `voir_monde --ambiance soleil|coucher|matin-brume|nuit-pluie` (module `vitrine` de l'exemple de `mcf_monde`) : le

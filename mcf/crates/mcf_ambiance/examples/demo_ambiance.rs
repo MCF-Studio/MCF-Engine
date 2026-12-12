@@ -21,7 +21,8 @@
 //!   (`mcf_ambiance::brume`). `--avant` : sans brume volumétrique ni rayons, ciel de Bevy tel quel
 //!   (`--avant --aerosols 10` : ciel actuel de l'éditeur). Réglages :
 //!   `--soleil <hauteur>,<azimut>`, `--aerosols <×air pur>`, `--densite-brume <facteur>`, `--pas-brume <n>`,
-//!   `--pose px,py,pz,vx,vy,vz` (caméra libre, toutes les scènes).
+//!   `--brume-demi` (brume en demi-résolution, budget de C-2026-12-11 point 3), `--pose px,py,pz,vx,vy,vz`
+//!   (caméra libre, toutes les scènes).
 //! - Cycle jour / nuit (étape 3, lot 3d) : `--heure <h>` (heure solaire décimale, 19.5 = 19 h 30), `--jour <n>`
 //!   (jour de l'année, 79 = 21 mars par défaut), `--vitesse <× jeu>` (0 par défaut = heure figée ; 1 = règle du jeu,
 //!   1 jour en 48 min ; 120 = 1 h de jeu par seconde). Avec `--heure` : `HeureDuMonde` insérée, ciel étoilé
@@ -119,6 +120,8 @@ struct Args {
     densite_brume: f32,
     /// Scènes de jour : pas de la marche de rayon de la brume (64 par défaut, celui de Bevy).
     pas_brume: u32,
+    /// Scènes de jour : brume calculée en demi-résolution puis agrandie (`--brume-demi`, `[bevy-patch]`).
+    brume_demi: bool,
     /// Pose libre de la caméra (position, point visé), à la place de celle de la scène.
     pose: Option<(Vec3, Vec3)>,
     /// Cycle jour / nuit : heure solaire de départ, dans [0, 24). `None` : lumière fixe de la scène.
@@ -155,6 +158,7 @@ impl Args {
             aerosols: None,
             densite_brume: 1.0,
             pas_brume: 64,
+            brume_demi: false,
             pose: None,
             heure: None,
             jour: 79,
@@ -201,6 +205,7 @@ impl Args {
                     }
                 }
                 "--avant" => a.avant = true,
+                "--brume-demi" => a.brume_demi = true,
                 "--hors-ecran" => a.hors_ecran = true,
                 "--mesure" => a.mesure = true,
                 "--duree" => a.duree = nombre::<f32>(&valeur("--duree")?)?.clamp(10.0, 3600.0),

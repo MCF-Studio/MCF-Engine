@@ -58,6 +58,18 @@ pub struct VolumetricFog {
     pub step_count: u32,
 }
 
+/// [MCF] Sur une [`bevy_camera::Camera3d`] qui porte [`VolumetricFog`] : les boîtes de brume sont calculées
+/// en demi-résolution (4 fois moins de pixels à parcourir), puis agrandies sur la vue par un filtre qui suit
+/// la profondeur.
+///
+/// Chaque texel de la demi-résolution parcourt le rayon du pixel en haut à gauche de son bloc 2×2.
+/// L'agrandissement garde ce pixel exact. Pour les 3 autres, il pondère les texels voisins selon l'écart de
+/// profondeur : la brume ne déborde pas sur le bord des objets. Les caméras à sous-fenêtre (`viewport`) ne
+/// sont pas prises en charge (comme en pleine résolution).
+#[derive(Clone, Copy, Component, Default, Debug, Reflect)]
+#[reflect(Component, Default, Debug, Clone)]
+pub struct VolumetricFogHalfResolution;
+
 impl Default for VolumetricFog {
     fn default() -> Self {
         Self {
