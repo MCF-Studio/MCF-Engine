@@ -56,8 +56,11 @@ pub struct PanneauHeure {
     pub densite_brume: f32,
 }
 
-/// Densité relative de la brume par défaut : la moitié de la nappe de la démo (exe 2 : trop dense à 6 h 45).
-pub const DENSITE_BRUME_DEFAUT: f32 = 0.5;
+/// Densité relative de la brume par défaut : 0,4 × la nappe de la démo, brume légère du matin où la ville reste
+/// lisible (exe 2, densité 1,0 : trop dense à 6 h 45). Elle est ensuite multipliée par le facteur de la météo
+/// (1 sans vent, ≈ 0,8 par temps clair, 0 en tempête) et par `BrumeDuMatin` (≈ 1 à 6 h 45, 0 après ≈ 9 h).
+/// Valeur décidée par Boss le 2026-12-12 (Aroun : « mets une valeur logique »).
+pub const DENSITE_BRUME_DEFAUT: f32 = 0.4;
 /// Bornes du curseur de densité relative.
 pub const DENSITE_BRUME_MIN: f32 = 0.05;
 pub const DENSITE_BRUME_MAX: f32 = 1.5;
