@@ -11,6 +11,7 @@ mod brume_editeur;
 mod camera;
 mod conduite;
 mod enseignes;
+mod ensembles;
 mod fonds_marins;
 
 pub use conduite::declarer_source as declarer_source_vehicule;
