@@ -37,6 +37,11 @@ Documents de référence :
   terrain, LOD. Détail : [`mcf/creation_assets/banque_centrale/README.md`](mcf/creation_assets/banque_centrale/README.md).
 - **Ambiance (décision d'Aroun, 2026-12-05)** : lumière, particules, feu et ville de nuit sont de premier rang
   (« l'ambiance va compter énormément »). Spec, scènes de recette et étapes : [`mcf/docs/ambiance.md`](mcf/docs/ambiance.md).
+- **Cycle jour / nuit + brume (2026-12-12)** : lots 3a à 3d et brume volumétrique ≤ 1,5 ms GPU (2 `[bevy-patch]`)
+  fusionnés (#193 à #199, main dfc93192c). En revue : #200 (2 `[bevy-patch]` : viewport de la brume, lumières
+  volumétriques d'abord), #201 (lot 3e, `QualiteAmbiance { Haut, Bas }`), #202 (densité de la brume de
+  l'éditeur, défaut 0,4). Spec du jeu : [`mcf/docs/cycle-jour-nuit-jeu.md`](mcf/docs/cycle-jour-nuit-jeu.md).
+  **Non mesuré** : coût GPU des 2 patchs de #200 seuls, rendu à la densité 0,4 sur la vraie carte.
 - **Marche à bord (2026-12-04)** : depuis la navigation, P place le personnage sur le château arrière du
   voilier ; marche / course animées dans le repère du navire, entraînement par ses mouvements, escaliers,
   obstacles et maintien au bord. P / Échap reprend le poste. Index géométrique construit une fois ;
