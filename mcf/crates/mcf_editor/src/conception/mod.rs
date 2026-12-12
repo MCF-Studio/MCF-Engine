@@ -421,6 +421,8 @@ pub struct Edition {
     pub selection: Selection,
     /// Glisser en cours.
     pub glisse: Option<Glisse>,
+    /// Point du tronçon sélectionné sous le curseur (indice dans son tracé) : surligné, pris au clic.
+    pub poignee_survolee: Option<usize>,
     /// Disposition des vues.
     pub disposition: Disposition,
     /// Promenade en cours (personnage au sol, voir `promenade`).
@@ -549,6 +551,7 @@ impl Default for Edition {
             points: Vec::new(),
             selection: Selection::Rien,
             glisse: None,
+            poignee_survolee: None,
             disposition: Disposition::Perspective,
             promenade: false,
             navigation: false,
