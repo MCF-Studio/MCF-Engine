@@ -12,11 +12,12 @@ use bevy::{
     world_serialization::WorldInstanceReady,
 };
 
-/// Marche et course de référence (`report.json` du personnage).
+/// Marche et course de référence (`extras.vitesse_mps` des clips, `report_animations.json` du personnage).
 const VITESSE_MARCHE: f32 = 1.4;
 const VITESSE_COURSE: f32 = 4.5;
 
-const PERSO: &str = "personnages/perso_base/export.glb";
+/// Perso joueur v11, le même que le module `personnage` du jeu (hors git dans le dépôt du jeu, SHA-256 à côté).
+const PERSO: &str = "personnages/perso_joueur_std/perso_joueur_std.glb";
 const BERLINE: &str = "vehicules/berline_a/export.glb";
 const LAMPADAIRE: &str = "props/lampadaire/export.glb";
 const GROTTE: &str = "souterrains/grotte_test/export.glb";
@@ -101,11 +102,11 @@ fn setup(
         |chemin: &str| WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(chemin.to_string())));
     let clip = |i: usize| assets.load(GltfAssetLabel::Animation(i).from_asset(PERSO));
 
-    // Ordre des clips dans le glb : idle, run, walk.
+    // Ordre des clips dans le glb v11 : idle, walk, running, puis les clips du saut et de la chute.
     let mut graphe = AnimationGraph::new();
     let idle = graphe.add_clip(clip(0), 1.0, graphe.root);
-    let course = graphe.add_clip(clip(1), 1.0, graphe.root);
-    let marche = graphe.add_clip(clip(2), 1.0, graphe.root);
+    let marche = graphe.add_clip(clip(1), 1.0, graphe.root);
+    let course = graphe.add_clip(clip(2), 1.0, graphe.root);
     let graphe = graphes.add(graphe);
 
     commands

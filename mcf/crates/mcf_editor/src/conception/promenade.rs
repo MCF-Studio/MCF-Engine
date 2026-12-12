@@ -4,9 +4,10 @@
 //! le font marcher par rapport à la caméra, Maj pour courir ; la caméra le suit (clic droit : tourner autour,
 //! molette : distance). P ou Échap pour revenir à l'édition.
 //!
-//! Modèle : `assets/personnages/perso_civil_h.glb`, personnage civil v1 (fiche `mcf/docs/personnage.md`), copié du
-//! jeu (non versionné : asset du jeu, généré par `MCF-Remember-this-life/tools/blender/gen_perso_mpfb_v1.py`).
-//! En mètres réels (1,83 m), pieds à l'origine, squelette Mixamo, clips sur place.
+//! Modèle : `assets/personnages/perso_joueur_std/perso_joueur_std.glb`, perso joueur v11 du jeu (livré par Tool,
+//! validé le 2026-12-11), copié du jeu (`MCF-Remember-this-life/assets/personnages/perso_joueur_std/`, non
+//! versionné ; seul son SHA-256 l'est, à côté). Le même modèle et les mêmes clips que le module `personnage` du jeu.
+//! En mètres réels, pieds à l'origine, squelette Mixamo, clips sur place.
 //!
 //! Collisions : les murs d'un bâtiment modélisé sont la **coupe horizontale de ses maillages de collision** `-col`
 //! (ceux que Godot importe comme collisions dans le jeu) à [`HAUTEUR_COUPE_M`] au-dessus de son sol. Les portes (et
@@ -31,7 +32,7 @@ use std::time::Duration;
 
 use bevy::{
     camera::visibility::RenderLayers,
-    gltf::{GltfMesh, GltfNode},
+    gltf::{GltfMaterialName, GltfMesh, GltfNode},
     mesh::VertexAttributeValues,
     prelude::*,
     world_serialization::WorldInstanceReady,
@@ -43,17 +44,25 @@ use mcf_monde::{MouvementPorte, Obb, PorteCollision};
 use super::{COUCHE_3D, Disposition, Edition, Projet, ZoneVues, camera::Orbite, outils::GizmosPlan};
 
 /// Chemin du modèle, relatif au dossier `assets` de l'éditeur.
-const MODELE: &str = "personnages/perso_civil_h.glb";
+const MODELE: &str = "personnages/perso_joueur_std/perso_joueur_std.glb";
 /// Échelle du modèle : il est déjà en mètres.
 const ECHELLE: f32 = 1.0;
 /// Plante des pieds sous l'origine du modèle (unités du modèle) : le générateur pose les semelles à 0.
 const SEMELLE: f32 = 0.0;
-/// Vitesses (m/s) des clips, mesurées sur le pied d'appui par le générateur (`report.json`, `vitesses_m_s`) :
-/// à ces vitesses les pieds ne glissent pas. La course Mixamo est un sprint.
-const MARCHE: f32 = 1.79;
-const COURSE: f32 = 6.18;
+/// Vitesses (m/s) des clips (`extras.vitesse_mps` des clips du GLB, `report_animations.json`) : à ces vitesses les
+/// pieds ne glissent pas. Les mêmes que le jeu (`rtl_noyau::marche::MARCHE` et `COURSE`).
+const MARCHE: f32 = 1.4;
+const COURSE: f32 = 4.5;
 /// Clips du modèle : attente, marche, course.
 const CLIPS: [&str; 3] = ["idle", "walk", "running"];
+/// Matériaux à trous (cornée transparente devant l'iris, cils, sourcils, cheveux) : découpe alpha, sinon yeux blancs
+/// ou tri par profondeur. Liste du module `personnage` du jeu.
+const MATERIAUX_DECOUPES: [&str; 4] = [
+    "M_Perso_Eyes",
+    "M_Perso_Eyelashes",
+    "M_Perso_Eyebrows",
+    "M_Perso_Hair",
+];
 /// Hauteur des yeux de la caméra au-dessus des pieds (m).
 const REGARD: f32 = 1.4;
 
@@ -1089,8 +1098,8 @@ fn basculer(
         if !chemin_modele().is_file() {
             edition.promenade = false;
             projet.echec(format!(
-                "Promenade : modèle introuvable ({}). Copiez perso_civil_h.glb du jeu \
-                 (assets/personnages/perso_civil_h/) à cet endroit.",
+                "Promenade : modèle introuvable ({}). Copiez perso_joueur_std.glb du jeu \
+                 (assets/personnages/perso_joueur_std/) à cet endroit.",
                 chemin_modele().display()
             ));
             return;
@@ -1194,14 +1203,16 @@ fn basculer(
     }
 }
 
-/// Scène du modèle instanciée : couche 3D sur toute la hiérarchie (sinon la caméra 3D ne la voit pas), graphe
-/// d'animation branché sur le lecteur, attente en boucle.
+/// Scène du modèle instanciée : couche 3D sur toute la hiérarchie (sinon la caméra 3D ne la voit pas), découpe alpha
+/// des yeux et cheveux, graphe d'animation branché sur le lecteur, attente en boucle.
 fn preparer_animations(
     pret: On<WorldInstanceReady>,
     mut commands: Commands,
     promenade: Res<Promenade>,
     enfants: Query<&Children>,
     mut lecteurs: Query<&mut AnimationPlayer>,
+    materiaux_gltf: Query<(&GltfMaterialName, &MeshMaterial3d<StandardMaterial>)>,
+    mut materiaux: ResMut<Assets<StandardMaterial>>,
 ) {
     let racine = pret.event_target();
     let Some((graphe, noeuds)) = &promenade.graphe else {
@@ -1210,6 +1221,13 @@ fn preparer_animations(
     {
         for e in enfants.iter_descendants(racine) {
             commands.entity(e).insert(RenderLayers::layer(COUCHE_3D));
+            if let Ok((nom, m)) = materiaux_gltf.get(e)
+                && MATERIAUX_DECOUPES.contains(&nom.0.as_str())
+                && let Some(mut mat) = materiaux.get_mut(&m.0)
+                && !matches!(mat.alpha_mode, AlphaMode::Mask(_))
+            {
+                mat.alpha_mode = AlphaMode::Mask(0.5);
+            }
             if let Ok(mut lecteur) = lecteurs.get_mut(e) {
                 let mut transitions = AnimationTransitions::new();
                 transitions.play(&mut lecteur, noeuds[0], Duration::ZERO).repeat();
