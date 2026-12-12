@@ -1,6 +1,29 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-12, ≈ 17 h 45, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-12, ≈ 21 h 40, heure du PC)
 
-## 2026-12-12, 17 h 45 — exe d'Aroun posé (#206 + #208), F2 a commité (À LIRE EN PREMIER)
+## 2026-12-12, 21 h 40 — #207, #211, #212, #214 fusionnées ; F2 a (#215) et F2 b (#216) en CI (À LIRE EN PREMIER)
+
+- **Fusionnées** (merge commit, CR à Boss après chaque) : #207 (f3ea37da2), #211 (6dc309636), #214, #212.
+  **main = 46fe20951**. Avant chaque fusion : `git merge-tree --write-tree` avec main + `rustfmt --check` des
+  fichiers fusionnés (aucun conflit). Ouverte en brouillon : #204 seulement.
+- **#215** `bati/fondations-f2` → main (F2 a). 1re CI rouge : borne fausse du test de la jupe (78 triangles, le
+  test voulait ≥ 80 ; calcul : 76 à 78). Corrigé (e1d282677). Spec réparée : la branche avait une copie partielle
+  de `fondations-batiments.md` (conflit add/add) ; main fusionné dedans, section « Découpage de F2 » ajoutée.
+- **#216** `bati/fondations-f2b` → base `bati/fondations-f2` (empilée, F2 b) : `mcf_carte::fondations`
+  (`sol_batiment` déplacé, réexporté par `mcf_monde`), `Assise`, `Derive::assises` (y0 sur le **relief source**),
+  déblai `min(h, y0 − 0,05 + d)` à 45°, portée 12 m, après les rivières ; `Carte::derive` contrôle aussi
+  `revisions.batiments` et passe par `derive_deblais` si seul le bâti change ; `derive_a_jour` ne contrôle pas le
+  bâti. Tests : 7 unitaires + `deblais_incrementaux_identiques`. **Écrit sans aucun cargo** : la CI est la seule
+  preuve, une erreur de compilation est possible.
+- Worktree des deux branches : `G:\MCF-Engine-wt\fondations-f2` (actuellement sur `bati/fondations-f2b`).
+- Prochaine action : CI de #215 verte → fusion (merge commit) → `gh pr edit 216 --base main` → CI verte → fusion.
+  CI rouge : lire `gh run view <id> --log-failed`, réparer sur la branche, pousser. Puis F2 c : rendu (maillage
+  de béton par bâtiment) et collisions de la jupe ; le rendu (`mcf_monde/src/rendu/bati.rs:151`), les collisions
+  (`collisions.rs:621`) et l'éditeur (`outils.rs:1860`, `modeles.rs:220`, `promenade.rs:590`) lisent
+  `Derive::assises` pour un bâtiment avec fondation.
+- Interdits : pas de cargo sans signal de Boss ; ne pas changer la branche de `G:\MCF-Engine`
+  (`codex/banque-centrale`) ; ne pas commiter `todo.md` ni `cartes_sauvegarde_*`.
+
+## 2026-12-12, 17 h 45 — exe d'Aroun posé (#206 + #208), F2 a commité
 
 - **Fusionnées** : #206 (perso v11, e3eef6c0b), #208 (points de route, ff7a22f03). CR envoyés à Boss.
 - **Restent ouvertes** (CI Linux en file, un runner ; Boss : merge commit dès CI verte, CR après chaque fusion) :
