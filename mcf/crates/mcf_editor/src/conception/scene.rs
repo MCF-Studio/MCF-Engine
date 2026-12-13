@@ -720,7 +720,7 @@ mod tests {
             Mesh::ATTRIBUTE_UV_0,
             Mesh::ATTRIBUTE_TANGENT,
         ] {
-            assert_eq!(m.attribute(a.clone()).map_or(0, |v| v.len()), n, "{}", a.name);
+            assert_eq!(m.attribute(a).map_or(0, |v| v.len()), n, "{}", a.name);
         }
         let Some(Indices::U32(idx)) = m.indices() else {
             panic!("indices");

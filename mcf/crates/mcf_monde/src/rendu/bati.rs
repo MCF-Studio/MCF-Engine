@@ -1311,7 +1311,7 @@ mod tests {
             Mesh::ATTRIBUTE_UV_0,
             Mesh::ATTRIBUTE_TANGENT,
         ] {
-            assert_eq!(m.attribute(a.clone()).map_or(0, |v| v.len()), n, "{}", a.name);
+            assert_eq!(m.attribute(a).map_or(0, |v| v.len()), n, "{}", a.name);
         }
         for (no, ta) in nor.iter().zip(&tan) {
             let (no, ta3) = (Vec3::from_array(*no), Vec3::new(ta[0], ta[1], ta[2]));
