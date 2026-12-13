@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{geometrie::GeoReseau, ids::Id, peinture::Surface, reseau::Reseau};
-use mcf_geo::{Bande, ClasseRoute, P2, ProfilRoute, Revetement, TableProfils};
+use mcf_geo::{ClasseRoute, P2, ProfilRoute, Revetement, TableProfils};
 
 /// Code de la peinture blanche des marquages (les revêtements gardent les codes de `peinture`).
 pub const BLANC: u8 = 9;
@@ -113,9 +113,10 @@ impl DessinRoutes {
         });
     }
 
-    fn bande(&mut self, b: &Bande, surface: u8, priorite: u32, couleur: [u8; 3]) {
-        let n = b.gauche.len().saturating_sub(1);
-        for (i, [a, b, c, d]) in b.quads().enumerate() {
+    fn bande(&mut self, [gauche, droite]: [&[P2]; 2], surface: u8, priorite: u32, couleur: [u8; 3]) {
+        let n = gauche.len().saturating_sub(1);
+        for i in 0..n {
+            let [a, b, c, d] = [gauche[i], droite[i], droite[i + 1], gauche[i + 1]];
             self.triangle([a, b, c], surface, priorite, 2 | u8::from(i == 0), couleur);
             self.triangle(
                 [a, c, d],
@@ -155,7 +156,7 @@ impl DessinRoutes {
         };
         // Profil technique de dessin de ligne, pas un profil de route validé (largeur < 0,5 m).
         if let Some(b) = mcf_geo::bandes(&axe, &profil).first() {
-            self.bande(b, BLANC, 100, [235; 3]);
+            self.bande([&b.gauche, &b.droite], BLANC, 100, [235; 3]);
         }
     }
 
@@ -300,9 +301,47 @@ impl DessinRoutes {
         }
     }
 
+    /// Deux contours opposés au même endroit ne sont pas des bords extérieurs.
+    /// Sinon le shader prend max(½, ½) au joint et laisse transparaître le terrain.
+    /// Seuls les bouts des bandes et les triangles des carrefours sont candidats.
+    fn souder(&mut self, candidats: impl Iterator<Item = usize>) {
+        // Au micromètre pour absorber les écarts de calcul des onglets en sens inverse.
+        let point = |p: P2| p.map(|x| (x * 1_000_000.0).round() as i64);
+        let mut bords = std::collections::HashMap::<_, (usize, u8)>::new();
+        for i in candidats {
+            let t = &self.triangles[i];
+            let points = t.points.map(point);
+            let surface = t.surface;
+            for k in 0..3 {
+                if self.triangles[i].contours & (1 << k) == 0 {
+                    continue;
+                }
+                let (a, b) = (points[k], points[(k + 1) % 3]);
+                if let Some((j, masque)) = bords.remove(&(surface, b, a)) {
+                    self.triangles[j].contours &= !masque;
+                    self.triangles[i].contours &= !(1 << k);
+                } else {
+                    bords.insert((surface, a, b), (i, 1u8 << k));
+                }
+            }
+        }
+    }
+
     /// Produit les chaussées, trottoirs, raccords de carrefours et lignes, indépendamment du relief.
     pub fn construire(reseau: &Reseau, geo: &GeoReseau, profils: &TableProfils) -> Self {
         let mut d = Self::default();
+        let mut bouts = Vec::new();
+        let mut troncon = |d: &mut Self, b: [&[P2]; 2], surface, priorite, couleur| {
+            let debut = d.triangles.len();
+            d.bande(b, surface, priorite, couleur);
+            let fin = d.triangles.len();
+            if fin > debut {
+                bouts.push(debut);
+                if fin > debut + 1 {
+                    bouts.push(fin - 1);
+                }
+            }
+        };
         let mut noeuds = BTreeMap::<_, (ClasseRoute, Surface)>::new();
         // Tronçons qui portent des lignes. Une ligne passe d'un tronçon à l'autre si leurs valeurs sont égales.
         let mut marques = BTreeMap::<Id, (ClasseRoute, Surface)>::new();
@@ -323,21 +362,38 @@ impl DessinRoutes {
                 .position(|c| *c == g.classe)
                 .unwrap_or(0) as u32;
             if let Some(b) = g.bandes.first() {
-                d.bande(b, surface.code(), 10 + rang, profil.couleur_plan);
+                troncon(
+                    &mut d,
+                    [&b.gauche, &b.droite],
+                    surface.code(),
+                    10 + rang,
+                    profil.couleur_plan,
+                );
             }
             if a_trottoir(profil) {
-                for b in &g.bandes {
-                    if matches!(
-                        b.nature,
-                        mcf_geo::NatureBande::CoteGauche | mcf_geo::NatureBande::CoteDroit
-                    ) {
-                        d.bande(b, TROTTOIR.code(), PRIORITE_TROTTOIR, COULEUR_TROTTOIR);
-                    }
+                // Même emprise pleine sous la chaussée qu'au carrefour, pour partager
+                // exactement la coupe transversale et éviter un filet de terrain.
+                let gauche = g
+                    .bandes
+                    .iter()
+                    .find(|b| b.nature == mcf_geo::NatureBande::CoteGauche);
+                let droite = g
+                    .bandes
+                    .iter()
+                    .find(|b| b.nature == mcf_geo::NatureBande::CoteDroit);
+                if let (Some(gauche), Some(droite)) = (gauche, droite) {
+                    troncon(
+                        &mut d,
+                        [&gauche.gauche, &droite.droite],
+                        TROTTOIR.code(),
+                        PRIORITE_TROTTOIR,
+                        COULEUR_TROTTOIR,
+                    );
                 }
             }
             for b in &g.bandes {
                 if b.nature == mcf_geo::NatureBande::TerrePlein {
-                    d.bande(b, 0, 60, [118, 150, 104]);
+                    d.bande([&b.gauche, &b.droite], 0, 60, [118, 150, 104]);
                 }
             }
             if t.marquages
@@ -348,6 +404,7 @@ impl DessinRoutes {
             }
         }
         d.marquages(reseau, geo, profils, &marques);
+        let carrefours = d.triangles.len();
         for (nid, n) in &geo.noeuds {
             if let Some(&(classe, surface)) = noeuds.get(nid) {
                 let profil = profils.get(classe);
@@ -364,6 +421,7 @@ impl DessinRoutes {
                 d.polygone(&n.ilot, 0, 70, [118, 150, 104]);
             }
         }
+        d.souder(bouts.into_iter().chain(carrefours..d.triangles.len()));
         d
     }
 
@@ -410,6 +468,42 @@ impl DessinRoutes {
 mod tests {
     use super::*;
     use crate::{Carte, Manifeste};
+
+    #[test]
+    fn joints_internes_sans_fondu_et_impasses_lissees() {
+        for fin in [[70.0, 25.0], [0.0, 70.0], [70.0, 0.0]] {
+            let mut c = Carte::nouvelle(Manifeste::nouveau("test", 256.0)).expect("carte");
+            c.tracer_route(ClasseRoute::Rue, &[[-70.0, 0.0], [0.0, 0.0]], 0.0)
+                .expect("bras");
+            c.tracer_route(ClasseRoute::Rue, &[[0.0, 0.0], fin], 2.0)
+                .expect("suite");
+            if fin == [70.0, 0.0] {
+                c.tracer_route(ClasseRoute::Rue, &[[0.0, -70.0], [0.0, 0.0]], 2.0)
+                    .expect("T");
+            }
+            let g = c.derive().geo.clone();
+            let d = DessinRoutes::construire(&c.reseau, &g, &c.manifeste.profils);
+            for (id, t) in &c.reseau.troncons {
+                for (depart, noeud) in [(true, t.de), (false, t.vers)] {
+                    let coupe = g.troncons[id].section(depart);
+                    for ([a, b], surface) in [(coupe.chaussee, Surface::Bitume), (coupe.emprise, TROTTOIR)] {
+                        let joint = g.noeuds[&noeud].position == [0.0, 0.0];
+                        let mut nb = 0;
+                        for tri in d.triangles.iter().filter(|t| t.surface == surface.code()) {
+                            for i in 0..3 {
+                                let edge = [tri.points[i], tri.points[(i + 1) % 3]];
+                                if edge == [a, b] || edge == [b, a] {
+                                    nb += 1;
+                                    assert_eq!(tri.contours & (1 << i) == 0, joint, "{fin:?} {edge:?}");
+                                }
+                            }
+                        }
+                        assert_eq!(nb, if joint { 2 } else { 1 });
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn longue_diagonale_ne_remplit_pas_toute_la_carte() {
@@ -666,8 +760,8 @@ mod tests {
                     })
                     .collect();
                 assert_eq!(sections.len(), 2);
-                for k in 0..2 {
-                    let ecart = mcf_geo::distance(sections[0][k], sections[1][k]);
+                for (a, b) in sections[0].into_iter().zip(sections[1]) {
+                    let ecart = mcf_geo::distance(a, b);
                     assert!(ecart < 1e-6, "{cas} : sections écartées de {ecart} m au coude");
                 }
                 let largeur = mcf_geo::distance(sections[0][0], sections[0][1]);

@@ -77,6 +77,11 @@ Le banc `cargo run -p mcf_carte --example mesurer_routes_peintes` compare l'anci
 intersections réelles d'une diagonale de 32 km ; un dossier neuf facultatif génère une carte de 8 km avec 300
 points de forme pour les contrôles visuels.
 
+En 3D, les routes **Bitume** utilisent un enrobé fin sans fissures. Le grain suit les coordonnées du
+monde et reste continu dans les virages et aux carrefours. Les cartes existantes en bénéficient dès
+le chargement. Le bitume appliqué avec le pinceau **Sol** conserve sa texture et recouvre les routes
+aux endroits retouchés.
+
 Dans l’inspecteur d’une route, **+ Point final** et **− Point final** modifient le tracé (au minimum deux points), régénèrent les rubans 2D/3D, puis sont sauvegardés dans le `.mcfmap` lors de l’enregistrement explicite.
 | `cargo editor -- --scenes [dossier]` | Ouvre le moteur sur l'onglet Scènes. Gestionnaire de scènes (projet `mcf/jeu` par défaut) : liste, hiérarchie (glisser pour reparenter), inspecteur, `➕ Ajouter` (modèles de la bibliothèque, lumières, caméra, apparition, zone, prefab), `Ctrl+S`, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+D`, `Suppr`, `Ctrl+P` aperçu. Spec : `docs/SPEC_GESTIONNAIRE_SCENES.md` |
 | `cargo editor -- --interfaces [dossier]` | Ouvre le moteur sur l'onglet Interfaces. Éditeur d'interfaces du jeu (projet `mcf/jeu` par défaut) : panneaux, textes, boutons, images, barres, saisies, cases, curseurs, listes de choix, onglets, listes défilantes ; canevas à la résolution de référence rendu par le vrai `bevy_ui`, glisser pour déplacer, poignées pour redimensionner, magnétisme (grille, bords et centre du parent et des voisins), ancres, hiérarchie, inspecteur, `Ctrl+C` / `Ctrl+V`, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+S`, `Ctrl+P` aperçu interactif. Côté jeu : `mcf_ui::rendu` (`McfUiPlugin`, `instancier`, messages `ActionUi` et `ValeurUi`). Spec : `docs/SPEC_EDITEUR_INTERFACES.md` |

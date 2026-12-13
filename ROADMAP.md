@@ -345,6 +345,14 @@ terrain selon la couverture). Coût mesuré (RTX 3070, écran plein de peinture)
 l'herbe (médianes). Reste : brancher `Peinture::adherence` dans le sol réel des véhicules (étape 2 de
 `mcf_vehicule`) et les sons de pas.
 
+**Voirie (2026-12-13)** — Enrobé fin sans fissures sur les chaussées en bitume, en coordonnées monde.
+Le pinceau conserve son ancien bitume. Les bords communs de même surface sont soudés sur les coudes et
+aux carrefours, trottoirs compris. Les limites de chaque triangle bornent le fondu des lignes blanches
+avec une marge liée au pixel. Tests sur les coupes d’un coude, d’un angle droit et d’un T.
+Contrôle GPU isolé sur RTX 3060 Ti, Vulkan, avec les triangles d’un T oblique et les fonctions du shader
+`lire_routes` et `enrobe_fin` : couverture complète sur les échantillons de l’axe principal aux neuf
+orientations testées, de 0 à 180°. Rendu complet sous la météo du jeu et coût GPU à vérifier.
+
 **Routes peintes (2026-12-04)** : tracés et courbes conservés, chaussées / carrefours / lignes dessinés dans le
 matériau du terrain, suppression des maillages routiers et du terrassement automatique. Revêtement par tronçon,
 marquages activables, rives et séparations de 12 cm, retouches au pinceau par-dessus ; trottoirs et bordures en

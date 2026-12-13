@@ -206,6 +206,38 @@ struct EchantillonSol {
     arm: vec3<f32>,
 };
 
+// Enrobé fin des chaussées uniquement. Coordonnées monde continues entre les bras,
+// le centre du carrefour et les tuiles. Les granulats s'effacent avant de scintiller.
+fn enrobe_fin(xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, ng: vec3<f32>) -> EchantillonSol {
+    let pixel = max(length(dx), length(dy));
+    let q = vec2<f32>(0.8 * xz.x - 0.6 * xz.y, 0.6 * xz.x + 0.8 * xz.y);
+    let nuances = (bruit_valeur(q * 0.43) - 0.5) * (1.0 - smoothstep(0.6, 2.3, pixel));
+    var grain = 0.0;
+    var pente = vec2<f32>(0.0);
+    if (pixel < 0.08) {
+        let moyen = (bruit_valeur(xz * 12.5) - 0.5) * (1.0 - smoothstep(0.02, 0.08, pixel));
+        grain = moyen * 0.18;
+        if (pixel < 0.009) {
+            let fin = 1.0 - smoothstep(0.002, 0.009, pixel);
+            let uv = q * 112.0;
+            let i = vec2<i32>(floor(uv));
+            let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), fract(uv));
+            let a = hachage33(vec3<i32>(i, 31));
+            let b = hachage33(vec3<i32>(i + vec2<i32>(1, 0), 31));
+            let c = hachage33(vec3<i32>(i + vec2<i32>(0, 1), 31));
+            let d = hachage33(vec3<i32>(i + vec2<i32>(1, 1), 31));
+            let grains = mix(mix(a, b, f.x), mix(c, d, f.x), f.y) - 0.5;
+            grain += grains.x * (0.50 * fin);
+            pente = grains.yz * (0.14 * fin);
+        }
+    }
+    var e: EchantillonSol;
+    e.couleur = vec3<f32>(0.075, 0.079, 0.084) * (1.0 + nuances * 0.17 + grain);
+    e.normale = normalize(ng + vec3<f32>(pente.x, 0.0, pente.y));
+    e.arm = vec3<f32>(0.98, 0.82 - grain * 0.18, 0.0);
+    return e;
+}
+
 // Normale d'une carte (convention OpenGL, déjà ramenée à [-1, 1]) dans le repère de la surface `ng`, la texture étant
 // projetée avec `u_axe` (sens où u croît) et `v_axe` (sens où v croît).
 fn normale_projetee(nt: vec3<f32>, ng: vec3<f32>, u_axe: vec3<f32>, v_axe: vec3<f32>) -> vec3<f32> {
@@ -407,7 +439,13 @@ fn fragment(
     let route = lire_routes(p.xz, dx_sol.xz, dy_sol.xz, distance(p,view.world_position), distance_routes);
     if (route.part > 0.0 && route.surface > 0u && route.surface <= 8u) {
         let couche = i32(route.surface) - 1;
-        let revetement = couche_sol(couche,p,dx_sol,dy_sol,normalize(pbr_input.world_normal));
+        let ng_route = normalize(pbr_input.world_normal);
+        var revetement: EchantillonSol;
+        if (route.surface == 1u) { // Surface::Bitume
+            revetement = enrobe_fin(p.xz, dx_sol.xz, dy_sol.xz, ng_route);
+        } else {
+            revetement = couche_sol(couche, p, dx_sol, dy_sol, ng_route);
+        }
         let a = route.part;
         pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb,revetement.couleur,a),pbr_input.material.base_color.a);
         pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness,revetement.arm.g,a);

@@ -103,8 +103,20 @@ pub fn tampon_routes(
         r[j].w = t.surface as f32;
         r[j + 1].w = t.priorite as f32;
         r[j + 2].w = t.contours as f32;
-        let c = Color::srgb_u8(t.couleur_plan[0], t.couleur_plan[1], t.couleur_plan[2]).to_linear();
-        r[j + 3] = Vec4::new(c.red, c.green, c.blue, 0.0);
+        // Les traits blancs ont une couleur fixe. Le dernier vecteur borne alors le
+        // lissage aux extrémités, dans le même repère local que les distances.
+        r[j + 3] = if t.surface == mcf_carte::routes_peintes::BLANC {
+            let [a, b] = t.bornes();
+            Vec4::new(
+                (a[0] - origine[0]) as f32,
+                (a[1] - origine[1]) as f32,
+                (b[0] - origine[0]) as f32,
+                (b[1] - origine[1]) as f32,
+            )
+        } else {
+            let c = Color::srgb_u8(t.couleur_plan[0], t.couleur_plan[1], t.couleur_plan[2]).to_linear();
+            Vec4::new(c.red, c.green, c.blue, 0.0)
+        };
     }
     Ok(r)
 }
@@ -794,6 +806,21 @@ fn reglages(
 mod tests {
     use super::*;
     use mcf_carte::routes_peintes::TriangleRoute;
+
+    #[test]
+    fn bornes_des_marquages_locales_a_la_tuile() {
+        let d = DessinRoutes {
+            triangles: vec![TriangleRoute {
+                points: [[5001.0, -3000.0], [5010.0, -2994.0], [5001.0, -2999.0]],
+                surface: mcf_carte::routes_peintes::BLANC,
+                priorite: 100,
+                contours: 7,
+                couleur_plan: [235; 3],
+            }],
+        };
+        let data = tampon_routes(&d, &[0], [5000.0, -3001.0], 512.0).expect("index");
+        assert_eq!(data[data[0].y as usize + 3], Vec4::new(1.0, 1.0, 10.0, 7.0));
+    }
 
     #[test]
     fn index_et_plans_precis_loin_de_l_origine() {
