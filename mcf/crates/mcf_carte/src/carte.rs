@@ -2672,9 +2672,15 @@ mod tests {
         verifier(&mut c, "couloir fixé", true);
         assert_eq!(c.derive().couloirs[&id], vec![couloir(134.0)]);
         assert_eq!(c.derive().version_couloirs, version + 1);
+        // Mêmes couloirs : aucune version nouvelle, aucun recalcul (le terrain garde sa version).
+        let terrain_avant = c.version_terrain();
         c.fixer_couloirs(BTreeMap::from([(id, vec![couloir(134.0)])]));
-        verifier(&mut c, "mêmes couloirs", false);
         assert_eq!(c.derive().version_couloirs, version + 1);
+        assert_eq!(
+            c.version_terrain(),
+            terrain_avant,
+            "mêmes couloirs : terrain inchangé"
+        );
         c.fixer_couloirs(BTreeMap::from([(id, vec![couloir(138.0), couloir(134.0)])]));
         verifier(&mut c, "couloir ajouté", true);
         c.modifier("sans rampes", |tx| {
