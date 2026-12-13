@@ -1008,7 +1008,7 @@ mod tests {
             centre_m: [0.0, 0.35],
         };
         let mut c = Carte::nouvelle(Manifeste::nouveau("modeles", 512.0)).expect("carte");
-        let id = c.poser_modele(&fiche, [40.0, -30.0], 30.0).expect("poser");
+        let id = c.poser_modele(&fiche, [40.0, -30.0], 30.0, None).expect("poser");
         c.transformer_batiments(
             &[id],
             &batiments::Transformation {

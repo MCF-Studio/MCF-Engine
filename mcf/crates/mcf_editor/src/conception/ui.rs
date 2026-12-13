@@ -2082,6 +2082,7 @@ fn inspecteur(
                     if verrou { "Verrouillé." } else { "Déverrouillé." }.into()
                 });
             }
+            super::fondations::inspecteur(ui, projet, &[id]);
             if ui.button("Supprimer").clicked() {
                 outils::supprimer(projet, edition);
             }
@@ -2103,6 +2104,7 @@ fn inspecteur(
                     }
                 }
             });
+            super::fondations::inspecteur(ui, projet, &ids);
             if ui.button("Supprimer").clicked() {
                 outils::supprimer(projet, edition);
             }
