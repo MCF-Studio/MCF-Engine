@@ -23,8 +23,9 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
+use mcf_geo::{ClasseRoute, TableProfils};
 use mcf_map::{
-    MAX_COORD, MAX_FILE_BYTES, MAX_ITEMS, MapItem, MapTransform, McfMap, PropValue, SimpleCatalog,
+    MAX_COORD, MAX_FILE_BYTES, MAX_ITEMS, MapItem, MapRoad, MapTransform, McfMap, PropValue, SimpleCatalog,
     write_atomic,
 };
 use serde_json::{Value, json};
@@ -36,11 +37,11 @@ pub const AUTHOR: &str = "mcf_big_map";
 /// Date écrite dans chaque calque : fixe, pour que deux générations donnent les mêmes octets.
 pub const CREATED: &str = "2026-11-18T00:00:00";
 /// Version du manifeste (`manifest.json`).
-pub const MANIFEST_VERSION: i64 = 1;
+pub const MANIFEST_VERSION: i64 = 2;
 
 /// Pas de la grille de la ville (îlot + rue), en mètres.
 pub const BLOCK: f64 = 100.0;
-/// Largeur d'une rue, en mètres.
+/// Réserve entre deux îlots, trottoirs et recul compris, en mètres.
 pub const STREET: f64 = 20.0;
 /// Côté d'une parcelle de bâtiment, en mètres.
 pub const LOT: f64 = 20.0;
@@ -437,14 +438,16 @@ impl World {
     /// Point au hasard le long d'une rue, décalé de `offset` mètres de l'axe ; avec le cap de la rue.
     fn on_street(&self, rng: &mut Rng, offset: f64) -> (f64, f64, f64) {
         let k = rng.below(self.blocks + 1);
-        let t = rng.range(-self.city_half, self.city_half);
+        // Réserver les croisements pour éviter les apparitions sur une voie transversale.
+        let block = rng.below(self.blocks);
+        let t = self.street(block) + rng.range(STREET / 2.0, BLOCK - STREET / 2.0);
         let side = if rng.below(2) == 0 { -1.0 } else { 1.0 };
         let line = self.street(k) + side * offset;
         if rng.below(2) == 0 {
             // Rue orientée selon Z : on roule vers −Z ou +Z selon le côté.
             (line, t, if side > 0.0 { 0.0 } else { std::f64::consts::PI })
         } else {
-            (t, line, side * std::f64::consts::FRAC_PI_2)
+            (t, line, -side * std::f64::consts::FRAC_PI_2)
         }
     }
 }
@@ -559,6 +562,8 @@ pub fn generate(params: &Params) -> Result<Generated, String> {
         }
     }
 
+    let rue = TableProfils::DEFAUT.rue;
+    let bord = rue.chaussee_m / 2.0;
     // Lampes : sur les trottoirs tous les 25 m, puis à la campagne s'il en reste.
     {
         let mut rng = Rng::new(seed, Kind::Lamp.salt());
@@ -566,7 +571,7 @@ pub fn generate(params: &Params) -> Result<Generated, String> {
         let steps = (2.0 * w.city_half / LAMP_SPACING) as usize;
         for k in 0..=w.blocks {
             for side in [-1.0, 1.0] {
-                let line = w.street(k) + side * (STREET / 2.0 - 1.0);
+                let line = w.street(k) + side * (rue.emprise_m() / 2.0 - 0.5);
                 for s in 0..steps {
                     let t = -w.city_half + (s as f64 + 0.5) * LAMP_SPACING;
                     spots.push((line, t));
@@ -591,13 +596,13 @@ pub fn generate(params: &Params) -> Result<Generated, String> {
     {
         let mut rng = Rng::new(seed, Kind::Character.salt());
         for _ in 0..q.characters {
-            let (x, z, _) = w.on_street(&mut rng, STREET / 2.0 - 2.0);
+            let (x, z, _) = w.on_street(&mut rng, bord + rue.cote_m / 2.0);
             let id = model_id("bench_personnage", rng.below(MODELS_CHARACTER), MODELS_CHARACTER);
             all.push(simple(id, x, z, rng.range(0.0, tau)));
         }
         let mut rng = Rng::new(seed, Kind::Vehicle.salt());
         for _ in 0..q.vehicles {
-            let (x, z, yaw) = w.on_street(&mut rng, 4.0);
+            let (x, z, yaw) = w.on_street(&mut rng, bord / 2.0);
             let id = model_id("bench_vehicule", rng.below(MODELS_VEHICLE), MODELS_VEHICLE);
             let color = VEHICLE_COLORS[rng.below(VEHICLE_COLORS.len())];
             all.push(with_prop(
@@ -633,21 +638,81 @@ fn transform(p: &Placed) -> MapTransform {
     }
 }
 
+#[derive(Default)]
+struct Cell {
+    items: Vec<Placed>,
+    roads: Vec<MapRoad>,
+}
+
+/// Une polyligne par axe et par cellule. Les deux cellules partagent exactement
+/// la même extrémité. Un axe sur une frontière appartient au côté positif.
+fn streets(
+    params: &Params,
+    w: &World,
+    cells: &mut BTreeMap<(usize, usize), Cell>,
+    cell_of: impl Fn(f64) -> usize,
+) {
+    for i in cell_of(-w.city_half)..=cell_of(w.city_half) {
+        let boundary = |j: usize| j as f64 * params.cell - w.half;
+        let start = boundary(i).max(-w.city_half);
+        let end = boundary(i + 1).min(w.city_half);
+        if start >= end {
+            continue;
+        }
+        // Un sommet à chaque croisement, y compris si la cellule dépasse 400 m.
+        let mut coords = vec![start];
+        coords.extend(
+            (1..w.blocks)
+                .map(|k| w.street(k))
+                .filter(|&t| start < t && t < end),
+        );
+        coords.push(end);
+        for k in 0..=w.blocks {
+            let axis = w.street(k);
+            let j = cell_of(axis);
+            for along_x in [true, false] {
+                let cell = if along_x { (i, j) } else { (j, i) };
+                let points = coords
+                    .iter()
+                    .map(|&t| if along_x { [t, 0.0, axis] } else { [axis, 0.0, t] })
+                    .collect();
+                // 17 chiffres hexadécimaux, distincts des 16 des objets, même sans objets.
+                let key = ((k as u64) << 32) | ((i as u64) << 1) | u64::from(along_x);
+                cells.entry(cell).or_default().roads.push(MapRoad {
+                    uid: format!("a{:016x}", mix(params.seed ^ key)),
+                    template: ClasseRoute::Rue.id().into(),
+                    points,
+                });
+            }
+        }
+    }
+}
+
 /// Découpe par cellule puis par paquets de `max_per_file`, et attribue les `uid`.
 fn split(params: &Params, w: &World, all: Vec<Placed>) -> Vec<Layer> {
     let n = params.cells_per_side();
     let cell_of = |v: f64| (((v + w.half) / params.cell).floor().max(0.0) as usize).min(n - 1);
-    let mut cells: BTreeMap<(usize, usize), Vec<Placed>> = BTreeMap::new();
+    let mut cells = BTreeMap::new();
+    streets(params, w, &mut cells, cell_of);
     for p in all {
-        cells.entry((cell_of(p.x), cell_of(p.z))).or_default().push(p);
+        cells
+            .entry((cell_of(p.x), cell_of(p.z)))
+            .or_default()
+            .items
+            .push(p);
     }
     let uid_base = mix(params.seed ^ 0x5549_445F);
     let mut counter: u64 = 0;
     let mut layers = Vec::new();
-    for ((cx, cz), items) in cells {
-        for (part, chunk) in items.chunks(params.max_per_file).enumerate() {
+    for ((cx, cz), Cell { items, mut roads }) in cells {
+        // Au plus 2 × 21 axes par cellule de 2 km, sous la limite de 500 routes.
+        // Seule la première partie les porte, même dans une cellule sans objets.
+        let mut chunks = items.chunks(params.max_per_file);
+        for part in 0..chunks.len().max(1) {
+            let chunk = chunks.next().unwrap_or_default();
             let stem = format!("bench_c{cx:03}_{cz:03}_{part}");
             let mut map = McfMap::new(&stem, AUTHOR, CREATED, CATALOG_VERSION);
+            map.roads = std::mem::take(&mut roads);
             map.items = chunk
                 .iter()
                 .map(|p| {
@@ -685,7 +750,14 @@ pub fn manifest(g: &Generated) -> Value {
     let files: Vec<Value> = g
         .layers
         .iter()
-        .map(|l| json!({ "fichier": format!("{}.mcfmap", l.stem), "cellule": [l.cell.0, l.cell.1], "elements": l.map.items.len() }))
+        .map(|l| {
+            json!({
+                "fichier": format!("{}.mcfmap", l.stem),
+                "cellule": [l.cell.0, l.cell.1],
+                "elements": l.map.items.len(),
+                "routes": l.map.roads.len(),
+            })
+        })
         .collect();
     json!({
         "format": "mcf_big_map",
@@ -700,6 +772,7 @@ pub fn manifest(g: &Generated) -> Value {
         "catalog_version": CATALOG_VERSION,
         "quantites": quantities,
         "elements": g.layers.iter().map(|l| l.map.items.len()).sum::<usize>(),
+        "routes": g.layers.iter().map(|l| l.map.roads.len()).sum::<usize>(),
         "fichiers": files,
     })
 }
@@ -850,12 +923,86 @@ mod tests {
             );
             let relu = load_str(&text, Some(&cat)).expect("relecture validée avec le catalogue");
             assert_eq!(relu.map, l.map);
+            for road in &l.map.roads {
+                assert!(uids.insert(road.uid.clone()), "uid en double {}", road.uid);
+                assert!(l.stem.ends_with("_0"));
+            }
             for it in &l.map.items {
                 assert!(uids.insert(it.uid.clone()), "uid en double {}", it.uid);
                 let [x, _, z] = it.transform.origin;
                 assert!(x.abs() < half && z.abs() < half);
                 let cell = |v: f64| ((v + half) / p.cell).floor() as usize;
                 assert_eq!((cell(x), cell(z)), l.cell, "{} hors de sa cellule", it.uid);
+            }
+        }
+    }
+
+    #[test]
+    fn rues_continues_sans_doublons_meme_sans_objets() {
+        for cell in [100.0, 317.25, 500.0, 2_000.0] {
+            let p = Params {
+                cell,
+                ..Params::stress()
+            };
+            let w = World::new(&p);
+            let mut axes = BTreeMap::new();
+            for layer in split(&p, &w, Vec::new()) {
+                assert!(!layer.map.roads.is_empty());
+                let text = layer.map.to_json_pretty().expect("sérialisation");
+                let map = load_str(&text, None).expect("calque routier valide").map;
+                for road in map.roads {
+                    assert_eq!(road.template, "rue");
+                    for pair in road.points.windows(2) {
+                        let [[x, y, z], [u, v, t]] = [pair[0], pair[1]];
+                        assert_eq!((y, v), (0.0, 0.0));
+                        let index = |a: f64| ((a + w.half) / cell).floor() as usize;
+                        assert_eq!((index((x + u) / 2.0), index((z + t) / 2.0)), layer.cell);
+                        let (axis, start, end) = if x == u {
+                            (x, z, t)
+                        } else {
+                            assert_eq!(z, t);
+                            (z, x, u)
+                        };
+                        assert!(start < end && end - start <= BLOCK);
+                        let k = ((axis + w.city_half) / BLOCK) as usize;
+                        assert!(k <= w.blocks && axis == w.street(k));
+                        axes.entry((x == u, k))
+                            .or_insert_with(Vec::new)
+                            .push((start, end));
+                    }
+                }
+            }
+            assert_eq!(axes.len(), 2 * (w.blocks + 1));
+            for segments in axes.values_mut() {
+                segments.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut next = -w.city_half;
+                for &(start, end) in segments.iter() {
+                    assert_eq!(start, next);
+                    next = end;
+                }
+                assert_eq!(next, w.city_half);
+            }
+        }
+    }
+
+    #[test]
+    fn vehicules_sur_les_voies_et_pietons_sur_les_trottoirs() {
+        let p = small();
+        let g = generate(&p).expect("génération");
+        let rue = TableProfils::DEFAUT.rue;
+        assert!(rue.emprise_m() <= STREET);
+        for it in g.layers.iter().flat_map(|l| &l.map.items) {
+            let [x, _, z] = it.transform.origin;
+            let distance = |v: f64| (v - BLOCK * (v / BLOCK).round()).abs();
+            let offset = distance(x).min(distance(z));
+            if it.catalog.starts_with("bench_vehicule") {
+                assert_eq!(offset, rue.chaussee_m / 4.0);
+                // X local pointe à droite du véhicule, donc vers le trottoir.
+                let [dx, _, dz] = it.transform.basis[0];
+                assert_eq!(distance(x + dx).min(distance(z + dz)), offset + 1.0);
+            } else if it.catalog.starts_with("bench_personnage") || it.catalog.starts_with("bench_lampe") {
+                assert!(distance(x).max(distance(z)) >= STREET / 2.0);
+                assert!(offset > rue.chaussee_m / 2.0 && offset < rue.emprise_m() / 2.0);
             }
         }
     }
@@ -961,6 +1108,10 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(dir.join("manifest.json")).expect("manifeste"))
                 .expect("JSON");
         assert_eq!(m["elements"], json!(p.quantities.total()));
+        assert_eq!(m["routes"], 104);
+        for (i, layer) in g.layers.iter().enumerate() {
+            assert_eq!(m["fichiers"][i]["routes"], layer.map.roads.len());
+        }
         assert!(write_dir(&g, &dir).is_err(), "un second passage doit être refusé");
         let _ = fs::remove_dir_all(&dir);
     }

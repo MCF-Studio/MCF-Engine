@@ -164,6 +164,10 @@ Protocole complet, scènes, paliers et seuils : [`mcf/docs/bancs-essai.md`](mcf/
 - **Test B — réseau** : serveur dédié headless + 32 → 256 bots, réseau dégradé simulé ; `lightyear` contre
   `bevy_replicon` + `renet` ; comparaison avec le réseau actuel du jeu Godot.
 
+**2026-12-13 — Test A** : rues exportées en `roads` par cellule, manifeste v2. Les deux paliers ont été
+générés en `bench-release`. Raccords vérifiés pour quatre tailles de cellule, 11 tests du générateur réussis.
+Le chargement et la comparaison graphique restent à faire.
+
 **État (2026-11-18)** : générateur déterministe de la grosse carte (`cargo big-map`) fait et testé, détail dans
 `bancs-essai.md`. Suivant : terrain, chargeur Bevy des calques + modèles mid poly, parcours caméra du test A.
 À fixer par Aroun : la machine de référence (et une config « joueur moyen » si disponible).
