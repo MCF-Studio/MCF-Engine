@@ -773,7 +773,14 @@ pub const SEUIL_SANS_ESCALIER_M: f64 = 0.15;
 /// Une porte est au rez-de-chaussée si le bas de sa boîte est à moins de cette hauteur au-dessus de la dalle (m).
 pub const HAUTEUR_REZ_DE_CHAUSSEE_M: f64 = 1.5;
 /// Une porte est en façade si le centre de sa boîte est à moins de cette distance d'une arête de l'empreinte (m).
-pub const DISTANCE_FACADE_MAX_M: f64 = 1.0;
+/// L'empreinte d'un modèle suit ses bornes, débord de toit et auvent compris : la façade des maisons du catalogue
+/// est en retrait de 1,1 à 1,35 m (porte d'entrée et garage de maison_a, entrée de la supérette ; vus sans escalier
+/// ni rampe à l'écran le 2026-12-13 avec 1 m).
+pub const DISTANCE_FACADE_MAX_M: f64 = 1.5;
+/// Au-delà de cette distance (m), et jusqu'à [`DISTANCE_FACADE_MAX_M`], la porte doit aussi être parallèle à
+/// l'arête (plus large le long de l'arête qu'en travers) : une porte intérieure perpendiculaire à la façade, près
+/// d'elle, ne reçoit pas d'escalier.
+pub const DISTANCE_FACADE_SURE_M: f64 = 1.0;
 /// Itérations au plus pour accorder le nombre de marches au terrain sous le pied de l'escalier.
 const ITERATIONS_MARCHES: usize = 8;
 
@@ -871,10 +878,16 @@ fn porte_facade(p: &PorteCollision, e: &[P2], signe: f64, y0: f64, garage: bool)
     // Pied de la perpendiculaire du centre sur l'arête (droite) : départ de l'escalier.
     let s = (c[0] - a[0]) * t[0] + (c[1] - a[1]) * t[1];
     let depart = [a[0] + t[0] * s, a[1] + t[1] * s];
-    let largeur = 2.0
-        * (0..3)
-            .map(|i| (o.axes[i][0] * t[0] + o.axes[i][2] * t[1]).abs() * o.demi[i])
-            .sum::<f64>();
+    // Étendue de la boîte selon une direction horizontale `d`.
+    let etendue = |d: P2| {
+        2.0 * (0..3)
+            .map(|i| (o.axes[i][0] * d[0] + o.axes[i][2] * d[1]).abs() * o.demi[i])
+            .sum::<f64>()
+    };
+    let largeur = etendue(t);
+    if dist > DISTANCE_FACADE_SURE_M && etendue(n) >= largeur {
+        return None;
+    }
     Some(PorteFacade {
         depart,
         n,
@@ -888,7 +901,7 @@ fn porte_facade(p: &PorteCollision, e: &[P2], signe: f64, y0: f64, garage: bool)
 /// d'empreinte `empreinte` et de dalle `y0`, sur le terrain final `terrain`.
 ///
 /// - Portes traitées : pas de garage ([`porte_de_garage`]), au rez-de-chaussée ([`HAUTEUR_REZ_DE_CHAUSSEE_M`]), en
-///   façade ([`DISTANCE_FACADE_MAX_M`]) ; les [`PORTES_ESCALIER_MAX`] premières dans l'ordre de
+///   façade ([`DISTANCE_FACADE_MAX_M`], parallèle à l'arête au-delà de [`DISTANCE_FACADE_SURE_M`]) ; les [`PORTES_ESCALIER_MAX`] premières dans l'ordre de
 ///   [`PorteCollision::id`] (le résultat ne dépend pas de l'ordre de `portes`). Une porte aux valeurs non finies
 ///   est ignorée.
 /// - Seuil `s` = bas de la boîte de la porte ; hauteur à franchir `d = s − terrain` au bout du palier. `d ≤`
@@ -1930,6 +1943,60 @@ mod tests {
         y.fold((f64::NEG_INFINITY, f64::INFINITY), |(h, b), v| {
             (h.max(v), b.min(v))
         })
+    }
+
+    /// Maison A du catalogue (valeurs lues dans `House_A.glb`, modèle à l'origine, cap 0) : empreinte = bornes du
+    /// modèle, x −5,9…9,2 et z −4,5…5 ; porte d'entrée (`House_A_Door_01-col`) et rideau du garage
+    /// (`House_A_Shutter_06-col`) à z = 3,88, soit 1,12 m de l'arête avant. Avec 1 m, ni escalier ni rampe : 1,5 m
+    /// de vide sous la porte à l'écran (2026-12-13). Une porte intérieure perpendiculaire à 1,3 m de la façade et
+    /// une porte parallèle à 1,6 m restent sans escalier.
+    #[test]
+    fn maison_a_porte_et_garage_en_retrait_de_la_facade() {
+        let r = vec![[-5.9, -4.5], [9.2, -4.5], [9.2, 5.0], [-5.9, 5.0]];
+        let boite = |id: &str, centre: [f64; 3], demi: [f64; 3]| {
+            let mut p = porte(id, centre[0], centre[2], 0.0, false);
+            p.obb.centre = centre;
+            p.obb.demi = demi;
+            p
+        };
+        let entree = boite("House_A_Door_01", [0.195, 1.42, 3.88], [0.495, 1.07, 0.07]);
+        let mut rideau = boite("House_A_Shutter_06", [7.25, 1.22, 3.88], [1.3, 1.07, 0.03]);
+        rideau.mouvement = MouvementPorte::Enroulement {
+            origine: [7.25, 2.3, 3.88],
+            axe: [0.0, 0.0, 1.0],
+            echelle_ouverte: 0.04,
+        };
+        let perpendiculaire = boite("int_perp", [3.0, 1.42, 3.7], [0.07, 1.07, 0.45]);
+        let trop_loin = boite("int_loin", [-2.0, 1.42, 3.4], [0.45, 1.07, 0.07]);
+        // Dalle à 0, terrain à −1,5 (bâtiment monté de 1,5 m).
+        let e = escaliers(&r, 0.0, [&entree, &perpendiculaire, &trop_loin], |_| -1.5).expect("escaliers");
+        assert_eq!(e.marches.len(), 1, "seule la porte d'entrée");
+        assert_eq!(e.passages.len(), 1);
+        let pa = &e.passages[0];
+        assert!(
+            (pa.depart[1] - 5.0).abs() < 1e-9,
+            "départ sur l'arête avant : {:?}",
+            pa.depart
+        );
+        assert!((pa.depart[0] - 0.195).abs() < 1e-9);
+        assert_eq!(pa.n, [0.0, 1.0]);
+        // Palier au seuil (bas de la porte, 0,35 au-dessus de la dalle), dernière marche une contremarche au plus
+        // au-dessus du terrain.
+        let (haut, bas) = y_extremes(&e.maillage);
+        assert!((haut - 0.35).abs() < 1e-4, "{haut}");
+        assert!(bas <= -1.5 + HAUTEUR_MARCHE_MAX_M + 1e-6, "{bas}");
+        for q in &e.maillage.positions {
+            assert!(
+                f64::from(q[2]) >= 5.0 - 1e-4,
+                "escalier hors de l'empreinte : {q:?}"
+            );
+        }
+        let g = rampes(&r, 0.0, [&rideau, &entree], |_| -1.5, &[]).expect("rampes");
+        assert_eq!(g.rampes.len(), 1, "rampe du garage seulement");
+        assert!(!g.rampes[0].amont);
+        assert_eq!(g.passages.len(), 1);
+        assert!((g.passages[0].depart[1] - 5.0).abs() < 1e-9);
+        assert!(!g.maillage.positions.is_empty());
     }
 
     #[test]

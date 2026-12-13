@@ -11,6 +11,7 @@ Poly Haven, licence CC0 (domaine public). Générées par `tools/textures_polyha
 | facade | Plastered Wall | https://polyhaven.com/a/plastered_wall |
 | toit | Bitumen | https://polyhaven.com/a/bitumen |
 | roche | Rock Face | https://polyhaven.com/a/rock_face |
+| fondation | Concrete Wall 009 | https://polyhaven.com/a/concrete_wall_009 |
 | sol/bitume | Asphalt 02 | https://polyhaven.com/a/asphalt_02 |
 | sol/gravier | Gravel Floor | https://polyhaven.com/a/gravel_floor |
 | sol/dalles | Large Grey Tiles | https://polyhaven.com/a/large_grey_tiles |

@@ -529,7 +529,9 @@ fn materiaux(
     };
     let facade = faire("facade", 3.0);
     let toit = faire("toit", 4.0);
-    let beton = faire("sol/beton", 2.0);
+    // Béton coulé des fondations (`<dossier_textures>/fondation`, Concrete Wall 009), répété tous les 3 m comme la
+    // façade.
+    let beton = faire("fondation", 3.0);
     etat.images = attente;
     etat.materiaux = Some(MateriauxBati { toit, facade, beton });
 }
