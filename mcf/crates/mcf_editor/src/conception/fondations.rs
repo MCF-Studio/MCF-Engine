@@ -1,6 +1,8 @@
 //! Fondations dans l'éditeur (étape F6 de `mcf/docs/fondations-batiments.md`, décision de Boss du 2026-12-13) :
 //! - jupe ([`DEFAUT`]) sur tout nouveau bâtiment posé (catalogue, bibliothèque, pont distant, collé, dupliqué) ;
 //! - « Ajouter une fondation » / « Retirer la fondation » sur la sélection, en une seule étape d'historique ;
+//! - choix de la forme « jupe / talus » sur la sélection, en une seule étape d'historique
+//!   (`Carte::changer_genre_fondation`, F5 b) ; le talus est entaillé sous les escaliers et les rampes ;
 //! - état de la sélection dans l'inspecteur et avertissement « bâtiment trop haut sur ce relief » quand la jupe est
 //!   coupée à [`mcf_monde::fondations::HAUTEUR_JUPE_MAX_M`] ([`mcf_monde::fondations::Jupe::coupee`]) ;
 //! - escaliers aux portes ([`escaliers`], F3 b) : même géométrie que le jeu, dessinés dans la vue 3D, et
@@ -13,7 +15,12 @@
 //! Les bâtiments déjà posés gardent leur état (aucune fondation ajoutée d'office).
 
 use bevy_egui::egui;
-use mcf_carte::{Batiment, Carte, Id, batiments::Fondation, fondations::Assise, relief::Relief};
+use mcf_carte::{
+    Batiment, Carte, Id,
+    batiments::{Fondation, GenreFondation},
+    fondations::Assise,
+    relief::Relief,
+};
 use mcf_monde::fondations::{CouloirRampe, Escaliers, Rampes};
 use std::collections::BTreeMap;
 
@@ -167,14 +174,19 @@ pub fn bilan(carte: &mut Carte, ids: &[Id], catalogue: &Catalogue) -> Bilan {
             let Some(a) = d.assises.get(id) else {
                 continue;
             };
-            let jupe = mcf_monde::fondations::socle(&a.empreinte, a.y0, b.fondation.as_ref(), |p| {
-                d.terrain.hauteur(p)
-            });
-            bilan.coupees += usize::from(jupe.is_some_and(|j| j.coupee));
             let e = escaliers(*id, b, Some(a), &d.terrain, catalogue);
-            bilan.escaliers_coupes += usize::from(e.is_some_and(|e| e.maillage.coupee));
             let couloirs = d.couloirs.get(id).map_or(&[][..], Vec::as_slice);
             let r = rampes(*id, b, Some(a), &d.terrain, couloirs, catalogue);
+            let entailles = mcf_monde::fondations::passages(e.as_ref(), r.as_ref());
+            let jupe = mcf_monde::fondations::socle(
+                &a.empreinte,
+                a.y0,
+                b.fondation.as_ref(),
+                |p| d.terrain.hauteur(p),
+                &entailles,
+            );
+            bilan.coupees += usize::from(jupe.is_some_and(|j| j.coupee));
+            bilan.escaliers_coupes += usize::from(e.is_some_and(|e| e.maillage.coupee));
             bilan.rampes_coupees += usize::from(r.as_ref().is_some_and(|r| r.coupees() > 0));
             bilan.rampes_amont += usize::from(r.is_some_and(|r| r.non_creusees() > 0));
         }
@@ -239,6 +251,33 @@ pub fn inspecteur(ui: &mut egui::Ui, projet: &mut Projet, ids: &[Id], catalogue:
             projet.resultat(r, |n| format!("Fondation retirée de {n} bâtiment(s)."));
         }
     });
+    // Choix « jupe / talus » (F5 b) : une seule étape d'historique pour toute la sélection.
+    if b.avec > 0 {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Forme :");
+            for (genre, nom, aide, choisi) in [
+                (
+                    GenreFondation::Jupe,
+                    "Jupe",
+                    "Socle vertical en béton, de la dalle jusqu'au terrain. Ctrl+Z annule.",
+                    b.talus == 0,
+                ),
+                (
+                    GenreFondation::Talus,
+                    "Talus",
+                    "Bloc à bords inclinés (45°), pour un bâtiment isolé et peu haut. Ctrl+Z annule.",
+                    b.talus == b.avec,
+                ),
+            ] {
+                if ui.selectable_label(choisi, nom).on_hover_text(aide).clicked() && !choisi {
+                    let r = projet.carte.changer_genre_fondation(ids, genre);
+                    projet.resultat(r, |n| {
+                        format!("Fondation en {} : {n} bâtiment(s).", nom.to_lowercase())
+                    });
+                }
+            }
+        });
+    }
     if b.verrouilles > 0 {
         ui.label(
             egui::RichText::new(format!(

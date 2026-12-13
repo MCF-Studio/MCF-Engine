@@ -258,13 +258,50 @@ vue 3D et bilan de l'éditeur (une seule source).
 - **F5 b** (décision de Boss du 13/12, après F4 b) : (a) choix « jupe / talus » dans l'inspecteur, une étape
   d'historique ; (b) escalier et rampe sur un talus : ils partent du pied du talus ou coupent la face proprement,
   aucune marche ni rampe sous la face inclinée (tests + bornes).
-- Restes avant F5 b : aucun bouton de l'éditeur ne choisit le talus (seulement la donnée du fichier, F1) ; la règle « petites
+- Restes avant F5 b (faits en F5 b, sauf la règle « petites hauteurs ») : aucun bouton de l'éditeur ne choisit le talus (seulement la donnée du fichier, F1) ; la règle « petites
   hauteurs, bâtiments isolés » n'est pas contrôlée ; un escalier ou une rampe posé sur un talus traverse la face
   inclinée (béton dans béton, pas de vide).
 - Tests : débord = hauteur / tan à 30, 45 et 60°, onglet aux coins, pente de 15 % (pied à 0,3 m sous le terrain,
   rien côté amont), sens des faces (rectangle dans les deux sens, pentagone), coupé à 12 m, terrain au-dessus = rien,
   pente bornée et entrées non finies, plafond d'échantillons, même résultat à chaque appel, `socle` (jupe, talus,
   45° par défaut, `None` = jupe) ; collisions : talus = rendu.
+
+### F5 b — Fait (Engine, 2026-12-13, branche `bati/fondations-f5b`)
+
+- **(a) Choix « jupe / talus »** : `Carte::changer_genre_fondation(ids, genre)`, une seule étape d'historique
+  (« Fondation en jupe » / « Fondation en talus », annuler / refaire). Talus : pente par défaut (45°) ; jupe : aucune
+  pente. Escaliers et rampes gardés. Bâtiments verrouillés, absents, sans fondation ou déjà de ce genre : inchangés ;
+  rien à changer : aucune étape. Inspecteur : ligne « Forme : Jupe | Talus » quand la sélection a une fondation.
+- **(b) Escalier et rampe sur un talus** : choix d'Engine = **la face est coupée proprement** (le passage part de
+  la façade, il ne part pas du pied du talus : la porte serait sinon séparée de son escalier).
+  - `Escaliers::passages` et `Rampes::passages` (rampes dessinées seulement) : rectangle au sol de chaque passage
+    (`Passage` : départ, normale, direction de la façade, demi-largeur, dessus par marche ou par tronçon).
+  - `talus_entaille` (et `socle`, qui reçoit les passages : `fondations::passages(escaliers, rampes)`) découpe chaque
+    triangle du talus touché hors des rectangles (Sutherland-Hodgman, au plus 64 morceaux par triangle). Aucune face
+    inclinée dans le rectangle d'un passage, donc aucune marche ni rampe sous la face.
+  - Le bord coupé est fermé par le béton du passage (plein jusqu'à `terrain − 0,3 m`) là où son dessus est au-dessus
+    de la face inclinée (cas normal : seuil au niveau de la dalle). Là où la face est plus haute (porte sous la dalle),
+    une **joue verticale** ferme l'entaille, du dessus du passage jusqu'à la face (exacte : coupée à chaque arête de
+    triangle traversée).
+  - La jupe ignore les passages (murs verticaux au bord de l'empreinte, rien sous les marches).
+  - Ordre de calcul (rendu du jeu, collisions, vue 3D et bilan de l'éditeur) : escaliers et rampes d'abord, puis le
+    socle avec leurs passages.
+- Bornes : au plus 16 passages par talus ; passage aux valeurs non finies, non unitaire, trop large (> 10 m), trop
+  long (> 20 m) ou au dessus incohérent : ignoré. Triangles de moins de 0,1 mm de haut pour 1 m omis (sommets
+  arrondis en `f32` : rendu et collisions gardent les mêmes triangles).
+- **Défaut de F5 corrigé** (trouvé par les tests de F5 b) : `Jupe::quad` prenait le sens du premier triangle. Au
+  passage amont / aval d'une arête (hauteur nulle à un bout), ce triangle est plat et le second triangle se
+  retournait (trou dans le talus, face cachée). Le sens vient maintenant de la normale de Newell du quadrilatère.
+  Test : sens des faces du talus sur la pente de 15 %.
+- Limite connue : un triangle de joue plus mince que cette borne est omis (fente de quelques millimètres au plus,
+  par exemple au départ d'une rampe dont le seuil est au niveau de la dalle).
+- Tests : `mcf_carte` (`genre_de_fondation_change_en_une_etape`) ; `mcf_monde` (escalier sur un talus à 15 % :
+  aucun triangle dans le rectangle, aucune joue, surface vue de dessus = talus entier moins sa partie sous
+  l'escalier ; porte 0,8 m sous la dalle : deux joues de 0,32 m², aucune au bout ; rampe entaillée, rampe amont
+  sans passage ; passages piégés ignorés, 20 fois le même = 1 fois, 40 passages décalés bornés ; `socle` : la jupe
+  ignore les passages) ; collisions : talus entaillé + escalier = rendu. Écrit sans cargo local : la CI est la
+  preuve.
+- Non vérifié : aucun essai à l'écran (exe d'Aroun au créneau de Boss, après la fusion).
 
 ## F4 b : rampes côté amont dans le terrain final (spec, Engine, 2026-12-13 ; à faire juste après F5)
 

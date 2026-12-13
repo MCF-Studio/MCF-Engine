@@ -1,6 +1,30 @@
 # Passation — session MCF Engine (dernière mise à jour : 2026-12-13, F4, heure du PC)
 
-## 2026-12-13 — F5 (talus) fusionnée (#226, df4b5e7e3) (À LIRE EN PREMIER)
+## 2026-12-13 — F5 b (choix jupe / talus, talus entaillé) en PR (À LIRE EN PREMIER)
+
+- Branche **`bati/fondations-f5b`** (worktree `G:\MCF-Engine-wt\fondations-f2`). Détail : spec, section « F5 b — Fait ».
+- (a) `Carte::changer_genre_fondation` + ligne « Forme : Jupe | Talus » dans l'inspecteur (une étape d'historique).
+- (b) `Passage`, `talus_entaille`, `socle(.., passages)` : talus découpé sous les escaliers et les rampes, joues
+  verticales si la face dépasse le passage. Rendu, collisions, vue 3D, bilan : escaliers/rampes d'abord, puis socle.
+- Écrit sans cargo local : la CI est la preuve. Prochaine action : CI verte, fusion, CR à Boss, puis demander à Boss
+  le créneau de l'exe d'Aroun (pas avant).
+
+## 2026-12-13 — F4 b (rampes côté amont creusées) fusionnée (#227, 8c10ba094)
+
+- **#227 F4 b fusionnée** (merge commit **8c10ba094 = main**), CI verte (11 tests nouveaux vus dans le journal).
+  Une CI rouge avant : test « mêmes couloirs » qui lisait `maj_terrain` (pas recalculé quand rien ne change).
+- Point vérifié : le jeu et le serveur recalculent le terrain final depuis la carte. `Monde::depuis_carte` lit
+  donc les modèles avant, calcule les couloirs (relief source), `Carte::fixer_couloirs`, puis `derive`.
+- Écarts au plan (Engine, détail dans la spec, section « F4 b — Fait ») : rendu et collisions lisent
+  `Derive::couloirs` (pas le relief source : +268 Mo sur 32 km) ; marge creusée `résolution × √2` ; pas de murs de
+  soutènement (talus de 45°).
+- Branche locale **`bati/fondations-f5b`** (depuis 8c10ba094), même worktree. Prochaine action : **F5 b** = (a)
+  choix « jupe / talus » dans l'inspecteur, une étape d'historique (comme `Carte::fonder_batiments`, F6) ; (b)
+  escalier et rampe sur un talus : ils partent du pied du talus ou coupent la face proprement (aucune marche ni
+  rampe sous la face inclinée ; tests + bornes). Après F5 b : demander à Boss le créneau de l'exe d'Aroun.
+- Exe d'Aroun toujours sur 64e5c9b1a. #204 (brouillon) : pas d'action (décision de Boss).
+
+## 2026-12-13 — F5 (talus) fusionnée (#226, df4b5e7e3)
 
 - **#226 F5 fusionnée** (merge commit **df4b5e7e3 = main**), CI verte (12 tests talus vus dans le journal). Trois CI
   rouges avant : clippy `unnecessary_lazy_evaluations` (`then_some`), import `jupe` manquant dans les tests des
