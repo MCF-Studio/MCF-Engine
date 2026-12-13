@@ -40,7 +40,7 @@ use mcf_carte::{Batiment, Famille, Fiche, Id, ModelePose, ObjetDecor};
 use mcf_geo::{Maillage, P2, polygone};
 
 use crate::distances::{Categorie, Distances, FIN_DECOR_MAX_M, PIXELS_FIN_DEFAUT, bandes, fin_a_l_ecran};
-use crate::fondations::{Jupe, escaliers, jupe, rampes};
+use crate::fondations::{Jupe, escaliers, rampes, socle};
 
 use super::lod_auto::{DemandeLod, McfLodAutoPlugin, ReglagesLod};
 use super::mipmaps_modeles::{DossiersModeles, McfMipmapsModelesPlugin};
@@ -754,10 +754,10 @@ fn construire(
             // Même règle que l'index des collisions : sans bibliothèque, un bâtiment modélisé est un bloc plein
             // (dessiné sans fondu, avec sa collision de bloc).
             let modele = m.en_modele(b);
-            // Bâtiment modélisé avec fondation : jupe du terrain final à la dalle, escaliers et rampes aux portes (même
-            // géométrie que sa collision).
+            // Bâtiment modélisé avec fondation : jupe ou talus du terrain final à la dalle, escaliers et rampes aux
+            // portes (même géométrie que sa collision).
             if modele && let Some(a) = assise {
-                if let Some(j) = jupe(&a.empreinte, a.y0, |p| relief.hauteur(p)) {
+                if let Some(j) = socle(&a.empreinte, a.y0, b.fondation.as_ref(), |p| relief.hauteur(p)) {
                     jupes.jupe(&j);
                 }
                 let portes = || portes_par_batiment.get(&id).into_iter().flatten().copied();
