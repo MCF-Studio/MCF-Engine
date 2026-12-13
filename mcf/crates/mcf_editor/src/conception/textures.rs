@@ -26,7 +26,7 @@ pub struct Surfaces {
     pub toit: Handle<StandardMaterial>,
     /// Roche (parois des grottes).
     pub roche: Handle<StandardMaterial>,
-    /// Béton (jupe des fondations, F2 c).
+    /// Béton coulé des fondations : jupe, talus, escaliers, rampes (rôle `fondation`).
     pub beton: Handle<StandardMaterial>,
 }
 
@@ -56,7 +56,9 @@ const ROLES: [(&str, f32); 8] = [
     ("facade", 3.0),
     ("toit", 4.0),
     ("roche", 4.0),
-    ("sol/beton", 2.0),
+    // Béton coulé des fondations (Concrete Wall 009), 3 m comme la façade : même densité de texels. Dossier propre :
+    // `sol/beton` (dalles de la peinture du sol) donnait des carreaux sombres sous les maisons.
+    ("fondation", 3.0),
 ];
 
 fn charger(
