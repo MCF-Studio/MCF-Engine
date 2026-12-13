@@ -14,6 +14,35 @@ exécution ni mesure.
 - Aucun changement de format de carte sans migration testée.
 - Boss choisit les lots. Cette étude ne propose pas de tri final.
 
+## Décision de Boss (C-2026-12-13-E7, 2026-12-13)
+
+Aroun délègue le choix des lots à Boss. Une PR par lot, CI verte, un essai court à l'écran par lot.
+
+1. **Avant S1** : donnée de façade pour la station-service. Champ optionnel et borné `portes_exterieures` dans la
+   fiche du catalogue : noms de nœuds `-col` toujours traités comme des portes extérieures (GasStation_Door_02,
+   porte extérieure à 2,12 m de l'arête). Test sur la station. Pas de nouvelle limite.
+2. **S1 Calques** (≈ 3,5 j) : œil (Plan et 3D séparés) et cadenas par catégorie dans le panneau Affichage. État
+   local à l'éditeur, pas dans la carte. Mesure brute du temps de sélection au clic et au rectangle sur une copie
+   de la carte d'Aroun.
+3. **S2 Aimant** (≈ 5,5 j) : même bouton 🧲 ; priorité sommet > intersection > segment, pour le bâti, les
+   contours, les zones et les quartiers ; tolérance en pixels convertie en mètres ; repère visuel. Rust pur, pas de
+   `geo` sauf besoin prouvé (déterminisme au bit près).
+4. **S3 Mesurer** (≈ 3 j) : outil « Mesurer » (distance, surface, dénivelé) et cotes (longueur, angle) pendant
+   un tracé, saisie d'une longueur au clavier.
+5. **S4 Contrôle de la carte** (≈ 8 j) : panneau « Contrôle » (vue, sélection ou carte entière), clic = caméra et
+   sélection. Règles : chevauchement de bâtiments, objet sous le terrain ou qui flotte, bâtiment sur une route,
+   route non raccordée (exception « impasse voulue »), asset absent, polygone invalide, avertissements des
+   fondations. Aucune correction automatique dans ce lot.
+6. Puis **E2 ensembles** (inchangé).
+7. Ensuite : **S5** affichage du terrain (pentes en couleur avec légende en %, courbes de niveau, estompage dans le
+   Plan) ; **S6** retouche manuelle protégée d'un objet généré, ligne « Origine », « Sélectionner les mêmes » avec
+   critère ; **S7** import : relief PNG 16 bits, puis import / export GeoJSON dans un outil à part (jamais dans le
+   jeu ni le serveur).
+
+**Refusé pour le moment** : arbre de calques libre, polygones à trous et multipolygones (format), hydrologie,
+interface nodale, GDAL / PROJ / GEOS, GeoPackage, compilateur incrémental. `rstar` seulement si la mesure de S1
+montre la grille trop lente.
+
 ## Ce que l'éditeur a déjà (résumé)
 
 - **Index spatial** : grille régulière `mcf_carte::grille` (polygones proches d'une boîte). Utilisée par la carte
