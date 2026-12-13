@@ -1,6 +1,24 @@
 # Passation — session MCF Engine (dernière mise à jour : 2026-12-13, ≈ 3 h 05, heure du PC)
 
-## 2026-12-13, 3 h 05 — F2 c (#219) fusionnée, exe d'Aroun refait (À LIRE EN PREMIER)
+## 2026-12-13, matin — #221 fusionnée : journal de santé daté + F6 (À LIRE EN PREMIER)
+
+- **#221 fusionnée** (merge commit **8a77020c2 = main**), CI verte du 1er coup (écrit sans cargo local) :
+  - journal de santé : `sante-editeur-AAAA-MM-JJ-HHMMSS.csv` (UTC du lancement) dans `%LOCALAPPDATA%\MCF-Engine`,
+    10 fichiers de session gardés ; l'ancien `sante-editeur.csv` n'est pas touché ;
+  - **F6** : `conception::fondations` (éditeur). Jupe par défaut (`fondations::DEFAUT`) sur tout nouveau bâtiment posé
+    (catalogue, bibliothèque, pont distant, collé, dupliqué) ; `Carte::poser_modele(.., fondation)` (paramètre
+    nouveau) ; `Carte::fonder_batiments` (ajout / retrait, une étape d'historique) ; inspecteur : état, boutons,
+    avertissement `Jupe::coupee`. Lotissement et bâtiments déjà posés inchangés.
+  - Tests vus dans le journal de la CI : `fondation_ajoutee_et_retiree_en_une_etape`,
+    `bilan_compte_et_signale_la_jupe_coupee`, `un_batiment_colle_devient_manuel`, 4 tests `sante`.
+- **Effet à dire à Aroun** : un nouveau bâtiment posé a une fondation, donc « Publier sur le jeu » refuse la carte
+  tant que `JEU_LIT_FONDATIONS = false`. Parade : « Retirer la fondation » avant de publier.
+- Non vérifié : aucun essai à l'écran des boutons et de l'avertissement (exe pas refait).
+- Prochaine action : exe d'Aroun sur 8a77020c2 **au créneau de Boss** ; puis F3 (escaliers aux portes), F4, F5 dans
+  l'ordre de la spec (`mcf/docs/fondations-batiments.md`).
+- Interdits : inchangés.
+
+## 2026-12-13, 3 h 05 — F2 c (#219) fusionnée, exe d'Aroun refait
 
 - **#219 F2 c fusionnée** (merge commit **e4d47face = main**) : bâtiment avec fondation posé au `y0` de son assise
   (`Derive::assises`, relief source) dans les collisions, le rendu du jeu et l'éditeur ; jupe en béton
