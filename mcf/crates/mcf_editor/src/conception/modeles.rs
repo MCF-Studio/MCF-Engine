@@ -152,6 +152,19 @@ pub fn placement(fiche: &Fiche, b: &Batiment, sol: f64) -> Option<Transform> {
     mcf_monde::rendu::bati::placement_batiment(fiche, b, sol)
 }
 
+/// Comme [`placement`], la dalle (décalage vertical compris) étant à `dalle` ([`dalle`]).
+pub fn placement_dalle(fiche: &Fiche, b: &Batiment, dalle: f64) -> Option<Transform> {
+    mcf_monde::rendu::bati::placement_batiment_dalle(fiche, b, dalle)
+}
+
+/// Dalle du bâtiment modélisé `b` (décalage vertical compris) : le `y0` de son assise sur le relief source
+/// `source` s'il a une fondation (F2 c), sinon le terrain final `terrain` sous son centre. Même règle que le jeu
+/// (`mcf_monde::rendu::bati::dalle_modele`) ; l'assise est recalculée sur `b` (aperçu d'un geste compris).
+pub fn dalle(b: &Batiment, source: &mcf_carte::relief::Relief, terrain: &mcf_carte::relief::Relief) -> f64 {
+    let a = mcf_carte::fondations::Assise::de(b, source);
+    mcf_monde::rendu::bati::dalle_modele(b, a.as_ref(), terrain)
+}
+
 /// Garde les modèles en accord avec la carte (pose, retrait, déplacement) et montre l'aperçu d'un geste en cours.
 /// Ne travaille que si la carte ou le geste ont changé.
 #[allow(clippy::too_many_arguments)]
@@ -203,7 +216,9 @@ fn synchroniser(
         })
         .map(|(i, b)| (*i, b.clone()))
         .collect();
-    let terrain = &projet.carte.derive().terrain;
+    let terrain = std::sync::Arc::clone(&projet.carte.derive().terrain);
+    // Fondation : dalle au y0 du relief source, recalculé sur la pose vue (aperçu d'un geste compris).
+    let source = &projet.carte.relief;
     let mut gardes = HashSet::new();
     for (id, b) in poses {
         let Some(m) = &b.modele else { continue };
@@ -217,7 +232,7 @@ fn synchroniser(
         {
             vu_ici.transformer(t);
         }
-        let Some(t) = placement(fiche, &vu_ici, terrain.hauteur(vu_ici.centre())) else {
+        let Some(t) = placement_dalle(fiche, &vu_ici, dalle(&vu_ici, source, &terrain)) else {
             continue;
         };
         gardes.insert(id);

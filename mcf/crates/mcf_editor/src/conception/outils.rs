@@ -1855,9 +1855,11 @@ fn contour_batiment(
     g: &mut Reperes,
     terrain: &mcf_carte::relief::Relief,
     b: &mcf_carte::Batiment,
+    assise: Option<&mcf_carte::fondations::Assise>,
     couleur: Color,
 ) {
-    let base = terrain.hauteur(b.centre()) + b.decalage_y_m;
+    // Fondation (F2 c) : contour à la dalle (`y0` de l'assise), comme le modèle posé.
+    let base = mcf_monde::rendu::bati::dalle_modele(b, assise, terrain);
     let pts: Vec<Vec3> = b
         .empreinte
         .iter()
@@ -1967,6 +1969,28 @@ fn dessiner(
                 .map(|q| Vec3::new(q[0] as f32, alt_dessus, q[1] as f32));
         plan.linestrip([c[0], c[1], c[2], c[3], c[0]], Color::srgb(0.95, 0.45, 0.1));
     }
+    // Bâtiments sélectionnés (aperçu d'un geste compris) et leur assise sur le relief source (F2 c) : calculés avant
+    // l'emprunt des dérivés de la carte.
+    let selection_bati: Vec<(mcf_carte::Batiment, Option<mcf_carte::fondations::Assise>)> =
+        match &edition.selection {
+            Selection::Batiments(ids) => {
+                let apercu = super::gizmo::apercu(&edition, alt);
+                ids.iter()
+                    .filter_map(|id| batiments.get(id))
+                    .map(|b| {
+                        let mut b = b.clone();
+                        if let Some(t) = &apercu
+                            && !b.verrou
+                        {
+                            b.transformer(t);
+                        }
+                        let a = mcf_carte::fondations::Assise::de(&b, &carte.relief);
+                        (b, a)
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
     let d = carte.derive();
     let terrain = &d.terrain;
     // Limites de la carte.
@@ -2114,18 +2138,9 @@ fn dessiner(
     }
     // Sélection.
     match &edition.selection {
-        Selection::Batiments(ids) => {
-            let apercu = super::gizmo::apercu(&edition, alt);
-            for id in ids {
-                if let Some(b) = batiments.get(id) {
-                    let mut b = b.clone();
-                    if let Some(t) = &apercu
-                        && !b.verrou
-                    {
-                        b.transformer(t);
-                    }
-                    contour_batiment(&mut dessus, terrain, &b, jaune);
-                }
+        Selection::Batiments(_) => {
+            for (b, a) in &selection_bati {
+                contour_batiment(&mut dessus, terrain, b, a.as_ref(), jaune);
             }
         }
         Selection::Troncon(id) => {
@@ -2291,6 +2306,7 @@ fn dessiner(
                     &mut dessus,
                     terrain,
                     &f.batiment(p, edition.cap_pose),
+                    None,
                     Color::WHITE,
                 );
             }

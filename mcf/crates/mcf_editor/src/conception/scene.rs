@@ -15,6 +15,7 @@ use bevy::{
 };
 use mcf_carte::{
     Revisions,
+    fondations::Assise,
     relief::{self, Relief},
 };
 use mcf_geo::{Maillage, P2};
@@ -120,6 +121,22 @@ impl Tampon {
         self.tan.extend(tangentes);
         self.col.extend(std::iter::repeat_n(couleur, m.positions.len()));
         self.idx.extend(m.indices.iter().map(|i| i + base));
+    }
+
+    /// Jupe d'une fondation (`mcf_monde::fondations::Jupe`) : quadrilatères de 4 sommets (bas p, bas q, haut q,
+    /// haut p), tangente le long de l'empreinte, `v` vers le bas comme les murs (même tampon que le jeu).
+    fn jupe(&mut self, j: &mcf_monde::fondations::Jupe) {
+        let base = self.pos.len() as u32;
+        for (p, n) in j.positions.chunks_exact(4).zip(j.normales.chunks_exact(4)) {
+            let le_long = (Vec3::from_array(p[1]) - Vec3::from_array(p[0])).normalize_or_zero();
+            let t = monde_rendu::tangente(Vec3::from_array(n[0]), le_long, Vec3::NEG_Y);
+            self.tan.extend([t; 4]);
+        }
+        self.pos.extend_from_slice(&j.positions);
+        self.nor.extend_from_slice(&j.normales);
+        self.uv.extend_from_slice(&j.uv);
+        self.col.extend(std::iter::repeat_n([1.0; 4], j.positions.len()));
+        self.idx.extend(j.indices.iter().map(|i| i + base));
     }
 
     /// Triangle orienté pour que sa face avant regarde vers `n`, coordonnées de texture `uv` (m) et tangente `tan`.
@@ -280,10 +297,17 @@ fn reconstruire(
     };
     // Bâti : cases dont le terrain ou les bâtiments ont changé (la liste affichée de chaque case est gardée).
     let mut cases_bati: HashMap<Case, Vec<mcf_carte::Batiment>> = HashMap::new();
+    // Assise de chaque bâtiment de `cases_bati` (même ordre) : fondation posée au `y0` du relief source (F2 c).
+    let mut assises_bati: HashMap<Case, Vec<Option<Assise>>> = HashMap::new();
     let bati_change = change(|x| x.batiments);
     if bati_change || !sol.rien() {
         for b in projet.carte.batiments.values() {
-            cases_bati.entry(case_de(b.centre())).or_default().push(b.clone());
+            let c = case_de(b.centre());
+            cases_bati.entry(c).or_default().push(b.clone());
+            assises_bati
+                .entry(c)
+                .or_default()
+                .push(Assise::de(b, &projet.carte.relief));
         }
     }
     let mut bati_a_refaire: std::collections::HashSet<Case> = std::collections::HashSet::new();
@@ -444,10 +468,36 @@ fn reconstruire(
                 continue;
             };
             let mut lots: [(Tampon, Tampon, Tampon); 2] = Default::default();
-            for b in liste {
+            let mut jupes = Tampon::default();
+            let assises = assises_bati.get(case);
+            for (k, b) in liste.iter().enumerate() {
+                let assise = assises.and_then(|a| a.get(k)).and_then(Option::as_ref);
                 let modele = catalogue.modele_affiche(b);
                 let (plan, toits, murs) = &mut lots[usize::from(modele)];
-                bloc(plan, toits, murs, b, &d.terrain, true);
+                bloc(plan, toits, murs, b, assise, &d.terrain, true);
+                // Bâtiment modélisé avec fondation : jupe du terrain final à la dalle (géométrie du jeu).
+                if modele
+                    && let Some(a) = assise
+                    && let Some(j) = mcf_monde::fondations::jupe(&a.empreinte, a.y0, |p| d.terrain.hauteur(p))
+                {
+                    jupes.jupe(&j);
+                }
+            }
+            if !jupes.vide() {
+                let (mesh, transform) = recentrer(jupes.maillage());
+                let e = ajouter(
+                    &mut commands,
+                    Partie::Bati,
+                    mesh,
+                    surfaces.beton.clone(),
+                    COUCHE_3D,
+                );
+                let portee = VisibilityRange {
+                    start_margin: 0.0..0.0,
+                    end_margin: (super::modeles::PORTEE_MODELE_M - 200.0)..super::modeles::PORTEE_MODELE_M,
+                    use_aabb: true,
+                };
+                commands.entity(e).insert((*case, transform, portee));
             }
             for (modele, (plan, toits, murs)) in lots.into_iter().enumerate() {
                 if !plan.vide() {
@@ -556,10 +606,11 @@ fn bloc(
     toits: &mut Tampon,
     murs: &mut Tampon,
     b: &mcf_carte::Batiment,
+    assise: Option<&Assise>,
     terrain: &Relief,
     en_3d: bool,
 ) {
-    let Some(g) = monde_rendu::bati::geometrie_bloc(b, terrain) else {
+    let Some(g) = monde_rendu::bati::geometrie_bloc_assise(b, assise, terrain) else {
         return;
     };
     plan.ajouter(&g.toit, lin([150, 140, 132], 1.0));
