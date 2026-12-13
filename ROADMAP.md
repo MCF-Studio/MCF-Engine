@@ -164,6 +164,10 @@ Protocole complet, scènes, paliers et seuils : [`mcf/docs/bancs-essai.md`](mcf/
 - **Test B — réseau** : serveur dédié headless + 32 → 256 bots, réseau dégradé simulé ; `lightyear` contre
   `bevy_replicon` + `renet` ; comparaison avec le réseau actuel du jeu Godot.
 
+**2026-12-13 — Test A** : rues exportées en `roads` par cellule, manifeste v2. Les deux paliers ont été
+générés en `bench-release`. Raccords vérifiés pour quatre tailles de cellule, 11 tests du générateur réussis.
+Le chargement et la comparaison graphique restent à faire.
+
 **État (2026-11-18)** : générateur déterministe de la grosse carte (`cargo big-map`) fait et testé, détail dans
 `bancs-essai.md`. Suivant : terrain, chargeur Bevy des calques + modèles mid poly, parcours caméra du test A.
 À fixer par Aroun : la machine de référence (et une config « joueur moyen » si disponible).
@@ -340,6 +344,14 @@ le terrain** en repeignant un revêtement par-dessus un autre (bascule texel par
 terrain selon la couverture). Coût mesuré (RTX 3070, écran plein de peinture) : 7,3 ms par image contre 7,1 ms sur
 l'herbe (médianes). Reste : brancher `Peinture::adherence` dans le sol réel des véhicules (étape 2 de
 `mcf_vehicule`) et les sons de pas.
+
+**Voirie (2026-12-13)** — Enrobé fin sans fissures sur les chaussées en bitume, en coordonnées monde.
+Le pinceau conserve son ancien bitume. Les bords communs de même surface sont soudés sur les coudes et
+aux carrefours, trottoirs compris. Les limites de chaque triangle bornent le fondu des lignes blanches
+avec une marge liée au pixel. Tests sur les coupes d’un coude, d’un angle droit et d’un T.
+Contrôle GPU isolé sur RTX 3060 Ti, Vulkan, avec les triangles d’un T oblique et les fonctions du shader
+`lire_routes` et `enrobe_fin` : couverture complète sur les échantillons de l’axe principal aux neuf
+orientations testées, de 0 à 180°. Rendu complet sous la météo du jeu et coût GPU à vérifier.
 
 **Routes peintes (2026-12-04)** : tracés et courbes conservés, chaussées / carrefours / lignes dessinés dans le
 matériau du terrain, suppression des maillages routiers et du terrassement automatique. Revêtement par tronçon,

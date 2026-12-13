@@ -49,7 +49,13 @@ fn lire_routes(position: vec2<f32>, pixel_dx: vec2<f32>, pixel_dy: vec2<f32>, di
         if (couverture <= 0.0) { continue; }
         let code = u32(a.w);
         if (code == 9u) {
-            r.blanc = max(r.blanc,couverture);
+            // Sur un triangle très effilé, le fondu du bord long peut dépasser
+            // la pointe de plusieurs mètres le long de la diagonale interne.
+            let bornes = routes[triangles + id * 4u + 3u];
+            let marge = clamp((abs(pixel_dx) + abs(pixel_dy)) * 0.5, vec2<f32>(0.001), vec2<f32>(0.5));
+            if (all(p >= bornes.xy - marge) && all(p <= bornes.zw + marge)) {
+                r.blanc = max(r.blanc,couverture);
+            }
         } else if (code == r.surface && priorite >= 0.0) {
             r.part = max(r.part,couverture);
             priorite = max(priorite,b.w);
