@@ -1325,7 +1325,7 @@ mod tests {
     #[test]
     fn materiau_recoit_sa_copie_de_l_image_partagee() {
         use bevy::render::render_resource::{Extent3d, TextureDimension};
-        let image = |format| {
+        let image = |format, pixel: &[u8]| {
             Image::new_fill(
                 Extent3d {
                     width: 8,
@@ -1333,15 +1333,15 @@ mod tests {
                     depth_or_array_layers: 1,
                 },
                 TextureDimension::D2,
-                &[200, 150, 100, 255],
+                pixel,
                 format,
                 RenderAssetUsages::MAIN_WORLD,
             )
         };
         let mut images = Assets::<Image>::default();
         let mut materials = Assets::<StandardMaterial>::default();
-        let source = images.add(image(TextureFormat::Rgba8UnormSrgb));
-        let refusee = images.add(image(TextureFormat::Rgba16Unorm));
+        let source = images.add(image(TextureFormat::Rgba8UnormSrgb, &[200, 150, 100, 255]));
+        let refusee = images.add(image(TextureFormat::Rgba16Unorm, &[0; 8]));
         let absente: Handle<Image> = Handle::default();
         let mat = materials.add(StandardMaterial {
             base_color_texture: Some(source.clone()),
