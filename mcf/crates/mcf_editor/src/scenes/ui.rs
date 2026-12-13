@@ -1,7 +1,7 @@
 //! Interface egui de l'éditeur de scènes : barre du haut, liste des scènes, hiérarchie (glisser pour reparenter),
 //! inspecteur, fenêtres de choix (modèle de la bibliothèque, prefab), confirmations.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
@@ -17,6 +17,7 @@ use mcf_scene::{
 use super::document::Document;
 use super::vue::libelle_lumiere;
 use super::{CameraEditeur, Editeur, ZoneVue};
+use crate::hierarchie::{Hierarchie, Ligne};
 use crate::{icones, theme};
 
 /// Pour quoi la fenêtre de choix de modèle est ouverte.
@@ -59,7 +60,7 @@ pub struct EtatUi {
     filtre_scenes: String,
     section: usize,
     famille: usize,
-    replies: HashSet<IdEntite>,
+    arbre: Hierarchie,
     nouveau_param: HashMap<usize, (String, TypeValeur)>,
 }
 
@@ -662,14 +663,18 @@ fn hierarchie(ui: &mut egui::Ui, ed: &mut Editeur) {
     if let Some(e) = &ed.doc.erreur_dependances {
         theme::message(ui, theme::Sens::Erreur, format!("Prefabs : {e}"));
     }
+    let arbre = &mut ed.ui.arbre;
+    arbre.preparer(
+        ui,
+        ed.doc.ouverte.as_deref(),
+        ed.doc.generation,
+        &ed.doc.scene.entites,
+        &mut ed.doc.selection,
+    );
     let doc = &ed.doc;
-    let mut enfants: HashMap<Option<IdEntite>, Vec<usize>> = HashMap::new();
-    for (i, e) in doc.scene.entites.iter().enumerate() {
-        enfants.entry(e.parent).or_default().push(i);
-    }
     let mut actions = Vec::new();
     egui::ScrollArea::vertical()
-        .id_salt("hierarchie")
+        .id_salt(("scenes_hierarchie", arbre.filtree()))
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
@@ -688,8 +693,12 @@ fn hierarchie(ui: &mut egui::Ui, ed: &mut Editeur) {
                     "« Ajouter » dans la barre du haut.",
                 );
             }
-            for &i in enfants.get(&None).map(Vec::as_slice).unwrap_or(&[]) {
-                ligne(ui, doc, &enfants, i, 0, &ed.ui.replies, &mut actions);
+            for l in &arbre.lignes {
+                let id = doc.scene.entites[l.indice].id;
+                let rangee = ui.push_id(id.0, |ui| ligne(ui, doc, l, &mut actions));
+                if arbre.centrer == Some(id) {
+                    rangee.response.scroll_to_me(Some(egui::Align::Center));
+                }
             }
             // Dépôt hors de toute ligne : retour à la racine.
             let reste = ui.allocate_response(
@@ -723,11 +732,7 @@ fn hierarchie(ui: &mut egui::Ui, ed: &mut Editeur) {
                 ed.doc.selection = Some(id);
                 ed.doc.dupliquer_selection();
             }
-            Action::Replier(id) => {
-                if !ed.ui.replies.remove(&id) {
-                    ed.ui.replies.insert(id);
-                }
-            }
+            Action::Replier(id) => arbre.basculer(id),
             Action::OuvrirSource(id) => {
                 if ed.doc.modifie {
                     ed.ui.confirmation = Some(Confirmation::Ouvrir(id));
@@ -739,23 +744,15 @@ fn hierarchie(ui: &mut egui::Ui, ed: &mut Editeur) {
     }
 }
 
-fn ligne(
-    ui: &mut egui::Ui,
-    doc: &Document,
-    enfants: &HashMap<Option<IdEntite>, Vec<usize>>,
-    i: usize,
-    profondeur: usize,
-    replies: &HashSet<IdEntite>,
-    actions: &mut Vec<Action>,
-) {
-    let e = &doc.scene.entites[i];
-    let sous = enfants.get(&Some(e.id)).map(Vec::as_slice).unwrap_or(&[]);
-    let replie = replies.contains(&e.id);
+fn ligne(ui: &mut egui::Ui, doc: &Document, l: &Ligne, actions: &mut Vec<Action>) {
+    let e = &doc.scene.entites[l.indice];
+    let profondeur = l.profondeur;
+    let replie = l.replie;
     let choisie = doc.selection == Some(e.id);
     let rangee = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         ui.add_space(profondeur as f32 * RETRAIT);
-        if sous.is_empty() {
+        if !l.repliable {
             ui.add_space(18.0);
         } else {
             let chevron = if replie {
@@ -782,7 +779,9 @@ fn ligne(
         } else {
             theme::couleur::TEXTE_FAIBLE
         };
-        let couleur_nom = if e.visible {
+        let couleur_nom = if l.resultat {
+            theme::couleur::ACCENT_CLAIR
+        } else if e.visible {
             theme::couleur::TEXTE
         } else {
             theme::couleur::TEXTE_FAIBLE
@@ -875,11 +874,6 @@ fn ligne(
             [egui::pos2(x, rect.top() - 1.0), egui::pos2(x, rect.bottom())],
             egui::Stroke::new(1.0, theme::couleur::BORD_FORT),
         );
-    }
-    if !replie {
-        for &j in sous {
-            ligne(ui, doc, enfants, j, profondeur + 1, replies, actions);
-        }
     }
 }
 

@@ -89,6 +89,19 @@ Dans l’inspecteur d’une route, **+ Point final** et **− Point final** modi
 | `cargo editor-profil -- <dossier>` | Éditeur profilé en direct dans **Tracy** (voir « Profiler ») |
 | `cargo editor-trace -- <dossier>` | Éditeur qui écrit une trace `trace-<horodatage>.json`, à ouvrir dans https://ui.perfetto.dev |
 
+### Retrouver un élément dans Scènes ou Interfaces
+
+Ouvrir un document, puis **Ctrl+F** dans l’éditeur. Les mots se combinent dans n’importe quel ordre,
+sans tenir compte des majuscules ni des accents français. La recherche porte sur le document ouvert.
+
+- **Scènes** — saisir `lumiere spot`, un nom de modèle, un prefab, un groupe d’apparition ou un comportement.
+- **Interfaces** — saisir `bouton creer`, un nom d’action, un texte affiché, une image ou un titre d’onglet.
+
+Les résultats sont en couleur et leurs parents restent affichés. **Entrée** et **Maj+Entrée** passent
+au résultat suivant ou précédent. Dans le champ, **Échap** efface le filtre et retrouve les branches
+repliées. Le bouton **cible** efface le filtre et ouvre uniquement le chemin de la sélection, y compris
+après un clic dans le canevas ou la vue 3D. Ces actions ne modifient pas le document.
+
 ### Profiler
 
 Chaque système (les nôtres et ceux de Bevy) et chaque étape du rendu sont mesurés image par image.

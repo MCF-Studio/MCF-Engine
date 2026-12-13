@@ -178,6 +178,7 @@ mod conception;
 mod icone;
 // Catalogue d'icônes : toutes ne servent pas encore.
 #[allow(dead_code)]
+mod hierarchie;
 mod icones;
 mod interfaces;
 mod moteur;
