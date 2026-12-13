@@ -21,7 +21,7 @@ use mcf_carte::relief::Relief;
 use mcf_carte::{Batiment, Fiche, Id, ModelePose};
 use mcf_geo::P2;
 
-use crate::fondations::{Jupe, escaliers, jupe};
+use crate::fondations::{Jupe, escaliers, jupe, rampes};
 use crate::glb::{LimitesGlb, MaillageCol, MouvementGlb, PorteGlb};
 use crate::modeles::Modeles;
 use crate::monde::BlocId;
@@ -693,6 +693,21 @@ fn triangles_escaliers(
     }
 }
 
+/// Rampes aux portes de garage d'un bâtiment modélisé avec fondation (F4) : la géométrie du rendu ([`rampes`]),
+/// rampes montantes seulement (la rampe côté amont n'est pas encore dessinée). Assise refusée : aucune rampe.
+fn triangles_rampes(
+    a: &Assise,
+    portes: &[PorteCollision],
+    t: &Relief,
+    source: SourceSol,
+    aj: &mut Ajout<'_>,
+) -> Result<(), String> {
+    match rampes(&a.empreinte, a.y0, portes, |p| t.hauteur(p)) {
+        Some(r) => triangles_beton(&r.maillage, source, aj),
+        None => Ok(()),
+    }
+}
+
 /// Triangles d'un maillage de béton des fondations, normales du maillage.
 fn triangles_beton(j: &Jupe, source: SourceSol, aj: &mut Ajout<'_>) -> Result<(), String> {
     for tri in j.indices.as_chunks::<3>().0 {
@@ -1142,9 +1157,12 @@ impl Collisions {
             }
             if let Some(a) = assise {
                 triangles_jupe(a, terrain, source, &mut aj).map_err(err)?;
+                let portes = &c.portes[portes_du_batiment..];
                 if b.fondation.is_some_and(|f| f.escaliers) {
-                    let portes = &c.portes[portes_du_batiment..];
                     triangles_escaliers(a, portes, terrain, source, &mut aj).map_err(err)?;
+                }
+                if b.fondation.is_some_and(|f| f.rampes) {
+                    triangles_rampes(a, portes, terrain, source, &mut aj).map_err(err)?;
                 }
             }
         }
@@ -2154,6 +2172,71 @@ mod tests {
         let sans_escalier = construire(&batiments, &assises);
         assert_eq!(
             sans_escalier.nb_triangles(),
+            sans.nb_triangles() + jupe_seule.triangles()
+        );
+    }
+
+    /// F4 : la porte de « piece » devenue volet roulant reçoit la rampe du rendu ([`rampes`]), pas d'escalier ;
+    /// `rampes: false` la retire.
+    #[test]
+    fn fondation_rampe_devant_le_garage() {
+        let t = terrain();
+        let mut batiments = batiments_modeles();
+        let (f, m) = modeles_test().fiche("piece").expect("fiche").clone();
+        let mut m = (*m).clone();
+        m.portes[0].mouvement = MouvementGlb::Enroulement {
+            axe: [1.0, 0.0, 0.0],
+            echelle: 0.1,
+        };
+        let modeles = Modeles::depuis(BTreeMap::from([("piece".to_string(), (f, Arc::new(m)))]));
+        batiments.retain(|id, _| *id == Id(20));
+        let b = batiments.get_mut(&Id(20)).expect("bâtiment");
+        b.fondation = Some(mcf_carte::Fondation::JUPE);
+        // Dalle 2 m au-dessus de la pose sans fondation : seuil du garage au-dessus du terrain (côté aval).
+        let y0 = t.hauteur(b.centre()) + b.decalage_y_m + 2.0;
+        let assise = Assise {
+            y0,
+            empreinte: b.empreinte.clone(),
+        };
+        let jupe_seule = jupe(&assise.empreinte, y0, |p| t.hauteur(p)).expect("jupe");
+        let assises = BTreeMap::from([(Id(20), assise.clone())]);
+        let construire = |batiments: &BTreeMap<Id, Batiment>, a: &BTreeMap<Id, Assise>| {
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                batiments,
+                a,
+                Some(&modeles),
+                &Limites::default(),
+            )
+            .expect("index")
+        };
+        let sans = construire(&batiments, &BTreeMap::new());
+        let avec = construire(&batiments, &assises);
+        let portes: Vec<&PorteCollision> = avec.portes().iter().filter(|p| p.batiment == Id(20)).collect();
+        assert_eq!(portes.len(), 1);
+        assert!(crate::fondations::porte_de_garage(portes[0]));
+        let e =
+            escaliers(&assise.empreinte, y0, portes.iter().copied(), |p| t.hauteur(p)).expect("escaliers");
+        assert!(e.marches.is_empty(), "un garage n'a pas d'escalier");
+        let r = rampes(&assise.empreinte, y0, portes.iter().copied(), |p| t.hauteur(p)).expect("rampes");
+        assert_eq!(r.rampes.len(), 1, "une rampe devant le garage");
+        assert!(!r.rampes[0].amont && r.maillage.triangles() > 0, "{:?}", r.rampes);
+        assert_eq!(
+            avec.nb_triangles(),
+            sans.nb_triangles() + jupe_seule.triangles() + r.maillage.triangles()
+        );
+        // Rampes refusées dans la fondation : la jupe seule.
+        let b = batiments.get_mut(&Id(20)).expect("bâtiment");
+        b.fondation = Some(mcf_carte::Fondation {
+            rampes: false,
+            ..mcf_carte::Fondation::JUPE
+        });
+        let sans_rampe = construire(&batiments, &assises);
+        assert_eq!(
+            sans_rampe.nb_triangles(),
             sans.nb_triangles() + jupe_seule.triangles()
         );
     }

@@ -1,6 +1,19 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-13, ≈ 5 h, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-13, F4, heure du PC)
 
-## 2026-12-13, 5 h — F3 fusionnée (#223, de4d2e103) ; F3 b en PR (À LIRE EN PREMIER)
+## 2026-12-13 — F4 (rampes aux portes de garage) en PR (À LIRE EN PREMIER)
+
+- **#224 F3 b fusionnée** (merge commit **5978c42ea**), CI verte. Exe d'Aroun posé sur 5978c42ea au créneau de
+  Boss : SHA-256 `2F37DD37…0EAC7D`, ancien « MCF Engine avant fondations F3 b 2026-12-13-042241.exe ». Créneau rendu,
+  CR envoyé.
+- **Décision de Boss (13/12)** : continuer sans attendre son signal, F4 puis F5, une PR par étape, CI verte, CR à
+  Boss après chaque fusion.
+- **F4** (branche `bati/fondations-f4`, worktree `G:\MCF-Engine-wt\fondations-f2`) : `mcf_monde::fondations::rampes`,
+  rendu du jeu, collisions, vue 3D et inspecteur de l'éditeur. Écrit sans cargo local : la CI est la preuve.
+- **Reste F4 b** : la rampe descendante côté amont est calculée mais pas dessinée (le terrain final de `mcf_carte`
+  ne connaît pas les portes). Détail : spec, section F4.
+- Prochaine action : CI verte, fusion, CR à Boss ; puis F5 (talus).
+
+## 2026-12-13, 5 h — F3 fusionnée (#223, de4d2e103) ; F3 b fusionnée ensuite (#224, 5978c42ea)
 
 - **#223 F3 fusionnée** (merge commit **de4d2e103**), CI verte.
 - **Décision de Boss (13/12, après #223)** : continuer sans attendre son signal, F3 b puis F4 puis F5, une PR par

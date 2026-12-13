@@ -492,11 +492,15 @@ fn reconstruire(
                 {
                     jupes.jupe(&j);
                 }
-                // Escaliers aux portes (F3 b) : même géométrie que le jeu et que la promenade (collisions).
-                if let Some(id) = ids.and_then(|v| v.get(k))
-                    && let Some(e) = super::fondations::escaliers(*id, b, assise, &d.terrain, &catalogue)
-                {
-                    jupes.jupe(&e.maillage);
+                // Escaliers aux portes (F3 b) et rampes (F4) : même géométrie que le jeu et que la promenade (collisions).
+                if let Some(id) = ids.and_then(|v| v.get(k)) {
+                    if let Some(e) = super::fondations::escaliers(*id, b, assise, &d.terrain, &catalogue) {
+                        jupes.jupe(&e.maillage);
+                    }
+                    // Rampes aux portes de garage (F4) : montantes seulement, comme le jeu.
+                    if let Some(r) = super::fondations::rampes(*id, b, assise, &d.terrain, &catalogue) {
+                        jupes.jupe(&r.maillage);
+                    }
                 }
             }
             if !jupes.vide() {
