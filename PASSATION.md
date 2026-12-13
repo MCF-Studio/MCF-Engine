@@ -12,6 +12,9 @@
   2e passage : tout vert.
 - Prochaine action : S1 b sur une branche neuve depuis origin/main (œil des routes et de la peinture
   du sol : masque dans les shaders du Plan et du terrain, `mcf_meteo` / `mcf_monde`).
+- Décisions de Boss (14/12 0 h 45) : S1 b puis S1 c. Exe d'Aroun : UN build quand S1 b est fusionnée (S1 a + S1 b
+  ensemble), créneau à demander à Boss à ce moment. #204 (pluie de nuit) : reste en brouillon, reprise après S1 à S4
+  (ambiance = consigne permanente).
 - Pièges : Lotir n'est pas bloqué par le cadenas du bâti (spec : outils de création non bloqués) ; la sélection
   déjà faite reste quand on verrouille, mais son gizmo ne se saisit plus.
 
