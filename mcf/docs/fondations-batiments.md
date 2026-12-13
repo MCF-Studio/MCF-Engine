@@ -349,6 +349,22 @@ vue 3D et bilan de l'éditeur (une seule source).
 - **Escalier et rampe** : ils partent toujours de l'arête (entaille du talus). Le palier de l'escalier et une dalle au seuil du garage vont jusqu'à la porte.
 - **Béton** : nouveau rôle de texture `fondation` = Concrete Wall 009 (Poly Haven, CC0), répété tous les 3 m comme la façade. Avant, le rôle était `sol/beton` (dalles de la peinture du sol).
 
+### Portes extérieures par la fiche (Engine, 2026-12-13, C-2026-12-13-E7)
+
+- **Donnée** : champ optionnel `portes_exterieures` de la fiche du catalogue (`mcf_carte::catalogue::Fiche`) :
+  noms des nœuds de portes (`PorteCollision::noeud`, le nœud animable) toujours en façade. Bornes : 8 noms au plus
+  (`MAX_PORTES_EXTERIEURES`, = `PORTES_ESCALIER_MAX`), 1 à 128 caractères, aucun caractère de contrôle. Absent : rien
+  ne change, rien n'est écrit.
+- **Effet** (`escaliers_ext`, `rampes_ext`, `couloirs_rampes_ext`) : une porte nommée est en façade quelle que soit sa
+  distance à l'arête la plus proche (pas de garde « parallèle à l'arête ») ; son palier ou sa dalle va jusqu'à elle.
+  Les autres règles restent : garage ou non, rez-de-chaussée, valeurs finies, 8 portes au plus. Pas de nouvelle
+  limite de distance.
+- **Station-service** : `GasStation_Door_02` (porte arrière) est à 2,125 m de l'arête arrière, sous le débord du toit.
+  Elle reçoit maintenant un escalier. Test `station_porte_exterieure_par_la_fiche` (valeurs lues dans le `.glb`).
+- **Contrat avec le jeu** : `PorteCollision` ne change pas (le jeu la construit en littéral). Les fonctions sans
+  `_ext` restent, avec une liste vide. Le rendu, les collisions et les couloirs du moteur lisent la liste de la fiche :
+  éditeur, jeu et serveur donnent la même géométrie.
+
 ## F4 b : rampes côté amont dans le terrain final (spec, Engine, 2026-12-13 ; à faire juste après F5)
 
 ### Fait (Engine, 2026-12-13, branche `bati/fondations-f4b`)

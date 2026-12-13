@@ -21,7 +21,9 @@ use mcf_carte::relief::Relief;
 use mcf_carte::{Batiment, Fiche, Fondation, Id, ModelePose};
 use mcf_geo::P2;
 
-use crate::fondations::{CouloirRampe, Jupe, couloirs_rampes, escaliers, passages, rampes, socle};
+use crate::fondations::{
+    CouloirRampe, Jupe, couloirs_rampes_ext, escaliers_ext, passages, rampes_ext, socle,
+};
 use crate::glb::{LimitesGlb, MaillageCol, MouvementGlb, PorteGlb};
 use crate::modeles::Modeles;
 use crate::monde::BlocId;
@@ -676,12 +678,14 @@ fn triangles_bati(
 /// - Rampes aux portes de garage (F4, [`rampes`]) si `f.rampes` : montantes et côté amont creusées (`couloirs` :
 ///   couloirs creusés du bâtiment, F4 b).
 ///
-/// `portes` : portes du bâtiment (coordonnées du monde). Assise refusée (nombre non fini, aire nulle, pente hors
+/// `portes` : portes du bâtiment (coordonnées du monde) ; `exterieurs` : portes extérieures de sa fiche
+/// (`Fiche::portes_exterieures`). Assise refusée (nombre non fini, aire nulle, pente hors
 /// bornes) : aucun béton, comme le rendu.
 fn triangles_fondation(
     a: &Assise,
     f: Option<&Fondation>,
     portes: &[PorteCollision],
+    exterieurs: &[String],
     couloirs: &[CouloirRampe],
     t: &Relief,
     source: SourceSol,
@@ -689,12 +693,12 @@ fn triangles_fondation(
 ) -> Result<(), String> {
     let terrain = |p: P2| t.hauteur(p);
     let e = if f.is_some_and(|f| f.escaliers) {
-        escaliers(&a.empreinte, a.y0, portes, terrain)
+        escaliers_ext(&a.empreinte, a.y0, portes, exterieurs, terrain)
     } else {
         None
     };
     let r = if f.is_some_and(|f| f.rampes) {
-        rampes(&a.empreinte, a.y0, portes, terrain, couloirs)
+        rampes_ext(&a.empreinte, a.y0, portes, exterieurs, terrain, couloirs)
     } else {
         None
     };
@@ -710,7 +714,7 @@ fn triangles_fondation(
 
 /// Couloirs des rampes côté amont de chaque bâtiment modélisé avec fondation et rampes (F4 b), sur le relief source
 /// `source` : mêmes portes que les collisions (même pose, mêmes identifiants), même fonction que l'éditeur
-/// ([`couloirs_rampes`]). Résultat pour `Carte::fixer_couloirs`. Un bâtiment sans modèle chargé, sans `-col` fixe
+/// ([`crate::fondations::couloirs_rampes`]). Résultat pour `Carte::fixer_couloirs`. Un bâtiment sans modèle chargé, sans `-col` fixe
 /// (bloc plein, sans portes) ou sans assise n'a aucun couloir.
 pub(crate) fn couloirs_batiments(
     batiments: &BTreeMap<Id, Batiment>,
@@ -733,7 +737,8 @@ pub(crate) fn couloirs_batiments(
             continue;
         }
         let portes = poser_portes(&Pose::de(m, fiche, b, Some(a), source), &modele.portes, *id);
-        if let Some(c) = couloirs_rampes(&a.empreinte, a.y0, &portes, |p| source.hauteur(p))
+        let ext = &fiche.portes_exterieures;
+        if let Some(c) = couloirs_rampes_ext(&a.empreinte, a.y0, &portes, ext, |p| source.hauteur(p))
             && !c.is_empty()
         {
             r.insert(*id, c);
@@ -1224,6 +1229,7 @@ impl Collisions {
                     a,
                     b.fondation.as_ref(),
                     portes,
+                    &fiche.portes_exterieures,
                     couloirs,
                     terrain,
                     source,
@@ -1533,7 +1539,7 @@ impl Collisions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fondations::jupe;
+    use crate::fondations::{escaliers, jupe, rampes};
     use mcf_carte::paysage::Grotte;
     use mcf_carte::{Famille, Origine};
 
@@ -1916,6 +1922,7 @@ mod tests {
             profondeur_m: 10.0,
             hauteur_m: 3.0,
             centre_m: centre,
+            portes_exterieures: Vec::new(),
         }
     }
 

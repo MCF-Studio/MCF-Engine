@@ -40,7 +40,7 @@ use mcf_carte::{Batiment, Famille, Fiche, Id, ModelePose, ObjetDecor};
 use mcf_geo::{Maillage, P2, polygone};
 
 use crate::distances::{Categorie, Distances, FIN_DECOR_MAX_M, PIXELS_FIN_DEFAUT, bandes, fin_a_l_ecran};
-use crate::fondations::{Jupe, escaliers, passages, rampes, socle};
+use crate::fondations::{Jupe, escaliers_ext, passages, rampes_ext, socle};
 
 use super::lod_auto::{DemandeLod, McfLodAutoPlugin, ReglagesLod};
 use super::mipmaps_modeles::{DossiersModeles, McfMipmapsModelesPlugin};
@@ -795,14 +795,20 @@ fn construire(
             if modele && let Some(a) = assise {
                 let portes = || portes_par_batiment.get(&id).into_iter().flatten().copied();
                 let terrain = |p: P2| relief.hauteur(p);
+                // Portes extérieures de la fiche (porte en retrait de plus de 2 m), comme la collision.
+                let ext = b
+                    .modele
+                    .as_ref()
+                    .and_then(|mp| m.fiche(&mp.fiche))
+                    .map_or(&[][..], |f| f.portes_exterieures.as_slice());
                 let e = if b.fondation.is_some_and(|f| f.escaliers) {
-                    escaliers(&a.empreinte, a.y0, portes(), terrain)
+                    escaliers_ext(&a.empreinte, a.y0, portes(), ext, terrain)
                 } else {
                     None
                 };
                 // Rampes aux portes de garage (F4) : montantes et amont creusées (F4 b), comme la collision.
                 let r = if b.fondation.is_some_and(|f| f.rampes) {
-                    rampes(&a.empreinte, a.y0, portes(), terrain, m.couloirs(id))
+                    rampes_ext(&a.empreinte, a.y0, portes(), ext, terrain, m.couloirs(id))
                 } else {
                     None
                 };

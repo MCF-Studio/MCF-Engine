@@ -65,6 +65,9 @@
       "centre_m": [
         0.0,
         -2.0
+      ],
+      "portes_exterieures": [
+        "GasStation_Door_02"
       ]
     },
     {

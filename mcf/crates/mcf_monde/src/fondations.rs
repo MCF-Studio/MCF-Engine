@@ -852,7 +852,17 @@ struct PorteFacade {
 /// Porte `p` du bâtiment d'empreinte `e` (aire signée de signe `signe`) et de dalle `y0`, si elle reçoit un
 /// escalier (`garage` faux) ou une rampe (`garage` vrai) possible : garage ou non selon `garage`, valeurs finies,
 /// au rez-de-chaussée, en façade.
-fn porte_facade(p: &PorteCollision, e: &[P2], signe: f64, y0: f64, garage: bool) -> Option<PorteFacade> {
+///
+/// `forcee` : porte extérieure par la fiche du modèle (`Fiche::portes_exterieures`) ; elle est en façade quelle
+/// que soit sa distance à l'arête la plus proche, et son palier va jusqu'à elle.
+fn porte_facade(
+    p: &PorteCollision,
+    e: &[P2],
+    signe: f64,
+    y0: f64,
+    garage: bool,
+    forcee: bool,
+) -> Option<PorteFacade> {
     let o = &p.obb;
     let finie = o
         .centre
@@ -873,7 +883,7 @@ fn porte_facade(p: &PorteCollision, e: &[P2], signe: f64, y0: f64, garage: bool)
     let (k, dist) = (0..n_ar)
         .map(|k| (k, distance_segment(c, e[k], e[(k + 1) % n_ar])))
         .min_by(|a, b| a.1.total_cmp(&b.1))?;
-    if dist > DISTANCE_FACADE_MAX_M {
+    if dist > DISTANCE_FACADE_MAX_M && !forcee {
         return None;
     }
     let (a, b) = (e[k], e[(k + 1) % n_ar]);
@@ -890,10 +900,12 @@ fn porte_facade(p: &PorteCollision, e: &[P2], signe: f64, y0: f64, garage: bool)
             .sum::<f64>()
     };
     let largeur = etendue(t);
-    if dist > DISTANCE_FACADE_SURE_M && etendue(n) >= largeur {
+    if dist > DISTANCE_FACADE_SURE_M && etendue(n) >= largeur && !forcee {
         return None;
     }
-    let retrait = ((depart[0] - c[0]) * n[0] + (depart[1] - c[1]) * n[1]).clamp(0.0, DISTANCE_FACADE_MAX_M);
+    // Retrait borné par la distance à l'arête (porte forcée), sinon par la règle de façade.
+    let retrait_max = if forcee { dist } else { DISTANCE_FACADE_MAX_M };
+    let retrait = ((depart[0] - c[0]) * n[0] + (depart[1] - c[1]) * n[1]).clamp(0.0, retrait_max);
     Some(PorteFacade {
         depart,
         n,
@@ -926,13 +938,32 @@ pub fn escaliers<'a>(
     portes: impl IntoIterator<Item = &'a PorteCollision>,
     terrain: impl Fn(P2) -> f64,
 ) -> Option<Escaliers> {
+    escaliers_ext(empreinte, y0, portes, &[], terrain)
+}
+
+/// [`escaliers`], avec `exterieurs` : noms de nœuds ([`PorteCollision::noeud`]) des portes toujours en façade
+/// (`Fiche::portes_exterieures` du modèle : porte en retrait de plus de [`DISTANCE_FACADE_MAX_M`]). Les autres
+/// règles (garage, rez-de-chaussée, valeurs finies, nombre de portes) ne changent pas.
+pub fn escaliers_ext<'a>(
+    empreinte: &[P2],
+    y0: f64,
+    portes: impl IntoIterator<Item = &'a PorteCollision>,
+    exterieurs: &[String],
+    terrain: impl Fn(P2) -> f64,
+) -> Option<Escaliers> {
     if !empreinte_valide(empreinte, y0) {
         return None;
     }
     let signe = polygone::aire_signee(empreinte).signum();
     let mut candidates: Vec<(&str, PorteFacade)> = portes
         .into_iter()
-        .filter_map(|p| Some((p.id.as_str(), porte_facade(p, empreinte, signe, y0, false)?)))
+        .filter_map(|p| {
+            let forcee = exterieur(p, exterieurs);
+            Some((
+                p.id.as_str(),
+                porte_facade(p, empreinte, signe, y0, false, forcee)?,
+            ))
+        })
         .collect();
     candidates.sort_by(|a, b| a.0.cmp(b.0));
     candidates.truncate(PORTES_ESCALIER_MAX);
@@ -1167,15 +1198,27 @@ fn garages<'a>(
     empreinte: &[P2],
     y0: f64,
     portes: impl IntoIterator<Item = &'a PorteCollision>,
+    exterieurs: &[String],
 ) -> Vec<PorteFacade> {
     let signe = polygone::aire_signee(empreinte).signum();
     let mut candidates: Vec<(&str, PorteFacade)> = portes
         .into_iter()
-        .filter_map(|p| Some((p.id.as_str(), porte_facade(p, empreinte, signe, y0, true)?)))
+        .filter_map(|p| {
+            let forcee = exterieur(p, exterieurs);
+            Some((
+                p.id.as_str(),
+                porte_facade(p, empreinte, signe, y0, true, forcee)?,
+            ))
+        })
         .collect();
     candidates.sort_by(|a, b| a.0.cmp(b.0));
     candidates.truncate(PORTES_ESCALIER_MAX);
     candidates.into_iter().map(|(_, p)| p).collect()
+}
+
+/// La porte `p` est dans la liste `exterieurs` (noms de nœuds) : porte extérieure par la fiche du modèle.
+fn exterieur(p: &PorteCollision, exterieurs: &[String]) -> bool {
+    exterieurs.contains(&p.noeud)
 }
 
 /// Point à `le_long` m de la façade et `travers` m le long de l'arête, depuis le départ de la porte `p`.
@@ -1263,11 +1306,22 @@ pub fn couloirs_rampes<'a>(
     portes: impl IntoIterator<Item = &'a PorteCollision>,
     source: impl Fn(P2) -> f64,
 ) -> Option<Vec<CouloirRampe>> {
+    couloirs_rampes_ext(empreinte, y0, portes, &[], source)
+}
+
+/// [`couloirs_rampes`], avec les portes extérieures `exterieurs` de la fiche (comme [`escaliers_ext`]).
+pub fn couloirs_rampes_ext<'a>(
+    empreinte: &[P2],
+    y0: f64,
+    portes: impl IntoIterator<Item = &'a PorteCollision>,
+    exterieurs: &[String],
+    source: impl Fn(P2) -> f64,
+) -> Option<Vec<CouloirRampe>> {
     if !empreinte_valide(empreinte, y0) {
         return None;
     }
     let mut r = Vec::new();
-    for p in garages(empreinte, y0, portes) {
+    for p in garages(empreinte, y0, portes, exterieurs) {
         if let Some((longueur, pente, true, coupee)) = rampe_porte(&p, &source)? {
             r.push(CouloirRampe {
                 depart: p.depart,
@@ -1309,11 +1363,23 @@ pub fn rampes<'a>(
     terrain: impl Fn(P2) -> f64,
     couloirs: &[CouloirRampe],
 ) -> Option<Rampes> {
+    rampes_ext(empreinte, y0, portes, &[], terrain, couloirs)
+}
+
+/// [`rampes`], avec les portes extérieures `exterieurs` de la fiche (comme [`escaliers_ext`]).
+pub fn rampes_ext<'a>(
+    empreinte: &[P2],
+    y0: f64,
+    portes: impl IntoIterator<Item = &'a PorteCollision>,
+    exterieurs: &[String],
+    terrain: impl Fn(P2) -> f64,
+    couloirs: &[CouloirRampe],
+) -> Option<Rampes> {
     if !empreinte_valide(empreinte, y0) {
         return None;
     }
     let mut r = Rampes::default();
-    for p in garages(empreinte, y0, portes) {
+    for p in garages(empreinte, y0, portes, exterieurs) {
         let couloir = couloirs
             .iter()
             .find(|c| c.depart == p.depart && c.n == p.n && c.seuil == p.seuil);
@@ -2101,6 +2167,100 @@ mod tests {
                 n[1] == 1.0 && (f64::from(q[2]) - 3.88).abs() < 1e-4 && (f64::from(q[1]) - 0.15).abs() < 1e-4
             });
         assert!(dalle, "dalle au seuil contre le rideau");
+    }
+
+    /// Station-service du catalogue (valeurs lues dans `GasStation.glb`, modèle à l'origine, cap 0) : empreinte =
+    /// centre (0 ; −2), 36 × 30 m ; porte arrière `GasStation_Door_02` (boîte de son `-col`) à 2,125 m de l'arête
+    /// arrière (z = −17), sous le débord du toit : au-delà de [`DISTANCE_FACADE_MAX_M`].
+    #[test]
+    fn station_porte_exterieure_par_la_fiche() {
+        let r = vec![[-18.0, -17.0], [18.0, -17.0], [18.0, 13.0], [-18.0, 13.0]];
+        let mut porte2 = porte("GasStation_Door_02", 5.501, -14.875, 0.19, false);
+        porte2.id = "e5e5e5e500000001/GasStation_Door_02".into();
+        porte2.obb.demi = [0.494, 1.07, 0.025];
+        porte2.obb.centre[1] = 0.19 + 1.07;
+        let ext = vec!["GasStation_Door_02".to_string()];
+        // Dalle à 0, terrain à −1,5 (bâtiment monté de 1,5 m, comme sur la copie de la carte).
+        let sans = escaliers(&r, 0.0, [&porte2], |_| -1.5).expect("escaliers");
+        assert!(
+            sans.marches.is_empty(),
+            "règle de façade seule : porte à 2,125 m refusée"
+        );
+        let e = escaliers_ext(&r, 0.0, [&porte2], &ext, |_| -1.5).expect("escaliers");
+        assert_eq!(e.marches.len(), 1, "porte extérieure par la fiche");
+        let pa = &e.passages[0];
+        assert!(
+            (pa.depart[1] + 17.0).abs() < 1e-9,
+            "départ sur l'arête arrière : {:?}",
+            pa.depart
+        );
+        assert!((pa.depart[0] - 5.501).abs() < 1e-9);
+        assert_eq!(pa.n, [0.0, -1.0]);
+        let (haut, bas) = y_extremes(&e.maillage);
+        assert!((haut - 0.19).abs() < 1e-4, "palier au seuil : {haut}");
+        assert!(bas <= -1.5 + HAUTEUR_MARCHE_MAX_M + 1e-6, "{bas}");
+        // Palier prolongé jusqu'à la porte (z = −14,875), au seuil : pas de bande à la dalle sous le débord.
+        let palier_contre_porte = e
+            .maillage
+            .positions
+            .iter()
+            .zip(&e.maillage.normales)
+            .any(|(q, n)| {
+                n[1] == 1.0
+                    && (f64::from(q[2]) + 14.875).abs() < 1e-4
+                    && (f64::from(q[1]) - 0.19).abs() < 1e-4
+            });
+        assert!(palier_contre_porte, "dessus du palier au seuil contre la porte");
+        let z_max = e
+            .maillage
+            .positions
+            .iter()
+            .map(|q| f64::from(q[2]))
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            (z_max + 14.875).abs() < 1e-4,
+            "rien au-delà de la porte : {z_max}"
+        );
+        // Une liste qui ne nomme pas la porte ne change rien ; une porte d'un autre nom n'est pas forcée.
+        let autre = vec!["GasStation_Door_01_L".to_string()];
+        assert_eq!(
+            escaliers_ext(&r, 0.0, [&porte2], &autre, |_| -1.5),
+            Some(sans.clone())
+        );
+        assert_eq!(escaliers_ext(&r, 0.0, [&porte2], &[], |_| -1.5), Some(sans));
+        // Les autres règles restent : une porte forcée à l'étage n'a pas d'escalier.
+        let mut etage = porte2.clone();
+        etage.obb.centre[1] += 3.0;
+        assert!(
+            escaliers_ext(&r, 0.0, [&etage], &ext, |_| -1.5)
+                .expect("escaliers")
+                .marches
+                .is_empty()
+        );
+    }
+
+    /// Porte de garage forcée (fiche) en retrait de 3 m : rampe montante et couloir côté amont, comme une porte en
+    /// façade ; sans la liste, rien.
+    #[test]
+    fn garage_exterieur_par_la_fiche() {
+        let r = rectangle(20.0, 12.0);
+        let mut g = garage("Garage_Fond", 10.0, 9.0, 100.6, false);
+        g.noeud = "Garage_Fond".into();
+        let ext = vec!["Garage_Fond".to_string()];
+        assert!(
+            rampes(&r, 100.6, [&g], |_| 100.0, &[])
+                .expect("rampes")
+                .rampes
+                .is_empty()
+        );
+        let e = rampes_ext(&r, 100.6, [&g], &ext, |_| 100.0, &[]).expect("rampes");
+        assert_eq!(e.rampes.len(), 1);
+        assert!(!e.rampes[0].amont);
+        // Terrain plus haut que le seuil : couloir côté amont seulement avec la liste.
+        assert_eq!(couloirs_rampes(&r, 100.6, [&g], |_| 101.2), Some(vec![]));
+        let c = couloirs_rampes_ext(&r, 100.6, [&g], &ext, |_| 101.2).expect("couloirs");
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].n, [0.0, 1.0]);
     }
 
     #[test]
