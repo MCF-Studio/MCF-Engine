@@ -21,7 +21,7 @@ use mcf_carte::relief::Relief;
 use mcf_carte::{Batiment, Fiche, Id, ModelePose};
 use mcf_geo::P2;
 
-use crate::fondations::jupe;
+use crate::fondations::{Jupe, escaliers, jupe};
 use crate::glb::{LimitesGlb, MaillageCol, MouvementGlb, PorteGlb};
 use crate::modeles::Modeles;
 use crate::monde::BlocId;
@@ -672,9 +672,29 @@ fn triangles_bati(
 /// Jupe d'un bâtiment modélisé avec fondation (F2 c) : la géométrie du rendu ([`jupe`]), normales vers l'extérieur.
 /// Assise refusée par [`jupe`] (nombre non fini, aire nulle) : aucune jupe, comme le rendu.
 fn triangles_jupe(a: &Assise, t: &Relief, source: SourceSol, aj: &mut Ajout<'_>) -> Result<(), String> {
-    let Some(j) = jupe(&a.empreinte, a.y0, |p| t.hauteur(p)) else {
-        return Ok(());
-    };
+    match jupe(&a.empreinte, a.y0, |p| t.hauteur(p)) {
+        Some(j) => triangles_beton(&j, source, aj),
+        None => Ok(()),
+    }
+}
+
+/// Escaliers aux portes d'un bâtiment modélisé avec fondation (F3) : la géométrie du rendu ([`escaliers`]), portes
+/// `portes` du bâtiment (coordonnées du monde). Assise refusée : aucun escalier, comme le rendu.
+fn triangles_escaliers(
+    a: &Assise,
+    portes: &[PorteCollision],
+    t: &Relief,
+    source: SourceSol,
+    aj: &mut Ajout<'_>,
+) -> Result<(), String> {
+    match escaliers(&a.empreinte, a.y0, portes, |p| t.hauteur(p)) {
+        Some(e) => triangles_beton(&e.maillage, source, aj),
+        None => Ok(()),
+    }
+}
+
+/// Triangles d'un maillage de béton des fondations, normales du maillage.
+fn triangles_beton(j: &Jupe, source: SourceSol, aj: &mut Ajout<'_>) -> Result<(), String> {
     for tri in j.indices.as_chunks::<3>().0 {
         let s = [0, 1, 2].map(|k| j.positions[tri[k] as usize].map(f64::from));
         let n = j.normales[tri[0] as usize].map(f64::from);
@@ -1061,6 +1081,7 @@ impl Collisions {
                 return Err(err(format!("plus de {} portes", limites.portes)));
             }
             let mut noms = BTreeSet::new();
+            let portes_du_batiment = c.portes.len();
             for p in &modele.portes {
                 let cle = if noms.insert(p.noeud.as_str()) {
                     format!("{id}/{}", p.noeud)
@@ -1093,6 +1114,10 @@ impl Collisions {
             }
             if let Some(a) = assise {
                 triangles_jupe(a, terrain, source, &mut aj).map_err(err)?;
+                if b.fondation.is_some_and(|f| f.escaliers) {
+                    let portes = &c.portes[portes_du_batiment..];
+                    triangles_escaliers(a, portes, terrain, source, &mut aj).map_err(err)?;
+                }
             }
         }
         c.nb_triangles = triangles.len();
@@ -2037,6 +2062,64 @@ mod tests {
         assert_eq!(
             bloc.nb_triangles(),
             construire(None, &BTreeMap::new()).nb_triangles()
+        );
+    }
+
+    /// F3 : un bâtiment modélisé avec fondation (escaliers demandés) reçoit l'escalier du rendu ([`escaliers`])
+    /// devant sa porte en façade ; `escaliers: false` le retire.
+    #[test]
+    fn fondation_escalier_devant_la_porte() {
+        let t = terrain();
+        let mut batiments = batiments_modeles();
+        let modeles = modeles_test();
+        let b = batiments.get_mut(&Id(20)).expect("bâtiment");
+        b.fondation = Some(mcf_carte::Fondation::JUPE);
+        // Dalle 2 m au-dessus de la pose sans fondation : le seuil de la porte est 2 m au-dessus du terrain.
+        let y0 = t.hauteur(b.centre()) + b.decalage_y_m + 2.0;
+        let assise = Assise {
+            y0,
+            empreinte: b.empreinte.clone(),
+        };
+        let jupe_seule = jupe(&assise.empreinte, y0, |p| t.hauteur(p)).expect("jupe");
+        let assises = BTreeMap::from([(Id(20), assise.clone())]);
+        let construire = |batiments: &BTreeMap<Id, Batiment>, a: &BTreeMap<Id, Assise>| {
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                batiments,
+                a,
+                Some(&modeles),
+                &Limites::default(),
+            )
+            .expect("index")
+        };
+        let sans = construire(&batiments, &BTreeMap::new());
+        let avec = construire(&batiments, &assises);
+        let portes: Vec<&PorteCollision> = avec.portes().iter().filter(|p| p.batiment == Id(20)).collect();
+        assert_eq!(portes.len(), 1);
+        let e = escaliers(&assise.empreinte, y0, portes, |p| t.hauteur(p)).expect("escaliers");
+        assert_eq!(e.marches.len(), 1, "un escalier devant la porte");
+        assert!(
+            (2..=crate::fondations::MARCHES_MAX).contains(&e.marches[0]),
+            "{:?}",
+            e.marches
+        );
+        assert_eq!(
+            avec.nb_triangles(),
+            sans.nb_triangles() + jupe_seule.triangles() + e.maillage.triangles()
+        );
+        // Escaliers refusés dans la fondation : la jupe seule.
+        let b = batiments.get_mut(&Id(20)).expect("bâtiment");
+        b.fondation = Some(mcf_carte::Fondation {
+            escaliers: false,
+            ..mcf_carte::Fondation::JUPE
+        });
+        let sans_escalier = construire(&batiments, &assises);
+        assert_eq!(
+            sans_escalier.nb_triangles(),
+            sans.nb_triangles() + jupe_seule.triangles()
         );
     }
 

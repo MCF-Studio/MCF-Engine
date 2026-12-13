@@ -40,7 +40,7 @@ use mcf_carte::{Batiment, Famille, Fiche, Id, ModelePose, ObjetDecor};
 use mcf_geo::{Maillage, P2, polygone};
 
 use crate::distances::{Categorie, Distances, FIN_DECOR_MAX_M, PIXELS_FIN_DEFAUT, bandes, fin_a_l_ecran};
-use crate::fondations::{Jupe, jupe};
+use crate::fondations::{Jupe, escaliers, jupe};
 
 use super::lod_auto::{DemandeLod, McfLodAutoPlugin, ReglagesLod};
 use super::mipmaps_modeles::{DossiersModeles, McfMipmapsModelesPlugin};
@@ -633,8 +633,8 @@ impl TamponBloc {
         }
     }
 
-    /// Jupe d'une fondation : quadrilatères de 4 sommets (bas p, bas q, haut q, haut p), tangente le long de
-    /// l'empreinte (`u`), `v` vers le bas comme les murs.
+    /// Jupe ou escaliers d'une fondation : quadrilatères de 4 sommets, tangente selon `p[0] → p[1]` (sens de `u`),
+    /// `v` vers le bas sur les faces verticales comme les murs.
     fn jupe(&mut self, j: &Jupe) {
         let base = self.pos.len() as u32;
         for quad in j
@@ -737,6 +737,11 @@ fn construire(
         end_margin: (PORTEE_MODELE_M - FONDU_MODELE_M)..PORTEE_MODELE_M,
         use_aabb: true,
     };
+    // Portes de chaque bâtiment (coordonnées du monde) : escaliers des fondations (F3).
+    let mut portes_par_batiment: BTreeMap<Id, Vec<&crate::PorteCollision>> = BTreeMap::new();
+    for p in m.portes() {
+        portes_par_batiment.entry(p.batiment).or_default().push(p);
+    }
     let (mut nb_blocs, nb_cases) = (0usize, cases.len());
     for liste in cases.into_values() {
         let mut lots: [(TamponBloc, TamponBloc); 2] = Default::default();
@@ -749,12 +754,18 @@ fn construire(
             // Même règle que l'index des collisions : sans bibliothèque, un bâtiment modélisé est un bloc plein
             // (dessiné sans fondu, avec sa collision de bloc).
             let modele = m.en_modele(b);
-            // Bâtiment modélisé avec fondation : jupe du terrain final à la dalle (même géométrie que sa collision).
-            if modele
-                && let Some(a) = assise
-                && let Some(j) = jupe(&a.empreinte, a.y0, |p| relief.hauteur(p))
-            {
-                jupes.jupe(&j);
+            // Bâtiment modélisé avec fondation : jupe du terrain final à la dalle et escaliers aux portes (même
+            // géométrie que sa collision).
+            if modele && let Some(a) = assise {
+                if let Some(j) = jupe(&a.empreinte, a.y0, |p| relief.hauteur(p)) {
+                    jupes.jupe(&j);
+                }
+                let portes = portes_par_batiment.get(&id).into_iter().flatten().copied();
+                if b.fondation.is_some_and(|f| f.escaliers)
+                    && let Some(e) = escaliers(&a.empreinte, a.y0, portes, |p| relief.hauteur(p))
+                {
+                    jupes.jupe(&e.maillage);
+                }
             }
             let (toits, murs) = &mut lots[usize::from(modele)];
             toits.toit(&g.toit, lin_f([200.0 / 255.0, 198.0 / 255.0, 194.0 / 255.0]));

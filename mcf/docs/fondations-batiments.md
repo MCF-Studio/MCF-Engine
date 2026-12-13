@@ -176,3 +176,28 @@ Fait avant F3 à F5 (ordre de Boss). Module `mcf_editor::conception::fondations`
   le bâti, le relief, le réseau et le paysage ne changent pas.
 - Conséquence : une carte avec un nouveau bâtiment posé n'est plus publiable sur le jeu tant que
   `JEU_LIT_FONDATIONS = false` (refus déjà en place depuis F1). Pour publier avant : « Retirer la fondation ».
+
+## F3 : escaliers aux portes (Engine, 2026-12-13)
+
+`mcf_monde::fondations::escaliers` (géométrie pure, testée), dessinée avec la jupe par `rendu::bati` (jeu) et rangée
+dans `collisions` (jeu, serveur dédié, promenade de l'éditeur). Seulement si `fondation.escaliers` est vrai.
+
+- Entrée : les portes du bâtiment en coordonnées du monde (`PorteCollision`, celles de `Monde::portes`). Résultat
+  indépendant de l'ordre des portes : tri par `PorteCollision::id`, puis les 8 premières portes retenues.
+- Porte retenue : pas un garage (`porte_de_garage` : volet roulant ou nœud qui contient `garage`, pour F4), valeurs
+  finies, bas de la boîte à moins de 1,5 m au-dessus de la dalle, centre à 1 m au plus d'une arête de l'empreinte
+  (une porte intérieure n'a pas d'escalier).
+- Départ sur l'arête la plus proche, au pied de la perpendiculaire du centre de la porte ; direction = normale
+  extérieure de l'arête. `d` = seuil − terrain au bout du palier ; `d ≤ 0,15 m` : rien.
+- Nombre de contremarches : `ceil((seuil − terrain sous le pied) / 0,17)`, accordé au terrain sous le pied en 8
+  itérations au plus ; hauteur égale pour toutes, la dernière contremarche arrive au terrain. Plus de 15 : 15 marches
+  de 17 cm, `maillage.coupee`.
+- Un bloc plein par marche (palier compris) : dessus, devant, deux côtés (8 triangles), du dessus jusqu'à
+  `terrain − 0,3 m` (point le plus bas sous le bloc). Escalier de 13 marches = 104 triangles.
+- Tests : pente de 15 % (13 marches, contremarches ≤ 17 cm, pied au terrain), terrain plat (6 marches), rien sous
+  15 cm ni côté amont, coupe à 15, 8 portes au plus et ordre indifférent, portes intérieure / étage / garage
+  ignorées, entrées non finies, sens des faces ; collisions : jupe + escalier, `escaliers: false` = jupe seule.
+
+Restes de F3 (F3 b) : la vue 3D de l'éditeur ne dessine pas encore les escaliers (elle n'a pas les portes en
+coordonnées du monde ; la promenade les a, par `Monde::portes`, donc les marches y sont solides mais invisibles) ;
+avertissement « escalier coupé » dans l'inspecteur.

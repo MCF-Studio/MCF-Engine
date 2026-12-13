@@ -1,6 +1,15 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-13, ≈ 3 h 05, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-13, ≈ 4 h, heure du PC)
 
-## 2026-12-13, matin — #221 fusionnée : journal de santé daté + F6 (À LIRE EN PREMIER)
+## 2026-12-13, 4 h — F3 (escaliers aux portes) en PR (À LIRE EN PREMIER)
+
+- **Exe d'Aroun posé sur 8a77020c2** (créneau de Boss) : SHA-256 `8EEA778D…E68A7F`, ancien
+  « MCF Engine avant fondations F6 2026-12-13-033033.exe ». Pas d'essai à l'écran.
+- **F3** sur la branche `bati/fondations-f3` (worktree `G:\MCF-Engine-wt\fondations-f2`) : `mcf_monde::fondations::
+  escaliers`, rendu du jeu, collisions. Détail et restes (F3 b : vue 3D de l'éditeur, avertissement) dans
+  `mcf/docs/fondations-batiments.md`, section F3. Écrit sans cargo local : la CI est la preuve.
+- Prochaine action : CI verte, fusion, CR à Boss ; puis F3 b, F4 (rampes), F5 (talus).
+
+## 2026-12-13, matin — #221 fusionnée : journal de santé daté + F6
 
 - **#221 fusionnée** (merge commit **8a77020c2 = main**), CI verte du 1er coup (écrit sans cargo local) :
   - journal de santé : `sante-editeur-AAAA-MM-JJ-HHMMSS.csv` (UTC du lancement) dans `%LOCALAPPDATA%\MCF-Engine`,
