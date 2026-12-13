@@ -911,6 +911,8 @@ fn preparer_pose(
 ///   objet tourne sur lui-même ; `echelle` est absolue, le reste s'ajoute ;
 /// - `supprimer` {batiments?, objets?} (les éléments verrouillés restent) ;
 /// - `verrouiller_route` {troncon, verrou} ; `selectionner_route` {troncon} ;
+/// - `selectionner_batiments` {batiments} : sélection de l'éditeur (inspecteur), carte non modifiée ; `LISTE_MAX`
+///   identifiants au plus, ceux qui n'existent pas sont écartés, liste vide = rien de sélectionné ;
 /// - `nommer` {troncon, nom} ; `annuler` ; `refaire` ; `enregistrer` (dossier du projet déjà ouvert seulement) ;
 /// - `piloter` {position?, cap_deg?} : hélicoptère de test (comme Maj + V), rien n'est écrit dans la carte ;
 ///   `quitter_conduite` : fin de la conduite ou du pilotage.
@@ -955,6 +957,33 @@ fn commande(
                 edition.selection = Selection::Troncon(id);
             }
             Ok(json!({"message": "Route mise à jour", "troncon": id.to_string()}))
+        }
+        "selectionner_batiments" => {
+            let mut vus = std::collections::BTreeSet::new();
+            let choisis: Vec<Id> = tableau(params, "batiments")
+                .ok_or("« batiments » : liste d'identifiants")?
+                .iter()
+                .take(LISTE_MAX)
+                .map(|v| {
+                    v.as_str()
+                        .map(str::to_owned)
+                        .and_then(|s| Id::try_from(s).ok())
+                        .ok_or_else(|| format!("identifiant invalide {v}"))
+                })
+                .collect::<Result<Vec<Id>, String>>()?
+                .into_iter()
+                .filter(|id| projet.carte.batiments.contains_key(id) && vus.insert(*id))
+                .collect();
+            let n = choisis.len();
+            edition.selection = if choisis.is_empty() {
+                Selection::Rien
+            } else {
+                Selection::Batiments(choisis.clone())
+            };
+            Ok(json!({
+                "message": format!("{n} bâtiment(s) sélectionné(s)"),
+                "batiments": ids(&choisis),
+            }))
         }
         "tracer_route" => {
             let classe: ClasseRoute = enumeration(params, "classe", &ClasseRoute::TOUTES)?;
@@ -1542,6 +1571,59 @@ mod tests {
             p.carte.quartiers.affectations.len(),
             p.carte.batiments.len(),
         )
+    }
+
+    /// `selectionner_batiments` : sélection de l'inspecteur sans souris (essai à l'écran du choix « Forme »).
+    /// Ids inconnus et doublons écartés, liste vide = rien, carte non modifiée (aucune étape d'historique),
+    /// identifiant mal formé refusé.
+    #[test]
+    fn selectionner_batiments_par_id_sans_toucher_la_carte() {
+        let catalogue = super::super::modeles::Catalogue::default();
+        let biblio = super::super::bibliotheque::Catalogue::default();
+        let base = mcf_carte::Carte::nouvelle(mcf_carte::Manifeste::nouveau("t", 512.0)).expect("carte");
+        let mut ia = projet(&base);
+        let mut edition = Edition::default();
+        let b = mcf_carte::Batiment {
+            empreinte: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]],
+            niveaux: 2,
+            hauteur_niveau_m: 3.0,
+            famille: mcf_carte::Famille::Residentiel,
+            origine: mcf_carte::Origine::Manuel,
+            verrou: false,
+            affectation: None,
+            modele: None,
+            decalage_y_m: 0.0,
+            fondation: None,
+        };
+        let (a, c) = (Id(7), Id(9));
+        ia.carte
+            .modifier("Deux bâtiments", |tx| {
+                tx.poser_batiment(a, b.clone());
+                tx.poser_batiment(c, b.clone());
+                Ok(())
+            })
+            .expect("poser");
+        let revision = ia.carte.revisions;
+        let (avant, _) = ia.carte.historique();
+        let avant = avant.len();
+        let v = json!({ "action": "selectionner_batiments", "batiments": [c.to_string(), "00000000000000ff", c.to_string(), a.to_string()] });
+        let r = commande(&v, &mut ia, &mut edition, &catalogue, &biblio).expect("sélection");
+        assert_eq!(edition.selection, Selection::Batiments(vec![c, a]));
+        assert_eq!(r["batiments"], json!([c.to_string(), a.to_string()]));
+        assert_eq!(ia.carte.revisions, revision, "carte non modifiée");
+        assert_eq!(ia.carte.historique().0.len(), avant, "aucune étape");
+        let v = json!({ "action": "selectionner_batiments", "batiments": ["00000000000000ff"] });
+        commande(&v, &mut ia, &mut edition, &catalogue, &biblio).expect("vide");
+        assert_eq!(edition.selection, Selection::Rien);
+        for v in [
+            json!({ "action": "selectionner_batiments", "batiments": ["pas un id"] }),
+            json!({ "action": "selectionner_batiments" }),
+        ] {
+            assert!(
+                commande(&v, &mut ia, &mut edition, &catalogue, &biblio).is_err(),
+                "{v}"
+            );
+        }
     }
 
     #[test]

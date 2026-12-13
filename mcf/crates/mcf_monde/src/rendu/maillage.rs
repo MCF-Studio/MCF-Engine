@@ -28,6 +28,71 @@ pub fn tangente(n: Vec3, u: Vec3, v: Vec3) -> [f32; 4] {
     [t.x, t.y, t.z, w]
 }
 
+/// Tangentes par sommet d'un maillage en triangles quelconques (`indices`), tirées des coordonnées de texture
+/// (dérivées de la position selon `u` et `v`, cumulées sur les triangles du sommet), puis projetées sur la normale
+/// ([`tangente`]). Toujours **un** résultat par sommet : un maillage dont les tangentes manquent est tronqué par Bevy
+/// (« Vertex_Tangent has a different vertex count »), et tout le lot devient invisible. Sommet sans triangle utile
+/// (indice hors bornes, texture dégénérée) : tangente selon +X, `v` vers le bas.
+pub fn tangentes_par_uv(
+    positions: &[[f32; 3]],
+    normales: &[[f32; 3]],
+    uv: &[[f32; 2]],
+    indices: &[u32],
+) -> Vec<[f32; 4]> {
+    let n = positions.len();
+    let mut du = vec![Vec3::ZERO; n];
+    let mut dv = vec![Vec3::ZERO; n];
+    if normales.len() == n && uv.len() == n {
+        for t in indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| i as usize);
+            if a >= n || b >= n || c >= n {
+                continue;
+            }
+            let (p0, p1, p2) = (
+                Vec3::from_array(positions[a]),
+                Vec3::from_array(positions[b]),
+                Vec3::from_array(positions[c]),
+            );
+            let (t0, t1, t2) = (
+                Vec2::from_array(uv[a]),
+                Vec2::from_array(uv[b]),
+                Vec2::from_array(uv[c]),
+            );
+            let (e1, e2) = (p1 - p0, p2 - p0);
+            let (s1, s2) = (t1 - t0, t2 - t0);
+            let det = s1.x * s2.y - s2.x * s1.y;
+            if !det.is_finite() || det.abs() <= 1e-12 {
+                continue;
+            }
+            let su = (e1 * s2.y - e2 * s1.y) / det;
+            let sv = (e2 * s1.x - e1 * s2.x) / det;
+            if !(su.is_finite() && sv.is_finite()) {
+                continue;
+            }
+            for i in [a, b, c] {
+                du[i] += su;
+                dv[i] += sv;
+            }
+        }
+    }
+    (0..n)
+        .map(|i| {
+            let normale = normales
+                .get(i)
+                .map(|v| Vec3::from_array(*v))
+                .filter(|v| v.is_finite() && *v != Vec3::ZERO)
+                .unwrap_or(Vec3::Y)
+                .normalize();
+            let (u, v) = if du[i] != Vec3::ZERO {
+                (du[i], dv[i])
+            } else {
+                (Vec3::X, Vec3::NEG_Y)
+            };
+            tangente(normale, u, v)
+        })
+        .collect()
+}
+
 /// Tangente d'une surface plaquée vue du dessus (u = +X, v = +Z).
 pub fn tangente_sol(n: Vec3) -> [f32; 4] {
     tangente(n, Vec3::X, Vec3::Z)
@@ -295,6 +360,31 @@ fn construire<const PLAN: bool, const TROIS_D: bool>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Quadrilatère vertical (u le long de +X, v vers le bas) : même tangente que l'ancienne règle « selon
+    /// p[0] → p[1], v vers le bas ». Sommets sans triangle ou indices hors bornes : une tangente quand même.
+    #[test]
+    fn tangentes_par_uv_quad_et_cas_limites() {
+        let pos = [
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [5.0, 5.0, 5.0],
+        ];
+        let nor = [[0.0, 0.0, 1.0]; 5];
+        let uv = [[0.0, 1.0], [2.0, 1.0], [2.0, 0.0], [0.0, 0.0], [0.0, 0.0]];
+        let t = tangentes_par_uv(&pos, &nor, &uv, &[0, 1, 2, 0, 2, 3, 0, 1, 99]);
+        assert_eq!(t.len(), 5);
+        let attendu = tangente(Vec3::Z, Vec3::X, Vec3::NEG_Y);
+        for v in &t[..4] {
+            for k in 0..4 {
+                assert!((v[k] - attendu[k]).abs() < 1e-5, "{v:?} {attendu:?}");
+            }
+        }
+        assert!(t[4].iter().all(|c| c.is_finite()));
+        assert_eq!(tangentes_par_uv(&pos, &nor[..2], &uv, &[0, 1, 2]).len(), 5);
+    }
 
     fn relief_test() -> Relief {
         Relief {
