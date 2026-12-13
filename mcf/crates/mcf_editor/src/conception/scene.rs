@@ -127,7 +127,13 @@ impl Tampon {
     /// haut p), tangente le long de l'empreinte, `v` vers le bas comme les murs (même tampon que le jeu).
     fn jupe(&mut self, j: &mcf_monde::fondations::Jupe) {
         let base = self.pos.len() as u32;
-        for (p, n) in j.positions.chunks_exact(4).zip(j.normales.chunks_exact(4)) {
+        for (p, n) in j
+            .positions
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(j.normales.as_chunks::<4>().0)
+        {
             let le_long = (Vec3::from_array(p[1]) - Vec3::from_array(p[0])).normalize_or_zero();
             let t = monde_rendu::tangente(Vec3::from_array(n[0]), le_long, Vec3::NEG_Y);
             self.tan.extend([t; 4]);

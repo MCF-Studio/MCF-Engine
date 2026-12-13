@@ -637,7 +637,13 @@ impl TamponBloc {
     /// l'empreinte (`u`), `v` vers le bas comme les murs.
     fn jupe(&mut self, j: &Jupe) {
         let base = self.pos.len() as u32;
-        for quad in j.positions.chunks_exact(4).zip(j.normales.chunks_exact(4)) {
+        for quad in j
+            .positions
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(j.normales.as_chunks::<4>().0)
+        {
             let (p, n) = quad;
             let normale = Vec3::from_array(n[0]);
             let le_long = (Vec3::from_array(p[1]) - Vec3::from_array(p[0])).normalize_or_zero();

@@ -675,7 +675,7 @@ fn triangles_jupe(a: &Assise, t: &Relief, source: SourceSol, aj: &mut Ajout<'_>)
     let Some(j) = jupe(&a.empreinte, a.y0, |p| t.hauteur(p)) else {
         return Ok(());
     };
-    for tri in j.indices.chunks_exact(3) {
+    for tri in j.indices.as_chunks::<3>().0 {
         let s = [0, 1, 2].map(|k| j.positions[tri[k] as usize].map(f64::from));
         let n = j.normales[tri[0] as usize].map(f64::from);
         aj.triangle(s, Vers::Direction(n), source, NatureSol::Beton)?;
