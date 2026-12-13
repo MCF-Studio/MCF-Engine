@@ -180,7 +180,7 @@ fn pied_talus(p: P2, o: P2, y0: f64, tan: f64, terrain: &impl Fn(P2) -> f64) -> 
     // Écart entre la pente et le pied voulu à la distance s : positif tant que la pente est au-dessus.
     let ecart = |s: f64| -> Option<f64> {
         let h = terrain([p[0] + o[0] * s, p[1] + o[1] * s]);
-        h.is_finite().then(|| (y0 - s * tan) - (h - ENFOUISSEMENT_M))
+        h.is_finite().then_some((y0 - s * tan) - (h - ENFOUISSEMENT_M))
     };
     if ecart(0.0)? <= HAUTEUR_NEGLIGEABLE_M {
         // Terrain au niveau de la dalle ou au-dessus : pas de talus ici.
