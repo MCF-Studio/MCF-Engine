@@ -208,7 +208,8 @@ impl Calques {
 pub struct Filtre([bool; N]);
 
 impl Filtre {
-    /// Tout sélectionnable.
+    /// Tout sélectionnable (tests).
+    #[cfg(test)]
     pub const TOUT: Filtre = Filtre([true; N]);
 
     /// La catégorie `c` se sélectionne.
