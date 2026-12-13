@@ -289,6 +289,10 @@ vue 3D et bilan de l'éditeur (une seule source).
 - Bornes : au plus 16 passages par talus ; passage aux valeurs non finies, non unitaire, trop large (> 10 m), trop
   long (> 20 m) ou au dessus incohérent : ignoré. Triangles de moins de 0,1 mm de haut pour 1 m omis (sommets
   arrondis en `f32` : rendu et collisions gardent les mêmes triangles).
+- **Défaut de F5 corrigé** (trouvé par les tests de F5 b) : `Jupe::quad` prenait le sens du premier triangle. Au
+  passage amont / aval d'une arête (hauteur nulle à un bout), ce triangle est plat et le second triangle se
+  retournait (trou dans le talus, face cachée). Le sens vient maintenant de la normale de Newell du quadrilatère.
+  Test : sens des faces du talus sur la pente de 15 %.
 - Limite connue : un triangle de joue plus mince que cette borne est omis (fente de quelques millimètres au plus,
   par exemple au départ d'une rampe dont le seuil est au niveau de la dalle).
 - Tests : `mcf_carte` (`genre_de_fondation_change_en_une_etape`) ; `mcf_monde` (escalier sur un talus à 15 % :

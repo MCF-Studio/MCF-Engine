@@ -807,23 +807,16 @@ impl Jupe {
             self.normales.push(normale.map(|v| v as f32));
             self.uv.push(t.map(|v| v as f32));
         }
-        let (u, v) = (
-            [
-                coins[1][0] - coins[0][0],
-                coins[1][1] - coins[0][1],
-                coins[1][2] - coins[0][2],
-            ],
-            [
-                coins[2][0] - coins[0][0],
-                coins[2][1] - coins[0][1],
-                coins[2][2] - coins[0][2],
-            ],
-        );
-        let g = [
-            u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0],
-        ];
+        // Sens du pourtour : normale de Newell du quadrilatère entier. Le premier triangle seul ne suffit pas : il
+        // est plat quand un bout du quadrilatère a une hauteur nulle (talus au passage amont / aval), et le second
+        // triangle se retournait (F5 b).
+        let mut g = [0.0f64; 3];
+        for i in 0..4 {
+            let (p, q) = (coins[i], coins[(i + 1) % 4]);
+            g[0] += (p[1] - q[1]) * (p[2] + q[2]);
+            g[1] += (p[2] - q[2]) * (p[0] + q[0]);
+            g[2] += (p[0] - q[0]) * (p[1] + q[1]);
+        }
         if g[0] * normale[0] + g[1] * normale[1] + g[2] * normale[2] >= 0.0 {
             self.indices
                 .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
@@ -1601,6 +1594,9 @@ mod tests {
                 .iter()
                 .all(|p| f64::from(p[0]) > -0.06 || f64::from(p[1]) >= y0 - 1e-3)
         );
+        // Au passage amont / aval des arêtes nord et sud (hauteur nulle à un bout), aucun triangle retourné (F5 b :
+        // sens de `Jupe::quad` par la normale de Newell).
+        faces_tournees_vers_leur_normale(&t);
     }
 
     #[test]
