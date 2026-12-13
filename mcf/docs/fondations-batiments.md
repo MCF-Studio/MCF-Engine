@@ -341,6 +341,14 @@ vue 3D et bilan de l'éditeur (une seule source).
 - **CI** : clippy et tests de `mcf_editor` avec la feature `remote`. Avant, `distant.rs` n'était ni compilé ni
   testé par la CI.
 
+### Finitions visibles E5 (Engine, 2026-12-13, PR #231)
+
+- **Portes en retrait** : l'empreinte d'un modèle suit ses bornes, débord du toit et auvent compris. La façade est donc en retrait de l'arête : 1,12 m pour maison_a (entrée, garage), 1,35 m pour la supérette, 1,72 à 1,75 m pour maison_b (sous l'auvent) et les cités. Avec 1 m, ces portes n'avaient ni escalier ni rampe.
+- **Règle** : une porte est en façade jusqu'à 2,0 m de l'arête (`DISTANCE_FACADE_MAX_M`). Au-delà de 1 m, elle doit aussi être parallèle à l'arête. Audit des 26 modèles du catalogue : entre 1 et 2 m, seules des portes d'entrée parallèles ; les portes intérieures proches sont perpendiculaires.
+- **Pourquoi pas une empreinte sans débords** : les poteaux d'auvent et les perrons descendent jusqu'au sol, donc des bornes « basses » gardent le même retrait. Un modèle avec une façade à plus de 2 m de ses bornes demandera une donnée de façade dans la fiche du catalogue, pas une nouvelle limite.
+- **Escalier et rampe** : ils partent toujours de l'arête (entaille du talus). Le palier de l'escalier et une dalle au seuil du garage vont jusqu'à la porte.
+- **Béton** : nouveau rôle de texture `fondation` = Concrete Wall 009 (Poly Haven, CC0), répété tous les 3 m comme la façade. Avant, le rôle était `sol/beton` (dalles de la peinture du sol).
+
 ## F4 b : rampes côté amont dans le terrain final (spec, Engine, 2026-12-13 ; à faire juste après F5)
 
 ### Fait (Engine, 2026-12-13, branche `bati/fondations-f4b`)

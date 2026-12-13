@@ -774,9 +774,12 @@ pub const SEUIL_SANS_ESCALIER_M: f64 = 0.15;
 pub const HAUTEUR_REZ_DE_CHAUSSEE_M: f64 = 1.5;
 /// Une porte est en façade si le centre de sa boîte est à moins de cette distance d'une arête de l'empreinte (m).
 /// L'empreinte d'un modèle suit ses bornes, débord de toit et auvent compris : la façade des maisons du catalogue
-/// est en retrait de 1,1 à 1,35 m (porte d'entrée et garage de maison_a, entrée de la supérette ; vus sans escalier
-/// ni rampe à l'écran le 2026-12-13 avec 1 m).
-pub const DISTANCE_FACADE_MAX_M: f64 = 1.5;
+/// est en retrait de 1,1 à 1,75 m (porte d'entrée et garage de maison_a à 1,12 m, entrée de la supérette à 1,35 m,
+/// entrée de maison_b sous son auvent à 1,75 m, entrées des cités à 1,72 m ; vues sans escalier ni rampe à l'écran
+/// le 2026-12-13). Audit du catalogue (26 modèles) : entre 1 et 2 m, seules des portes d'entrée parallèles à
+/// l'arête ; les portes intérieures proches sont perpendiculaires (garde [`DISTANCE_FACADE_SURE_M`]). Exclure les
+/// débords de l'empreinte ne suffit pas : poteaux d'auvent et perrons descendent jusqu'au sol.
+pub const DISTANCE_FACADE_MAX_M: f64 = 2.0;
 /// Au-delà de cette distance (m), et jusqu'à [`DISTANCE_FACADE_MAX_M`], la porte doit aussi être parallèle à
 /// l'arête (plus large le long de l'arête qu'en travers) : une porte intérieure perpendiculaire à la façade, près
 /// d'elle, ne reçoit pas d'escalier.
@@ -2006,6 +2009,32 @@ mod tests {
     /// de vide sous la porte à l'écran (2026-12-13). Une porte intérieure perpendiculaire à 1,3 m de la façade et
     /// une porte parallèle à 1,6 m restent sans escalier.
     #[test]
+    fn maison_b_entree_sous_l_auvent() {
+        // House_B.glb : empreinte 8,7 × 11,9 m centrée en (0 ; 0,65), auvent jusqu'à z = 6,6 ; Door_01-col à 1,75 m
+        // de l'arête avant.
+        let r = vec![[-4.35, -5.3], [4.35, -5.3], [4.35, 6.6], [-4.35, 6.6]];
+        let mut entree = porte("House_B_Door_01", -1.805, 4.85, 0.0, false);
+        entree.obb.centre = [-1.805, 1.47, 4.85];
+        entree.obb.demi = [0.495, 1.07, 0.03];
+        let e = escaliers(&r, 0.0, [&entree], |_| -1.5).expect("escaliers");
+        assert_eq!(e.marches.len(), 1, "escalier devant l'entrée");
+        let pa = &e.passages[0];
+        assert!(
+            (pa.depart[1] - 6.6).abs() < 1e-9,
+            "départ sur l'arête : {:?}",
+            pa.depart
+        );
+        assert_eq!(pa.n, [0.0, 1.0]);
+        let z_min = e
+            .maillage
+            .positions
+            .iter()
+            .map(|q| f64::from(q[2]))
+            .fold(f64::INFINITY, f64::min);
+        assert!((z_min - 4.85).abs() < 1e-4, "palier jusqu'à la porte : {z_min}");
+    }
+
+    #[test]
     fn maison_a_porte_et_garage_en_retrait_de_la_facade() {
         let r = vec![[-5.9, -4.5], [9.2, -4.5], [9.2, 5.0], [-5.9, 5.0]];
         let boite = |id: &str, centre: [f64; 3], demi: [f64; 3]| {
@@ -2022,7 +2051,7 @@ mod tests {
             echelle_ouverte: 0.04,
         };
         let perpendiculaire = boite("int_perp", [3.0, 1.42, 3.7], [0.07, 1.07, 0.45]);
-        let trop_loin = boite("int_loin", [-2.0, 1.42, 3.4], [0.45, 1.07, 0.07]);
+        let trop_loin = boite("int_loin", [-2.0, 1.42, 2.9], [0.45, 1.07, 0.07]);
         // Dalle à 0, terrain à −1,5 (bâtiment monté de 1,5 m).
         let e = escaliers(&r, 0.0, [&entree, &perpendiculaire, &trop_loin], |_| -1.5).expect("escaliers");
         assert_eq!(e.marches.len(), 1, "seule la porte d'entrée");
