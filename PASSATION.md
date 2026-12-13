@@ -1,6 +1,15 @@
 # Passation — session MCF Engine (dernière mise à jour : 2026-12-13, F4, heure du PC)
 
-## 2026-12-13 — F4 b (rampes côté amont creusées) fusionnée (#227, 8c10ba094) (À LIRE EN PREMIER)
+## 2026-12-13 — F5 b (choix jupe / talus, talus entaillé) en PR (À LIRE EN PREMIER)
+
+- Branche **`bati/fondations-f5b`** (worktree `G:\MCF-Engine-wt\fondations-f2`). Détail : spec, section « F5 b — Fait ».
+- (a) `Carte::changer_genre_fondation` + ligne « Forme : Jupe | Talus » dans l'inspecteur (une étape d'historique).
+- (b) `Passage`, `talus_entaille`, `socle(.., passages)` : talus découpé sous les escaliers et les rampes, joues
+  verticales si la face dépasse le passage. Rendu, collisions, vue 3D, bilan : escaliers/rampes d'abord, puis socle.
+- Écrit sans cargo local : la CI est la preuve. Prochaine action : CI verte, fusion, CR à Boss, puis demander à Boss
+  le créneau de l'exe d'Aroun (pas avant).
+
+## 2026-12-13 — F4 b (rampes côté amont creusées) fusionnée (#227, 8c10ba094)
 
 - **#227 F4 b fusionnée** (merge commit **8c10ba094 = main**), CI verte (11 tests nouveaux vus dans le journal).
   Une CI rouge avant : test « mêmes couloirs » qui lisait `maj_terrain` (pas recalculé quand rien ne change).

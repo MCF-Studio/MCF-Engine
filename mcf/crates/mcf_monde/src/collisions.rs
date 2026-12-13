@@ -21,7 +21,7 @@ use mcf_carte::relief::Relief;
 use mcf_carte::{Batiment, Fiche, Fondation, Id, ModelePose};
 use mcf_geo::P2;
 
-use crate::fondations::{CouloirRampe, Jupe, couloirs_rampes, escaliers, rampes, socle};
+use crate::fondations::{CouloirRampe, Jupe, couloirs_rampes, escaliers, passages, rampes, socle};
 use crate::glb::{LimitesGlb, MaillageCol, MouvementGlb, PorteGlb};
 use crate::modeles::Modeles;
 use crate::monde::BlocId;
@@ -669,52 +669,43 @@ fn triangles_bati(
     Ok(())
 }
 
-/// Jupe (F2 c) ou talus (F5) d'un bâtiment modélisé avec la fondation `f` (`None` : jupe) : la géométrie du rendu ([`socle`]),
-/// normales vers l'extérieur. Assise refusée par [`socle`] (nombre non fini, aire nulle, pente hors bornes) : aucun
-/// socle, comme le rendu.
-fn triangles_jupe(
+/// Béton des fondations d'un bâtiment modélisé avec la fondation `f` : la géométrie du rendu, dans le même ordre.
+/// - Socle ([`socle`]) : jupe (F2 c) ou talus (F5), talus entaillé sous les escaliers et les rampes (F5 b) ;
+///   `None` : jupe.
+/// - Escaliers aux portes (F3, [`escaliers`]) si `f.escaliers`.
+/// - Rampes aux portes de garage (F4, [`rampes`]) si `f.rampes` : montantes et côté amont creusées (`couloirs` :
+///   couloirs creusés du bâtiment, F4 b).
+///
+/// `portes` : portes du bâtiment (coordonnées du monde). Assise refusée (nombre non fini, aire nulle, pente hors
+/// bornes) : aucun béton, comme le rendu.
+fn triangles_fondation(
     a: &Assise,
     f: Option<&Fondation>,
-    t: &Relief,
-    source: SourceSol,
-    aj: &mut Ajout<'_>,
-) -> Result<(), String> {
-    match socle(&a.empreinte, a.y0, f, |p| t.hauteur(p)) {
-        Some(j) => triangles_beton(&j, source, aj),
-        None => Ok(()),
-    }
-}
-
-/// Escaliers aux portes d'un bâtiment modélisé avec fondation (F3) : la géométrie du rendu ([`escaliers`]), portes
-/// `portes` du bâtiment (coordonnées du monde). Assise refusée : aucun escalier, comme le rendu.
-fn triangles_escaliers(
-    a: &Assise,
-    portes: &[PorteCollision],
-    t: &Relief,
-    source: SourceSol,
-    aj: &mut Ajout<'_>,
-) -> Result<(), String> {
-    match escaliers(&a.empreinte, a.y0, portes, |p| t.hauteur(p)) {
-        Some(e) => triangles_beton(&e.maillage, source, aj),
-        None => Ok(()),
-    }
-}
-
-/// Rampes aux portes de garage d'un bâtiment modélisé avec fondation (F4) : la géométrie du rendu ([`rampes`]),
-/// rampes montantes et rampes côté amont creusées (`couloirs` : couloirs creusés du bâtiment, F4 b). Assise
-/// refusée : aucune rampe.
-fn triangles_rampes(
-    a: &Assise,
     portes: &[PorteCollision],
     couloirs: &[CouloirRampe],
     t: &Relief,
     source: SourceSol,
     aj: &mut Ajout<'_>,
 ) -> Result<(), String> {
-    match rampes(&a.empreinte, a.y0, portes, |p| t.hauteur(p), couloirs) {
-        Some(r) => triangles_beton(&r.maillage, source, aj),
-        None => Ok(()),
+    let terrain = |p: P2| t.hauteur(p);
+    let e = if f.is_some_and(|f| f.escaliers) {
+        escaliers(&a.empreinte, a.y0, portes, terrain)
+    } else {
+        None
+    };
+    let r = if f.is_some_and(|f| f.rampes) {
+        rampes(&a.empreinte, a.y0, portes, terrain, couloirs)
+    } else {
+        None
+    };
+    let entailles = passages(e.as_ref(), r.as_ref());
+    if let Some(j) = socle(&a.empreinte, a.y0, f, terrain, &entailles) {
+        triangles_beton(&j, source, aj)?;
     }
+    for m in e.iter().map(|e| &e.maillage).chain(r.iter().map(|r| &r.maillage)) {
+        triangles_beton(m, source, aj)?;
+    }
+    Ok(())
 }
 
 /// Couloirs des rampes côté amont de chaque bâtiment modélisé avec fondation et rampes (F4 b), sur le relief source
@@ -1227,15 +1218,18 @@ impl Collisions {
                 }
             }
             if let Some(a) = assise {
-                triangles_jupe(a, b.fondation.as_ref(), terrain, source, &mut aj).map_err(err)?;
                 let portes = &c.portes[portes_du_batiment..];
-                if b.fondation.is_some_and(|f| f.escaliers) {
-                    triangles_escaliers(a, portes, terrain, source, &mut aj).map_err(err)?;
-                }
-                if b.fondation.is_some_and(|f| f.rampes) {
-                    let couloirs = couloirs.get(id).map_or(&[][..], Vec::as_slice);
-                    triangles_rampes(a, portes, couloirs, terrain, source, &mut aj).map_err(err)?;
-                }
+                let couloirs = couloirs.get(id).map_or(&[][..], Vec::as_slice);
+                triangles_fondation(
+                    a,
+                    b.fondation.as_ref(),
+                    portes,
+                    couloirs,
+                    terrain,
+                    source,
+                    &mut aj,
+                )
+                .map_err(err)?;
             }
         }
         c.nb_triangles = triangles.len();
@@ -2204,7 +2198,7 @@ mod tests {
             y0,
             empreinte: b.empreinte.clone(),
         };
-        let attendu = socle(&assise.empreinte, y0, Some(&talus), |p| t.hauteur(p)).expect("talus");
+        let attendu = socle(&assise.empreinte, y0, Some(&talus), |p| t.hauteur(p), &[]).expect("talus");
         assert!(attendu.triangles() > 0);
         assert_ne!(
             Some(attendu.clone()),
@@ -2297,6 +2291,57 @@ mod tests {
         assert_eq!(
             sans_escalier.nb_triangles(),
             sans.nb_triangles() + jupe_seule.triangles()
+        );
+    }
+
+    /// F5 b : un bâtiment modélisé avec un talus et des escaliers reçoit le talus du rendu entaillé sous l'escalier
+    /// ([`socle`] avec les passages de [`escaliers`]), puis l'escalier : mêmes triangles que le rendu.
+    #[test]
+    fn fondation_talus_entaille_sous_l_escalier() {
+        let t = terrain();
+        let mut batiments = batiments_modeles();
+        let modeles = modeles_test();
+        let b = batiments.get_mut(&Id(20)).expect("bâtiment");
+        let talus = mcf_carte::Fondation {
+            genre: mcf_carte::GenreFondation::Talus,
+            pente_deg: Some(45.0),
+            escaliers: true,
+            rampes: false,
+        };
+        b.fondation = Some(talus);
+        let y0 = t.hauteur(b.centre()) + b.decalage_y_m + 2.0;
+        let assise = Assise {
+            y0,
+            empreinte: b.empreinte.clone(),
+        };
+        let assises = BTreeMap::from([(Id(20), assise.clone())]);
+        let construire = |a: &BTreeMap<Id, Assise>| {
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                &batiments,
+                a,
+                Some(&modeles),
+                &Limites::default(),
+            )
+            .expect("index")
+        };
+        let sans = construire(&BTreeMap::new());
+        let avec = construire(&assises);
+        let portes: Vec<&PorteCollision> = avec.portes().iter().filter(|p| p.batiment == Id(20)).collect();
+        assert_eq!(portes.len(), 1);
+        let e =
+            escaliers(&assise.empreinte, y0, portes.iter().copied(), |p| t.hauteur(p)).expect("escaliers");
+        assert_eq!(e.passages.len(), 1, "un passage par escalier");
+        let entier = socle(&assise.empreinte, y0, Some(&talus), |p| t.hauteur(p), &[]).expect("talus");
+        let entaille =
+            socle(&assise.empreinte, y0, Some(&talus), |p| t.hauteur(p), &e.passages).expect("talus");
+        assert_ne!(entaille, entier, "talus entaillé sous l'escalier");
+        assert_eq!(
+            avec.nb_triangles(),
+            sans.nb_triangles() + entaille.triangles() + e.maillage.triangles()
         );
     }
 

@@ -9,12 +9,16 @@
 //! F4 b : la rampe descendante côté amont est creusée dans le terrain final par son couloir ([`couloirs_rampes`],
 //! calculé sur le relief source, donné à `Carte::fixer_couloirs`) puis dessinée. Étape F5 : talus
 //! ([`talus`]), tronc de pyramide à la place de la jupe si le genre de la fondation est talus ([`socle`] choisit) ;
-//! seule exception à la règle « aucune trigonométrie » : `libm::tan` de la pente (mêmes bits partout).
+//! seule exception à la règle « aucune trigonométrie » : `libm::tan` de la pente (mêmes bits partout). Étape F5 b :
+//! le talus est entaillé sous les escaliers et les rampes ([`talus_entaille`], [`Passage`]) : aucune face inclinée
+//! sous une marche ni sous une rampe ; une joue verticale ferme l'entaille là où la face est plus haute que le
+//! passage.
 //!
 //! Menaces (carte non fiable) : entrées non finies refusées (`None`), échantillons de jupe plafonnés
 //! ([`ECHANTILLONS_JUPE_MAX`]), hauteur de jupe plafonnée ([`HAUTEUR_JUPE_MAX_M`]), au plus [`MARCHES_MAX`] marches
 //! et [`PORTES_ESCALIER_MAX`] portes (escaliers, puis autant de garages) traitées par bâtiment, rampes de
-//! [`LONGUEUR_RAMPE_MAX_M`] au plus.
+//! [`LONGUEUR_RAMPE_MAX_M`] au plus, au plus [`PASSAGES_MAX`] passages par talus (passage aux valeurs non finies ou
+//! hors bornes ignoré) et au plus 64 morceaux par triangle entaillé.
 
 use mcf_geo::{P2, distance, distance_segment, polygone};
 
@@ -210,6 +214,405 @@ fn pied_talus(p: P2, o: P2, y0: f64, tan: f64, terrain: &impl Fn(P2) -> f64) -> 
     Some((s_max, y0 - HAUTEUR_JUPE_MAX_M, true))
 }
 
+/// Nombre maximal de passages (escaliers et rampes) qui entaillent un talus : au plus [`PORTES_ESCALIER_MAX`]
+/// escaliers et autant de rampes.
+pub const PASSAGES_MAX: usize = 2 * PORTES_ESCALIER_MAX;
+/// Nombre maximal de morceaux d'un triangle du talus découpé par les passages (borne contre une carte piégée).
+const MORCEAUX_ENTAILLE_MAX: usize = 64;
+/// Nombre maximal de morceaux du dessus d'un passage (un escalier en a au plus [`MARCHES_MAX`], une rampe 10).
+const DESSUS_PASSAGE_MAX: usize = 64;
+/// Tolérance des tests « point dans un triangle » et des surfaces nulles (m, m²).
+const EPS_ENTAILLE: f64 = 1e-9;
+/// Double surface (m²) sous laquelle un triangle d'un morceau entaillé ou d'une joue est omis (sommets en `f32`) :
+/// triangle de 1 m de long et de moins de 0,1 mm de haut, bien au-dessus de l'arrondi des `f32` (environ 8 µm à
+/// 100 m de l'origine).
+const AIRE_TRIANGLE_MIN: f64 = 1e-4;
+
+/// Passage d'un escalier ou d'une rampe devant une porte, vu par le talus (F5 b) : rectangle au sol, de la façade
+/// (`le_long = 0`) à son bout ([`Passage::longueur`]), de `−demi_largeur` à `+demi_largeur` le long de la façade,
+/// et dessus du béton. Le talus est entaillé sous ce rectangle ([`socle`]) : aucune face inclinée sous une marche ni
+/// sous une rampe.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Passage {
+    /// Départ sur la façade (pied de la perpendiculaire du centre de la porte).
+    pub depart: P2,
+    /// Normale extérieure unitaire de la façade.
+    pub n: P2,
+    /// Direction unitaire de la façade.
+    pub t: P2,
+    /// Demi-largeur (m).
+    pub demi_largeur: f64,
+    /// Dessus en morceaux `[de, à, y_de, y_à]` : distances à la façade le long de `n` (m), contigus et croissants
+    /// depuis 0 ; altitude linéaire dans chaque morceau.
+    pub dessus: Vec<[f64; 4]>,
+}
+
+impl Passage {
+    /// Longueur depuis la façade (m) : bout du dernier morceau du dessus.
+    pub fn longueur(&self) -> f64 {
+        self.dessus.last().map_or(0.0, |m| m[1])
+    }
+
+    fn le_long(&self, q: P2) -> f64 {
+        (q[0] - self.depart[0]) * self.n[0] + (q[1] - self.depart[1]) * self.n[1]
+    }
+
+    fn travers(&self, q: P2) -> f64 {
+        (q[0] - self.depart[0]) * self.t[0] + (q[1] - self.depart[1]) * self.t[1]
+    }
+
+    fn point(&self, le_long: f64, travers: f64) -> P2 {
+        [
+            self.depart[0] + self.n[0] * le_long + self.t[0] * travers,
+            self.depart[1] + self.n[1] * le_long + self.t[1] * travers,
+        ]
+    }
+
+    /// Donnée acceptée : valeurs finies, `n` et `t` unitaires et orthogonaux, largeur et longueur bornées, dessus
+    /// contigu et croissant depuis la façade.
+    fn valide(&self) -> bool {
+        let unitaire = |v: P2| (v[0] * v[0] + v[1] * v[1] - 1.0).abs() < 1e-6;
+        let finis = self
+            .depart
+            .iter()
+            .chain(&self.n)
+            .chain(&self.t)
+            .all(|v| v.is_finite())
+            && self.dessus.iter().flatten().all(|v| v.is_finite());
+        finis
+            && unitaire(self.n)
+            && unitaire(self.t)
+            && (self.n[0] * self.t[0] + self.n[1] * self.t[1]).abs() < 1e-6
+            && self.demi_largeur > 0.0
+            && self.demi_largeur <= LONGUEUR_RAMPE_MAX_M
+            && (1..=DESSUS_PASSAGE_MAX).contains(&self.dessus.len())
+            && self.dessus[0][0] == 0.0
+            && self.dessus.windows(2).all(|w| w[0][1] == w[1][0])
+            && self.dessus.iter().all(|m| m[1] > m[0])
+            && self.longueur() <= 2.0 * LONGUEUR_RAMPE_MAX_M
+    }
+
+    /// Rectangle englobant au sol `[min, max]`.
+    fn englobant(&self) -> [P2; 2] {
+        let (l, d) = (self.longueur(), self.demi_largeur);
+        englobant_plan(&[
+            self.point(0.0, -d),
+            self.point(0.0, d),
+            self.point(l, -d),
+            self.point(l, d),
+        ])
+    }
+}
+
+/// Rectangle englobant au sol `[min, max]` de points.
+fn englobant_plan(pts: &[P2]) -> [P2; 2] {
+    pts.iter()
+        .fold([[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]], |[lo, hi], p| {
+            [
+                [lo[0].min(p[0]), lo[1].min(p[1])],
+                [hi[0].max(p[0]), hi[1].max(p[1])],
+            ]
+        })
+}
+
+fn chevauchent(a: [P2; 2], b: [P2; 2]) -> bool {
+    a[0][0] <= b[1][0] + EPS_ENTAILLE
+        && b[0][0] <= a[1][0] + EPS_ENTAILLE
+        && a[0][1] <= b[1][1] + EPS_ENTAILLE
+        && b[0][1] <= a[1][1] + EPS_ENTAILLE
+}
+
+/// Partie du polygone convexe `poly` (au sol) où `f ≤ 0`, `f` affine (Sutherland-Hodgman). Un sommet à moins de
+/// [`EPS_ENTAILLE`] du bord compte dedans : redécouper un morceau par le même bord le rend inchangé.
+fn garder(poly: &[P2], f: impl Fn(P2) -> f64) -> Vec<P2> {
+    let mut r = Vec::with_capacity(poly.len() + 1);
+    for i in 0..poly.len() {
+        let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
+        let (fp, fq) = (f(p), f(q));
+        if fp <= EPS_ENTAILLE {
+            r.push(p);
+        }
+        if (fp <= EPS_ENTAILLE) != (fq <= EPS_ENTAILLE) {
+            let s = fp / (fp - fq);
+            r.push([p[0] + (q[0] - p[0]) * s, p[1] + (q[1] - p[1]) * s]);
+        }
+    }
+    r
+}
+
+/// Morceaux du polygone convexe `poly` (au sol) hors du rectangle du passage `p` : au plus 4 polygones convexes
+/// (de part et d'autre, au-delà du bout, derrière la façade), surfaces nulles omises.
+fn hors_passage(poly: &[P2], p: &Passage) -> Vec<Vec<P2>> {
+    let (d, l) = (p.demi_largeur, p.longueur());
+    let milieu = garder(&garder(poly, |q| -d - p.travers(q)), |q| p.travers(q) - d);
+    [
+        garder(poly, |q| p.travers(q) + d),
+        garder(poly, |q| d - p.travers(q)),
+        garder(&milieu, |q| l - p.le_long(q)),
+        garder(&milieu, |q| p.le_long(q)),
+    ]
+    .into_iter()
+    .filter(|m| m.len() >= 3 && polygone::aire(m) > EPS_ENTAILLE)
+    .collect()
+}
+
+/// Coordonnées barycentriques `(λ1, λ2)` du point `q` au sol dans le triangle `tri` (vu de dessus). `None` :
+/// triangle vertical ou nul.
+fn barycentre(tri: &[[f64; 3]; 3], q: P2) -> Option<(f64, f64)> {
+    let (a, b, c) = (tri[0], tri[1], tri[2]);
+    let (ux, uz, vx, vz) = (b[0] - a[0], b[2] - a[2], c[0] - a[0], c[2] - a[2]);
+    let det = ux * vz - uz * vx;
+    if det.abs() < EPS_ENTAILLE {
+        return None;
+    }
+    let (qx, qz) = (q[0] - a[0], q[1] - a[2]);
+    Some(((qx * vz - qz * vx) / det, (ux * qz - uz * qx) / det))
+}
+
+/// Altitude du plan du triangle `tri` au point `q` (au sol). `None` : triangle vertical ou nul.
+fn altitude_plan(tri: &[[f64; 3]; 3], q: P2) -> Option<f64> {
+    let (l1, l2) = barycentre(tri, q)?;
+    Some(tri[0][1] + l1 * (tri[1][1] - tri[0][1]) + l2 * (tri[2][1] - tri[0][1]))
+}
+
+/// Le point `q` (au sol) est dans le triangle `tri` vu de dessus (bords compris).
+fn dans_triangle(tri: &[[f64; 3]; 3], q: P2) -> bool {
+    barycentre(tri, q)
+        .is_some_and(|(l1, l2)| l1 >= -EPS_ENTAILLE && l2 >= -EPS_ENTAILLE && l1 + l2 <= 1.0 + EPS_ENTAILLE)
+}
+
+impl Jupe {
+    /// Polygone plan convexe `pts` (3D, dans l'ordre du pourtour) en éventail, chaque triangle tourné vers
+    /// `normale`. Le sens et le test de surface quasi nulle ([`AIRE_TRIANGLE_MIN`]) se font sur les sommets arrondis
+    /// en `f32` (ceux du maillage, relus par les collisions) : le rendu et les collisions gardent les mêmes
+    /// triangles, et aucun triangle mince ne se retourne.
+    fn polygone(&mut self, pts: &[[f64; 3]], normale: [f64; 3], uv: &[[f64; 2]]) {
+        let n = pts.len();
+        if n < 3 {
+            return;
+        }
+        let arrondi: Vec<[f64; 3]> = pts.iter().map(|p| p.map(|v| f64::from(v as f32))).collect();
+        let croix = |a: [f64; 3], b: [f64; 3], c: [f64; 3]| {
+            let (u, v) = (
+                [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+                [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+            );
+            [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ]
+        };
+        // (i, direct) de chaque triangle (0, i, i + 1) gardé.
+        let fan: Vec<(usize, bool)> = (1..n - 1)
+            .filter_map(|i| {
+                let g = croix(arrondi[0], arrondi[i], arrondi[i + 1]);
+                let direct = g[0] * normale[0] + g[1] * normale[1] + g[2] * normale[2] >= 0.0;
+                ((g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt() > AIRE_TRIANGLE_MIN).then_some((i, direct))
+            })
+            .collect();
+        if fan.is_empty() {
+            return;
+        }
+        let base = self.positions.len() as u32;
+        for (p, t) in arrondi.iter().zip(uv) {
+            self.positions.push(p.map(|v| v as f32));
+            self.normales.push(normale.map(|v| v as f32));
+            self.uv.push(t.map(|v| v as f32));
+        }
+        for (i, direct) in fan {
+            let (b, c) = (base + i as u32, base + i as u32 + 1);
+            if direct {
+                self.indices.extend([base, b, c]);
+            } else {
+                self.indices.extend([base, c, b]);
+            }
+        }
+    }
+}
+
+/// Triangle `tri` du talus (coordonnées de texture `uv`, normale `normale`) découpé hors des rectangles des passages
+/// `passages`, émis dans `j`. Au plus [`MORCEAUX_ENTAILLE_MAX`] morceaux : au-delà (passages piégés qui se
+/// recoupent), le découpage s'arrête et les morceaux déjà faits sont émis.
+fn triangle_entaille(
+    j: &mut Jupe,
+    tri: [[f64; 3]; 3],
+    uv: [[f64; 2]; 3],
+    normale: [f64; 3],
+    passages: &[&Passage],
+) {
+    let plan = |p: [f64; 3]| [p[0], p[2]];
+    let mut morceaux = vec![tri.map(plan).to_vec()];
+    for p in passages {
+        let e = p.englobant();
+        let mut suivants = Vec::with_capacity(morceaux.len() + 3);
+        for m in &morceaux {
+            if chevauchent(englobant_plan(m), e) {
+                suivants.extend(hors_passage(m, p));
+            } else {
+                suivants.push(m.clone());
+            }
+        }
+        if suivants.len() > MORCEAUX_ENTAILLE_MAX {
+            break;
+        }
+        morceaux = suivants;
+    }
+    for m in morceaux {
+        let mut pts = Vec::with_capacity(m.len());
+        let mut tex = Vec::with_capacity(m.len());
+        for q in m {
+            let Some((l1, l2)) = barycentre(&tri, q) else {
+                return;
+            };
+            let l0 = 1.0 - l1 - l2;
+            let y = l0 * tri[0][1] + l1 * tri[1][1] + l2 * tri[2][1];
+            pts.push([q[0], y, q[1]]);
+            tex.push([
+                l0 * uv[0][0] + l1 * uv[1][0] + l2 * uv[2][0],
+                l0 * uv[0][1] + l1 * uv[1][1] + l2 * uv[2][1],
+            ]);
+        }
+        j.polygone(&pts, normale, &tex);
+    }
+}
+
+/// Joue d'une entaille le long d'une ligne du rectangle d'un passage (côté ou bout) : face verticale du talus entre
+/// le dessus du passage et la face inclinée, seulement là où la face inclinée est plus haute que le dessus (porte
+/// sous la dalle, par exemple). Sinon le côté ou le bout du béton du passage ferme déjà l'entaille.
+///
+/// - `point(w)` : point de la ligne au paramètre `w` ; `ecart(q)` : distance signée d'un point à la ligne ;
+///   `param(q)` : paramètre `w` du point de la ligne le plus proche de `q`.
+/// - `dessus` : morceaux `[w0, w1, y0, y1]` du dessus du passage le long de la ligne.
+/// - `tris` : triangles du talus (avant entaille) près du passage.
+///
+/// La face inclinée est exacte (coupure à chaque arête de triangle traversée par la ligne).
+fn joue(
+    j: &mut Jupe,
+    tris: &[[[f64; 3]; 3]],
+    dessus: &[[f64; 4]],
+    point: impl Fn(f64) -> P2,
+    ecart: impl Fn(P2) -> f64,
+    param: impl Fn(P2) -> f64,
+    normale: [f64; 3],
+) {
+    let (Some(debut), Some(fin)) = (dessus.first(), dessus.last()) else {
+        return;
+    };
+    let (w_min, w_max) = (debut[0], fin[1]);
+    // Coupures : bouts des morceaux du dessus, puis arêtes de triangles traversées par la ligne.
+    let mut coupures: Vec<f64> = dessus.iter().flat_map(|m| [m[0], m[1]]).collect();
+    for tri in tris {
+        for i in 0..3 {
+            let (a, b) = ([tri[i][0], tri[i][2]], [tri[(i + 1) % 3][0], tri[(i + 1) % 3][2]]);
+            let (fa, fb) = (ecart(a), ecart(b));
+            if (fa <= 0.0) != (fb <= 0.0) {
+                let s = fa / (fa - fb);
+                let w = param([a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s]);
+                if w > w_min && w < w_max {
+                    coupures.push(w);
+                }
+            }
+        }
+    }
+    coupures.sort_by(f64::total_cmp);
+    coupures.dedup_by(|a, b| (*a - *b).abs() < 1e-7);
+    for w in coupures.windows(2) {
+        let (w0, w1) = (w[0], w[1]);
+        let milieu = 0.5 * (w0 + w1);
+        // Morceau du dessus et triangle du talus au milieu de l'intervalle : linéaires sur tout l'intervalle.
+        let Some(m) = dessus.iter().find(|m| (m[0]..=m[1]).contains(&milieu)) else {
+            continue;
+        };
+        let q_milieu = point(milieu);
+        let Some(tri) = tris.iter().filter(|t| dans_triangle(t, q_milieu)).max_by(|a, b| {
+            let (ya, yb) = (altitude_plan(a, q_milieu), altitude_plan(b, q_milieu));
+            ya.unwrap_or(f64::NEG_INFINITY)
+                .total_cmp(&yb.unwrap_or(f64::NEG_INFINITY))
+        }) else {
+            continue;
+        };
+        let haut_dessus = |w: f64| m[2] + (m[3] - m[2]) * (w - m[0]) / (m[1] - m[0]);
+        let (q0, q1) = (point(w0), point(w1));
+        let (Some(h0), Some(h1)) = (altitude_plan(tri, q0), altitude_plan(tri, q1)) else {
+            continue;
+        };
+        let (d0, d1) = (h0 - haut_dessus(w0), h1 - haut_dessus(w1));
+        if d0 <= 0.0 && d1 <= 0.0 {
+            continue;
+        }
+        let c3 = |q: P2, y: f64| [q[0], y, q[1]];
+        let (pts, ws): (Vec<[f64; 3]>, Vec<f64>) = if d0 > 0.0 && d1 > 0.0 {
+            (
+                vec![
+                    c3(q0, haut_dessus(w0)),
+                    c3(q1, haut_dessus(w1)),
+                    c3(q1, h1),
+                    c3(q0, h0),
+                ],
+                vec![w0, w1, w1, w0],
+            )
+        } else {
+            // La face inclinée passe sous le dessus dans l'intervalle : seulement la partie au-dessus.
+            let wc = w0 + (w1 - w0) * d0 / (d0 - d1);
+            let qc = point(wc);
+            let yc = haut_dessus(wc);
+            if d0 > 0.0 {
+                (
+                    vec![c3(q0, haut_dessus(w0)), c3(qc, yc), c3(q0, h0)],
+                    vec![w0, wc, w0],
+                )
+            } else {
+                (
+                    vec![c3(qc, yc), c3(q1, haut_dessus(w1)), c3(q1, h1)],
+                    vec![wc, w1, w1],
+                )
+            }
+        };
+        let uv: Vec<[f64; 2]> = pts.iter().zip(&ws).map(|(p, w)| [*w, -p[1]]).collect();
+        j.polygone(&pts, normale, &uv);
+    }
+}
+
+/// Joues des entailles de tous les passages `passages` dans le talus de triangles `tris` (avant entaille).
+fn joues(j: &mut Jupe, tris: &[[[f64; 3]; 3]], passages: &[&Passage]) {
+    for p in passages {
+        let e = p.englobant();
+        let pres: Vec<[[f64; 3]; 3]> = tris
+            .iter()
+            .filter(|t| chevauchent(englobant_plan(&t.map(|s| [s[0], s[2]])), e))
+            .copied()
+            .collect();
+        if pres.is_empty() {
+            continue;
+        }
+        let (d, l) = (p.demi_largeur, p.longueur());
+        // Côtés : la joue regarde l'intérieur de l'entaille.
+        for (cote, signe) in [(-d, 1.0), (d, -1.0)] {
+            joue(
+                j,
+                &pres,
+                &p.dessus,
+                |w| p.point(w, cote),
+                |q| p.travers(q) - cote,
+                |q| p.le_long(q),
+                [signe * p.t[0], 0.0, signe * p.t[1]],
+            );
+        }
+        // Bout : la joue regarde la façade, dessus du passage constant (celui de son bout).
+        let y_bout = p.dessus.last().map_or(0.0, |m| m[3]);
+        joue(
+            j,
+            &pres,
+            &[[-d, d, y_bout, y_bout]],
+            |w| p.point(l, w),
+            |q| p.le_long(q) - l,
+            |q| p.travers(q),
+            [-p.n[0], 0.0, -p.n[1]],
+        );
+    }
+}
+
 /// Talus d'une fondation (F5) : tronc de pyramide en béton sous l'empreinte `empreinte` (mêmes règles que [`jupe`] :
 /// au moins 3 sommets, débord de [`DEBORD_JUPE_M`], échantillons tous les [`PAS_JUPE_M`] au plus). Ses bords
 /// descendent de la dalle `y0` vers l'extérieur avec la pente `pente_deg` (de [`PENTE_TALUS_MIN_DEG`] à
@@ -219,6 +622,22 @@ fn pied_talus(p: P2, o: P2, y0: f64, tan: f64, terrain: &impl Fn(P2) -> f64) -> 
 ///
 /// `None` : pente hors bornes ou non finie, ou mêmes refus que [`jupe`] (bâtiment ignoré).
 pub fn talus(empreinte: &[P2], y0: f64, pente_deg: f64, terrain: impl Fn(P2) -> f64) -> Option<Jupe> {
+    talus_entaille(empreinte, y0, pente_deg, terrain, &[])
+}
+
+/// [`talus`] entaillé sous les passages `passages` (escaliers et rampes des portes, F5 b) : aucune face inclinée
+/// dans le rectangle d'un passage, donc aucune marche ni rampe sous la face inclinée. Les faces coupées s'arrêtent
+/// au bord du rectangle, que le béton du passage (plein jusque sous le terrain) ferme ; là où la face inclinée est
+/// plus haute que le dessus du passage, une joue verticale ferme l'entaille. Passage refusé (valeurs non finies,
+/// bornes) : ignoré ; au plus [`PASSAGES_MAX`] passages. Sans passage qui touche un triangle : même maillage que
+/// [`talus`].
+pub fn talus_entaille(
+    empreinte: &[P2],
+    y0: f64,
+    pente_deg: f64,
+    terrain: impl Fn(P2) -> f64,
+    passages: &[Passage],
+) -> Option<Jupe> {
     if !(pente_deg.is_finite() && (PENTE_TALUS_MIN_DEG..=PENTE_TALUS_MAX_DEG).contains(&pente_deg))
         || !(3..ECHANTILLONS_JUPE_MAX / 2).contains(&empreinte.len())
         || !y0.is_finite()
@@ -240,6 +659,13 @@ pub fn talus(empreinte: &[P2], y0: f64, pente_deg: f64, terrain: impl Fn(P2) -> 
     let perimetre: f64 = (0..n).map(|k| distance(contour[k], contour[(k + 1) % n])).sum();
     let pas = PAS_JUPE_M.max(perimetre / (ECHANTILLONS_JUPE_MAX - n) as f64);
     let mut j = Jupe::default();
+    let passages: Vec<&Passage> = passages
+        .iter()
+        .filter(|p| p.valide())
+        .take(PASSAGES_MAX)
+        .collect();
+    // Triangles du talus (avant entaille) touchés par un passage : pour les joues.
+    let mut pres: Vec<[[f64; 3]; 3]> = Vec::new();
     // Pied de chaque sommet du contour, selon l'onglet : calculé une fois, partagé par les deux arêtes voisines.
     let mut coins = Vec::with_capacity(n);
     for k in 0..n {
@@ -277,35 +703,57 @@ pub fn talus(empreinte: &[P2], y0: f64, pente_deg: f64, terrain: impl Fn(P2) -> 
                 continue;
             }
             // `v` = longueur le long de la pente (texture sans étirement).
-            j.quad(
-                [
-                    [pp[0], yp, pp[1]],
-                    [pq[0], yq, pq[1]],
-                    [hq[0], y0, hq[1]],
-                    [hp[0], y0, hp[1]],
-                ],
-                normale,
-                [[up, (y0 - yp) / sin], [uq, (y0 - yq) / sin], [uq, 0.0], [up, 0.0]],
-            );
+            let quad = [
+                [pp[0], yp, pp[1]],
+                [pq[0], yq, pq[1]],
+                [hq[0], y0, hq[1]],
+                [hp[0], y0, hp[1]],
+            ];
+            let uv = [[up, (y0 - yp) / sin], [uq, (y0 - yq) / sin], [uq, 0.0], [up, 0.0]];
+            let e = englobant_plan(&quad.map(|c| [c[0], c[2]]));
+            if !passages.iter().any(|p| chevauchent(e, p.englobant())) {
+                j.quad(quad, normale, uv);
+                continue;
+            }
+            // Quadrilatère touché par un passage : ses deux triangles (même partage que `Jupe::quad`), entaillés.
+            for [i0, i1, i2] in [[0, 1, 2], [0, 2, 3]] {
+                let tri = [quad[i0], quad[i1], quad[i2]];
+                pres.push(tri);
+                triangle_entaille(&mut j, tri, [uv[i0], uv[i1], uv[i2]], normale, &passages);
+            }
         }
         u += l;
     }
+    joues(&mut j, &pres, &passages);
     Some(j)
 }
 
-/// Béton sous la dalle d'un bâtiment avec la fondation `fondation` : [`talus`] si son genre est talus, sinon
-/// [`jupe`] (aussi pour `None` : assise fournie sans fondation connue). Une seule entrée pour le rendu du jeu, les
+/// Béton sous la dalle d'un bâtiment avec la fondation `fondation` : [`talus_entaille`] si son genre est talus
+/// (entaillé sous les passages `passages` : escaliers et rampes du bâtiment, [`Escaliers::passages`] et
+/// [`Rampes::passages`]), sinon [`jupe`] (aussi pour `None` : assise fournie sans fondation connue ; la jupe ignore
+/// les passages, ses murs verticaux sont au bord de l'empreinte). Une seule entrée pour le rendu du jeu, les
 /// collisions et l'éditeur.
 pub fn socle(
     empreinte: &[P2],
     y0: f64,
     fondation: Option<&Fondation>,
     terrain: impl Fn(P2) -> f64,
+    passages: &[Passage],
 ) -> Option<Jupe> {
     match fondation.and_then(Fondation::pente_talus_deg) {
-        Some(pente) => talus(empreinte, y0, pente, terrain),
+        Some(pente) => talus_entaille(empreinte, y0, pente, terrain, passages),
         None => jupe(empreinte, y0, terrain),
     }
+}
+
+/// Passages des escaliers puis des rampes d'un bâtiment, pour l'entaille du talus ([`socle`], F5 b).
+pub fn passages(escaliers: Option<&Escaliers>, rampes: Option<&Rampes>) -> Vec<Passage> {
+    escaliers
+        .into_iter()
+        .flat_map(|e| e.passages.iter())
+        .chain(rampes.into_iter().flat_map(|r| r.passages.iter()))
+        .cloned()
+        .collect()
 }
 
 /// Hauteur maximale d'une marche (m).
@@ -338,6 +786,8 @@ pub struct Escaliers {
     /// Nombre de marches de chaque escalier posé (palier compris dans la première), dans l'ordre des portes
     /// traitées.
     pub marches: Vec<usize>,
+    /// Passage de chaque escalier posé, même ordre : entaille du talus ([`socle`], F5 b).
+    pub passages: Vec<Passage>,
 }
 
 /// Porte de garage : volet roulant, ou nom de nœud qui contient `garage`. Elle reçoit une rampe (F4), pas un
@@ -523,6 +973,7 @@ pub fn escaliers<'a>(
         let uv_sol = |q: P2| [q[0] * t[0] + q[1] * t[1], q[0] * yt[0] + q[1] * yt[1]];
         let le_long_n = |q: P2| q[0] * p.n[0] + q[1] * p.n[1];
         let le_long_t = |q: P2| q[0] * t[0] + q[1] * t[1];
+        let mut dessus = Vec::with_capacity(n);
         for k in 0..n {
             // Bloc k : palier (k = 0) puis marche k, de `a` à `b` le long de la normale.
             let (a, b) = if k == 0 {
@@ -531,6 +982,7 @@ pub fn escaliers<'a>(
                 (PALIER_M + (k - 1) as f64 * GIRON_M, PALIER_M + k as f64 * GIRON_M)
             };
             let haut = p.seuil - k as f64 * hauteur;
+            dessus.push([a, b, haut, haut]);
             let mut sol = f64::INFINITY;
             for q in [
                 point(a, -demi),
@@ -583,6 +1035,13 @@ pub fn escaliers<'a>(
             }
         }
         r.marches.push(n);
+        r.passages.push(Passage {
+            depart: p.depart,
+            n: p.n,
+            t: p.t,
+            demi_largeur: demi,
+            dessus,
+        });
     }
     Some(r)
 }
@@ -633,6 +1092,9 @@ pub struct Rampes {
     pub maillage: Jupe,
     /// Chaque rampe calculée, dans l'ordre des portes traitées (rampes côté amont comprises).
     pub rampes: Vec<Rampe>,
+    /// Passage de chaque rampe dessinée (montante ou amont creusée), même ordre : entaille du talus ([`socle`],
+    /// F5 b).
+    pub passages: Vec<Passage>,
 }
 
 impl Rampes {
@@ -813,13 +1275,20 @@ pub fn rampes<'a>(
             continue;
         }
         r.maillage.coupee |= coupee;
-        maillage_rampe(&mut r.maillage, &p, longueur, pente, amont, largeur, &terrain)?;
+        let dessus = maillage_rampe(&mut r.maillage, &p, longueur, pente, amont, largeur, &terrain)?;
+        r.passages.push(Passage {
+            depart: p.depart,
+            n: p.n,
+            t: p.t,
+            demi_largeur: 0.5 * largeur,
+            dessus,
+        });
     }
     Some(r)
 }
 
 /// Maillage d'une rampe de la porte `p` : montante (le dessus descend vers l'extérieur) ou côté amont (`amont`, il
-/// monte). `None` : terrain non fini.
+/// monte). Rend le dessus par tronçon (`[de, à, y_de, y_à]`, pour [`Passage::dessus`]). `None` : terrain non fini.
 fn maillage_rampe(
     m: &mut Jupe,
     p: &PorteFacade,
@@ -828,7 +1297,7 @@ fn maillage_rampe(
     amont: bool,
     largeur: f64,
     terrain: &impl Fn(P2) -> f64,
-) -> Option<()> {
+) -> Option<Vec<[f64; 4]>> {
     let fini = |h: f64| h.is_finite().then_some(h);
     let point = |le_long: f64, travers: f64| point_porte(p, le_long, travers);
     // +1 : le dessus descend vers l'extérieur ; −1 : il monte.
@@ -844,10 +1313,12 @@ fn maillage_rampe(
     let normale_dessus = [sens * pente * p.n[0] * k, k, sens * pente * p.n[1] * k];
     let troncons = ((longueur / TRONCON_RAMPE_M).ceil() as usize).max(1);
     let c3 = |q: P2, y: f64| [q[0], y, q[1]];
+    let mut r = Vec::with_capacity(troncons);
     for i in 0..troncons {
         let a = longueur * i as f64 / troncons as f64;
         let b = longueur * (i + 1) as f64 / troncons as f64;
         let (ya, yb) = (dessus(a), dessus(b));
+        r.push([a, b, ya, yb]);
         let mut sol = f64::INFINITY;
         for q in [
             point(a, -demi),
@@ -894,7 +1365,7 @@ fn maillage_rampe(
             );
         }
     }
-    Some(())
+    Some(r)
 }
 
 #[cfg(test)]
@@ -1208,15 +1679,15 @@ mod tests {
     fn socle_choisit_jupe_ou_talus() {
         let r = rectangle(20.0, 12.0);
         let jupe_f = Fondation::JUPE;
-        assert_eq!(socle(&r, 98.5, Some(&jupe_f), pente), jupe(&r, 98.5, pente));
-        assert_eq!(socle(&r, 98.5, None, pente), jupe(&r, 98.5, pente));
+        assert_eq!(socle(&r, 98.5, Some(&jupe_f), pente, &[]), jupe(&r, 98.5, pente));
+        assert_eq!(socle(&r, 98.5, None, pente, &[]), jupe(&r, 98.5, pente));
         let talus_f = Fondation {
             genre: mcf_carte::GenreFondation::Talus,
             pente_deg: Some(35.0),
             ..Fondation::JUPE
         };
         assert_eq!(
-            socle(&r, 98.5, Some(&talus_f), pente),
+            socle(&r, 98.5, Some(&talus_f), pente, &[]),
             talus(&r, 98.5, 35.0, pente)
         );
         // Talus sans pente : 45° par défaut.
@@ -1225,7 +1696,7 @@ mod tests {
             ..talus_f
         };
         assert_eq!(
-            socle(&r, 98.5, Some(&defaut), pente),
+            socle(&r, 98.5, Some(&defaut), pente, &[]),
             talus(&r, 98.5, 45.0, pente)
         );
     }
@@ -1730,5 +2201,292 @@ mod tests {
                 assert!(g[0] * n[0] + g[1] * n[1] + g[2] * n[2] > 0.0, "triangle {t}");
             }
         }
+    }
+
+    // ---- F5 b : talus entaillé sous les escaliers et les rampes ----
+
+    /// Triangles `(sommets, normale)` d'un maillage.
+    fn triangles_de(j: &Jupe) -> Vec<([[f64; 3]; 3], [f64; 3])> {
+        (0..j.triangles())
+            .map(|k| {
+                let s = |i: usize| j.positions[j.indices[3 * k + i] as usize].map(f64::from);
+                (
+                    [s(0), s(1), s(2)],
+                    j.normales[j.indices[3 * k] as usize].map(f64::from),
+                )
+            })
+            .collect()
+    }
+
+    /// Le triangle `tri` (vu de dessus) est hors du rectangle du passage `p` : ses trois sommets sont du même côté
+    /// d'un bord du rectangle (à 1 mm près : sommets en `f32`).
+    fn hors_du_rectangle(tri: &[[f64; 3]; 3], p: &Passage) -> bool {
+        let (d, l, e) = (p.demi_largeur, p.longueur(), 1e-3);
+        let q = |s: &[f64; 3]| [s[0], s[2]];
+        tri.iter().all(|s| p.travers(q(s)) <= -d + e)
+            || tri.iter().all(|s| p.travers(q(s)) >= d - e)
+            || tri.iter().all(|s| p.le_long(q(s)) >= l - e)
+            || tri.iter().all(|s| p.le_long(q(s)) <= e)
+    }
+
+    /// Faces inclinées dont le centre (vu de dessus) est dans le rectangle du passage `p`.
+    fn inclines_dans(j: &Jupe, p: &Passage) -> usize {
+        triangles_de(j)
+            .iter()
+            .filter(|(t, n)| {
+                let c = [
+                    (t[0][0] + t[1][0] + t[2][0]) / 3.0,
+                    (t[0][2] + t[1][2] + t[2][2]) / 3.0,
+                ];
+                let (tr, ll) = (p.travers(c), p.le_long(c));
+                n[1] > 1e-3 && tr.abs() < p.demi_largeur - 1e-3 && ll > 1e-3 && ll < p.longueur() - 1e-3
+            })
+            .count()
+    }
+
+    /// Surface vue de dessus d'un triangle.
+    fn aire_plan(t: &[[f64; 3]; 3]) -> f64 {
+        0.5 * ((t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) - (t[1][2] - t[0][2]) * (t[2][0] - t[0][0])).abs()
+    }
+
+    /// Surface d'un triangle (3D).
+    fn aire_3d(t: &[[f64; 3]; 3]) -> f64 {
+        let (u, v) = (
+            [t[1][0] - t[0][0], t[1][1] - t[0][1], t[1][2] - t[0][2]],
+            [t[2][0] - t[0][0], t[2][1] - t[0][1], t[2][2] - t[0][2]],
+        );
+        let x = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        0.5 * (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt()
+    }
+
+    fn faces_tournees_vers_leur_normale(j: &Jupe) {
+        for k in 0..j.triangles() {
+            let g = normale_geo(j, k);
+            let n = j.normales[j.indices[3 * k] as usize].map(f64::from);
+            assert!(g[0] * n[0] + g[1] * n[1] + g[2] * n[2] > 0.0, "triangle {k}");
+        }
+    }
+
+    #[test]
+    fn escalier_sur_un_talus_aucune_marche_sous_la_face() {
+        // Pente de 15 % vers +X, porte côté aval au niveau de la dalle : 13 marches (voir le test des escaliers).
+        let r = rectangle(20.0, 12.0);
+        let y0 = 98.5;
+        let e = escaliers(&r, y0, [&porte("aval", 20.0, 6.0, y0, true)], pente).expect("escaliers");
+        assert_eq!(e.passages.len(), 1);
+        let pa = &e.passages[0];
+        assert_eq!(pa.dessus.len(), e.marches[0], "un morceau du dessus par marche");
+        assert!((pa.longueur() - (PALIER_M + 12.0 * GIRON_M)).abs() < 1e-9);
+        assert!((pa.demi_largeur - 0.7).abs() < 1e-9, "porte + 0,4 m");
+        let entier = talus(&r, y0, 45.0, pente).expect("talus");
+        assert!(
+            inclines_dans(&entier, pa) > 0,
+            "sans entaille, le talus passe sous l'escalier"
+        );
+        let t = talus_entaille(&r, y0, 45.0, pente, &e.passages).expect("talus");
+        assert!(!t.coupee);
+        assert_eq!(inclines_dans(&t, pa), 0);
+        for (tri, _) in triangles_de(&t) {
+            assert!(hors_du_rectangle(&tri, pa), "{tri:?}");
+        }
+        // Seuil au niveau de la dalle : le dessus de l'escalier est partout au-dessus de la face inclinée, aucune
+        // joue (toutes les faces sont inclinées).
+        assert!(triangles_de(&t).iter().all(|(_, n)| n[1] > 0.5));
+        faces_tournees_vers_leur_normale(&t);
+        // Hors du rectangle, rien ne change : surface vue de dessus = talus entier moins sa partie sous l'escalier.
+        let (d, l) = (pa.demi_largeur, pa.longueur());
+        let sous: f64 = triangles_de(&entier)
+            .iter()
+            .map(|(tri, _)| {
+                let plan: Vec<P2> = tri.iter().map(|s| [s[0], s[2]]).collect();
+                let m = garder(&plan, |q| -d - pa.travers(q));
+                let m = garder(&m, |q| pa.travers(q) - d);
+                let m = garder(&m, |q| pa.le_long(q) - l);
+                let m = garder(&m, |q| -pa.le_long(q));
+                if m.len() >= 3 { polygone::aire(&m) } else { 0.0 }
+            })
+            .sum();
+        let aire = |j: &Jupe| triangles_de(j).iter().map(|(tri, _)| aire_plan(tri)).sum::<f64>();
+        assert!(sous > 1.0, "{sous}");
+        assert!(
+            (aire(&t) - (aire(&entier) - sous)).abs() < 1e-2,
+            "{} / {}",
+            aire(&t),
+            aire(&entier) - sous
+        );
+    }
+
+    #[test]
+    fn porte_sous_la_dalle_joues_ferment_l_entaille() {
+        // Terrain plat à 96,5, dalle à 98,5, seuil 0,8 m sous la dalle : 8 marches de 15 cm. Talus à 45° : la face
+        // inclinée (98,55 − x) dépasse le palier (97,7) de la façade (x = 0,05 m) à x = 0,85 m.
+        let r = rectangle(20.0, 12.0);
+        let (y0, seuil) = (98.5, 97.7);
+        let e = escaliers(&r, y0, [&porte("bas", 20.0, 6.0, seuil, true)], |_| 96.5).expect("escaliers");
+        assert_eq!(e.marches, vec![8]);
+        let pa = &e.passages[0];
+        let t = talus_entaille(&r, y0, 45.0, |_| 96.5, &e.passages).expect("talus");
+        assert_eq!(inclines_dans(&t, pa), 0);
+        for (tri, _) in triangles_de(&t) {
+            assert!(hors_du_rectangle(&tri, pa), "{tri:?}");
+        }
+        faces_tournees_vers_leur_normale(&t);
+        // Une joue de chaque côté (normales vers l'intérieur de l'entaille, ±Z) : triangle rectangle de 0,8 m sur
+        // 0,8 m, du palier jusqu'à la face inclinée ; aucune au bout (dernière marche au-dessus de la face).
+        let tris = triangles_de(&t);
+        for signe in [1.0, -1.0] {
+            let joue: Vec<&([[f64; 3]; 3], [f64; 3])> =
+                tris.iter().filter(|(_, n)| (n[2] - signe).abs() < 1e-6).collect();
+            assert!(!joue.is_empty(), "joue {signe}");
+            let surface: f64 = joue.iter().map(|(tri, _)| aire_3d(tri)).sum();
+            assert!((surface - 0.32).abs() < 1e-3, "joue {signe} : {surface}");
+            for (tri, _) in &joue {
+                for s in tri {
+                    assert!((20.05 - 1e-4..=20.85 + 1e-4).contains(&s[0]), "{s:?}");
+                    assert!((seuil - 1e-4..=y0 + 1e-4).contains(&s[1]), "{s:?}");
+                    // Sur le bord du rectangle : z = 6 ∓ 0,7.
+                    assert!((s[2] - (6.0 - signe * 0.7)).abs() < 1e-4, "{s:?}");
+                }
+            }
+            // Le haut de la joue suit la face inclinée : y0 au contour.
+            let haut = joue
+                .iter()
+                .flat_map(|(tri, _)| tri.iter().map(|s| s[1]))
+                .fold(f64::NEG_INFINITY, f64::max);
+            assert!((haut - y0).abs() < 1e-4, "{haut}");
+        }
+        assert!(
+            tris.iter().all(|(_, n)| (n[0] + 1.0).abs() > 1e-6),
+            "aucune joue au bout"
+        );
+    }
+
+    #[test]
+    fn rampe_sur_un_talus_entaillee() {
+        // Terrain plat 1 m sous la dalle : rampe montante de 8,33 m à 12 % devant le garage de la façade est.
+        let r = rectangle(20.0, 12.0);
+        let y0 = 98.5;
+        let g = garage("g", 20.0, 6.0, y0, true);
+        let rp = rampes(&r, y0, [&g], |_| 97.5, &[]).expect("rampes");
+        assert_eq!(rp.passages.len(), 1);
+        let pa = &rp.passages[0];
+        assert!((pa.longueur() - rp.rampes[0].longueur_m).abs() < 1e-9);
+        assert!(
+            (pa.longueur() - 1.0 / PENTE_RAMPE).abs() < 1e-3,
+            "{}",
+            pa.longueur()
+        );
+        assert!((pa.dessus[0][2] - y0).abs() < 1e-9, "dessus au seuil");
+        let entier = talus(&r, y0, 45.0, |_| 97.5).expect("talus");
+        assert!(inclines_dans(&entier, pa) > 0);
+        let t = talus_entaille(&r, y0, 45.0, |_| 97.5, &rp.passages).expect("talus");
+        assert_eq!(inclines_dans(&t, pa), 0);
+        for (tri, _) in triangles_de(&t) {
+            assert!(hors_du_rectangle(&tri, pa), "{tri:?}");
+        }
+        faces_tournees_vers_leur_normale(&t);
+        // Rampe côté amont sans couloir : pas de passage (rien de dessiné).
+        let amont = rampes(&r, y0, [&g], |_| 99.5, &[]).expect("rampes");
+        assert_eq!((amont.rampes.len(), amont.passages.len()), (1, 0));
+    }
+
+    #[test]
+    fn entaille_bornes_et_passages_pieges() {
+        let r = rectangle(20.0, 12.0);
+        let y0 = 98.5;
+        let e = escaliers(&r, y0, [&porte("aval", 20.0, 6.0, y0, true)], pente).expect("escaliers");
+        let pa = e.passages[0].clone();
+        let entier = talus(&r, y0, 45.0, pente);
+        let un = talus_entaille(&r, y0, 45.0, pente, std::slice::from_ref(&pa));
+        assert_ne!(un, entier);
+        assert_eq!(talus_entaille(&r, y0, 45.0, pente, &[]), entier);
+        // Passage loin du talus : même maillage que sans passage.
+        let mut loin = pa.clone();
+        loin.depart = [500.0, 500.0];
+        assert_eq!(talus_entaille(&r, y0, 45.0, pente, &[loin]), entier);
+        // Passages refusés (valeurs non finies, bornes, dessus incohérent) : ignorés.
+        let pieges: [fn(&mut Passage); 11] = [
+            |p| p.depart[0] = f64::NAN,
+            |p| p.n = [2.0, 0.0],
+            |p| p.t = p.n,
+            |p| p.demi_largeur = 0.0,
+            |p| p.demi_largeur = f64::INFINITY,
+            |p| p.demi_largeur = 50.0,
+            |p| p.dessus.clear(),
+            |p| p.dessus[0][0] = 0.5,
+            |p| p.dessus[1][0] += 0.01,
+            |p| p.dessus[3][2] = f64::NAN,
+            |p| p.dessus.last_mut().expect("dessus")[1] = 100.0,
+        ];
+        for (k, f) in pieges.iter().enumerate() {
+            let mut q = pa.clone();
+            f(&mut q);
+            assert_eq!(talus_entaille(&r, y0, 45.0, pente, &[q]), entier, "piège {k}");
+        }
+        // Le même passage 20 fois : comme une fois (au plus 16 passages, aucun morceau en double).
+        assert_eq!(
+            talus_entaille(
+                &r,
+                y0,
+                45.0,
+                pente,
+                &std::iter::repeat_n(pa.clone(), 20).collect::<Vec<_>>()
+            ),
+            un
+        );
+        // 40 passages décalés qui se recoupent : maillage fini et borné, même résultat à chaque appel.
+        let decales: Vec<Passage> = (0..40)
+            .map(|i| {
+                let mut q = pa.clone();
+                q.depart[1] += 0.1 * i as f64;
+                q.demi_largeur = 0.05 + 0.37 * (i % 3) as f64;
+                q
+            })
+            .collect();
+        let t = talus_entaille(&r, y0, 45.0, pente, &decales).expect("talus");
+        let entier = entier.expect("talus");
+        assert!(t.positions.iter().flatten().all(|v| v.is_finite()));
+        assert!(
+            t.triangles() <= entier.triangles() * MORCEAUX_ENTAILLE_MAX * 8,
+            "{} / {}",
+            t.triangles(),
+            entier.triangles()
+        );
+        faces_tournees_vers_leur_normale(&t);
+        assert_eq!(talus_entaille(&r, y0, 45.0, pente, &decales), Some(t));
+    }
+
+    #[test]
+    fn socle_entaille_le_talus_pas_la_jupe() {
+        let r = rectangle(20.0, 12.0);
+        let y0 = 98.5;
+        let e = escaliers(&r, y0, [&porte("aval", 20.0, 6.0, y0, true)], pente).expect("escaliers");
+        let rp = rampes(&r, y0, [&garage("g", 20.0, 2.0, y0, true)], pente, &[]).expect("rampes");
+        let p = passages(Some(&e), Some(&rp));
+        assert_eq!(p.len(), 2, "escalier puis rampe");
+        assert_eq!(p[0], e.passages[0]);
+        assert_eq!(p[1], rp.passages[0]);
+        assert_eq!(passages(None, None), Vec::new());
+        assert_eq!(
+            socle(&r, y0, Some(&Fondation::JUPE), pente, &p),
+            jupe(&r, y0, pente)
+        );
+        let talus_f = Fondation {
+            genre: mcf_carte::GenreFondation::Talus,
+            pente_deg: Some(40.0),
+            ..Fondation::JUPE
+        };
+        assert_eq!(
+            socle(&r, y0, Some(&talus_f), pente, &p),
+            talus_entaille(&r, y0, 40.0, pente, &p)
+        );
+        assert_ne!(
+            socle(&r, y0, Some(&talus_f), pente, &p),
+            talus(&r, y0, 40.0, pente)
+        );
     }
 }

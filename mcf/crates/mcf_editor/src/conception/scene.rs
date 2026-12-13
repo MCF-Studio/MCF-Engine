@@ -493,28 +493,34 @@ fn reconstruire(
                 let modele = catalogue.modele_affiche(b);
                 let (plan, toits, murs) = &mut lots[usize::from(modele)];
                 bloc(plan, toits, murs, b, assise, &d.terrain, true);
-                // Bâtiment modélisé avec fondation : jupe ou talus du terrain final à la dalle (géométrie du jeu).
-                if modele
-                    && let Some(a) = assise
-                    && let Some(j) =
-                        mcf_monde::fondations::socle(&a.empreinte, a.y0, b.fondation.as_ref(), |p| {
-                            d.terrain.hauteur(p)
-                        })
-                {
-                    jupes.jupe(&j);
-                }
                 // Escaliers aux portes (F3 b) et rampes (F4) : même géométrie que le jeu et que la promenade (collisions).
-                if let Some(id) = ids.and_then(|v| v.get(k)) {
-                    if let Some(e) = super::fondations::escaliers(*id, b, assise, &d.terrain, &catalogue) {
-                        jupes.jupe(&e.maillage);
+                let (e, r) = match ids.and_then(|v| v.get(k)) {
+                    Some(id) => {
+                        // Rampes aux portes de garage (F4) : montantes et amont creusées (F4 b), comme le jeu.
+                        let couloirs = d.couloirs.get(id).map_or(&[][..], Vec::as_slice);
+                        (
+                            super::fondations::escaliers(*id, b, assise, &d.terrain, &catalogue),
+                            super::fondations::rampes(*id, b, assise, &d.terrain, couloirs, &catalogue),
+                        )
                     }
-                    // Rampes aux portes de garage (F4) : montantes et amont creusées (F4 b), comme le jeu.
-                    let couloirs = d.couloirs.get(id).map_or(&[][..], Vec::as_slice);
-                    if let Some(r) =
-                        super::fondations::rampes(*id, b, assise, &d.terrain, couloirs, &catalogue)
-                    {
-                        jupes.jupe(&r.maillage);
+                    None => (None, None),
+                };
+                // Bâtiment modélisé avec fondation : jupe ou talus du terrain final à la dalle (géométrie du jeu),
+                // talus entaillé sous les escaliers et les rampes (F5 b).
+                if modele && let Some(a) = assise {
+                    let entailles = mcf_monde::fondations::passages(e.as_ref(), r.as_ref());
+                    if let Some(j) = mcf_monde::fondations::socle(
+                        &a.empreinte,
+                        a.y0,
+                        b.fondation.as_ref(),
+                        |p| d.terrain.hauteur(p),
+                        &entailles,
+                    ) {
+                        jupes.jupe(&j);
                     }
+                }
+                for maillage in e.iter().map(|e| &e.maillage).chain(r.iter().map(|r| &r.maillage)) {
+                    jupes.jupe(maillage);
                 }
             }
             if !jupes.vide() {

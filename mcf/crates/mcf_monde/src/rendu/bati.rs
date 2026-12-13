@@ -40,7 +40,7 @@ use mcf_carte::{Batiment, Famille, Fiche, Id, ModelePose, ObjetDecor};
 use mcf_geo::{Maillage, P2, polygone};
 
 use crate::distances::{Categorie, Distances, FIN_DECOR_MAX_M, PIXELS_FIN_DEFAUT, bandes, fin_a_l_ecran};
-use crate::fondations::{Jupe, escaliers, rampes, socle};
+use crate::fondations::{Jupe, escaliers, passages, rampes, socle};
 
 use super::lod_auto::{DemandeLod, McfLodAutoPlugin, ReglagesLod};
 use super::mipmaps_modeles::{DossiersModeles, McfMipmapsModelesPlugin};
@@ -757,26 +757,26 @@ fn construire(
             // Bâtiment modélisé avec fondation : jupe ou talus du terrain final à la dalle, escaliers et rampes aux
             // portes (même géométrie que sa collision).
             if modele && let Some(a) = assise {
-                if let Some(j) = socle(&a.empreinte, a.y0, b.fondation.as_ref(), |p| relief.hauteur(p)) {
+                let portes = || portes_par_batiment.get(&id).into_iter().flatten().copied();
+                let terrain = |p: P2| relief.hauteur(p);
+                let e = if b.fondation.is_some_and(|f| f.escaliers) {
+                    escaliers(&a.empreinte, a.y0, portes(), terrain)
+                } else {
+                    None
+                };
+                // Rampes aux portes de garage (F4) : montantes et amont creusées (F4 b), comme la collision.
+                let r = if b.fondation.is_some_and(|f| f.rampes) {
+                    rampes(&a.empreinte, a.y0, portes(), terrain, m.couloirs(id))
+                } else {
+                    None
+                };
+                // Talus entaillé sous les escaliers et les rampes (F5 b).
+                let entailles = passages(e.as_ref(), r.as_ref());
+                if let Some(j) = socle(&a.empreinte, a.y0, b.fondation.as_ref(), terrain, &entailles) {
                     jupes.jupe(&j);
                 }
-                let portes = || portes_par_batiment.get(&id).into_iter().flatten().copied();
-                if b.fondation.is_some_and(|f| f.escaliers)
-                    && let Some(e) = escaliers(&a.empreinte, a.y0, portes(), |p| relief.hauteur(p))
-                {
-                    jupes.jupe(&e.maillage);
-                }
-                // Rampes aux portes de garage (F4) : montantes et amont creusées (F4 b), comme la collision.
-                if b.fondation.is_some_and(|f| f.rampes)
-                    && let Some(r) = rampes(
-                        &a.empreinte,
-                        a.y0,
-                        portes(),
-                        |p| relief.hauteur(p),
-                        m.couloirs(id),
-                    )
-                {
-                    jupes.jupe(&r.maillage);
+                for maillage in e.iter().map(|e| &e.maillage).chain(r.iter().map(|r| &r.maillage)) {
+                    jupes.jupe(maillage);
                 }
             }
             let (toits, murs) = &mut lots[usize::from(modele)];

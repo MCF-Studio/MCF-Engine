@@ -2218,6 +2218,54 @@ impl Carte {
         })
     }
 
+    /// Donne le genre `genre` (jupe ou talus) à la fondation des bâtiments `ids`, en une seule étape d'historique
+    /// (F5 b : un Ctrl+Z annule tout). Talus : pente par défaut
+    /// ([`crate::batiments::PENTE_TALUS_DEFAUT_DEG`]) ; jupe : aucune pente. Escaliers et rampes sont gardés. Les
+    /// bâtiments verrouillés, absents, sans fondation ou déjà de ce genre ne changent pas. Rend le nombre de
+    /// bâtiments modifiés ; 0 : aucune étape d'historique.
+    pub fn changer_genre_fondation(
+        &mut self,
+        ids: &[Id],
+        genre: crate::batiments::GenreFondation,
+    ) -> Result<usize, String> {
+        let a_changer: Vec<(Id, crate::batiments::Fondation)> = ids
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|id| {
+                let b = self.batiments.get(&id)?;
+                let f = b.fondation.filter(|f| !b.verrou && f.genre != genre)?;
+                Some((
+                    id,
+                    crate::batiments::Fondation {
+                        genre,
+                        pente_deg: None,
+                        ..f
+                    },
+                ))
+            })
+            .collect();
+        if a_changer.is_empty() {
+            return Ok(0);
+        }
+        for (_, f) in &a_changer {
+            f.valider()?;
+        }
+        let libelle = match genre {
+            crate::batiments::GenreFondation::Jupe => "Fondation en jupe",
+            crate::batiments::GenreFondation::Talus => "Fondation en talus",
+        };
+        self.modifier(libelle, |tx| {
+            for (id, f) in &a_changer {
+                if let Some(b) = tx.batiment(*id) {
+                    b.fondation = Some(*f);
+                }
+            }
+            Ok(a_changer.len())
+        })
+    }
+
     /// Pose un bâtiment modélisé de la fiche `fiche`, centré sur `centre`, orienté de `cap_deg`, avec la fondation
     /// `fondation` (l'éditeur pose une jupe par défaut). Il est manuel.
     pub fn poser_modele(
@@ -2888,6 +2936,96 @@ mod tests {
         };
         assert!(c.fonder_batiments(&[a], Some(jupe_fausse)).is_err());
         assert_eq!(c.batiments[&a].fondation, Some(Fondation::JUPE));
+    }
+
+    /// F5 b : choix « jupe / talus » en une seule étape d'historique, escaliers et rampes gardés.
+    #[test]
+    fn genre_de_fondation_change_en_une_etape() {
+        use crate::batiments::{Fondation, GenreFondation, PENTE_TALUS_DEFAUT_DEG};
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 512.0)).expect("carte");
+        let bloc = |x: f64, verrou: bool, fondation: Option<Fondation>| Batiment {
+            empreinte: crate::batiments::empreinte_rectangle([x, 0.0], 10.0, 8.0, 0.0),
+            niveaux: 2,
+            hauteur_niveau_m: 3.0,
+            famille: Famille::Residentiel,
+            origine: Origine::Manuel,
+            verrou,
+            affectation: None,
+            modele: None,
+            decalage_y_m: 0.0,
+            fondation,
+        };
+        let sans_rampes = Fondation {
+            rampes: false,
+            ..Fondation::JUPE
+        };
+        let talus_30 = Fondation {
+            genre: GenreFondation::Talus,
+            pente_deg: Some(30.0),
+            ..Fondation::JUPE
+        };
+        let (a, b, v, s, t) = (
+            Id::nouveau(),
+            Id::nouveau(),
+            Id::nouveau(),
+            Id::nouveau(),
+            Id::nouveau(),
+        );
+        c.modifier("pose", |tx| {
+            tx.poser_batiment(a, bloc(-80.0, false, Some(Fondation::JUPE)));
+            tx.poser_batiment(b, bloc(-40.0, false, Some(sans_rampes)));
+            tx.poser_batiment(v, bloc(0.0, true, Some(Fondation::JUPE)));
+            tx.poser_batiment(s, bloc(40.0, false, None));
+            tx.poser_batiment(t, bloc(80.0, false, Some(talus_30)));
+            Ok(())
+        })
+        .expect("pose");
+        let passe = c.bilan_historique().passe;
+        let ids = [a, b, v, s, t, Id::nouveau(), a];
+        // Talus : a et b (v verrouillé, s sans fondation, t déjà talus, id absent, doublon ignoré).
+        assert_eq!(c.changer_genre_fondation(&ids, GenreFondation::Talus), Ok(2));
+        assert_eq!(c.bilan_historique().passe, passe + 1, "une seule étape");
+        let fa = c.batiments[&a].fondation.expect("a");
+        assert_eq!(fa.genre, GenreFondation::Talus);
+        assert_eq!(fa.pente_talus_deg(), Some(PENTE_TALUS_DEFAUT_DEG));
+        let fb = c.batiments[&b].fondation.expect("b");
+        assert_eq!(
+            (fb.genre, fb.escaliers, fb.rampes),
+            (GenreFondation::Talus, true, false),
+            "rampes gardées"
+        );
+        assert_eq!(
+            c.batiments[&v].fondation,
+            Some(Fondation::JUPE),
+            "verrouillé : inchangé"
+        );
+        assert_eq!(c.batiments[&s].fondation, None, "sans fondation : inchangé");
+        assert_eq!(
+            c.batiments[&t].fondation,
+            Some(talus_30),
+            "déjà talus : pente gardée"
+        );
+        // Rien à changer : aucune étape.
+        assert_eq!(c.changer_genre_fondation(&ids, GenreFondation::Talus), Ok(0));
+        assert_eq!(c.bilan_historique().passe, passe + 1);
+        // Un Ctrl+Z annule tout, un Ctrl+Y refait tout.
+        assert_eq!(c.annuler().as_deref(), Some("Fondation en talus"));
+        assert_eq!(c.batiments[&a].fondation, Some(Fondation::JUPE));
+        assert_eq!(c.batiments[&b].fondation, Some(sans_rampes));
+        assert_eq!(c.refaire().as_deref(), Some("Fondation en talus"));
+        assert_eq!(c.batiments[&a].fondation, Some(fa));
+        assert_eq!(c.batiments[&b].fondation, Some(fb));
+        // Retour en jupe : aucune pente (valide pour le format), t compris.
+        assert_eq!(c.changer_genre_fondation(&[a, b, t], GenreFondation::Jupe), Ok(3));
+        assert_eq!(c.batiments[&a].fondation, Some(Fondation::JUPE));
+        assert_eq!(c.batiments[&b].fondation, Some(sans_rampes));
+        assert_eq!(c.batiments[&t].fondation, Some(Fondation::JUPE));
+        assert!(
+            c.batiments
+                .values()
+                .filter_map(|x| x.fondation)
+                .all(|f| f.valider().is_ok())
+        );
     }
 
     #[test]
