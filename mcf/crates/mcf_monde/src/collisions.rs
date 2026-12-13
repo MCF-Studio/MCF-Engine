@@ -1474,6 +1474,7 @@ impl Collisions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fondations::jupe;
     use mcf_carte::paysage::Grotte;
     use mcf_carte::{Famille, Origine};
 
@@ -2142,7 +2143,7 @@ mod tests {
         assert!(attendu.triangles() > 0);
         assert_ne!(
             Some(attendu.clone()),
-            crate::fondations::jupe(&assise.empreinte, y0, |p| t.hauteur(p))
+            jupe(&assise.empreinte, y0, |p| t.hauteur(p))
         );
         let assises = BTreeMap::from([(Id(20), assise)]);
         let construire = |a: &BTreeMap<Id, Assise>| {
