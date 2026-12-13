@@ -257,6 +257,13 @@ hiérarchie, magnétisme aux voisins. Polices personnalisées : plus tard (§ 1)
 messages Windows simulés, pas encore essayée au vrai clavier). Limites : une liste de choix ne se ferme pas par un clic à
 côté ; pas de saisie masquée.
 
+**Scènes et Interfaces (2026-12-13)** — Recherche commune dans la hiérarchie du document ouvert.
+Ctrl+F filtre les noms, composants de scène et contenus des contrôles. Les parents restent visibles.
+Entrée et Maj+Entrée parcourent les résultats. Le bouton cible retrouve la sélection dans l’arbre.
+Le filtre et les branches repliées restent locaux à chaque onglet et sont réinitialisés au changement
+de document. Aucun changement de format. Les 133 tests éditeur passent, dont la navigation au clavier
+dans egui, le panneau de 196 px et le filtrage de 20 000 entités. Voir le [guide de navigation](mcf/README.md#retrouver-un-élément-dans-scènes-ou-interfaces).
+
 **MCF Engine unifié (2026-12-02)** : `cargo editor` ouvre une seule fenêtre avec une barre d'onglets Carte / Scènes /
 Interfaces (`mcf_editor/src/moteur.rs`). Un module n'est préparé qu'à sa première ouverture ; en changeant d'onglet,
 ses systèmes s'arrêtent, ses entités sont masquées et ses caméras éteintes, puis rétablies à l'identique (document,
