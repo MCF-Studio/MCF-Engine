@@ -842,6 +842,8 @@ struct PorteFacade {
     t: P2,
     largeur: f64,
     seuil: f64,
+    /// Distance (m, ≥ 0) du centre de la porte à l'arête, vers l'intérieur : façade en retrait sous un débord.
+    retrait: f64,
 }
 
 /// Porte `p` du bâtiment d'empreinte `e` (aire signée de signe `signe`) et de dalle `y0`, si elle reçoit un
@@ -888,12 +890,14 @@ fn porte_facade(p: &PorteCollision, e: &[P2], signe: f64, y0: f64, garage: bool)
     if dist > DISTANCE_FACADE_SURE_M && etendue(n) >= largeur {
         return None;
     }
+    let retrait = ((depart[0] - c[0]) * n[0] + (depart[1] - c[1]) * n[1]).clamp(0.0, DISTANCE_FACADE_MAX_M);
     Some(PorteFacade {
         depart,
         n,
         t,
         largeur,
         seuil,
+        retrait,
     })
 }
 
@@ -989,6 +993,10 @@ pub fn escaliers<'a>(
             };
             let haut = p.seuil - k as f64 * hauteur;
             dessus.push([a, b, haut, haut]);
+            // Palier prolongé jusqu'à la porte (façade en retrait sous un débord) : sol continu au seuil, la bande
+            // entre la porte et l'arête ne reste pas à la dalle avec une marche de 0,15 à 0,35 m (vu à l'écran sur
+            // maison_a, 2026-12-13). Le passage (entaille du talus) commence toujours à l'arête.
+            let a = if k == 0 { -p.retrait } else { a };
             let mut sol = f64::INFINITY;
             for q in [
                 point(a, -demi),
@@ -1985,12 +1993,23 @@ mod tests {
         let (haut, bas) = y_extremes(&e.maillage);
         assert!((haut - 0.35).abs() < 1e-4, "{haut}");
         assert!(bas <= -1.5 + HAUTEUR_MARCHE_MAX_M + 1e-6, "{bas}");
-        for q in &e.maillage.positions {
-            assert!(
-                f64::from(q[2]) >= 5.0 - 1e-4,
-                "escalier hors de l'empreinte : {q:?}"
-            );
-        }
+        // Palier prolongé jusqu'à la porte (z = 3,88) au seuil : pas de bande à la dalle entre la porte et l'arête.
+        let z_min = e
+            .maillage
+            .positions
+            .iter()
+            .map(|q| f64::from(q[2]))
+            .fold(f64::INFINITY, f64::min);
+        assert!((z_min - 3.88).abs() < 1e-4, "{z_min}");
+        let palier_interieur = e
+            .maillage
+            .positions
+            .iter()
+            .zip(&e.maillage.normales)
+            .any(|(q, n)| {
+                n[1] == 1.0 && (f64::from(q[2]) - 3.88).abs() < 1e-4 && (f64::from(q[1]) - 0.35).abs() < 1e-4
+            });
+        assert!(palier_interieur, "dessus du palier au seuil contre la porte");
         let g = rampes(&r, 0.0, [&rideau, &entree], |_| -1.5, &[]).expect("rampes");
         assert_eq!(g.rampes.len(), 1, "rampe du garage seulement");
         assert!(!g.rampes[0].amont);
