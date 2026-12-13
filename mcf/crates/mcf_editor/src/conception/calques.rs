@@ -181,16 +181,6 @@ impl Calques {
                     ui.end_row();
                 }
             });
-        let oeil_ferme = |c: Categorie| !(self.plan[c.indice()] && self.trois_d[c.indice()]);
-        if oeil_ferme(Categorie::Routes) || oeil_ferme(Categorie::PeintureSol) {
-            ui.label(
-                egui::RichText::new(
-                    "Routes et peinture du sol : l'œil arrive à l'étape S1 b (le cadenas marche déjà).",
-                )
-                .small()
-                .weak(),
-            );
-        }
         if ui
             .add_enabled(
                 self.restreint(),
