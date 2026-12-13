@@ -1,6 +1,19 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-13, F4, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-13, E7 lot 1, heure du PC)
 
-## 2026-12-13 — F5 b (choix jupe / talus, talus entaillé) en PR (À LIRE EN PREMIER)
+## 2026-12-13 — E7 lot 1 (portes extérieures par la fiche) fusionnée (#233, bf7022963) (À LIRE EN PREMIER)
+
+- Consigne **C-2026-12-13-E7, lot 1**. **#233 fusionnée** (merge commit **bf7022963 = main**), CI verte (Linux
+  + cargo deny). Une CI rouge avant : clippy (`contains`), corrigée au 2e commit.
+- Champ borné `portes_exterieures` dans `Fiche` (au plus 8 noms) ; `fondations::escaliers_ext`, `rampes_ext`,
+  `couloirs_rampes_ext` ; `PorteCollision` ne change pas. Catalogue : `station_service` → `GasStation_Door_02`.
+  Détail : spec, section « Portes extérieures par la fiche ».
+- Pas encore vu à l'écran (écrit sans cargo local). Prochaine action : créneau de Boss (heure de début), essai court
+  sur la copie `I:\cargo-cibles\essai-f5b-2026-12-13\carte`, station `e5e5e5e500000001` : capture de l'escalier à
+  la porte arrière. Puis **S1 calques** (consigne E7).
+- Pièges : ne jamais changer la branche de `G:\MCF-Engine` (codex/banque-centrale) ; cargo et éditeur seulement avec
+  un créneau de Boss, arrêt par PID, `editeur.json` remis ; attendre 60 s après `camera` avant `capture`.
+
+## 2026-12-13 — F5 b (choix jupe / talus, talus entaillé) en PR
 
 - Branche **`bati/fondations-f5b`** (worktree `G:\MCF-Engine-wt\fondations-f2`). Détail : spec, section « F5 b — Fait ».
 - (a) `Carte::changer_genre_fondation` + ligne « Forme : Jupe | Talus » dans l'inspecteur (une étape d'historique).
