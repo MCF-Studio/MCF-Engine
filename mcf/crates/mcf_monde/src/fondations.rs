@@ -1183,6 +1183,52 @@ fn point_porte(p: &PorteFacade, le_long: f64, travers: f64) -> P2 {
     ]
 }
 
+/// Dalle plate au seuil de la porte `p`, de la porte jusqu'à l'arête (porte en retrait sous un débord, comme le
+/// palier des escaliers) : dessus et côtés, largeur `2 demi`, pied sous le terrain. Rien si la porte est sur l'arête.
+/// `None` : terrain non fini.
+fn seuil_en_retrait(m: &mut Jupe, p: &PorteFacade, demi: f64, terrain: &impl Fn(P2) -> f64) -> Option<()> {
+    if p.retrait <= 1e-6 {
+        return Some(());
+    }
+    let (a, b, haut) = (-p.retrait, 0.0, p.seuil);
+    let point = |le_long: f64, travers: f64| point_porte(p, le_long, travers);
+    let (ag, ad, bg, bd) = (point(a, -demi), point(a, demi), point(b, -demi), point(b, demi));
+    let mut sol = f64::INFINITY;
+    for q in [ag, ad, bg, bd, point(a, 0.0), point(b, 0.0)] {
+        let h = terrain(q);
+        if !h.is_finite() {
+            return None;
+        }
+        sol = sol.min(h);
+    }
+    let bas = (sol - ENFOUISSEMENT_M)
+        .min(haut - 0.05)
+        .max(haut - HAUTEUR_JUPE_MAX_M);
+    let t = p.t;
+    let yt = [t[1], -t[0]];
+    let uv_sol = |q: P2| [q[0] * t[0] + q[1] * t[1], q[0] * yt[0] + q[1] * yt[1]];
+    let le_long_n = |q: P2| q[0] * p.n[0] + q[1] * p.n[1];
+    let c3 = |q: P2, y: f64| [q[0], y, q[1]];
+    m.quad(
+        [c3(ag, haut), c3(ad, haut), c3(bd, haut), c3(bg, haut)],
+        [0.0, 1.0, 0.0],
+        [ag, ad, bd, bg].map(uv_sol),
+    );
+    for (q0, q1, signe_t) in [(ag, bg, -1.0), (ad, bd, 1.0)] {
+        m.quad(
+            [c3(q0, bas), c3(q1, bas), c3(q1, haut), c3(q0, haut)],
+            [signe_t * t[0], 0.0, signe_t * t[1]],
+            [
+                [le_long_n(q0), -bas],
+                [le_long_n(q1), -bas],
+                [le_long_n(q1), -haut],
+                [le_long_n(q0), -haut],
+            ],
+        );
+    }
+    Some(())
+}
+
 /// Rampe de la porte de garage `p` sur le terrain `terrain` : `(longueur, pente, amont, coupée)`. `Some(None)` :
 /// écart d'au plus [`SEUIL_SANS_RAMPE_M`], aucune rampe. `None` : terrain non fini.
 fn rampe_porte(p: &PorteFacade, terrain: &impl Fn(P2) -> f64) -> Option<Option<(f64, f64, bool, bool)>> {
@@ -1289,6 +1335,7 @@ pub fn rampes<'a>(
             continue;
         }
         r.maillage.coupee |= coupee;
+        seuil_en_retrait(&mut r.maillage, &p, 0.5 * largeur, &terrain)?;
         let dessus = maillage_rampe(&mut r.maillage, &p, longueur, pente, amont, largeur, &terrain)?;
         r.passages.push(Passage {
             depart: p.depart,
@@ -2015,7 +2062,16 @@ mod tests {
         assert!(!g.rampes[0].amont);
         assert_eq!(g.passages.len(), 1);
         assert!((g.passages[0].depart[1] - 5.0).abs() < 1e-9);
-        assert!(!g.maillage.positions.is_empty());
+        // Dalle au seuil du rideau (0,15) de la porte (z = 3,88) à l'arête, puis la rampe.
+        let dalle = g
+            .maillage
+            .positions
+            .iter()
+            .zip(&g.maillage.normales)
+            .any(|(q, n)| {
+                n[1] == 1.0 && (f64::from(q[2]) - 3.88).abs() < 1e-4 && (f64::from(q[1]) - 0.15).abs() < 1e-4
+            });
+        assert!(dalle, "dalle au seuil contre le rideau");
     }
 
     #[test]
