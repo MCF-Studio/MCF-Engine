@@ -1,4 +1,19 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-14 0 h, E8 + spec S1, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-14 0 h 40, exe + S1 a, heure du PC)
+
+## 2026-12-14 0 h — exe posé, S1 a en PR #237 (À LIRE EN PREMIER)
+
+- **Exe d'Aroun posé** (C-2026-12-13-E7) : main a42974e4f (#235 + #236), build PC -j 4, 2 min 57 s, SHA256
+  653E4B14…8E318044 ; ancien « MCF Engine avant hierarchies et rues test A 2026-12-13-235850.exe ». « PC libre »
+  envoyé à Boss. Pas d'essai (consigne).
+- **S1 a FUSIONNÉ** (e3f9019cb, CI verte 26 min 41 s) : PR #237 (branche `editeur/s1-calques`), commits 06979b82c + a58747c24. Nouveau module
+  `conception/calques.rs` (ressource `Calques`, composant `Calque`, `Filtre`, lignes du panneau Affichage).
+  Point « enfants glTF » confirmé : `preparer` de `decor.rs` / `modeles.rs` pose `Calque` avec `RenderLayers`.
+  Écrit sans build local ; 1er passage CI : une erreur clippy (`Filtre::TOUT` inutilisé hors tests), corrigée.
+  2e passage : tout vert.
+- Prochaine action : S1 b sur une branche neuve depuis origin/main (œil des routes et de la peinture
+  du sol : masque dans les shaders du Plan et du terrain, `mcf_meteo` / `mcf_monde`).
+- Pièges : Lotir n'est pas bloqué par le cadenas du bâti (spec : outils de création non bloqués) ; la sélection
+  déjà faite reste quand on verrouille, mais son gizmo ne se saisit plus.
 
 ## 2026-12-13 soir — E8 (Codex) fusionné, spec S1 calques (À LIRE EN PREMIER)
 
