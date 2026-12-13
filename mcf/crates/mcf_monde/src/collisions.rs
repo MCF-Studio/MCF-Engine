@@ -18,10 +18,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use mcf_carte::fondations::Assise;
 use mcf_carte::paysage::{GenreSouterrain, GeoGrotte};
 use mcf_carte::relief::Relief;
-use mcf_carte::{Batiment, Fiche, Id, ModelePose};
+use mcf_carte::{Batiment, Fiche, Fondation, Id, ModelePose};
 use mcf_geo::P2;
 
-use crate::fondations::{Jupe, escaliers, jupe, rampes};
+use crate::fondations::{Jupe, escaliers, rampes, socle};
 use crate::glb::{LimitesGlb, MaillageCol, MouvementGlb, PorteGlb};
 use crate::modeles::Modeles;
 use crate::monde::BlocId;
@@ -669,10 +669,17 @@ fn triangles_bati(
     Ok(())
 }
 
-/// Jupe d'un bâtiment modélisé avec fondation (F2 c) : la géométrie du rendu ([`jupe`]), normales vers l'extérieur.
-/// Assise refusée par [`jupe`] (nombre non fini, aire nulle) : aucune jupe, comme le rendu.
-fn triangles_jupe(a: &Assise, t: &Relief, source: SourceSol, aj: &mut Ajout<'_>) -> Result<(), String> {
-    match jupe(&a.empreinte, a.y0, |p| t.hauteur(p)) {
+/// Jupe (F2 c) ou talus (F5) d'un bâtiment modélisé avec la fondation `f` (`None` : jupe) : la géométrie du rendu ([`socle`]),
+/// normales vers l'extérieur. Assise refusée par [`socle`] (nombre non fini, aire nulle, pente hors bornes) : aucun
+/// socle, comme le rendu.
+fn triangles_jupe(
+    a: &Assise,
+    f: Option<&Fondation>,
+    t: &Relief,
+    source: SourceSol,
+    aj: &mut Ajout<'_>,
+) -> Result<(), String> {
+    match socle(&a.empreinte, a.y0, f, |p| t.hauteur(p)) {
         Some(j) => triangles_beton(&j, source, aj),
         None => Ok(()),
     }
@@ -1156,7 +1163,7 @@ impl Collisions {
                 }
             }
             if let Some(a) = assise {
-                triangles_jupe(a, terrain, source, &mut aj).map_err(err)?;
+                triangles_jupe(a, b.fondation.as_ref(), terrain, source, &mut aj).map_err(err)?;
                 let portes = &c.portes[portes_du_batiment..];
                 if b.fondation.is_some_and(|f| f.escaliers) {
                     triangles_escaliers(a, portes, terrain, source, &mut aj).map_err(err)?;
@@ -2109,6 +2116,57 @@ mod tests {
             bloc.nb_triangles(),
             construire(None, &BTreeMap::new()).nb_triangles()
         );
+    }
+
+    /// F5 : un bâtiment modélisé avec un talus reçoit le talus du rendu ([`socle`]) à la place de la jupe, triangles
+    /// tournés vers l'extérieur (le rayon horizontal touche la face inclinée avant l'endroit de la jupe).
+    #[test]
+    fn fondation_talus_comme_le_rendu() {
+        let t = terrain();
+        let mut batiments = batiments_modeles();
+        let modeles = modeles_test();
+        let b = batiments.get_mut(&Id(20)).expect("bâtiment");
+        let talus = mcf_carte::Fondation {
+            genre: mcf_carte::GenreFondation::Talus,
+            pente_deg: Some(45.0),
+            escaliers: false,
+            rampes: false,
+        };
+        b.fondation = Some(talus);
+        let y0 = t.hauteur(b.centre()) + b.decalage_y_m + 2.0;
+        let assise = Assise {
+            y0,
+            empreinte: b.empreinte.clone(),
+        };
+        let attendu = socle(&assise.empreinte, y0, Some(&talus), |p| t.hauteur(p)).expect("talus");
+        assert!(attendu.triangles() > 0);
+        assert_ne!(
+            Some(attendu.clone()),
+            crate::fondations::jupe(&assise.empreinte, y0, |p| t.hauteur(p))
+        );
+        let assises = BTreeMap::from([(Id(20), assise)]);
+        let construire = |a: &BTreeMap<Id, Assise>| {
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                &batiments,
+                a,
+                Some(&modeles),
+                &Limites::default(),
+            )
+            .expect("index")
+        };
+        let (sans, avec) = (construire(&BTreeMap::new()), construire(&assises));
+        assert_eq!(avec.nb_triangles(), sans.nb_triangles() + attendu.triangles());
+        // 0,5 m sous la dalle, la face inclinée à 45° (rôle sol : pente sous 50°) est à 0,5 m hors du contour :
+        // x = 23 − 0,05 − 0,5 = 22,45.
+        let i = avec
+            .rayon(&t, [20.0, y0 - 0.5, -32.0], [1.0, 0.0, 0.0], 10.0, Roles::TOUS)
+            .expect("talus");
+        assert_eq!(i.source, SourceSol::Batiment(Id(20)));
+        assert!((i.t - 2.45).abs() < 1e-3, "{i:?}");
     }
 
     /// F3 : un bâtiment modélisé avec fondation (escaliers demandés) reçoit l'escalier du rendu ([`escaliers`])

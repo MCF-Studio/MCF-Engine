@@ -6,7 +6,9 @@
 //! bâtiment modélisé ; le sol du bâtiment (`y0` de l'assise) et le déblai dérivé sont dans `mcf_carte::fondations`.
 //! Étape F3 : escaliers en béton devant les portes dont le seuil est au-dessus du terrain ([`escaliers`]), dessinés
 //! avec la jupe et rangés dans les collisions. Étape F4 : rampes devant les portes de garage ([`rampes`]) ; la rampe
-//! descendante côté amont est calculée mais pas encore dessinée (terrain à creuser, F4 b). Ensuite : talus (F5).
+//! descendante côté amont est calculée mais pas encore dessinée (terrain à creuser, F4 b). Étape F5 : talus
+//! ([`talus`]), tronc de pyramide à la place de la jupe si le genre de la fondation est talus ([`socle`] choisit) ;
+//! seule exception à la règle « aucune trigonométrie » : `libm::tan` de la pente (mêmes bits partout).
 //!
 //! Menaces (carte non fiable) : entrées non finies refusées (`None`), échantillons de jupe plafonnés
 //! ([`ECHANTILLONS_JUPE_MAX`]), hauteur de jupe plafonnée ([`HAUTEUR_JUPE_MAX_M`]), au plus [`MARCHES_MAX`] marches
@@ -20,6 +22,8 @@ use crate::portes::{MouvementPorte, PorteCollision};
 /// Règle du sol et profondeur du pied des murs : une seule source, dans `mcf_carte` (le déblai du terrain final en
 /// dépend).
 pub use mcf_carte::fondations::{ENFOUISSEMENT_M, sol_batiment};
+
+use mcf_carte::batiments::{Fondation, PENTE_TALUS_MAX_DEG, PENTE_TALUS_MIN_DEG};
 
 /// Pas maximal d'échantillonnage de la jupe le long de l'empreinte (m) : celui du relief.
 pub const PAS_JUPE_M: f64 = 1.0;
@@ -62,6 +66,17 @@ fn normale_ext(a: P2, b: P2, signe: f64) -> Option<P2> {
     (l > 1e-9).then(|| [signe * dz / l, -signe * dx / l])
 }
 
+/// Onglet d'un sommet entre les normales extérieures unitaires `n1` (arête d'avant) et `n2` (arête d'après) :
+/// `(n1 + n2) / (1 + n1·n2)`, décalage du sommet pour 1 m de décalage des arêtes. Angle très aigu : `n2` (borne).
+fn onglet(n1: P2, n2: P2) -> P2 {
+    let c = 1.0 + n1[0] * n2[0] + n1[1] * n2[1];
+    if c > 0.125 {
+        [(n1[0] + n2[0]) / c, (n1[1] + n2[1]) / c]
+    } else {
+        n2
+    }
+}
+
 /// Empreinte décalée vers l'extérieur de `d` (onglet borné à 4 `d` aux angles aigus). `None` : arête nulle.
 fn decaler(poly: &[P2], d: f64) -> Option<Vec<P2>> {
     let n = poly.len();
@@ -72,14 +87,7 @@ fn decaler(poly: &[P2], d: f64) -> Option<Vec<P2>> {
     Some(
         (0..n)
             .map(|k| {
-                let (n1, n2) = (normales[(k + n - 1) % n], normales[k]);
-                let c = 1.0 + n1[0] * n2[0] + n1[1] * n2[1];
-                // Onglet : (n1 + n2) / (1 + n1·n2), borné (angle très aigu : normale de l'arête suivante).
-                let o = if c > 0.125 {
-                    [(n1[0] + n2[0]) / c, (n1[1] + n2[1]) / c]
-                } else {
-                    n2
-                };
+                let o = onglet(normales[(k + n - 1) % n], normales[k]);
                 [poly[k][0] + d * o[0], poly[k][1] + d * o[1]]
             })
             .collect(),
@@ -157,6 +165,145 @@ pub fn jupe(empreinte: &[P2], y0: f64, terrain: impl Fn(P2) -> f64) -> Option<Ju
         u += l;
     }
     Some(j)
+}
+
+/// Pas de recherche du pied d'un talus le long de sa pente (m, à l'horizontale), avant la dichotomie.
+const PAS_PIED_TALUS_M: f64 = 0.25;
+/// Itérations de la dichotomie du pied d'un talus (pas final < 1 µm).
+const ITERATIONS_PIED_TALUS: usize = 20;
+
+/// Pied du talus parti du point `p` du contour vers la direction horizontale `o` : premier point où la pente
+/// (`y0 − s × tan`, `s` = distance à l'horizontale le long de la normale de l'arête) passe sous
+/// `terrain − ENFOUISSEMENT_M`. Rend `(s, y_pied, coupé)` ; coupé : la pente atteint [`HAUTEUR_JUPE_MAX_M`] sous `y0`
+/// avant le terrain (pied laissé à cette hauteur). `None` : terrain non fini.
+fn pied_talus(p: P2, o: P2, y0: f64, tan: f64, terrain: &impl Fn(P2) -> f64) -> Option<(f64, f64, bool)> {
+    // Écart entre la pente et le pied voulu à la distance s : positif tant que la pente est au-dessus.
+    let ecart = |s: f64| -> Option<f64> {
+        let h = terrain([p[0] + o[0] * s, p[1] + o[1] * s]);
+        h.is_finite().then(|| (y0 - s * tan) - (h - ENFOUISSEMENT_M))
+    };
+    if ecart(0.0)? <= HAUTEUR_NEGLIGEABLE_M {
+        // Terrain au niveau de la dalle ou au-dessus : pas de talus ici.
+        return Some((0.0, y0, false));
+    }
+    let s_max = HAUTEUR_JUPE_MAX_M / tan;
+    let pas = ((s_max / PAS_PIED_TALUS_M).ceil() as usize).max(1);
+    let mut avant = 0.0;
+    for i in 1..=pas {
+        let s = (i as f64 * PAS_PIED_TALUS_M).min(s_max);
+        if ecart(s)? <= 0.0 {
+            let (mut a, mut b) = (avant, s);
+            for _ in 0..ITERATIONS_PIED_TALUS {
+                let m = 0.5 * (a + b);
+                if ecart(m)? > 0.0 {
+                    a = m;
+                } else {
+                    b = m;
+                }
+            }
+            return Some((b, y0 - b * tan, false));
+        }
+        avant = s;
+    }
+    Some((s_max, y0 - HAUTEUR_JUPE_MAX_M, true))
+}
+
+/// Talus d'une fondation (F5) : tronc de pyramide en béton sous l'empreinte `empreinte` (mêmes règles que [`jupe`] :
+/// au moins 3 sommets, débord de [`DEBORD_JUPE_M`], échantillons tous les [`PAS_JUPE_M`] au plus). Ses bords
+/// descendent de la dalle `y0` vers l'extérieur avec la pente `pente_deg` (de [`PENTE_TALUS_MIN_DEG`] à
+/// [`PENTE_TALUS_MAX_DEG`] degrés), jusqu'à `terrain − ENFOUISSEMENT_M` : débord au sol =
+/// hauteur / tan(pente). Aux sommets, le pied part selon l'onglet (arêtiers du tronc de pyramide, aucune fente).
+/// Hauteur bornée à [`HAUTEUR_JUPE_MAX_M`] : au-delà, talus coupé (`coupee`). `tan` de `libm` : mêmes bits partout.
+///
+/// `None` : pente hors bornes ou non finie, ou mêmes refus que [`jupe`] (bâtiment ignoré).
+pub fn talus(empreinte: &[P2], y0: f64, pente_deg: f64, terrain: impl Fn(P2) -> f64) -> Option<Jupe> {
+    if !(pente_deg.is_finite() && (PENTE_TALUS_MIN_DEG..=PENTE_TALUS_MAX_DEG).contains(&pente_deg))
+        || !(3..ECHANTILLONS_JUPE_MAX / 2).contains(&empreinte.len())
+        || !y0.is_finite()
+        || empreinte.iter().any(|p| !(p[0].is_finite() && p[1].is_finite()))
+        || polygone::aire(empreinte) <= 1e-9
+    {
+        return None;
+    }
+    let tan = libm::tan(pente_deg.to_radians());
+    // Normale de la face inclinée : (n × sin, cos, ...) avec sin et cos tirés de tan (aucune autre trigonométrie).
+    let r = (1.0 + tan * tan).sqrt();
+    let (sin, cos) = (tan / r, 1.0 / r);
+    let contour = decaler(empreinte, DEBORD_JUPE_M)?;
+    let n = contour.len();
+    let signe = polygone::aire_signee(&contour).signum();
+    let normales: Vec<P2> = (0..n)
+        .map(|k| normale_ext(contour[k], contour[(k + 1) % n], signe))
+        .collect::<Option<_>>()?;
+    let perimetre: f64 = (0..n).map(|k| distance(contour[k], contour[(k + 1) % n])).sum();
+    let pas = PAS_JUPE_M.max(perimetre / (ECHANTILLONS_JUPE_MAX - n) as f64);
+    let mut j = Jupe::default();
+    // Pied de chaque sommet du contour, selon l'onglet : calculé une fois, partagé par les deux arêtes voisines.
+    let mut coins = Vec::with_capacity(n);
+    for k in 0..n {
+        let o = onglet(normales[(k + n - 1) % n], normales[k]);
+        let (s, y, coupe) = pied_talus(contour[k], o, y0, tan, &terrain)?;
+        j.coupee |= coupe;
+        coins.push(([contour[k][0] + o[0] * s, contour[k][1] + o[1] * s], y));
+    }
+    let mut u = 0.0f64;
+    for k in 0..n {
+        let (a, b) = (contour[k], contour[(k + 1) % n]);
+        let l = distance(a, b);
+        let no = normales[k];
+        let normale = [no[0] * sin, cos, no[1] * sin];
+        let morceaux = ((l / pas).ceil() as usize).max(1);
+        // (haut, pied, altitude du pied, u) de chaque échantillon de l'arête.
+        let mut points = Vec::with_capacity(morceaux + 1);
+        for i in 0..=morceaux {
+            let t = i as f64 / morceaux as f64;
+            let (haut, (pied, y)) = if i == 0 {
+                (a, coins[k])
+            } else if i == morceaux {
+                (b, coins[(k + 1) % n])
+            } else {
+                let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                let (s, y, coupe) = pied_talus(p, no, y0, tan, &terrain)?;
+                j.coupee |= coupe;
+                (p, ([p[0] + no[0] * s, p[1] + no[1] * s], y))
+            };
+            points.push((haut, pied, y, u + l * t));
+        }
+        for w in points.windows(2) {
+            let ((hp, pp, yp, up), (hq, pq, yq, uq)) = (w[0], w[1]);
+            if y0 - yp < HAUTEUR_NEGLIGEABLE_M && y0 - yq < HAUTEUR_NEGLIGEABLE_M {
+                continue;
+            }
+            // `v` = longueur le long de la pente (texture sans étirement).
+            j.quad(
+                [
+                    [pp[0], yp, pp[1]],
+                    [pq[0], yq, pq[1]],
+                    [hq[0], y0, hq[1]],
+                    [hp[0], y0, hp[1]],
+                ],
+                normale,
+                [[up, (y0 - yp) / sin], [uq, (y0 - yq) / sin], [uq, 0.0], [up, 0.0]],
+            );
+        }
+        u += l;
+    }
+    Some(j)
+}
+
+/// Béton sous la dalle d'un bâtiment avec la fondation `fondation` : [`talus`] si son genre est talus, sinon
+/// [`jupe`] (aussi pour `None` : assise fournie sans fondation connue). Une seule entrée pour le rendu du jeu, les
+/// collisions et l'éditeur.
+pub fn socle(
+    empreinte: &[P2],
+    y0: f64,
+    fondation: Option<&Fondation>,
+    terrain: impl Fn(P2) -> f64,
+) -> Option<Jupe> {
+    match fondation.and_then(Fondation::pente_talus_deg) {
+        Some(pente) => talus(empreinte, y0, pente, terrain),
+        None => jupe(empreinte, y0, terrain),
+    }
 }
 
 /// Hauteur maximale d'une marche (m).
@@ -820,6 +967,176 @@ mod tests {
     fn meme_resultat_a_chaque_appel() {
         let r = vec![[3.0, 1.0], [17.5, 2.0], [19.0, 11.0], [8.0, 14.0], [1.0, 9.0]];
         assert_eq!(jupe(&r, 99.0, pente), jupe(&r, 99.0, pente));
+    }
+
+    // ---- F5 : talus ----
+
+    /// Distance horizontale maximale d'un sommet du talus au contour (empreinte + débord), côté x = 20,05.
+    fn debord_est(j: &Jupe) -> f64 {
+        j.positions
+            .iter()
+            .map(|p| f64::from(p[0]) - (20.0 + DEBORD_JUPE_M))
+            .fold(f64::NEG_INFINITY, f64::max)
+    }
+
+    #[test]
+    fn talus_debord_egal_hauteur_sur_tan() {
+        // Terrain plat à 90, dalle à 100 : hauteur 10,3 m (pied 0,3 m sous le terrain).
+        let r = rectangle(20.0, 12.0);
+        for (pente_deg, tan) in [(45.0, 1.0), (30.0, 3f64.sqrt() / 3.0), (60.0, 3f64.sqrt())] {
+            let t = talus(&r, 100.0, pente_deg, |_| 90.0).expect("talus");
+            assert!(!t.coupee);
+            let attendu = (10.0 + ENFOUISSEMENT_M) / tan;
+            // Pieds de l'arête est hors des coins (1 < z < 11) : x = 20,05 + débord, à 89,7.
+            let milieu = t
+                .positions
+                .iter()
+                .filter(|p| (1.0..11.0).contains(&f64::from(p[2])) && f64::from(p[1]) < 95.0)
+                .map(|p| f64::from(p[0]))
+                .fold(f64::NEG_INFINITY, f64::max);
+            assert!(
+                (milieu - (20.0 + DEBORD_JUPE_M + attendu)).abs() < 1e-3,
+                "{pente_deg}° : {milieu}"
+            );
+            // Aux coins, le pied suit l'onglet : même débord sur les deux axes, jamais plus loin.
+            assert!((debord_est(&t) - attendu).abs() < 1e-3, "{pente_deg}°");
+            for p in &t.positions {
+                let y = f64::from(p[1]);
+                assert!(y <= 100.0 + 1e-4 && y >= 90.0 - ENFOUISSEMENT_M - 1e-3, "{y}");
+            }
+            assert_eq!(t.positions.len(), t.normales.len());
+            assert_eq!(t.positions.len(), t.uv.len());
+        }
+    }
+
+    #[test]
+    fn talus_sur_une_pente_de_15_pourcent() {
+        // Côté aval (est), le terrain descend sous le pied : débord plus long qu'à plat (h / (tan − 0,15)).
+        let r = rectangle(20.0, 12.0);
+        let y0 = 98.5;
+        let t = talus(&r, y0, 45.0, pente).expect("talus");
+        assert!(!t.coupee);
+        let x0 = 20.0 + DEBORD_JUPE_M;
+        let h0 = y0 - (pente([x0, 0.0]) - ENFOUISSEMENT_M);
+        assert!(
+            (debord_est(&t) - h0 / (1.0 - 0.15)).abs() < 1e-3,
+            "{}",
+            debord_est(&t)
+        );
+        // Chaque pied (sommet sous la dalle) est à 0,3 m sous le terrain, à 1 mm près.
+        for p in &t.positions {
+            let (x, y, z) = (f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
+            if y < y0 - 1e-3 {
+                assert!(
+                    (y - (pente([x, z]) - ENFOUISSEMENT_M)).abs() < 1e-3,
+                    "({x}, {y}, {z})"
+                );
+            }
+        }
+        // Côté amont (ouest), terrain au-dessus de la dalle : aucun sommet sous la dalle.
+        assert!(
+            t.positions
+                .iter()
+                .all(|p| f64::from(p[0]) > -0.06 || f64::from(p[1]) >= y0 - 1e-3)
+        );
+    }
+
+    #[test]
+    fn talus_triangles_tournes_vers_l_exterieur() {
+        for r in [
+            rectangle(20.0, 12.0),
+            rectangle(20.0, 12.0).into_iter().rev().collect(),
+            vec![[3.0, 1.0], [17.5, 2.0], [19.0, 11.0], [8.0, 14.0], [1.0, 9.0]],
+        ] {
+            let t = talus(&r, 110.0, 45.0, pente).expect("talus");
+            assert!(t.triangles() > 0);
+            for k in 0..t.triangles() {
+                let g = normale_geo(&t, k);
+                let n = t.normales[t.indices[3 * k] as usize].map(f64::from);
+                assert!(g[0] * n[0] + g[1] * n[1] + g[2] * n[2] > 0.0, "triangle {k}");
+                // Normale inclinée de 45° : composante verticale = horizontale, vers le haut.
+                let horiz = (n[0] * n[0] + n[2] * n[2]).sqrt();
+                assert!(n[1] > 0.0 && (n[1] - horiz).abs() < 1e-5, "{n:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn talus_coupe_a_12_m() {
+        let t = talus(&rectangle(20.0, 12.0), 120.0, 45.0, pente).expect("talus");
+        assert!(t.coupee);
+        let bas = t
+            .positions
+            .iter()
+            .map(|p| f64::from(p[1]))
+            .fold(f64::INFINITY, f64::min);
+        assert!((bas - 108.0).abs() < 1e-4, "{bas}");
+        // Débord au plus 12 m / tan(45°).
+        assert!(debord_est(&t) <= HAUTEUR_JUPE_MAX_M + 1e-4);
+    }
+
+    #[test]
+    fn talus_rien_sous_le_terrain() {
+        let t = talus(&rectangle(20.0, 12.0), 50.0, 45.0, pente).expect("talus");
+        assert_eq!(t.triangles(), 0);
+        assert!(!t.coupee);
+    }
+
+    #[test]
+    fn talus_pente_bornee_et_entrees_piegees() {
+        let r = rectangle(20.0, 12.0);
+        for p in [29.9, 60.1, 0.0, -45.0, 90.0, f64::NAN, f64::INFINITY] {
+            assert!(talus(&r, 98.0, p, pente).is_none(), "{p}");
+        }
+        assert!(talus(&r, 98.0, 30.0, pente).is_some());
+        assert!(talus(&r, 98.0, 60.0, pente).is_some());
+        assert!(talus(&r[..2], 98.0, 45.0, pente).is_none());
+        assert!(talus(&r, f64::NAN, 45.0, pente).is_none());
+        assert!(talus(&r, 98.0, 45.0, |_| f64::INFINITY).is_none());
+        assert!(talus(&r, 98.0, 45.0, |_| f64::NAN).is_none());
+        assert!(talus(&[[0.0, 0.0], [f64::NAN, 0.0], [0.0, 1.0]], 98.0, 45.0, pente).is_none());
+        let doublon = vec![[0.0, 0.0], [0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+        assert!(talus(&doublon, 98.0, 45.0, pente).is_none());
+        // Terrain non fini seulement loin du contour (sur le chemin du pied) : refusé aussi.
+        assert!(talus(&r, 98.0, 45.0, |p| if p[0] > 21.0 { f64::NAN } else { 90.0 }).is_none());
+    }
+
+    #[test]
+    fn talus_echantillons_plafonnes_et_stable() {
+        let t = talus(&rectangle(10_000.0, 5_000.0), 100.0, 45.0, |_| 99.0).expect("talus");
+        assert!(
+            t.positions.len() <= 4 * ECHANTILLONS_JUPE_MAX,
+            "{}",
+            t.positions.len()
+        );
+        let r = vec![[3.0, 1.0], [17.5, 2.0], [19.0, 11.0], [8.0, 14.0], [1.0, 9.0]];
+        assert_eq!(talus(&r, 99.0, 40.0, pente), talus(&r, 99.0, 40.0, pente));
+    }
+
+    #[test]
+    fn socle_choisit_jupe_ou_talus() {
+        let r = rectangle(20.0, 12.0);
+        let jupe_f = Fondation::JUPE;
+        assert_eq!(socle(&r, 98.5, Some(&jupe_f), pente), jupe(&r, 98.5, pente));
+        assert_eq!(socle(&r, 98.5, None, pente), jupe(&r, 98.5, pente));
+        let talus_f = Fondation {
+            genre: mcf_carte::GenreFondation::Talus,
+            pente_deg: Some(35.0),
+            ..Fondation::JUPE
+        };
+        assert_eq!(
+            socle(&r, 98.5, Some(&talus_f), pente),
+            talus(&r, 98.5, 35.0, pente)
+        );
+        // Talus sans pente : 45° par défaut.
+        let defaut = Fondation {
+            pente_deg: None,
+            ..talus_f
+        };
+        assert_eq!(
+            socle(&r, 98.5, Some(&defaut), pente),
+            talus(&r, 98.5, 45.0, pente)
+        );
     }
 
     // ---- F3 : escaliers ----

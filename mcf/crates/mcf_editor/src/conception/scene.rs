@@ -485,10 +485,13 @@ fn reconstruire(
                 let modele = catalogue.modele_affiche(b);
                 let (plan, toits, murs) = &mut lots[usize::from(modele)];
                 bloc(plan, toits, murs, b, assise, &d.terrain, true);
-                // Bâtiment modélisé avec fondation : jupe du terrain final à la dalle (géométrie du jeu).
+                // Bâtiment modélisé avec fondation : jupe ou talus du terrain final à la dalle (géométrie du jeu).
                 if modele
                     && let Some(a) = assise
-                    && let Some(j) = mcf_monde::fondations::jupe(&a.empreinte, a.y0, |p| d.terrain.hauteur(p))
+                    && let Some(j) =
+                        mcf_monde::fondations::socle(&a.empreinte, a.y0, b.fondation.as_ref(), |p| {
+                            d.terrain.hauteur(p)
+                        })
                 {
                     jupes.jupe(&j);
                 }

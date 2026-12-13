@@ -1,6 +1,15 @@
 # Passation — session MCF Engine (dernière mise à jour : 2026-12-13, F4, heure du PC)
 
-## 2026-12-13 — F4 (rampes aux portes de garage) fusionnée (#225, 64e5c9b1a) (À LIRE EN PREMIER)
+## 2026-12-13 — F5 (talus) en PR (À LIRE EN PREMIER)
+
+- **Exe d'Aroun posé sur 64e5c9b1a** au créneau de Boss : SHA-256 `40898972…1F4E7D`, ancien
+  « MCF Engine avant fondations F4 2026-12-13-075820.exe ». Créneau rendu, CR envoyé.
+- **F5** (branche `bati/fondations-f5`, worktree `G:\MCF-Engine-wt\fondations-f2`) : `mcf_monde::fondations::talus`
+  et `socle` (talus si genre talus, sinon jupe), branché dans le rendu du jeu, les collisions, la vue 3D et le bilan
+  de l'éditeur. Détail : spec, section F5. Écrit sans cargo local : la CI est la preuve.
+- Prochaine action : CI verte, fusion, CR à Boss ; puis F4 b (spec écrite).
+
+## 2026-12-13 — F4 (rampes aux portes de garage) fusionnée (#225, 64e5c9b1a)
 
 - **#224 F3 b fusionnée** (merge commit **5978c42ea**), CI verte. Exe d'Aroun posé sur 5978c42ea au créneau de
   Boss : SHA-256 `2F37DD37…0EAC7D`, ancien « MCF Engine avant fondations F3 b 2026-12-13-042241.exe ». Créneau rendu,

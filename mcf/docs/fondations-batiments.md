@@ -121,7 +121,7 @@ Repère : Y vers le haut, mètres. `y0` = sol du bâtiment (calcul actuel, déca
 3. **F3** : escaliers aux portes.
 4. **F4** : rampes aux portes de garage (fait, #225). **F4 b** : rampes côté amont creusées dans le terrain final
    (après F5, décision de Boss du 13/12 ; détail : section « F4 b » plus bas).
-5. **F5** : talus (option).
+5. **F5** : talus (option) (fait, voir section « F5 »).
 6. **F6** : éditeur : jupe par défaut sur tout nouveau bâtiment, « Ajouter / Retirer une fondation » sur la
    sélection (une étape d'historique), inspecteur, avertissements.
 
@@ -234,6 +234,34 @@ Seulement si `fondation.rampes` est vrai.
   dessinée, rien sous 5 cm, porte ordinaire ignorée et nœud « garage » retenu, garage en étage / intérieur ignoré,
   8 au plus et ordre indifférent, entrées non finies, sens des faces ; collisions : jupe + rampe, `rampes: false` =
   jupe seule, aucun escalier devant un garage ; éditeur : rampe entière, coupée, amont signalées.
+
+## F5 : talus (Engine, 2026-12-13)
+
+`mcf_monde::fondations::talus` (géométrie pure, testée) ; `fondations::socle` choisit le talus si
+`fondation.genre = talus`, sinon la jupe. `socle` remplace `jupe` partout : rendu du jeu (`rendu::bati`), collisions,
+vue 3D et bilan de l'éditeur (une seule source).
+
+- Tronc de pyramide : haut = contour de la jupe (empreinte + 5 cm) à `y0` ; chaque échantillon (pas de 1 m, même
+  plafond de 4 096) descend vers l'extérieur avec la pente `pente_deg` jusqu'à `terrain − 0,3 m`. Pied trouvé par pas
+  de 25 cm puis dichotomie (20 itérations) : sur terrain plat, débord = hauteur / tan(pente) ; vers l'aval, le débord
+  s'allonge (pente de 15 % et talus de 45° : hauteur / 0,85).
+- Aux sommets, le pied part selon l'onglet : arêtiers du tronc de pyramide, aucune fente. Pied de chaque sommet
+  calculé une fois, partagé par les deux arêtes.
+- `tan` de `libm` (mêmes bits partout) ; sinus et cosinus de la normale tirés de `tan` (racine carrée seulement).
+- Pente hors de [30 ; 60]° ou non finie, terrain non fini sur le chemin du pied : `None` (bâtiment ignoré). Hauteur
+  bornée à 12 m : talus coupé, même avertissement que la jupe (« bâtiment trop haut sur ce relief »).
+- Talus de 30 à 50° : faces de rôle **sol** dans les collisions (praticables à pied) ; de 50 à 60° : rôle paroi.
+- **Déblai** (`mcf_carte::fondations`) : inchangé et juste. Il creuse seulement là où le terrain dépasse la dalle
+  (amont) ; le talus existe seulement là où le terrain est sous la dalle (aval). Côté amont, le pied du talus est au
+  contour (hauteur nulle, morceau omis).
+- Inspecteur : « Fondation : talus en béton » pour un seul bâtiment à talus.
+- Restes : aucun bouton de l'éditeur ne choisit le talus (seulement la donnée du fichier, F1) ; la règle « petites
+  hauteurs, bâtiments isolés » n'est pas contrôlée ; un escalier ou une rampe posé sur un talus traverse la face
+  inclinée (béton dans béton, pas de vide).
+- Tests : débord = hauteur / tan à 30, 45 et 60°, onglet aux coins, pente de 15 % (pied à 0,3 m sous le terrain,
+  rien côté amont), sens des faces (rectangle dans les deux sens, pentagone), coupé à 12 m, terrain au-dessus = rien,
+  pente bornée et entrées non finies, plafond d'échantillons, même résultat à chaque appel, `socle` (jupe, talus,
+  45° par défaut, `None` = jupe) ; collisions : talus = rendu.
 
 ## F4 b : rampes côté amont dans le terrain final (spec, Engine, 2026-12-13 ; à faire juste après F5)
 

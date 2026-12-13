@@ -28,6 +28,8 @@ pub struct Bilan {
     pub avec: usize,
     /// Bâtiments sans fondation.
     pub sans: usize,
+    /// Bâtiments dont la fondation est un talus (F5), parmi `avec`.
+    pub talus: usize,
     /// Bâtiments verrouillés (aucun changement possible).
     pub verrouilles: usize,
     /// Bâtiments modélisés dont la jupe est coupée : trop hauts sur ce relief.
@@ -108,8 +110,9 @@ pub fn bilan(carte: &mut Carte, ids: &[Id], catalogue: &Catalogue) -> Bilan {
             continue;
         };
         bilan.verrouilles += usize::from(b.verrou);
-        if b.fondation.is_some() {
+        if let Some(f) = b.fondation {
             bilan.avec += 1;
+            bilan.talus += usize::from(f.pente_talus_deg().is_some());
             if b.modele.is_some() {
                 modelises_fondes.push((*id, b.clone()));
             }
@@ -123,7 +126,9 @@ pub fn bilan(carte: &mut Carte, ids: &[Id], catalogue: &Catalogue) -> Bilan {
             let Some(a) = d.assises.get(id) else {
                 continue;
             };
-            let jupe = mcf_monde::fondations::jupe(&a.empreinte, a.y0, |p| d.terrain.hauteur(p));
+            let jupe = mcf_monde::fondations::socle(&a.empreinte, a.y0, b.fondation.as_ref(), |p| {
+                d.terrain.hauteur(p)
+            });
             bilan.coupees += usize::from(jupe.is_some_and(|j| j.coupee));
             let e = escaliers(*id, b, Some(a), &d.terrain, catalogue);
             bilan.escaliers_coupes += usize::from(e.is_some_and(|e| e.maillage.coupee));
@@ -162,6 +167,7 @@ pub fn inspecteur(ui: &mut egui::Ui, projet: &mut Projet, ids: &[Id], catalogue:
     ui.separator();
     let etat = match (b.avec, b.sans) {
         (0, _) => "aucune".to_owned(),
+        (_, 0) if ids.len() == 1 && b.talus == 1 => "talus en béton".to_owned(),
         (_, 0) if ids.len() == 1 => "jupe en béton".to_owned(),
         (_, 0) => "tous en ont une".to_owned(),
         (a, s) => format!("{a} avec, {s} sans"),
