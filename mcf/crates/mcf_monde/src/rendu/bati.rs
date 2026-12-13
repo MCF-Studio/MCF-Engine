@@ -40,7 +40,7 @@ use mcf_carte::{Batiment, Famille, Fiche, Id, ModelePose, ObjetDecor};
 use mcf_geo::{Maillage, P2, polygone};
 
 use crate::distances::{Categorie, Distances, FIN_DECOR_MAX_M, PIXELS_FIN_DEFAUT, bandes, fin_a_l_ecran};
-use crate::fondations::{Jupe, escaliers, jupe};
+use crate::fondations::{Jupe, escaliers, jupe, rampes};
 
 use super::lod_auto::{DemandeLod, McfLodAutoPlugin, ReglagesLod};
 use super::mipmaps_modeles::{DossiersModeles, McfMipmapsModelesPlugin};
@@ -737,7 +737,7 @@ fn construire(
         end_margin: (PORTEE_MODELE_M - FONDU_MODELE_M)..PORTEE_MODELE_M,
         use_aabb: true,
     };
-    // Portes de chaque bâtiment (coordonnées du monde) : escaliers des fondations (F3).
+    // Portes de chaque bâtiment (coordonnées du monde) : escaliers (F3) et rampes (F4) des fondations.
     let mut portes_par_batiment: BTreeMap<Id, Vec<&crate::PorteCollision>> = BTreeMap::new();
     for p in m.portes() {
         portes_par_batiment.entry(p.batiment).or_default().push(p);
@@ -754,17 +754,23 @@ fn construire(
             // Même règle que l'index des collisions : sans bibliothèque, un bâtiment modélisé est un bloc plein
             // (dessiné sans fondu, avec sa collision de bloc).
             let modele = m.en_modele(b);
-            // Bâtiment modélisé avec fondation : jupe du terrain final à la dalle et escaliers aux portes (même
+            // Bâtiment modélisé avec fondation : jupe du terrain final à la dalle, escaliers et rampes aux portes (même
             // géométrie que sa collision).
             if modele && let Some(a) = assise {
                 if let Some(j) = jupe(&a.empreinte, a.y0, |p| relief.hauteur(p)) {
                     jupes.jupe(&j);
                 }
-                let portes = portes_par_batiment.get(&id).into_iter().flatten().copied();
+                let portes = || portes_par_batiment.get(&id).into_iter().flatten().copied();
                 if b.fondation.is_some_and(|f| f.escaliers)
-                    && let Some(e) = escaliers(&a.empreinte, a.y0, portes, |p| relief.hauteur(p))
+                    && let Some(e) = escaliers(&a.empreinte, a.y0, portes(), |p| relief.hauteur(p))
                 {
                     jupes.jupe(&e.maillage);
+                }
+                // Rampes aux portes de garage (F4) : montantes seulement, comme la collision.
+                if b.fondation.is_some_and(|f| f.rampes)
+                    && let Some(r) = rampes(&a.empreinte, a.y0, portes(), |p| relief.hauteur(p))
+                {
+                    jupes.jupe(&r.maillage);
                 }
             }
             let (toits, murs) = &mut lots[usize::from(modele)];

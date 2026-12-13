@@ -205,3 +205,31 @@ collisions) et des portes du modèle lues une fois par fiche (`mcf_monde::lire_p
 monde : chemin confiné, plafonds). Cache dans `conception::modeles::Catalogue::portes` : aucun `Monde::depuis_carte`
 à chaque image ; calcul seulement quand une case de bâti est refaite. Fonction partagée vue 3D / inspecteur :
 `conception::fondations::escaliers`. 1re lecture d'un gros modèle : un arrêt bref, une fois par fiche (non mesuré).
+
+## F4 : rampes aux portes de garage (Engine, 2026-12-13)
+
+`mcf_monde::fondations::rampes` (géométrie pure, testée), dessinée avec la jupe par `rendu::bati` (jeu) et par la vue
+3D de l'éditeur (`conception::fondations::rampes`, même fonction pour l'inspecteur), rangée dans `collisions`.
+Seulement si `fondation.rampes` est vrai.
+
+- Portes retenues : garages (`porte_de_garage`), mêmes règles que les escaliers (rez-de-chaussée, façade, valeurs
+  finies, 8 au plus dans l'ordre des identifiants).
+- Sens : terrain à 0,5 m de la façade comparé au seuil. Écart ≤ 5 cm : rien (une voiture le franchit).
+- Rampe droite perpendiculaire à l'arête, largeur = porte + 0,5 m, du seuil jusqu'au terrain : 12 % ; **15 % si la
+  place manque**, c.-à-d. si la rampe à 12 % dépasse 10 m (`LONGUEUR_RAMPE_MAX_M`, choix d'Engine : « la place »
+  n'avait pas de valeur) ; au-delà à 15 %, rampe coupée à 10 m et avertissement « rampe coupée ».
+- Pied trouvé par pas de 25 cm puis dichotomie (20 itérations) : premier point où le dessus rencontre le terrain.
+- Maillage : tronçons de 1 m au plus, pleins jusqu'à `terrain − 0,3 m` : dessus incliné, deux côtés, face du pied.
+  Rampe de 5 m = 32 triangles ; 10 m = 62.
+- **Rampe descendante côté amont (F4 b, reste)** : calculée et testée (`Rampe::amont`), mais **ni dessinée ni
+  rangée dans les collisions**. Raison : elle demande un terrain creusé devant la porte, et le déblai dérivé est
+  calculé dans `mcf_carte` (`Derive::terrain`), qui ne connaît pas les portes (elles viennent du `.glb`, lu par
+  `mcf_monde`). Le talus de déblai à 45° recouvrirait une rampe à 12 % : défaut visible. L'éditeur avertit
+  « garage côté amont : rampe descendante pas encore creusée ». F4 b : faire passer les couloirs des rampes amont
+  dans le calcul du terrain final (éditeur, jeu, serveur), puis dessiner la rampe et ses murs de soutènement.
+- Physique : sur une pente plus forte que la rampe (ex. 15 % vers l'aval, garage face à la pente), la rampe ne
+  rencontre jamais le terrain : elle est coupée. Il faut alors tourner le bâtiment ou aplanir.
+- Tests : terrain plat (5 m à 12 %, largeur, pied au terrain, pente du dessus), 15 % puis coupe, amont calculée non
+  dessinée, rien sous 5 cm, porte ordinaire ignorée et nœud « garage » retenu, garage en étage / intérieur ignoré,
+  8 au plus et ordre indifférent, entrées non finies, sens des faces ; collisions : jupe + rampe, `rampes: false` =
+  jupe seule, aucun escalier devant un garage ; éditeur : rampe entière, coupée, amont signalées.

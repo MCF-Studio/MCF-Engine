@@ -4,13 +4,15 @@
 //! - état de la sélection dans l'inspecteur et avertissement « bâtiment trop haut sur ce relief » quand la jupe est
 //!   coupée à [`mcf_monde::fondations::HAUTEUR_JUPE_MAX_M`] ([`mcf_monde::fondations::Jupe::coupee`]) ;
 //! - escaliers aux portes ([`escaliers`], F3 b) : même géométrie que le jeu, dessinés dans la vue 3D, et
-//!   avertissement « escalier coupé » quand une porte demande plus de [`mcf_monde::fondations::MARCHES_MAX`] marches.
+//!   avertissement « escalier coupé » quand une porte demande plus de [`mcf_monde::fondations::MARCHES_MAX`] marches ;
+//! - rampes aux portes de garage ([`rampes`], F4) : même géométrie que le jeu, dessinées dans la vue 3D ;
+//!   avertissements « rampe coupée » et « garage côté amont » (rampe descendante pas encore creusée).
 //!
 //! Les bâtiments déjà posés gardent leur état (aucune fondation ajoutée d'office).
 
 use bevy_egui::egui;
 use mcf_carte::{Batiment, Carte, Id, batiments::Fondation, fondations::Assise, relief::Relief};
-use mcf_monde::fondations::Escaliers;
+use mcf_monde::fondations::{Escaliers, Rampes};
 
 use super::Projet;
 use super::modeles::Catalogue;
@@ -32,12 +34,37 @@ pub struct Bilan {
     pub coupees: usize,
     /// Bâtiments modélisés dont un escalier est coupé à [`mcf_monde::fondations::MARCHES_MAX`] marches.
     pub escaliers_coupes: usize,
+    /// Bâtiments modélisés dont une rampe de garage est coupée à
+    /// [`mcf_monde::fondations::LONGUEUR_RAMPE_MAX_M`] (pied au-dessus du terrain).
+    pub rampes_coupees: usize,
+    /// Bâtiments modélisés avec un garage côté amont : rampe descendante pas encore creusée ni dessinée.
+    pub rampes_amont: usize,
 }
 
-/// Escaliers du bâtiment `id` comme dans le jeu (`mcf_monde::rendu::bati`, collisions) : bâtiment modélisé dont le
-/// modèle est disponible, fondation avec escaliers, assise ; portes du modèle posées dans le monde par
-/// [`mcf_monde::portes_posees`] (mêmes identifiants, donc mêmes portes retenues). `terrain` : terrain final.
-/// `None` : aucun escalier possible.
+/// Portes du bâtiment `id` posées dans le monde comme dans le jeu ([`mcf_monde::portes_posees`], mêmes
+/// identifiants, donc mêmes portes retenues) : bâtiment modélisé dont le modèle est disponible, avec une assise.
+/// `None` : aucune porte.
+fn portes_monde(
+    id: Id,
+    b: &Batiment,
+    a: &Assise,
+    terrain: &Relief,
+    catalogue: &Catalogue,
+) -> Option<Vec<mcf_monde::PorteCollision>> {
+    if !catalogue.modele_affiche(b) {
+        return None;
+    }
+    let m = b.modele.as_ref()?;
+    let fiche = catalogue.fiche(&m.fiche)?;
+    let portes = catalogue.portes(&m.fiche);
+    if portes.is_empty() {
+        return None;
+    }
+    Some(mcf_monde::portes_posees(id, b, fiche, &portes, Some(a), terrain))
+}
+
+/// Escaliers du bâtiment `id` comme dans le jeu (`mcf_monde::rendu::bati`, collisions) : fondation avec escaliers,
+/// portes de [`portes_monde`]. `terrain` : terrain final. `None` : aucun escalier possible.
 pub fn escaliers(
     id: Id,
     b: &Batiment,
@@ -45,17 +72,30 @@ pub fn escaliers(
     terrain: &Relief,
     catalogue: &Catalogue,
 ) -> Option<Escaliers> {
-    if !b.fondation.is_some_and(|f| f.escaliers) || !catalogue.modele_affiche(b) {
+    if !b.fondation.is_some_and(|f| f.escaliers) {
         return None;
     }
-    let (a, m) = (assise?, b.modele.as_ref()?);
-    let fiche = catalogue.fiche(&m.fiche)?;
-    let portes = catalogue.portes(&m.fiche);
-    if portes.is_empty() {
-        return None;
-    }
-    let posees = mcf_monde::portes_posees(id, b, fiche, &portes, Some(a), terrain);
+    let a = assise?;
+    let posees = portes_monde(id, b, a, terrain, catalogue)?;
     mcf_monde::fondations::escaliers(&a.empreinte, a.y0, &posees, |p| terrain.hauteur(p))
+}
+
+/// Rampes aux portes de garage du bâtiment `id` comme dans le jeu (F4) : fondation avec rampes, portes de
+/// [`portes_monde`]. Seules les rampes montantes ont un maillage ([`mcf_monde::fondations::Rampe::amont`]).
+/// `None` : aucune rampe possible.
+pub fn rampes(
+    id: Id,
+    b: &Batiment,
+    assise: Option<&Assise>,
+    terrain: &Relief,
+    catalogue: &Catalogue,
+) -> Option<Rampes> {
+    if !b.fondation.is_some_and(|f| f.rampes) {
+        return None;
+    }
+    let a = assise?;
+    let posees = portes_monde(id, b, a, terrain, catalogue)?;
+    mcf_monde::fondations::rampes(&a.empreinte, a.y0, &posees, |p| terrain.hauteur(p))
 }
 
 /// Bilan des bâtiments `ids` (les absents sont ignorés). La jupe et les escaliers sont calculés comme au rendu :
@@ -87,6 +127,9 @@ pub fn bilan(carte: &mut Carte, ids: &[Id], catalogue: &Catalogue) -> Bilan {
             bilan.coupees += usize::from(jupe.is_some_and(|j| j.coupee));
             let e = escaliers(*id, b, Some(a), &d.terrain, catalogue);
             bilan.escaliers_coupes += usize::from(e.is_some_and(|e| e.maillage.coupee));
+            let r = rampes(*id, b, Some(a), &d.terrain, catalogue);
+            bilan.rampes_coupees += usize::from(r.as_ref().is_some_and(|r| r.coupees() > 0));
+            bilan.rampes_amont += usize::from(r.is_some_and(|r| r.amont() > 0));
         }
     }
     bilan
@@ -179,6 +222,35 @@ pub fn inspecteur(ui: &mut egui::Ui, projet: &mut Projet, ids: &[Id], catalogue:
                 "La porte n'est pas atteinte à pied. Descendre le bâtiment ou aplanir le relief devant.",
             );
     }
+    if b.rampes_coupees > 0 {
+        let max = mcf_monde::fondations::LONGUEUR_RAMPE_MAX_M;
+        let texte = if ids.len() == 1 {
+            format!("⚠ Rampe coupée : un garage est trop haut sur ce relief (rampe de {max:.0} m au plus).")
+        } else {
+            format!(
+                "⚠ {} bâtiment(s) avec une rampe de garage coupée ({max:.0} m au plus).",
+                b.rampes_coupees
+            )
+        };
+        ui.label(egui::RichText::new(texte).color(theme::couleur::ATTENTION))
+            .on_hover_text(
+                "Le garage n'est pas atteint en voiture. Descendre le bâtiment ou aplanir le relief devant.",
+            );
+    }
+    if b.rampes_amont > 0 {
+        let texte = if ids.len() == 1 {
+            "⚠ Garage côté amont : la rampe descendante n'est pas encore creusée.".to_owned()
+        } else {
+            format!(
+                "⚠ {} bâtiment(s) avec un garage côté amont : rampe descendante pas encore creusée.",
+                b.rampes_amont
+            )
+        };
+        ui.label(egui::RichText::new(texte).color(theme::couleur::ATTENTION))
+            .on_hover_text(
+                "Le terrain devant ce garage est plus haut que son seuil. Tourner le bâtiment ou aplanir le relief devant.",
+            );
+    }
 }
 
 #[cfg(test)]
@@ -236,7 +308,7 @@ mod tests {
                 verrouilles: 1,
                 // Le bloc (sans modèle) n'a pas de jupe : ses murs descendent jusqu'au terrain.
                 coupees: 1,
-                escaliers_coupes: 0,
+                ..Bilan::default()
             }
         );
         assert_eq!(bilan(&mut c, &ids[..1], &Catalogue::default()).coupees, 0);
@@ -315,5 +387,62 @@ mod tests {
         assert!(entier.maillage.triangles() > 0);
         assert!(e(1).expect("escalier").maillage.coupee);
         assert!(e(2).is_none(), "fondation sans escaliers");
+    }
+
+    /// F4 : rampe du jeu devant un garage (la porte de « maison_a » devenue volet roulant), rampe coupée et garage
+    /// côté amont signalés.
+    #[test]
+    fn rampes_sans_monde_coupee_et_amont_signales() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 512.0)).expect("carte");
+        let ids: Vec<Id> = (0..4).map(|_| Id::nouveau()).collect();
+        let sans_rampes = Some(Fondation {
+            rampes: false,
+            ..Fondation::JUPE
+        });
+        c.modifier("pose", |tx| {
+            // Relief plat : seuil à 0,6 m (rampe de 5 m), à 2 m (rampe coupée), 0,5 m sous le terrain (amont).
+            tx.poser_batiment(ids[0], batiment(-80.0, true, 0.6, false, DEFAUT));
+            tx.poser_batiment(ids[1], batiment(-40.0, true, 2.0, false, DEFAUT));
+            tx.poser_batiment(ids[2], batiment(0.0, true, -0.5, false, DEFAUT));
+            tx.poser_batiment(ids[3], batiment(40.0, true, 0.6, false, sans_rampes));
+            Ok(())
+        })
+        .expect("pose");
+        let maison = catalogue_maison();
+        let mut porte = maison.portes("maison_a").as_ref().clone();
+        porte[0].noeud = "Pivot_Volet".into();
+        porte[0].mouvement = MouvementGlb::Enroulement {
+            axe: [1.0, 0.0, 0.0],
+            echelle: 0.1,
+        };
+        let cat = maison.avec_portes("maison_a", porte);
+        let b = bilan(&mut c, &ids, &cat);
+        assert_eq!((b.escaliers_coupes, b.rampes_coupees, b.rampes_amont), (0, 1, 1));
+        let bats: Vec<Batiment> = ids.iter().map(|i| c.batiments[i].clone()).collect();
+        let d = c.derive();
+        let r = |k: usize| rampes(ids[k], &bats[k], d.assises.get(&ids[k]), &d.terrain, &cat);
+        let entiere = r(0).expect("rampe");
+        assert_eq!(entiere.rampes.len(), 1, "une rampe devant le garage");
+        let rp = entiere.rampes[0];
+        assert!(!rp.amont && !rp.coupee, "{rp:?}");
+        assert!(
+            (rp.longueur_m - 0.6 / mcf_monde::fondations::PENTE_RAMPE).abs() < 1e-2,
+            "{rp:?}"
+        );
+        assert!(entiere.maillage.triangles() > 0);
+        assert!(
+            escaliers(ids[0], &bats[0], d.assises.get(&ids[0]), &d.terrain, &cat)
+                .is_some_and(|e| e.marches.is_empty()),
+            "un garage n'a pas d'escalier"
+        );
+        assert!(r(1).expect("rampe").maillage.coupee);
+        let amont = r(2).expect("rampe");
+        assert_eq!(amont.amont(), 1);
+        assert_eq!(
+            amont.maillage.triangles(),
+            0,
+            "rampe côté amont pas encore dessinée"
+        );
+        assert!(r(3).is_none(), "fondation sans rampes");
     }
 }
