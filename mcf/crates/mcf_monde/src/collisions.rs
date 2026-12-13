@@ -816,6 +816,42 @@ impl Pose {
     }
 }
 
+/// Portes `portes` d'un modèle posées dans le monde pour le bâtiment `id`. Identifiant `<bâtiment>/<nœud>`,
+/// `#<indice>` en plus pour un nom déjà pris dans ce modèle.
+fn poser_portes(pose: &Pose, portes: &[PorteGlb], id: Id) -> Vec<PorteCollision> {
+    let mut noms = BTreeSet::new();
+    portes
+        .iter()
+        .map(|p| {
+            let cle = if noms.insert(p.noeud.as_str()) {
+                format!("{id}/{}", p.noeud)
+            } else {
+                format!("{id}/{}#{}", p.noeud, p.indice)
+            };
+            pose.porte(p, id, cle)
+        })
+        .collect()
+}
+
+/// Portes du bâtiment modélisé `id` en coordonnées du monde, sans construire de monde : même pose et mêmes
+/// identifiants que l'index des collisions ([`crate::Monde::portes`]). `portes` : portes du modèle de la fiche
+/// `fiche` ([`crate::lire_portes_modele`]) ; `assise` : bâtiment avec fondation ; `terrain` : terrain final. Sert
+/// à l'éditeur pour dessiner les escaliers des fondations ([`crate::fondations::escaliers`]). Bâtiment sans
+/// modèle : aucune porte.
+pub fn portes_posees(
+    id: Id,
+    b: &Batiment,
+    fiche: &Fiche,
+    portes: &[PorteGlb],
+    assise: Option<&Assise>,
+    terrain: &Relief,
+) -> Vec<PorteCollision> {
+    let Some(m) = &b.modele else {
+        return Vec::new();
+    };
+    poser_portes(&Pose::de(m, fiche, b, assise, terrain), portes, id)
+}
+
 /// Le maillage descend-il de plus de [`PROFONDEUR_CAVITE_M`] sous le sol de son modèle (repère du modèle) ?
 fn cavite(col: &MaillageCol) -> bool {
     col.triangles
@@ -1080,16 +1116,8 @@ impl Collisions {
             if c.portes.len() + modele.portes.len() > limites.portes {
                 return Err(err(format!("plus de {} portes", limites.portes)));
             }
-            let mut noms = BTreeSet::new();
             let portes_du_batiment = c.portes.len();
-            for p in &modele.portes {
-                let cle = if noms.insert(p.noeud.as_str()) {
-                    format!("{id}/{}", p.noeud)
-                } else {
-                    format!("{id}/{}#{}", p.noeud, p.indice)
-                };
-                c.portes.push(pose.porte(p, *id, cle));
-            }
+            c.portes.extend(poser_portes(&pose, &modele.portes, *id));
             for col in modele.cols.iter() {
                 // Ouvrants (portes animables ou nommées) : jamais des murs. Les animables ont leur boîte ; les autres
                 // restent traversables (aucun geste ne les ouvre).
@@ -2099,6 +2127,13 @@ mod tests {
         let avec = construire(&batiments, &assises);
         let portes: Vec<&PorteCollision> = avec.portes().iter().filter(|p| p.batiment == Id(20)).collect();
         assert_eq!(portes.len(), 1);
+        // L'éditeur obtient les mêmes portes sans construire de monde (F3 b).
+        let b = &batiments[&Id(20)];
+        let (fiche, modele) = modeles
+            .fiche(&b.modele.as_ref().expect("modèle").fiche)
+            .expect("fiche");
+        let posees = portes_posees(Id(20), b, fiche, &modele.portes, Some(&assise), &t);
+        assert_eq!(posees.iter().collect::<Vec<_>>(), portes);
         let e = escaliers(&assise.empreinte, y0, portes, |p| t.hauteur(p)).expect("escaliers");
         assert_eq!(e.marches.len(), 1, "un escalier devant la porte");
         assert!(

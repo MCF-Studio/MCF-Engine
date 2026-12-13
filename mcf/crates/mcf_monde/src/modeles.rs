@@ -122,6 +122,26 @@ pub(crate) fn fichier_confine(racine: &Path, racine_reelle: &Path, fichier: &str
     Ok(reel)
 }
 
+/// Portes du modèle de `fiche` sous `racine`, lues avec les contrôles du monde (chemin confiné à la racine, aucun
+/// lien, plafonds de `limites`). Modèle sans `-col` fixe : aucune porte, le bâtiment est un bloc plein
+/// (`a_col_fixe`, E-42). Avec [`crate::portes_posees`], l'éditeur obtient les portes de
+/// [`crate::Monde::portes`] sans construire de monde.
+pub fn lire_portes_modele(
+    racine: &Path,
+    fiche: &Fiche,
+    limites: &LimitesGlb,
+) -> Result<Vec<glb::PorteGlb>, String> {
+    let racine_reelle = racine
+        .canonicalize()
+        .map_err(|e| format!("{} : {e}", racine.display()))?;
+    let m = lire_modele(racine, &racine_reelle, &fiche.fichier, limites)?;
+    Ok(if crate::collisions::a_col_fixe(&m.cols) {
+        m.portes
+    } else {
+        Vec::new()
+    })
+}
+
 /// Lit les `-col` et les portes du modèle `fichier` (chemin `fichier_sur`, validé par le catalogue).
 fn lire_modele(
     racine: &Path,

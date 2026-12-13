@@ -2082,7 +2082,7 @@ fn inspecteur(
                     if verrou { "Verrouillé." } else { "Déverrouillé." }.into()
                 });
             }
-            super::fondations::inspecteur(ui, projet, &[id]);
+            super::fondations::inspecteur(ui, projet, &[id], catalogue);
             if ui.button("Supprimer").clicked() {
                 outils::supprimer(projet, edition);
             }
@@ -2104,7 +2104,7 @@ fn inspecteur(
                     }
                 }
             });
-            super::fondations::inspecteur(ui, projet, &ids);
+            super::fondations::inspecteur(ui, projet, &ids, catalogue);
             if ui.button("Supprimer").clicked() {
                 outils::supprimer(projet, edition);
             }

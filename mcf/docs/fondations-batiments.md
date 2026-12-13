@@ -198,6 +198,10 @@ dans `collisions` (jeu, serveur dédié, promenade de l'éditeur). Seulement si 
   15 cm ni côté amont, coupe à 15, 8 portes au plus et ordre indifférent, portes intérieure / étage / garage
   ignorées, entrées non finies, sens des faces ; collisions : jupe + escalier, `escaliers: false` = jupe seule.
 
-Restes de F3 (F3 b) : la vue 3D de l'éditeur ne dessine pas encore les escaliers (elle n'a pas les portes en
-coordonnées du monde ; la promenade les a, par `Monde::portes`, donc les marches y sont solides mais invisibles) ;
-avertissement « escalier coupé » dans l'inspecteur.
+F3 b (Engine, 2026-12-13) : la vue 3D de l'éditeur dessine les escaliers avec la jupe (même maillage béton), et
+l'inspecteur avertit « escalier coupé » (plus de 15 marches). Les portes en coordonnées du monde viennent de
+`mcf_monde::portes_posees` (même pose et mêmes identifiants que `Monde::portes`, test de l'égalité dans les
+collisions) et des portes du modèle lues une fois par fiche (`mcf_monde::lire_portes_modele`, mêmes contrôles que le
+monde : chemin confiné, plafonds). Cache dans `conception::modeles::Catalogue::portes` : aucun `Monde::depuis_carte`
+à chaque image ; calcul seulement quand une case de bâti est refaite. Fonction partagée vue 3D / inspecteur :
+`conception::fondations::escaliers`. 1re lecture d'un gros modèle : un arrêt bref, une fois par fiche (non mesuré).

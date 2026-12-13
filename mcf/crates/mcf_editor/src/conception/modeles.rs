@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use bevy::{
     camera::visibility::{RenderLayers, VisibilityRange},
@@ -16,6 +17,7 @@ use bevy::{
     world_serialization::WorldInstanceReady,
 };
 use mcf_carte::{Batiment, CatalogueBatiments, Fiche, Id, ModelePose, Revisions, catalogue::MAX_OCTETS};
+use mcf_monde::glb::PorteGlb;
 
 use super::{COUCHE_3D, Edition, Projet};
 
@@ -37,6 +39,10 @@ pub struct Catalogue {
     pub disponibles: HashSet<String>,
     /// Erreur de lecture, pour la liste.
     pub erreur: Option<String>,
+    /// Dossier du catalogue (racine des modèles).
+    racine: PathBuf,
+    /// Portes de chaque modèle déjà lu ([`Catalogue::portes`]).
+    portes: Mutex<HashMap<String, Arc<Vec<PorteGlb>>>>,
 }
 
 impl Catalogue {
@@ -50,6 +56,40 @@ impl Catalogue {
         b.modele
             .as_ref()
             .is_some_and(|m| self.disponibles.contains(&m.fiche))
+    }
+
+    /// Portes du modèle de la fiche `id` (repère du modèle), lues au premier appel avec les contrôles du jeu
+    /// ([`mcf_monde::lire_portes_modele`]) puis gardées : escaliers des fondations dans la vue 3D et l'inspecteur
+    /// (F3 b), sans construire de monde. Fiche absente ou indisponible, modèle illisible ou sans `-col` fixe :
+    /// aucune porte (un modèle illisible est signalé une fois dans le journal).
+    pub fn portes(&self, id: &str) -> Arc<Vec<PorteGlb>> {
+        let mut cache = self.portes.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(p) = cache.get(id) {
+            return Arc::clone(p);
+        }
+        let portes = match self.fiche(id).filter(|_| self.disponibles.contains(id)) {
+            Some(f) => {
+                let limites = mcf_monde::Options::default().limites.glb;
+                mcf_monde::lire_portes_modele(&self.racine, f, &limites).unwrap_or_else(|e| {
+                    warn!("Portes du modèle {id:?} illisibles, pas d'escalier : {e}");
+                    Vec::new()
+                })
+            }
+            None => Vec::new(),
+        };
+        let portes = Arc::new(portes);
+        cache.insert(id.to_owned(), Arc::clone(&portes));
+        portes
+    }
+
+    /// Portes du modèle `id` données sans lire de fichier (tests).
+    #[cfg(test)]
+    pub fn avec_portes(mut self, id: &str, portes: Vec<PorteGlb>) -> Self {
+        self.portes
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.to_owned(), Arc::new(portes));
+        self
     }
 }
 
@@ -106,6 +146,8 @@ pub(super) fn charger(dossier: &Path) -> Catalogue {
                 fiches: c.fiches,
                 disponibles,
                 erreur: None,
+                racine: dossier.to_path_buf(),
+                ..default()
             }
         }
         Err(e) => {

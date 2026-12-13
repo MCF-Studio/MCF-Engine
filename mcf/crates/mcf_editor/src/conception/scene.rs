@@ -305,11 +305,14 @@ fn reconstruire(
     let mut cases_bati: HashMap<Case, Vec<mcf_carte::Batiment>> = HashMap::new();
     // Assise de chaque bâtiment de `cases_bati` (même ordre) : fondation posée au `y0` du relief source (F2 c).
     let mut assises_bati: HashMap<Case, Vec<Option<Assise>>> = HashMap::new();
+    // Identifiant de chaque bâtiment de `cases_bati` (même ordre) : portes posées des escaliers (F3 b).
+    let mut ids_bati: HashMap<Case, Vec<mcf_carte::Id>> = HashMap::new();
     let bati_change = change(|x| x.batiments);
     if bati_change || !sol.rien() {
-        for b in projet.carte.batiments.values() {
+        for (id, b) in &projet.carte.batiments {
             let c = case_de(b.centre());
             cases_bati.entry(c).or_default().push(b.clone());
+            ids_bati.entry(c).or_default().push(*id);
             assises_bati
                 .entry(c)
                 .or_default()
@@ -476,6 +479,7 @@ fn reconstruire(
             let mut lots: [(Tampon, Tampon, Tampon); 2] = Default::default();
             let mut jupes = Tampon::default();
             let assises = assises_bati.get(case);
+            let ids = ids_bati.get(case);
             for (k, b) in liste.iter().enumerate() {
                 let assise = assises.and_then(|a| a.get(k)).and_then(Option::as_ref);
                 let modele = catalogue.modele_affiche(b);
@@ -487,6 +491,12 @@ fn reconstruire(
                     && let Some(j) = mcf_monde::fondations::jupe(&a.empreinte, a.y0, |p| d.terrain.hauteur(p))
                 {
                     jupes.jupe(&j);
+                }
+                // Escaliers aux portes (F3 b) : même géométrie que le jeu et que la promenade (collisions).
+                if let Some(id) = ids.and_then(|v| v.get(k))
+                    && let Some(e) = super::fondations::escaliers(*id, b, assise, &d.terrain, &catalogue)
+                {
+                    jupes.jupe(&e.maillage);
                 }
             }
             if !jupes.vide() {
