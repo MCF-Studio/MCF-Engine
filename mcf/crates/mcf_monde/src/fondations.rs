@@ -4,12 +4,16 @@
 //!
 //! Étapes F2 a à c : jupe (géométrie pure, testée), dessinée par `rendu::bati` et rangée dans `collisions` pour un
 //! bâtiment modélisé ; le sol du bâtiment (`y0` de l'assise) et le déblai dérivé sont dans `mcf_carte::fondations`.
-//! Ensuite : escaliers (F3), rampes (F4), talus (F5).
+//! Étape F3 : escaliers en béton devant les portes dont le seuil est au-dessus du terrain ([`escaliers`]), dessinés
+//! avec la jupe et rangés dans les collisions. Ensuite : rampes (F4), talus (F5).
 //!
 //! Menaces (carte non fiable) : entrées non finies refusées (`None`), échantillons de jupe plafonnés
-//! ([`ECHANTILLONS_JUPE_MAX`]), hauteur de jupe plafonnée ([`HAUTEUR_JUPE_MAX_M`]).
+//! ([`ECHANTILLONS_JUPE_MAX`]), hauteur de jupe plafonnée ([`HAUTEUR_JUPE_MAX_M`]), au plus [`MARCHES_MAX`] marches
+//! et [`PORTES_ESCALIER_MAX`] portes traitées par bâtiment.
 
-use mcf_geo::{P2, distance, polygone};
+use mcf_geo::{P2, distance, distance_segment, polygone};
+
+use crate::portes::{MouvementPorte, PorteCollision};
 
 /// Règle du sol et profondeur du pied des murs : une seule source, dans `mcf_carte` (le déblai du terrain final en
 /// dépend).
@@ -151,6 +155,288 @@ pub fn jupe(empreinte: &[P2], y0: f64, terrain: impl Fn(P2) -> f64) -> Option<Ju
         u += l;
     }
     Some(j)
+}
+
+/// Hauteur maximale d'une marche (m).
+pub const HAUTEUR_MARCHE_MAX_M: f64 = 0.17;
+/// Giron d'une marche (m).
+pub const GIRON_M: f64 = 0.28;
+/// Profondeur du palier devant la porte (m).
+pub const PALIER_M: f64 = 1.2;
+/// Largeur de l'escalier en plus de la largeur de la porte (m).
+pub const MARGE_LARGEUR_ESCALIER_M: f64 = 0.4;
+/// Nombre maximal de marches d'un escalier. Au-delà : escalier coupé et avertissement.
+pub const MARCHES_MAX: usize = 15;
+/// Nombre maximal de portes traitées par bâtiment (dans l'ordre de [`PorteCollision::id`]).
+pub const PORTES_ESCALIER_MAX: usize = 8;
+/// Hauteur à franchir sous laquelle aucun escalier n'est posé (m).
+pub const SEUIL_SANS_ESCALIER_M: f64 = 0.15;
+/// Une porte est au rez-de-chaussée si le bas de sa boîte est à moins de cette hauteur au-dessus de la dalle (m).
+pub const HAUTEUR_REZ_DE_CHAUSSEE_M: f64 = 1.5;
+/// Une porte est en façade si le centre de sa boîte est à moins de cette distance d'une arête de l'empreinte (m).
+pub const DISTANCE_FACADE_MAX_M: f64 = 1.0;
+/// Itérations au plus pour accorder le nombre de marches au terrain sous le pied de l'escalier.
+const ITERATIONS_MARCHES: usize = 8;
+
+/// Escaliers d'un bâtiment ([`escaliers`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Escaliers {
+    /// Maillage, même disposition que la jupe (quadrilatères de 4 sommets, normales nettes, `v` vers le bas sur les
+    /// faces verticales). `maillage.coupee` : un escalier au moins est coupé à [`MARCHES_MAX`] marches.
+    pub maillage: Jupe,
+    /// Nombre de marches de chaque escalier posé (palier compris dans la première), dans l'ordre des portes
+    /// traitées.
+    pub marches: Vec<usize>,
+}
+
+/// Porte de garage : volet roulant, ou nom de nœud qui contient `garage`. Elle reçoit une rampe (F4), pas un
+/// escalier.
+pub fn porte_de_garage(p: &PorteCollision) -> bool {
+    matches!(p.mouvement, MouvementPorte::Enroulement { .. })
+        || p.noeud.to_ascii_lowercase().contains("garage")
+}
+
+impl Jupe {
+    /// Quadrilatère `coins` (dans l'ordre du pourtour, `coins[0] → coins[1]` = sens de `u`), tourné vers
+    /// `normale`.
+    fn quad(&mut self, coins: [[f64; 3]; 4], normale: [f64; 3], uv: [[f64; 2]; 4]) {
+        let base = self.positions.len() as u32;
+        for (c, t) in coins.iter().zip(uv) {
+            self.positions.push(c.map(|v| v as f32));
+            self.normales.push(normale.map(|v| v as f32));
+            self.uv.push(t.map(|v| v as f32));
+        }
+        let (u, v) = (
+            [
+                coins[1][0] - coins[0][0],
+                coins[1][1] - coins[0][1],
+                coins[1][2] - coins[0][2],
+            ],
+            [
+                coins[2][0] - coins[0][0],
+                coins[2][1] - coins[0][1],
+                coins[2][2] - coins[0][2],
+            ],
+        );
+        let g = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        if g[0] * normale[0] + g[1] * normale[1] + g[2] * normale[2] >= 0.0 {
+            self.indices
+                .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        } else {
+            self.indices
+                .extend([base, base + 2, base + 1, base, base + 3, base + 2]);
+        }
+    }
+}
+
+/// Escalier d'une porte en façade : point de départ sur l'arête, normale extérieure, direction de l'arête, largeur
+/// de la porte, seuil.
+struct PorteFacade {
+    depart: P2,
+    n: P2,
+    t: P2,
+    largeur: f64,
+    seuil: f64,
+}
+
+/// Porte `p` du bâtiment d'empreinte `e` (aire signée de signe `signe`) et de dalle `y0`, si elle reçoit un
+/// escalier possible : pas un garage, valeurs finies, au rez-de-chaussée, en façade.
+fn porte_facade(p: &PorteCollision, e: &[P2], signe: f64, y0: f64) -> Option<PorteFacade> {
+    let o = &p.obb;
+    let finie = o
+        .centre
+        .iter()
+        .chain(o.demi.iter())
+        .chain(o.axes.iter().flatten())
+        .all(|v| v.is_finite());
+    if porte_de_garage(p) || !finie {
+        return None;
+    }
+    // Bas de la boîte : centre moins la demi-étendue verticale.
+    let seuil = o.centre[1] - (0..3).map(|i| o.axes[i][1].abs() * o.demi[i]).sum::<f64>();
+    if seuil - y0 >= HAUTEUR_REZ_DE_CHAUSSEE_M {
+        return None;
+    }
+    let c = [o.centre[0], o.centre[2]];
+    let n_ar = e.len();
+    let (k, dist) = (0..n_ar)
+        .map(|k| (k, distance_segment(c, e[k], e[(k + 1) % n_ar])))
+        .min_by(|a, b| a.1.total_cmp(&b.1))?;
+    if dist > DISTANCE_FACADE_MAX_M {
+        return None;
+    }
+    let (a, b) = (e[k], e[(k + 1) % n_ar]);
+    let n = normale_ext(a, b, signe)?;
+    let l = distance(a, b);
+    let t = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+    // Pied de la perpendiculaire du centre sur l'arête (droite) : départ de l'escalier.
+    let s = (c[0] - a[0]) * t[0] + (c[1] - a[1]) * t[1];
+    let depart = [a[0] + t[0] * s, a[1] + t[1] * s];
+    let largeur = 2.0
+        * (0..3)
+            .map(|i| (o.axes[i][0] * t[0] + o.axes[i][2] * t[1]).abs() * o.demi[i])
+            .sum::<f64>();
+    Some(PorteFacade {
+        depart,
+        n,
+        t,
+        largeur,
+        seuil,
+    })
+}
+
+/// Escaliers en béton devant les portes `portes` (coordonnées du monde, celles du bâtiment) d'un bâtiment
+/// d'empreinte `empreinte` et de dalle `y0`, sur le terrain final `terrain`.
+///
+/// - Portes traitées : pas de garage ([`porte_de_garage`]), au rez-de-chaussée ([`HAUTEUR_REZ_DE_CHAUSSEE_M`]), en
+///   façade ([`DISTANCE_FACADE_MAX_M`]) ; les [`PORTES_ESCALIER_MAX`] premières dans l'ordre de
+///   [`PorteCollision::id`] (le résultat ne dépend pas de l'ordre de `portes`). Une porte aux valeurs non finies
+///   est ignorée.
+/// - Seuil `s` = bas de la boîte de la porte ; hauteur à franchir `d = s − terrain` au bout du palier. `d ≤`
+///   [`SEUIL_SANS_ESCALIER_M`] : rien.
+/// - Escalier droit perpendiculaire à l'arête la plus proche, vers l'extérieur : palier de [`PALIER_M`] au niveau
+///   du seuil, puis des marches de [`GIRON_M`] et de [`HAUTEUR_MARCHE_MAX_M`] au plus ; la dernière contremarche
+///   arrive au terrain. Largeur = porte + [`MARGE_LARGEUR_ESCALIER_M`]. Au plus [`MARCHES_MAX`] marches
+///   (escalier coupé, `maillage.coupee`).
+/// - Chaque marche est un bloc plein jusqu'à `terrain − ENFOUISSEMENT_M` (point le plus bas sous la marche).
+///
+/// `None` : empreinte refusée (comme [`jupe`]), dalle ou terrain non fini.
+pub fn escaliers<'a>(
+    empreinte: &[P2],
+    y0: f64,
+    portes: impl IntoIterator<Item = &'a PorteCollision>,
+    terrain: impl Fn(P2) -> f64,
+) -> Option<Escaliers> {
+    if !(3..ECHANTILLONS_JUPE_MAX / 2).contains(&empreinte.len())
+        || !y0.is_finite()
+        || empreinte.iter().any(|p| !(p[0].is_finite() && p[1].is_finite()))
+        || polygone::aire(empreinte) <= 1e-9
+    {
+        return None;
+    }
+    let signe = polygone::aire_signee(empreinte).signum();
+    let mut candidates: Vec<(&str, PorteFacade)> = portes
+        .into_iter()
+        .filter_map(|p| Some((p.id.as_str(), porte_facade(p, empreinte, signe, y0)?)))
+        .collect();
+    candidates.sort_by(|a, b| a.0.cmp(b.0));
+    candidates.truncate(PORTES_ESCALIER_MAX);
+    let mut r = Escaliers::default();
+    for (_, p) in candidates {
+        let point = |le_long: f64, travers: f64| -> P2 {
+            [
+                p.depart[0] + p.n[0] * le_long + p.t[0] * travers,
+                p.depart[1] + p.n[1] * le_long + p.t[1] * travers,
+            ]
+        };
+        let h_palier = terrain(point(PALIER_M, 0.0));
+        if !h_palier.is_finite() {
+            return None;
+        }
+        if p.seuil - h_palier <= SEUIL_SANS_ESCALIER_M {
+            continue;
+        }
+        // Nombre de contremarches : accordé au terrain sous le pied (dernière contremarche).
+        let contremarches = |hauteur: f64| ((hauteur / HAUTEUR_MARCHE_MAX_M).ceil() as usize).max(1);
+        let mut n = contremarches(p.seuil - h_palier);
+        let mut h_pied = h_palier;
+        for _ in 0..ITERATIONS_MARCHES {
+            if n > MARCHES_MAX {
+                break;
+            }
+            h_pied = terrain(point(PALIER_M + (n - 1) as f64 * GIRON_M, 0.0));
+            if !h_pied.is_finite() {
+                return None;
+            }
+            let suivant = contremarches(p.seuil - h_pied);
+            if suivant == n {
+                break;
+            }
+            n = suivant;
+        }
+        let coupe = n > MARCHES_MAX;
+        let (n, hauteur) = if coupe {
+            r.maillage.coupee = true;
+            (MARCHES_MAX, HAUTEUR_MARCHE_MAX_M)
+        } else {
+            (
+                n,
+                ((p.seuil - h_pied) / n as f64).clamp(0.0, HAUTEUR_MARCHE_MAX_M),
+            )
+        };
+        let demi = 0.5 * (p.largeur + MARGE_LARGEUR_ESCALIER_M);
+        // Coordonnées de texture du dessus : `u` le long de l'arête, `v` selon Y × t (sens de la tangente du
+        // rendu).
+        let (t, yt) = (p.t, [p.t[1], -p.t[0]]);
+        let uv_sol = |q: P2| [q[0] * t[0] + q[1] * t[1], q[0] * yt[0] + q[1] * yt[1]];
+        let le_long_n = |q: P2| q[0] * p.n[0] + q[1] * p.n[1];
+        let le_long_t = |q: P2| q[0] * t[0] + q[1] * t[1];
+        for k in 0..n {
+            // Bloc k : palier (k = 0) puis marche k, de `a` à `b` le long de la normale.
+            let (a, b) = if k == 0 {
+                (0.0, PALIER_M)
+            } else {
+                (PALIER_M + (k - 1) as f64 * GIRON_M, PALIER_M + k as f64 * GIRON_M)
+            };
+            let haut = p.seuil - k as f64 * hauteur;
+            let mut sol = f64::INFINITY;
+            for q in [
+                point(a, -demi),
+                point(a, demi),
+                point(b, -demi),
+                point(b, demi),
+                point(a, 0.0),
+                point(b, 0.0),
+            ] {
+                let h = terrain(q);
+                if !h.is_finite() {
+                    return None;
+                }
+                sol = sol.min(h);
+            }
+            let bas = (sol - ENFOUISSEMENT_M)
+                .min(haut - 0.05)
+                .max(haut - HAUTEUR_JUPE_MAX_M);
+            let (ag, ad, bg, bd) = (point(a, -demi), point(a, demi), point(b, -demi), point(b, demi));
+            let c3 = |q: P2, y: f64| [q[0], y, q[1]];
+            // Dessus.
+            r.maillage.quad(
+                [c3(ag, haut), c3(ad, haut), c3(bd, haut), c3(bg, haut)],
+                [0.0, 1.0, 0.0],
+                [ag, ad, bd, bg].map(uv_sol),
+            );
+            // Devant (contremarche).
+            r.maillage.quad(
+                [c3(bg, bas), c3(bd, bas), c3(bd, haut), c3(bg, haut)],
+                [p.n[0], 0.0, p.n[1]],
+                [
+                    [le_long_t(bg), -bas],
+                    [le_long_t(bd), -bas],
+                    [le_long_t(bd), -haut],
+                    [le_long_t(bg), -haut],
+                ],
+            );
+            // Côtés.
+            for (q0, q1, signe_t) in [(ag, bg, -1.0), (ad, bd, 1.0)] {
+                r.maillage.quad(
+                    [c3(q0, bas), c3(q1, bas), c3(q1, haut), c3(q0, haut)],
+                    [signe_t * t[0], 0.0, signe_t * t[1]],
+                    [
+                        [le_long_n(q0), -bas],
+                        [le_long_n(q1), -bas],
+                        [le_long_n(q1), -haut],
+                        [le_long_n(q0), -haut],
+                    ],
+                );
+            }
+        }
+        r.marches.push(n);
+    }
+    Some(r)
 }
 
 #[cfg(test)]
@@ -314,5 +600,215 @@ mod tests {
     fn meme_resultat_a_chaque_appel() {
         let r = vec![[3.0, 1.0], [17.5, 2.0], [19.0, 11.0], [8.0, 14.0], [1.0, 9.0]];
         assert_eq!(jupe(&r, 99.0, pente), jupe(&r, 99.0, pente));
+    }
+
+    // ---- F3 : escaliers ----
+
+    use crate::portes::Obb;
+
+    /// Porte de 1 m × 2,1 m dont le bas est à `seuil`, centre `(x, z)`, mince sur X (`sur_x`) ou sur Z.
+    fn porte(id: &str, x: f64, z: f64, seuil: f64, sur_x: bool) -> PorteCollision {
+        PorteCollision {
+            id: id.into(),
+            batiment: mcf_carte::Id(1),
+            noeud: id.into(),
+            indice_noeud: 0,
+            obb: Obb {
+                centre: [x, seuil + 1.05, z],
+                axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                demi: if sur_x {
+                    [0.05, 1.05, 0.5]
+                } else {
+                    [0.5, 1.05, 0.05]
+                },
+            },
+            mouvement: MouvementPorte::Rotation {
+                pivot: [x, seuil, z],
+                axe: [0.0, 1.0, 0.0],
+                angle_ouvert_rad: 1.5,
+            },
+        }
+    }
+
+    fn y_des_dessus(e: &Escaliers) -> Vec<f64> {
+        let mut y: Vec<f64> = e
+            .maillage
+            .positions
+            .iter()
+            .zip(&e.maillage.normales)
+            .filter(|(_, n)| n[1] == 1.0)
+            .map(|(p, _)| f64::from(p[1]))
+            .collect();
+        y.sort_by(|a, b| b.total_cmp(a));
+        y.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        y
+    }
+
+    #[test]
+    fn escalier_cote_aval_sur_une_pente_de_15_pourcent() {
+        let r = rectangle(20.0, 12.0);
+        let y0 = 98.5;
+        let p = porte("aval", 20.0, 6.0, y0, true);
+        let e = escaliers(&r, y0, [&p], pente).expect("escaliers");
+        // Au bout du palier (x = 21,2) d = 1,68 m ; sous le pied (x ≈ 24,6) d ≈ 2,18 m : 13 contremarches.
+        assert_eq!(e.marches, vec![13]);
+        assert!(!e.maillage.coupee);
+        // Un bloc par marche, 4 faces de 2 triangles.
+        assert_eq!(e.maillage.triangles(), 13 * 8);
+        let y = y_des_dessus(&e);
+        assert_eq!(y.len(), 13);
+        assert!((y[0] - y0).abs() < 1e-4, "palier au seuil : {}", y[0]);
+        for w in y.windows(2) {
+            let h = w[0] - w[1];
+            assert!(h > 0.0 && h <= HAUTEUR_MARCHE_MAX_M + 1e-4, "contremarche {h}");
+        }
+        // La dernière contremarche arrive au terrain sous le pied de l'escalier.
+        let pied = pente([20.0 + PALIER_M + 12.0 * GIRON_M, 6.0]);
+        assert!(
+            (y[12] - (y[11] - y[12]) - pied).abs() < 1e-3,
+            "{} / {pied}",
+            y[12]
+        );
+        // Largeur : porte (1 m) + 0,4 m, centrée sur la porte ; escalier vers +X depuis la façade.
+        for q in &e.maillage.positions {
+            let (x, z) = (f64::from(q[0]), f64::from(q[2]));
+            assert!((5.3 - 1e-4..=6.7 + 1e-4).contains(&z), "{z}");
+            assert!(
+                (20.0 - 1e-4..=20.0 + PALIER_M + 12.0 * GIRON_M + 1e-4).contains(&x),
+                "{x}"
+            );
+            // Pied des blocs sous le terrain.
+            assert!(f64::from(q[1]) >= y0 - HAUTEUR_JUPE_MAX_M - 1e-4);
+        }
+    }
+
+    #[test]
+    fn escalier_terrain_plat_nombre_de_marches() {
+        let r = rectangle(20.0, 12.0);
+        // Seuil 1 m au-dessus du terrain : 6 contremarches de 16,7 cm.
+        let p = porte("p", 10.0, 12.0, 101.0, false);
+        let e = escaliers(&r, 101.0, [&p], |_| 100.0).expect("escaliers");
+        assert_eq!(e.marches, vec![6]);
+        let y = y_des_dessus(&e);
+        assert!((y[0] - 101.0).abs() < 1e-4);
+        assert!((y[5] - (101.0 - 5.0 / 6.0)).abs() < 1e-4, "{}", y[5]);
+        // Escalier vers +Z (façade z = 12).
+        assert!(
+            e.maillage
+                .positions
+                .iter()
+                .all(|q| f64::from(q[2]) >= 12.0 - 1e-4)
+        );
+        // Bas des blocs : terrain − 0,3 m.
+        let bas = e
+            .maillage
+            .positions
+            .iter()
+            .map(|q| f64::from(q[1]))
+            .fold(f64::INFINITY, f64::min);
+        assert!((bas - (100.0 - ENFOUISSEMENT_M)).abs() < 1e-4, "{bas}");
+    }
+
+    #[test]
+    fn pas_d_escalier_sous_15_cm_ni_cote_amont() {
+        let r = rectangle(20.0, 12.0);
+        let p = porte("p", 10.0, 12.0, 100.14, false);
+        let e = escaliers(&r, 100.14, [&p], |_| 100.0).expect("escaliers");
+        assert!(e.marches.is_empty() && e.maillage.triangles() == 0);
+        // Côté amont de la pente (x = 0) : terrain au-dessus du seuil.
+        let amont = porte("amont", 0.0, 6.0, 98.5, true);
+        let e = escaliers(&r, 98.5, [&amont], pente).expect("escaliers");
+        assert!(e.marches.is_empty());
+    }
+
+    #[test]
+    fn escalier_coupe_a_15_marches() {
+        let r = rectangle(20.0, 12.0);
+        let p = porte("p", 10.0, 0.0, 105.0, false);
+        let e = escaliers(&r, 105.0, [&p], |_| 100.0).expect("escaliers");
+        assert_eq!(e.marches, vec![MARCHES_MAX]);
+        assert!(e.maillage.coupee);
+        let y = y_des_dessus(&e);
+        assert_eq!(y.len(), MARCHES_MAX);
+        assert!((y[0] - y[MARCHES_MAX - 1] - 14.0 * HAUTEUR_MARCHE_MAX_M).abs() < 1e-4);
+    }
+
+    #[test]
+    fn au_plus_8_portes_dans_l_ordre_des_identifiants() {
+        let r = rectangle(40.0, 12.0);
+        let portes: Vec<PorteCollision> = (0..12)
+            .map(|k| porte(&format!("p{k:02}"), 2.0 + 3.0 * k as f64, 12.0, 101.0, false))
+            .collect();
+        let e = escaliers(&r, 101.0, &portes, |_| 100.0).expect("escaliers");
+        assert_eq!(e.marches.len(), PORTES_ESCALIER_MAX);
+        // Les 8 premières par identifiant (x ≤ 23 m), quel que soit l'ordre de la liste.
+        assert!(
+            e.maillage
+                .positions
+                .iter()
+                .all(|q| f64::from(q[0]) <= 23.0 + 0.7 + 1e-4)
+        );
+        let inverse: Vec<&PorteCollision> = portes.iter().rev().collect();
+        assert_eq!(escaliers(&r, 101.0, inverse, |_| 100.0), Some(e));
+    }
+
+    #[test]
+    fn portes_ignorees_interieur_etage_garage() {
+        let r = rectangle(20.0, 12.0);
+        let interieure = porte("int", 10.0, 6.0, 101.0, false);
+        let etage = porte("etage", 10.0, 12.0, 104.0, false);
+        let mut garage = porte("garage", 5.0, 12.0, 101.0, false);
+        garage.mouvement = MouvementPorte::Enroulement {
+            origine: [5.0, 103.1, 12.0],
+            axe: [0.0, 1.0, 0.0],
+            echelle_ouverte: 0.1,
+        };
+        let mut nommee = porte("porte_Garage_2", 15.0, 12.0, 101.0, false);
+        nommee.noeud = "porte_Garage_2".into();
+        assert!(porte_de_garage(&garage) && porte_de_garage(&nommee));
+        let e = escaliers(&r, 101.0, [&interieure, &etage, &garage, &nommee], |_| 100.0).expect("escaliers");
+        assert!(e.marches.is_empty(), "{:?}", e.marches);
+    }
+
+    #[test]
+    fn escaliers_entrees_non_finies() {
+        let r = rectangle(20.0, 12.0);
+        let p = porte("p", 10.0, 12.0, 101.0, false);
+        assert!(escaliers(&r, f64::NAN, [&p], |_| 100.0).is_none());
+        assert!(escaliers(&r[..2], 101.0, [&p], |_| 100.0).is_none());
+        assert!(escaliers(&r, 101.0, [&p], |_| f64::INFINITY).is_none());
+        // Porte aux valeurs non finies : ignorée, le reste du bâtiment est traité.
+        let mut folle = porte("folle", 10.0, 0.0, 101.0, false);
+        folle.obb.demi[0] = f64::NAN;
+        let e = escaliers(&r, 101.0, [&folle, &p], |_| 100.0).expect("escaliers");
+        assert_eq!(e.marches.len(), 1);
+    }
+
+    #[test]
+    fn faces_des_escaliers_tournees_vers_leur_normale() {
+        let r = rectangle(20.0, 12.0);
+        let portes = [
+            porte("a", 20.0, 6.0, 101.0, true),
+            porte("b", 10.0, 0.0, 101.0, false),
+            porte("c", 0.0, 6.0, 101.0, true),
+        ];
+        for e in [
+            escaliers(&r, 101.0, &portes, |_| 100.0).expect("escaliers"),
+            escaliers(
+                &r.iter().rev().copied().collect::<Vec<_>>(),
+                101.0,
+                &portes,
+                |_| 100.0,
+            )
+            .expect("escaliers"),
+        ] {
+            assert_eq!(e.marches.len(), 3);
+            assert_eq!(e.maillage.positions.len(), e.maillage.uv.len());
+            for t in 0..e.maillage.triangles() {
+                let g = normale_geo(&e.maillage, t);
+                let n = e.maillage.normales[e.maillage.indices[3 * t] as usize].map(f64::from);
+                assert!(g[0] * n[0] + g[1] * n[1] + g[2] * n[2] > 0.0, "triangle {t}");
+            }
+        }
     }
 }
