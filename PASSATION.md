@@ -1,6 +1,34 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-12, ≈ 22 h 10, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-13, ≈ 3 h 05, heure du PC)
 
-## 2026-12-12, 22 h 10 — #215, #216, #217 fusionnées ; prochaine étape F2 c (À LIRE EN PREMIER)
+## 2026-12-13, 3 h 05 — F2 c (#219) fusionnée, exe d'Aroun refait (À LIRE EN PREMIER)
+
+- **#219 F2 c fusionnée** (merge commit **e4d47face = main**) : bâtiment avec fondation posé au `y0` de son assise
+  (`Derive::assises`, relief source) dans les collisions, le rendu du jeu et l'éditeur ; jupe en béton
+  (`textures/sol/beton`) des bâtiments modélisés, dessinée et rangée dans les collisions. API : `Monde::assise`,
+  `rendu::bati::{geometrie_bloc_assise, dalle_modele, placement_batiment_dalle}`, `modeles::dalle` (éditeur,
+  assise recalculée sur la pose vue). `Collisions::construire` reçoit les assises.
+- CI : 1re rouge (clippy : `chunks_exact` avec une taille constante refusé → `as_chunks::<N>().0`).
+  Le build local a été arrêté : la CI (`clippy --workspace`, `test --workspace`) couvre `mcf_editor`.
+- **Exe d'Aroun posé** sur e4d47face (créneau de Boss) : build release PC 2 min 04 s (-j 4), SHA-256
+  `5966FF03…21C61F`, ancien « MCF Engine avant fondations F2 c 2026-12-13-030147.exe ». **Pas d'essai à l'écran**
+  (focus pris quand Aroun est absent).
+- **Contrat des rails d'armes** (Asset, PR #75 de MCF-Asset-generator) : mes 3 réponses + ajouts validés par Boss
+  (profil `mcf-<mm>`, `fixation` enfant de la racine, OBB en jeu sans `voisins`, échelle 1, bornes). Lecteur
+  `RailGlb` / `FixationGlb` dans `mcf_monde::glb` : **plus tard** (lot armes, après la bascule d'Asset).
+- Restes de F2 : `JEU_LIT_FONDATIONS = false` (publication refusée tant que Game n'a pas pris cette version de
+  `mcf_monde`) ; la promenade ne bloque pas le joueur contre la jupe ; captures 4 côtés du critère de fin.
+- **Décision de Boss (13/12, 3 h)** :
+  1. **Correctif d'abord** (même PR que F6 possible) : `sante-editeur.csv` (`mcf_editor/src/conception/sante.rs`)
+     n'est plus écrasé au lancement. Un fichier par session `sante-editeur-AAAA-MM-JJ-HHMMSS.csv` dans
+     `%LOCALAPPDATA%\MCF-Engine`, garder les 10 derniers. Aroun ne copie rien à la main.
+  2. **F6** : fondation `Fondation::JUPE` par défaut sur tout nouveau bâtiment posé (modélisé ou bloc, collé ou
+     dupliqué compris) ; « Ajouter une fondation » / « Retirer la fondation » sur la sélection, une seule étape
+     d'historique (Ctrl+Z annule tout) ; inspecteur ; avertissement « bâtiment trop haut sur ce relief »
+     (`Jupe::coupee`). Puis F3 à F5 dans l'ordre de la spec.
+  3. Exe suivant : après la fusion de F6, au créneau de Boss. Essai à l'écran : quand Aroun est au PC.
+- Interdits : inchangés (voir ci-dessous).
+
+## 2026-12-12, 22 h 10 — #215, #216, #217 fusionnées ; prochaine étape F2 c
 
 - **Fusionnées** (merge commit, CR à Boss) : #217 (passation), #215 F2 a (84c8ebf4c), #216 F2 b (**6460f25eb =
   main**). Consigne C-2026-12-12-E4 : critère de fin atteint.
