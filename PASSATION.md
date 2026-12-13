@@ -7,6 +7,11 @@
   collisions, clippy `manual_range_contains` dans un test.
 - Branche locale **`bati/fondations-f4b`** (depuis df4b5e7e3), même worktree. Prochaine action : F4 b (spec, section
   « F4 b ») ; d'abord le point « À vérifier avant le code » (jeu et serveur : recalculent-ils `Derive::terrain` ?).
+- **Décision de Boss (13/12, après #226)** : pas d'exe maintenant (rien de visible sans bouton). Ordre : F4 b, puis
+  **F5 b** = (a) choix « jupe / talus » dans l'inspecteur, une étape d'historique (comme F6) ; (b) escalier et rampe
+  sur un talus : ils partent du pied du talus ou coupent la face proprement (une marche qui sort d'une face inclinée
+  = défaut visible). Tests : aucune marche ni rampe sous la face du talus, bornes. Après F5 b : demander à Boss le
+  créneau de l'exe d'Aroun. #204 : pas d'action.
 
 ## 2026-12-13 — F5 (talus) en PR
 

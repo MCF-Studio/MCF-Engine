@@ -255,7 +255,10 @@ vue 3D et bilan de l'éditeur (une seule source).
   (amont) ; le talus existe seulement là où le terrain est sous la dalle (aval). Côté amont, le pied du talus est au
   contour (hauteur nulle, morceau omis).
 - Inspecteur : « Fondation : talus en béton » pour un seul bâtiment à talus.
-- Restes : aucun bouton de l'éditeur ne choisit le talus (seulement la donnée du fichier, F1) ; la règle « petites
+- **F5 b** (décision de Boss du 13/12, après F4 b) : (a) choix « jupe / talus » dans l'inspecteur, une étape
+  d'historique ; (b) escalier et rampe sur un talus : ils partent du pied du talus ou coupent la face proprement,
+  aucune marche ni rampe sous la face inclinée (tests + bornes).
+- Restes avant F5 b : aucun bouton de l'éditeur ne choisit le talus (seulement la donnée du fichier, F1) ; la règle « petites
   hauteurs, bâtiments isolés » n'est pas contrôlée ; un escalier ou une rampe posé sur un talus traverse la face
   inclinée (béton dans béton, pas de vide).
 - Tests : débord = hauteur / tan à 30, 45 et 60°, onglet aux coins, pente de 15 % (pied à 0,3 m sous le terrain,
