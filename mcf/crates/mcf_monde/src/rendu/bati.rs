@@ -505,15 +505,7 @@ fn materiaux(
                 .load_builder()
                 .with_settings(move |s: &mut ImageLoaderSettings| {
                     s.is_srgb = srgb;
-                    s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                        address_mode_u: ImageAddressMode::Repeat,
-                        address_mode_v: ImageAddressMode::Repeat,
-                        mag_filter: ImageFilterMode::Linear,
-                        min_filter: ImageFilterMode::Linear,
-                        mipmap_filter: ImageFilterMode::Linear,
-                        anisotropy_clamp: 8,
-                        ..default()
-                    });
+                    s.sampler = echantillonneur_repete();
                 })
                 .load(format!("{}/{role}/{carte}.png", reglages.dossier_textures))
         };
@@ -542,7 +534,86 @@ fn materiaux(
     etat.materiaux = Some(MateriauxBati { toit, facade, beton });
 }
 
-/// Ajoute les mipmaps aux images chargées (les PNG n'en ont pas), puis marque leur matériau modifié.
+/// Échantillonneur des textures des matériaux du bâti et du béton : répété, linéaire, anisotrope.
+pub fn echantillonneur_repete() -> ImageSampler {
+    ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 8,
+        ..default()
+    })
+}
+
+/// Copie **propre au matériau** de l'image source chargée `source` : échantillonneur répété, envoyée au GPU
+/// (`RenderAssetUsages::default()`), mipmaps ajoutées si elle n'en a pas. `None` : pas de données, ou format autre
+/// que RGBA 8 bits.
+///
+/// Pourquoi une copie : Bevy partage une image par chemin, avec les réglages du **premier** chargement. La peinture
+/// du sol charge les mêmes fichiers (`textures/sol/beton`…) en `MAIN_WORLD` seulement, pour ses tableaux de
+/// textures. Si elle passe la première, le béton recevait une image jamais envoyée au GPU : matériau jamais prêt,
+/// jupes, talus et escaliers jamais dessinés, sans aucun message (défaut vu à l'écran le 2026-12-13). La copie
+/// rend aussi la source intacte (pas de mipmaps ajoutées en place sous les tableaux de la peinture).
+pub fn image_de_materiau(source: &Image) -> Option<Image> {
+    let srgb = match source.texture_descriptor.format {
+        TextureFormat::Rgba8UnormSrgb => true,
+        TextureFormat::Rgba8Unorm => false,
+        _ => return None,
+    };
+    let data = source.data.as_ref()?;
+    let mut copie = source.clone();
+    copie.sampler = echantillonneur_repete();
+    copie.asset_usage = RenderAssetUsages::default();
+    if copie.texture_descriptor.mip_level_count == 1
+        && let Some((chaine, niveaux)) = mipmaps(data, source.width(), source.height(), srgb)
+    {
+        copie.data = Some(chaine);
+        copie.texture_descriptor.mip_level_count = niveaux;
+    }
+    Some(copie)
+}
+
+/// Relie les images en attente (source chargée, matériau) : chaque matériau reçoit sa copie ([`image_de_materiau`])
+/// à la place de la source, dans tous ses emplacements de texture. Garde les paires dont la source n'est pas encore
+/// chargée. Format refusé : avertissement (préfixe `contexte`), le matériau garde la source.
+pub fn relier_images_materiaux(
+    attente: &mut Vec<(Handle<Image>, Handle<StandardMaterial>)>,
+    images: &mut Assets<Image>,
+    materials: &mut Assets<StandardMaterial>,
+    contexte: &str,
+) {
+    attente.retain(|(h, mat)| {
+        let Some(source) = images.get(h) else {
+            return true;
+        };
+        let Some(copie) = image_de_materiau(source) else {
+            warn!(
+                "{contexte} : texture {:?} au format {:?}, gardée telle quelle",
+                h.path(),
+                source.texture_descriptor.format
+            );
+            return false;
+        };
+        let nouvelle = images.add(copie);
+        if let Some(mut m) = materials.get_mut(mat) {
+            for t in [
+                &mut m.base_color_texture,
+                &mut m.normal_map_texture,
+                &mut m.metallic_roughness_texture,
+                &mut m.occlusion_texture,
+            ] {
+                if t.as_ref().is_some_and(|x| x.id() == h.id()) {
+                    *t = Some(nouvelle.clone());
+                }
+            }
+        }
+        false
+    });
+}
+
+/// Donne à chaque matériau du bâti sa copie des images chargées ([`relier_images_materiaux`]).
 fn completer_mipmaps(
     mut etat: ResMut<BatiJeu>,
     mut images: ResMut<Assets<Image>>,
@@ -551,37 +622,7 @@ fn completer_mipmaps(
     if etat.images.is_empty() {
         return;
     }
-    let mut a_rafraichir = Vec::new();
-    etat.images.retain(|(h, mat)| {
-        let Some(mut image) = images.get_mut(h) else {
-            return true;
-        };
-        let srgb = match image.texture_descriptor.format {
-            TextureFormat::Rgba8UnormSrgb => true,
-            TextureFormat::Rgba8Unorm => false,
-            autre => {
-                warn!(
-                    "bâti : texture {:?} au format {autre:?}, pas de mipmaps",
-                    h.path()
-                );
-                return false;
-            }
-        };
-        let (l, hp) = (image.width(), image.height());
-        if image.texture_descriptor.mip_level_count == 1
-            && let Some(data) = image.data.as_ref()
-            && let Some((chaine, niveaux)) = mipmaps(data, l, hp, srgb)
-        {
-            image.data = Some(chaine);
-            image.texture_descriptor.mip_level_count = niveaux;
-            a_rafraichir.push(mat.clone());
-        }
-        false
-    });
-    for mat in a_rafraichir {
-        // Accès mutable = événement « modifié » : le groupe de liaison du matériau est refait.
-        let _ = materials.get_mut(&mat);
-    }
+    relier_images_materiaux(&mut etat.images, &mut images, &mut materials, "bâti");
 }
 
 /// Tampon de maillage à couleurs par sommet (toits ou murs d'une case).
@@ -1275,6 +1316,62 @@ fn preparer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Source chargée comme la peinture du sol (mémoire principale seulement, échantillonneur par défaut, sans
+    /// mipmaps) : le matériau reçoit sa copie, envoyée au GPU, répétée, avec mipmaps, dans tous ses emplacements ;
+    /// la source reste intacte (les tableaux de la peinture la lisent). Source pas encore chargée : gardée en attente.
+    /// Format refusé : retirée de l'attente, matériau inchangé.
+    #[test]
+    fn materiau_recoit_sa_copie_de_l_image_partagee() {
+        use bevy::render::render_resource::{Extent3d, TextureDimension};
+        let image = |format| {
+            Image::new_fill(
+                Extent3d {
+                    width: 8,
+                    height: 8,
+                    depth_or_array_layers: 1,
+                },
+                TextureDimension::D2,
+                &[200, 150, 100, 255],
+                format,
+                RenderAssetUsages::MAIN_WORLD,
+            )
+        };
+        let mut images = Assets::<Image>::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let source = images.add(image(TextureFormat::Rgba8UnormSrgb));
+        let refusee = images.add(image(TextureFormat::Rgba16Unorm));
+        let absente: Handle<Image> = Handle::default();
+        let mat = materials.add(StandardMaterial {
+            base_color_texture: Some(source.clone()),
+            occlusion_texture: Some(source.clone()),
+            normal_map_texture: Some(refusee.clone()),
+            ..default()
+        });
+        let mut attente = vec![
+            (source.clone(), mat.clone()),
+            (refusee.clone(), mat.clone()),
+            (absente.clone(), mat.clone()),
+        ];
+        relier_images_materiaux(&mut attente, &mut images, &mut materials, "essai");
+        assert_eq!(attente.len(), 1, "seule la source absente attend");
+        let m = materials.get(&mat).expect("matériau");
+        let copie = m.base_color_texture.clone().expect("couleur");
+        assert_ne!(copie.id(), source.id());
+        assert_eq!(m.occlusion_texture.as_ref().map(Handle::id), Some(copie.id()));
+        assert_eq!(m.normal_map_texture.as_ref().map(Handle::id), Some(refusee.id()));
+        let c = images.get(&copie).expect("copie");
+        assert!(c.asset_usage.contains(RenderAssetUsages::RENDER_WORLD));
+        assert!(c.texture_descriptor.mip_level_count > 1);
+        assert!(matches!(
+            &c.sampler,
+            ImageSampler::Descriptor(d) if d.address_mode_u == ImageAddressMode::Repeat
+        ));
+        let s = images.get(&source).expect("source");
+        assert_eq!(s.texture_descriptor.mip_level_count, 1);
+        assert_eq!(s.asset_usage, RenderAssetUsages::MAIN_WORLD);
+        assert_eq!(s.data.as_ref().map(Vec::len), Some(8 * 8 * 4));
+    }
 
     /// Talus entaillé sous un escalier (triangles, joues) et un triangle seul : le nombre de sommets n'est pas un
     /// multiple de 4. Le maillage du lot de fondations a autant de tangentes que de sommets (sinon Bevy le tronque
