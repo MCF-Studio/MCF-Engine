@@ -76,6 +76,14 @@ fn portes_monde(
     Some(mcf_monde::portes_posees(id, b, fiche, &portes, Some(a), terrain))
 }
 
+/// Portes extérieures de la fiche du bâtiment `b` (`Fiche::portes_exterieures`) ; vide sans modèle ou sans fiche.
+fn portes_exterieures<'a>(b: &Batiment, catalogue: &'a Catalogue) -> &'a [String] {
+    b.modele
+        .as_ref()
+        .and_then(|m| catalogue.fiche(&m.fiche))
+        .map_or(&[], |f| f.portes_exterieures.as_slice())
+}
+
 /// Escaliers du bâtiment `id` comme dans le jeu (`mcf_monde::rendu::bati`, collisions) : fondation avec escaliers,
 /// portes de [`portes_monde`]. `terrain` : terrain final. `None` : aucun escalier possible.
 pub fn escaliers(
@@ -90,7 +98,8 @@ pub fn escaliers(
     }
     let a = assise?;
     let posees = portes_monde(id, b, a, terrain, catalogue)?;
-    mcf_monde::fondations::escaliers(&a.empreinte, a.y0, &posees, |p| terrain.hauteur(p))
+    let ext = portes_exterieures(b, catalogue);
+    mcf_monde::fondations::escaliers_ext(&a.empreinte, a.y0, &posees, ext, |p| terrain.hauteur(p))
 }
 
 /// Rampes aux portes de garage du bâtiment `id` comme dans le jeu (F4) : fondation avec rampes, portes de
@@ -109,7 +118,8 @@ pub fn rampes(
     }
     let a = assise?;
     let posees = portes_monde(id, b, a, terrain, catalogue)?;
-    mcf_monde::fondations::rampes(&a.empreinte, a.y0, &posees, |p| terrain.hauteur(p), couloirs)
+    let ext = portes_exterieures(b, catalogue);
+    mcf_monde::fondations::rampes_ext(&a.empreinte, a.y0, &posees, ext, |p| terrain.hauteur(p), couloirs)
 }
 
 /// Couloirs des rampes côté amont de tous les bâtiments modélisés avec fondation et rampes (F4 b), comme le jeu
@@ -131,9 +141,10 @@ pub fn couloirs(carte: &mut Carte, catalogue: &Catalogue) -> BTreeMap<Id, Vec<Co
         let Some(posees) = portes_monde(*id, b, a, source, catalogue) else {
             continue;
         };
-        if let Some(c) =
-            mcf_monde::fondations::couloirs_rampes(&a.empreinte, a.y0, &posees, |p| source.hauteur(p))
-            && !c.is_empty()
+        let ext = portes_exterieures(b, catalogue);
+        if let Some(c) = mcf_monde::fondations::couloirs_rampes_ext(&a.empreinte, a.y0, &posees, ext, |p| {
+            source.hauteur(p)
+        }) && !c.is_empty()
         {
             r.insert(*id, c);
         }
@@ -430,6 +441,7 @@ mod tests {
             profondeur_m: 8.0,
             hauteur_m: 6.0,
             centre_m: [0.0, 0.0],
+            portes_exterieures: Vec::new(),
         });
         cat.disponibles.insert("maison_a".into());
         cat.avec_portes(

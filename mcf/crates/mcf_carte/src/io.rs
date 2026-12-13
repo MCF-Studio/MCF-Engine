@@ -1006,6 +1006,7 @@ mod tests {
             profondeur_m: 12.7,
             hauteur_m: 5.22,
             centre_m: [0.0, 0.35],
+            portes_exterieures: Vec::new(),
         };
         let mut c = Carte::nouvelle(Manifeste::nouveau("modeles", 512.0)).expect("carte");
         let id = c.poser_modele(&fiche, [40.0, -30.0], 30.0, None).expect("poser");
