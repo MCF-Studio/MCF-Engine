@@ -1218,7 +1218,7 @@ fn garages<'a>(
 
 /// La porte `p` est dans la liste `exterieurs` (noms de nœuds) : porte extérieure par la fiche du modèle.
 fn exterieur(p: &PorteCollision, exterieurs: &[String]) -> bool {
-    exterieurs.iter().any(|n| *n == p.noeud)
+    exterieurs.contains(&p.noeud)
 }
 
 /// Point à `le_long` m de la façade et `travers` m le long de l'arête, depuis le départ de la porte `p`.
