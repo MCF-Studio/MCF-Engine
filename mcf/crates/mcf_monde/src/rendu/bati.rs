@@ -598,6 +598,7 @@ pub fn relier_images_materiaux(
         };
         let nouvelle = images.add(copie);
         if let Some(mut m) = materials.get_mut(mat) {
+            let m = &mut *m;
             for t in [
                 &mut m.base_color_texture,
                 &mut m.normal_map_texture,
