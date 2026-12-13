@@ -1002,7 +1002,7 @@ mod tests {
             assert!((debord_est(&t) - attendu).abs() < 1e-3, "{pente_deg}°");
             for p in &t.positions {
                 let y = f64::from(p[1]);
-                assert!(y <= 100.0 + 1e-4 && y >= 90.0 - ENFOUISSEMENT_M - 1e-3, "{y}");
+                assert!((90.0 - ENFOUISSEMENT_M - 1e-3..=100.0 + 1e-4).contains(&y), "{y}");
             }
             assert_eq!(t.positions.len(), t.normales.len());
             assert_eq!(t.positions.len(), t.uv.len());
