@@ -119,7 +119,8 @@ Repère : Y vers le haut, mètres. `y0` = sol du bâtiment (calcul actuel, déca
    le jeu », tests de bornes.
 2. **F2** : jupe (géométrie, rendu, collisions) et déblai dérivé côté amont.
 3. **F3** : escaliers aux portes.
-4. **F4** : rampes aux portes de garage.
+4. **F4** : rampes aux portes de garage (fait, #225). **F4 b** : rampes côté amont creusées dans le terrain final
+   (après F5, décision de Boss du 13/12 ; détail : section « F4 b » plus bas).
 5. **F5** : talus (option).
 6. **F6** : éditeur : jupe par défaut sur tout nouveau bâtiment, « Ajouter / Retirer une fondation » sur la
    sélection (une étape d'historique), inspecteur, avertissements.
@@ -233,3 +234,55 @@ Seulement si `fondation.rampes` est vrai.
   dessinée, rien sous 5 cm, porte ordinaire ignorée et nœud « garage » retenu, garage en étage / intérieur ignoré,
   8 au plus et ordre indifférent, entrées non finies, sens des faces ; collisions : jupe + rampe, `rampes: false` =
   jupe seule, aucun escalier devant un garage ; éditeur : rampe entière, coupée, amont signalées.
+
+## F4 b : rampes côté amont dans le terrain final (spec, Engine, 2026-12-13 ; à faire juste après F5)
+
+Décision de Boss (13/12) : une étape à part, une PR, juste après F5 (F5 touche déjà le calcul du terrain).
+
+### Problème
+
+La rampe descendante d'un garage côté amont doit être creusée dans le terrain. Le terrain final
+(`Derive::terrain`) est calculé dans `mcf_carte` (`fondations::creuser_deblais`). Mais `mcf_carte` ne connaît pas les
+portes : elles viennent du `.glb` du modèle, lu par `mcf_monde` (`lire_portes_modele`, `portes_posees`), et
+`mcf_monde` dépend de `mcf_carte`, pas l'inverse.
+
+### Source des portes, sans boucle
+
+- Les portes d'un bâtiment avec fondation sont posées sur son **assise** (`y0` du relief source) : elles ne
+  dépendent pas du terrain final. Donc pas de boucle : relief source + assise + `.glb` → couloirs → terrain final.
+- Le pied de la rampe côté amont se calcule sur le **relief source**, jamais sur le terrain final (même règle que
+  `y0`), sinon la rampe dépendrait de son propre déblai et des voisins.
+
+### Contrat
+
+- `mcf_carte::fondations::CouloirRampe` (donnée pure, dérivée, **jamais écrite dans le fichier de carte**) :
+  `depart: P2`, `n: P2` (normale extérieure unitaire), `demi_largeur`, `longueur`, `seuil`, `pente`.
+  `borne(p)` = altitude maximale du terrain final : dans le couloir, `seuil + pente × l − 0,05` (`l` = distance le
+  long de `n`) ; hors du couloir, talus de 45° comme le déblai ; `None` au-delà de 12 m.
+- `creuser_deblais` creuse aussi les couloirs (`h = min(h, borne)`) ; `blocs_changes` compte les couloirs ajoutés,
+  retirés ou changés. Ordre indifférent (il ne fait que creuser).
+- Calcul des couloirs : `mcf_monde::fondations::couloirs_rampes(assise, portes, relief_source)`, mêmes règles que
+  `rampes` (garages, façade, rez-de-chaussée, 8 au plus, 12 % / 15 % / coupe à 10 m). Une seule source.
+- Injection : `Carte` reçoit les couloirs par un appel de l'appelant (éditeur, jeu, serveur), par exemple
+  `Carte::fixer_couloirs(BTreeMap<Id, Vec<CouloirRampe>>)`, qui refait seulement les blocs touchés. L'éditeur les
+  recalcule quand une case de bâti est refaite (portes en cache dans `Catalogue::portes`, comme F3 b).
+- **À vérifier avant le code** : le jeu et le serveur dédié recalculent-ils `Derive::terrain` à partir du fichier
+  de carte, ou lisent-ils un terrain publié par l'éditeur ? S'ils le recalculent, ils appellent aussi
+  `couloirs_rampes` après la lecture des modèles (sinon terrain différent = défaut visible et désaccord réseau).
+- Maillage (`rampes`, `Rampe::amont` vrai) : sol de la rampe en béton et deux murs de soutènement, du sol jusqu'au
+  relief source + `ENFOUISSEMENT_M`, dessinés et rangés dans les collisions comme les rampes montantes.
+  L'avertissement « garage côté amont » de l'éditeur disparaît.
+
+### Menaces
+
+| Menace | Mesure |
+|---|---|
+| Couloir énorme | Longueur ≤ 10 m, demi-largeur ≤ 4 m, ≤ 8 couloirs par bâtiment, portée ≤ 12 m |
+| Nombres non finis | Couloir ignoré (`is_finite` sur toutes les valeurs) |
+| Désaccord éditeur / jeu / serveur | Une seule fonction de calcul, sur le relief source ; test d'égalité au bit près |
+
+### Tests
+
+Couloir sur pente montante (sol de rampe à 12 %, terrain final sous le sol de la rampe, murs jusqu'au relief),
+blocs refaits = calcul complet, ordre indifférent, couloir retiré quand `rampes: false`, bornes et entrées non
+finies, collisions = rendu.

@@ -1,6 +1,6 @@
 # Passation — session MCF Engine (dernière mise à jour : 2026-12-13, F4, heure du PC)
 
-## 2026-12-13 — F4 (rampes aux portes de garage) en PR (À LIRE EN PREMIER)
+## 2026-12-13 — F4 (rampes aux portes de garage) fusionnée (#225, 64e5c9b1a) (À LIRE EN PREMIER)
 
 - **#224 F3 b fusionnée** (merge commit **5978c42ea**), CI verte. Exe d'Aroun posé sur 5978c42ea au créneau de
   Boss : SHA-256 `2F37DD37…0EAC7D`, ancien « MCF Engine avant fondations F3 b 2026-12-13-042241.exe ». Créneau rendu,
@@ -11,7 +11,9 @@
   rendu du jeu, collisions, vue 3D et inspecteur de l'éditeur. Écrit sans cargo local : la CI est la preuve.
 - **Reste F4 b** : la rampe descendante côté amont est calculée mais pas dessinée (le terrain final de `mcf_carte`
   ne connaît pas les portes). Détail : spec, section F4.
-- Prochaine action : CI verte, fusion, CR à Boss ; puis F5 (talus).
+- **Décision de Boss (13/12, après #225)** : exe d'Aroun sur 64e5c9b1a ; spec F4 b écrite (section « F4 b ») ;
+  ordre : F5 (talus), puis F4 b, une PR par étape.
+- Prochaine action : F5 (talus), puis F4 b.
 
 ## 2026-12-13, 5 h — F3 fusionnée (#223, de4d2e103) ; F3 b fusionnée ensuite (#224, 5978c42ea)
 
