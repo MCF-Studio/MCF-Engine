@@ -1,7 +1,11 @@
 //! Journal de santé de l'éditeur (enquête « lag après 1 h à 1 h 30 d'éditeur », consigne C-2026-12-12-E4).
 //!
-//! Toutes les [`PERIODE_S`] secondes, une ligne dans `%LOCALAPPDATA%\MCF-Engine\sante-editeur.csv` (réécrit à chaque
-//! lancement, séparateur `;`) et la même mesure dans le journal (`info`) :
+//! Toutes les [`PERIODE_S`] secondes, une ligne dans `%LOCALAPPDATA%\MCF-Engine\sante-editeur-AAAA-MM-JJ-HHMMSS.csv`
+//! (un fichier par session, date et heure UTC du lancement, séparateur `;`) et la même mesure dans le journal
+//! (`info`). Seuls les [`FICHIERS_GARDES`] fichiers les plus récents restent : les plus anciens sont supprimés à la
+//! création d'un nouveau fichier. L'ancien `sante-editeur.csv` (sans date) n'est pas touché.
+//!
+//! Chaque ligne contient :
 //! - temps d'image sur la période : moyen, maximal, nombre d'images de plus de [`IMAGE_LENTE_S`] ;
 //! - entités vivantes ;
 //! - assets en mémoire par type (maillages, matériaux, images, glTF, scènes, clips, graphes d'animation) ;
@@ -30,8 +34,12 @@ use super::Projet;
 pub const PERIODE_S: f64 = 60.0;
 /// Une image plus longue que ce temps (s) est comptée comme lente (moins de 20 images par seconde).
 pub const IMAGE_LENTE_S: f32 = 0.050;
-/// Nom du fichier, dans `%LOCALAPPDATA%\MCF-Engine`.
-const FICHIER: &str = "sante-editeur.csv";
+/// Début du nom des fichiers, dans `%LOCALAPPDATA%\MCF-Engine` : `sante-editeur-AAAA-MM-JJ-HHMMSS.csv`.
+const PREFIXE: &str = "sante-editeur-";
+/// Fin du nom des fichiers.
+const SUFFIXE: &str = ".csv";
+/// Nombre de fichiers gardés (le fichier de la session en cours compris).
+pub const FICHIERS_GARDES: usize = 10;
 
 /// En-tête du fichier : une colonne par champ de [`Mesure`], dans l'ordre de [`Mesure::ligne`].
 const EN_TETE: &str = "minutes;images;image_moy_ms;image_max_ms;images_lentes;entites;maillages;materiaux;\
@@ -127,17 +135,67 @@ impl Mesure {
     }
 }
 
-fn chemin() -> Option<std::path::PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|p| std::path::PathBuf::from(p).join("MCF-Engine").join(FICHIER))
+/// Nom du fichier d'une session lancée à `secondes` (UTC, depuis 1970) : `sante-editeur-AAAA-MM-JJ-HHMMSS.csv`.
+fn nom_fichier(secondes: u64) -> String {
+    // `horodatage` donne `AAAAMMJJ-HHMMSS`.
+    let h = super::publication::horodatage(secondes);
+    format!("{PREFIXE}{}-{}-{}{SUFFIXE}", &h[0..4], &h[4..6], &h[6..])
 }
 
-/// Crée le fichier (réécrit) et son en-tête.
-fn ouvrir() -> Option<std::fs::File> {
-    let chemin = chemin()?;
-    if let Some(dossier) = chemin.parent() {
-        std::fs::create_dir_all(dossier).ok()?;
+/// Le nom est celui d'un fichier de session (`sante-editeur-AAAA-MM-JJ-HHMMSS.csv`, chiffres seulement).
+fn est_fichier_de_session(nom: &str) -> bool {
+    let Some(date) = nom.strip_prefix(PREFIXE).and_then(|n| n.strip_suffix(SUFFIXE)) else {
+        return false;
+    };
+    let octets = date.as_bytes();
+    octets.len() == "AAAA-MM-JJ-HHMMSS".len()
+        && octets.iter().enumerate().all(|(i, c)| match i {
+            4 | 7 | 10 => *c == b'-',
+            _ => c.is_ascii_digit(),
+        })
+}
+
+/// Fichiers de session à supprimer pour qu'il en reste `garder - 1` avant la création du nouveau : les plus
+/// anciens (le nom daté se trie comme la date). Les autres noms sont ignorés.
+fn a_supprimer(noms: &[String], garder: usize) -> Vec<String> {
+    let mut sessions: Vec<&String> = noms.iter().filter(|n| est_fichier_de_session(n)).collect();
+    sessions.sort();
+    let trop = sessions.len().saturating_sub(garder.saturating_sub(1));
+    sessions.into_iter().take(trop).cloned().collect()
+}
+
+/// Supprime les anciens fichiers de session du dossier (voir [`a_supprimer`]). Une erreur est seulement signalée.
+fn tourner(dossier: &std::path::Path) {
+    let Ok(lecture) = std::fs::read_dir(dossier) else {
+        return;
+    };
+    let noms: Vec<String> = lecture
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    for nom in a_supprimer(&noms, FICHIERS_GARDES) {
+        if let Err(e) = std::fs::remove_file(dossier.join(&nom)) {
+            warn!("Journal de santé : {nom} non supprimé ({e}).");
+        }
     }
-    let mut f = std::fs::File::create(&chemin).ok()?;
+}
+
+/// Crée le fichier de la session et son en-tête, après suppression des fichiers les plus anciens.
+fn ouvrir() -> Option<std::fs::File> {
+    let dossier = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("MCF-Engine");
+    std::fs::create_dir_all(&dossier).ok()?;
+    tourner(&dossier);
+    let secondes = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let chemin = dossier.join(nom_fichier(secondes));
+    // `create_new` : deux éditeurs lancés dans la même seconde n'écrivent pas dans le même fichier.
+    let mut f = std::fs::File::options()
+        .write(true)
+        .create_new(true)
+        .open(&chemin)
+        .ok()?;
     writeln!(f, "{EN_TETE}").ok()?;
     info!("Journal de santé : {} (une ligne par minute)", chemin.display());
     Some(f)
@@ -254,5 +312,59 @@ mod tests {
         };
         let colonnes: Vec<_> = m.ligne().split(';').map(str::to_owned).collect();
         assert_eq!(colonnes[13], "");
+    }
+
+    #[test]
+    fn nom_date_par_session() {
+        // 2026-12-13 03:05:09 UTC.
+        let nom = nom_fichier(1_797_131_109);
+        assert_eq!(nom, "sante-editeur-2026-12-13-030509.csv");
+        assert!(est_fichier_de_session(&nom));
+    }
+
+    #[test]
+    fn noms_etrangers_ignores() {
+        for nom in [
+            "sante-editeur.csv",
+            "sante-editeur-2026-12-13.csv",
+            "sante-editeur-2026-12-13-03050x.csv",
+            "sante-editeur-2026_12-13-030509.csv",
+            "autre-2026-12-13-030509.csv",
+            "sante-editeur-2026-12-13-030509.csv.bak",
+        ] {
+            assert!(!est_fichier_de_session(nom), "{nom}");
+        }
+    }
+
+    #[test]
+    fn garde_les_dix_derniers() {
+        // 12 sessions dans le désordre + 2 fichiers étrangers.
+        let mut noms: Vec<String> = (1..=12)
+            .rev()
+            .map(|j| format!("sante-editeur-2026-12-{j:02}-120000.csv"))
+            .collect();
+        noms.push("sante-editeur.csv".into());
+        noms.push("notes.txt".into());
+        let sup = a_supprimer(&noms, FICHIERS_GARDES);
+        // 12 présents, 9 restent avant le nouveau : 3 supprimés, les plus anciens.
+        assert_eq!(
+            sup,
+            [
+                "sante-editeur-2026-12-01-120000.csv",
+                "sante-editeur-2026-12-02-120000.csv",
+                "sante-editeur-2026-12-03-120000.csv",
+            ]
+        );
+        // Avec le nouveau fichier : 10 au total.
+        assert_eq!(12 - sup.len() + 1, FICHIERS_GARDES);
+    }
+
+    #[test]
+    fn rien_a_supprimer_sous_la_limite() {
+        let noms: Vec<String> = (1..=9)
+            .map(|j| format!("sante-editeur-2026-12-{j:02}-120000.csv"))
+            .collect();
+        assert!(a_supprimer(&noms, FICHIERS_GARDES).is_empty());
+        assert!(a_supprimer(&[], FICHIERS_GARDES).is_empty());
     }
 }
