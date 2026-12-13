@@ -1,6 +1,22 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-13, E7 lot 1, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-14 0 h, E8 + spec S1, heure du PC)
 
-## 2026-12-13 — E7 lot 1 (portes extérieures par la fiche) fusionnée (#233, bf7022963) (À LIRE EN PREMIER)
+## 2026-12-13 soir — E8 (Codex) fusionné, spec S1 calques (À LIRE EN PREMIER)
+
+- **C-2026-12-13-E8 fait** : #236 (rues du test A, Codex ; d50de4260) et #235 (recherche dans les hiérarchies,
+  Codex ; a42974e4f = main) fusionnées, CI verte, `--match-head-commit`. Mes correctifs : 494492d7a (chargeur
+  `mcf_test_a` : manifeste v2, routes comptées, pas affichées) et b2271e69f (`#[allow(dead_code)]` remis sur
+  `mod icones`). Dossiers du test A en v1 : à régénérer.
+- **Exe d'Aroun : PAS encore refait.** Décision de Boss (vitesse avant tests) : un build de l'éditeur depuis main
+  (a42974e4f ou plus récent) puis pose (staging, SHA, sauvegarde datée ; pas si Aroun l'utilise). Seulement après
+  le message « PC libre » de Boss (Game compilait jusqu'à 00 h 20 au plus tard). Pas d'essai ni de capture :
+  Aroun essaie lui-même l'escalier de la station et les ajouts de Codex.
+- **S1 calques** : spec `mcf/docs/calques-editeur.md` (branche `editeur/s1-calques`, worktree
+  `G:\MCF-Engine-wt\s1-calques`). Prochaine action : S1 a (ressource `Calques`, panneau, cadenas dans la
+  sélection, œil des entités et des gizmos). D'abord confirmer le point « enfants glTF » de `decor.rs` / `modeles.rs`.
+- Pièges : mémoire du PC basse pendant les builds de Game (Claude Code tue les tâches de fond) ; pas de cargo
+  local sans créneau de Boss ; ne jamais changer la branche de `G:\MCF-Engine`.
+
+## 2026-12-13 — E7 lot 1 (portes extérieures par la fiche) fusionnée (#233, bf7022963)
 
 - Consigne **C-2026-12-13-E7, lot 1**. **#233 fusionnée** (merge commit **bf7022963 = main**), CI verte (Linux
   + cargo deny). Une CI rouge avant : clippy (`contains`), corrigée au 2e commit.
