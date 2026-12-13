@@ -7,12 +7,7 @@
 //! Les PNG n'ont pas de mipmaps : sans elles, une texture répétée scintille et moire au loin. Elles sont calculées
 //! une fois au chargement (`mipmaps`), sur le processeur.
 
-use bevy::{
-    image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor},
-    math::Affine2,
-    prelude::*,
-    render::render_resource::TextureFormat,
-};
+use bevy::{image::ImageLoaderSettings, math::Affine2, prelude::*};
 
 /// Matériaux 3D partagés, par surface.
 #[derive(Resource, Clone)]
@@ -76,15 +71,7 @@ fn charger(
                 .load_builder()
                 .with_settings(move |s: &mut ImageLoaderSettings| {
                     s.is_srgb = srgb;
-                    s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                        address_mode_u: ImageAddressMode::Repeat,
-                        address_mode_v: ImageAddressMode::Repeat,
-                        mag_filter: ImageFilterMode::Linear,
-                        min_filter: ImageFilterMode::Linear,
-                        mipmap_filter: ImageFilterMode::Linear,
-                        anisotropy_clamp: 8,
-                        ..default()
-                    });
+                    s.sampler = mcf_monde::rendu::bati::echantillonneur_repete();
                 })
                 .load(format!("textures/{role}/{carte}.png"))
         };
@@ -119,7 +106,10 @@ fn charger(
     });
 }
 
-/// Ajoute les mipmaps aux images chargées, puis marque leur matériau modifié pour qu'il soit relié à la nouvelle image.
+/// Donne à chaque matériau sa copie des images chargées, avec mipmaps et envoyée au GPU
+/// (`mcf_monde::rendu::bati::relier_images_materiaux`) : la peinture du sol charge les mêmes fichiers
+/// (`textures/sol/beton`) en mémoire principale seulement, et Bevy partage une image par chemin. Sans copie, le béton
+/// des fondations n'était jamais dessiné (défaut vu à l'écran le 2026-12-13).
 fn completer_mipmaps(
     mut attente: ResMut<EnAttente>,
     mut images: ResMut<Assets<Image>>,
@@ -128,37 +118,7 @@ fn completer_mipmaps(
     if attente.0.is_empty() {
         return;
     }
-    let mut a_rafraichir = Vec::new();
-    attente.0.retain(|(h, mat)| {
-        let Some(mut image) = images.get_mut(h) else {
-            return true;
-        };
-        let srgb = match image.texture_descriptor.format {
-            TextureFormat::Rgba8UnormSrgb => true,
-            TextureFormat::Rgba8Unorm => false,
-            autre => {
-                warn!(
-                    "texture {:?} : format {autre:?} inattendu, pas de mipmaps",
-                    h.path()
-                );
-                return false;
-            }
-        };
-        let (l, h_px) = (image.width(), image.height());
-        if image.texture_descriptor.mip_level_count == 1
-            && let Some(data) = image.data.as_ref()
-            && let Some((chaine, niveaux)) = mipmaps(data, l, h_px, srgb)
-        {
-            image.data = Some(chaine);
-            image.texture_descriptor.mip_level_count = niveaux;
-            a_rafraichir.push(mat.clone());
-        }
-        false
-    });
-    for mat in a_rafraichir {
-        // Accès mutable = événement « modifié » : le groupe de liaison du matériau est refait.
-        let _ = materials.get_mut(&mat);
-    }
+    mcf_monde::rendu::bati::relier_images_materiaux(&mut attente.0, &mut images, &mut materials, "texture");
 }
 
 /// Chaîne de mipmaps (code partagé avec le jeu, dans `mcf_monde::rendu::revetement`, avec ses tests).

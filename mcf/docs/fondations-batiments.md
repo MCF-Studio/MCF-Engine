@@ -324,6 +324,23 @@ vue 3D et bilan de l'éditeur (une seule source).
   `LISTE_MAX` ids ; les ids inconnus et les doublons sont écartés. Elle permet d'essayer à l'écran le choix
   « Forme : Jupe | Talus » sans la souris.
 
+### Correctif d'affichage, 2e cause : béton jamais prêt (Engine, 2026-12-13, branche `bati/fondations-beton-visible`)
+
+- Après #229, l'exe 86679fee1 ne montre toujours rien. Un journal temporaire indique que la géométrie arrive bien
+  dans le lot (case −22,16 : 1146 sommets, 1716 indices). Un essai avec le matériau de façade montre la jupe et
+  les escaliers. La cause est donc dans le matériau béton.
+- **Cause** : la peinture du sol (`sol_peint.rs`, et `revetement.rs` dans le jeu) charge les mêmes fichiers
+  `textures/sol/beton/*.png` en `RenderAssetUsages::MAIN_WORLD`, pour ses tableaux de textures. Bevy partage une
+  image par chemin, avec les réglages du premier chargement. L'image du béton n'était donc jamais envoyée au GPU,
+  et le matériau n'était jamais prêt. Il n'y avait aucun message. Le défaut existe depuis F2 c, dans l'éditeur, et
+  dans le jeu si la peinture charge la première.
+- **Correctif** : `mcf_monde::rendu::bati::relier_images_materiaux`. Chaque matériau du bâti (jeu et éditeur)
+  reçoit sa copie de l'image chargée : échantillonneur répété, envoi au GPU, mipmaps. La source reste intacte,
+  donc les tableaux de la peinture ne reçoivent plus de mipmaps ajoutées en place.
+  Test : `materiau_recoit_sa_copie_de_l_image_partagee`.
+- **CI** : clippy et tests de `mcf_editor` avec la feature `remote`. Avant, `distant.rs` n'était ni compilé ni
+  testé par la CI.
+
 ## F4 b : rampes côté amont dans le terrain final (spec, Engine, 2026-12-13 ; à faire juste après F5)
 
 ### Fait (Engine, 2026-12-13, branche `bati/fondations-f4b`)

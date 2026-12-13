@@ -50,8 +50,12 @@ jobs:
         run: cargo clippy -p mcf_vehicule --lib --no-default-features --locked -- -D warnings
       - name: Réseau, mode de développement (insecure_dev, profil dev seulement, E-25)
         run: cargo clippy -p mcf_network --lib --features insecure_dev --locked -- -D warnings
+      - name: Éditeur piloté par l'IA (feature remote, pont distant)
+        run: cargo clippy -p mcf_editor --all-targets --features remote --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
+      - name: Tests du pont distant (feature remote)
+        run: cargo test -p mcf_editor --features remote --locked -- distant
 
   dependances:
     name: cargo deny (failles, licences, sources)
