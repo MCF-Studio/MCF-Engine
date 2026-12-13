@@ -18,7 +18,8 @@ use mcf_carte::{Id, ObjetDecor, Revisions};
 use super::{
     COUCHE_3D, CibleGlisse, Edition, Outil, Projet, Selection,
     bibliotheque::{self, Catalogue as Bibliotheque},
-    camera::{Orbite, VuePlan},
+    calques::{Calque, Calques, Categorie},
+    camera::{Orbite, Vue, VuePlan},
     outils::{GizmosDessus, GizmosPlan, GizmosPlanDessus, REPERES_PLAN_M, Reperes},
 };
 
@@ -213,6 +214,7 @@ fn synchroniser(
                         mcf_meteo::ObjetMeteo,
                         t,
                         RenderLayers::layer(COUCHE_3D),
+                        Calque::new(Categorie::Decor, COUCHE_3D),
                     ))
                     .observe(preparer)
                     .id();
@@ -244,7 +246,11 @@ fn preparer(
     };
     for e in enfants.iter_descendants(racine) {
         let mut ec = commands.entity(e);
-        ec.insert((RenderLayers::layer(COUCHE_3D), portee.clone()));
+        ec.insert((
+            RenderLayers::layer(COUCHE_3D),
+            Calque::new(Categorie::Decor, COUCHE_3D),
+            portee.clone(),
+        ));
         if noms.get(e).is_ok_and(|n| n.as_str().contains("-col")) {
             ec.insert(Visibility::Hidden);
         }
@@ -269,9 +275,12 @@ fn dessiner(
     touches: Res<ButtonInput<KeyCode>>,
     vue_plan: Res<VuePlan>,
     window: Option<Single<&Window, With<bevy::window::PrimaryWindow>>>,
+    calques: Res<Calques>,
     mut projet: ResMut<Projet>,
 ) {
     let alt = touches.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    // Calques : les marques du Plan suivent l'œil Plan du décor.
+    let marques_plan = calques.visible(Categorie::Decor, Vue::Plan);
     let carte = &mut projet.carte;
     let y_plan = (carte.manifeste.altitude_max_m + REPERES_PLAN_M) as f32;
     let y_marques = y_plan - 2.0;
@@ -281,7 +290,7 @@ fn dessiner(
     let c = vue_plan.centre;
     let rayon = (vue_plan.m_par_px * 4.0).max(0.5);
     let brun = Color::srgb(0.45, 0.3, 0.15);
-    if !carte.decor.is_empty() && vue_plan.m_par_px < 8.0 {
+    if marques_plan && !carte.decor.is_empty() && vue_plan.m_par_px < 8.0 {
         let mut dans: Vec<(f32, Id)> = carte
             .decor
             .iter()

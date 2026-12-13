@@ -100,6 +100,7 @@ fn barre_outils(
     projet: &mut Projet,
     edition: &mut Edition,
     affichage_ouvert: bool,
+    calques_restreints: bool,
     meteo_ouvert: bool,
     meteo_actuel: mcf_meteo::PresetMeteo,
     etat_biblio: &mut super::bibliotheque::Etat,
@@ -157,8 +158,20 @@ fn barre_outils(
     {
         actions.recentrer = true;
     }
-    if theme::bouton_outil(ui, ic::AFFICHAGE, l("Affichage"), affichage_ouvert)
-        .on_hover_text("Options d'affichage : distances de vue, détail, calques visibles")
+    // Point sur le bouton : une catégorie est cachée ou verrouillée (calques, S1).
+    let libelle_affichage = match (compact, calques_restreints) {
+        (true, false) => "",
+        (true, true) => "•",
+        (false, false) => "Affichage",
+        (false, true) => "Affichage •",
+    };
+    let bulle_affichage = if calques_restreints {
+        "Options d'affichage : distances de vue, détail, calques. • : une catégorie est cachée ou verrouillée."
+    } else {
+        "Options d'affichage : distances de vue, détail, calques visibles"
+    };
+    if theme::bouton_outil(ui, ic::AFFICHAGE, libelle_affichage, affichage_ouvert)
+        .on_hover_text(bulle_affichage)
         .clicked()
     {
         actions.affichage = true;
@@ -326,6 +339,7 @@ fn remplacer(
 pub fn interface(
     mut contexts: EguiContexts,
     mut affichage: ResMut<super::affichage::Affichage>,
+    mut calques: ResMut<super::calques::Calques>,
     mut projet: ResMut<Projet>,
     mut edition: ResMut<Edition>,
     mut zone: ResMut<ZoneVues>,
@@ -350,7 +364,13 @@ pub fn interface(
     let (projet, edition) = (&mut *projet, &mut *edition);
     recevoir_fichiers(projet, edition, &dialogue, &mut deposes);
     let anciennes_portees = (affichage.distance_m, affichage.detail_m, affichage.routes_m);
-    affichage.bypass_change_detection().panneau(ctx);
+    let anciens_calques = *calques;
+    affichage
+        .bypass_change_detection()
+        .panneau(ctx, calques.bypass_change_detection());
+    if anciens_calques != *calques {
+        calques.set_changed();
+    }
     if anciennes_portees != (affichage.distance_m, affichage.detail_m, affichage.routes_m) {
         affichage.set_changed();
     }
@@ -366,6 +386,7 @@ pub fn interface(
                     projet,
                     edition,
                     affichage.ouvert,
+                    calques.restreint(),
                     meteo.ouvert,
                     meteo.actuel,
                     &mut etat_biblio,

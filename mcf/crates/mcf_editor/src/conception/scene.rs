@@ -366,15 +366,23 @@ fn reconstruire(
             (COUCHE_PLAN, Partie::Bati) => plan_au_dessus(alt_max + 34.0),
             _ => Transform::IDENTITY,
         };
-        commands
-            .spawn((
-                partie,
-                Mesh3d(meshes.add(mesh)),
-                MeshMaterial3d(mat),
-                transform,
-                RenderLayers::layer(couche),
-            ))
-            .id()
+        let mut e = commands.spawn((
+            partie,
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(mat),
+            transform,
+            RenderLayers::layer(couche),
+        ));
+        // Calques : le bâti et le voile des quartiers suivent l'œil de leur catégorie (terrain et fond : toujours).
+        let categorie = match partie {
+            Partie::Bati => Some(super::calques::Categorie::Bati),
+            Partie::Quartiers => Some(super::calques::Categorie::Quartiers),
+            Partie::Terrain | Partie::Fond => None,
+        };
+        if let Some(c) = categorie {
+            e.insert(super::calques::Calque::new(c, couche));
+        }
+        e.id()
     };
 
     if !sol.rien() {
