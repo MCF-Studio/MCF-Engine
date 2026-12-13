@@ -2,8 +2,9 @@
 //! stockée. Une seule source pour l'éditeur, le jeu et le serveur dédié : même calcul, au bit près (opérations
 //! `f64` élémentaires seulement, aucune fonction trigonométrique).
 //!
-//! Étapes F2 a et b : jupe (géométrie pure, testée) ; le sol du bâtiment et le déblai dérivé côté amont sont dans
-//! `mcf_carte::fondations`. Ensuite : rendu et collisions de la jupe (F2 c), escaliers (F3), rampes (F4), talus (F5).
+//! Étapes F2 a à c : jupe (géométrie pure, testée), dessinée par `rendu::bati` et rangée dans `collisions` pour un
+//! bâtiment modélisé ; le sol du bâtiment (`y0` de l'assise) et le déblai dérivé sont dans `mcf_carte::fondations`.
+//! Ensuite : escaliers (F3), rampes (F4), talus (F5).
 //!
 //! Menaces (carte non fiable) : entrées non finies refusées (`None`), échantillons de jupe plafonnés
 //! ([`ECHANTILLONS_JUPE_MAX`]), hauteur de jupe plafonnée ([`HAUTEUR_JUPE_MAX_M`]).

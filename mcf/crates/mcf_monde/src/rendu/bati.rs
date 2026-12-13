@@ -34,11 +34,13 @@ use bevy::{
     render::render_resource::TextureFormat,
     world_serialization::WorldInstanceReady,
 };
+use mcf_carte::fondations::Assise;
 use mcf_carte::relief::Relief;
 use mcf_carte::{Batiment, Famille, Fiche, Id, ModelePose, ObjetDecor};
 use mcf_geo::{Maillage, P2, polygone};
 
 use crate::distances::{Categorie, Distances, FIN_DECOR_MAX_M, PIXELS_FIN_DEFAUT, bandes, fin_a_l_ecran};
+use crate::fondations::{Jupe, jupe};
 
 use super::lod_auto::{DemandeLod, McfLodAutoPlugin, ReglagesLod};
 use super::mipmaps_modeles::{DossiersModeles, McfMipmapsModelesPlugin};
@@ -89,11 +91,23 @@ pub fn rotation_decor(o: &ObjetDecor) -> Quat {
 /// l'encombrement du modèle tombe sur le centre de l'empreinte, au sol plus le décalage vertical. `None` : bâtiment
 /// sans modèle.
 pub fn placement_batiment(fiche: &Fiche, b: &Batiment, sol: f64) -> Option<Transform> {
+    placement_batiment_dalle(fiche, b, sol + b.decalage_y_m)
+}
+
+/// Comme [`placement_batiment`], la dalle (sol du modèle, décalage vertical compris) étant à `dalle` : le `y0` de
+/// l'assise d'un bâtiment avec fondation ([`dalle_modele`]).
+pub fn placement_batiment_dalle(fiche: &Fiche, b: &Batiment, dalle: f64) -> Option<Transform> {
     let rot = rotation_modele(b.modele.as_ref()?);
     let c = b.centre();
     let decal = rot * Vec3::new(fiche.centre_m[0] as f32, 0.0, fiche.centre_m[1] as f32);
-    let ancre = Vec3::new(c[0] as f32, (sol + b.decalage_y_m) as f32, c[1] as f32);
+    let ancre = Vec3::new(c[0] as f32, dalle as f32, c[1] as f32);
     Some(Transform::from_translation(ancre - decal).with_rotation(rot))
+}
+
+/// Dalle d'un bâtiment modélisé (décalage vertical compris) : le `y0` de son assise s'il a une fondation, sinon le
+/// terrain sous le centre de l'empreinte. Même règle que les collisions (`collisions::Pose::de`).
+pub fn dalle_modele(b: &Batiment, assise: Option<&Assise>, terrain: &Relief) -> f64 {
+    assise.map_or_else(|| terrain.hauteur(b.centre()) + b.decalage_y_m, |a| a.y0)
 }
 
 /// `Transform` d'un objet du décor : posé au sol `sol` sous sa position, plus son décalage ; tourné et incliné autour
@@ -142,13 +156,27 @@ pub struct GeometrieBloc {
 /// Bloc d'un bâtiment (toit à plat et murs) posé sur `terrain` : pieds enterrés jusqu'au point le plus bas de
 /// l'empreinte, décalage vertical compris. `None` : empreinte de moins de 3 points.
 pub fn geometrie_bloc(b: &Batiment, terrain: &Relief) -> Option<GeometrieBloc> {
+    geometrie_bloc_assise(b, None, terrain)
+}
+
+/// Comme [`geometrie_bloc`] ; bâtiment avec fondation (`assise`) : sol au `y0` de l'assise, murs prolongés jusque
+/// sous le terrain final (même règle que les collisions, `collisions::triangles_bati`).
+pub fn geometrie_bloc_assise(
+    b: &Batiment,
+    assise: Option<&Assise>,
+    terrain: &Relief,
+) -> Option<GeometrieBloc> {
     if b.empreinte.len() < 3 {
         return None;
     }
     let hs: Vec<f64> = b.empreinte.iter().map(|p| terrain.hauteur(*p)).collect();
     // Décalage vertical : socle (vers le haut) ou bâtiment enfoncé (vers le bas, murs prolongés d'autant).
     let bas = hs.iter().copied().fold(f64::INFINITY, f64::min) - 0.3 + b.decalage_y_m.min(0.0);
-    let sol = terrain.hauteur(b.centre()).max(bas + 0.3) + b.decalage_y_m;
+    let sol = match assise {
+        Some(a) => a.y0,
+        None => terrain.hauteur(b.centre()).max(bas + 0.3) + b.decalage_y_m,
+    };
+    let bas = bas.min(sol - 0.3);
     let haut = sol + b.hauteur();
     let toit = mcf_geo::maillage_polygone(&b.empreinte, |_| haut);
     let c = polygone::centroide(&b.empreinte);
@@ -384,6 +412,8 @@ impl BatiJeu {
 struct MateriauxBati {
     toit: Handle<StandardMaterial>,
     facade: Handle<StandardMaterial>,
+    /// Jupe des fondations (F2 c).
+    beton: Handle<StandardMaterial>,
 }
 
 /// Entité du bâti ou du décor du jeu (retirée quand le monde ou les réglages changent).
@@ -504,8 +534,9 @@ fn materiaux(
     };
     let facade = faire("facade", 3.0);
     let toit = faire("toit", 4.0);
+    let beton = faire("sol/beton", 2.0);
     etat.images = attente;
-    etat.materiaux = Some(MateriauxBati { toit, facade });
+    etat.materiaux = Some(MateriauxBati { toit, facade, beton });
 }
 
 /// Ajoute les mipmaps aux images chargées (les PNG n'en ont pas), puis marque leur matériau modifié.
@@ -602,6 +633,30 @@ impl TamponBloc {
         }
     }
 
+    /// Jupe d'une fondation : quadrilatères de 4 sommets (bas p, bas q, haut q, haut p), tangente le long de
+    /// l'empreinte (`u`), `v` vers le bas comme les murs.
+    fn jupe(&mut self, j: &Jupe) {
+        let base = self.pos.len() as u32;
+        for quad in j
+            .positions
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(j.normales.as_chunks::<4>().0)
+        {
+            let (p, n) = quad;
+            let normale = Vec3::from_array(n[0]);
+            let le_long = (Vec3::from_array(p[1]) - Vec3::from_array(p[0])).normalize_or_zero();
+            let t = tangente(normale, le_long, Vec3::NEG_Y);
+            self.tan.extend([t; 4]);
+        }
+        self.pos.extend_from_slice(&j.positions);
+        self.nor.extend_from_slice(&j.normales);
+        self.uv.extend_from_slice(&j.uv);
+        self.col.extend(std::iter::repeat_n([1.0; 4], j.positions.len()));
+        self.idx.extend(j.indices.iter().map(|i| i + base));
+    }
+
     fn vide(&self) -> bool {
         self.idx.is_empty()
     }
@@ -662,9 +717,9 @@ fn construire(
         );
     }
     let relief = m.terrain();
-    let mut cases: BTreeMap<(i64, i64), Vec<&Batiment>> = BTreeMap::new();
-    for b in m.batiments().values().filter(|b| reglages.filtre.batiment(b)) {
-        cases.entry(case_de(b.centre())).or_default().push(b);
+    let mut cases: BTreeMap<(i64, i64), Vec<(Id, &Batiment)>> = BTreeMap::new();
+    for (id, b) in m.batiments().iter().filter(|(_, b)| reglages.filtre.batiment(b)) {
+        cases.entry(case_de(b.centre())).or_default().push((*id, b));
     }
     // Bâtiment modélisé : de près le modèle, de loin son bloc (fondu entre les deux), comme l'éditeur.
     let portee = VisibilityRange {
@@ -676,16 +731,31 @@ fn construire(
         start_margin: (PORTEE_MODELE_M - FONDU_MODELE_M)..PORTEE_MODELE_M,
         ..portee.clone()
     };
+    // Jupe des fondations (F2 c) : avec le modèle, jusqu'à sa portée (au-delà, le bloc la couvre).
+    let portee_jupe = VisibilityRange {
+        start_margin: 0.0..0.0,
+        end_margin: (PORTEE_MODELE_M - FONDU_MODELE_M)..PORTEE_MODELE_M,
+        use_aabb: true,
+    };
     let (mut nb_blocs, nb_cases) = (0usize, cases.len());
     for liste in cases.into_values() {
         let mut lots: [(TamponBloc, TamponBloc); 2] = Default::default();
-        for b in liste {
-            let Some(g) = geometrie_bloc(b, relief) else {
+        let mut jupes = TamponBloc::default();
+        for (id, b) in liste {
+            let assise = m.assise(id);
+            let Some(g) = geometrie_bloc_assise(b, assise, relief) else {
                 continue;
             };
             // Même règle que l'index des collisions : sans bibliothèque, un bâtiment modélisé est un bloc plein
             // (dessiné sans fondu, avec sa collision de bloc).
             let modele = m.en_modele(b);
+            // Bâtiment modélisé avec fondation : jupe du terrain final à la dalle (même géométrie que sa collision).
+            if modele
+                && let Some(a) = assise
+                && let Some(j) = jupe(&a.empreinte, a.y0, |p| relief.hauteur(p))
+            {
+                jupes.jupe(&j);
+            }
             let (toits, murs) = &mut lots[usize::from(modele)];
             toits.toit(&g.toit, lin_f([200.0 / 255.0, 198.0 / 255.0, 194.0 / 255.0]));
             let teinte = teinte_facade(b.famille);
@@ -713,6 +783,16 @@ fn construire(
                     portee,
                 ));
             }
+        }
+        if !jupes.vide() {
+            let (mesh, transform) = recentrer(jupes.maillage());
+            commands.spawn((
+                PartieBati,
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(mats.beton.clone()),
+                transform,
+                portee_jupe.clone(),
+            ));
         }
     }
     etat.nb_blocs = nb_blocs;
@@ -768,7 +848,8 @@ fn synchroniser(
             if Vec2::new(c[0] as f32 - sol.x, c[1] as f32 - sol.z).length() >= rayon {
                 continue;
             }
-            let Some(t) = placement_batiment(fiche, b, relief.hauteur(c)) else {
+            let dalle = dalle_modele(b, m.assise(*id), relief);
+            let Some(t) = placement_batiment_dalle(fiche, b, dalle) else {
                 continue;
             };
             gardes.insert(*id);
@@ -1586,5 +1667,44 @@ mod tests {
         assert!((centre_modele - Vec3::new(c[0] as f32, 11.5, c[1] as f32)).length() < 1e-3);
         b.modele = None;
         assert!(placement_batiment(&fiche, &b, 10.0).is_none());
+    }
+
+    /// F2 c : un bâtiment avec fondation a son toit et sa dalle au `y0` de l'assise, murs jusque sous le terrain.
+    #[test]
+    fn fondation_bloc_et_dalle_au_y0() {
+        // Pente de 0,1 vers +X : 0, 1, 2 m aux colonnes x = 0, 10, 20.
+        let t = Relief {
+            nx: 3,
+            nz: 3,
+            resolution: 10.0,
+            origine: [0.0, 0.0],
+            h: vec![0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0],
+        };
+        let mut b = mcf_carte::carte_de_test::construire()
+            .expect("carte")
+            .batiments
+            .into_values()
+            .next()
+            .expect("bâtiment");
+        b.empreinte = vec![[5.0, 5.0], [15.0, 5.0], [15.0, 15.0], [5.0, 15.0]];
+        b.decalage_y_m = 0.0;
+        b.modele = None;
+        let a = Assise {
+            y0: 4.0,
+            empreinte: b.empreinte.clone(),
+        };
+        let g = geometrie_bloc_assise(&b, Some(&a), &t).expect("bloc");
+        let haut = 4.0 + b.hauteur();
+        assert!(g.toit.positions.iter().all(|p| (p[1] - haut).abs() < 1e-9));
+        // Pied des murs : sous le point le plus bas de l'empreinte (0,5 m) moins 0,3 m.
+        assert!(g.murs.iter().all(|m| m.coins[0].y <= 0.2 + 1e-5));
+        // Sans assise : la règle actuelle, inchangée.
+        let sans = geometrie_bloc_assise(&b, None, &t).expect("bloc");
+        assert_eq!(
+            sans.toit.positions,
+            geometrie_bloc(&b, &t).expect("bloc").toit.positions
+        );
+        assert_eq!(dalle_modele(&b, Some(&a), &t), 4.0);
+        assert_eq!(dalle_modele(&b, None, &t), t.hauteur(b.centre()));
     }
 }

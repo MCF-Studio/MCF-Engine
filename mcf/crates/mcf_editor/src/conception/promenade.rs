@@ -587,7 +587,8 @@ impl Obstacles {
                 let bat = carte.batiments.get(&id)?;
                 let fiche = catalogue.fiche(&bat.modele.as_ref()?.fiche)?;
                 let coupe = murs.get(&bat.modele.as_ref()?.fiche)?.as_deref()?;
-                let t = super::modeles::placement(fiche, bat, terrain.hauteur(bat.centre()))?;
+                let dalle = super::modeles::dalle(bat, &carte.relief, &terrain);
+                let t = super::modeles::placement_dalle(fiche, bat, dalle)?;
                 Some((i, id, t, coupe))
             })
             .collect()

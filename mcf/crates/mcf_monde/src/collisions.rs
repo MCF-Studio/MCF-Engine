@@ -15,11 +15,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use mcf_carte::fondations::Assise;
 use mcf_carte::paysage::{GenreSouterrain, GeoGrotte};
 use mcf_carte::relief::Relief;
 use mcf_carte::{Batiment, Fiche, Id, ModelePose};
 use mcf_geo::P2;
 
+use crate::fondations::jupe;
 use crate::glb::{LimitesGlb, MaillageCol, MouvementGlb, PorteGlb};
 use crate::modeles::Modeles;
 use crate::monde::BlocId;
@@ -610,7 +612,14 @@ fn triangles_grotte(id: Id, g: &GeoGrotte, aj: &mut Ajout<'_>) -> Result<(), Str
 
 /// Bâtiment en bloc : toit plat (sol) et murs (parois), posés comme le rendu de l'éditeur (pieds enterrés jusqu'au
 /// point le plus bas de l'empreinte, décalage vertical compris). Pas de dalle dessous : le bloc est plein.
-fn triangles_bati(id: Id, b: &Batiment, t: &Relief, aj: &mut Ajout<'_>) -> Result<(), String> {
+/// Bâtiment avec fondation (`assise`) : sol = `y0` de l'assise (relief source), les murs couvrent déjà la jupe.
+fn triangles_bati(
+    id: Id,
+    b: &Batiment,
+    assise: Option<&Assise>,
+    t: &Relief,
+    aj: &mut Ajout<'_>,
+) -> Result<(), String> {
     let e = &b.empreinte;
     if e.len() < 3 {
         return Ok(());
@@ -618,7 +627,11 @@ fn triangles_bati(id: Id, b: &Batiment, t: &Relief, aj: &mut Ajout<'_>) -> Resul
     let source = SourceSol::Batiment(id);
     let nature = NatureSol::Beton;
     let bas = e.iter().map(|p| t.hauteur(*p)).fold(f64::INFINITY, f64::min) - 0.3 + b.decalage_y_m.min(0.0);
-    let sol = t.hauteur(b.centre()).max(bas + 0.3) + b.decalage_y_m;
+    let sol = match assise {
+        Some(a) => a.y0,
+        None => t.hauteur(b.centre()).max(bas + 0.3) + b.decalage_y_m,
+    };
+    let bas = bas.min(sol - 0.3);
     let haut = sol + b.hauteur();
     let haut3 = |p: P2| [p[0], haut, p[1]];
     for k in mcf_geo::polygone::trianguler(e) {
@@ -656,6 +669,20 @@ fn triangles_bati(id: Id, b: &Batiment, t: &Relief, aj: &mut Ajout<'_>) -> Resul
     Ok(())
 }
 
+/// Jupe d'un bâtiment modélisé avec fondation (F2 c) : la géométrie du rendu ([`jupe`]), normales vers l'extérieur.
+/// Assise refusée par [`jupe`] (nombre non fini, aire nulle) : aucune jupe, comme le rendu.
+fn triangles_jupe(a: &Assise, t: &Relief, source: SourceSol, aj: &mut Ajout<'_>) -> Result<(), String> {
+    let Some(j) = jupe(&a.empreinte, a.y0, |p| t.hauteur(p)) else {
+        return Ok(());
+    };
+    for tri in j.indices.as_chunks::<3>().0 {
+        let s = [0, 1, 2].map(|k| j.positions[tri[k] as usize].map(f64::from));
+        let n = j.normales[tri[0] as usize].map(f64::from);
+        aj.triangle(s, Vers::Direction(n), source, NatureSol::Beton)?;
+    }
+    Ok(())
+}
+
 /// Pose d'un bâtiment modélisé : rotation `Ry(cap) · Rx(tangage) · Rz(roulis)` puis translation, comme l'éditeur
 /// (`mcf_editor::conception::modeles::placement`) : le centre d'encombrement de la fiche tombe sur le centre de
 /// l'empreinte, au sol sous ce centre plus le décalage vertical. Sinus et cosinus de `libm` (mêmes bits partout).
@@ -683,7 +710,8 @@ fn tourner(r: &[[f64; 3]; 3], p: [f64; 3]) -> [f64; 3] {
 }
 
 impl Pose {
-    fn de(m: &ModelePose, fiche: &Fiche, b: &Batiment, terrain: &Relief) -> Pose {
+    /// `assise` : bâtiment avec fondation, posé au `y0` de son assise (décalage compris), pas sur le terrain final.
+    fn de(m: &ModelePose, fiche: &Fiche, b: &Batiment, assise: Option<&Assise>, terrain: &Relief) -> Pose {
         let sc = |deg: f64| {
             let a = deg * (std::f64::consts::PI / 180.0);
             (libm::sin(a), libm::cos(a))
@@ -695,7 +723,8 @@ impl Pose {
         let r = produit(&produit(&ry, &rx), &rz);
         let c = b.centre();
         let d = tourner(&r, [fiche.centre_m[0], 0.0, fiche.centre_m[1]]);
-        let ancre = [c[0], terrain.hauteur(c) + b.decalage_y_m, c[1]];
+        let sol = assise.map_or_else(|| terrain.hauteur(c) + b.decalage_y_m, |a| a.y0);
+        let ancre = [c[0], sol, c[1]];
         Pose {
             r,
             t: [ancre[0] - d[0], ancre[1] - d[1], ancre[2] - d[2]],
@@ -971,13 +1000,16 @@ pub(crate) fn a_col_fixe(cols: &[MaillageCol]) -> bool {
 }
 
 impl Collisions {
-    /// Construit l'index. `cote_bloc` : côté d'un bloc (m) ; `nb_blocs` : blocs de la grille (x, z).
+    /// Construit l'index. `cote_bloc` : côté d'un bloc (m) ; `nb_blocs` : blocs de la grille (x, z) ; `assises` :
+    /// bâtiments avec fondation (`Derive::assises`), posés à leur `y0`, jupe comprise pour un bâtiment modélisé.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn construire(
         terrain: &Relief,
         cote_bloc: f64,
         nb_blocs: (u32, u32),
         grottes: &BTreeMap<Id, GeoGrotte>,
         batiments: &BTreeMap<Id, Batiment>,
+        assises: &BTreeMap<Id, Assise>,
         modeles: Option<&Modeles>,
         limites: &Limites,
     ) -> Result<Collisions, String> {
@@ -1003,22 +1035,23 @@ impl Collisions {
         }
         for (id, b) in batiments {
             let err = |e: String| format!("bâtiment {id} : {e}");
+            let assise = assises.get(id);
             let (pose, fiche) = match (&b.modele, modeles) {
                 (Some(m), Some(mods)) => (m, mods.fiche(&m.fiche)),
                 // Bloc : bâtiment sans modèle, ou modèle dans un monde sans bibliothèque (le rendu dessine alors son
                 // bloc). Mêmes cas que `en_modele`, que le test `dessine_si_et_seulement_si_collision` vérifie.
                 _ => {
-                    triangles_bati(*id, b, terrain, &mut aj).map_err(err)?;
+                    triangles_bati(*id, b, assise, terrain, &mut aj).map_err(err)?;
                     continue;
                 }
             };
             let (fiche, modele) = fiche.ok_or_else(|| err(format!("fiche {:?} non chargée", pose.fiche)))?;
-            let pose = Pose::de(pose, fiche, b, terrain);
+            let pose = Pose::de(pose, fiche, b, assise, terrain);
             let source = SourceSol::Batiment(*id);
             if !a_col_fixe(&modele.cols) {
                 // Modèle sans `-col` fixe : le bloc plutôt que rien (on ne traverse pas les murs) ; le rendu dessine
                 // aussi ce bloc, pas le modèle (E-42, `en_modele`). Pas de portes : le bloc est plein.
-                triangles_bati(*id, b, terrain, &mut aj).map_err(err)?;
+                triangles_bati(*id, b, assise, terrain, &mut aj).map_err(err)?;
                 c.modeles_en_bloc.push(*id);
                 continue;
             }
@@ -1057,6 +1090,9 @@ impl Collisions {
                     )
                     .map_err(err)?;
                 }
+            }
+            if let Some(a) = assise {
+                triangles_jupe(a, terrain, source, &mut aj).map_err(err)?;
             }
         }
         c.nb_triangles = triangles.len();
@@ -1450,8 +1486,17 @@ mod tests {
             ),
         );
         // Blocs de 32 m (8 échantillons × 4 m) : 4 × 4 blocs, deux cellules de 16 m par côté.
-        let c = Collisions::construire(&t, 32.0, (4, 4), &grottes, &batiments, None, &Limites::default())
-            .expect("index");
+        let c = Collisions::construire(
+            &t,
+            32.0,
+            (4, 4),
+            &grottes,
+            &batiments,
+            &BTreeMap::new(),
+            None,
+            &Limites::default(),
+        )
+        .expect("index");
         (t, c)
     }
 
@@ -1573,14 +1618,35 @@ mod tests {
             triangles_total: 3,
             ..Limites::default()
         };
-        let e = Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, None, &l)
-            .expect_err("plafond");
+        let e = Collisions::construire(
+            &t,
+            32.0,
+            (4, 4),
+            &BTreeMap::new(),
+            &batiments,
+            &BTreeMap::new(),
+            None,
+            &l,
+        )
+        .expect_err("plafond");
         assert!(e.contains("plus de 3 triangles"), "{e}");
         let l = Limites {
             triangles_par_bloc: 2,
             ..Limites::default()
         };
-        assert!(Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, None, &l).is_err());
+        assert!(
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                &batiments,
+                &BTreeMap::new(),
+                None,
+                &l
+            )
+            .is_err()
+        );
     }
 
     /// FNV-1a 64 bits : suffit pour comparer deux plateformes (pas de sécurité ici).
@@ -1773,6 +1839,7 @@ mod tests {
             (4, 4),
             &BTreeMap::new(),
             &batiments_modeles(),
+            &BTreeMap::new(),
             Some(&modeles_test()),
             &Limites::default(),
         )
@@ -1873,6 +1940,7 @@ mod tests {
                 (4, 4),
                 &BTreeMap::new(),
                 &batiments,
+                &BTreeMap::new(),
                 modeles,
                 &Limites::default(),
             )
@@ -1920,6 +1988,58 @@ mod tests {
         assert!((i.t - 3.0).abs() < 1e-9, "{i:?}");
     }
 
+    /// F2 c : un bâtiment avec fondation est posé au `y0` de son assise, pas sur le terrain final ; un bâtiment
+    /// modélisé reçoit en plus la jupe du rendu ([`jupe`]), parois vers l'extérieur.
+    #[test]
+    fn fondation_y0_de_l_assise_et_jupe() {
+        let t = terrain();
+        let batiments = batiments_modeles();
+        let modeles = modeles_test();
+        let b = &batiments[&Id(20)];
+        // Dalle 2 m au-dessus de la pose sans fondation : la jupe descend partout jusque sous le terrain.
+        let y0 = t.hauteur(b.centre()) + b.decalage_y_m + 2.0;
+        let assise = Assise {
+            y0,
+            empreinte: b.empreinte.clone(),
+        };
+        let attendue = jupe(&assise.empreinte, y0, |p| t.hauteur(p)).expect("jupe");
+        assert!(attendue.triangles() > 0);
+        let assises = BTreeMap::from([(Id(20), assise)]);
+        let construire = |m: Option<&Modeles>, a: &BTreeMap<Id, Assise>| {
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                &batiments,
+                a,
+                m,
+                &Limites::default(),
+            )
+            .expect("index")
+        };
+        let (sans, avec) = (
+            construire(Some(&modeles), &BTreeMap::new()),
+            construire(Some(&modeles), &assises),
+        );
+        assert_eq!(avec.nb_triangles(), sans.nb_triangles() + attendue.triangles());
+        // Paroi de la jupe trouvée de côté, 1 m sous la dalle, à 5 cm hors de l'empreinte (x = 23 − 0,05 = 22,95).
+        let i = avec
+            .rayon(&t, [20.0, y0 - 1.0, -32.0], [1.0, 0.0, 0.0], 10.0, Roles::PAROI)
+            .expect("jupe");
+        assert_eq!(i.source, SourceSol::Batiment(Id(20)));
+        assert!((i.t - 2.95).abs() < 1e-4, "{i:?}");
+        // Sans bibliothèque : bloc plein, toit à y0 + hauteur (pas sur le terrain), sans jupe.
+        let bloc = construire(None, &assises);
+        let (y, _, s, _) = bloc.sol_sous(&t, [28.0, 100.0, -32.0], 200.0).expect("toit");
+        assert_eq!(s, SourceSol::Batiment(Id(20)));
+        assert!((y - (y0 + b.hauteur())).abs() < 1e-9, "{y}");
+        assert_eq!(
+            bloc.nb_triangles(),
+            construire(None, &BTreeMap::new()).nb_triangles()
+        );
+    }
+
     /// E-42 : une fiche dont le modèle n'a aucun `-col` est un bloc plein (dessiné et rangé dans l'index) ; une fiche
     /// avec un `-col` fixe garde son modèle.
     #[test]
@@ -1957,6 +2077,7 @@ mod tests {
             (4, 4),
             &BTreeMap::new(),
             &batiments,
+            &BTreeMap::new(),
             Some(&modeles),
             &Limites::default(),
         )
@@ -2075,7 +2196,16 @@ mod tests {
         let mut batiments = BTreeMap::new();
         batiments.insert(Id(1), modelise(carre(5.0, 5.0), "p", 0.0));
         let construire = |l: &Limites| {
-            Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, Some(&modeles), l)
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                &batiments,
+                &BTreeMap::new(),
+                Some(&modeles),
+                l,
+            )
         };
         let l = Limites {
             triangles_total: 10,
@@ -2099,7 +2229,17 @@ mod tests {
         let vide = Modeles::default();
         let l = Limites::default();
         assert!(
-            Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, Some(&vide), &l).is_err()
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                &batiments,
+                &BTreeMap::new(),
+                Some(&vide),
+                &l
+            )
+            .is_err()
         );
     }
 
