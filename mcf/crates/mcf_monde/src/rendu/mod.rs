@@ -23,7 +23,7 @@ pub use bati::{BatiJeu, FiltreBati, McfBatiPlugin, ModeleBatiment, NoeudModele, 
 pub use lod_auto::{LodAuto, McfLodAutoPlugin, ReglagesLod};
 pub use maillage::{
     DecoupeMorceau, TUILE, echantillons, lin_f, maillage_morceau, maillage_morceau_3d, maillage_plan,
-    morceaux_terrain, recentrer, rect_morceau, tangente, tangente_sol, teinte_terrain,
+    morceaux_terrain, recentrer, rect_morceau, tangente, tangente_sol, tangentes_par_uv, teinte_terrain,
 };
 pub use mipmaps_modeles::{DossiersModeles, McfMipmapsModelesPlugin, MipmapsModeles};
 pub use revetement::{McfRevetementPlugin, ReglagesRevetement, RevetementJeu, mipmaps, tampon_routes};

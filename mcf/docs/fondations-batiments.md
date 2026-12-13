@@ -303,6 +303,27 @@ vue 3D et bilan de l'éditeur (une seule source).
   preuve.
 - Non vérifié : aucun essai à l'écran (exe d'Aroun au créneau de Boss, après la fusion).
 
+### Correctif d'affichage des fondations (Engine, 2026-12-13, branche `bati/fondations-affichage-editeur`)
+
+- **Défaut vu à l'écran** (exe 466cf4b8f, copie de la carte) : aucune jupe, aucun talus, aucun escalier dans la vue
+  3D de l'éditeur. Un bâtiment monté de 4,5 m flottait. Journal : « Vertex_Tangent has a different vertex count »
+  (0 fois sans fondation, 18 fois avec).
+- **Cause** : `Tampon::jupe` (éditeur) et `TamponBloc::jupe` (jeu) donnaient une tangente par groupe de 4 sommets.
+  Les escaliers (F3 b), les rampes (F4) et le talus entaillé (F5 b) contiennent des triangles. Le nombre de sommets
+  n'est donc pas un multiple de 4, et des tangentes manquent. Bevy tronque alors le maillage, et tout le béton de
+  la case disparaît (jeu compris). Les tests de géométrie ne lisaient pas ce chemin.
+- **Correctif** : `mcf_monde::rendu::tangentes_par_uv`. Il donne une tangente par sommet, tirée des coordonnées de
+  texture des triangles. Il donne toujours autant de tangentes que de sommets, même avec un indice faux ou une
+  texture plate. Le jeu et l'éditeur l'utilisent tous les deux.
+- **Tests** :
+  - `lot_des_fondations_complet_talus_entaille_et_escalier` (éditeur, chemin réel de `scene.rs`) ;
+  - `fondations_entaillees_toutes_les_tangentes` (jeu) ;
+  - `tangentes_par_uv_quad_et_cas_limites`.
+- **Pont distant** : nouvelle commande `selectionner_batiments` {batiments}. Elle change la sélection de
+  l'inspecteur seulement. Elle ne modifie pas la carte et ne crée aucune étape d'historique. Elle accepte au plus
+  `LISTE_MAX` ids ; les ids inconnus et les doublons sont écartés. Elle permet d'essayer à l'écran le choix
+  « Forme : Jupe | Talus » sans la souris.
+
 ## F4 b : rampes côté amont dans le terrain final (spec, Engine, 2026-12-13 ; à faire juste après F5)
 
 ### Fait (Engine, 2026-12-13, branche `bati/fondations-f4b`)

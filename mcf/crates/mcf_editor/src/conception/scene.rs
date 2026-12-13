@@ -123,21 +123,18 @@ impl Tampon {
         self.idx.extend(m.indices.iter().map(|i| i + base));
     }
 
-    /// Jupe d'une fondation (`mcf_monde::fondations::Jupe`) : quadrilatères de 4 sommets (bas p, bas q, haut q,
-    /// haut p), tangente le long de l'empreinte, `v` vers le bas comme les murs (même tampon que le jeu).
+    /// Jupe, talus (entaillé), escaliers ou rampes d'une fondation (`mcf_monde::fondations::Jupe`) : triangles
+    /// quelconques, une tangente par sommet tirée des coordonnées de texture (même règle que le jeu). Avant :
+    /// une tangente par groupe de 4 sommets ; les escaliers, rampes et talus entaillés n'en ont pas un multiple,
+    /// Bevy tronquait le maillage et tout le béton de la case disparaissait.
     fn jupe(&mut self, j: &mcf_monde::fondations::Jupe) {
         let base = self.pos.len() as u32;
-        for (p, n) in j
-            .positions
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(j.normales.as_chunks::<4>().0)
-        {
-            let le_long = (Vec3::from_array(p[1]) - Vec3::from_array(p[0])).normalize_or_zero();
-            let t = monde_rendu::tangente(Vec3::from_array(n[0]), le_long, Vec3::NEG_Y);
-            self.tan.extend([t; 4]);
-        }
+        self.tan.extend(monde_rendu::tangentes_par_uv(
+            &j.positions,
+            &j.normales,
+            &j.uv,
+            &j.indices,
+        ));
         self.pos.extend_from_slice(&j.positions);
         self.nor.extend_from_slice(&j.normales);
         self.uv.extend_from_slice(&j.uv);
@@ -676,6 +673,60 @@ fn bloc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Chemin réel de la vue 3D (défaut vu à l'écran le 2026-12-13 : aucune jupe, aucun talus, aucun escalier) :
+    /// `Tampon::jupe` reçoit un talus entaillé sous un escalier, puis le maillage de l'escalier lui-même. Le
+    /// maillage du lot garde autant de tangentes, couleurs et UV que de sommets : Bevy ne le tronque plus.
+    #[test]
+    fn lot_des_fondations_complet_talus_entaille_et_escalier() {
+        let r = vec![[0.0, 0.0], [20.0, 0.0], [20.0, 12.0], [0.0, 12.0]];
+        let passage = mcf_monde::fondations::Passage {
+            depart: [20.0, 6.0],
+            n: [1.0, 0.0],
+            t: [0.0, 1.0],
+            demi_largeur: 0.7,
+            dessus: vec![[0.0, 1.2, 97.7, 97.7], [1.2, 3.0, 97.4, 96.5]],
+        };
+        let socle = mcf_monde::fondations::socle(
+            &r,
+            98.5,
+            Some(&mcf_carte::batiments::Fondation {
+                genre: mcf_carte::batiments::GenreFondation::Talus,
+                pente_deg: None,
+                escaliers: true,
+                rampes: true,
+            }),
+            |_| 96.5,
+            std::slice::from_ref(&passage),
+        )
+        .expect("talus");
+        let triangle = mcf_monde::fondations::Jupe {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            normales: vec![[0.0, 0.0, 1.0]; 3],
+            uv: vec![[0.0, 0.0], [1.0, 0.0], [0.0, -1.0]],
+            indices: vec![0, 1, 2],
+            coupee: false,
+        };
+        let mut jupes = Tampon::default();
+        jupes.jupe(&socle);
+        jupes.jupe(&triangle);
+        let n = socle.positions.len() + 3;
+        assert_ne!(n % 4, 0);
+        let m = jupes.maillage();
+        for a in [
+            Mesh::ATTRIBUTE_POSITION,
+            Mesh::ATTRIBUTE_NORMAL,
+            Mesh::ATTRIBUTE_COLOR,
+            Mesh::ATTRIBUTE_UV_0,
+            Mesh::ATTRIBUTE_TANGENT,
+        ] {
+            assert_eq!(m.attribute(a).map_or(0, |v| v.len()), n, "{}", a.name);
+        }
+        let Some(Indices::U32(idx)) = m.indices() else {
+            panic!("indices");
+        };
+        assert!(idx.iter().all(|&i| (i as usize) < n));
+    }
 
     #[test]
     fn terrain_optimise_identique_a_la_reference_avec_eau_bords_et_grotte() {

@@ -44,7 +44,10 @@ use crate::fondations::{Jupe, escaliers, passages, rampes, socle};
 
 use super::lod_auto::{DemandeLod, McfLodAutoPlugin, ReglagesLod};
 use super::mipmaps_modeles::{DossiersModeles, McfMipmapsModelesPlugin};
-use super::{MondeCharge, TerrainRendu, TerrainSet, lin_f, mipmaps, recentrer, tangente, tangente_sol};
+use super::{
+    MondeCharge, TerrainRendu, TerrainSet, lin_f, mipmaps, recentrer, tangente, tangente_sol,
+    tangentes_par_uv,
+};
 
 /// Distance au-delà de laquelle un bâtiment modélisé laisse place à son bloc (m).
 pub const PORTEE_MODELE_M: f32 = Categorie::Batiment.distances().fin;
@@ -633,23 +636,12 @@ impl TamponBloc {
         }
     }
 
-    /// Jupe ou escaliers d'une fondation : quadrilatères de 4 sommets, tangente selon `p[0] → p[1]` (sens de `u`),
-    /// `v` vers le bas sur les faces verticales comme les murs.
+    /// Jupe, talus (entaillé), escaliers ou rampes d'une fondation : triangles quelconques (pas seulement des
+    /// quadrilatères depuis F5 b), une tangente par sommet tirée des coordonnées de texture ([`tangentes_par_uv`]).
     fn jupe(&mut self, j: &Jupe) {
         let base = self.pos.len() as u32;
-        for quad in j
-            .positions
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(j.normales.as_chunks::<4>().0)
-        {
-            let (p, n) = quad;
-            let normale = Vec3::from_array(n[0]);
-            let le_long = (Vec3::from_array(p[1]) - Vec3::from_array(p[0])).normalize_or_zero();
-            let t = tangente(normale, le_long, Vec3::NEG_Y);
-            self.tan.extend([t; 4]);
-        }
+        self.tan
+            .extend(tangentes_par_uv(&j.positions, &j.normales, &j.uv, &j.indices));
         self.pos.extend_from_slice(&j.positions);
         self.nor.extend_from_slice(&j.normales);
         self.uv.extend_from_slice(&j.uv);
@@ -1283,6 +1275,51 @@ fn preparer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Talus entaillé sous un escalier (triangles, joues) et un triangle seul : le nombre de sommets n'est pas un
+    /// multiple de 4. Le maillage du lot de fondations a autant de tangentes que de sommets (sinon Bevy le tronque
+    /// et tout le béton de la case disparaît), et chaque tangente est unitaire, perpendiculaire à sa normale.
+    #[test]
+    fn fondations_entaillees_toutes_les_tangentes() {
+        let r = vec![[0.0, 0.0], [20.0, 0.0], [20.0, 12.0], [0.0, 12.0]];
+        let passage = crate::fondations::Passage {
+            depart: [20.0, 6.0],
+            n: [1.0, 0.0],
+            t: [0.0, 1.0],
+            demi_largeur: 0.7,
+            dessus: vec![[0.0, 1.2, 97.7, 97.7], [1.2, 3.0, 97.4, 96.5]],
+        };
+        let talus = crate::fondations::talus_entaille(&r, 98.5, 45.0, |_| 96.5, &[passage]).expect("talus");
+        let seul = Jupe {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            normales: vec![[0.0, 0.0, 1.0]; 3],
+            uv: vec![[0.0, 0.0], [1.0, 0.0], [0.0, -1.0]],
+            indices: vec![0, 1, 2],
+            coupee: false,
+        };
+        let mut t = TamponBloc::default();
+        t.jupe(&talus);
+        t.jupe(&seul);
+        let n = talus.positions.len() + 3;
+        assert_ne!(n % 4, 0, "le cas doit sortir des quadrilatères");
+        let (nor, tan) = (t.nor.clone(), t.tan.clone());
+        let m = t.maillage();
+        for a in [
+            Mesh::ATTRIBUTE_POSITION,
+            Mesh::ATTRIBUTE_NORMAL,
+            Mesh::ATTRIBUTE_COLOR,
+            Mesh::ATTRIBUTE_UV_0,
+            Mesh::ATTRIBUTE_TANGENT,
+        ] {
+            assert_eq!(m.attribute(a).map_or(0, |v| v.len()), n, "{}", a.name);
+        }
+        for (no, ta) in nor.iter().zip(&tan) {
+            let (no, ta3) = (Vec3::from_array(*no), Vec3::new(ta[0], ta[1], ta[2]));
+            assert!((ta3.length() - 1.0).abs() < 1e-4, "{ta:?}");
+            assert!(no.dot(ta3).abs() < 1e-4, "{no:?} {ta:?}");
+            assert!((ta[3].abs() - 1.0).abs() < 1e-6, "{ta:?}");
+        }
+    }
 
     /// Deux arbres : glTF (racines 0 et 3 ; 0 a les enfants 1 et 2, de même nom « Door ») et entités (numéros), avec
     /// une primitive « Door » écartée par `fils` et une entité sans nœud. Chaque nœud trouve son entité dans l'ordre.
