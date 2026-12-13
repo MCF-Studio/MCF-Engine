@@ -144,11 +144,7 @@ impl Yeux {
     /// Zone des routes telle que le shader doit la lire : `w = 0` (aucune cellule, routes ignorées) si l'œil est
     /// fermé.
     fn routes(self, zone: Vec4) -> Vec4 {
-        if self.routes {
-            zone
-        } else {
-            zone.with_w(0.0)
-        }
+        if self.routes { zone } else { zone.with_w(0.0) }
     }
 }
 
