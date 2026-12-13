@@ -2263,11 +2263,19 @@ mod tests {
         0.5 * (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt()
     }
 
+    /// Chaque triangle non plat est tourné vers sa normale. Un triangle plat (surface nulle : morceau de talus de
+    /// hauteur nulle d'un côté, fait par `Jupe::quad`) est invisible et omis par les collisions : ignoré.
     fn faces_tournees_vers_leur_normale(j: &Jupe) {
         for k in 0..j.triangles() {
             let g = normale_geo(j, k);
+            if (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt() <= 1e-12 {
+                continue;
+            }
             let n = j.normales[j.indices[3 * k] as usize].map(f64::from);
-            assert!(g[0] * n[0] + g[1] * n[1] + g[2] * n[2] > 0.0, "triangle {k}");
+            assert!(
+                g[0] * n[0] + g[1] * n[1] + g[2] * n[2] > 0.0,
+                "triangle {k} : {g:?} / {n:?}"
+            );
         }
     }
 
