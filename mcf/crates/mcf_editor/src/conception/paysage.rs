@@ -344,6 +344,7 @@ fn reconstruire(
                 MeshMaterial3d(mat.clone()),
                 transform,
                 RenderLayers::layer(couche),
+                super::calques::Calque::new(super::calques::Categorie::Rivieres, couche),
             ));
             if !ombre {
                 e.insert(NotShadowCaster);
@@ -376,7 +377,9 @@ pub fn noms(
     zone: Res<ZoneVues>,
     cameras: Query<(&Vue, &Camera, &GlobalTransform)>,
     pack: Res<super::marqueurs::CatalogueMarqueurs>,
+    calques: Res<super::calques::Calques>,
 ) -> Result {
+    use super::calques::Categorie;
     use bevy_egui::egui;
     let ctx = contexts.ctx_mut()?;
     if projet.carte.paysage.marqueurs.is_empty() && projet.carte.paysage.grottes.is_empty() {
@@ -465,11 +468,16 @@ pub fn noms(
             }
             peintre.text(pos, egui::Align2::CENTER_BOTTOM, texte, police, c);
         };
-        for (id, m) in &marqueurs {
+        // Calques : noms des marqueurs et des grottes seulement dans les vues où leur catégorie est visible.
+        let (noms_marqueurs, noms_grottes) = (
+            calques.visible(Categorie::Marqueurs, *vue),
+            calques.visible(Categorie::Rivieres, *vue),
+        );
+        for (id, m) in marqueurs.iter().filter(|_| noms_marqueurs) {
             let choisi = selection == Selection::Marqueur(*id);
             ecrire(m.position, Some(m.icone.as_str()), &m.nom, m.couleur, choisi);
         }
-        for (id, nom, p) in &grottes {
+        for (id, nom, p) in grottes.iter().filter(|_| noms_grottes) {
             ecrire(
                 *p,
                 None,

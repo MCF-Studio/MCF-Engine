@@ -17,6 +17,7 @@ use mcf_geo::{P2, polygone};
 use super::{
     COUCHE_3D, COUCHE_PLAN, CibleGlisse, Disposition, Edition, Etape, FACTEUR_FIN, Glisse, Outil, Projet,
     SEUIL_GLISSER_PX, Selection, ZoneVues,
+    calques::{Calques, Categorie, Filtre},
     camera::{Vue, vue_sous},
 };
 
@@ -507,6 +508,7 @@ fn souris(
     mut orbite: ResMut<super::camera::Orbite>,
     catalogue: Res<super::modeles::Catalogue>,
     biblio: Res<super::bibliotheque::Catalogue>,
+    calques: Res<Calques>,
     // Vue où le glisser en cours a commencé (`Some(None)` : hors des vues).
     mut vue_glisse: Local<Option<Option<Vue>>>,
     // Glisser en cours : curseur à l'écran et point visé au sol à l'image précédente, tels quels (mouvement fin).
@@ -589,7 +591,8 @@ fn souris(
                 let cam = origine
                     .and_then(|v| cameras.iter().find(|(x, ..)| **x == v))
                     .map(|(_, cam, gt)| (cam, gt));
-                fin_rectangle(&mut projet, &mut edition, g, ajouter, cam);
+                let filtre = calques.filtre(origine);
+                fin_rectangle(&mut projet, &mut edition, g, ajouter, cam, filtre);
                 return;
             }
             appliquer_glisse(&mut projet, &edition, g, alt);
@@ -636,9 +639,13 @@ fn souris(
         edition.disposition = Disposition::Partagee;
         return;
     }
-    // Gizmo de la sélection (bâtiments, objets) : il passe avant tout autre clic.
+    // Calques : seules les catégories visibles dans la vue du clic et sans cadenas se sélectionnent.
+    let filtre = calques.filtre(vue);
+    // Gizmo de la sélection (bâtiments, objets) : il passe avant tout autre clic. Pas sur une catégorie verrouillée ou
+    // cachée dans cette vue (on ne déplace pas ce qu'on ne voit pas).
     if appui
         && super::gizmo::actif(&edition)
+        && Categorie::de(&edition.selection).is_none_or(|c| filtre.ok(c))
         && let (Some((v, cam, gt)), Some(c)) = (camera, curseur)
         && let Some(saisie) =
             super::gizmo::poignee_sous(*v, cam, gt, c, &mut projet, &edition.selection.clone())
@@ -649,13 +656,13 @@ fn souris(
     // Maj+clic : sélectionner depuis n'importe quel outil.
     let viseur = camera.zip(curseur).map(|((_, cam, gt), c)| (cam, gt, c));
     if appui && maj && edition.outil != Outil::Selection {
-        selectionner(&mut projet, &mut edition, p, bat, viseur, false);
+        selectionner(&mut projet, &mut edition, p, bat, viseur, false, filtre);
         return;
     }
     match edition.outil {
         Outil::Selection => {
             if appui {
-                selectionner(&mut projet, &mut edition, p, bat, viseur, ctrl);
+                selectionner(&mut projet, &mut edition, p, bat, viseur, ctrl, filtre);
             }
         }
         Outil::Marqueur => {
@@ -865,7 +872,7 @@ fn souris(
             if appui {
                 // Un clic sur un bâtiment le sélectionne (pour le déplacer) au lieu de tout relotir.
                 if bat.is_some() {
-                    selectionner(&mut projet, &mut edition, p, bat, viseur, ctrl);
+                    selectionner(&mut projet, &mut edition, p, bat, viseur, ctrl, filtre);
                     return;
                 }
                 match quartier_en(&mut projet.carte, p) {
@@ -885,7 +892,8 @@ fn souris(
 }
 
 /// Clic de sélection. `viseur` (caméra, transformée, curseur) permet d'attraper les poignées du tronçon
-/// sélectionné ; `ctrl` : ajoute / retire (bâtiments), insère / supprime un point (tronçon sélectionné).
+/// sélectionné ; `ctrl` : ajoute / retire (bâtiments), insère / supprime un point (tronçon sélectionné). `filtre` :
+/// catégories sélectionnables (calques) ; les poignées et les points suivent la catégorie de leur objet.
 fn selectionner(
     projet: &mut Projet,
     edition: &mut Edition,
@@ -893,11 +901,13 @@ fn selectionner(
     bat: Option<Id>,
     viseur: Option<(&Camera, &GlobalTransform, Vec2)>,
     ctrl: bool,
+    filtre: Filtre,
 ) {
     // Curseur à l'écran au départ d'un glisser (seuil de mouvement, `Glisse::bouge`).
     let px = viseur.map_or(Vec2::ZERO, |(.., c)| c);
     // 0. Sommets et bords de la zone libre sélectionnée.
     if let Selection::Quartier(id) = edition.selection
+        && filtre.ok(Categorie::Quartiers)
         && let Some(z) = projet.carte.quartiers.zones.get(&id)
         && let Some((cam, gt, c)) = viseur
     {
@@ -954,6 +964,7 @@ fn selectionner(
     }
     // 1. Poignées et tracé du tronçon sélectionné.
     if let Selection::Troncon(id) = edition.selection
+        && filtre.ok(Categorie::Routes)
         && projet.carte.reseau.troncons.get(&id).is_some_and(|t| !t.verrou)
     {
         let controle = projet
@@ -998,6 +1009,7 @@ fn selectionner(
     }
     // 1 bis. Points de la rivière ou de la grotte sélectionnée : poignées à glisser.
     let points_sel = match edition.selection {
+        _ if !filtre.ok(Categorie::Rivieres) => None,
         Selection::Riviere(id) => projet
             .carte
             .paysage
@@ -1029,7 +1041,12 @@ fn selectionner(
     }
     // 1 ter. Marqueur (un piquet fin : il passe avant tout le reste). Se glisse aussitôt.
     let marge_marqueur = marge_ecran_m(projet, p, viseur).max(0.8) * 1.6;
-    if let Some(id) = projet.carte.paysage.marqueur_en(p, marge_marqueur) {
+    if let Some(id) = projet
+        .carte
+        .paysage
+        .marqueur_en(p, marge_marqueur)
+        .filter(|_| filtre.ok(Categorie::Marqueurs))
+    {
         edition.selection = Selection::Marqueur(id);
         edition.glisse = Some(Glisse::nouveau(p, px, CibleGlisse::Marqueur(id)));
         suivre_selection(edition);
@@ -1038,7 +1055,7 @@ fn selectionner(
     // 2. Objet de décor (petit : il passe avant le bâtiment ou la route sur lesquels il est posé). Ctrl : ajoute /
     // retire de la sélection.
     let marge_objet = marge_ecran_m(projet, p, viseur).max(0.8) * 1.5;
-    if let Some(id) = objet_en(&projet.carte, p, marge_objet) {
+    if let Some(id) = objet_en(&projet.carte, p, marge_objet).filter(|_| filtre.ok(Categorie::Decor)) {
         let mut ids = match &edition.selection {
             Selection::Objets(v) => v.clone(),
             _ => Vec::new(),
@@ -1065,7 +1082,10 @@ fn selectionner(
         return;
     }
     // 3. Bâtiment (Ctrl : ajoute / retire de la sélection).
-    if let Some(id) = bat.or_else(|| batiment_en(&projet.carte, p)) {
+    if let Some(id) = bat
+        .or_else(|| batiment_en(&projet.carte, p))
+        .filter(|_| filtre.ok(Categorie::Bati))
+    {
         let mut ids = match &edition.selection {
             Selection::Batiments(v) => v.clone(),
             _ => Vec::new(),
@@ -1097,7 +1117,7 @@ fn selectionner(
         edition.glisse = Some(Glisse::nouveau(p, c, CibleGlisse::Rectangle { ajouter: ctrl }));
         return;
     }
-    selectionner_au_sol(projet, edition, p, viseur);
+    selectionner_au_sol(projet, edition, p, viseur, filtre);
 }
 
 /// Clic sur ce qui reste quand ni objet ni bâtiment n'est visé : 4. ligne électrique (un trait fin, cliqué à
@@ -1107,13 +1127,24 @@ fn selectionner_au_sol(
     edition: &mut Edition,
     p: P2,
     viseur: Option<(&Camera, &GlobalTransform, Vec2)>,
+    filtre: Filtre,
 ) {
     let profils = projet.carte.manifeste.profils;
     let marge = marge_ecran_m(projet, p, viseur);
-    let ligne = projet.carte.reseau.ligne_electrique_proche(p, marge);
-    let troncon = projet.carte.derive().geo.troncon_proche(p, &profils, marge);
-    let riviere = projet.carte.paysage.riviere_en(p, marge);
-    let grotte = projet.carte.paysage.grotte_en(p, marge);
+    let ok = |c| filtre.ok(c);
+    let ligne = ok(Categorie::ReseauElectrique)
+        .then(|| projet.carte.reseau.ligne_electrique_proche(p, marge))
+        .flatten();
+    let troncon = ok(Categorie::Routes)
+        .then(|| projet.carte.derive().geo.troncon_proche(p, &profils, marge))
+        .flatten();
+    let riviere = ok(Categorie::Rivieres)
+        .then(|| projet.carte.paysage.riviere_en(p, marge))
+        .flatten();
+    let grotte = ok(Categorie::Rivieres)
+        .then(|| projet.carte.paysage.grotte_en(p, marge))
+        .flatten();
+    let quartiers = ok(Categorie::Quartiers);
     edition.selection = if let Some(id) = ligne {
         Selection::LigneElectrique(id)
     } else if let Some(id) = troncon {
@@ -1122,12 +1153,28 @@ fn selectionner_au_sol(
         Selection::Riviere(id)
     } else if let Some(id) = grotte {
         Selection::Grotte(id)
-    } else if let Some(id) = quartier_en(&mut projet.carte, p) {
+    } else if let Some(id) = quartiers.then(|| quartier_en(&mut projet.carte, p)).flatten() {
         Selection::Quartier(id)
     } else {
         Selection::Rien
     };
     suivre_selection(edition);
+}
+
+/// Candidats du rectangle (identifiant, point au sol) : bâtiments puis objets de décor, sans les catégories
+/// verrouillées ou cachées dans la vue (un bâti verrouillé laisse passer le décor).
+fn candidats_rectangle(carte: &Carte, filtre: Filtre) -> (Vec<(Id, P2)>, Vec<(Id, P2)>) {
+    let bats = if filtre.ok(Categorie::Bati) {
+        carte.batiments.iter().map(|(id, b)| (*id, b.centre())).collect()
+    } else {
+        Vec::new()
+    };
+    let objets = if filtre.ok(Categorie::Decor) {
+        carte.decor.iter().map(|(id, o)| (*id, o.position)).collect()
+    } else {
+        Vec::new()
+    };
+    (bats, objets)
 }
 
 /// En deçà (pixels), un rectangle de sélection relâché est un simple clic.
@@ -1141,16 +1188,16 @@ fn fin_rectangle(
     g: Glisse,
     ajouter: bool,
     viseur: Option<(&Camera, &GlobalTransform)>,
+    filtre: Filtre,
 ) {
     let [a, b] = g.ecran;
     let Some((cam, gt)) = viseur.filter(|_| a.distance(b) >= SEUIL_RECTANGLE_PX) else {
-        selectionner_au_sol(projet, edition, g.depart, viseur.map(|(c, t)| (c, t, a)));
+        selectionner_au_sol(projet, edition, g.depart, viseur.map(|(c, t)| (c, t, a)), filtre);
         return;
     };
     let (min, max) = (a.min(b), a.max(b));
     let carte = &mut projet.carte;
-    let bats: Vec<(Id, P2)> = carte.batiments.iter().map(|(id, b)| (*id, b.centre())).collect();
-    let objets: Vec<(Id, P2)> = carte.decor.iter().map(|(id, o)| (*id, o.position)).collect();
+    let (bats, objets) = candidats_rectangle(carte, filtre);
     let terrain = &carte.derive().terrain;
     let dedans = |v: Vec<(Id, P2)>| -> Vec<Id> {
         v.into_iter()
@@ -1900,9 +1947,17 @@ fn dessiner(
     orbite: Res<super::camera::Orbite>,
     touches: Res<ButtonInput<KeyCode>>,
     catalogue: Res<super::modeles::Catalogue>,
+    calques: Res<Calques>,
     mut projet: ResMut<Projet>,
 ) {
     let alt = touches.pressed(KeyCode::AltLeft) || touches.pressed(KeyCode::AltRight);
+    // Calques : chaque repère n'est dessiné que dans les vues où sa catégorie est visible.
+    let vu = |c: Categorie| {
+        (
+            calques.visible(c, Vue::Plan),
+            calques.visible(c, Vue::Perspective),
+        )
+    };
     // Où regarde la caméra 3D (repère dans le Plan et la mini-carte).
     if edition.disposition != Disposition::Plan {
         let y = projet.carte.manifeste.altitude_max_m as f32 + 30.0;
@@ -2008,14 +2063,15 @@ fn dessiner(
         Color::srgb(0.2, 0.2, 0.2),
     );
     // Quartiers en 3D : contours posés au sol.
-    for a in affectations.values() {
+    let quartiers_3d = vu(Categorie::Quartiers).1;
+    for a in affectations.values().filter(|_| quartiers_3d) {
         if let Some(i) = mcf_carte::ilots::ilot_en(&d.ilots, a.repere) {
             let poly = i.interieur.as_ref().unwrap_or(&i.contour);
             let c = a.famille.couleur_plan();
             trois_d.linestrip(drape(terrain, poly, true, 0.4), Color::srgb_u8(c[0], c[1], c[2]));
         }
     }
-    for z in zones.values() {
+    for z in zones.values().filter(|_| quartiers_3d) {
         let c = z.famille.couleur_plan();
         trois_d.linestrip(
             drape(terrain, &z.polygone, true, 0.4),
@@ -2025,22 +2081,30 @@ fn dessiner(
     // Réseau électrique : dans le Plan au-dessus des routes, en 3D posé sur le sol (un trait, rien de généré).
     let [r, v, b] = mcf_carte::reseau::COULEUR_ELECTRIQUE;
     let orange = Color::srgb_u8(r, v, b);
-    for (_, pts) in &lignes {
+    let (elec_plan, elec_3d) = vu(Categorie::ReseauElectrique);
+    for (_, pts) in lignes.iter().filter(|_| elec_plan || elec_3d) {
         let sol = drape(terrain, pts, false, 1.0);
         let y = dessus.y_plan - 2.0;
-        dessus.plan.linestrip(sol.iter().map(|p| p.with_y(y)), orange);
-        trois_d.linestrip(sol, orange);
+        if elec_plan {
+            dessus.plan.linestrip(sol.iter().map(|p| p.with_y(y)), orange);
+        }
+        if elec_3d {
+            trois_d.linestrip(sol, orange);
+        }
     }
     // Marqueurs : un piquet coloré surmonté d'un losange (3D), une pastille (Plan).
-    for (id, m) in &paysage.marqueurs {
+    let (marq_plan, marq_3d) = vu(Categorie::Marqueurs);
+    for (id, m) in paysage.marqueurs.iter().filter(|_| marq_plan || marq_3d) {
         let [r, v, b] = m.couleur;
         let choisi = edition.selection == Selection::Marqueur(*id);
         let c = if choisi { jaune } else { Color::srgb_u8(r, v, b) };
         let sol = terrain.hauteur(m.position) as f32;
         let base = Vec3::new(m.position[0] as f32, sol, m.position[1] as f32);
         let haut = base + Vec3::Y * 5.0;
-        trois_d.line(base, haut, c);
-        for k in 0..4 {
+        if marq_3d {
+            trois_d.line(base, haut, c);
+        }
+        for k in (0..4).filter(|_| marq_3d) {
             let a = k as f32 * std::f32::consts::FRAC_PI_2;
             let (s1, c1) = bevy::math::ops::sin_cos(a);
             let (s2, c2) = bevy::math::ops::sin_cos(a + std::f32::consts::FRAC_PI_2);
@@ -2052,15 +2116,17 @@ fn dessiner(
             trois_d.line(p1, haut + Vec3::Y * 1.2, c);
             trois_d.line(p1, haut - Vec3::Y * 1.2, c);
         }
-        let y = dessus.y_plan;
-        let centre = base.with_y(y);
-        dessus
-            .plan
-            .circle(horizontal(centre), if choisi { 4.0 } else { 3.0 }, c);
-        dessus.plan.circle(horizontal(centre), 1.0, c);
+        if marq_plan {
+            let centre = base.with_y(dessus.y_plan);
+            dessus
+                .plan
+                .circle(horizontal(centre), if choisi { 4.0 } else { 3.0 }, c);
+            dessus.plan.circle(horizontal(centre), 1.0, c);
+        }
     }
     // Grottes : dans le Plan, l'axe et les deux parois en brun (souterrain) ; en 3D, l'axe au sol de la grotte.
-    for (id, gr) in &paysage.grottes {
+    let (eau_plan, eau_3d) = vu(Categorie::Rivieres);
+    for (id, gr) in paysage.grottes.iter().filter(|_| eau_plan || eau_3d) {
         let [r, v, b] = gr.genre.couleur();
         let couleur = if edition.selection == Selection::Grotte(*id) {
             jaune
@@ -2074,19 +2140,26 @@ fn dessiner(
                 .map(move |q| Vec3::new(q[0] as f32, y, q[1] as f32))
                 .collect::<Vec<_>>()
         };
-        dessus.plan.linestrip(a_plat(&geo.axe), couleur);
-        for cote in [geo.demi_largeur, -geo.demi_largeur] {
+        if eau_plan {
+            dessus.plan.linestrip(a_plat(&geo.axe), couleur);
+        }
+        for cote in [geo.demi_largeur, -geo.demi_largeur]
+            .into_iter()
+            .filter(|_| eau_plan)
+        {
             dessus
                 .plan
                 .linestrip(a_plat(&mcf_geo::decaler(&geo.axe, cote)), couleur.with_alpha(0.6));
         }
-        trois_d.linestrip(
-            geo.axe
-                .iter()
-                .zip(&geo.sols)
-                .map(|(q, s)| Vec3::new(q[0] as f32, *s as f32 + 0.2, q[1] as f32)),
-            couleur,
-        );
+        if eau_3d {
+            trois_d.linestrip(
+                geo.axe
+                    .iter()
+                    .zip(&geo.sols)
+                    .map(|(q, s)| Vec3::new(q[0] as f32, *s as f32 + 0.2, q[1] as f32)),
+                couleur,
+            );
+        }
     }
     // Rivière sélectionnée : son axe et ses points (poignées).
     let points_paysage: Option<Vec<P2>> = match &edition.selection {
@@ -2354,6 +2427,32 @@ fn dessiner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rectangle_sans_les_categories_verrouillees_ou_cachees() {
+        let mut c = Carte::nouvelle(mcf_carte::Manifeste::nouveau("t", 512.0)).expect("carte");
+        let objet = c.poser_objet("floor_4x4", [10.0, 10.0], 0.0).expect("poser");
+        let (_, objets) = candidats_rectangle(&c, Filtre::TOUT);
+        assert_eq!(objets.iter().map(|(id, _)| *id).collect::<Vec<_>>(), vec![objet]);
+        // Bâti verrouillé : le décor passe toujours.
+        let mut calques = Calques::default();
+        calques.verrouiller(Categorie::Bati);
+        let (bats, objets) = candidats_rectangle(&c, calques.filtre(Some(Vue::Plan)));
+        assert!(bats.is_empty());
+        assert_eq!(objets.len(), 1);
+        // Décor caché en 3D : rien en 3D, toujours là dans le Plan.
+        let mut calques = Calques::default();
+        calques.cacher(Categorie::Decor, Vue::Perspective);
+        assert!(
+            candidats_rectangle(&c, calques.filtre(Some(Vue::Perspective)))
+                .1
+                .is_empty()
+        );
+        assert_eq!(
+            candidats_rectangle(&c, calques.filtre(Some(Vue::Plan))).1.len(),
+            1
+        );
+    }
 
     #[test]
     fn point_de_route_le_plus_proche_dans_son_rayon() {

@@ -306,6 +306,7 @@ fn synchroniser(
                         mcf_meteo::ObjetMeteo,
                         t,
                         RenderLayers::layer(COUCHE_3D),
+                        super::calques::Calque::new(super::calques::Categorie::Bati, COUCHE_3D),
                     ))
                     .observe(preparer)
                     .id();
@@ -338,7 +339,11 @@ fn preparer(
     };
     for e in enfants.iter_descendants(racine) {
         let mut ec = commands.entity(e);
-        ec.insert((RenderLayers::layer(COUCHE_3D), portee.clone()));
+        ec.insert((
+            RenderLayers::layer(COUCHE_3D),
+            super::calques::Calque::new(super::calques::Categorie::Bati, COUCHE_3D),
+            portee.clone(),
+        ));
         if noms.get(e).is_ok_and(|n| n.as_str().contains("-col")) {
             ec.insert(Visibility::Hidden);
         }

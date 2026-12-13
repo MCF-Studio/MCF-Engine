@@ -84,7 +84,7 @@ impl Affichage {
         std::fs::rename(&temporaire, &p).map_err(|e| e.to_string())
     }
 
-    pub fn panneau(&mut self, ctx: &egui::Context) {
+    pub fn panneau(&mut self, ctx: &egui::Context, calques: &mut super::calques::Calques) {
         if !self.ouvert {
             return;
         }
@@ -101,6 +101,7 @@ impl Affichage {
                 self.message = r.map_or_else(|e| e, |()| "Options enregistrées pour les prochains lancements.".into());
             }
             ui.label(&self.message);
+            calques.lignes(ui);
         });
         self.ouvert = ouvert;
     }

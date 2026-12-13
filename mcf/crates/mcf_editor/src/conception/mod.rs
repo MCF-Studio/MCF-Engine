@@ -8,6 +8,7 @@
 mod affichage;
 pub mod bibliotheque;
 mod brume_editeur;
+mod calques;
 mod camera;
 mod conduite;
 mod enseignes;
@@ -730,6 +731,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         pilotage::PilotagePlugin,
         depart::DepartPlugin,
         semblables::SemblablesPlugin,
+        calques::CalquesPlugin,
         pose_ligne::PoseLignePlugin,
         heure::HeurePlugin,
         // Journal de santé (temps d'image, entités, assets, mémoire, historique) : une ligne par minute.
