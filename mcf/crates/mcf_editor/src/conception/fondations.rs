@@ -6,13 +6,16 @@
 //! - escaliers aux portes ([`escaliers`], F3 b) : même géométrie que le jeu, dessinés dans la vue 3D, et
 //!   avertissement « escalier coupé » quand une porte demande plus de [`mcf_monde::fondations::MARCHES_MAX`] marches ;
 //! - rampes aux portes de garage ([`rampes`], F4) : même géométrie que le jeu, dessinées dans la vue 3D ;
-//!   avertissements « rampe coupée » et « garage côté amont » (rampe descendante pas encore creusée).
+//!   avertissements « rampe coupée » et « garage côté amont » (rampe descendante sans couloir creusé) ;
+//! - couloirs des rampes côté amont ([`fixer_couloirs`], F4 b) : calculés sur le relief source comme le jeu, donnés
+//!   à la carte, qui les creuse dans le terrain final.
 //!
 //! Les bâtiments déjà posés gardent leur état (aucune fondation ajoutée d'office).
 
 use bevy_egui::egui;
 use mcf_carte::{Batiment, Carte, Id, batiments::Fondation, fondations::Assise, relief::Relief};
-use mcf_monde::fondations::{Escaliers, Rampes};
+use mcf_monde::fondations::{CouloirRampe, Escaliers, Rampes};
+use std::collections::BTreeMap;
 
 use super::Projet;
 use super::modeles::Catalogue;
@@ -39,7 +42,8 @@ pub struct Bilan {
     /// Bâtiments modélisés dont une rampe de garage est coupée à
     /// [`mcf_monde::fondations::LONGUEUR_RAMPE_MAX_M`] (pied au-dessus du terrain).
     pub rampes_coupees: usize,
-    /// Bâtiments modélisés avec un garage côté amont : rampe descendante pas encore creusée ni dessinée.
+    /// Bâtiments modélisés avec un garage côté amont dont le couloir n'est pas creusé : rampe descendante ni
+    /// creusée ni dessinée.
     pub rampes_amont: usize,
 }
 
@@ -83,13 +87,14 @@ pub fn escaliers(
 }
 
 /// Rampes aux portes de garage du bâtiment `id` comme dans le jeu (F4) : fondation avec rampes, portes de
-/// [`portes_monde`]. Seules les rampes montantes ont un maillage ([`mcf_monde::fondations::Rampe::amont`]).
-/// `None` : aucune rampe possible.
+/// [`portes_monde`]. `couloirs` : couloirs creusés du bâtiment (`Derive::couloirs`, F4 b) ; une rampe côté amont
+/// sans couloir n'a pas de maillage ([`mcf_monde::fondations::Rampe::creusee`]). `None` : aucune rampe possible.
 pub fn rampes(
     id: Id,
     b: &Batiment,
     assise: Option<&Assise>,
     terrain: &Relief,
+    couloirs: &[CouloirRampe],
     catalogue: &Catalogue,
 ) -> Option<Rampes> {
     if !b.fondation.is_some_and(|f| f.rampes) {
@@ -97,7 +102,43 @@ pub fn rampes(
     }
     let a = assise?;
     let posees = portes_monde(id, b, a, terrain, catalogue)?;
-    mcf_monde::fondations::rampes(&a.empreinte, a.y0, &posees, |p| terrain.hauteur(p))
+    mcf_monde::fondations::rampes(&a.empreinte, a.y0, &posees, |p| terrain.hauteur(p), couloirs)
+}
+
+/// Couloirs des rampes côté amont de tous les bâtiments modélisés avec fondation et rampes (F4 b), comme le jeu
+/// (`mcf_monde::Monde::depuis_carte`) : portes de [`portes_monde`], relief source, assises à jour.
+pub fn couloirs(carte: &mut Carte, catalogue: &Catalogue) -> BTreeMap<Id, Vec<CouloirRampe>> {
+    carte.derive();
+    let Some(d) = carte.derive_a_jour() else {
+        return BTreeMap::new();
+    };
+    let source = &carte.relief;
+    let mut r = BTreeMap::new();
+    for (id, b) in &carte.batiments {
+        if !b.fondation.is_some_and(|f| f.rampes) {
+            continue;
+        }
+        let Some(a) = d.assises.get(id) else {
+            continue;
+        };
+        let Some(posees) = portes_monde(*id, b, a, source, catalogue) else {
+            continue;
+        };
+        if let Some(c) =
+            mcf_monde::fondations::couloirs_rampes(&a.empreinte, a.y0, &posees, |p| source.hauteur(p))
+            && !c.is_empty()
+        {
+            r.insert(*id, c);
+        }
+    }
+    r
+}
+
+/// Donne à la carte les couloirs des rampes côté amont ([`couloirs`]) : le prochain `Carte::derive` les creuse
+/// (seulement les blocs changés ; mêmes couloirs : rien).
+pub fn fixer_couloirs(carte: &mut Carte, catalogue: &Catalogue) {
+    let c = couloirs(carte, catalogue);
+    carte.fixer_couloirs(c);
 }
 
 /// Bilan des bâtiments `ids` (les absents sont ignorés). La jupe et les escaliers sont calculés comme au rendu :
@@ -132,23 +173,30 @@ pub fn bilan(carte: &mut Carte, ids: &[Id], catalogue: &Catalogue) -> Bilan {
             bilan.coupees += usize::from(jupe.is_some_and(|j| j.coupee));
             let e = escaliers(*id, b, Some(a), &d.terrain, catalogue);
             bilan.escaliers_coupes += usize::from(e.is_some_and(|e| e.maillage.coupee));
-            let r = rampes(*id, b, Some(a), &d.terrain, catalogue);
+            let couloirs = d.couloirs.get(id).map_or(&[][..], Vec::as_slice);
+            let r = rampes(*id, b, Some(a), &d.terrain, couloirs, catalogue);
             bilan.rampes_coupees += usize::from(r.as_ref().is_some_and(|r| r.coupees() > 0));
-            bilan.rampes_amont += usize::from(r.is_some_and(|r| r.amont() > 0));
+            bilan.rampes_amont += usize::from(r.is_some_and(|r| r.non_creusees() > 0));
         }
     }
     bilan
 }
 
-/// Bilan gardé en mémoire de l'interface tant que la sélection, le bâti, le relief, le réseau et le paysage ne
-/// changent pas (la jupe n'est pas recalculée à chaque image).
+/// Bilan gardé en mémoire de l'interface tant que la sélection, le bâti, le relief, le réseau, le paysage et les
+/// couloirs des rampes ne changent pas (la jupe n'est pas recalculée à chaque image).
 fn bilan_memorise(ui: &egui::Ui, carte: &mut Carte, ids: &[Id], catalogue: &Catalogue) -> Bilan {
     let r = carte.revisions;
-    let cle = (r.batiments, r.relief, r.reseau, r.paysage);
+    let cle = (
+        r.batiments,
+        r.relief,
+        r.reseau,
+        r.paysage,
+        carte.version_couloirs(),
+    );
     let id_memoire = egui::Id::new(("bilan_fondations", ids));
     if let Some((c, b)) = ui
         .ctx()
-        .memory_mut(|m| m.data.get_temp::<((u64, u64, u64, u64), Bilan)>(id_memoire))
+        .memory_mut(|m| m.data.get_temp::<((u64, u64, u64, u64, u64), Bilan)>(id_memoire))
         && c == cle
     {
         return b;
@@ -245,10 +293,10 @@ pub fn inspecteur(ui: &mut egui::Ui, projet: &mut Projet, ids: &[Id], catalogue:
     }
     if b.rampes_amont > 0 {
         let texte = if ids.len() == 1 {
-            "⚠ Garage côté amont : la rampe descendante n'est pas encore creusée.".to_owned()
+            "⚠ Garage côté amont : la rampe descendante n'est pas creusée.".to_owned()
         } else {
             format!(
-                "⚠ {} bâtiment(s) avec un garage côté amont : rampe descendante pas encore creusée.",
+                "⚠ {} bâtiment(s) avec un garage côté amont : rampe descendante pas creusée.",
                 b.rampes_amont
             )
         };
@@ -426,7 +474,7 @@ mod tests {
         assert_eq!((b.escaliers_coupes, b.rampes_coupees, b.rampes_amont), (0, 1, 1));
         let bats: Vec<Batiment> = ids.iter().map(|i| c.batiments[i].clone()).collect();
         let d = c.derive();
-        let r = |k: usize| rampes(ids[k], &bats[k], d.assises.get(&ids[k]), &d.terrain, &cat);
+        let r = |k: usize| rampes(ids[k], &bats[k], d.assises.get(&ids[k]), &d.terrain, &[], &cat);
         let entiere = r(0).expect("rampe");
         assert_eq!(entiere.rampes.len(), 1, "une rampe devant le garage");
         let rp = entiere.rampes[0];
@@ -443,12 +491,83 @@ mod tests {
         );
         assert!(r(1).expect("rampe").maillage.coupee);
         let amont = r(2).expect("rampe");
-        assert_eq!(amont.amont(), 1);
+        assert_eq!((amont.amont(), amont.non_creusees()), (1, 1));
         assert_eq!(
             amont.maillage.triangles(),
             0,
-            "rampe côté amont pas encore dessinée"
+            "rampe côté amont sans couloir : pas dessinée"
         );
         assert!(r(3).is_none(), "fondation sans rampes");
+    }
+
+    /// F4 b : l'éditeur calcule le couloir du garage côté amont comme le jeu, la carte le creuse, la rampe est
+    /// dessinée au-dessus du terrain final et l'avertissement disparaît.
+    #[test]
+    fn rampe_amont_creusee_par_l_editeur() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 512.0)).expect("carte");
+        let ids: Vec<Id> = (0..2).map(|_| Id::nouveau()).collect();
+        let sans_rampes = Some(Fondation {
+            rampes: false,
+            ..Fondation::JUPE
+        });
+        c.modifier("pose", |tx| {
+            // Relief plat, seuil 0,5 m sous le terrain : garage côté amont.
+            tx.poser_batiment(ids[0], batiment(0.0, true, -0.5, false, DEFAUT));
+            tx.poser_batiment(ids[1], batiment(40.0, true, -0.5, false, sans_rampes));
+            Ok(())
+        })
+        .expect("pose");
+        let maison = catalogue_maison();
+        let mut porte = maison.portes("maison_a").as_ref().clone();
+        porte[0].noeud = "Pivot_Volet".into();
+        porte[0].mouvement = MouvementGlb::Enroulement {
+            axe: [1.0, 0.0, 0.0],
+            echelle: 0.1,
+        };
+        let cat = maison.avec_portes("maison_a", porte);
+        assert_eq!(bilan(&mut c, &ids, &cat).rampes_amont, 1);
+        let source = c.relief.clone();
+        let calcules = couloirs(&mut c, &cat);
+        assert_eq!(
+            calcules.keys().copied().collect::<Vec<_>>(),
+            vec![ids[0]],
+            "rampes: false : aucun couloir"
+        );
+        fixer_couloirs(&mut c, &cat);
+        assert_eq!(c.couloirs(), &calcules);
+        assert_eq!(bilan(&mut c, &ids, &cat).rampes_amont, 0, "avertissement retiré");
+        let b = c.batiments[&ids[0]].clone();
+        let d = c.derive();
+        let couloir = d.couloirs[&ids[0]][0];
+        assert!(
+            d.terrain.h.iter().zip(&source.h).any(|(t, s)| t < s),
+            "couloir creusé"
+        );
+        let r = rampes(
+            ids[0],
+            &b,
+            d.assises.get(&ids[0]),
+            &d.terrain,
+            &d.couloirs[&ids[0]],
+            &cat,
+        )
+        .expect("rampe");
+        assert_eq!((r.amont(), r.non_creusees()), (1, 0));
+        assert!(r.rampes[0].creusee && r.maillage.triangles() > 0);
+        // Sol de la rampe au-dessus du terrain final, partout.
+        for (q, n) in r.maillage.positions.iter().zip(&r.maillage.normales) {
+            if n[1] > 0.5 {
+                let p = [f64::from(q[0]), f64::from(q[2])];
+                assert!(
+                    d.terrain.hauteur(p) <= f64::from(q[1]) - 0.04,
+                    "terrain au-dessus de la rampe en {p:?}"
+                );
+            }
+        }
+        // Même couloir calculé deux fois : aucune version nouvelle.
+        let v = c.version_couloirs();
+        fixer_couloirs(&mut c, &cat);
+        assert_eq!(c.version_couloirs(), v);
+        assert!(couloir.valide());
     }
 }

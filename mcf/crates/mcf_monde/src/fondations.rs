@@ -5,8 +5,9 @@
 //! Étapes F2 a à c : jupe (géométrie pure, testée), dessinée par `rendu::bati` et rangée dans `collisions` pour un
 //! bâtiment modélisé ; le sol du bâtiment (`y0` de l'assise) et le déblai dérivé sont dans `mcf_carte::fondations`.
 //! Étape F3 : escaliers en béton devant les portes dont le seuil est au-dessus du terrain ([`escaliers`]), dessinés
-//! avec la jupe et rangés dans les collisions. Étape F4 : rampes devant les portes de garage ([`rampes`]) ; la rampe
-//! descendante côté amont est calculée mais pas encore dessinée (terrain à creuser, F4 b). Étape F5 : talus
+//! avec la jupe et rangés dans les collisions. Étape F4 : rampes devant les portes de garage ([`rampes`]). Étape
+//! F4 b : la rampe descendante côté amont est creusée dans le terrain final par son couloir ([`couloirs_rampes`],
+//! calculé sur le relief source, donné à `Carte::fixer_couloirs`) puis dessinée. Étape F5 : talus
 //! ([`talus`]), tronc de pyramide à la place de la jupe si le genre de la fondation est talus ([`socle`] choisit) ;
 //! seule exception à la règle « aucune trigonométrie » : `libm::tan` de la pente (mêmes bits partout).
 //!
@@ -24,6 +25,7 @@ use crate::portes::{MouvementPorte, PorteCollision};
 pub use mcf_carte::fondations::{ENFOUISSEMENT_M, sol_batiment};
 
 use mcf_carte::batiments::{Fondation, PENTE_TALUS_MAX_DEG, PENTE_TALUS_MIN_DEG};
+pub use mcf_carte::fondations::CouloirRampe;
 
 /// Pas maximal d'échantillonnage de la jupe le long de l'empreinte (m) : celui du relief.
 pub const PAS_JUPE_M: f64 = 1.0;
@@ -611,9 +613,12 @@ pub struct Rampe {
     pub longueur_m: f64,
     /// Pente ([`PENTE_RAMPE`] ou [`PENTE_RAMPE_MAX`]).
     pub pente: f64,
-    /// Rampe descendante côté amont (terrain au-dessus du seuil). Elle demande un terrain creusé devant la porte :
-    /// pas encore fait, donc **ni dessinée ni rangée dans les collisions** (absente de [`Rampes::maillage`]).
+    /// Rampe descendante côté amont (terrain source au-dessus du seuil). Elle demande un terrain creusé devant la
+    /// porte : dessinée seulement si son couloir est creusé ([`Rampe::creusee`]).
     pub amont: bool,
+    /// Rampe côté amont dont le couloir est creusé dans le terrain final ([`CouloirRampe`]) : dessinée et rangée
+    /// dans les collisions. Faux pour une rampe montante.
+    pub creusee: bool,
     /// Rampe coupée à [`LONGUEUR_RAMPE_MAX_M`] : son pied n'atteint pas le terrain.
     pub coupee: bool,
     /// Largeur (m) : porte + [`MARGE_LARGEUR_RAMPE_M`].
@@ -623,8 +628,8 @@ pub struct Rampe {
 /// Rampes d'un bâtiment ([`rampes`]).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Rampes {
-    /// Maillage des rampes montantes (côté aval), même disposition que la jupe. `maillage.coupee` : une rampe
-    /// dessinée au moins est coupée.
+    /// Maillage des rampes montantes (côté aval) et des rampes amont creusées, même disposition que la jupe.
+    /// `maillage.coupee` : une rampe dessinée au moins est coupée.
     pub maillage: Jupe,
     /// Chaque rampe calculée, dans l'ordre des portes traitées (rampes côté amont comprises).
     pub rampes: Vec<Rampe>,
@@ -636,9 +641,14 @@ impl Rampes {
         self.rampes.iter().filter(|r| r.coupee).count()
     }
 
-    /// Nombre de rampes côté amont (non dessinées : terrain pas encore creusé).
+    /// Nombre de rampes côté amont (creusées ou non).
     pub fn amont(&self) -> usize {
         self.rampes.iter().filter(|r| r.amont).count()
+    }
+
+    /// Nombre de rampes côté amont non creusées (couloir absent) : ni dessinées ni rangées dans les collisions.
+    pub fn non_creusees(&self) -> usize {
+        self.rampes.iter().filter(|r| r.amont && !r.creusee).count()
     }
 }
 
@@ -672,15 +682,94 @@ fn pied_rampe(ecart: impl Fn(f64) -> Option<f64>) -> Option<Option<f64>> {
     Some(None)
 }
 
+/// Portes de garage retenues d'un bâtiment (mêmes règles que [`escaliers`]) : au rez-de-chaussée, en façade, les
+/// [`PORTES_ESCALIER_MAX`] premières dans l'ordre de [`PorteCollision::id`].
+fn garages<'a>(
+    empreinte: &[P2],
+    y0: f64,
+    portes: impl IntoIterator<Item = &'a PorteCollision>,
+) -> Vec<PorteFacade> {
+    let signe = polygone::aire_signee(empreinte).signum();
+    let mut candidates: Vec<(&str, PorteFacade)> = portes
+        .into_iter()
+        .filter_map(|p| Some((p.id.as_str(), porte_facade(p, empreinte, signe, y0, true)?)))
+        .collect();
+    candidates.sort_by(|a, b| a.0.cmp(b.0));
+    candidates.truncate(PORTES_ESCALIER_MAX);
+    candidates.into_iter().map(|(_, p)| p).collect()
+}
+
+/// Point à `le_long` m de la façade et `travers` m le long de l'arête, depuis le départ de la porte `p`.
+fn point_porte(p: &PorteFacade, le_long: f64, travers: f64) -> P2 {
+    [
+        p.depart[0] + p.n[0] * le_long + p.t[0] * travers,
+        p.depart[1] + p.n[1] * le_long + p.t[1] * travers,
+    ]
+}
+
+/// Rampe de la porte de garage `p` sur le terrain `terrain` : `(longueur, pente, amont, coupée)`. `Some(None)` :
+/// écart d'au plus [`SEUIL_SANS_RAMPE_M`], aucune rampe. `None` : terrain non fini.
+fn rampe_porte(p: &PorteFacade, terrain: &impl Fn(P2) -> f64) -> Option<Option<(f64, f64, bool, bool)>> {
+    let fini = |h: f64| h.is_finite().then_some(h);
+    let ecart = fini(p.seuil - terrain(point_porte(p, DISTANCE_SENS_RAMPE_M, 0.0)))?;
+    if ecart.abs() <= SEUIL_SANS_RAMPE_M {
+        return Some(None);
+    }
+    // Sens : +1 montante (le dessus descend vers le terrain), −1 descendante (il monte vers le terrain).
+    let sens = ecart.signum();
+    for pente in [PENTE_RAMPE, PENTE_RAMPE_MAX] {
+        let l = pied_rampe(|l| Some(sens * (p.seuil - fini(terrain(point_porte(p, l, 0.0)))?) - pente * l))?;
+        if let Some(l) = l {
+            return Some(Some((l.max(PAS_RECHERCHE_RAMPE_M), pente, sens < 0.0, false)));
+        }
+    }
+    Some(Some((LONGUEUR_RAMPE_MAX_M, PENTE_RAMPE_MAX, sens < 0.0, true)))
+}
+
+/// Couloirs des rampes côté amont d'un bâtiment (F4 b) : mêmes portes et mêmes règles que [`rampes`], calculées
+/// sur le **relief source** `source` (jamais le terrain final : la rampe dépendrait de son propre déblai). Le
+/// résultat va à `Carte::fixer_couloirs`, qui les creuse dans le terrain final ; [`rampes`] les retrouve ensuite et
+/// dessine ces rampes. Une seule fonction pour l'éditeur, le jeu et le serveur dédié : mêmes couloirs, au bit près.
+///
+/// `None` : empreinte refusée (comme [`jupe`]), dalle ou relief non fini.
+pub fn couloirs_rampes<'a>(
+    empreinte: &[P2],
+    y0: f64,
+    portes: impl IntoIterator<Item = &'a PorteCollision>,
+    source: impl Fn(P2) -> f64,
+) -> Option<Vec<CouloirRampe>> {
+    if !empreinte_valide(empreinte, y0) {
+        return None;
+    }
+    let mut r = Vec::new();
+    for p in garages(empreinte, y0, portes) {
+        if let Some((longueur, pente, true, coupee)) = rampe_porte(&p, &source)? {
+            r.push(CouloirRampe {
+                depart: p.depart,
+                n: p.n,
+                demi_largeur: 0.5 * (p.largeur + MARGE_LARGEUR_RAMPE_M),
+                longueur,
+                seuil: p.seuil,
+                pente,
+                coupee,
+            });
+        }
+    }
+    Some(r)
+}
+
 /// Rampes en béton devant les portes de garage ([`porte_de_garage`]) `portes` (coordonnées du monde, celles du
-/// bâtiment) d'un bâtiment d'empreinte `empreinte` et de dalle `y0`, sur le terrain final `terrain`.
+/// bâtiment) d'un bâtiment d'empreinte `empreinte` et de dalle `y0`, sur le terrain final `terrain`. `couloirs` :
+/// couloirs creusés de ce bâtiment (`Derive::couloirs`, F4 b).
 ///
 /// - Portes traitées : garages au rez-de-chaussée et en façade (mêmes règles que [`escaliers`]) ; les
 ///   [`PORTES_ESCALIER_MAX`] premières dans l'ordre de [`PorteCollision::id`] (résultat indépendant de l'ordre de
 ///   `portes`). Une porte aux valeurs non finies est ignorée.
-/// - Sens : terrain à [`DISTANCE_SENS_RAMPE_M`] de la façade, comparé au seuil (bas de la boîte de la porte). Écart
-///   d'au plus [`SEUIL_SANS_RAMPE_M`] : rien. Seuil plus haut : rampe montante (côté aval), dessinée. Terrain plus
-///   haut : rampe descendante (côté amont), calculée mais pas dessinée ([`Rampe::amont`]).
+/// - Porte dont le couloir est dans `couloirs` (même départ, même normale, même seuil) : rampe côté amont creusée,
+///   longueur et pente du couloir, dessinée ([`Rampe::creusee`]).
+/// - Autre porte : sens selon le terrain à [`DISTANCE_SENS_RAMPE_M`] de la façade, comparé au seuil (bas de la boîte
+///   de la porte). Écart d'au plus [`SEUIL_SANS_RAMPE_M`] : rien. Seuil plus haut : rampe montante (côté aval),
+///   dessinée. Terrain plus haut : rampe côté amont sans couloir, calculée mais pas dessinée.
 /// - Rampe droite perpendiculaire à l'arête la plus proche, vers l'extérieur, du seuil jusqu'au terrain : pente de
 ///   [`PENTE_RAMPE`], ou [`PENTE_RAMPE_MAX`] si la rampe dépasse [`LONGUEUR_RAMPE_MAX_M`] ; au-delà encore, rampe
 ///   coupée à cette longueur. Largeur = porte + [`MARGE_LARGEUR_RAMPE_M`].
@@ -693,117 +782,119 @@ pub fn rampes<'a>(
     y0: f64,
     portes: impl IntoIterator<Item = &'a PorteCollision>,
     terrain: impl Fn(P2) -> f64,
+    couloirs: &[CouloirRampe],
 ) -> Option<Rampes> {
     if !empreinte_valide(empreinte, y0) {
         return None;
     }
-    let signe = polygone::aire_signee(empreinte).signum();
-    let mut candidates: Vec<(&str, PorteFacade)> = portes
-        .into_iter()
-        .filter_map(|p| Some((p.id.as_str(), porte_facade(p, empreinte, signe, y0, true)?)))
-        .collect();
-    candidates.sort_by(|a, b| a.0.cmp(b.0));
-    candidates.truncate(PORTES_ESCALIER_MAX);
     let mut r = Rampes::default();
-    for (_, p) in candidates {
-        let point = |le_long: f64, travers: f64| -> P2 {
-            [
-                p.depart[0] + p.n[0] * le_long + p.t[0] * travers,
-                p.depart[1] + p.n[1] * le_long + p.t[1] * travers,
-            ]
+    for p in garages(empreinte, y0, portes) {
+        let couloir = couloirs
+            .iter()
+            .find(|c| c.depart == p.depart && c.n == p.n && c.seuil == p.seuil);
+        let (longueur, pente, amont, coupee) = match couloir {
+            Some(c) => (c.longueur, c.pente, true, c.coupee),
+            None => match rampe_porte(&p, &terrain)? {
+                Some(v) => v,
+                None => continue,
+            },
         };
-        let fini = |h: f64| h.is_finite().then_some(h);
-        let ecart = fini(p.seuil - terrain(point(DISTANCE_SENS_RAMPE_M, 0.0)))?;
-        if ecart.abs() <= SEUIL_SANS_RAMPE_M {
-            continue;
-        }
-        // Sens : +1 montante (le dessus descend vers le terrain), −1 descendante (il monte vers le terrain).
-        let sens = ecart.signum();
-        let amont = sens < 0.0;
-        let mut rampe = None;
-        for pente in [PENTE_RAMPE, PENTE_RAMPE_MAX] {
-            let l = pied_rampe(|l| Some(sens * (p.seuil - fini(terrain(point(l, 0.0)))?) - pente * l))?;
-            if let Some(l) = l {
-                rampe = Some((l.max(PAS_RECHERCHE_RAMPE_M), pente, false));
-                break;
-            }
-        }
-        let (longueur, pente, coupee) = rampe.unwrap_or((LONGUEUR_RAMPE_MAX_M, PENTE_RAMPE_MAX, true));
+        let creusee = couloir.is_some();
         let largeur = p.largeur + MARGE_LARGEUR_RAMPE_M;
         r.rampes.push(Rampe {
             longueur_m: longueur,
             pente,
             amont,
+            creusee,
             coupee,
             largeur_m: largeur,
         });
-        if amont {
+        if amont && !creusee {
             continue;
         }
         r.maillage.coupee |= coupee;
-        let demi = 0.5 * largeur;
-        let (t, yt) = (p.t, [p.t[1], -p.t[0]]);
-        let uv_sol = |q: P2| [q[0] * t[0] + q[1] * t[1], q[0] * yt[0] + q[1] * yt[1]];
-        let le_long_n = |q: P2| q[0] * p.n[0] + q[1] * p.n[1];
-        let le_long_t = |q: P2| q[0] * t[0] + q[1] * t[1];
-        let dessus = |l: f64| p.seuil - pente * l;
-        // Normale du dessus : il descend vers l'extérieur.
-        let k = 1.0 / (1.0 + pente * pente).sqrt();
-        let normale_dessus = [pente * p.n[0] * k, k, pente * p.n[1] * k];
-        let troncons = ((longueur / TRONCON_RAMPE_M).ceil() as usize).max(1);
-        let c3 = |q: P2, y: f64| [q[0], y, q[1]];
-        for i in 0..troncons {
-            let a = longueur * i as f64 / troncons as f64;
-            let b = longueur * (i + 1) as f64 / troncons as f64;
-            let (ya, yb) = (dessus(a), dessus(b));
-            let mut sol = f64::INFINITY;
-            for q in [
-                point(a, -demi),
-                point(a, demi),
-                point(b, -demi),
-                point(b, demi),
-                point(a, 0.0),
-                point(b, 0.0),
-            ] {
-                sol = sol.min(fini(terrain(q))?);
-            }
-            let bas = (sol - ENFOUISSEMENT_M)
-                .min(yb - 0.05)
-                .max(ya - HAUTEUR_JUPE_MAX_M);
-            let (ag, ad, bg, bd) = (point(a, -demi), point(a, demi), point(b, -demi), point(b, demi));
-            r.maillage.quad(
-                [c3(ag, ya), c3(ad, ya), c3(bd, yb), c3(bg, yb)],
-                normale_dessus,
-                [ag, ad, bd, bg].map(uv_sol),
-            );
-            for (q0, q1, signe_t) in [(ag, bg, -1.0), (ad, bd, 1.0)] {
-                r.maillage.quad(
-                    [c3(q0, bas), c3(q1, bas), c3(q1, yb), c3(q0, ya)],
-                    [signe_t * t[0], 0.0, signe_t * t[1]],
-                    [
-                        [le_long_n(q0), -bas],
-                        [le_long_n(q1), -bas],
-                        [le_long_n(q1), -yb],
-                        [le_long_n(q0), -ya],
-                    ],
-                );
-            }
-            if i + 1 == troncons {
-                // Face du pied.
-                r.maillage.quad(
-                    [c3(bg, bas), c3(bd, bas), c3(bd, yb), c3(bg, yb)],
-                    [p.n[0], 0.0, p.n[1]],
-                    [
-                        [le_long_t(bg), -bas],
-                        [le_long_t(bd), -bas],
-                        [le_long_t(bd), -yb],
-                        [le_long_t(bg), -yb],
-                    ],
-                );
-            }
-        }
+        maillage_rampe(&mut r.maillage, &p, longueur, pente, amont, largeur, &terrain)?;
     }
     Some(r)
+}
+
+/// Maillage d'une rampe de la porte `p` : montante (le dessus descend vers l'extérieur) ou côté amont (`amont`, il
+/// monte). `None` : terrain non fini.
+fn maillage_rampe(
+    m: &mut Jupe,
+    p: &PorteFacade,
+    longueur: f64,
+    pente: f64,
+    amont: bool,
+    largeur: f64,
+    terrain: &impl Fn(P2) -> f64,
+) -> Option<()> {
+    let fini = |h: f64| h.is_finite().then_some(h);
+    let point = |le_long: f64, travers: f64| point_porte(p, le_long, travers);
+    // +1 : le dessus descend vers l'extérieur ; −1 : il monte.
+    let sens = if amont { -1.0 } else { 1.0 };
+    let demi = 0.5 * largeur;
+    let (t, yt) = (p.t, [p.t[1], -p.t[0]]);
+    let uv_sol = |q: P2| [q[0] * t[0] + q[1] * t[1], q[0] * yt[0] + q[1] * yt[1]];
+    let le_long_n = |q: P2| q[0] * p.n[0] + q[1] * p.n[1];
+    let le_long_t = |q: P2| q[0] * t[0] + q[1] * t[1];
+    let dessus = |l: f64| p.seuil - sens * pente * l;
+    // Normale du dessus : penchée vers l'extérieur s'il descend, vers la façade s'il monte.
+    let k = 1.0 / (1.0 + pente * pente).sqrt();
+    let normale_dessus = [sens * pente * p.n[0] * k, k, sens * pente * p.n[1] * k];
+    let troncons = ((longueur / TRONCON_RAMPE_M).ceil() as usize).max(1);
+    let c3 = |q: P2, y: f64| [q[0], y, q[1]];
+    for i in 0..troncons {
+        let a = longueur * i as f64 / troncons as f64;
+        let b = longueur * (i + 1) as f64 / troncons as f64;
+        let (ya, yb) = (dessus(a), dessus(b));
+        let mut sol = f64::INFINITY;
+        for q in [
+            point(a, -demi),
+            point(a, demi),
+            point(b, -demi),
+            point(b, demi),
+            point(a, 0.0),
+            point(b, 0.0),
+        ] {
+            sol = sol.min(fini(terrain(q))?);
+        }
+        let bas = (sol - ENFOUISSEMENT_M)
+            .min(ya.min(yb) - 0.05)
+            .max(ya.max(yb) - HAUTEUR_JUPE_MAX_M);
+        let (ag, ad, bg, bd) = (point(a, -demi), point(a, demi), point(b, -demi), point(b, demi));
+        m.quad(
+            [c3(ag, ya), c3(ad, ya), c3(bd, yb), c3(bg, yb)],
+            normale_dessus,
+            [ag, ad, bd, bg].map(uv_sol),
+        );
+        for (q0, q1, signe_t) in [(ag, bg, -1.0), (ad, bd, 1.0)] {
+            m.quad(
+                [c3(q0, bas), c3(q1, bas), c3(q1, yb), c3(q0, ya)],
+                [signe_t * t[0], 0.0, signe_t * t[1]],
+                [
+                    [le_long_n(q0), -bas],
+                    [le_long_n(q1), -bas],
+                    [le_long_n(q1), -yb],
+                    [le_long_n(q0), -ya],
+                ],
+            );
+        }
+        if i + 1 == troncons {
+            // Face du pied.
+            m.quad(
+                [c3(bg, bas), c3(bd, bas), c3(bd, yb), c3(bg, yb)],
+                [p.n[0], 0.0, p.n[1]],
+                [
+                    [le_long_t(bg), -bas],
+                    [le_long_t(bd), -bas],
+                    [le_long_t(bd), -yb],
+                    [le_long_t(bg), -yb],
+                ],
+            );
+        }
+    }
+    Some(())
 }
 
 #[cfg(test)]
@@ -1379,7 +1470,7 @@ mod tests {
         let r = rectangle(20.0, 12.0);
         // Seuil 60 cm au-dessus du terrain : 5 m à 12 %.
         let g = garage("g", 10.0, 12.0, 100.6, false);
-        let e = rampes(&r, 100.6, [&g], |_| 100.0).expect("rampes");
+        let e = rampes(&r, 100.6, [&g], |_| 100.0, &[]).expect("rampes");
         assert_eq!(e.rampes.len(), 1);
         let rp = e.rampes[0];
         assert_eq!(rp.pente, PENTE_RAMPE);
@@ -1411,14 +1502,14 @@ mod tests {
         let r = rectangle(20.0, 12.0);
         // 1,4 m : 11,7 m à 12 % (plus que la place), 9,3 m à 15 %.
         let g = garage("g", 10.0, 12.0, 101.4, false);
-        let e = rampes(&r, 101.4, [&g], |_| 100.0).expect("rampes");
+        let e = rampes(&r, 101.4, [&g], |_| 100.0, &[]).expect("rampes");
         let rp = e.rampes[0];
         assert_eq!(rp.pente, PENTE_RAMPE_MAX);
         assert!(!rp.coupee && !e.maillage.coupee);
         assert!((rp.longueur_m - 1.4 / 0.15).abs() < 1e-3, "{}", rp.longueur_m);
         // 2 m : même à 15 %, la rampe dépasse la place. Coupée à 10 m.
         let g = garage("g", 10.0, 12.0, 102.0, false);
-        let e = rampes(&r, 102.0, [&g], |_| 100.0).expect("rampes");
+        let e = rampes(&r, 102.0, [&g], |_| 100.0, &[]).expect("rampes");
         let rp = e.rampes[0];
         assert!(rp.coupee && e.maillage.coupee);
         assert_eq!((rp.longueur_m, rp.pente), (LONGUEUR_RAMPE_MAX_M, PENTE_RAMPE_MAX));
@@ -1432,19 +1523,20 @@ mod tests {
     }
 
     #[test]
-    fn rampe_descendante_cote_amont_calculee_pas_dessinee() {
+    fn rampe_descendante_cote_amont_sans_couloir_pas_dessinee() {
         let r = rectangle(20.0, 12.0);
         // Terrain qui monte de 5 % vers −X ; garage en façade x = 0, seuil 50 cm sous le terrain de la façade.
         let monte = |p: P2| 100.0 - 0.05 * p[0];
         let g = garage("g", 0.0, 6.0, 99.5, true);
-        let e = rampes(&r, 99.5, [&g], monte).expect("rampes");
+        let e = rampes(&r, 99.5, [&g], monte, &[]).expect("rampes");
         assert_eq!(e.rampes.len(), 1);
         let rp = e.rampes[0];
         assert!(rp.amont && !rp.coupee);
         assert_eq!(rp.pente, PENTE_RAMPE);
         // Seuil + 12 % × l = terrain : 0,5 = 0,07 l.
         assert!((rp.longueur_m - 0.5 / 0.07).abs() < 1e-3, "{}", rp.longueur_m);
-        assert_eq!(e.amont(), 1);
+        assert_eq!((e.amont(), e.non_creusees()), (1, 1));
+        assert!(!rp.creusee);
         assert_eq!(
             e.maillage.triangles(),
             0,
@@ -1452,22 +1544,133 @@ mod tests {
         );
     }
 
+    // ---- F4 b : rampes côté amont creusées ----
+
+    /// Terrain qui monte de 5 % vers −X, garage en façade x = 0 (normale −X), seuil 50 cm sous le terrain.
+    fn amont() -> (Vec<P2>, PorteCollision, impl Fn(P2) -> f64) {
+        (
+            rectangle(20.0, 12.0),
+            garage("g", 0.0, 6.0, 99.5, true),
+            |p: P2| 100.0 - 0.05 * p[0],
+        )
+    }
+
+    #[test]
+    fn couloir_amont_calcule_sur_le_relief_source() {
+        let (r, g, source) = amont();
+        let c = couloirs_rampes(&r, 99.5, [&g], &source).expect("couloirs");
+        assert_eq!(c.len(), 1);
+        let c = c[0];
+        assert!(c.valide());
+        assert_eq!((c.n, c.pente, c.coupee), ([-1.0, 0.0], PENTE_RAMPE, false));
+        assert!((c.seuil - 99.5).abs() < 1e-9, "{}", c.seuil);
+        assert!((c.depart[0] - 0.0).abs() < 1e-12 && (c.depart[1] - 6.0).abs() < 1e-12);
+        assert!((c.demi_largeur - 0.75).abs() < 1e-9, "(porte + 0,5 m) / 2");
+        // Même longueur, au bit près, que la rampe calculée sur le même relief.
+        let rp = rampes(&r, 99.5, [&g], &source, &[]).expect("rampes").rampes[0];
+        assert_eq!(c.longueur.to_bits(), rp.longueur_m.to_bits());
+        // Rampe montante (côté aval) : aucun couloir. Entrées non finies : `None`.
+        let aval = garage("aval", 10.0, 12.0, 101.0, false);
+        assert!(
+            couloirs_rampes(&r, 101.0, [&aval], |_| 100.0)
+                .expect("couloirs")
+                .is_empty()
+        );
+        assert!(couloirs_rampes(&r, f64::NAN, [&g], &source).is_none());
+        assert!(couloirs_rampes(&r, 99.5, [&g], |_| f64::NAN).is_none());
+    }
+
+    #[test]
+    fn couloirs_bornes_et_ordre_indifferent() {
+        let r = rectangle(12.0, 40.0);
+        let source = |p: P2| 100.0 - 0.05 * p[0];
+        let garages: Vec<PorteCollision> = (0..12)
+            .map(|k| garage(&format!("g{k:02}"), 0.0, 2.0 + 3.0 * k as f64, 99.5, true))
+            .collect();
+        let c = couloirs_rampes(&r, 99.5, &garages, source).expect("couloirs");
+        assert_eq!(c.len(), PORTES_ESCALIER_MAX);
+        let inverse: Vec<&PorteCollision> = garages.iter().rev().collect();
+        assert_eq!(couloirs_rampes(&r, 99.5, inverse, source), Some(c));
+    }
+
+    /// Le couloir creusé (comme `mcf_carte::fondations::creuser_deblais`) : la rampe amont est dessinée, son sol
+    /// monte à 12 % de la façade au terrain, et le terrain final reste sous lui.
+    #[test]
+    fn rampe_amont_creusee_dessinee_terrain_dessous() {
+        let (r, g, source) = amont();
+        let couloirs = couloirs_rampes(&r, 99.5, [&g], &source).expect("couloirs");
+        let c = couloirs[0];
+        let marge = mcf_carte::fondations::marge_couloir(1.0);
+        let final_ = |p: P2| source(p).min(c.borne(p, marge).unwrap_or(f64::INFINITY));
+        // Sans le couloir, le terrain creusé ne montre plus la rampe (écart de 1 cm à 0,5 m) : c'est le couloir
+        // qui la donne.
+        assert!(
+            rampes(&r, 99.5, [&g], final_, &[])
+                .expect("rampes")
+                .rampes
+                .is_empty()
+        );
+        let e = rampes(&r, 99.5, [&g], final_, &couloirs).expect("rampes");
+        assert_eq!(e.rampes.len(), 1);
+        let rp = e.rampes[0];
+        assert!(rp.amont && rp.creusee && !rp.coupee);
+        assert_eq!((e.amont(), e.non_creusees()), (1, 0));
+        assert_eq!(rp.longueur_m.to_bits(), c.longueur.to_bits());
+        // 0,5 / 0,07 = 7,14 m : 8 tronçons (dessus + 2 côtés) et la face du pied.
+        assert_eq!(e.maillage.triangles(), 8 * 6 + 2);
+        let mut dessus = 0;
+        for (q, n) in e.maillage.positions.iter().zip(&e.maillage.normales) {
+            let (x, y, z) = (f64::from(q[0]), f64::from(q[1]), f64::from(q[2]));
+            assert!((-c.longueur - 1e-4..=1e-4).contains(&x), "{x}");
+            assert!((5.25 - 1e-4..=6.75 + 1e-4).contains(&z), "{z}");
+            if n[1] > 0.5 {
+                dessus += 1;
+                // Sol de la rampe : seuil + 12 % × l, l = −x ; normale penchée vers la façade (+X).
+                assert!(
+                    (y - (99.5 - PENTE_RAMPE * x)).abs() < 1e-4,
+                    "dessus {y} en x = {x}"
+                );
+                assert!(n[0] > 0.0, "{n:?}");
+                assert!(
+                    final_([x, z]) <= y - 0.05 + 1e-4,
+                    "terrain au-dessus de la rampe en x = {x}"
+                );
+            }
+        }
+        assert_eq!(dessus, 8 * 4);
+        // Faces tournées vers leur normale.
+        for t in 0..e.maillage.triangles() {
+            let gn = normale_geo(&e.maillage, t);
+            let n = e.maillage.normales[e.maillage.indices[3 * t] as usize].map(f64::from);
+            assert!(gn[0] * n[0] + gn[1] * n[1] + gn[2] * n[2] > 0.0, "triangle {t}");
+        }
+        // Un couloir d'une autre porte (seuil différent) n'est pas celui de ce garage.
+        let mut autre = c;
+        autre.seuil += 0.01;
+        assert_eq!(
+            rampes(&r, 99.5, [&g], &source, &[autre])
+                .expect("rampes")
+                .non_creusees(),
+            1
+        );
+    }
+
     #[test]
     fn pas_de_rampe_sous_5_cm_ni_pour_une_porte_ordinaire() {
         let r = rectangle(20.0, 12.0);
         let g = garage("g", 10.0, 12.0, 100.04, false);
-        let e = rampes(&r, 100.04, [&g], |_| 100.0).expect("rampes");
+        let e = rampes(&r, 100.04, [&g], |_| 100.0, &[]).expect("rampes");
         assert!(e.rampes.is_empty() && e.maillage.triangles() == 0);
         let p = porte("p", 10.0, 12.0, 101.0, false);
         let mut nommee = porte("porte_Garage_2", 15.0, 12.0, 101.0, false);
         nommee.noeud = "porte_Garage_2".into();
-        let e = rampes(&r, 101.0, [&p, &nommee], |_| 100.0).expect("rampes");
+        let e = rampes(&r, 101.0, [&p, &nommee], |_| 100.0, &[]).expect("rampes");
         assert_eq!(e.rampes.len(), 1, "seul le nœud « garage » reçoit une rampe");
         // Un garage en étage ou à l'intérieur : rien.
         let etage = garage("etage", 10.0, 12.0, 104.0, false);
         let interieur = garage("int", 10.0, 6.0, 101.0, false);
         assert!(
-            rampes(&r, 101.0, [&etage, &interieur], |_| 100.0)
+            rampes(&r, 101.0, [&etage, &interieur], |_| 100.0, &[])
                 .expect("rampes")
                 .rampes
                 .is_empty()
@@ -1480,19 +1683,19 @@ mod tests {
         let garages: Vec<PorteCollision> = (0..12)
             .map(|k| garage(&format!("g{k:02}"), 2.0 + 3.0 * k as f64, 12.0, 100.6, false))
             .collect();
-        let e = rampes(&r, 100.6, &garages, |_| 100.0).expect("rampes");
+        let e = rampes(&r, 100.6, &garages, |_| 100.0, &[]).expect("rampes");
         assert_eq!(e.rampes.len(), PORTES_ESCALIER_MAX);
         let inverse: Vec<&PorteCollision> = garages.iter().rev().collect();
-        assert_eq!(rampes(&r, 100.6, inverse, |_| 100.0), Some(e));
+        assert_eq!(rampes(&r, 100.6, inverse, |_| 100.0, &[]), Some(e));
         // Entrées non finies.
         let g = garage("g", 10.0, 12.0, 100.6, false);
-        assert!(rampes(&r, f64::NAN, [&g], |_| 100.0).is_none());
-        assert!(rampes(&r[..2], 100.6, [&g], |_| 100.0).is_none());
-        assert!(rampes(&r, 100.6, [&g], |_| f64::NAN).is_none());
+        assert!(rampes(&r, f64::NAN, [&g], |_| 100.0, &[]).is_none());
+        assert!(rampes(&r[..2], 100.6, [&g], |_| 100.0, &[]).is_none());
+        assert!(rampes(&r, 100.6, [&g], |_| f64::NAN, &[]).is_none());
         let mut fou = garage("fou", 20.0, 12.0, 100.6, false);
         fou.obb.centre[0] = f64::INFINITY;
         assert_eq!(
-            rampes(&r, 100.6, [&fou, &g], |_| 100.0)
+            rampes(&r, 100.6, [&fou, &g], |_| 100.0, &[])
                 .expect("rampes")
                 .rampes
                 .len(),
@@ -1509,12 +1712,13 @@ mod tests {
             garage("c", 0.0, 6.0, 100.6, true),
         ];
         for e in [
-            rampes(&r, 100.6, &garages, |_| 100.0).expect("rampes"),
+            rampes(&r, 100.6, &garages, |_| 100.0, &[]).expect("rampes"),
             rampes(
                 &r.iter().rev().copied().collect::<Vec<_>>(),
                 100.6,
                 &garages,
                 |_| 100.0,
+                &[],
             )
             .expect("rampes"),
         ] {

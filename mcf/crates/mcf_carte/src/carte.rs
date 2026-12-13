@@ -11,7 +11,7 @@ use mcf_geo::{ClasseRoute, P2, polygone};
 use crate::batiments::{Batiment, Origine, Transformation};
 use crate::contours::{Contour, Contours, UsageContour};
 use crate::decor::ObjetDecor;
-use crate::fondations::{self, Assise};
+use crate::fondations::{self, Assise, CouloirRampe};
 use crate::gabarits::{Densite, Famille};
 use crate::geometrie::{self, GeoReseau};
 use crate::ids::Id;
@@ -193,6 +193,11 @@ pub struct Derive {
     /// Assises des bâtiments avec fondation (altitude de la dalle sur le relief source). Leur déblai est creusé
     /// dans `terrain` ; le rendu et les collisions de ces bâtiments lisent `y0` ici, pas le terrain.
     pub assises: BTreeMap<Id, Assise>,
+    /// Couloirs des rampes côté amont creusés dans `terrain` (F4 b) : ceux donnés par [`Carte::fixer_couloirs`] et
+    /// retenus par [`fondations::couloirs_retenus`]. Le rendu et les collisions des rampes amont les lisent ici.
+    pub couloirs: BTreeMap<Id, Vec<CouloirRampe>>,
+    /// Version des couloirs donnés ayant servi ([`Carte::fixer_couloirs`]).
+    pub version_couloirs: u64,
     /// Révisions des sources ayant servi.
     pub revisions: Revisions,
     /// Dernière mise à jour du terrain final (ce que l'affichage doit refaire).
@@ -264,6 +269,11 @@ pub struct Carte {
     version_terrain: u64,
     /// Mises à jour récentes du terrain final, des plus anciennes aux plus récentes.
     historique_terrain: std::collections::VecDeque<MajTerrain>,
+    /// Couloirs des rampes côté amont donnés par l'appelant ([`Carte::fixer_couloirs`]). Dérivés : jamais
+    /// enregistrés, hors de l'historique.
+    couloirs: BTreeMap<Id, Vec<CouloirRampe>>,
+    /// Croît à chaque changement de `couloirs`.
+    version_couloirs: u64,
 }
 
 /// Mises à jour du terrain gardées pour un affichage qui en a sauté (pinceau ralenti, image lente).
@@ -465,6 +475,8 @@ impl Carte {
             relief_touche: None,
             version_terrain: 0,
             historique_terrain: std::collections::VecDeque::new(),
+            couloirs: BTreeMap::new(),
+            version_couloirs: 0,
         })
     }
 
@@ -505,6 +517,8 @@ impl Carte {
             relief_touche: None,
             version_terrain: 0,
             historique_terrain: std::collections::VecDeque::new(),
+            couloirs: BTreeMap::new(),
+            version_couloirs: 0,
         }
     }
 
@@ -1023,15 +1037,15 @@ impl Carte {
                 && d.revisions.manifeste == r.manifeste
                 && d.revisions.paysage == r.paysage
         });
-        let bati_a_jour = self
-            .derive
-            .as_ref()
-            .is_some_and(|d| d.revisions.batiments == r.batiments);
+        let bati_a_jour = self.derive.as_ref().is_some_and(|d| {
+            d.revisions.batiments == r.batiments && d.version_couloirs == self.version_couloirs
+        });
         if !(sources_a_jour && bati_a_jour) {
             let relief_touche = self.relief_touche.take();
             let ancien = self.derive.take();
             let nouveau = match ancien {
-                // Seul le bâti a bougé : seulement les déblais des fondations (ni réseau, ni îlots, ni rivières).
+                // Seul le bâti (ou les couloirs des rampes) a bougé : seulement les déblais des fondations (ni réseau,
+                // ni îlots, ni rivières).
                 Some(d) if sources_a_jour && relief_touche.is_none() => self.derive_deblais(d),
                 ancien => match ancien.filter(|d| {
                     d.revisions.manifeste == r.manifeste
@@ -1095,7 +1109,8 @@ impl Carte {
             None,
         );
         let assises = fondations::assises(&self.batiments, &self.relief);
-        fondations::creuser_deblais(&mut terrain, &assises, None);
+        let couloirs = fondations::couloirs_retenus(&self.couloirs, &self.batiments, &assises);
+        fondations::creuser_deblais(&mut terrain, &assises, &couloirs, None);
         let grottes = self.geo_grottes();
         let ilots = ilots::calculer(&self.reseau, &geo, profils);
         let version = self.version_terrain + 1;
@@ -1107,6 +1122,8 @@ impl Carte {
             rivieres,
             grottes,
             assises,
+            couloirs,
+            version_couloirs: self.version_couloirs,
             revisions: self.revisions,
             maj_terrain: MajTerrain {
                 de: version - 1,
@@ -1186,10 +1203,23 @@ impl Carte {
         // Fondations : blocs des assises changées (le relief sous un bâtiment change son `y0`).
         let assises = fondations::assises(&self.batiments, &self.relief);
         blocs.extend(fondations::blocs_changes(terrain_src, &d.assises, &assises));
+        // Couloirs des rampes amont (F4 b) : blocs des couloirs changés.
+        let couloirs = fondations::couloirs_retenus(&self.couloirs, &self.batiments, &assises);
+        blocs.extend(fondations::blocs_couloirs_changes(
+            terrain_src,
+            &d.couloirs,
+            &couloirs,
+        ));
         let mut terrain = d.terrain;
         // Aucun bloc à refaire : le terrain partagé n'est pas recopié.
         if !blocs.is_empty() {
-            self.refaire_blocs(Arc::make_mut(&mut terrain), &rivieres, &assises, &blocs);
+            self.refaire_blocs(
+                Arc::make_mut(&mut terrain),
+                &rivieres,
+                &assises,
+                &couloirs,
+                &blocs,
+            );
         }
         let ilots = if reseau_change {
             ilots::calculer(&self.reseau, &geo, profils)
@@ -1218,18 +1248,21 @@ impl Carte {
             rivieres,
             grottes,
             assises,
+            couloirs,
+            version_couloirs: self.version_couloirs,
             revisions: self.revisions,
             maj_terrain,
         }
     }
 
     /// Remet les blocs `blocs` du terrain final `t` à partir du relief source : rivières, puis déblais des
-    /// fondations. Même résultat que le calcul complet sur ces blocs.
+    /// fondations et couloirs des rampes. Même résultat que le calcul complet sur ces blocs.
     fn refaire_blocs(
         &self,
         t: &mut Relief,
         rivieres: &BTreeMap<Id, (Riviere, ProfilRiviere)>,
         assises: &BTreeMap<Id, Assise>,
+        couloirs: &BTreeMap<Id, Vec<CouloirRampe>>,
         blocs: &BTreeSet<(usize, usize)>,
     ) {
         for &bloc in blocs {
@@ -1242,17 +1275,29 @@ impl Carte {
             rivieres.values().map(|(r, p)| (r, p)),
             Some(blocs),
         );
-        fondations::creuser_deblais(t, assises, Some(blocs));
+        fondations::creuser_deblais(t, assises, couloirs, Some(blocs));
     }
 
-    /// Reprend les dérivés `d` quand seul le bâti a changé : assises recalculées, blocs des assises changées
-    /// refaits, tout le reste gardé sans copie.
+    /// Reprend les dérivés `d` quand seul le bâti (ou les couloirs des rampes) a changé : assises et couloirs
+    /// recalculés, blocs des assises et des couloirs changés refaits, tout le reste gardé sans copie.
     fn derive_deblais(&self, mut d: Derive) -> Derive {
         let assises = fondations::assises(&self.batiments, &self.relief);
-        let blocs = fondations::blocs_changes(&self.relief, &d.assises, &assises);
+        let couloirs = fondations::couloirs_retenus(&self.couloirs, &self.batiments, &assises);
+        let mut blocs = fondations::blocs_changes(&self.relief, &d.assises, &assises);
+        blocs.extend(fondations::blocs_couloirs_changes(
+            &self.relief,
+            &d.couloirs,
+            &couloirs,
+        ));
         let version = self.version_terrain;
         if !blocs.is_empty() {
-            self.refaire_blocs(Arc::make_mut(&mut d.terrain), &d.rivieres, &assises, &blocs);
+            self.refaire_blocs(
+                Arc::make_mut(&mut d.terrain),
+                &d.rivieres,
+                &assises,
+                &couloirs,
+                &blocs,
+            );
         }
         d.maj_terrain = MajTerrain {
             de: version,
@@ -1260,8 +1305,33 @@ impl Carte {
             blocs: Some(blocs),
         };
         d.assises = assises;
+        d.couloirs = couloirs;
+        d.version_couloirs = self.version_couloirs;
         d.revisions = self.revisions;
         d
+    }
+
+    /// Donne les couloirs des rampes côté amont (F4 b), calculés par l'appelant (éditeur, jeu, serveur) avec
+    /// `mcf_monde::fondations::couloirs_rampes` sur le relief source, après la lecture des modèles. Le prochain
+    /// [`Carte::derive`] refait seulement les blocs des couloirs changés. Mêmes couloirs qu'avant : rien ne change
+    /// (aucune version nouvelle). Les listes vides sont ignorées ; le filtre est [`fondations::couloirs_retenus`].
+    pub fn fixer_couloirs(&mut self, mut couloirs: BTreeMap<Id, Vec<CouloirRampe>>) {
+        couloirs.retain(|_, v| !v.is_empty());
+        if couloirs != self.couloirs {
+            self.couloirs = couloirs;
+            self.version_couloirs += 1;
+        }
+    }
+
+    /// Couloirs donnés par le dernier [`Carte::fixer_couloirs`] (avant le filtre ; les couloirs creusés sont dans
+    /// [`Derive::couloirs`]).
+    pub fn couloirs(&self) -> &BTreeMap<Id, Vec<CouloirRampe>> {
+        &self.couloirs
+    }
+
+    /// Version des couloirs donnés : croît à chaque changement par [`Carte::fixer_couloirs`].
+    pub fn version_couloirs(&self) -> u64 {
+        self.version_couloirs
     }
 
     /// Profils de l'eau des rivières, lus sur le relief source (un point tous les 2 m : rapide).
@@ -2526,6 +2596,103 @@ mod tests {
         verifier(&mut c, "retrait annulé", true);
         c.annuler();
         verifier(&mut c, "trait annulé", true);
+    }
+
+    /// Couloirs des rampes amont (F4 b) : les fixer, les changer, les retirer (rampes: false) refait seulement les
+    /// blocs touchés, et le terrain final reste identique au calcul complet, au bit près. Mêmes couloirs : rien.
+    #[test]
+    fn couloirs_incrementaux_identiques() {
+        let mut c = quartier();
+        c.pinceau(Pinceau::Lever, [-150.0, 150.0], 80.0, 12.0, 0.0);
+        c.fin_trait();
+        let total = {
+            let t = &c.derive().terrain;
+            t.nx.div_ceil(relief::BLOC_TERRAIN) * t.nz.div_ceil(relief::BLOC_TERRAIN)
+        };
+        let verifier = |c: &mut Carte, quoi: &str, blocs_attendus: bool| {
+            let partiel = c.derive().clone();
+            let complet = c.derive_complet();
+            assert_eq!(partiel.couloirs, complet.couloirs, "{quoi} : couloirs");
+            let ecart = partiel
+                .terrain
+                .h
+                .iter()
+                .zip(&complet.terrain.h)
+                .filter(|(a, b)| a.to_bits() != b.to_bits())
+                .count();
+            assert_eq!(
+                ecart, 0,
+                "{quoi} : {ecart} échantillon(s) de terrain différent(s)"
+            );
+            let n = partiel.maj_terrain.blocs.as_ref().map(BTreeSet::len);
+            if blocs_attendus {
+                assert!(
+                    n.is_some_and(|n| n > 0 && n < total),
+                    "{quoi} : {n:?} bloc(s) refait(s) sur {total}"
+                );
+            } else {
+                assert_eq!(n, Some(0), "{quoi}");
+            }
+        };
+        let batiment = |rampes: bool| Batiment {
+            empreinte: vec![[-130.0, 130.0], [-110.0, 130.0], [-110.0, 142.0], [-130.0, 142.0]],
+            niveaux: 2,
+            hauteur_niveau_m: 3.0,
+            famille: Famille::Residentiel,
+            origine: Origine::Manuel,
+            verrou: false,
+            affectation: None,
+            modele: None,
+            decalage_y_m: 0.0,
+            fondation: Some(crate::batiments::Fondation {
+                rampes,
+                ..crate::batiments::Fondation::JUPE
+            }),
+        };
+        let id = Id::nouveau();
+        c.modifier("poser", |tx| {
+            tx.poser_batiment(id, batiment(true));
+            Ok(())
+        })
+        .expect("pose");
+        verifier(&mut c, "bâtiment posé", true);
+        let y0 = c.derive().assises[&id].y0;
+        // Façade ouest (x = −130), vers la butte.
+        let couloir = |z: f64| CouloirRampe {
+            depart: [-130.0, z],
+            n: [-1.0, 0.0],
+            demi_largeur: 1.75,
+            longueur: 8.0,
+            seuil: y0,
+            pente: 0.12,
+            coupee: false,
+        };
+        let version = c.derive().version_couloirs;
+        c.fixer_couloirs(BTreeMap::from([(id, vec![couloir(134.0)])]));
+        verifier(&mut c, "couloir fixé", true);
+        assert_eq!(c.derive().couloirs[&id], vec![couloir(134.0)]);
+        assert_eq!(c.derive().version_couloirs, version + 1);
+        c.fixer_couloirs(BTreeMap::from([(id, vec![couloir(134.0)])]));
+        verifier(&mut c, "mêmes couloirs", false);
+        assert_eq!(c.derive().version_couloirs, version + 1);
+        c.fixer_couloirs(BTreeMap::from([(id, vec![couloir(138.0), couloir(134.0)])]));
+        verifier(&mut c, "couloir ajouté", true);
+        c.modifier("sans rampes", |tx| {
+            tx.poser_batiment(id, batiment(false));
+            Ok(())
+        })
+        .expect("rampes retirées");
+        verifier(&mut c, "rampes: false", true);
+        assert!(
+            c.derive().couloirs.is_empty(),
+            "rampes: false : aucun couloir creusé"
+        );
+        c.annuler();
+        verifier(&mut c, "rampes remises", true);
+        assert_eq!(c.derive().couloirs[&id].len(), 2);
+        c.fixer_couloirs(BTreeMap::from([(id, Vec::new())]));
+        verifier(&mut c, "couloirs retirés", true);
+        assert!(c.couloirs().is_empty());
     }
 
     #[test]

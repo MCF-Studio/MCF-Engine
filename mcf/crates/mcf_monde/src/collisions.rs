@@ -21,7 +21,7 @@ use mcf_carte::relief::Relief;
 use mcf_carte::{Batiment, Fiche, Fondation, Id, ModelePose};
 use mcf_geo::P2;
 
-use crate::fondations::{Jupe, escaliers, rampes, socle};
+use crate::fondations::{CouloirRampe, Jupe, couloirs_rampes, escaliers, rampes, socle};
 use crate::glb::{LimitesGlb, MaillageCol, MouvementGlb, PorteGlb};
 use crate::modeles::Modeles;
 use crate::monde::BlocId;
@@ -701,18 +701,54 @@ fn triangles_escaliers(
 }
 
 /// Rampes aux portes de garage d'un bâtiment modélisé avec fondation (F4) : la géométrie du rendu ([`rampes`]),
-/// rampes montantes seulement (la rampe côté amont n'est pas encore dessinée). Assise refusée : aucune rampe.
+/// rampes montantes et rampes côté amont creusées (`couloirs` : couloirs creusés du bâtiment, F4 b). Assise
+/// refusée : aucune rampe.
 fn triangles_rampes(
     a: &Assise,
     portes: &[PorteCollision],
+    couloirs: &[CouloirRampe],
     t: &Relief,
     source: SourceSol,
     aj: &mut Ajout<'_>,
 ) -> Result<(), String> {
-    match rampes(&a.empreinte, a.y0, portes, |p| t.hauteur(p)) {
+    match rampes(&a.empreinte, a.y0, portes, |p| t.hauteur(p), couloirs) {
         Some(r) => triangles_beton(&r.maillage, source, aj),
         None => Ok(()),
     }
+}
+
+/// Couloirs des rampes côté amont de chaque bâtiment modélisé avec fondation et rampes (F4 b), sur le relief source
+/// `source` : mêmes portes que les collisions (même pose, mêmes identifiants), même fonction que l'éditeur
+/// ([`couloirs_rampes`]). Résultat pour `Carte::fixer_couloirs`. Un bâtiment sans modèle chargé, sans `-col` fixe
+/// (bloc plein, sans portes) ou sans assise n'a aucun couloir.
+pub(crate) fn couloirs_batiments(
+    batiments: &BTreeMap<Id, Batiment>,
+    assises: &BTreeMap<Id, Assise>,
+    modeles: &Modeles,
+    source: &Relief,
+) -> BTreeMap<Id, Vec<CouloirRampe>> {
+    let mut r = BTreeMap::new();
+    for (id, b) in batiments {
+        if !b.fondation.is_some_and(|f| f.rampes) {
+            continue;
+        }
+        let (Some(a), Some(m)) = (assises.get(id), &b.modele) else {
+            continue;
+        };
+        let Some((fiche, modele)) = modeles.fiche(&m.fiche) else {
+            continue;
+        };
+        if !a_col_fixe(&modele.cols) || modele.portes.is_empty() {
+            continue;
+        }
+        let portes = poser_portes(&Pose::de(m, fiche, b, Some(a), source), &modele.portes, *id);
+        if let Some(c) = couloirs_rampes(&a.empreinte, a.y0, &portes, |p| source.hauteur(p))
+            && !c.is_empty()
+        {
+            r.insert(*id, c);
+        }
+    }
+    r
 }
 
 /// Triangles d'un maillage de béton des fondations, normales du maillage.
@@ -1078,8 +1114,8 @@ pub(crate) fn a_col_fixe(cols: &[MaillageCol]) -> bool {
 }
 
 impl Collisions {
-    /// Construit l'index. `cote_bloc` : côté d'un bloc (m) ; `nb_blocs` : blocs de la grille (x, z) ; `assises` :
-    /// bâtiments avec fondation (`Derive::assises`), posés à leur `y0`, jupe comprise pour un bâtiment modélisé.
+    /// Construit l'index sans couloirs de rampe ([`Collisions::construire_avec_couloirs`]).
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn construire(
         terrain: &Relief,
@@ -1088,6 +1124,34 @@ impl Collisions {
         grottes: &BTreeMap<Id, GeoGrotte>,
         batiments: &BTreeMap<Id, Batiment>,
         assises: &BTreeMap<Id, Assise>,
+        modeles: Option<&Modeles>,
+        limites: &Limites,
+    ) -> Result<Collisions, String> {
+        Self::construire_avec_couloirs(
+            terrain,
+            cote_bloc,
+            nb_blocs,
+            grottes,
+            batiments,
+            assises,
+            &BTreeMap::new(),
+            modeles,
+            limites,
+        )
+    }
+
+    /// Construit l'index. `cote_bloc` : côté d'un bloc (m) ; `nb_blocs` : blocs de la grille (x, z) ; `assises` :
+    /// bâtiments avec fondation (`Derive::assises`), posés à leur `y0`, jupe comprise pour un bâtiment modélisé ;
+    /// `couloirs` : couloirs creusés des rampes côté amont (`Derive::couloirs`, F4 b).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn construire_avec_couloirs(
+        terrain: &Relief,
+        cote_bloc: f64,
+        nb_blocs: (u32, u32),
+        grottes: &BTreeMap<Id, GeoGrotte>,
+        batiments: &BTreeMap<Id, Batiment>,
+        assises: &BTreeMap<Id, Assise>,
+        couloirs: &BTreeMap<Id, Vec<CouloirRampe>>,
         modeles: Option<&Modeles>,
         limites: &Limites,
     ) -> Result<Collisions, String> {
@@ -1169,7 +1233,8 @@ impl Collisions {
                     triangles_escaliers(a, portes, terrain, source, &mut aj).map_err(err)?;
                 }
                 if b.fondation.is_some_and(|f| f.rampes) {
-                    triangles_rampes(a, portes, terrain, source, &mut aj).map_err(err)?;
+                    let couloirs = couloirs.get(id).map_or(&[][..], Vec::as_slice);
+                    triangles_rampes(a, portes, couloirs, terrain, source, &mut aj).map_err(err)?;
                 }
             }
         }
@@ -2280,7 +2345,14 @@ mod tests {
         let e =
             escaliers(&assise.empreinte, y0, portes.iter().copied(), |p| t.hauteur(p)).expect("escaliers");
         assert!(e.marches.is_empty(), "un garage n'a pas d'escalier");
-        let r = rampes(&assise.empreinte, y0, portes.iter().copied(), |p| t.hauteur(p)).expect("rampes");
+        let r = rampes(
+            &assise.empreinte,
+            y0,
+            portes.iter().copied(),
+            |p| t.hauteur(p),
+            &[],
+        )
+        .expect("rampes");
         assert_eq!(r.rampes.len(), 1, "une rampe devant le garage");
         assert!(!r.rampes[0].amont && r.maillage.triangles() > 0, "{:?}", r.rampes);
         assert_eq!(
@@ -2298,6 +2370,89 @@ mod tests {
             sans_rampe.nb_triangles(),
             sans.nb_triangles() + jupe_seule.triangles()
         );
+    }
+
+    /// F4 b : garage côté amont. Les couloirs viennent du relief source (même pose que les collisions) ; le terrain
+    /// final creusé, la rampe amont est rangée dans l'index comme le rendu la dessine (même géométrie). Sans couloir :
+    /// rien ; `rampes: false` : aucun couloir.
+    #[test]
+    fn fondation_rampe_amont_creusee() {
+        let t = terrain();
+        let mut batiments = batiments_modeles();
+        let (f, m) = modeles_test().fiche("piece").expect("fiche").clone();
+        let mut m = (*m).clone();
+        m.portes[0].mouvement = MouvementGlb::Enroulement {
+            axe: [1.0, 0.0, 0.0],
+            echelle: 0.1,
+        };
+        let modeles = Modeles::depuis(BTreeMap::from([("piece".to_string(), (f, Arc::new(m)))]));
+        batiments.retain(|id, _| *id == Id(20));
+        let b = batiments.get_mut(&Id(20)).expect("bâtiment");
+        b.fondation = Some(mcf_carte::Fondation::JUPE);
+        // Dalle 2,5 m sous la pose sans fondation : seuil du garage sous le terrain (côté amont), bosses comprises.
+        let y0 = t.hauteur(b.centre()) + b.decalage_y_m - 2.5;
+        let assise = Assise {
+            y0,
+            empreinte: b.empreinte.clone(),
+        };
+        let assises = BTreeMap::from([(Id(20), assise.clone())]);
+        let couloirs = couloirs_batiments(&batiments, &assises, &modeles, &t);
+        assert_eq!(couloirs.len(), 1, "un couloir pour le garage");
+        assert_eq!(couloirs[&Id(20)].len(), 1);
+        // Terrain final : relief source creusé par le couloir (comme `Carte::derive`).
+        let mut tf = t.clone();
+        mcf_carte::fondations::creuser_deblais(&mut tf, &BTreeMap::new(), &couloirs, None);
+        assert!(tf.h.iter().zip(&t.h).any(|(a, b)| a < b), "couloir creusé");
+        let construire = |couloirs: &BTreeMap<Id, Vec<CouloirRampe>>| {
+            Collisions::construire_avec_couloirs(
+                &tf,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                &batiments,
+                &assises,
+                couloirs,
+                Some(&modeles),
+                &Limites::default(),
+            )
+            .expect("index")
+        };
+        let sans = construire(&BTreeMap::new());
+        let avec = construire(&couloirs);
+        let portes: Vec<&PorteCollision> = avec.portes().iter().filter(|p| p.batiment == Id(20)).collect();
+        let r = rampes(
+            &assise.empreinte,
+            y0,
+            portes.iter().copied(),
+            |p| tf.hauteur(p),
+            &couloirs[&Id(20)],
+        )
+        .expect("rampes");
+        assert_eq!(r.rampes.len(), 1);
+        assert!(r.rampes[0].amont && r.rampes[0].creusee, "{:?}", r.rampes);
+        assert!(r.maillage.triangles() > 0);
+        let r_sans = rampes(
+            &assise.empreinte,
+            y0,
+            portes.iter().copied(),
+            |p| tf.hauteur(p),
+            &[],
+        )
+        .expect("rampes");
+        assert_eq!(
+            avec.nb_triangles(),
+            sans.nb_triangles() - r_sans.maillage.triangles() + r.maillage.triangles(),
+            "collisions = rendu"
+        );
+        // Rampes refusées dans la fondation : aucun couloir.
+        let mut sans_rampes = batiments.clone();
+        sans_rampes.get_mut(&Id(20)).expect("bâtiment").fondation = Some(mcf_carte::Fondation {
+            rampes: false,
+            ..mcf_carte::Fondation::JUPE
+        });
+        assert!(couloirs_batiments(&sans_rampes, &assises, &modeles, &t).is_empty());
+        // Sans assise : aucun couloir.
+        assert!(couloirs_batiments(&batiments, &BTreeMap::new(), &modeles, &t).is_empty());
     }
 
     /// E-42 : une fiche dont le modèle n'a aucun `-col` est un bloc plein (dessiné et rangé dans l'index) ; une fiche

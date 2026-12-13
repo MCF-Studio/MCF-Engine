@@ -250,6 +250,7 @@ fn reconstruire(
     surfaces: Res<Surfaces>,
     catalogue: Res<super::modeles::Catalogue>,
     parties: Query<(Entity, &Partie, Option<&Case>, Option<&Morceau>)>,
+    mut couloirs_vus: Local<Option<(u64, u64, u64)>>,
 ) {
     let r = projet.carte.revisions;
     if affiche.vu == Some(r) {
@@ -272,6 +273,13 @@ fn reconstruire(
             .is_some_and(|t| t.elapsed().as_millis() < 80)
     {
         return;
+    }
+    // Couloirs des rampes côté amont (F4 b) : recalculés quand le bâti, le relief source ou le manifeste change,
+    // après la pause du pinceau, avant les dérivés de cette image (terrain creusé et rampes dessinées ensemble).
+    let cle = (r.batiments, r.relief, r.manifeste);
+    if *couloirs_vus != Some(cle) {
+        super::fondations::fixer_couloirs(&mut projet.carte, &catalogue);
+        *couloirs_vus = Some(cle);
     }
     let debut = Instant::now();
     let eau = projet.carte.manifeste.niveau_eau_m;
@@ -500,8 +508,11 @@ fn reconstruire(
                     if let Some(e) = super::fondations::escaliers(*id, b, assise, &d.terrain, &catalogue) {
                         jupes.jupe(&e.maillage);
                     }
-                    // Rampes aux portes de garage (F4) : montantes seulement, comme le jeu.
-                    if let Some(r) = super::fondations::rampes(*id, b, assise, &d.terrain, &catalogue) {
+                    // Rampes aux portes de garage (F4) : montantes et amont creusées (F4 b), comme le jeu.
+                    let couloirs = d.couloirs.get(id).map_or(&[][..], Vec::as_slice);
+                    if let Some(r) =
+                        super::fondations::rampes(*id, b, assise, &d.terrain, couloirs, &catalogue)
+                    {
                         jupes.jupe(&r.maillage);
                     }
                 }

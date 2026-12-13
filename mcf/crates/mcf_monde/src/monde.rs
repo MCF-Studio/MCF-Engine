@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use mcf_carte::fondations::Assise;
+use mcf_carte::fondations::{Assise, CouloirRampe};
 use mcf_carte::peinture::{Peinture, Surface};
 use mcf_carte::relief::{BLOC_TERRAIN, Relief};
 use mcf_carte::routes_peintes::DessinRoutes;
@@ -199,6 +199,8 @@ pub struct Monde {
     batiments: BTreeMap<Id, Batiment>,
     /// Assises des bâtiments avec fondation (`Derive::assises`) : sol (`y0`) lu par le rendu et les collisions.
     assises: BTreeMap<Id, Assise>,
+    /// Couloirs creusés des rampes côté amont (`Derive::couloirs`, F4 b) : rampes amont du rendu et des collisions.
+    couloirs: BTreeMap<Id, Vec<CouloirRampe>>,
     decor: BTreeMap<Id, ObjetDecor>,
     fiches: BTreeMap<String, Fiche>,
     /// Construit avec [`Options::racine_modeles`] (bibliothèque de modèles de bâtiments).
@@ -281,6 +283,32 @@ impl Monde {
             None => BTreeMap::new(),
         };
         let correspondances = resoudre(&table, &ids);
+        // Modèles lus avant le terrain final : les portes de garage donnent les couloirs des rampes amont (F4 b).
+        let modeles = match &options.racine_modeles {
+            Some(racine) => Some(
+                crate::modeles::Modeles::charger(
+                    racine,
+                    carte
+                        .batiments
+                        .values()
+                        .filter_map(|b| b.modele.as_ref().map(|m| m.fiche.as_str())),
+                    &options.limites.glb,
+                )
+                .map_err(ErreurMonde::Modeles)?,
+            ),
+            None => None,
+        };
+        // Couloirs sur le relief source et les assises (qui ne dépendent pas du terrain final : pas de boucle), puis
+        // terrain final creusé. Même calcul que l'éditeur : même terrain, au bit près. Sans bibliothèque de modèles,
+        // aucune porte : les couloirs déjà donnés à la carte (éditeur) restent.
+        carte.derive();
+        if let Some(m) = &modeles
+            && let Some(d) = carte.derive_a_jour()
+        {
+            let couloirs =
+                crate::collisions::couloirs_batiments(&carte.batiments, &d.assises, m, &carte.relief);
+            carte.fixer_couloirs(couloirs);
+        }
         carte.derive();
         let derive = carte.derive_a_jour().ok_or(ErreurMonde::DerivesAbsents)?;
         if derive.terrain.nx < 2 || derive.terrain.nz < 2 {
@@ -309,27 +337,14 @@ impl Monde {
             terrain.nx.div_ceil(BLOC_TERRAIN) as u32,
             terrain.nz.div_ceil(BLOC_TERRAIN) as u32,
         );
-        let modeles = match &options.racine_modeles {
-            Some(racine) => Some(
-                crate::modeles::Modeles::charger(
-                    racine,
-                    carte
-                        .batiments
-                        .values()
-                        .filter_map(|b| b.modele.as_ref().map(|m| m.fiche.as_str())),
-                    &options.limites.glb,
-                )
-                .map_err(ErreurMonde::Modeles)?,
-            ),
-            None => None,
-        };
-        let collisions = Collisions::construire(
+        let collisions = Collisions::construire_avec_couloirs(
             &terrain,
             cote_bloc,
             nb_blocs,
             &derive.grottes,
             &carte.batiments,
             &derive.assises,
+            &derive.couloirs,
             modeles.as_ref(),
             &options.limites,
         )
@@ -385,6 +400,7 @@ impl Monde {
             circulation,
             batiments: carte.batiments.clone(),
             assises: derive.assises.clone(),
+            couloirs: derive.couloirs.clone(),
             decor: carte.decor.clone(),
             fiches,
             avec_modeles,
@@ -502,6 +518,11 @@ impl Monde {
     /// Assise du bâtiment `id` s'il a une fondation (F2 c) : il est posé à son `y0`, pas sur le terrain final.
     pub fn assise(&self, id: Id) -> Option<&Assise> {
         self.assises.get(&id)
+    }
+
+    /// Couloirs creusés des rampes côté amont du bâtiment `id` (F4 b) ; vide s'il n'en a pas.
+    pub fn couloirs(&self, id: Id) -> &[CouloirRampe] {
+        self.couloirs.get(&id).map_or(&[][..], Vec::as_slice)
     }
 
     /// Objets du décor, par identifiant croissant (lus par le rendu).
