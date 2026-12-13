@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use mcf_carte::fondations::Assise;
 use mcf_carte::peinture::{Peinture, Surface};
 use mcf_carte::relief::{BLOC_TERRAIN, Relief};
 use mcf_carte::routes_peintes::DessinRoutes;
@@ -196,6 +197,8 @@ pub struct Monde {
     pietons: GraphePietons,
     circulation: GrapheCirculation,
     batiments: BTreeMap<Id, Batiment>,
+    /// Assises des bâtiments avec fondation (`Derive::assises`) : sol (`y0`) lu par le rendu et les collisions.
+    assises: BTreeMap<Id, Assise>,
     decor: BTreeMap<Id, ObjetDecor>,
     fiches: BTreeMap<String, Fiche>,
     /// Construit avec [`Options::racine_modeles`] (bibliothèque de modèles de bâtiments).
@@ -381,6 +384,7 @@ impl Monde {
             pietons,
             circulation,
             batiments: carte.batiments.clone(),
+            assises: derive.assises.clone(),
             decor: carte.decor.clone(),
             fiches,
             avec_modeles,
@@ -493,6 +497,11 @@ impl Monde {
     /// Bâtiments de la carte, par identifiant croissant (lus par le rendu).
     pub fn batiments(&self) -> &BTreeMap<Id, Batiment> {
         &self.batiments
+    }
+
+    /// Assise du bâtiment `id` s'il a une fondation (F2 c) : il est posé à son `y0`, pas sur le terrain final.
+    pub fn assise(&self, id: Id) -> Option<&Assise> {
+        self.assises.get(&id)
     }
 
     /// Objets du décor, par identifiant croissant (lus par le rendu).
