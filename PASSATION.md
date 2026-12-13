@@ -1,6 +1,15 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-13, ≈ 4 h, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-13, ≈ 5 h, heure du PC)
 
-## 2026-12-13, 4 h — F3 (escaliers aux portes) en PR (À LIRE EN PREMIER)
+## 2026-12-13, 5 h — F3 fusionnée (#223, de4d2e103) ; F3 b en PR (À LIRE EN PREMIER)
+
+- **#223 F3 fusionnée** (merge commit **de4d2e103**), CI verte.
+- **Décision de Boss (13/12, après #223)** : continuer sans attendre son signal, F3 b puis F4 puis F5, une PR par
+  étape, CI verte. Après la fusion de F3 b : demander à Boss le créneau de l'exe d'Aroun (pas avant).
+- **F3 b** (branche `bati/fondations-f3b`, worktree `G:\MCF-Engine-wt\fondations-f2`) : escaliers dans la vue 3D
+  de l'éditeur, avertissement « escalier coupé ». Détail : spec, section F3. Écrit sans cargo local.
+- Prochaine action : CI verte, fusion, CR à Boss ; puis F4 (rampes aux portes de garage).
+
+## 2026-12-13, 4 h — F3 (escaliers aux portes) en PR
 
 - **Exe d'Aroun posé sur 8a77020c2** (créneau de Boss) : SHA-256 `8EEA778D…E68A7F`, ancien
   « MCF Engine avant fondations F6 2026-12-13-033033.exe ». Pas d'essai à l'écran.

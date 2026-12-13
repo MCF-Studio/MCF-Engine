@@ -2,14 +2,18 @@
 //! - jupe ([`DEFAUT`]) sur tout nouveau bâtiment posé (catalogue, bibliothèque, pont distant, collé, dupliqué) ;
 //! - « Ajouter une fondation » / « Retirer la fondation » sur la sélection, en une seule étape d'historique ;
 //! - état de la sélection dans l'inspecteur et avertissement « bâtiment trop haut sur ce relief » quand la jupe est
-//!   coupée à [`mcf_monde::fondations::HAUTEUR_JUPE_MAX_M`] ([`mcf_monde::fondations::Jupe::coupee`]).
+//!   coupée à [`mcf_monde::fondations::HAUTEUR_JUPE_MAX_M`] ([`mcf_monde::fondations::Jupe::coupee`]) ;
+//! - escaliers aux portes ([`escaliers`], F3 b) : même géométrie que le jeu, dessinés dans la vue 3D, et
+//!   avertissement « escalier coupé » quand une porte demande plus de [`mcf_monde::fondations::MARCHES_MAX`] marches.
 //!
 //! Les bâtiments déjà posés gardent leur état (aucune fondation ajoutée d'office).
 
 use bevy_egui::egui;
-use mcf_carte::{Carte, Id, batiments::Fondation};
+use mcf_carte::{Batiment, Carte, Id, batiments::Fondation, fondations::Assise, relief::Relief};
+use mcf_monde::fondations::Escaliers;
 
 use super::Projet;
+use super::modeles::Catalogue;
 use crate::theme;
 
 /// Fondation d'un nouveau bâtiment posé dans l'éditeur.
@@ -26,11 +30,37 @@ pub struct Bilan {
     pub verrouilles: usize,
     /// Bâtiments modélisés dont la jupe est coupée : trop hauts sur ce relief.
     pub coupees: usize,
+    /// Bâtiments modélisés dont un escalier est coupé à [`mcf_monde::fondations::MARCHES_MAX`] marches.
+    pub escaliers_coupes: usize,
 }
 
-/// Bilan des bâtiments `ids` (les absents sont ignorés). La jupe est calculée comme au rendu : bâtiment modélisé
-/// avec une assise, du terrain final à la dalle `y0`.
-pub fn bilan(carte: &mut Carte, ids: &[Id]) -> Bilan {
+/// Escaliers du bâtiment `id` comme dans le jeu (`mcf_monde::rendu::bati`, collisions) : bâtiment modélisé dont le
+/// modèle est disponible, fondation avec escaliers, assise ; portes du modèle posées dans le monde par
+/// [`mcf_monde::portes_posees`] (mêmes identifiants, donc mêmes portes retenues). `terrain` : terrain final.
+/// `None` : aucun escalier possible.
+pub fn escaliers(
+    id: Id,
+    b: &Batiment,
+    assise: Option<&Assise>,
+    terrain: &Relief,
+    catalogue: &Catalogue,
+) -> Option<Escaliers> {
+    if !b.fondation.is_some_and(|f| f.escaliers) || !catalogue.modele_affiche(b) {
+        return None;
+    }
+    let (a, m) = (assise?, b.modele.as_ref()?);
+    let fiche = catalogue.fiche(&m.fiche)?;
+    let portes = catalogue.portes(&m.fiche);
+    if portes.is_empty() {
+        return None;
+    }
+    let posees = mcf_monde::portes_posees(id, b, fiche, &portes, Some(a), terrain);
+    mcf_monde::fondations::escaliers(&a.empreinte, a.y0, &posees, |p| terrain.hauteur(p))
+}
+
+/// Bilan des bâtiments `ids` (les absents sont ignorés). La jupe et les escaliers sont calculés comme au rendu :
+/// bâtiment modélisé avec une assise, du terrain final à la dalle `y0`.
+pub fn bilan(carte: &mut Carte, ids: &[Id], catalogue: &Catalogue) -> Bilan {
     let mut bilan = Bilan::default();
     let mut modelises_fondes = Vec::new();
     for id in ids {
@@ -41,7 +71,7 @@ pub fn bilan(carte: &mut Carte, ids: &[Id]) -> Bilan {
         if b.fondation.is_some() {
             bilan.avec += 1;
             if b.modele.is_some() {
-                modelises_fondes.push(*id);
+                modelises_fondes.push((*id, b.clone()));
             }
         } else {
             bilan.sans += 1;
@@ -49,21 +79,22 @@ pub fn bilan(carte: &mut Carte, ids: &[Id]) -> Bilan {
     }
     if !modelises_fondes.is_empty() {
         let d = carte.derive();
-        bilan.coupees = modelises_fondes
-            .iter()
-            .filter_map(|id| d.assises.get(id))
-            .filter(|a| {
-                mcf_monde::fondations::jupe(&a.empreinte, a.y0, |p| d.terrain.hauteur(p))
-                    .is_some_and(|j| j.coupee)
-            })
-            .count();
+        for (id, b) in &modelises_fondes {
+            let Some(a) = d.assises.get(id) else {
+                continue;
+            };
+            let jupe = mcf_monde::fondations::jupe(&a.empreinte, a.y0, |p| d.terrain.hauteur(p));
+            bilan.coupees += usize::from(jupe.is_some_and(|j| j.coupee));
+            let e = escaliers(*id, b, Some(a), &d.terrain, catalogue);
+            bilan.escaliers_coupes += usize::from(e.is_some_and(|e| e.maillage.coupee));
+        }
     }
     bilan
 }
 
 /// Bilan gardé en mémoire de l'interface tant que la sélection, le bâti, le relief, le réseau et le paysage ne
 /// changent pas (la jupe n'est pas recalculée à chaque image).
-fn bilan_memorise(ui: &egui::Ui, carte: &mut Carte, ids: &[Id]) -> Bilan {
+fn bilan_memorise(ui: &egui::Ui, carte: &mut Carte, ids: &[Id], catalogue: &Catalogue) -> Bilan {
     let r = carte.revisions;
     let cle = (r.batiments, r.relief, r.reseau, r.paysage);
     let id_memoire = egui::Id::new(("bilan_fondations", ids));
@@ -74,14 +105,14 @@ fn bilan_memorise(ui: &egui::Ui, carte: &mut Carte, ids: &[Id]) -> Bilan {
     {
         return b;
     }
-    let b = bilan(carte, ids);
+    let b = bilan(carte, ids, catalogue);
     ui.ctx().memory_mut(|m| m.data.insert_temp(id_memoire, (cle, b)));
     b
 }
 
 /// Section « Fondation » de l'inspecteur d'un ou de plusieurs bâtiments.
-pub fn inspecteur(ui: &mut egui::Ui, projet: &mut Projet, ids: &[Id]) {
-    let b = bilan_memorise(ui, &mut projet.carte, ids);
+pub fn inspecteur(ui: &mut egui::Ui, projet: &mut Projet, ids: &[Id], catalogue: &Catalogue) {
+    let b = bilan_memorise(ui, &mut projet.carte, ids, catalogue);
     if b.avec + b.sans == 0 {
         return;
     }
@@ -133,14 +164,30 @@ pub fn inspecteur(ui: &mut egui::Ui, projet: &mut Projet, ids: &[Id]) {
         ui.label(egui::RichText::new(texte).color(theme::couleur::ATTENTION))
             .on_hover_text("Descendre le bâtiment, le déplacer, ou aplanir le relief sous lui.");
     }
+    if b.escaliers_coupes > 0 {
+        let max = mcf_monde::fondations::MARCHES_MAX;
+        let texte = if ids.len() == 1 {
+            format!("⚠ Escalier coupé : une porte est trop haute sur ce relief ({max} marches au plus).")
+        } else {
+            format!(
+                "⚠ {} bâtiment(s) avec un escalier coupé ({max} marches au plus).",
+                b.escaliers_coupes
+            )
+        };
+        ui.label(egui::RichText::new(texte).color(theme::couleur::ATTENTION))
+            .on_hover_text(
+                "La porte n'est pas atteinte à pied. Descendre le bâtiment ou aplanir le relief devant.",
+            );
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use mcf_carte::{
-        Batiment, Famille, Manifeste, Origine,
+        Batiment, Famille, Fiche, Manifeste, Origine,
         batiments::{ModelePose, empreinte_rectangle},
     };
+    use mcf_monde::glb::{MouvementGlb, PorteGlb};
 
     use super::*;
 
@@ -182,24 +229,91 @@ mod tests {
         let mut avec_absent = ids.clone();
         avec_absent.push(Id::nouveau());
         assert_eq!(
-            bilan(&mut c, &avec_absent),
+            bilan(&mut c, &avec_absent, &Catalogue::default()),
             Bilan {
                 avec: 3,
                 sans: 2,
                 verrouilles: 1,
                 // Le bloc (sans modèle) n'a pas de jupe : ses murs descendent jusqu'au terrain.
                 coupees: 1,
+                escaliers_coupes: 0,
             }
         );
-        assert_eq!(bilan(&mut c, &ids[..1]).coupees, 0);
+        assert_eq!(bilan(&mut c, &ids[..1], &Catalogue::default()).coupees, 0);
         // Retrait de la fondation : plus d'avertissement.
         c.fonder_batiments(&ids[1..2], None).expect("retrait");
         assert_eq!(
-            bilan(&mut c, &ids[1..2]),
+            bilan(&mut c, &ids[1..2], &Catalogue::default()),
             Bilan {
                 sans: 1,
                 ..Bilan::default()
             }
         );
+    }
+
+    /// Catalogue avec la fiche « maison_a » (10 × 8 m, centre d'encombrement à l'origine) disponible, et une porte
+    /// battante de 1 × 2 m au milieu de la façade z = −4 (bas de la boîte au sol du modèle).
+    fn catalogue_maison() -> Catalogue {
+        let mut cat = Catalogue::default();
+        cat.fiches.push(Fiche {
+            materiaux_enseigne: Vec::new(),
+            id: "maison_a".into(),
+            nom: "Maison A".into(),
+            famille: Famille::Residentiel,
+            fichier: "maison_a.glb".into(),
+            largeur_m: 10.0,
+            profondeur_m: 8.0,
+            hauteur_m: 6.0,
+            centre_m: [0.0, 0.0],
+        });
+        cat.disponibles.insert("maison_a".into());
+        cat.avec_portes(
+            "maison_a",
+            vec![PorteGlb {
+                noeud: "Pivot_Porte".into(),
+                indice: 1,
+                pivot: [-0.5, 0.0, -4.0],
+                axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                mouvement: MouvementGlb::Rotation {
+                    axe: [0.0, 1.0, 0.0],
+                    angle_rad: std::f64::consts::FRAC_PI_2,
+                },
+                boite: [[0.0, 0.0, -0.02], [1.0, 2.0, 0.02]],
+                depuis_col: true,
+            }],
+        )
+    }
+
+    /// F3 b : l'éditeur calcule les escaliers du jeu sans construire de monde, et signale l'escalier coupé.
+    #[test]
+    fn escaliers_sans_monde_et_escalier_coupe_signale() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 512.0)).expect("carte");
+        let ids: Vec<Id> = (0..3).map(|_| Id::nouveau()).collect();
+        let sans_escaliers = Some(Fondation {
+            escaliers: false,
+            ..Fondation::JUPE
+        });
+        c.modifier("pose", |tx| {
+            // Relief plat : seuil à 2 m (escalier entier), à 20 m (plus de 15 marches : coupé).
+            tx.poser_batiment(ids[0], batiment(-80.0, true, 2.0, false, DEFAUT));
+            tx.poser_batiment(ids[1], batiment(-40.0, true, 20.0, false, DEFAUT));
+            tx.poser_batiment(ids[2], batiment(0.0, true, 2.0, false, sans_escaliers));
+            Ok(())
+        })
+        .expect("pose");
+        let cat = catalogue_maison();
+        // Modèle absent du dossier : bloc, aucun escalier.
+        assert_eq!(bilan(&mut c, &ids, &Catalogue::default()).escaliers_coupes, 0);
+        let b = bilan(&mut c, &ids, &cat);
+        assert_eq!((b.coupees, b.escaliers_coupes), (1, 1));
+        let bats: Vec<Batiment> = ids.iter().map(|i| c.batiments[i].clone()).collect();
+        let d = c.derive();
+        let e = |k: usize| escaliers(ids[k], &bats[k], d.assises.get(&ids[k]), &d.terrain, &cat);
+        let entier = e(0).expect("escalier");
+        assert_eq!(entier.marches.len(), 1, "un escalier devant la porte");
+        assert!(entier.marches[0] >= 2 && !entier.maillage.coupee, "{entier:?}");
+        assert!(entier.maillage.triangles() > 0);
+        assert!(e(1).expect("escalier").maillage.coupee);
+        assert!(e(2).is_none(), "fondation sans escaliers");
     }
 }
