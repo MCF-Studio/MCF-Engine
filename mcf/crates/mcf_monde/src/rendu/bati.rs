@@ -766,9 +766,15 @@ fn construire(
                 {
                     jupes.jupe(&e.maillage);
                 }
-                // Rampes aux portes de garage (F4) : montantes seulement, comme la collision.
+                // Rampes aux portes de garage (F4) : montantes et amont creusées (F4 b), comme la collision.
                 if b.fondation.is_some_and(|f| f.rampes)
-                    && let Some(r) = rampes(&a.empreinte, a.y0, portes(), |p| relief.hauteur(p))
+                    && let Some(r) = rampes(
+                        &a.empreinte,
+                        a.y0,
+                        portes(),
+                        |p| relief.hauteur(p),
+                        m.couloirs(id),
+                    )
                 {
                     jupes.jupe(&r.maillage);
                 }

@@ -222,8 +222,8 @@ Seulement si `fondation.rampes` est vrai.
 - Pied trouvé par pas de 25 cm puis dichotomie (20 itérations) : premier point où le dessus rencontre le terrain.
 - Maillage : tronçons de 1 m au plus, pleins jusqu'à `terrain − 0,3 m` : dessus incliné, deux côtés, face du pied.
   Rampe de 5 m = 32 triangles ; 10 m = 62.
-- **Rampe descendante côté amont (F4 b, reste)** : calculée et testée (`Rampe::amont`), mais **ni dessinée ni
-  rangée dans les collisions**. Raison : elle demande un terrain creusé devant la porte, et le déblai dérivé est
+- **Rampe descendante côté amont** : faite en F4 b (section « F4 b »). Avant F4 b : calculée et testée
+  (`Rampe::amont`), mais **ni dessinée ni rangée dans les collisions**. Raison : elle demande un terrain creusé devant la porte, et le déblai dérivé est
   calculé dans `mcf_carte` (`Derive::terrain`), qui ne connaît pas les portes (elles viennent du `.glb`, lu par
   `mcf_monde`). Le talus de déblai à 45° recouvrirait une rampe à 12 % : défaut visible. L'éditeur avertit
   « garage côté amont : rampe descendante pas encore creusée ». F4 b : faire passer les couloirs des rampes amont
@@ -255,7 +255,10 @@ vue 3D et bilan de l'éditeur (une seule source).
   (amont) ; le talus existe seulement là où le terrain est sous la dalle (aval). Côté amont, le pied du talus est au
   contour (hauteur nulle, morceau omis).
 - Inspecteur : « Fondation : talus en béton » pour un seul bâtiment à talus.
-- Restes : aucun bouton de l'éditeur ne choisit le talus (seulement la donnée du fichier, F1) ; la règle « petites
+- **F5 b** (décision de Boss du 13/12, après F4 b) : (a) choix « jupe / talus » dans l'inspecteur, une étape
+  d'historique ; (b) escalier et rampe sur un talus : ils partent du pied du talus ou coupent la face proprement,
+  aucune marche ni rampe sous la face inclinée (tests + bornes).
+- Restes avant F5 b : aucun bouton de l'éditeur ne choisit le talus (seulement la donnée du fichier, F1) ; la règle « petites
   hauteurs, bâtiments isolés » n'est pas contrôlée ; un escalier ou une rampe posé sur un talus traverse la face
   inclinée (béton dans béton, pas de vide).
 - Tests : débord = hauteur / tan à 30, 45 et 60°, onglet aux coins, pente de 15 % (pied à 0,3 m sous le terrain,
@@ -264,6 +267,43 @@ vue 3D et bilan de l'éditeur (une seule source).
   45° par défaut, `None` = jupe) ; collisions : talus = rendu.
 
 ## F4 b : rampes côté amont dans le terrain final (spec, Engine, 2026-12-13 ; à faire juste après F5)
+
+### Fait (Engine, 2026-12-13, branche `bati/fondations-f4b`)
+
+- **Point vérifié avant le code** : le jeu et le serveur dédié recalculent `Derive::terrain` depuis le fichier de
+  carte (`Monde::ouvrir` → `Carte::ouvrir_pour_jeu` → `Monde::depuis_carte` → `Carte::derive`). Donc
+  `Monde::depuis_carte` lit les modèles **avant** le terrain final, calcule les couloirs
+  (`collisions::couloirs_batiments`, relief source + assises), appelle `Carte::fixer_couloirs`, puis `derive`.
+  Sans bibliothèque de modèles : aucune porte, les couloirs déjà donnés restent.
+- `mcf_carte::fondations` : `CouloirRampe` (+ `coupee`, pour l'avertissement), `valide`, `sol`, `borne`,
+  `englobant`, `marge_couloir`, `couloirs_retenus`, `blocs_couloirs_changes` ; `creuser_deblais(terrain, assises,
+  couloirs, blocs)`. `Carte` : `fixer_couloirs`, `couloirs`, `version_couloirs` ; `Derive::couloirs` (retenus) et
+  `Derive::version_couloirs`. Un changement de couloirs refait seulement leurs blocs (chemin `derive_deblais`).
+- `mcf_monde::fondations` : `couloirs_rampes` (relief source) et `rampes(.., terrain, couloirs)` partagent le même
+  calcul par porte. Une porte dont le couloir est donné (même départ, même normale, même seuil, au bit près) reçoit
+  la rampe amont creusée (`Rampe::creusee`), dessinée et rangée dans les collisions ; `Rampes::non_creusees`.
+  `Monde::couloirs(id)` ; `Collisions::construire_avec_couloirs`.
+- Éditeur : `conception::fondations::{couloirs, fixer_couloirs}`, appelés par `scene::reconstruire` quand le bâti,
+  le relief source ou le manifeste change (après la pause du pinceau, avant les dérivés). L'avertissement
+  « garage côté amont » reste seulement pour une rampe sans couloir.
+- **Écarts au plan, décidés par Engine** :
+  - **Le rendu et les collisions lisent les couloirs dérivés**, pas le relief source : `Monde` ne garde que le
+    terrain final (garder aussi le relief source = environ 268 Mo de plus sur la carte de 32 km). Après le
+    creusement, le terrain final ne montre plus la rampe (écart de 1 cm à 0,5 m de la façade) : c'est le couloir
+    qui la donne. Une seule source reste : `couloirs_rampes` sur le relief source.
+  - **Marge** : le couloir est creusé avec une marge de `résolution × √2` (5,7 m au pas de 4 m) sur les côtés et aux
+    deux bouts, sol prolongé en ligne droite. Les quatre coins de toute maille qui touche la rampe sont donc creusés
+    et le terrain interpolé reste sous le sol de la rampe (test aux pas de 1, 2 et 4 m). Sans marge, au pas de 4 m,
+    le terrain traverserait la rampe : défaut visible.
+  - **Pas de murs de soutènement** : au-delà de la marge, talus de 45° comme le déblai du bâtiment. Un mur devant
+    un talus creusé à 45° resterait debout dans le vide (défaut visible). La rampe est une dalle pleine jusqu'à
+    `terrain − ENFOUISSEMENT_M`.
+- Tests : `mcf_carte` (borne, terrain sous la rampe aux pas de 1/2/4 m, blocs = complet, ordre indifférent,
+  `couloirs_retenus` : bornes, nombres non finis, `rampes: false`, sans assise, ancienne pose ; `Carte` :
+  `couloirs_incrementaux_identiques`) ; `mcf_monde` (couloir sur le relief source = longueur de la rampe au bit
+  près, bornes et ordre, rampe amont creusée : sol à 12 %, terrain dessous, faces ; collisions : rampe amont =
+  rendu) ; éditeur (`rampe_amont_creusee_par_l_editeur`). Écrit sans cargo local : la CI est la preuve.
+- Non vérifié : aucun essai à l'écran (pas d'exe avant F5 b, décision de Boss).
 
 Décision de Boss (13/12) : une étape à part, une PR, juste après F5 (F5 touche déjà le calcul du terrain).
 

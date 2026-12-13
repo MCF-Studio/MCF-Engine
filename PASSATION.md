@@ -1,6 +1,19 @@
 # Passation — session MCF Engine (dernière mise à jour : 2026-12-13, F4, heure du PC)
 
-## 2026-12-13 — F5 (talus) en PR (À LIRE EN PREMIER)
+## 2026-12-13 — F5 (talus) fusionnée (#226, df4b5e7e3) (À LIRE EN PREMIER)
+
+- **#226 F5 fusionnée** (merge commit **df4b5e7e3 = main**), CI verte (12 tests talus vus dans le journal). Trois CI
+  rouges avant : clippy `unnecessary_lazy_evaluations` (`then_some`), import `jupe` manquant dans les tests des
+  collisions, clippy `manual_range_contains` dans un test.
+- Branche locale **`bati/fondations-f4b`** (depuis df4b5e7e3), même worktree. Prochaine action : F4 b (spec, section
+  « F4 b ») ; d'abord le point « À vérifier avant le code » (jeu et serveur : recalculent-ils `Derive::terrain` ?).
+- **Décision de Boss (13/12, après #226)** : pas d'exe maintenant (rien de visible sans bouton). Ordre : F4 b, puis
+  **F5 b** = (a) choix « jupe / talus » dans l'inspecteur, une étape d'historique (comme F6) ; (b) escalier et rampe
+  sur un talus : ils partent du pied du talus ou coupent la face proprement (une marche qui sort d'une face inclinée
+  = défaut visible). Tests : aucune marche ni rampe sous la face du talus, bornes. Après F5 b : demander à Boss le
+  créneau de l'exe d'Aroun. #204 : pas d'action.
+
+## 2026-12-13 — F5 (talus) en PR
 
 - **Exe d'Aroun posé sur 64e5c9b1a** au créneau de Boss : SHA-256 `40898972…1F4E7D`, ancien
   « MCF Engine avant fondations F4 2026-12-13-075820.exe ». Créneau rendu, CR envoyé.
