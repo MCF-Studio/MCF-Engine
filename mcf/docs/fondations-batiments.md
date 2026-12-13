@@ -158,3 +158,21 @@ Un bâtiment modélisé (banque centrale ou maison du catalogue) posé sur une p
   bâtiment avec fondation, ils doivent lire `Derive::assises` (sinon il s'enfonce de 5 cm) : fait en F2 c. Aucun
   bâtiment n'a de fondation aujourd'hui (décision 1), donc aucun effet visible.
 - **F2 c** : rendu (un maillage de béton par bâtiment) et collisions de la jupe.
+
+## F6 : éditeur (Engine, 2026-12-13, décision de Boss du 13/12, 3 h)
+
+Fait avant F3 à F5 (ordre de Boss). Module `mcf_editor::conception::fondations` :
+
+- **Jupe par défaut** (`fondations::DEFAUT = Some(Fondation::JUPE)`) sur tout nouveau bâtiment posé : outil
+  « Poser » du catalogue, glisser depuis la bibliothèque, pont distant (`poser_modele`, `poser_objet(s)`), collé et
+  dupliqué (une fondation copiée, un talus par exemple, est gardée). `Carte::poser_modele` reçoit la fondation en
+  paramètre. Le lotissement (bâtiments générés) et les bâtiments déjà posés ne changent pas.
+- **« Ajouter une fondation » / « Retirer la fondation »** dans l'inspecteur, sur un ou plusieurs bâtiments :
+  `Carte::fonder_batiments`, une seule étape d'historique (un Ctrl+Z annule tout). Bâtiments verrouillés, absents ou
+  déjà dans l'état voulu : inchangés ; rien à changer : aucune étape.
+- **Inspecteur** : état (« aucune », « jupe en béton », « n avec, m sans »), nombre de bâtiments verrouillés.
+- **Avertissement** « bâtiment trop haut sur ce relief » quand `Jupe::coupee` (jupe > 12 m) pour un bâtiment
+  modélisé avec fondation (même calcul que le rendu). Bilan gardé en mémoire de l'interface tant que la sélection,
+  le bâti, le relief, le réseau et le paysage ne changent pas.
+- Conséquence : une carte avec un nouveau bâtiment posé n'est plus publiable sur le jeu tant que
+  `JEU_LIT_FONDATIONS = false` (refus déjà en place depuis F1). Pour publier avant : « Retirer la fondation ».

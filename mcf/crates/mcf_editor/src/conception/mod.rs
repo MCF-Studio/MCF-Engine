@@ -22,6 +22,7 @@ mod depart;
 #[cfg(feature = "remote")]
 mod distant;
 mod fichiers;
+mod fondations;
 mod gizmo;
 mod heure;
 mod marqueurs;

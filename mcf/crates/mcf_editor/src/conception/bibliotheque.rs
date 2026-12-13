@@ -183,7 +183,7 @@ fn deposer(
             f.nom.clone(),
             projet
                 .carte
-                .poser_modele(f, point, cap)
+                .poser_modele(f, point, cap, super::fondations::DEFAUT)
                 .map(|id| super::Selection::Batiments(vec![id])),
         ),
         None => (

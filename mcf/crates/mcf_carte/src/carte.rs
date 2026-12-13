@@ -2108,14 +2108,57 @@ impl Carte {
         })
     }
 
-    /// Pose un bâtiment modélisé de la fiche `fiche`, centré sur `centre`, orienté de `cap_deg`. Il est manuel.
+    /// Ajoute (`Some`) ou retire (`None`) la fondation des bâtiments `ids`, en une seule étape d'historique (un
+    /// Ctrl+Z annule tout). Les bâtiments verrouillés, absents ou déjà dans l'état voulu ne changent pas. Rend le
+    /// nombre de bâtiments modifiés ; 0 : aucune étape d'historique.
+    pub fn fonder_batiments(
+        &mut self,
+        ids: &[Id],
+        fondation: Option<crate::batiments::Fondation>,
+    ) -> Result<usize, String> {
+        if let Some(f) = &fondation {
+            f.valider()?;
+        }
+        let a_changer: Vec<Id> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.batiments
+                    .get(id)
+                    .is_some_and(|b| !b.verrou && b.fondation != fondation)
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if a_changer.is_empty() {
+            return Ok(0);
+        }
+        let libelle = if fondation.is_some() {
+            "Ajouter une fondation"
+        } else {
+            "Retirer la fondation"
+        };
+        self.modifier(libelle, |tx| {
+            for id in &a_changer {
+                if let Some(b) = tx.batiment(*id) {
+                    b.fondation = fondation;
+                }
+            }
+            Ok(a_changer.len())
+        })
+    }
+
+    /// Pose un bâtiment modélisé de la fiche `fiche`, centré sur `centre`, orienté de `cap_deg`, avec la fondation
+    /// `fondation` (l'éditeur pose une jupe par défaut). Il est manuel.
     pub fn poser_modele(
         &mut self,
         fiche: &crate::catalogue::Fiche,
         centre: P2,
         cap_deg: f64,
+        fondation: Option<crate::batiments::Fondation>,
     ) -> Result<Id, String> {
-        let b = fiche.batiment(centre, cap_deg);
+        let mut b = fiche.batiment(centre, cap_deg);
+        b.fondation = fondation;
         let id = Id::nouveau();
         self.modifier(&format!("Poser « {} »", fiche.nom), |tx| {
             tx.poser_batiment(id, b);
@@ -2614,6 +2657,64 @@ mod tests {
         assert!(couvre([-300.0, -300.0]) && couvre([300.0, 300.0]), "{z:?}");
         assert_eq!(c.rectangles_terrain(Some(c.version_terrain())), Some(Vec::new()));
         assert_eq!(c.rectangles_terrain(None), None);
+    }
+
+    #[test]
+    fn fondation_ajoutee_et_retiree_en_une_etape() {
+        use crate::batiments::Fondation;
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 512.0)).expect("carte");
+        let bloc = |x: f64, verrou: bool, fondation: Option<Fondation>| Batiment {
+            empreinte: crate::batiments::empreinte_rectangle([x, 0.0], 10.0, 8.0, 0.0),
+            niveaux: 2,
+            hauteur_niveau_m: 3.0,
+            famille: Famille::Residentiel,
+            origine: Origine::Manuel,
+            verrou,
+            affectation: None,
+            modele: None,
+            decalage_y_m: 0.0,
+            fondation,
+        };
+        let (a, b, v, f) = (Id::nouveau(), Id::nouveau(), Id::nouveau(), Id::nouveau());
+        c.modifier("pose", |tx| {
+            tx.poser_batiment(a, bloc(-60.0, false, None));
+            tx.poser_batiment(b, bloc(-30.0, false, None));
+            tx.poser_batiment(v, bloc(0.0, true, None));
+            tx.poser_batiment(f, bloc(30.0, false, Some(Fondation::JUPE)));
+            Ok(())
+        })
+        .expect("pose");
+        let passe = c.bilan_historique().passe;
+        let ids = [a, b, v, f, Id::nouveau(), a];
+        // Ajout : a et b seulement (v verrouillé, f déjà fondé, id absent, doublon ignoré).
+        assert_eq!(c.fonder_batiments(&ids, Some(Fondation::JUPE)), Ok(2));
+        assert_eq!(c.bilan_historique().passe, passe + 1, "une seule étape");
+        assert_eq!(c.batiments[&a].fondation, Some(Fondation::JUPE));
+        assert_eq!(c.batiments[&b].fondation, Some(Fondation::JUPE));
+        assert_eq!(c.batiments[&v].fondation, None, "verrouillé : inchangé");
+        // Rien à changer : aucune étape.
+        assert_eq!(c.fonder_batiments(&ids, Some(Fondation::JUPE)), Ok(0));
+        assert_eq!(c.bilan_historique().passe, passe + 1);
+        // Un seul Ctrl+Z annule tout l'ajout.
+        c.annuler();
+        assert_eq!(c.batiments[&a].fondation, None);
+        assert_eq!(c.batiments[&b].fondation, None);
+        assert_eq!(c.batiments[&f].fondation, Some(Fondation::JUPE));
+        // Retrait : a, b et f deviennent sans fondation ; un Ctrl+Z les rend.
+        c.fonder_batiments(&[a, b], Some(Fondation::JUPE)).expect("ajout");
+        assert_eq!(c.fonder_batiments(&[a, b, v, f], None), Ok(3));
+        assert!(c.batiments.values().all(|x| x.fondation.is_none()));
+        c.annuler();
+        assert_eq!(c.batiments[&a].fondation, Some(Fondation::JUPE));
+        assert_eq!(c.batiments[&f].fondation, Some(Fondation::JUPE));
+        assert_eq!(c.batiments[&v].fondation, None);
+        // Fondation invalide refusée, rien ne change.
+        let jupe_fausse = Fondation {
+            pente_deg: Some(1000.0),
+            ..Fondation::JUPE
+        };
+        assert!(c.fonder_batiments(&[a], Some(jupe_fausse)).is_err());
+        assert_eq!(c.batiments[&a].fondation, Some(Fondation::JUPE));
     }
 
     #[test]

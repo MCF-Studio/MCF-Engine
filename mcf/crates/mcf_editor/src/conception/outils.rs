@@ -829,7 +829,9 @@ fn souris(
             if appui {
                 match catalogue.fiches.get(i) {
                     Some(f) => {
-                        let r = projet.carte.poser_modele(f, p, edition.cap_pose);
+                        let r = projet
+                            .carte
+                            .poser_modele(f, p, edition.cap_pose, super::fondations::DEFAUT);
                         let nom = f.nom.clone();
                         projet.resultat(r, |_| {
                             format!(

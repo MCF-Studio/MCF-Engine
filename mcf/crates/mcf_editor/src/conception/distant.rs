@@ -880,6 +880,7 @@ fn preparer_pose(
     let cap = nombre(v, "cap_deg")?.unwrap_or(0.0);
     if let Some(f) = super::bibliotheque::fiche_de(o, catalogue).and_then(|i| catalogue.fiches.get(i)) {
         let mut bat = f.batiment(position, cap);
+        bat.fondation = super::fondations::DEFAUT;
         bat.decalage_y_m = nombre(v, "dy_m")?.unwrap_or(0.0);
         bat.valider(m)?;
         return Ok(Pose::Batiment(bat));
@@ -1013,7 +1014,9 @@ fn commande(
             })?;
             let centre = point(params, "centre")?;
             let cap = nombre(params, "cap_deg")?.unwrap_or(0.0);
-            let id = projet.carte.poser_modele(fiche, centre, cap)?;
+            let id = projet
+                .carte
+                .poser_modele(fiche, centre, cap, super::fondations::DEFAUT)?;
             Ok(json!({ "message": format!("« {} » posé", fiche.nom), "id": id.to_string() }))
         }
         "poser_objet" | "poser_objets" => {
