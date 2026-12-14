@@ -1,6 +1,6 @@
 # Fuzzing des lecteurs de fichiers non fiables (mcf/fuzz, cargo-fuzz). Jamais sur chaque push : lancement manuel
-# (workflow_dispatch, depuis main) ou étiquette « fuzz » posée sur une PR (avant que ce fichier soit sur main, une PR
-# ne peut pas être fuzzée autrement). Dépôt PUBLIC : aucun secret, aucune clé ni IP dans ce fichier ou les journaux.
+# (workflow_dispatch, depuis main) seulement (décision d'Aroun du 2026-12-14 : plus de CI par PR).
+# Dépôt PUBLIC : aucun secret, aucune clé ni IP dans ce fichier ou les journaux.
 # Actions épinglées sur un commit (chaîne d'approvisionnement), version en commentaire.
 name: MCF Fuzz
 
@@ -26,8 +26,6 @@ on:
         type: choice
         default: "1800"
         options: ["300", "1800", "3600"]
-  pull_request:
-    types: [labeled]
 
 permissions:
   contents: read
@@ -39,7 +37,7 @@ concurrency:
 jobs:
   fuzz:
     name: cargo fuzz
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'fuzz'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     defaults:

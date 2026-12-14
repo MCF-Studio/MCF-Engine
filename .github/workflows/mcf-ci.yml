@@ -3,12 +3,11 @@
 # Actions épinglées sur un commit (chaîne d'approvisionnement), version en commentaire.
 name: MCF CI
 
+# Décision d'Aroun (2026-12-14, consigne C-2026-12-14-E10) : CI seulement pour la mise en prod (tag prod-*, posé par
+# Boss) ou à la main. Travail courant : commit direct sur main après cargo fmt + clippy de la crate touchée.
 on:
   push:
-    branches: [main]
-    paths: ["mcf/**", "crates/**", "Cargo.toml", ".github/workflows/mcf-ci.yml"]
-  pull_request:
-    paths: ["mcf/**", "crates/**", "Cargo.toml", ".github/workflows/mcf-ci.yml"]
+    tags: ["prod-*"]
   workflow_dispatch:
 
 permissions:
@@ -70,7 +69,7 @@ jobs:
 
   windows:
     name: Build Windows
-    # Les minutes Windows comptent double en dépôt privé : seulement sur main.
+    # Les minutes Windows comptent double en dépôt privé : jamais sur une PR.
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 60
