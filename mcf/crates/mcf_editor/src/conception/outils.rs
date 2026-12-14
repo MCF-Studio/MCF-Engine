@@ -513,6 +513,7 @@ fn souris(
     mut vue_glisse: Local<Option<Option<Vue>>>,
     // Glisser en cours : curseur à l'écran et point visé au sol à l'image précédente, tels quels (mouvement fin).
     mut brut: Local<(Option<Vec2>, Option<P2>)>,
+    mut index: ResMut<super::accroche::IndexAccroche>,
 ) {
     // À bord, les clics règlent la promenade, pas le document de carte sous la mer.
     if edition.promenade && edition.navigation {
@@ -534,6 +535,22 @@ fn souris(
         _ => None,
     };
     edition.vue_curseur = edition.curseur.and(vue);
+    // Aimant géométrique (S2 a) : point visé sous le curseur, pour les outils de tracé et le glisser d'un point.
+    edition.aimant_vise = None;
+    if aimante(&edition)
+        && edition.aimant.actif
+        && !alt
+        && let (Some((p, _)), Some((_, cam, gt)), Some(c)) = (edition.curseur, camera, curseur)
+    {
+        index.suivre(&projet.carte);
+        let tolerance = marge_px_m(&mut projet, p, Some((cam, gt, c)), super::accroche::TOLERANCE_PX);
+        let mut segments = index.segments_autour(p, tolerance, |cat| vue.is_none_or(|v| calques.visible(cat, v)));
+        // Un point glissé n'est pas attiré par sa propre place de départ (ni par les bords qui le touchent).
+        if let Some(g) = edition.glisse {
+            segments.retain(|s| s[0] != g.depart && s[1] != g.depart);
+        }
+        edition.aimant_vise = super::accroche::accrocher(p, &segments, tolerance).map(|a| (a, tolerance));
+    }
     // Point du tronçon sélectionné sous le curseur : surligné par `dessiner`, pris au clic par `selectionner`.
     let troncon = match edition.selection {
         Selection::Troncon(id) => Some(id),
@@ -604,7 +621,10 @@ fn souris(
         // position d'écran vise un autre point (et la caméra 3D qui bouge le déplacerait tout seul).
         let origine = *vue_glisse.get_or_insert(vue);
         if vue.is_some() && vue == origine {
-            let point = edition.curseur.map(|(p, _)| p);
+            let point = edition
+                .aimant_vise
+                .map(|(a, _)| a.point)
+                .or(edition.curseur.map(|(p, _)| p));
             suivre_curseur(&mut g, &mut brut, curseur, point, maj);
             edition.glisse = Some(g);
         }
@@ -699,15 +719,19 @@ fn souris(
         | Outil::Riviere
         | Outil::Grotte => {
             if appui {
-                // Double-clic (même point) : termine.
+                // Double-clic (même point) : termine. Comparé au point brut, pas au point accroché (une accroche sur le
+                // point précédent ne termine pas le tracé par surprise).
+                let q = edition.aimant_vise.map_or(p, |(a, _)| a.point);
                 if edition
                     .points
                     .last()
-                    .is_some_and(|q| mcf_geo::distance(*q, p) < 0.75)
+                    .is_some_and(|d| mcf_geo::distance(*d, p) < 0.75)
                 {
                     terminer(&mut projet, &mut edition, alt);
+                } else if edition.points.last() == Some(&q) {
+                    projet.echec("Point refusé : l'aimant le pose sur le point précédent (Alt : sans aimant).");
                 } else {
-                    edition.points.push(p);
+                    edition.points.push(q);
                 }
             }
         }
@@ -1363,7 +1387,23 @@ fn plus_proche_dans_rayon(candidats: impl Iterator<Item = (usize, f32, f32)>) ->
 /// Distance (m) qui fait `TOLERANCE_PX` pixels à l'écran autour de `p` : une route se clique à quelques pixels
 /// près, quel que soit le zoom du Plan ou la distance de la caméra 3D.
 fn marge_ecran_m(projet: &mut Projet, p: P2, viseur: Option<(&Camera, &GlobalTransform, Vec2)>) -> f64 {
-    const TOLERANCE_PX: f32 = 8.0;
+    marge_px_m(projet, p, viseur, 8.0)
+}
+
+/// Geste qui prend l'aimant géométrique (S2 a) : outils de tracé (sauf les routes, qui ont leur accroche) et glisser
+/// d'un sommet de zone ou d'un point de rivière ou de grotte.
+fn aimante(edition: &Edition) -> bool {
+    match edition.glisse {
+        Some(g) => matches!(g.cible, CibleGlisse::SommetZone { .. } | CibleGlisse::PointPaysage { .. }),
+        None => matches!(
+            edition.outil,
+            Outil::ZoneLibre | Outil::ZoneSol(_) | Outil::LigneElectrique | Outil::Riviere | Outil::Grotte
+        ),
+    }
+}
+
+/// `px` pixels à l'écran, en mètres au sol au point `p` (0 sans caméra).
+fn marge_px_m(projet: &mut Projet, p: P2, viseur: Option<(&Camera, &GlobalTransform, Vec2)>, px: f32) -> f64 {
     let Some((cam, gt, _)) = viseur else {
         return 0.0;
     };
@@ -1373,7 +1413,7 @@ fn marge_ecran_m(projet: &mut Projet, p: P2, viseur: Option<(&Camera, &GlobalTra
         cam.world_to_viewport(gt, a),
         cam.world_to_viewport(gt, a + Vec3::X),
     ) {
-        (Ok(sa), Ok(sb)) if sa.distance(sb) > 1e-4 => f64::from(TOLERANCE_PX / sa.distance(sb)).min(500.0),
+        (Ok(sa), Ok(sb)) if sa.distance(sb) > 1e-4 => f64::from(px / sa.distance(sb)).min(500.0),
         _ => 0.0,
     }
 }
@@ -2016,6 +2056,26 @@ fn dessiner(
         plan: &mut dessus_plan,
         y_plan: (carte.manifeste.altitude_max_m + REPERES_PLAN_M) as f32,
     };
+    // Aimant géométrique : carré (sommet), croix (intersection), triangle (segment), de la taille de la tolérance.
+    if let Some((a, tolerance)) = edition.aimant_vise {
+        let h = carte.derive().terrain.hauteur(a.point) as f32 + 0.3;
+        let c = Vec3::new(a.point[0] as f32, h, a.point[1] as f32);
+        let r = (tolerance as f32 * 0.6).max(0.2);
+        let cyan = Color::srgb(0.1, 0.9, 1.0);
+        let pt = |dx: f32, dz: f32| c + Vec3::new(dx * r, 0.0, dz * r);
+        match a.genre {
+            super::accroche::Genre::Sommet => {
+                dessus.linestrip([pt(-1., -1.), pt(1., -1.), pt(1., 1.), pt(-1., 1.), pt(-1., -1.)], cyan);
+            }
+            super::accroche::Genre::Intersection => {
+                dessus.linestrip([pt(-1., -1.), pt(1., 1.)], cyan);
+                dessus.linestrip([pt(-1., 1.), pt(1., -1.)], cyan);
+            }
+            super::accroche::Genre::Segment => {
+                dessus.linestrip([pt(0., -1.), pt(1., 0.8), pt(-1., 0.8), pt(0., -1.)], cyan);
+            }
+        }
+    }
     if let Some(r) = edition.reference_active.and_then(|id| {
         super::references::references_affichees(carte, &edition)
             .into_iter()

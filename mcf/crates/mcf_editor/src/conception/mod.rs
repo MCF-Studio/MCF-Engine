@@ -5,6 +5,7 @@
 //! mêmes maillages, seul le style change (couche de rendu « plan » à aplats, couche « 3D » éclairée). egui ne dessine
 //! aucune géométrie de carte : seulement les panneaux.
 
+mod accroche;
 mod affichage;
 pub mod bibliotheque;
 mod brume_editeur;
@@ -445,6 +446,8 @@ pub struct Edition {
     pub depart: Option<depart::Depart>,
     /// Accroche des tracés aux routes existantes (désactivable avec Alt).
     pub accroche: bool,
+    /// Aimant géométrique (S2) : point visé sous le curseur et tolérance (m), pour le repère et le prochain point.
+    pub aimant_vise: Option<(accroche::Accroche, f64)>,
     /// Chemin saisi (ouvrir / enregistrer).
     pub chemin: String,
     /// Nom saisi d'une nouvelle carte.
@@ -565,6 +568,7 @@ impl Default for Edition {
             vue_curseur: None,
             depart: None,
             accroche: true,
+            aimant_vise: None,
             chemin: String::new(),
             nouveau_nom: "ma_carte".into(),
             nouvelle_taille: 1536.0,
@@ -697,6 +701,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
     .insert_resource(affichage::Affichage::charger())
     .init_resource::<enseignes::Variantes>()
     .init_resource::<ZoneVues>()
+    .init_resource::<accroche::IndexAccroche>()
     .init_resource::<fichiers::Dialogue>()
     .init_resource::<notifications::Notifications>()
     .add_plugins((
