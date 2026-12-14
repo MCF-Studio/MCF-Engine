@@ -1,6 +1,6 @@
 # Aimant géométrique de l'éditeur (lot S2)
 
-Consigne C-2026-12-14-E8, lot S2 (décision de Boss, `pistes-sig-audit.md`). État : **S2 a** (PR #240) et **S2 b** codés ; S2 c à faire. Code : étapes S2 a à
+Consigne C-2026-12-14-E8, lot S2 (décision de Boss, `pistes-sig-audit.md`). État : **S2 a** (PR #240), **S2 b** (PR #241) et **S2 c** faits. Code : étapes S2 a à
 S2 c ci-dessous, une PR par étape.
 
 ## But
@@ -56,6 +56,29 @@ l'accroche **géométrique** : un point posé ou glissé saute sur la géométri
 | S2 a | `accroche.rs` (sommet, intersection, segment, priorité, tolérance), index par grille, branchement aux points posés et glissés, repère visuel | tests purs (priorité, tolérance, déterminisme, point égal au précédent, calque caché) ; CI verte ; essai court |
 | S2 b | accroche du gizmo de déplacement (bâti, décor) : sommet de l'empreinte vers cible | tests de la translation accrochée ; CI verte ; capture |
 | S2 c | réglage de la tolérance (px) dans le bandeau de l'aimant ; mesure brute du temps d'accroche sur une copie de la carte d'Aroun | tableau brut ici |
+
+## Mesure S2 c (2026-12-14, brute)
+
+Éditeur release du PC (LTO coupé), commit 90cad05ce + commit d'essai temporaire (rejeu de gestes, journal toutes
+les 20 accroches au lieu de 300 ; jamais poussé). Copie de la carte d'Aroun (`ma_carte` : 73 bâtiments, index de
+**292 segments de bâti**, 0 de quartiers). Plan à 0,6 m/px, tolérance 10 px (6 m). 18 glissers de bâtiments,
+dont 60 images avec accroche calculée (index compris). Journal `mcf_editor::mesure_aimant` :
+
+| Lot | Accroches | Moyenne (ms) | Max (ms) | Segments examinés au plus |
+|---|---|---|---|---|
+| 1 | 20 | 0,048 | 0,477 | 13 |
+| 2 | 20 | 0,042 | 0,335 | 12 |
+| 3 | 20 | 0,028 | 0,082 | 22 |
+
+Lecture :
+- Sur cette carte, une accroche coûte moins de 0,5 ms par image (budget 16,7 ms à 60 i/s).
+- Vu à l'écran : les bâtiments glissés se collent aux sommets et aux bords des voisins (capture
+  `s2-apres-18-gestes-plan.png`). Le déplacement obtenu n'est pas un multiple du cran de 0,1 m : c'est l'aimant
+  géométrique qui l'a fixé. Exemple : bâtiment 9800acf9…, déplacé de (+7,30 ; +10,59) m.
+- Constat : plusieurs bâtiments accrochés empiètent sur une route (contour rouge). L'aimant ne contrôle pas les
+  routes ; l'avertissement existant le signale. Le contrôle de la carte (S4) couvre ce cas.
+- **Pas mesuré** : la carte cible (169 000 bâtiments, environ 700 000 segments). Le temps de reconstruction de
+  l'index après une modification du bâti n'est pas mesuré non plus.
 
 ## Ce qui n'est pas vérifié
 
