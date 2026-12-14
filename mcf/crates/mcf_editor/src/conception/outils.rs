@@ -1274,6 +1274,7 @@ pub fn dessiner_pentes(
     mut dessus_3d: Gizmos<GizmosDessus>,
     mut dessus_plan: Gizmos<GizmosPlanDessus>,
     mut projet: ResMut<Projet>,
+    calques: Res<Calques>,
     mut cache: Local<Option<(mcf_carte::Revisions, Vec<Vec<Vec3>>)>>,
 ) {
     let revisions = projet.carte.revisions;
@@ -1311,14 +1312,18 @@ pub fn dessiner_pentes(
     let Some((_, traits)) = cache.as_ref() else {
         return;
     };
-    let mut dessus = Reperes {
-        d3: &mut dessus_3d,
-        plan: &mut dessus_plan,
-        y_plan: (projet.carte.manifeste.altitude_max_m + REPERES_PLAN_M - 1.0) as f32,
-    };
+    // Calques : les pentes sont des repères des routes (œil des routes de chaque vue).
+    let vu_plan = calques.visible(Categorie::Routes, Vue::Plan);
+    let vu_3d = calques.visible(Categorie::Routes, Vue::Perspective);
+    let y_plan = (projet.carte.manifeste.altitude_max_m + REPERES_PLAN_M - 1.0) as f32;
     let rouge = Color::srgb(0.95, 0.12, 0.1);
     for t in traits {
-        dessus.linestrip(t.iter().copied(), rouge);
+        if vu_plan {
+            dessus_plan.linestrip(t.iter().map(|p| p.with_y(y_plan)), rouge);
+        }
+        if vu_3d {
+            dessus_3d.linestrip(t.iter().copied(), rouge);
+        }
     }
 }
 
