@@ -8,6 +8,7 @@ pub mod carte;
 pub mod carte_de_test;
 pub mod catalogue;
 pub mod contours;
+pub mod controle;
 pub mod conversion;
 pub mod correspondances;
 pub mod decor;
