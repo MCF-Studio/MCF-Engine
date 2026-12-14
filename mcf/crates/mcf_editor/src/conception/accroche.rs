@@ -55,7 +55,7 @@ fn projeter(p: P2, a: P2, b: P2) -> P2 {
 
 /// Accroche de `p` aux segments donnés, à `tolerance_m` près. Fonction pure.
 pub fn accrocher(p: P2, segments: &[[P2; 2]], tolerance_m: f64) -> Option<Accroche> {
-    if !(tolerance_m > 0.0) || !p[0].is_finite() || !p[1].is_finite() {
+    if tolerance_m.is_nan() || tolerance_m <= 0.0 || !p[0].is_finite() || !p[1].is_finite() {
         return None;
     }
     let plus_proche = |points: &mut dyn Iterator<Item = P2>| -> Option<P2> {
