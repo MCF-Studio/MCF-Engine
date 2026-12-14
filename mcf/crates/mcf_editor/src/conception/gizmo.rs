@@ -52,7 +52,12 @@ pub struct Aimant {
     pub pas_y_m: f64,
     /// Pas des rotations : cap, tangage, roulis (degrés).
     pub pas_deg: f64,
+    /// Aimant géométrique (S2) : tolérance à l'écran (pixels), bornée à [`TOLERANCE_PX_MAX`] ; 0 : coupé.
+    pub tolerance_px: f32,
 }
+
+/// Tolérance maximale de l'aimant géométrique (pixels).
+pub const TOLERANCE_PX_MAX: f32 = 40.0;
 
 impl Default for Aimant {
     fn default() -> Self {
@@ -61,11 +66,21 @@ impl Default for Aimant {
             pas_m: CRAN_M,
             pas_y_m: CRAN_Y_M,
             pas_deg: CRAN_DEG,
+            tolerance_px: super::accroche::TOLERANCE_PX,
         }
     }
 }
 
 impl Aimant {
+    /// Tolérance de l'aimant géométrique (pixels), bornée ; 0 si coupé, Alt tenu ou valeur invalide.
+    pub fn tolerance_geo_px(&self, alt: bool) -> f32 {
+        if self.libre(alt) || !self.tolerance_px.is_finite() {
+            0.0
+        } else {
+            self.tolerance_px.clamp(0.0, TOLERANCE_PX_MAX)
+        }
+    }
+
     /// Aimant sans effet (coupé, ou Alt tenu).
     fn libre(&self, alt: bool) -> bool {
         alt || !self.actif
@@ -750,5 +765,29 @@ mod tests {
         assert_eq!(a.hauteur(0.6, false), 0.5);
         assert_eq!(a.angle(30.0, false), 45.0);
         assert_eq!(coupe.angle(30.0, false), 30.0);
+    }
+
+    #[test]
+    fn tolerance_geometrique_bornee_et_coupee() {
+        let a = Aimant::default();
+        assert_eq!(a.tolerance_geo_px(false), super::super::accroche::TOLERANCE_PX);
+        assert_eq!(a.tolerance_geo_px(true), 0.0, "Alt : libre");
+        let coupe = Aimant {
+            actif: false,
+            ..Aimant::default()
+        };
+        assert_eq!(coupe.tolerance_geo_px(false), 0.0);
+        for (px, attendu) in [
+            (500.0, TOLERANCE_PX_MAX),
+            (-3.0, 0.0),
+            (f32::NAN, 0.0),
+            (0.0, 0.0),
+        ] {
+            let b = Aimant {
+                tolerance_px: px,
+                ..Aimant::default()
+            };
+            assert_eq!(b.tolerance_geo_px(false), attendu);
+        }
     }
 }

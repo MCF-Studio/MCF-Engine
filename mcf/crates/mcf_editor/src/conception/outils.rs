@@ -537,13 +537,14 @@ fn souris(
     edition.vue_curseur = edition.curseur.and(vue);
     // Aimant géométrique (S2 a) : point visé sous le curseur, pour les outils de tracé et le glisser d'un point.
     edition.aimant_vise = None;
+    let px_aimant = edition.aimant.tolerance_geo_px(alt);
     if aimante(&edition)
-        && edition.aimant.actif
-        && !alt
+        && px_aimant > 0.0
         && let (Some((p, _)), Some((_, cam, gt)), Some(c)) = (edition.curseur, camera, curseur)
     {
+        let debut = std::time::Instant::now();
         index.suivre(&projet.carte);
-        let tolerance = marge_px_m(&mut projet, p, Some((cam, gt, c)), super::accroche::TOLERANCE_PX);
+        let tolerance = marge_px_m(&mut projet, p, Some((cam, gt, c)), px_aimant);
         let mut segments =
             index.segments_autour(p, tolerance, |cat| vue.is_none_or(|v| calques.visible(cat, v)));
         // Un point glissé n'est pas attiré par sa propre place de départ (ni par les bords qui le touchent).
@@ -551,6 +552,7 @@ fn souris(
             segments.retain(|s| s[0] != g.depart && s[1] != g.depart);
         }
         edition.aimant_vise = super::accroche::accrocher(p, &segments, tolerance).map(|a| (a, tolerance));
+        index.noter(debut.elapsed(), segments.len());
     }
     // Point du tronçon sélectionné sous le curseur : surligné par `dessiner`, pris au clic par `selectionner`.
     let troncon = match edition.selection {
@@ -637,22 +639,15 @@ fn souris(
             // Aimant géométrique du déplacement (S2 b) : un sommet de l'empreinte (ou la position d'un objet) va sur
             // une cible proche ; sinon les crans habituels.
             g.accroche = None;
-            if let (Some(axe), true, false, Some((_, cam, gt)), Some(c)) = (
-                axe_accroche(&g),
-                g.bouge && edition.aimant.actif,
-                alt,
-                camera,
-                curseur,
-            ) {
+            let px_aimant = edition.aimant.tolerance_geo_px(alt);
+            if let (Some(axe), true, Some((_, cam, gt)), Some(c)) =
+                (axe_accroche(&g), g.bouge && px_aimant > 0.0, camera, curseur)
+            {
                 let points = points_deplaces(&projet.carte, &edition.selection);
                 if !points.is_empty() && points.len() <= MAX_POINTS_ACCROCHE {
+                    let debut = std::time::Instant::now();
                     index.suivre(&projet.carte);
-                    let tolerance = marge_px_m(
-                        &mut projet,
-                        g.actuel,
-                        Some((cam, gt, c)),
-                        super::accroche::TOLERANCE_PX,
-                    );
+                    let tolerance = marge_px_m(&mut projet, g.actuel, Some((cam, gt, c)), px_aimant);
                     let brut_m = [g.actuel[0] - g.depart[0], g.actuel[1] - g.depart[1]];
                     let mut segments = Vec::new();
                     for v in &points {
@@ -669,6 +664,7 @@ fn souris(
                     segments.retain(|s| !a_soi(&s[0]) && !a_soi(&s[1]));
                     g.accroche =
                         super::accroche::deplacement_accroche(&points, brut_m, &segments, tolerance, axe);
+                    index.noter(debut.elapsed(), segments.len());
                 }
             }
             edition.glisse = Some(g);

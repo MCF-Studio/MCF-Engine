@@ -296,6 +296,20 @@ fn aimant(ui: &mut egui::Ui, a: &mut super::gizmo::Aimant, compact: bool) {
                     .suffix("°"),
             )
         });
+        theme::titre_section(
+            ui,
+            "Aimant géométrique",
+            Some("Sommet, croisement ou bord le plus proche (zones, rivières, lignes, bâti déplacé). 0 : coupé."),
+        );
+        theme::reglage(ui, "Tolérance", |ui| {
+            ui.add(
+                egui::DragValue::new(&mut a.tolerance_px)
+                    .range(0.0..=super::gizmo::TOLERANCE_PX_MAX)
+                    .speed(0.2)
+                    .max_decimals(0)
+                    .suffix(" px"),
+            )
+        });
     });
 }
 
