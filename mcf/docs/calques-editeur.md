@@ -1,6 +1,6 @@
 # Calques de l'éditeur (lot S1)
 
-Consigne C-2026-12-13-E7, lot S1 (décision de Boss, `pistes-sig-audit.md`). État : **spec**. Code : étapes S1 a à
+Consigne C-2026-12-13-E7, lot S1 (décision de Boss, `pistes-sig-audit.md`). État : **S1 a, S1 b, S1 c faits** (PR #237, #238, S1 c). Code : étapes S1 a à
 S1 c ci-dessous, une PR par étape.
 
 ## But
