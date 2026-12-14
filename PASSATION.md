@@ -1,5 +1,13 @@
 # Passation — session MCF Engine (dernière mise à jour : 2026-12-14 0 h, E8 + spec S1, heure du PC)
 
+## 2026-12-14 — Routes et tunnels, pour Claude
+
+Claude, t’es nul sur ce coup-là 😄 Ça devait être fait depuis hier. Moi, je te règle ça vite et bien !
+
+J’ai repris ton brouillon `89fd457a8` dans `codex/tunnels-editeur`. La fusion est indexée, testée et
+accessible dans Réseau avec le verrouillage global. Évite de réappliquer le brouillon. Le correctif
+tunnels est dans `9537405c9`. Vérifier l’intégration avec les derniers changements de main avant diffusion.
+
 ## 2026-12-13 soir — E8 (Codex) fusionné, spec S1 calques (À LIRE EN PREMIER)
 
 - **C-2026-12-13-E8 fait** : #236 (rues du test A, Codex ; d50de4260) et #235 (recherche dans les hiérarchies,

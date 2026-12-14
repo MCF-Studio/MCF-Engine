@@ -29,6 +29,10 @@
 | 9 | Production : pipeline d'assets, packaging, launcher | ⬜ |
 | 10 | **Transition du jeu** Godot → MCF Engine | ⬜ |
 
+**Édition des routes (2026-12-14)** — Verrouillage global et fusion à la demande sur une chaîne ou
+sur la carte. Tests dans `mcf_carte` pour les courbes, les sens uniques, les carrefours, les réglages,
+l’annulation, le rétablissement et la sauvegarde. Commandes dans [le guide de l’éditeur](mcf/README.md).
+
 **Tunnels routiers (2026-12-14)** — Portails ouverts, terrain découpé selon la voûte, collisions,
 suivi caméra, béton et chaussée en asphalte. Les phares utilisent les optiques du modèle si les points
 d’attache manquent. Contrôle hors écran sur une colline d’essai avec l’Aurex, comparaison à position

@@ -502,7 +502,7 @@ pub fn interface(
                     Etape::Cadre => cadre(ui, projet, edition, &mut plan, &mut orbite, &dialogue),
                     Etape::Relief => etape_relief(ui, edition),
                     Etape::Eau => etape_eau(ui, edition),
-                    Etape::Reseau => etape_reseau(ui, projet, edition),
+                    Etape::Reseau => etape_reseau(ui, projet, edition, &calques),
                     Etape::Sol => sol_outils(ui, edition),
                     Etape::Quartiers => etape_quartiers(ui, edition),
                     Etape::Bati => {
@@ -1724,7 +1724,87 @@ fn inspecteur_paysage(
     }
 }
 
-fn etape_reseau(ui: &mut egui::Ui, projet: &Projet, edition: &mut Edition) {
+fn gestion_routes(
+    ui: &mut egui::Ui,
+    projet: &mut Projet,
+    edition: &mut Edition,
+    calques: &super::calques::Calques,
+) {
+    let routes = &projet.carte.reseau.troncons;
+    let total = routes.len();
+    if total == 0 {
+        return;
+    }
+    let verrouilles = routes.values().filter(|t| t.verrou).count();
+    let selection = match edition.selection {
+        Selection::Troncon(id) if routes.get(&id).is_some_and(|t| !t.verrou) => Some(id),
+        _ => None,
+    };
+    theme::titre_section(ui, "Tracés de route", None);
+    ui.weak(format!("{verrouilles} / {total} tronçons verrouillés"));
+    if !calques.selectionnable(super::calques::Categorie::Routes, None) {
+        ui.weak("Affichez et déverrouillez le calque Routes pour agir sur les tracés.");
+        return;
+    }
+    ui.add_enabled_ui(edition.glisse.is_none() && edition.points.is_empty(), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for (verrou, libelle, n) in [
+                (true, "Tout verrouiller", total - verrouilles),
+                (false, "Tout déverrouiller", verrouilles),
+            ] {
+                if ui
+                    .add_enabled(n > 0, egui::Button::new(libelle))
+                    .on_hover_text("Toutes les routes de la carte. Ctrl+Z annule l’ensemble.")
+                    .clicked()
+                {
+                    let r = projet.carte.verrouiller_routes(verrou);
+                    projet.resultat(r, |n| format!("{libelle} · {n} tronçon(s) modifié(s)."));
+                }
+            }
+        });
+        let mut demande = None;
+        if let Some(id) = selection
+            && ui
+                .button("Fusionner la chaîne sélectionnée")
+                .on_hover_text("Fusionne des deux côtés, jusqu’au carrefour ou changement de réglage.")
+                .clicked()
+        {
+            demande = Some(Some(id));
+        }
+        if ui
+            .add_enabled(
+                total - verrouilles >= 2,
+                egui::Button::new("Fusionner les tronçons compatibles"),
+            )
+            .on_hover_text("Toute la carte, hors verrous, carrefours et priorités. Ctrl+Z annule.")
+            .clicked()
+        {
+            demande = Some(None);
+        }
+        if let Some(depart) = demande {
+            match projet.carte.fusionner_troncons(depart) {
+                Ok((0, _)) => projet.info("Aucune jonction compatible sur les routes déverrouillées."),
+                Ok((n, garde)) => {
+                    if let Some(id) = garde {
+                        edition.selection = Selection::Troncon(id);
+                    }
+                    outils::nettoyer_selection(projet, edition);
+                    projet.info(format!(
+                        "Jonctions converties en points de tracé · {n}. Ctrl+Z pour annuler."
+                    ));
+                }
+                Err(e) => projet.echec(e),
+            }
+        }
+    });
+}
+
+fn etape_reseau(
+    ui: &mut egui::Ui,
+    projet: &mut Projet,
+    edition: &mut Edition,
+    calques: &super::calques::Calques,
+) {
     ui.horizontal_wrapped(|ui| {
         if ui
             .selectable_label(edition.outil == Outil::Tracer, "✏ Tracer")
@@ -1771,6 +1851,9 @@ fn etape_reseau(ui: &mut egui::Ui, projet: &Projet, edition: &mut Edition) {
             "Ligne électrique : {} point(s) posé(s).",
             edition.points.len()
         ));
+    }
+    if matches!(edition.outil, Outil::Tracer | Outil::Selection) {
+        gestion_routes(ui, projet, edition, calques);
     }
     theme::titre_section(ui, "Classe de route", None);
     let profils = projet.carte.manifeste.profils;

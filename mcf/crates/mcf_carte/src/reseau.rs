@@ -539,6 +539,127 @@ impl Reseau {
         }
     }
 
+    /// Réunit les tronçons compatibles à travers les nœuds à deux bras. Avec un départ,
+    /// ne suit que sa chaîne, des deux côtés. Renvoie le nombre de jonctions retirées et
+    /// l’identifiant conservé pour la sélection (le plus petit de la chaîne).
+    pub fn fusionner_enchainements(&mut self, mut depart: Option<Id>) -> (usize, Option<Id>) {
+        // Construire les incidences une seule fois. Le degré des autres nœuds ne change
+        // pas lors d’une fusion, seuls les identifiants des bras sont à actualiser.
+        let mut bras: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+        for (&id, t) in &self.troncons {
+            bras.entry(t.de).or_default().push(id);
+            bras.entry(t.vers).or_default().push(id);
+        }
+        let mut file = std::collections::VecDeque::new();
+        if let Some(id) = depart {
+            let Some(t) = self.troncons.get(&id) else {
+                return (0, None);
+            };
+            file.extend([t.de, t.vers]);
+        } else {
+            file.extend(bras.keys().copied());
+        }
+        let mut fusions = 0;
+        while let Some(n) = file.pop_front() {
+            let Some(&[ia, ib]) = bras.get(&n).map(Vec::as_slice) else {
+                continue;
+            };
+            if !self.fusionner_en(n, ia, ib) {
+                continue;
+            }
+            fusions += 1;
+            bras.remove(&n);
+            let garde = ia.min(ib);
+            let t = &self.troncons[&garde];
+            for bout in [t.de, t.vers] {
+                if let Some(ids) = bras.get_mut(&bout)
+                    && ids.len() == 2
+                {
+                    for id in ids {
+                        if *id == ia.max(ib) {
+                            *id = garde;
+                        }
+                    }
+                }
+            }
+            if depart.is_some() {
+                depart = Some(garde);
+                file.extend([t.de, t.vers]);
+            }
+        }
+        (fusions, depart)
+    }
+
+    /// Une jonction devient un point de forme à angle vif pour garder le tracé.
+    fn fusionner_en(&mut self, n: Id, ia: Id, ib: Id) -> bool {
+        let Some(noeud) = self.noeuds.get(&n) else {
+            return false;
+        };
+        if noeud.rond_point_m.is_some() || noeud.regle.is_some() || ia == ib {
+            return false;
+        }
+        let (Some(a), Some(b)) = (self.troncons.get(&ia), self.troncons.get(&ib)) else {
+            return false;
+        };
+        let memes_reglages = a.classe == b.classe
+            && a.nom == b.nom
+            && a.surface == b.surface
+            && a.marquages == b.marquages
+            && a.voies == b.voies
+            && a.sens_unique == b.sens_unique;
+        if !memes_reglages || a.verrou || b.verrou || a.de == a.vers || b.de == b.vers {
+            return false;
+        }
+        // Ordre du tracé : `premier` arrive au nœud, `second` en repart. Sens unique : le sens de circulation décide.
+        let (premier, second) = if a.vers == n && b.de == n {
+            (a, b)
+        } else if b.vers == n && a.de == n {
+            (b, a)
+        } else if a.sens_unique {
+            // Les deux arrivent au nœud (ou en partent) : sens de circulation opposés, pas de fusion.
+            return false;
+        } else {
+            (a, b)
+        };
+        // Morceau qui arrive au nœud : (départ, points, rayons) dans le sens du tracé.
+        let arrivee = |t: &Troncon| {
+            if t.vers == n {
+                (t.de, t.points.clone(), t.rayons.clone())
+            } else {
+                let mut p = t.points.clone();
+                let mut r = t.rayons.clone();
+                p.reverse();
+                r.reverse();
+                (t.vers, p, r)
+            }
+        };
+        if premier.points.len() + second.points.len() + 1 > MAX_POINTS {
+            return false;
+        }
+        let (debut, mut points, mut rayons) = arrivee(premier);
+        let (fin, mut p2, mut r2) = arrivee(second);
+        p2.reverse();
+        r2.reverse();
+        if debut == fin {
+            return false;
+        }
+        points.push(noeud.position);
+        rayons.push(0.0);
+        points.append(&mut p2);
+        rayons.append(&mut r2);
+        let mut fusionne = premier.clone();
+        fusionne.de = debut;
+        fusionne.vers = fin;
+        fusionne.points = points;
+        fusionne.rayons = rayons;
+        let garde = ia.min(ib);
+        self.troncons.remove(&ia);
+        self.troncons.remove(&ib);
+        self.troncons.insert(garde, fusionne);
+        self.noeuds.remove(&n);
+        true
+    }
+
     /// Raccorde le nœud `n`, qui vient d'être déplacé, au réseau voisin (même règle que l'accroche du tracé) : fusion
     /// avec un autre nœud à moins de `accroche` mètres, sinon coupe du tronçon le plus proche (hors des tronçons de
     /// `n`) et fusion avec le point de coupe. Renvoie le nœud qui reste.
@@ -745,6 +866,92 @@ mod tests {
 
     fn m() -> Manifeste {
         Manifeste::nouveau("t", 1024.0)
+    }
+
+    fn deux_routes(inversee: bool) -> (Reseau, Id, Id, Id) {
+        let mut r = Reseau::default();
+        let a = r
+            .tracer(ClasseRoute::Rue, &[[-60., 0.], [-30., 3.], [0., 0.]], 1., &m())
+            .expect("a")[0];
+        let mut points = [[0., 0.], [20., -3.], [40., -2.], [60., 0.]];
+        if inversee {
+            points.reverse();
+        }
+        let b = r.tracer(ClasseRoute::Rue, &points, 1., &m()).expect("b")[0];
+        let n = r.noeud_proche([0., 0.], 0.01).expect("raccord");
+        (r, a, b, n)
+    }
+
+    #[test]
+    fn fusion_conserve_les_courbes_et_le_sens_de_circulation() {
+        for inverse in [false, true] {
+            let (mut r, a, b, n) = deux_routes(inverse);
+            r.troncons.get_mut(&a).expect("a").rayons = vec![3.];
+            r.troncons.get_mut(&b).expect("b").rayons = vec![4., 5.];
+            if !inverse {
+                for t in r.troncons.values_mut() {
+                    t.sens_unique = true;
+                }
+            }
+            assert_eq!(r.fusionner_enchainements(Some(b)), (1, Some(a.min(b))));
+            assert!(!r.noeuds.contains_key(&n));
+            let t = &r.troncons[&a.min(b)];
+            let (mut points, mut rayons) = r.controle(t).expect("tracé");
+            if points[0][0] > 0. {
+                assert!(inverse);
+                points.reverse();
+                rayons.reverse();
+            }
+            assert_eq!(
+                points,
+                [
+                    [-60., 0.],
+                    [-30., 3.],
+                    [0., 0.],
+                    [20., -3.],
+                    [40., -2.],
+                    [60., 0.]
+                ]
+            );
+            let (x, y) = if inverse { (5., 4.) } else { (4., 5.) };
+            assert_eq!(rayons, [0., 3., 0., x, y, 0.]);
+            assert_eq!(r.valider(&m()), Ok(()));
+        }
+    }
+
+    #[test]
+    fn fusion_respecte_les_carrefours_et_les_reglages() {
+        let (base, a, b, n) = deux_routes(true);
+        for cas in 0..12 {
+            let mut r = base.clone();
+            let t = r.troncons.get_mut(&a).expect("a");
+            match cas {
+                0 => t.verrou = true,
+                1 => t.classe = ClasseRoute::Route,
+                2 => t.nom = Some("Rue du Bac".into()),
+                3 => t.marquages = !t.marquages,
+                4 => t.voies = Some(2),
+                5 => t.sens_unique = true,
+                6 => {
+                    t.sens_unique = true;
+                    r.troncons.get_mut(&b).expect("b").sens_unique = true;
+                }
+                7 => r.noeuds.get_mut(&n).expect("n").regle = Some(RegleNoeud::Stop),
+                8 => r.noeuds.get_mut(&n).expect("n").rond_point_m = Some(6.),
+                9 => {
+                    r.tracer(ClasseRoute::Rue, &[[0., 0.], [0., 60.]], 1., &m())
+                        .expect("carrefour");
+                }
+                10 => {
+                    t.points = vec![[1., 0.]; MAX_POINTS];
+                    t.rayons = vec![0.; MAX_POINTS];
+                }
+                _ => t.surface = Some(crate::peinture::Surface::Gravier),
+            }
+            let avant = r.clone();
+            assert_eq!(r.fusionner_enchainements(None), (0, None), "cas {cas}");
+            assert_eq!(r, avant);
+        }
     }
 
     #[test]
