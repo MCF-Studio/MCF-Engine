@@ -7124,6 +7124,26 @@
        ]
       },
       {
+       "id": "mcf_prairie",
+       "nom": "Herbe de prairie",
+       "fichier": "props/07_Campagne_Nature/GroundCover/MCF/prairie.glb",
+       "mots": [
+        "mcf",
+        "création",
+        "nature"
+       ]
+      },
+      {
+       "id": "mcf_fleurie",
+       "nom": "Herbe fleurie",
+       "fichier": "props/07_Campagne_Nature/GroundCover/MCF/fleurie.glb",
+       "mots": [
+        "mcf",
+        "création",
+        "nature"
+       ]
+      },
+      {
        "id": "reeds_patch",
        "nom": "Roseaux (tapis)",
        "fichier": "props/07_Campagne_Nature/GroundCover/Reeds_Patch.glb",
@@ -7556,6 +7576,96 @@
         "tree",
         "tronc",
         "troncs"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "mcf_nature_12",
+     "nom": "Flore sous-marine",
+     "objets": [
+      {
+       "id": "mcf_corail",
+       "nom": "Corail branchu",
+       "fichier": "props/07_Campagne_Nature/Beach/Seaweed_Patch_MCF/corail.glb",
+       "mots": [
+        "mcf",
+        "création",
+        "nature",
+        "mer",
+        "océan",
+        "sous-marin"
+       ]
+      },
+      {
+       "id": "mcf_posidonie",
+       "nom": "Herbier de posidonie",
+       "fichier": "props/07_Campagne_Nature/Beach/Seaweed_Patch_MCF/posidonie.glb",
+       "mots": [
+        "mcf",
+        "création",
+        "nature",
+        "mer",
+        "océan",
+        "sous-marin"
+       ]
+      },
+      {
+       "id": "mcf_laminaire",
+       "nom": "Laminaire ondulée",
+       "fichier": "props/07_Campagne_Nature/Beach/Seaweed_Patch_MCF/laminaire.glb",
+       "mots": [
+        "mcf",
+        "création",
+        "nature",
+        "mer",
+        "océan",
+        "sous-marin"
+       ]
+      },
+      {
+       "id": "mcf_eponge",
+       "nom": "Éponges tubulaires",
+       "fichier": "props/07_Campagne_Nature/Beach/Seaweed_Patch_MCF/eponge.glb",
+       "mots": [
+        "mcf",
+        "création",
+        "nature",
+        "mer",
+        "océan",
+        "sous-marin"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "mcf_nature_13",
+     "nom": "Faune sous-marine",
+     "objets": [
+      {
+       "id": "mcf_oursin",
+       "nom": "Oursin",
+       "fichier": "mcf_creation/faune_marine/oursin.glb",
+       "mots": [
+        "mcf",
+        "création",
+        "nature",
+        "mer",
+        "océan",
+        "sous-marin"
+       ]
+      },
+      {
+       "id": "mcf_etoile_mer",
+       "nom": "Étoile de mer",
+       "fichier": "mcf_creation/faune_marine/etoile_mer.glb",
+       "mots": [
+        "mcf",
+        "création",
+        "nature",
+        "mer",
+        "océan",
+        "sous-marin"
        ]
       }
      ]
@@ -11194,6 +11304,16 @@
         "hoop",
         "panier",
         "sports"
+       ]
+      },
+      {
+       "id": "mcf_panier_basket",
+       "nom": "Panier de basket sur pied",
+       "fichier": "mcf_creation/accessoires/panier_basket.glb",
+       "mots": [
+        "mcf",
+        "création",
+        "accessoire"
        ]
       }
      ]
