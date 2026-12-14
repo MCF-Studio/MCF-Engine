@@ -206,6 +206,18 @@ impl Couche {
     }
 }
 
+/// Mesures groupées par journal (S2 c).
+pub const MESURES_PAR_JOURNAL: u32 = 300;
+
+/// Temps d'accroche cumulés depuis le dernier journal.
+#[derive(Default)]
+struct Mesure {
+    nombre: u32,
+    total_s: f64,
+    max_s: f64,
+    segments_max: usize,
+}
+
 /// Index des cibles de l'aimant, par partie de la carte.
 #[derive(Resource, Default)]
 pub struct IndexAccroche {
@@ -213,9 +225,35 @@ pub struct IndexAccroche {
     quartiers: Couche,
     paysage: Couche,
     electrique: Couche,
+    mesure: Mesure,
 }
 
 impl IndexAccroche {
+    /// Mesure S2 c : note le temps d'une accroche (index compris) ; une ligne `info!` toutes les
+    /// [`MESURES_PAR_JOURNAL`] accroches (moyenne, max, segments examinés au plus). Coût nul hors de l'aimant.
+    pub fn noter(&mut self, duree: std::time::Duration, segments: usize) {
+        let m = &mut self.mesure;
+        let s = duree.as_secs_f64();
+        m.nombre += 1;
+        m.total_s += s;
+        m.max_s = m.max_s.max(s);
+        m.segments_max = m.segments_max.max(segments);
+        if m.nombre >= MESURES_PAR_JOURNAL {
+            info!(
+                target: "mcf_editor::mesure_aimant",
+                "aimant : {} accroches, moyenne {:.3} ms, max {:.3} ms, segments examinés au plus {} \
+                 (index : {} segments de bâti, {} de quartiers)",
+                m.nombre,
+                m.total_s * 1000.0 / f64::from(m.nombre),
+                m.max_s * 1000.0,
+                m.segments_max,
+                self.bati.segments.len(),
+                self.quartiers.segments.len(),
+            );
+            self.mesure = Mesure::default();
+        }
+    }
+
     /// Remet à jour les couches dont la carte a changé.
     pub fn suivre(&mut self, carte: &Carte) {
         let r = carte.revisions;
