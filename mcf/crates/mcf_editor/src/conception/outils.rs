@@ -592,7 +592,14 @@ fn souris(
                     .and_then(|v| cameras.iter().find(|(x, ..)| **x == v))
                     .map(|(_, cam, gt)| (cam, gt));
                 let filtre = calques.filtre(origine);
+                let geste = if g.ecran[0].distance(g.ecran[1]) >= SEUIL_RECTANGLE_PX {
+                    "rectangle"
+                } else {
+                    "clic au sol"
+                };
+                let debut = std::time::Instant::now();
                 fin_rectangle(&mut projet, &mut edition, g, ajouter, cam, filtre);
+                journal_selection(geste, debut, &projet, &edition);
                 return;
             }
             appliquer_glisse(&mut projet, &edition, g, alt);
@@ -628,6 +635,8 @@ fn souris(
         projet.info(format!("Caméra 3D sur ({:.0} ; {:.0}).", p[0], p[1]));
     }
     let appui = boutons.just_pressed(MouseButton::Left);
+    // Mesure S1 c : le temps du clic compte le rayon vers le bâti et `selectionner`.
+    let debut = std::time::Instant::now();
     // Bâtiment visé au clic : en 3D, le rayon touche d'abord les murs et les toits, pas le sol derrière.
     let bat = if appui {
         batiment_sous_curseur(&mut projet.carte, p, h, vue, camera, curseur)
@@ -657,12 +666,14 @@ fn souris(
     let viseur = camera.zip(curseur).map(|((_, cam, gt), c)| (cam, gt, c));
     if appui && maj && edition.outil != Outil::Selection {
         selectionner(&mut projet, &mut edition, p, bat, viseur, false, filtre);
+        journal_selection("clic", debut, &projet, &edition);
         return;
     }
     match edition.outil {
         Outil::Selection => {
             if appui {
                 selectionner(&mut projet, &mut edition, p, bat, viseur, ctrl, filtre);
+                journal_selection("clic", debut, &projet, &edition);
             }
         }
         Outil::Marqueur => {
@@ -889,6 +900,26 @@ fn souris(
             }
         }
     }
+}
+
+/// Mesure S1 c (`mcf/docs/calques-editeur.md`) : temps brut d'un geste de sélection, en ms, avec la taille de la
+/// carte et le genre du résultat. Une ligne par geste (pas par image) : coût nul hors des clics.
+fn journal_selection(geste: &str, debut: std::time::Instant, projet: &Projet, edition: &Edition) {
+    let ms = debut.elapsed().as_secs_f64() * 1000.0;
+    let resultat = match &edition.selection {
+        Selection::Rien => "rien".to_owned(),
+        Selection::Batiments(v) => format!("{} bâtiment(s)", v.len()),
+        Selection::Objets(v) => format!("{} objet(s)", v.len()),
+        autre => format!("{autre:?}"),
+    };
+    let carte = &projet.carte;
+    info!(
+        target: "mcf_editor::mesure_selection",
+        "sélection {geste} : {ms:.3} ms → {resultat} (carte : {} bâtiments, {} objets, {} tronçons)",
+        carte.batiments.len(),
+        carte.decor.len(),
+        carte.reseau.troncons.len(),
+    );
 }
 
 /// Clic de sélection. `viseur` (caméra, transformée, curseur) permet d'attraper les poignées du tronçon
@@ -1243,6 +1274,7 @@ pub fn dessiner_pentes(
     mut dessus_3d: Gizmos<GizmosDessus>,
     mut dessus_plan: Gizmos<GizmosPlanDessus>,
     mut projet: ResMut<Projet>,
+    calques: Res<Calques>,
     mut cache: Local<Option<(mcf_carte::Revisions, Vec<Vec<Vec3>>)>>,
 ) {
     let revisions = projet.carte.revisions;
@@ -1280,14 +1312,18 @@ pub fn dessiner_pentes(
     let Some((_, traits)) = cache.as_ref() else {
         return;
     };
-    let mut dessus = Reperes {
-        d3: &mut dessus_3d,
-        plan: &mut dessus_plan,
-        y_plan: (projet.carte.manifeste.altitude_max_m + REPERES_PLAN_M - 1.0) as f32,
-    };
+    // Calques : les pentes sont des repères des routes (œil des routes de chaque vue).
+    let vu_plan = calques.visible(Categorie::Routes, Vue::Plan);
+    let vu_3d = calques.visible(Categorie::Routes, Vue::Perspective);
+    let y_plan = (projet.carte.manifeste.altitude_max_m + REPERES_PLAN_M - 1.0) as f32;
     let rouge = Color::srgb(0.95, 0.12, 0.1);
     for t in traits {
-        dessus.linestrip(t.iter().copied(), rouge);
+        if vu_plan {
+            dessus_plan.linestrip(t.iter().map(|p| p.with_y(y_plan)), rouge);
+        }
+        if vu_3d {
+            dessus_3d.linestrip(t.iter().copied(), rouge);
+        }
     }
 }
 
