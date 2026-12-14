@@ -1078,8 +1078,21 @@ fn souterrain_reglages(ui: &mut egui::Ui, edition: &mut Edition) {
         (edition.largeur_grotte, edition.hauteur_grotte) = edition.genre_souterrain.section_defaut();
     }
     ui.horizontal(|ui| {
-        ui.radio_value(&mut edition.souterrain_enterre, false, "Entrée au 1er point")
-            .on_hover_text("Le premier clic perce le terrain (pied de pente, trémie de tunnel).");
+        let tunnel = edition.genre_souterrain == mcf_carte::paysage::GenreSouterrain::Tunnel;
+        ui.radio_value(
+            &mut edition.souterrain_enterre,
+            false,
+            if tunnel {
+                "Entrée et sortie"
+            } else {
+                "Entrée au 1er point"
+            },
+        )
+        .on_hover_text(if tunnel {
+            "Placez le premier et le dernier point au pied de chaque versant."
+        } else {
+            "Le premier clic perce le terrain."
+        });
         ui.radio_value(&mut edition.souterrain_enterre, true, "Enterré")
             .on_hover_text("Aucune ouverture : la voûte suit le terrain à la profondeur choisie.");
     });

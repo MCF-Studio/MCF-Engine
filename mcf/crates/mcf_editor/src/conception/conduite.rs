@@ -86,10 +86,57 @@ impl Plugin for ConduitePlugin {
         super::vues_conduite::configurer(app);
         app.add_systems(
             Update,
-            (basculer, reglages, vent, transmission)
+            (
+                basculer,
+                reglages,
+                vent,
+                transmission,
+                couches_phares,
+                adapter_phares,
+            )
                 .chain()
                 .in_set(crate::moteur::CARTE),
         );
+    }
+}
+
+/// Compenser localement l’exposition plein jour sans surexposer le paysage à la sortie.
+fn adapter_phares(
+    conduite: Res<Conduite>,
+    cameras: Query<(&super::camera::Vue, &bevy::camera::Exposure)>,
+    mut voitures: Query<(&VehiculeSimule, &mut mcf_vehicule::rendu::GainPhares)>,
+) {
+    let Some(monde) = conduite.monde() else { return };
+    let Some((_, exposition)) = cameras
+        .iter()
+        .find(|(vue, _)| **vue == super::camera::Vue::Perspective)
+    else {
+        return;
+    };
+    for (v, mut gain) in &mut voitures {
+        let o = v.0.origine().as_dvec3();
+        let profondeur = monde.hauteur([o.x, o.z]) - o.y;
+        let facteur = if profondeur > 0.
+            && monde
+                .sol_sous([o.x, o.y + 1., o.z], 3.)
+                .is_some_and(|sol| matches!(sol.source, mcf_monde::SourceSol::Grotte(_)))
+        {
+            (profondeur as f32 / 6.).clamp(0., 1.)
+        } else {
+            0.
+        };
+        gain.0 = ((exposition.ev100 - 7.).clamp(0., 8.) * facteur).exp2();
+    }
+}
+
+fn couches_phares(mut commandes: Commands, phares: Query<Entity, Added<mcf_vehicule::rendu::PhareLumiere>>) {
+    for e in &phares {
+        commandes
+            .entity(e)
+            .insert(bevy::camera::visibility::RenderLayers::from_layers(&[
+                0,
+                super::COUCHE_3D,
+            ]));
     }
 }
 
@@ -297,6 +344,7 @@ pub(super) fn basculer(
             .spawn((
                 Name::new(nom.clone()),
                 VoitureEssai,
+                mcf_vehicule::rendu::GainPhares(1.),
                 VehiculeSimule::nouveau(fiche, origine, rotation),
                 PiloteLocal,
                 VehiculeAuto,
@@ -372,13 +420,17 @@ fn reglages(
     }
     if touches.just_pressed(KeyCode::KeyR) {
         let o = v.0.origine();
+        let sol = monde
+            .sol_sous([o.x as f64, o.y as f64 + 1., o.z as f64], 5.)
+            .filter(|s| matches!(s.source, mcf_monde::SourceSol::Grotte(_)))
+            .map_or_else(|| hauteur(monde, o.x, o.z), |s| s.y as f32);
         let cap = v.0.avant();
         let lacet = ops::atan2(-cap.x, -cap.z);
         let fiche = Arc::clone(&v.0.fiche);
         let ancien = v.0.transmission.clone();
         v.0 = Vehicule::nouveau(
             fiche,
-            Vec3::new(o.x, hauteur(monde, o.x, o.z) + POSE_M, o.z),
+            Vec3::new(o.x, sol + POSE_M, o.z),
             Quat::from_rotation_y(lacet),
         );
         v.0.transmission.rapport = ancien.rapport.max(1);

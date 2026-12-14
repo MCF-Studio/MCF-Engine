@@ -29,6 +29,12 @@
 | 9 | Production : pipeline d'assets, packaging, launcher | ⬜ |
 | 10 | **Transition du jeu** Godot → MCF Engine | ⬜ |
 
+**Tunnels routiers (2026-12-14)** — Portails ouverts, terrain découpé selon la voûte, collisions,
+suivi caméra, béton et chaussée en asphalte. Les phares utilisent les optiques du modèle si les points
+d’attache manquent. Contrôle hors écran sur une colline d’essai avec l’Aurex, comparaison à position
+identique feux éteints et feux de route. Tests de traversée dans les deux sens, de conservation du terrain
+sur la montagne et de relecture des profils. Procédure dans [le guide de l’éditeur](mcf/README.md).
+
 Documents de référence :
 - **Banque centrale de Tolosa (2026-12-06, Codex, intégrée par Engine)** : bâtiment original 64 × 44 m, quatre
   niveaux à −12 / −6 / 0 / +7 m, trois escaliers en U, collisions séparées, 83 658 triangles visuels. Fiche au

@@ -807,6 +807,8 @@ fn preparer(mut commands: Commands, mut milieux: ResMut<Assets<ScatteringMedium>
         Name::new("Soleil"),
         // Soleil fixe, sauf quand le cycle jour / nuit est actif (`heure`).
         heure::SoleilEditeur,
+        // La voûte et le relief sont sur la couche 3D. Ils doivent aussi projeter leur ombre.
+        bevy::camera::visibility::RenderLayers::from_layers(&[0, COUCHE_3D]),
         DirectionalLight {
             illuminance: lux::RAW_SUNLIGHT,
             shadow_maps_enabled: true,

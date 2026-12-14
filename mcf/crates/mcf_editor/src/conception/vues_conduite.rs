@@ -124,14 +124,32 @@ fn coupe(a: P2, b: P2, c: P2, d: P2) -> Option<f64> {
 }
 
 /// Sol et bâti de la carte (la voiture d'essai, elle, traverse encore les bâtiments).
-struct SolCarte<'a>(&'a Monde, Option<&'a Bati>);
+struct SolCarte<'a>(&'a Monde, Option<&'a Bati>, f32);
 
 impl Obstacle for SolCarte<'_> {
     fn lancer(&self, de: Vec3, vers: Vec3) -> Option<f32> {
-        self.1.and_then(|b| b.lancer(de, vers))
+        let bati = self.1.and_then(|b| b.lancer(de, vers));
+        let paroi = self
+            .0
+            .rayon(
+                de.as_dvec3().to_array(),
+                (vers - de).as_dvec3().to_array(),
+                1.,
+                mcf_monde::Roles::TOUS,
+            )
+            .map(|impact| impact.t as f32);
+        bati.into_iter().chain(paroi).min_by(f32::total_cmp)
     }
     fn hauteur_sol(&self, x: f32, z: f32) -> Option<f32> {
-        Some(self.0.hauteur([f64::from(x), f64::from(z)]) as f32)
+        // Interroger le niveau du véhicule avant de relever la caméra. Le rayon
+        // depuis la cible arrête ensuite le bras de caméra contre la voûte.
+        let p = [f64::from(x), f64::from(self.2) + 1.5, f64::from(z)];
+        if let Some(sol) = self.0.sol_sous(p, 8.)
+            && matches!(sol.source, mcf_monde::SourceSol::Grotte(_))
+        {
+            return Some(sol.y as f32);
+        }
+        Some(self.0.hauteur([p[0], p[2]]) as f32)
     }
 }
 
@@ -257,9 +275,12 @@ pub(super) fn piloter(
         vues.bati = Some(Bati::de(&projet.carte, m));
     }
     let t = match monde {
-        Some(m) => vues
-            .etat
-            .avancer(&pose, &entrees, dt, &SolCarte(m, vues.bati.as_ref())),
+        Some(m) => vues.etat.avancer(
+            &pose,
+            &entrees,
+            dt,
+            &SolCarte(m, vues.bati.as_ref(), pose.position.y),
+        ),
         None => vues
             .etat
             .avancer(&pose, &entrees, dt, &mcf_core::vues::SansObstacle),
@@ -285,6 +306,68 @@ pub(super) fn configurer(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn traverser_le_tunnel_dans_les_deux_sens_et_rester_sur_la_montagne() {
+        use mcf_carte::{Carte, Manifeste, paysage::GenreSouterrain};
+        let mut c = Carte::nouvelle(Manifeste::nouveau("tunnel", 256.)).expect("carte");
+        for z in 0..c.relief.nz {
+            for x in 0..c.relief.nx {
+                let p = c.relief.position(x, z);
+                c.relief.h[z * c.relief.nx + x] = (32. - p[1].abs()).clamp(0., 15.) as f32;
+            }
+        }
+        c.creuser_grotte(
+            &[[0., -36.], [0., 0.], [0., 36.]],
+            GenreSouterrain::Tunnel,
+            (10., 6.),
+            None,
+        )
+        .expect("tunnel");
+        let m = Monde::depuis_carte(&mut c, &mcf_monde::Options::default()).expect("monde");
+        let sous = SolCarte(&m, None, 0.);
+        let cible = Vec3::Y * 1.5;
+        let haut = mcf_monde::rendu::oeil_promenade(c.derive(), cible, cible + Vec3::Y * 12.);
+        assert!((5.5..6.).contains(&haut.y));
+        let dehors = cible + Vec3::Z * 40.;
+        assert_eq!(
+            mcf_monde::rendu::oeil_promenade(c.derive(), cible, dehors),
+            dehors
+        );
+        for sens in [-1., 1.] {
+            let mut vues = EtatVues::nouveau(Contexte::Vehicule);
+            vues.choisir(Vue::Moyenne);
+            for i in -48..=48 {
+                let z = i as f32 * sens;
+                let pose = PoseCible {
+                    position: Vec3::Z * z,
+                    rotation: if sens < 0. {
+                        Quat::IDENTITY
+                    } else {
+                        Quat::from_rotation_y(std::f32::consts::PI)
+                    },
+                    gabarit: Gabarit::Vehicule {
+                        dimensions: Vec3::new(1.9, 1.5, 4.5),
+                        siege: None,
+                    },
+                };
+                let camera = vues.avancer(&pose, &EntreesVue::default(), 1. / 60., &sous);
+                assert!((0.3..6.).contains(&camera.translation.y), "z={z} : {camera:?}");
+                assert!((z - camera.translation.z) * sens > 2., "caméra bloquée à {z}");
+                let roue = m
+                    .rayon([0., 0.6, z as f64], [0., -1., 0.], 1., mcf_monde::Roles::ROUES)
+                    .expect("roue");
+                assert!(roue.point[1].abs() < 1e-6);
+            }
+        }
+        assert_eq!(SolCarte(&m, None, 15.).hauteur_sol(0., 0.), Some(15.));
+        assert!(sous.lancer(Vec3::Y, Vec3::Y * 10.).is_some());
+        assert!(
+            sous.lancer(Vec3::Y - Vec3::Z * 40., Vec3::Y + Vec3::Z * 40.)
+                .is_none()
+        );
+        assert!(!m.terrain_troue([0., 37.]) && !m.terrain_troue([5.1, 31.]));
+    }
 
     fn cube() -> Bati {
         let empreintes = vec![vec![[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]];

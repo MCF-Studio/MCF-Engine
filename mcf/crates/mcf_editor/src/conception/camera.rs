@@ -432,7 +432,17 @@ fn naviguer_libre(
     let mut sol = |p: Vec3| -> f32 {
         let q = [f64::from(p.x), f64::from(p.z)];
         if carte.manifeste.contient(q) {
-            carte.derive().terrain.hauteur(q) as f32
+            let d = carte.derive();
+            let y = f64::from(p.y);
+            d.grottes
+                .values()
+                .filter(|g| g.genre == mcf_carte::paysage::GenreSouterrain::Tunnel)
+                .filter_map(|g| {
+                    let (ecart, sol) = g.proche(q)?;
+                    (ecart <= g.demi_largeur && y >= sol - 0.3 && y < sol + g.voute(ecart)).then_some(sol)
+                })
+                .max_by(f64::total_cmp)
+                .unwrap_or_else(|| d.terrain.hauteur(q)) as f32
         } else {
             0.0
         }
@@ -607,7 +617,13 @@ fn appliquer(
                     continue;
                 }
                 let cible = orbite.cible + Vec3::Y * orbite.elevation;
-                *t = Transform::from_translation(oeil(&orbite)).looking_at(cible, Vec3::Y);
+                let mut position = oeil(&orbite);
+                if edition.promenade
+                    && let Some(d) = projet.carte.derive_a_jour()
+                {
+                    position = mcf_monde::rendu::oeil_promenade(d, cible, position);
+                }
+                *t = Transform::from_translation(position).looking_at(cible, Vec3::Y);
             }
         }
     }

@@ -1454,7 +1454,7 @@ impl Carte {
     }
 
     /// Creuse une grotte ou un autre ouvrage souterrain. Sans `profondeur`, l'entrée est au premier point (sols
-    /// proposés d'après le terrain final, 3 m de roche ensuite) ; avec, l'ouvrage est enterré sur toute sa longueur,
+    /// proposés selon le terrain, sortie au dernier point pour les tunnels) ; avec, l'ouvrage est enterré,
     /// voûte à `profondeur` mètres sous le terrain.
     pub fn creuser_grotte(
         &mut self,
@@ -1467,6 +1467,7 @@ impl Carte {
         let m = self.manifeste.clone();
         let terrain = &self.derive().terrain;
         let sols = match profondeur {
+            None if genre == paysage::GenreSouterrain::Tunnel => paysage::sols_tunnel(&points, terrain),
             None => paysage::proposer_sols(&points, terrain, hauteur_m, &m),
             Some(p) => paysage::sols_enterres(&points, terrain, hauteur_m, p, &m),
         };

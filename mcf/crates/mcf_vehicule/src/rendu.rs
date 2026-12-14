@@ -23,7 +23,7 @@ pub struct RoueVisuelle(pub usize);
 /// au centre de la roue), collision `<nom>-col`. Les noms `…Roue_FL|FR|RL|RR` sont aussi acceptés (deux essieux).
 /// Feux (section 4) : maillages `CLIGNOTANT_*`, `PHARE_*`, `FEU_*`, allumés selon [`Feux`] ; couleur allumée =
 /// émissif du modèle, luminance = celle d'un feu réel ([`RoleFeu::luminance_cd_m2`]). Lumière des phares : spots
-/// sur `SOCK_LUMIERE_PHARE_<G|D|CENTRE>`.
+/// sur `SOCK_LUMIERE_PHARE_<G|D|CENTRE>`, à défaut au centre du maillage de chaque optique.
 ///
 /// La position des roues vient de la fiche (la vérité de la physique) ; un écart avec le modèle de plus de
 /// 3 cm est signalé dans le journal.
@@ -46,6 +46,10 @@ pub struct FeuVisuel {
     eteint: Handle<StandardMaterial>,
     etat: bool,
 }
+
+/// Compensation d’exposition des phares, appliquée par le rendu aux véhicules sous abri.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct GainPhares(pub f32);
 
 /// Lumière réelle d'un phare (spot).
 #[derive(Component, Debug, Clone, Copy)]
@@ -103,6 +107,7 @@ fn construire(
     >,
     enfants: Query<&Children>,
     noeuds: Query<(&Name, &GlobalTransform)>,
+    volumes: Query<(&bevy::camera::primitives::Aabb, &GlobalTransform)>,
     materiaux_q: Query<&MeshMaterial3d<StandardMaterial>>,
     mut materiaux: ResMut<Assets<StandardMaterial>>,
     mut cache: ResMut<MateriauxFeux>,
@@ -125,6 +130,45 @@ fn construire(
         attente.remove(&racine);
 
         let inverse = gt_racine.affine().inverse();
+        // L'Aurex possède les optiques mais aucun point d'attache de lumière. Le repère du
+        // modèle peut être tourné : placer les deux faisceaux dans celui du véhicule (avant −Z).
+        for (socket, optique) in [
+            ("SOCK_LUMIERE_PHARE_G", "PHARE_G"),
+            ("SOCK_LUMIERE_PHARE_D", "PHARE_D"),
+            ("SOCK_LUMIERE_PHARE_CENTRE", "PHARE_CENTRE"),
+        ] {
+            let chercher = |nom: &str| {
+                descendants
+                    .iter()
+                    .copied()
+                    .find(|&e| noeuds.get(e).is_ok_and(|(n, _)| n.as_str() == nom))
+            };
+            let position = chercher(socket)
+                .and_then(|e| noeuds.get(e).ok())
+                .map(|(_, gt)| inverse.transform_point3(gt.translation()))
+                .or_else(|| {
+                    let e = chercher(optique)?;
+                    std::iter::once(e)
+                        .chain(enfants.iter_descendants(e))
+                        .find_map(|m| {
+                            let (volume, gt) = volumes.get(m).ok()?;
+                            Some((inverse * gt.affine()).transform_point3(volume.center.into()))
+                        })
+                });
+            if let Some(position) = position {
+                commandes.spawn((
+                    PhareLumiere { vehicule: racine },
+                    SpotLight {
+                        color: Color::srgb(1.0, 0.95, 0.88),
+                        shadow_maps_enabled: false,
+                        ..default()
+                    },
+                    Transform::from_translation(position),
+                    Visibility::Hidden,
+                    ChildOf(racine),
+                ));
+            }
+        }
         let mut trouvees = vec![false; v.0.roues.len()];
         for e in descendants {
             let Ok((nom, gt)) = noeuds.get(e) else { continue };
@@ -154,23 +198,6 @@ fn construire(
                         },
                     ));
                 }
-                continue;
-            }
-            if matches!(
-                nom.as_str(),
-                "SOCK_LUMIERE_PHARE_G" | "SOCK_LUMIERE_PHARE_D" | "SOCK_LUMIERE_PHARE_CENTRE"
-            ) {
-                commandes.spawn((
-                    PhareLumiere { vehicule: racine },
-                    SpotLight {
-                        color: Color::srgb(1.0, 0.95, 0.88),
-                        shadow_maps_enabled: false,
-                        ..default()
-                    },
-                    Transform::default(),
-                    Visibility::Hidden,
-                    ChildOf(e),
-                ));
                 continue;
             }
             let Some((essieu, cote)) = roue_du_nom(nom) else {
@@ -259,6 +286,7 @@ fn materiaux_feu(
 fn allumer_feux(
     temps: Res<Time>,
     vehicules: Query<&Feux>,
+    gains: Query<&GainPhares>,
     mut feux: Query<(&mut FeuVisuel, &mut MeshMaterial3d<StandardMaterial>)>,
     mut phares: Query<(&PhareLumiere, &mut SpotLight, &mut Visibility, &mut Transform)>,
 ) {
@@ -292,7 +320,8 @@ fn allumer_feux(
         };
         visible.set_if_neq(Visibility::Inherited);
         // Puissance d'une source ponctuelle équivalente (lm) = 4π × intensité dans l'axe (cd).
-        let intensite = 4.0 * std::f32::consts::PI * cd;
+        let gain = gains.get(phare.vehicule).map_or(1., |g| g.0);
+        let intensite = 4.0 * std::f32::consts::PI * cd * gain;
         if spot.intensity != intensite {
             spot.intensity = intensite;
             spot.range = portee;
@@ -324,7 +353,58 @@ fn placer_roues(
 
 #[cfg(test)]
 mod tests {
-    use super::roue_du_nom;
+    use super::*;
+
+    #[test]
+    fn deux_faisceaux_avec_et_sans_point_d_attache() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<MateriauxFeux>()
+            .add_systems(Update, (construire, allumer_feux).chain());
+        let fiche = crate::Fiche::lire(crate::fiche::BERLINE.as_bytes()).expect("berline");
+        let monde = app.world_mut();
+        let auto = monde
+            .spawn((
+                VehiculeAuto,
+                VehiculeSimule::nouveau(fiche.into(), Vec3::ZERO, Quat::IDENTITY),
+            ))
+            .id();
+        monde.spawn((Name::new("ROUE_1_G"), Transform::default(), ChildOf(auto)));
+        for cote in ["PHARE_G", "PHARE_D"] {
+            let feu = monde
+                .spawn((Name::new(cote), Transform::default(), ChildOf(auto)))
+                .id();
+            monde.spawn((
+                bevy::camera::primitives::Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
+                Transform::default(),
+                ChildOf(feu),
+            ));
+        }
+        monde.spawn((
+            Name::new("SOCK_LUMIERE_PHARE_G"),
+            Transform::default(),
+            ChildOf(auto),
+        ));
+        monde.get_mut::<Feux>(auto).expect("feux").phares = Phares::Codes;
+        app.update();
+        app.update();
+        let monde = app.world_mut();
+        let mut spots = monde.query::<(&SpotLight, &Transform, &Visibility)>();
+        let positions: Vec<_> = spots
+            .iter(monde)
+            .map(|(spot, t, v)| {
+                assert_eq!(*v, Visibility::Inherited);
+                assert!(spot.intensity > 0.0 && t.forward().y < 0.0);
+                t.translation
+            })
+            .collect();
+        assert_eq!(positions.len(), 2);
+        assert!(positions.contains(&Vec3::ZERO) && positions.contains(&Vec3::splat(0.5)));
+        monde.get_mut::<Feux>(auto).expect("feux").phares = Phares::Eteints;
+        app.update();
+        assert!(spots.iter(app.world()).all(|(_, _, v)| *v == Visibility::Hidden));
+    }
 
     #[test]
     fn noms_de_roues() {

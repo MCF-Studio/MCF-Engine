@@ -139,6 +139,17 @@ Le choix **Jointifs** colle les boîtes ; **Espacés** permet de saisir l'espace
 (de 0 à 1 000 m). L'aperçu et le nombre d'éléments se recalculent immédiatement.
 Au plus 500 objets par ligne ; **Ctrl+Z** annule toute la ligne, **Échap** abandonne le trait puis quitte l'outil.
 
+### Traverser une montagne
+
+Dans **Souterrains**, choisir **Tunnel** et **Entrée et sortie**. Placer les deux extrémités au pied des
+versants, sur les raccords de chaussée. Le sol relie leurs altitudes à pente constante. Le mode **Enterré**
+garde le tracé sous terre. Sur une ancienne carte, le chargement reconnaît le profil automatique des grottes
+à la précision du relief. Si le profil a été réglé à la main, utiliser **Sortie au dernier point** dans
+l’inspecteur pour ramener ce point à la surface.
+
+En conduite, **L** passe des phares éteints aux codes puis aux feux de route. **R** remet le véhicule sur
+ses roues au niveau de la chaussée du tunnel.
+
 ### Enseignes et paysage
 
 Sélectionner une supérette dans **Bâti / Ajuster** : l'inspecteur propose **Enseigne du commerce**, des modèles,
