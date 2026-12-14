@@ -1,0 +1,312 @@
+//! Aimant géométrique (lot S2, `mcf/docs/aimant-editeur.md`) : un point posé ou glissé saute sur la géométrie proche
+//! de la carte. Priorité **sommet > intersection > segment** ; sinon le point reste libre.
+//!
+//! Calcul en `f64`, Rust pur, ordre de parcours fixe (couches dans un ordre fixe, objets par identifiant croissant,
+//! segments dans l'ordre du tracé) : le résultat est identique au bit près d'une machine à l'autre. Les égalités
+//! de distance gardent le premier candidat trouvé.
+//!
+//! Index : un segment = un élément de la grille `mcf_carte::grille` (cases de [`COTE_CASE_M`]). Une couche est refaite
+//! seulement quand la révision de sa partie de la carte change.
+
+use bevy::prelude::*;
+use mcf_carte::{
+    Carte,
+    grille::{Boite, Grille},
+};
+use mcf_geo::{P2, polygone};
+
+use super::calques::Categorie;
+
+/// Côté d'une case de l'index (m).
+pub const COTE_CASE_M: f64 = 64.0;
+/// Tolérance par défaut, en pixels à l'écran.
+pub const TOLERANCE_PX: f32 = 10.0;
+
+/// Genre d'accroche, par priorité décroissante.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Genre {
+    /// Sommet d'un polygone ou d'une polyligne.
+    Sommet,
+    /// Croisement de deux segments.
+    Intersection,
+    /// Point le plus proche sur un segment.
+    Segment,
+}
+
+/// Point accroché.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Accroche {
+    /// Point sur la géométrie.
+    pub point: P2,
+    /// Ce qui a attiré le point.
+    pub genre: Genre,
+}
+
+/// Point de `[a, b]` le plus proche de `p`.
+fn projeter(p: P2, a: P2, b: P2) -> P2 {
+    let ab = [b[0] - a[0], b[1] - a[1]];
+    let l2 = ab[0] * ab[0] + ab[1] * ab[1];
+    if l2 <= 1e-18 {
+        return a;
+    }
+    let t = (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / l2).clamp(0.0, 1.0);
+    [a[0] + ab[0] * t, a[1] + ab[1] * t]
+}
+
+/// Accroche de `p` aux segments donnés, à `tolerance_m` près. Fonction pure.
+pub fn accrocher(p: P2, segments: &[[P2; 2]], tolerance_m: f64) -> Option<Accroche> {
+    if tolerance_m.is_nan() || tolerance_m <= 0.0 || !p[0].is_finite() || !p[1].is_finite() {
+        return None;
+    }
+    let plus_proche = |points: &mut dyn Iterator<Item = P2>| -> Option<P2> {
+        let mut meilleur: Option<(f64, P2)> = None;
+        for q in points {
+            let d = mcf_geo::distance(p, q);
+            if d <= tolerance_m && meilleur.is_none_or(|(m, _)| d < m) {
+                meilleur = Some((d, q));
+            }
+        }
+        meilleur.map(|(_, q)| q)
+    };
+    // 1. Sommets (les deux bouts de chaque segment).
+    if let Some(q) = plus_proche(&mut segments.iter().flat_map(|s| [s[0], s[1]])) {
+        return Some(Accroche {
+            point: q,
+            genre: Genre::Sommet,
+        });
+    }
+    // Segments à portée : les seuls qui comptent pour l'intersection et la projection.
+    let proches: Vec<[P2; 2]> = segments
+        .iter()
+        .copied()
+        .filter(|s| mcf_geo::distance_segment(p, s[0], s[1]) <= tolerance_m)
+        .collect();
+    // 2. Intersections entre segments à portée.
+    let mut croisements = proches.iter().enumerate().flat_map(|(i, s)| {
+        proches[i + 1..]
+            .iter()
+            .filter_map(move |t| polygone::intersection_segments(s[0], s[1], t[0], t[1]).map(|(q, _)| q))
+    });
+    if let Some(q) = plus_proche(&mut croisements) {
+        return Some(Accroche {
+            point: q,
+            genre: Genre::Intersection,
+        });
+    }
+    // 3. Point le plus proche sur un segment.
+    plus_proche(&mut proches.iter().map(|s| projeter(p, s[0], s[1]))).map(|q| Accroche {
+        point: q,
+        genre: Genre::Segment,
+    })
+}
+
+/// Segments d'une partie de la carte, indexés.
+struct Couche {
+    revision: Option<u64>,
+    segments: Vec<[P2; 2]>,
+    grille: Grille,
+}
+
+impl Default for Couche {
+    fn default() -> Self {
+        Self {
+            revision: None,
+            segments: Vec::new(),
+            grille: Grille::new(COTE_CASE_M),
+        }
+    }
+}
+
+/// Ajoute les segments d'une polyligne (fermée : polygone).
+fn ajouter_ligne(segments: &mut Vec<[P2; 2]>, points: &[P2], fermee: bool) {
+    let n = points.len();
+    if n < 2 {
+        return;
+    }
+    segments.extend(points.windows(2).map(|w| [w[0], w[1]]));
+    if fermee && n >= 3 {
+        segments.push([points[n - 1], points[0]]);
+    }
+}
+
+impl Couche {
+    /// Refait la couche si sa révision a changé.
+    fn suivre(&mut self, revision: u64, remplir: impl FnOnce(&mut Vec<[P2; 2]>)) {
+        if self.revision == Some(revision) {
+            return;
+        }
+        let mut segments = Vec::new();
+        remplir(&mut segments);
+        let mut grille = Grille::new(COTE_CASE_M);
+        for s in &segments {
+            grille.ajouter(mcf_carte::grille::boite(s));
+        }
+        *self = Self {
+            revision: Some(revision),
+            segments,
+            grille,
+        };
+    }
+
+    fn autour(&self, b: &Boite, sortie: &mut Vec<[P2; 2]>) {
+        sortie.extend(
+            self.grille
+                .proches(b)
+                .into_iter()
+                .map(|i| self.segments[i as usize]),
+        );
+    }
+}
+
+/// Index des cibles de l'aimant, par partie de la carte.
+#[derive(Resource, Default)]
+pub struct IndexAccroche {
+    bati: Couche,
+    quartiers: Couche,
+    paysage: Couche,
+    electrique: Couche,
+}
+
+impl IndexAccroche {
+    /// Remet à jour les couches dont la carte a changé.
+    pub fn suivre(&mut self, carte: &Carte) {
+        let r = carte.revisions;
+        self.bati.suivre(r.batiments, |s| {
+            for b in carte.batiments.values() {
+                ajouter_ligne(s, &b.empreinte, true);
+            }
+        });
+        self.quartiers.suivre(r.quartiers, |s| {
+            for z in carte.quartiers.zones.values() {
+                ajouter_ligne(s, &z.polygone, true);
+            }
+        });
+        self.paysage.suivre(r.paysage, |s| {
+            for riviere in carte.paysage.rivieres.values() {
+                ajouter_ligne(s, &riviere.points, false);
+            }
+            for grotte in carte.paysage.grottes.values() {
+                ajouter_ligne(s, &grotte.points, false);
+            }
+        });
+        self.electrique.suivre(r.reseau, |s| {
+            for l in carte.reseau.lignes_electriques.values() {
+                ajouter_ligne(s, &l.points, false);
+            }
+        });
+    }
+
+    /// Segments à moins de `tolerance_m` de `p` (boîte), dans les catégories `visible` (œil ouvert dans la vue du geste).
+    /// Ordre fixe.
+    pub fn segments_autour(
+        &self,
+        p: P2,
+        tolerance_m: f64,
+        visible: impl Fn(Categorie) -> bool,
+    ) -> Vec<[P2; 2]> {
+        let b = [
+            [p[0] - tolerance_m, p[1] - tolerance_m],
+            [p[0] + tolerance_m, p[1] + tolerance_m],
+        ];
+        let mut v = Vec::new();
+        for (categorie, couche) in [
+            (Categorie::Bati, &self.bati),
+            (Categorie::Quartiers, &self.quartiers),
+            (Categorie::Rivieres, &self.paysage),
+            (Categorie::ReseauElectrique, &self.electrique),
+        ] {
+            if visible(categorie) {
+                couche.autour(&b, &mut v);
+            }
+        }
+        v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CARRE: [[P2; 2]; 4] = [
+        [[0.0, 0.0], [10.0, 0.0]],
+        [[10.0, 0.0], [10.0, 10.0]],
+        [[10.0, 10.0], [0.0, 10.0]],
+        [[0.0, 10.0], [0.0, 0.0]],
+    ];
+
+    #[test]
+    fn sommet_avant_segment() {
+        let a = accrocher([9.5, 0.4], &CARRE, 1.0).expect("accroche");
+        assert_eq!(a.genre, Genre::Sommet);
+        assert_eq!(a.point, [10.0, 0.0]);
+    }
+
+    #[test]
+    fn segment_si_aucun_sommet_a_portee() {
+        let a = accrocher([5.0, 0.6], &CARRE, 1.0).expect("accroche");
+        assert_eq!(a.genre, Genre::Segment);
+        assert_eq!(a.point, [5.0, 0.0]);
+    }
+
+    #[test]
+    fn intersection_avant_segment() {
+        let croix = [[[-5.0, 0.0], [5.0, 0.0]], [[0.0, -5.0], [0.0, 5.0]]];
+        let a = accrocher([0.3, 0.2], &croix, 1.0).expect("accroche");
+        assert_eq!(a.genre, Genre::Intersection);
+        assert!(mcf_geo::distance(a.point, [0.0, 0.0]) < 1e-12);
+    }
+
+    #[test]
+    fn libre_hors_tolerance() {
+        assert_eq!(accrocher([5.0, 5.0], &CARRE, 1.0), None);
+        assert_eq!(accrocher([5.0, 0.5], &CARRE, 0.0), None);
+        assert_eq!(accrocher([f64::NAN, 0.0], &CARRE, 1.0), None);
+        assert_eq!(accrocher([5.0, 0.5], &[], 1.0), None);
+    }
+
+    #[test]
+    fn egalite_garde_le_premier() {
+        // Deux sommets à la même distance : le premier dans l'ordre gagne, toujours.
+        let deux = [[[0.0, 0.0], [0.0, 20.0]], [[2.0, 0.0], [2.0, 20.0]]];
+        for _ in 0..3 {
+            let a = accrocher([1.0, 0.0], &deux, 1.5).expect("accroche");
+            assert_eq!(a.point, [0.0, 0.0]);
+        }
+    }
+
+    #[test]
+    fn segment_degenere_sans_panique() {
+        let a = accrocher([0.2, 0.0], &[[[0.0, 0.0], [0.0, 0.0]]], 1.0).expect("accroche");
+        assert_eq!(a.point, [0.0, 0.0]);
+    }
+
+    #[test]
+    fn polygone_ferme_par_son_dernier_bord() {
+        let mut s = Vec::new();
+        ajouter_ligne(&mut s, &[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], true);
+        assert_eq!(s.len(), 3);
+        assert_eq!(s[2], [[10.0, 10.0], [0.0, 0.0]]);
+        let mut o = Vec::new();
+        ajouter_ligne(&mut o, &[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], false);
+        assert_eq!(o.len(), 2);
+        ajouter_ligne(&mut o, &[[1.0, 1.0]], true);
+        assert_eq!(o.len(), 2);
+    }
+
+    #[test]
+    fn index_suit_la_carte_et_le_calque() {
+        let mut couche = Couche::default();
+        couche.suivre(1, |s| {
+            ajouter_ligne(s, &[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], true)
+        });
+        let mut v = Vec::new();
+        couche.autour(&[[9.0, -1.0], [11.0, 1.0]], &mut v);
+        assert_eq!(v.len(), 2);
+        // Même révision : rien n'est refait.
+        couche.suivre(1, |_| panic!("ne doit pas être refait"));
+        // Loin de tout : aucun segment.
+        let mut loin = Vec::new();
+        couche.autour(&[[500.0, 500.0], [501.0, 501.0]], &mut loin);
+        assert!(loin.is_empty());
+    }
+}
