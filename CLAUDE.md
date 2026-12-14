@@ -35,5 +35,9 @@ honnêtes, même mauvais.
 
 ## Méthode
 - Petites étapes testées, un commit par étape, mettre à jour l'état dans `ROADMAP.md`.
-- Branches de travail → PR vers `main`. Synchro Bevy : procédure de la phase 0 dans `ROADMAP.md`.
+- Commit direct sur `main` (décision d'Aroun, 2026-12-14, E10) : la CI (`mcf-ci.yml`) part seulement à la main
+  (`workflow_dispatch`) ou sur un tag `prod-*`, que Boss pose ; le fuzz, à la main seulement. Avant chaque commit :
+  `cargo fmt --check` puis `cargo clippy -p <crate> --all-targets -j 4 -- -D warnings`, lancés dans `mcf/`, après
+  avoir demandé le créneau PC à Boss. Interdits : push forcé, tag `prod-*`, build release local.
+- Synchro Bevy : procédure de la phase 0 dans `ROADMAP.md`.
 - Ne cocher ✅ une phase qu'avec la preuve de son critère de fin.
