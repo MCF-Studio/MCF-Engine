@@ -172,6 +172,15 @@ pub fn apercu(edition: &Edition, alt: bool) -> Option<Transformation> {
     transformation(&edition.glisse?, &edition.aimant, alt)
 }
 
+/// Déplacement au sol d'un geste : l'accroche géométrique (S2 b, `Glisse::accroche`) passe avant les crans ; jamais
+/// avec Alt ni aimant coupé.
+pub fn deplacement_glisse(g: &Glisse, aimant: &Aimant, alt: bool) -> P2 {
+    match g.accroche {
+        Some(a) if !aimant.libre(alt) => a,
+        _ => aimant.deplacement([g.actuel[0] - g.depart[0], g.actuel[1] - g.depart[1]], alt),
+    }
+}
+
 /// Transformation décrite par un geste sur des bâtiments ou le gizmo, accrochée par `aimant` (Alt : sans crans).
 /// Tant que le curseur n'a pas quitté le seuil de départ (`Glisse::bouge`), le geste est un clic : transformation
 /// nulle, à l'aperçu comme au relâchement.
@@ -186,7 +195,7 @@ pub fn transformation(g: &Glisse, aimant: &Aimant, alt: bool) -> Option<Transfor
             _ => None,
         };
     }
-    let d = aimant.deplacement([g.actuel[0] - g.depart[0], g.actuel[1] - g.depart[1]], alt);
+    let d = deplacement_glisse(g, aimant, alt);
     let s = match g.cible {
         CibleGlisse::Batiments => return Some(Transformation::deplacement(d)),
         CibleGlisse::Gizmo(s) => s,
@@ -620,6 +629,7 @@ mod tests {
             ecran: [Vec2::ZERO; 2],
             cible: CibleGlisse::Gizmo(saisie(Poignee::Cap)),
             bouge: true,
+            accroche: None,
         }
     }
 
@@ -662,6 +672,7 @@ mod tests {
                 ..saisie(Poignee::AxeY)
             }),
             bouge: true,
+            accroche: None,
         };
         let aimant = Aimant::default();
         let libre = transformation(&g, &aimant, true).expect("geste").dy_m;
@@ -697,6 +708,7 @@ mod tests {
             ecran: [Vec2::ZERO; 2],
             cible: CibleGlisse::Batiments,
             bouge: true,
+            accroche: None,
         };
         let d = |a: Aimant, alt: bool| transformation(&g, &a, alt).expect("geste").delta;
         let par_defaut = d(Aimant::default(), false);

@@ -634,6 +634,43 @@ fn souris(
                 .map(|(a, _)| a.point)
                 .or(edition.curseur.map(|(p, _)| p));
             suivre_curseur(&mut g, &mut brut, curseur, point, maj);
+            // Aimant géométrique du déplacement (S2 b) : un sommet de l'empreinte (ou la position d'un objet) va sur
+            // une cible proche ; sinon les crans habituels.
+            g.accroche = None;
+            if let (Some(axe), true, false, Some((_, cam, gt)), Some(c)) = (
+                axe_accroche(&g),
+                g.bouge && edition.aimant.actif,
+                alt,
+                camera,
+                curseur,
+            ) {
+                let points = points_deplaces(&projet.carte, &edition.selection);
+                if !points.is_empty() && points.len() <= MAX_POINTS_ACCROCHE {
+                    index.suivre(&projet.carte);
+                    let tolerance = marge_px_m(
+                        &mut projet,
+                        g.actuel,
+                        Some((cam, gt, c)),
+                        super::accroche::TOLERANCE_PX,
+                    );
+                    let brut_m = [g.actuel[0] - g.depart[0], g.actuel[1] - g.depart[1]];
+                    let mut segments = Vec::new();
+                    for v in &points {
+                        segments.extend(index.segments_autour(
+                            [v[0] + brut_m[0], v[1] + brut_m[1]],
+                            tolerance,
+                            |cat| origine.is_none_or(|o| calques.visible(cat, o)),
+                        ));
+                    }
+                    // Les bords de la sélection elle-même n'attirent pas (ils bougent avec elle).
+                    let propres: std::collections::HashSet<[u64; 2]> =
+                        points.iter().map(|q| [q[0].to_bits(), q[1].to_bits()]).collect();
+                    let a_soi = |q: &P2| propres.contains(&[q[0].to_bits(), q[1].to_bits()]);
+                    segments.retain(|s| !a_soi(&s[0]) && !a_soi(&s[1]));
+                    g.accroche =
+                        super::accroche::deplacement_accroche(&points, brut_m, &segments, tolerance, axe);
+                }
+            }
             edition.glisse = Some(g);
         }
         return;
@@ -1443,6 +1480,45 @@ fn aimante(edition: &Edition) -> bool {
     }
 }
 
+/// Au-delà, une sélection trop grande ne prend pas l'aimant géométrique (coût par image borné).
+const MAX_POINTS_ACCROCHE: usize = 2000;
+
+/// Axe d'un geste de déplacement qui prend l'aimant géométrique (S2 b) : bâtiments ou objets glissés, flèches X et Z
+/// et carré libre du gizmo. `None` pour les autres gestes (hauteur, rotations, points, rectangle).
+fn axe_accroche(g: &Glisse) -> Option<super::accroche::Axe> {
+    use super::{accroche::Axe, gizmo::Poignee};
+    match g.cible {
+        CibleGlisse::Batiments | CibleGlisse::Objets => Some(Axe::Libre),
+        CibleGlisse::Gizmo(s) => match s.poignee {
+            Poignee::Libre => Some(Axe::Libre),
+            Poignee::AxeX => Some(Axe::X),
+            Poignee::AxeZ => Some(Axe::Z),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Points qui suivent un déplacement de la sélection : sommets des empreintes (bâtiments non verrouillés), positions
+/// des objets de décor non verrouillés. Ordre fixe (sélection, puis sommets).
+fn points_deplaces(carte: &Carte, selection: &Selection) -> Vec<P2> {
+    match selection {
+        Selection::Batiments(ids) => ids
+            .iter()
+            .filter_map(|id| carte.batiments.get(id))
+            .filter(|b| !b.verrou)
+            .flat_map(|b| b.empreinte.iter().copied())
+            .collect(),
+        Selection::Objets(ids) => ids
+            .iter()
+            .filter_map(|id| carte.decor.get(id))
+            .filter(|o| !o.verrou)
+            .map(|o| o.position)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// `px` pixels à l'écran, en mètres au sol au point `p` (0 sans caméra).
 fn marge_px_m(projet: &mut Projet, p: P2, viseur: Option<(&Camera, &GlobalTransform, Vec2)>, px: f32) -> f64 {
     let Some((cam, gt, _)) = viseur else {
@@ -1644,7 +1720,7 @@ fn appliquer_glisse(projet: &mut Projet, edition: &Edition, g: Glisse, alt: bool
             let Selection::Objets(ids) = &edition.selection else {
                 return;
             };
-            let delta = edition.aimant.deplacement(delta, alt);
+            let delta = super::gizmo::deplacement_glisse(&g, &edition.aimant, alt);
             if delta == [0.0, 0.0] {
                 return;
             }

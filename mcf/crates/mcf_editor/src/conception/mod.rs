@@ -375,6 +375,9 @@ pub struct Glisse {
     /// Le curseur s'est éloigné d'au moins [`SEUIL_GLISSER_PX`] de son point de départ à l'écran. Tant que c'est
     /// faux, le geste est un clic : l'aperçu et le relâchement ne changent rien.
     pub bouge: bool,
+    /// Aimant géométrique (S2 b) : déplacement au sol accroché (sommet d'une empreinte sur une cible), pris à la
+    /// place des crans de grille. None : crans habituels (ou Alt, ou rien à portée).
+    pub accroche: Option<P2>,
 }
 
 impl Glisse {
@@ -386,6 +389,7 @@ impl Glisse {
             ecran: [px, px],
             cible,
             bouge: false,
+            accroche: None,
         }
     }
 }

@@ -100,6 +100,54 @@ pub fn accrocher(p: P2, segments: &[[P2; 2]], tolerance_m: f64) -> Option<Accroc
     })
 }
 
+/// Axe permis d'un déplacement accroché.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axe {
+    /// Libre au sol.
+    Libre,
+    /// X seul (flèche rouge du gizmo).
+    X,
+    /// Z seul (flèche bleue du gizmo).
+    Z,
+}
+
+/// Rang de priorité (petit = prioritaire).
+fn rang(g: Genre) -> u8 {
+    match g {
+        Genre::Sommet => 0,
+        Genre::Intersection => 1,
+        Genre::Segment => 2,
+    }
+}
+
+/// Déplacement accroché d'un groupe de points (sommets d'empreintes, positions d'objets) déplacé de `brut` (S2 b) :
+/// le point du groupe le mieux accroché (priorité du genre, puis distance) donne le déplacement. Sur un axe, seule la
+/// composante de cet axe est gardée. `None` : rien à portée (les crans habituels s'appliquent). Fonction pure.
+pub fn deplacement_accroche(
+    points: &[P2],
+    brut: P2,
+    segments: &[[P2; 2]],
+    tolerance_m: f64,
+    axe: Axe,
+) -> Option<P2> {
+    let mut meilleur: Option<((u8, f64), P2)> = None;
+    for v in points {
+        let q = [v[0] + brut[0], v[1] + brut[1]];
+        let Some(a) = accrocher(q, segments, tolerance_m) else {
+            continue;
+        };
+        let cle = (rang(a.genre), mcf_geo::distance(q, a.point));
+        if meilleur.is_none_or(|(m, _)| cle.0 < m.0 || (cle.0 == m.0 && cle.1 < m.1)) {
+            meilleur = Some((cle, [a.point[0] - v[0], a.point[1] - v[1]]));
+        }
+    }
+    meilleur.map(|(_, d)| match axe {
+        Axe::Libre => d,
+        Axe::X => [d[0], 0.0],
+        Axe::Z => [0.0, d[1]],
+    })
+}
+
 /// Segments d'une partie de la carte, indexés.
 struct Couche {
     revision: Option<u64>,
@@ -291,6 +339,40 @@ mod tests {
         assert_eq!(o.len(), 2);
         ajouter_ligne(&mut o, &[[1.0, 1.0]], true);
         assert_eq!(o.len(), 2);
+    }
+
+    #[test]
+    fn groupe_accroche_par_son_meilleur_sommet() {
+        // Carré 2 × 2 déplacé de (7,6 ; 0,3) : son coin (2 ; 0) arrive en (9,6 ; 0,3), à 0,5 m du coin (10 ; 0).
+        let bloc = [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]];
+        let d = deplacement_accroche(&bloc, [7.6, 0.3], &CARRE, 1.0, Axe::Libre).expect("accroche");
+        assert!(mcf_geo::distance(d, [8.0, 0.0]) < 1e-12, "{d:?}");
+        // Sur l'axe X : la composante Z est ignorée.
+        let dx = deplacement_accroche(&bloc, [7.6, 0.3], &CARRE, 1.0, Axe::X).expect("accroche");
+        assert_eq!(dx[1], 0.0);
+        assert!((dx[0] - 8.0).abs() < 1e-12);
+        let dz = deplacement_accroche(&bloc, [7.6, 0.3], &CARRE, 1.0, Axe::Z).expect("accroche");
+        assert_eq!(dz[0], 0.0);
+    }
+
+    #[test]
+    fn groupe_sommet_avant_segment_meme_plus_loin() {
+        // Un point du groupe tombe à 0,1 m d'un bord, un autre à 0,8 m d'un sommet : le sommet gagne.
+        let pts = [[5.0, 0.1], [9.2, 10.0 - 0.6]];
+        let d = deplacement_accroche(&pts, [0.0, 0.0], &CARRE, 1.2, Axe::Libre).expect("accroche");
+        assert!(mcf_geo::distance([9.2 + d[0], 9.4 + d[1]], [10.0, 10.0]) < 1e-12);
+    }
+
+    #[test]
+    fn groupe_hors_tolerance() {
+        assert_eq!(
+            deplacement_accroche(&[[5.0, 5.0]], [0.0, 0.0], &CARRE, 1.0, Axe::Libre),
+            None
+        );
+        assert_eq!(
+            deplacement_accroche(&[], [0.0, 0.0], &CARRE, 1.0, Axe::Libre),
+            None
+        );
     }
 
     #[test]
