@@ -491,6 +491,11 @@ pub fn terminer(projet: &mut Projet, edition: &mut Edition, sans_accroche: bool)
             edition.points = points;
             projet.echec("Il manque des points (route, ligne, rivière, grotte : 2, zone : 3).");
         }
+        // Mesure : rien n'est écrit ; les points restent affichés, figés.
+        Outil::Mesurer => {
+            edition.mesure_figee = points.len() >= 2;
+            edition.points = points;
+        }
         _ => {}
     }
 }
@@ -777,6 +782,26 @@ fn souris(
                     projet
                         .echec("Point refusé : l'aimant le pose sur le point précédent (Alt : sans aimant).");
                 } else {
+                    edition.points.push(q);
+                }
+            }
+        }
+        Outil::Mesurer => {
+            if appui {
+                let q = edition.aimant_vise.map_or(p, |(a, _)| a.point);
+                if edition.mesure_figee {
+                    // Mesure figée : le clic en commence une autre.
+                    edition.points.clear();
+                    edition.mesure_figee = false;
+                    edition.points.push(q);
+                } else if edition.points.len() >= 2
+                    && edition
+                        .points
+                        .last()
+                        .is_some_and(|d| mcf_geo::distance(*d, p) < 0.75)
+                {
+                    edition.mesure_figee = true;
+                } else if edition.points.last() != Some(&q) {
                     edition.points.push(q);
                 }
             }
@@ -1471,7 +1496,12 @@ fn aimante(edition: &Edition) -> bool {
         ),
         None => matches!(
             edition.outil,
-            Outil::ZoneLibre | Outil::ZoneSol(_) | Outil::LigneElectrique | Outil::Riviere | Outil::Grotte
+            Outil::ZoneLibre
+                | Outil::ZoneSol(_)
+                | Outil::LigneElectrique
+                | Outil::Riviere
+                | Outil::Grotte
+                | Outil::Mesurer
         ),
     }
 }
@@ -1875,6 +1905,7 @@ fn clavier(
             edition.selection = Selection::Rien;
         }
         edition.points.clear();
+        edition.mesure_figee = false;
         edition.glisse = None;
     }
     if touches.just_pressed(KeyCode::Enter) || touches.just_pressed(KeyCode::NumpadEnter) {
@@ -2477,10 +2508,21 @@ fn dessiner(
     let mut pts = edition.points.clone();
     if let Some((p, _)) = edition.curseur
         && !pts.is_empty()
+        && !(edition.outil == Outil::Mesurer && edition.mesure_figee)
     {
-        pts.push(p);
+        // Avec l'aimant, l'aperçu suit le point accroché (le point qui sera posé).
+        pts.push(edition.aimant_vise.map_or(p, |(a, _)| a.point));
     }
     match edition.outil {
+        Outil::Mesurer if pts.len() >= 2 => {
+            let cyan = Color::srgb(0.2, 0.95, 1.0);
+            dessus.linestrip(drape(terrain, &pts, false, 0.8), cyan);
+            if pts.len() >= 3 {
+                // Bord de fermeture de la surface, plus pâle.
+                let fermeture = [pts[pts.len() - 1], pts[0]];
+                dessus.linestrip(drape(terrain, &fermeture, false, 0.8), cyan.with_alpha(0.35));
+            }
+        }
         Outil::Tracer if pts.len() >= 2 => {
             // Aperçu exact : mêmes fonctions que le noyau (arrondis par défaut de la classe, profil en travers).
             let rayons: Vec<f64> = (0..pts.len())

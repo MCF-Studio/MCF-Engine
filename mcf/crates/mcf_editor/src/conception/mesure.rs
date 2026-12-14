@@ -59,7 +59,10 @@ pub fn mesurer(points: &[P2], hauteur: impl Fn(P2) -> f64) -> Mesure {
         let mut avant = (w[0], hauteur(w[0]));
         for k in 1..=n {
             let t = k as f64 / n as f64;
-            let q = [w[0][0] + (w[1][0] - w[0][0]) * t, w[0][1] + (w[1][1] - w[0][1]) * t];
+            let q = [
+                w[0][0] + (w[1][0] - w[0][0]) * t,
+                w[0][1] + (w[1][1] - w[0][1]) * t,
+            ];
             let h = hauteur(q);
             let dh = h - avant.1;
             distance_3d += (mcf_geo::distance(avant.0, q).powi(2) + dh * dh).sqrt();
@@ -111,6 +114,91 @@ pub fn format_surface(m2: f64) -> String {
     }
 }
 
+/// Points mesurés, avec le point visé par le curseur si la mesure n'est pas figée (aimant compris).
+fn points_affiches(edition: &super::Edition) -> Vec<P2> {
+    let mut pts = edition.points.clone();
+    if let Some((p, _)) = edition.curseur
+        && !pts.is_empty()
+        && !edition.mesure_figee
+    {
+        pts.push(edition.aimant_vise.map_or(p, |(a, _)| a.point));
+    }
+    pts
+}
+
+/// Lignes de texte du résultat (panneau et bulle).
+pub fn lignes(m: &Mesure) -> Vec<String> {
+    let mut l = vec![
+        format!("Distance au sol : {}", format_longueur(m.distance_2d)),
+        format!("Suivant le terrain : {}", format_longueur(m.distance_3d)),
+        format!(
+            "Dénivelé : {:+.1} m (montée {:.1} m, descente {:.1} m)",
+            m.denivele, m.montee, m.descente
+        ),
+    ];
+    if let Some(p) = m.pente_pct {
+        l.push(format!("Pente moyenne : {p:+.1} %"));
+    }
+    match m.surface {
+        Some(Surface::Valide(a)) => l.push(format!("Surface : {}", format_surface(a))),
+        Some(Surface::Invalide) => l.push("Surface : invalide (les bords se croisent)".into()),
+        None => {}
+    }
+    l
+}
+
+/// Mesure en cours (cache : recalculée seulement quand un point ou le curseur bouge).
+#[derive(Default)]
+pub struct Cache {
+    points: Vec<P2>,
+    mesure: Option<Mesure>,
+}
+
+/// Mesure actuelle de l'outil Mesurer, `None` sans au moins 2 points.
+pub fn actuelle(edition: &super::Edition, projet: &mut super::Projet, cache: &mut Cache) -> Option<Mesure> {
+    if edition.outil != super::Outil::Mesurer {
+        return None;
+    }
+    let pts = points_affiches(edition);
+    if pts.len() < 2 {
+        return None;
+    }
+    if pts != cache.points || cache.mesure.is_none() {
+        let terrain = &projet.carte.derive().terrain;
+        cache.mesure = Some(mesurer(&pts, |q| terrain.hauteur(q)));
+        cache.points = pts;
+    }
+    cache.mesure
+}
+
+/// Bulle du résultat près du curseur (couche egui au premier plan, comme le rectangle de sélection).
+pub fn afficher(
+    mut contexts: bevy_egui::EguiContexts,
+    edition: bevy::prelude::Res<super::Edition>,
+    mut projet: bevy::prelude::ResMut<super::Projet>,
+    fenetre: bevy::prelude::Single<&bevy::prelude::Window, bevy::prelude::With<bevy::window::PrimaryWindow>>,
+    mut cache: bevy::prelude::Local<Cache>,
+) -> bevy::prelude::Result {
+    let Some(m) = actuelle(&edition, projet.bypass_change_detection(), &mut cache) else {
+        return Ok(());
+    };
+    let Some(c) = fenetre.cursor_position() else {
+        return Ok(());
+    };
+    use bevy_egui::egui;
+    let ctx = contexts.ctx_mut()?;
+    let peintre = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("mesure"),
+    ));
+    let texte = lignes(&m).join("\n");
+    let galerie = peintre.layout_no_wrap(texte, egui::FontId::proportional(13.0), egui::Color32::WHITE);
+    let coin = egui::pos2(c.x + 18.0, c.y + 18.0);
+    let fond = egui::Rect::from_min_size(coin, galerie.size()).expand(6.0);
+    peintre.rect_filled(fond, 4.0, egui::Color32::from_rgba_unmultiplied(12, 16, 22, 220));
+    peintre.galley(coin, galerie, egui::Color32::WHITE);
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,7 +244,10 @@ mod tests {
     #[test]
     fn cas_limites() {
         let vide = mesurer(&[], |_| 0.0);
-        assert_eq!((vide.distance_2d, vide.denivele, vide.pente_pct), (0.0, 0.0, None));
+        assert_eq!(
+            (vide.distance_2d, vide.denivele, vide.pente_pct),
+            (0.0, 0.0, None)
+        );
         let un = mesurer(&[[3.0, 4.0]], |_| 7.0);
         assert_eq!((un.distance_2d, un.denivele), (0.0, 0.0));
         let nan = mesurer(&[[f64::NAN, 0.0], [0.0, 0.0], [3.0, 4.0]], |_| 0.0);
