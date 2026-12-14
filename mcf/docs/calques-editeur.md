@@ -46,9 +46,12 @@ Dans le panneau **Affichage** existant : pour chaque catégorie, un **œil Plan*
   et `VisibilityRange`). Les enfants des scènes glTF reçoivent `Calque` au même endroit que leur `RenderLayers`.
 - **Gizmos** (marqueurs, réseau électrique, repères de sélection) : la fonction de dessin lit `Calques` et saute la
   catégorie cachée dans la vue (Plan : `GizmosPlan*`, 3D : `Gizmos*`).
-- **Routes et peinture du sol** : dessinées dans le shader du terrain. Un masque de bits (routes, peinture) dans les
-  uniformes du matériau du Plan et du matériau météo du terrain ; le shader ignore la couche masquée. C'est l'étape
-  S1 b, à part : elle touche `mcf_meteo` et `mcf_monde`, partagés avec le jeu (masque à 0 dans le jeu : coût nul).
+- **Routes et peinture du sol** : dessinées dans le shader du terrain. Étape S1 b (fait) : **aucun changement de
+  shader**. Les deux shaders (Plan : `plan_peint.wesl`, 3D : `mcf_meteo` `materiau_meteo.wesl`) ont déjà un drapeau
+  d'activité : `routes_zone.w < 1` → routes ignorées ; `peinture.w ≤ 0,5` → peinture ignorée. `sol_peint.rs` met ce
+  `w` à 0 dans les matériaux de la vue dont l'œil est fermé et garde les vraies valeurs dans la tuile. Le masque est
+  repris seulement quand l'œil des routes ou de la peinture change (les autres catégories ne renvoient rien au GPU).
+  `mcf_meteo`, `mcf_monde` et le jeu ne changent pas : coût nul dans le jeu.
 
 ## Méthode de sélection
 
@@ -75,7 +78,7 @@ Dans le panneau **Affichage** existant : pour chaque catégorie, un **œil Plan*
 | Étape | Contenu | Preuve |
 |---|---|---|
 | S1 a | `Calques` + lignes du panneau Affichage ; cadenas dans le clic, le rectangle et « Sélectionner les mêmes » ; œil des entités (bâti, décor, quartiers, eau) et des gizmos (marqueurs, réseau électrique) | tests de `selectionnable` et du filtrage (clic, rectangle) ; CI verte ; Aroun essaie |
-| S1 b | œil des routes et de la peinture du sol (masque dans les shaders du Plan et du terrain) | test du tampon / uniforme ; CI verte ; capture avant / après |
+| S1 b | œil des routes et de la peinture du sol (drapeau `w` des uniformes du Plan et du terrain, sans changement de shader) | test du tampon / uniforme ; CI verte ; capture avant / après |
 | S1 c | mesure brute du temps de sélection au clic et au rectangle sur une copie de la carte d'Aroun (journal `info!` en ms, 20 clics, 5 rectangles) | tableau brut ici ; `rstar` seulement si la grille est trop lente (décision de Boss) |
 
 ## Ce qui n'est pas vérifié

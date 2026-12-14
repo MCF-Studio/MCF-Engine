@@ -13,6 +13,9 @@
 //! - Les routes sont des couvertures vectorielles indexées par tuile, lues par les mêmes matériaux. Une tuile
 //!   routière sans peinture manuelle utilise un masque vide de 1 × 1. Les changements de peinture n'invalident
 //!   que les tuiles touchées ; ceux du réseau reprennent les anciennes et nouvelles tuiles routières.
+//! - Calques (S1 b, `mcf/docs/calques-editeur.md`) : l'œil fermé des routes ou de la peinture met à 0 le drapeau
+//!   d'activité déjà lu par les shaders (`routes_zone.w`, `peinture.w`) dans les matériaux de la vue concernée. Les
+//!   vraies valeurs restent dans [`TuileSol`]. Aucun changement de shader, rien dans le jeu.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -31,6 +34,8 @@ use mcf_carte::peinture::{NB_SURFACES, Surface};
 use mcf_meteo::materiau_meteo::{COUCHES_SOL, MateriauMeteo};
 use mcf_monde::rendu::revetement;
 
+use super::calques::{Calques, Categorie};
+use super::camera::Vue;
 use super::{COUCHE_PLAN, Projet};
 
 /// Morceau de terrain affiché (3D grossier, 3D fin ou Plan) : premier échantillon `(x0, z0)` de sa tuile.
@@ -105,6 +110,8 @@ struct TuilesSol {
     generation: u64,
     routes_vues: Option<(u64, u64, u64)>,
     routes_tuiles: HashSet<(usize, usize)>,
+    /// Masque des calques déjà posé dans les matériaux.
+    masque: Masque,
     dessin: mcf_carte::routes_peintes::DessinRoutes,
     index_routes: std::collections::BTreeMap<(usize, usize), Vec<usize>>,
 }
@@ -115,6 +122,82 @@ struct SolDuMorceau {
     base_3d: Option<Handle<MateriauMeteo>>,
     base_plan: Option<Handle<StandardMaterial>>,
     applique: Option<u64>,
+}
+
+/// Yeux des routes et de la peinture du sol, pour une vue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Yeux {
+    routes: bool,
+    peinture: bool,
+}
+
+impl Yeux {
+    /// Placement de la peinture tel que le shader doit le lire : `w = 0` (peinture inactive) si l'œil est fermé.
+    fn peinture(self, placement: Vec4) -> Vec4 {
+        if self.peinture {
+            placement
+        } else {
+            placement.with_w(0.0)
+        }
+    }
+
+    /// Zone des routes telle que le shader doit la lire : `w = 0` (aucune cellule, routes ignorées) si l'œil est
+    /// fermé.
+    fn routes(self, zone: Vec4) -> Vec4 {
+        if self.routes { zone } else { zone.with_w(0.0) }
+    }
+}
+
+/// Yeux du Plan et de la 3D. Par défaut : tout visible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Masque {
+    plan: Yeux,
+    trois_d: Yeux,
+}
+
+impl Default for Masque {
+    fn default() -> Self {
+        let tout = Yeux {
+            routes: true,
+            peinture: true,
+        };
+        Self {
+            plan: tout,
+            trois_d: tout,
+        }
+    }
+}
+
+impl Masque {
+    fn de(calques: &Calques) -> Self {
+        let yeux = |vue| Yeux {
+            routes: calques.visible(Categorie::Routes, vue),
+            peinture: calques.visible(Categorie::PeintureSol, vue),
+        };
+        Self {
+            plan: yeux(Vue::Plan),
+            trois_d: yeux(Vue::Perspective),
+        }
+    }
+}
+
+/// Pose dans les matériaux d'une tuile ses valeurs, masquées selon les calques.
+fn ecrire_tuile(
+    t: &TuileSol,
+    masque: Masque,
+    mats_3d: &mut Assets<MateriauMeteo>,
+    mats_plan: &mut Assets<MateriauPlanPeint>,
+) {
+    if let Some(mut m) = t.mat_3d.as_ref().and_then(|h| mats_3d.get_mut(h)) {
+        m.extension.sol = revetement::uniformes_sol(masque.trois_d.peinture(t.placement));
+        m.extension.routes = t.routes.clone();
+        m.extension.routes_zone = masque.trois_d.routes(t.routes_zone);
+    }
+    if let Some(mut m) = t.mat_plan.as_ref().and_then(|h| mats_plan.get_mut(h)) {
+        m.extension.uniformes = uniformes_plan(masque.plan.peinture(t.placement));
+        m.extension.routes = t.routes.clone();
+        m.extension.routes_zone = masque.plan.routes(t.routes_zone);
+    }
 }
 
 pub struct SolPeintPlugin;
@@ -136,6 +219,7 @@ impl Plugin for SolPeintPlugin {
                     tuiles,
                     poser_materiaux,
                     rafraichir_bases,
+                    masquer,
                     portee_routes,
                 )
                     .chain()
@@ -255,6 +339,7 @@ fn tuiles(
         etat.routes_vues = Some(revision_routes);
     }
     etat.vu = Some((version, manifeste, resolution));
+    let masque = etat.masque;
     for k in a_refaire {
         let im = revetement::image_peinture(&projet.carte.peinture, &projet.carte.manifeste, &terrain, k);
         let ids = etat.index_routes.get(&k);
@@ -298,16 +383,7 @@ fn tuiles(
             t.routes = routes;
             t.routes_zone = routes_zone;
             t.generation = generation;
-            if let Some(mut m) = t.mat_3d.as_ref().and_then(|h| mats_3d.get_mut(h)) {
-                m.extension.sol = revetement::uniformes_sol(placement);
-                m.extension.routes = t.routes.clone();
-                m.extension.routes_zone = routes_zone;
-            }
-            if let Some(mut m) = t.mat_plan.as_ref().and_then(|h| mats_plan.get_mut(h)) {
-                m.extension.uniformes = uniformes_plan(placement);
-                m.extension.routes = t.routes.clone();
-                m.extension.routes_zone = routes_zone;
-            }
+            ecrire_tuile(t, masque, &mut mats_3d, &mut mats_plan);
         } else {
             let image = images.add(Image::new(
                 Extent3d {
@@ -374,6 +450,7 @@ fn poser_materiaux(
     let Some([couleur, normale, arm]) = textures.tableaux.clone() else {
         return;
     };
+    let masque = etat.masque;
     for (e, emprise, couches, meteo, standard, plan_peint, sol) in &mut morceaux {
         let plan = couches.intersects(&RenderLayers::layer(COUCHE_PLAN));
         let tuile = etat.tuiles.get_mut(&(emprise.0, emprise.1));
@@ -404,10 +481,10 @@ fn poser_materiaux(
                             let m = mats_plan.add(MateriauPlanPeint {
                                 base: b.clone(),
                                 extension: ExtensionPlanPeint {
-                                    uniformes: uniformes_plan(t.placement),
+                                    uniformes: uniformes_plan(masque.plan.peinture(t.placement)),
                                     carte_peinture: t.image.clone(),
                                     routes: t.routes.clone(),
-                                    routes_zone: t.routes_zone,
+                                    routes_zone: masque.plan.routes(t.routes_zone),
                                 },
                             });
                             t.mat_plan = Some(m.clone());
@@ -455,9 +532,9 @@ fn poser_materiaux(
                     m.extension.sol_couleur = Some(couleur.clone());
                     m.extension.sol_normale = Some(normale.clone());
                     m.extension.sol_arm = Some(arm.clone());
-                    m.extension.sol = revetement::uniformes_sol(t.placement);
+                    m.extension.sol = revetement::uniformes_sol(masque.trois_d.peinture(t.placement));
                     m.extension.routes = t.routes.clone();
-                    m.extension.routes_zone = t.routes_zone;
+                    m.extension.routes_zone = masque.trois_d.routes(t.routes_zone);
                     let h = mats_3d.add(m);
                     t.mat_3d = Some(h.clone());
                     h
@@ -519,6 +596,24 @@ fn rafraichir_bases(
     }
 }
 
+/// Œil des routes ou de la peinture changé : reprend les matériaux de toutes les tuiles peintes. Les autres
+/// catégories des calques ne touchent pas ces matériaux (aucun envoi au GPU pour rien).
+fn masquer(
+    calques: Res<Calques>,
+    mut etat: ResMut<TuilesSol>,
+    mut mats_3d: ResMut<Assets<MateriauMeteo>>,
+    mut mats_plan: ResMut<Assets<MateriauPlanPeint>>,
+) {
+    let masque = Masque::de(&calques);
+    if masque == etat.masque {
+        return;
+    }
+    etat.masque = masque;
+    for t in etat.tuiles.values() {
+        ecrire_tuile(t, masque, &mut mats_3d, &mut mats_plan);
+    }
+}
+
 /// Mise à jour des seules portées modifiées ; le dessin et les tampons ne sont pas reconstruits.
 fn portee_routes(
     affichage: Res<super::affichage::Affichage>,
@@ -545,5 +640,83 @@ fn portee_routes(
             // Conserve l'autorisation propre au matériau : aucun fond marin sur une coque.
             m.extension.marin = marin.with_w(m.extension.marin.w);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tuile(mat_plan: Handle<MateriauPlanPeint>) -> TuileSol {
+        TuileSol {
+            image: Handle::default(),
+            mat_3d: None,
+            mat_plan: Some(mat_plan),
+            placement: Vec4::new(10.0, 20.0, 2.0, 1.0),
+            generation: 1,
+            routes: Handle::default(),
+            routes_zone: Vec4::new(0.0, 512.0, 8.0, 64.0),
+        }
+    }
+
+    #[test]
+    fn masque_par_defaut_tout_visible() {
+        assert_eq!(Masque::de(&Calques::default()), Masque::default());
+        let m = Masque::default();
+        let p = Vec4::new(1.0, 2.0, 2.0, 1.0);
+        let z = Vec4::new(0.0, 0.0, 8.0, 64.0);
+        assert_eq!(m.plan.peinture(p), p);
+        assert_eq!(m.plan.routes(z), z);
+        assert_eq!(m.trois_d.peinture(p), p);
+        assert_eq!(m.trois_d.routes(z), z);
+    }
+
+    #[test]
+    fn oeil_ferme_coupe_seulement_sa_couche_et_sa_vue() {
+        let mut c = Calques::default();
+        c.cacher(Categorie::Routes, Vue::Plan);
+        c.cacher(Categorie::PeintureSol, Vue::Perspective);
+        let m = Masque::de(&c);
+        let p = Vec4::new(1.0, 2.0, 2.0, 1.0);
+        let z = Vec4::new(3.0, 4.0, 8.0, 64.0);
+        // Plan : routes coupées (w = 0, xyz gardés), peinture gardée.
+        assert_eq!(m.plan.routes(z), Vec4::new(3.0, 4.0, 8.0, 0.0));
+        assert_eq!(m.plan.peinture(p), p);
+        // 3D : peinture coupée, routes gardées.
+        assert_eq!(m.trois_d.peinture(p), Vec4::new(1.0, 2.0, 2.0, 0.0));
+        assert_eq!(m.trois_d.routes(z), z);
+    }
+
+    #[test]
+    fn autres_categories_ne_changent_pas_le_masque() {
+        let mut c = Calques::default();
+        c.cacher(Categorie::Bati, Vue::Plan);
+        c.cacher(Categorie::Decor, Vue::Perspective);
+        c.verrouiller(Categorie::Routes);
+        assert_eq!(Masque::de(&c), Masque::default());
+    }
+
+    #[test]
+    fn uniformes_du_plan_suivent_le_masque_et_reviennent() {
+        let mut mats_3d = Assets::<MateriauMeteo>::default();
+        let mut mats_plan = Assets::<MateriauPlanPeint>::default();
+        let h = mats_plan.add(MateriauPlanPeint {
+            base: StandardMaterial::default(),
+            extension: ExtensionPlanPeint::default(),
+        });
+        let t = tuile(h.clone());
+        let mut c = Calques::default();
+        c.cacher(Categorie::Routes, Vue::Plan);
+        c.cacher(Categorie::PeintureSol, Vue::Plan);
+        ecrire_tuile(&t, Masque::de(&c), &mut mats_3d, &mut mats_plan);
+        let e = &mats_plan.get(&h).expect("matériau").extension;
+        assert_eq!(e.routes_zone.w, 0.0);
+        assert_eq!(e.uniformes.peinture.w, 0.0);
+        assert_eq!(e.uniformes.peinture.truncate(), t.placement.truncate());
+        // Yeux rouverts : les vraies valeurs de la tuile reviennent.
+        ecrire_tuile(&t, Masque::default(), &mut mats_3d, &mut mats_plan);
+        let e = &mats_plan.get(&h).expect("matériau").extension;
+        assert_eq!(e.routes_zone, t.routes_zone);
+        assert_eq!(e.uniformes.peinture, t.placement);
     }
 }

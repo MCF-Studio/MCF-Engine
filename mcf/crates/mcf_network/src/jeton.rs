@@ -125,7 +125,9 @@ impl JetonConnexion {
         })
     }
 
-    /// Le jeton au format de lightyear.
+    /// Le jeton au format de lightyear. Utilisé seulement par le client (`session::creer_client_jeton`) : absent
+    /// d'une construction `server` seule (sinon avertissement « never used »).
+    #[cfg(any(feature = "client", test))]
     pub(crate) fn vers_netcode(&self) -> Result<ConnectToken, ErreurJeton> {
         ConnectToken::try_from_bytes(&self.octets[..]).map_err(|e| ErreurJeton::Illisible(e.to_string()))
     }
