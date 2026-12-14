@@ -1,6 +1,6 @@
 # Aimant géométrique de l'éditeur (lot S2)
 
-Consigne C-2026-12-14-E8, lot S2 (décision de Boss, `pistes-sig-audit.md`). État : **spec**. Code : étapes S2 a à
+Consigne C-2026-12-14-E8, lot S2 (décision de Boss, `pistes-sig-audit.md`). État : **S2 a** (PR #240) et **S2 b** codés ; S2 c à faire. Code : étapes S2 a à
 S2 c ci-dessous, une PR par étape.
 
 ## But
@@ -35,7 +35,7 @@ l'accroche **géométrique** : un point posé ou glissé saute sur la géométri
 |---|---|---|
 | S2 a | clic des outils Zone libre, Zone de sol, Rivière, Grotte, Ligne électrique | le point posé |
 | S2 a | glisser d'un sommet de zone libre (`CibleGlisse::SommetZone`), d'un point de rivière ou de grotte | le point glissé |
-| S2 b | gizmo de déplacement du bâti et du décor | le sommet de l'empreinte le plus proche d'une cible ; il passe avant les crans de grille |
+| S2 b | glisser direct du bâti et du décor, flèches X / Z et carré libre du gizmo | le sommet de l'empreinte (ou la position de l'objet) le mieux accroché ; il passe avant les crans de grille ; sur une flèche, seule la composante de son axe ; pas de repère dessiné (le bâtiment saute visiblement) ; sélection de plus de 2000 points : crans seuls |
 
 ## Permissions et menaces
 
