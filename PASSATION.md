@@ -1,4 +1,21 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-14 0 h, E8 + spec S1, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-14, E9 S3 + S4 a fusionnées, E10, heure du PC)
+
+## 2026-12-14 — E10 en place, S3 + S4 a fusionnées (À LIRE EN PREMIER)
+
+- **Règle E10 (accord d'Aroun, 2026-12-14)** : commit direct sur `main`, sans PR ni CI. `mcf-ci.yml` part seulement à la
+  main ou sur un tag `prod-*` (Boss le pose) ; `mcf-fuzz.yml` à la main seulement (a16024bdd). Avant chaque commit :
+  `cargo fmt --check` + `cargo clippy -p <crate> --all-targets -j 4 -- -D warnings`, dans `mcf/`, **après avoir
+  demandé le créneau PC à Boss** (même pour un clippy). Interdits : push forcé, tag `prod-*`, build release local.
+  Règle aussi écrite dans `CLAUDE.md` (87e60e5d7).
+- Fusionnées sur preuves locales : S3 a/b/c (#243, 1d3cde6b5 : outil Mesurer, cotes, longueur tapée) et S4 a
+  (#244, 34f8e55ea : `mcf_carte::controle`). Clippy `mcf_editor` propre (5 min 09 s). Aucun essai à l'écran de S3 :
+  il se fera sur l'exe unique.
+- Piège : `cargo clippy -p mcf_editor` se lance dans `mcf/` (espace de travail à part), pas à la racine.
+- Écran noir « morph + skin » (GLB v17, Game) : fausse alerte (mémoire basse chez Game), rien dans le moteur.
+- **Suite, dans l'ordre** : S4 b (panneau Contrôle), S4 c, S4 d → routes (verrou de toutes les routes + fusion des
+  tronçons : brouillon 89fd457a8 sur `editeur/routes-verrou-fusion`, non compilé) → **un seul exe** de l'éditeur
+  pour Aroun (essai S3 + S4 + routes, capture) → streaming des bâtiments (brouillon de spec e1db3d860 sur
+  `docs/streaming-batiments`, non poussé).
 
 ## 2026-12-13 soir — E8 (Codex) fusionné, spec S1 calques (À LIRE EN PREMIER)
 
