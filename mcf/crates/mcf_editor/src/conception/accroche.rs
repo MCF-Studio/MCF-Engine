@@ -149,7 +149,12 @@ impl Couche {
     }
 
     fn autour(&self, b: &Boite, sortie: &mut Vec<[P2; 2]>) {
-        sortie.extend(self.grille.proches(b).into_iter().map(|i| self.segments[i as usize]));
+        sortie.extend(
+            self.grille
+                .proches(b)
+                .into_iter()
+                .map(|i| self.segments[i as usize]),
+        );
     }
 }
 
@@ -193,7 +198,12 @@ impl IndexAccroche {
 
     /// Segments à moins de `tolerance_m` de `p` (boîte), dans les catégories `visible` (œil ouvert dans la vue du geste).
     /// Ordre fixe.
-    pub fn segments_autour(&self, p: P2, tolerance_m: f64, visible: impl Fn(Categorie) -> bool) -> Vec<[P2; 2]> {
+    pub fn segments_autour(
+        &self,
+        p: P2,
+        tolerance_m: f64,
+        visible: impl Fn(Categorie) -> bool,
+    ) -> Vec<[P2; 2]> {
         let b = [
             [p[0] - tolerance_m, p[1] - tolerance_m],
             [p[0] + tolerance_m, p[1] + tolerance_m],
@@ -286,7 +296,9 @@ mod tests {
     #[test]
     fn index_suit_la_carte_et_le_calque() {
         let mut couche = Couche::default();
-        couche.suivre(1, |s| ajouter_ligne(s, &[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], true));
+        couche.suivre(1, |s| {
+            ajouter_ligne(s, &[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], true)
+        });
         let mut v = Vec::new();
         couche.autour(&[[9.0, -1.0], [11.0, 1.0]], &mut v);
         assert_eq!(v.len(), 2);

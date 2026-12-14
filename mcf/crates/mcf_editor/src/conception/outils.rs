@@ -544,7 +544,8 @@ fn souris(
     {
         index.suivre(&projet.carte);
         let tolerance = marge_px_m(&mut projet, p, Some((cam, gt, c)), super::accroche::TOLERANCE_PX);
-        let mut segments = index.segments_autour(p, tolerance, |cat| vue.is_none_or(|v| calques.visible(cat, v)));
+        let mut segments =
+            index.segments_autour(p, tolerance, |cat| vue.is_none_or(|v| calques.visible(cat, v)));
         // Un point glissé n'est pas attiré par sa propre place de départ (ni par les bords qui le touchent).
         if let Some(g) = edition.glisse {
             segments.retain(|s| s[0] != g.depart && s[1] != g.depart);
@@ -729,7 +730,8 @@ fn souris(
                 {
                     terminer(&mut projet, &mut edition, alt);
                 } else if edition.points.last() == Some(&q) {
-                    projet.echec("Point refusé : l'aimant le pose sur le point précédent (Alt : sans aimant).");
+                    projet
+                        .echec("Point refusé : l'aimant le pose sur le point précédent (Alt : sans aimant).");
                 } else {
                     edition.points.push(q);
                 }
@@ -1394,7 +1396,10 @@ fn marge_ecran_m(projet: &mut Projet, p: P2, viseur: Option<(&Camera, &GlobalTra
 /// d'un sommet de zone ou d'un point de rivière ou de grotte.
 fn aimante(edition: &Edition) -> bool {
     match edition.glisse {
-        Some(g) => matches!(g.cible, CibleGlisse::SommetZone { .. } | CibleGlisse::PointPaysage { .. }),
+        Some(g) => matches!(
+            g.cible,
+            CibleGlisse::SommetZone { .. } | CibleGlisse::PointPaysage { .. }
+        ),
         None => matches!(
             edition.outil,
             Outil::ZoneLibre | Outil::ZoneSol(_) | Outil::LigneElectrique | Outil::Riviere | Outil::Grotte
@@ -2065,7 +2070,10 @@ fn dessiner(
         let pt = |dx: f32, dz: f32| c + Vec3::new(dx * r, 0.0, dz * r);
         match a.genre {
             super::accroche::Genre::Sommet => {
-                dessus.linestrip([pt(-1., -1.), pt(1., -1.), pt(1., 1.), pt(-1., 1.), pt(-1., -1.)], cyan);
+                dessus.linestrip(
+                    [pt(-1., -1.), pt(1., -1.), pt(1., 1.), pt(-1., 1.), pt(-1., -1.)],
+                    cyan,
+                );
             }
             super::accroche::Genre::Intersection => {
                 dessus.linestrip([pt(-1., -1.), pt(1., 1.)], cyan);
