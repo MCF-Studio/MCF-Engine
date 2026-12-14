@@ -179,7 +179,11 @@ pub fn afficher(
     fenetre: bevy::prelude::Single<&bevy::prelude::Window, bevy::prelude::With<bevy::window::PrimaryWindow>>,
     mut cache: bevy::prelude::Local<Cache>,
 ) -> bevy::prelude::Result {
-    let Some(m) = actuelle(&edition, projet.bypass_change_detection(), &mut cache) else {
+    let Some(m) = actuelle(
+        &edition,
+        bevy::ecs::change_detection::DetectChangesMut::bypass_change_detection(&mut projet),
+        &mut cache,
+    ) else {
         return Ok(());
     };
     let Some(c) = fenetre.cursor_position() else {
