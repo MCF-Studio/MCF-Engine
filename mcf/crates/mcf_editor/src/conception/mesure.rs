@@ -114,6 +114,60 @@ pub fn format_surface(m2: f64) -> String {
     }
 }
 
+/// Cote du segment en cours d'un tracé : longueur (m) et déviation par rapport au segment précédent (degrés, 0 =
+/// tout droit, positive à gauche), `None` sans segment précédent. `None` si moins de 2 points ou segment nul.
+pub fn cote(pts: &[P2]) -> Option<(f64, Option<f64>)> {
+    let n = pts.len();
+    if n < 2 {
+        return None;
+    }
+    let (a, b) = (pts[n - 2], pts[n - 1]);
+    let longueur = mcf_geo::distance(a, b);
+    if !longueur.is_finite() || longueur < 1e-9 {
+        return None;
+    }
+    let angle = (n >= 3).then(|| pts[n - 3]).and_then(|o| {
+        let u = [a[0] - o[0], a[1] - o[1]];
+        let v = [b[0] - a[0], b[1] - a[1]];
+        if u[0].hypot(u[1]) < 1e-9 {
+            return None;
+        }
+        // Repère : X à l'est, Y du plan = Z monde (sud) ; le produit vectoriel est inversé pour que « à gauche » soit
+        // positif vu du dessus avec le nord en haut.
+        let croix = u[0] * v[1] - u[1] * v[0];
+        let point = u[0] * v[0] + u[1] * v[1];
+        Some(-croix.atan2(point).to_degrees())
+    });
+    Some((longueur, angle))
+}
+
+/// Texte de la cote : « 12.3 m » ou « 12.3 m · 15° à gauche ».
+pub fn format_cote(longueur: f64, angle: Option<f64>) -> String {
+    match angle {
+        Some(a) if a.abs() < 0.5 => format!("{} · tout droit", format_longueur(longueur)),
+        Some(a) => format!(
+            "{} · {:.0}° à {}",
+            format_longueur(longueur),
+            a.abs(),
+            if a > 0.0 { "gauche" } else { "droite" }
+        ),
+        None => format_longueur(longueur),
+    }
+}
+
+/// Outils de tracé qui reçoivent une cote.
+fn trace_cote(outil: super::Outil) -> bool {
+    use super::Outil;
+    matches!(
+        outil,
+        Outil::Tracer
+            | Outil::ZoneLibre
+            | Outil::ZoneSol(_)
+            | Outil::LigneElectrique
+            | Outil::Riviere
+            | Outil::Grotte
+    )
+}
 /// Points mesurés, avec le point visé par le curseur si la mesure n'est pas figée (aimant compris).
 fn points_affiches(edition: &super::Edition) -> Vec<P2> {
     let mut pts = edition.points.clone();
@@ -179,11 +233,18 @@ pub fn afficher(
     fenetre: bevy::prelude::Single<&bevy::prelude::Window, bevy::prelude::With<bevy::window::PrimaryWindow>>,
     mut cache: bevy::prelude::Local<Cache>,
 ) -> bevy::prelude::Result {
-    let Some(m) = actuelle(
+    let texte = if let Some(m) = actuelle(
         &edition,
         bevy::ecs::change_detection::DetectChangesMut::bypass_change_detection(&mut projet),
         &mut cache,
-    ) else {
+    ) {
+        lignes(&m).join("\n")
+    } else if trace_cote(edition.outil)
+        && !edition.points.is_empty()
+        && let Some((l, angle)) = cote(&points_affiches(&edition))
+    {
+        format_cote(l, angle)
+    } else {
         return Ok(());
     };
     let Some(c) = fenetre.cursor_position() else {
@@ -195,7 +256,6 @@ pub fn afficher(
         egui::Order::Foreground,
         egui::Id::new("mesure"),
     ));
-    let texte = lignes(&m).join("\n");
     let galerie = peintre.layout_no_wrap(texte, egui::FontId::proportional(13.0), egui::Color32::WHITE);
     let coin = egui::pos2(c.x + 18.0, c.y + 18.0);
     let fond = egui::Rect::from_min_size(coin, galerie.size()).expand(6.0);
@@ -270,6 +330,25 @@ mod tests {
         assert!(appels.get() <= MAX_ECHANTILLONS + 4, "{}", appels.get());
     }
 
+    #[test]
+    fn cotes_du_trace() {
+        assert_eq!(cote(&[[0.0, 0.0]]), None);
+        assert_eq!(cote(&[[0.0, 0.0], [0.0, 0.0]]), None);
+        let (l, a) = cote(&[[0.0, 0.0], [3.0, 4.0]]).expect("cote");
+        assert!((l - 5.0).abs() < 1e-12);
+        assert_eq!(a, None);
+        // Vers l'est puis vers le nord (−Z) : virage à gauche de 90° vu du dessus, nord en haut.
+        let (_, a) = cote(&[[0.0, 0.0], [10.0, 0.0], [10.0, -10.0]]).expect("cote");
+        assert!((a.expect("angle") - 90.0).abs() < 1e-9);
+        let (_, a) = cote(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]).expect("cote");
+        assert!((a.expect("angle") + 90.0).abs() < 1e-9);
+        let (_, a) = cote(&[[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]]).expect("cote");
+        assert!(a.expect("angle").abs() < 1e-9);
+        assert_eq!(format_cote(12.34, None), "12.3 m");
+        assert_eq!(format_cote(12.34, Some(0.2)), "12.3 m · tout droit");
+        assert_eq!(format_cote(12.34, Some(-15.4)), "12.3 m · 15° à droite");
+        assert_eq!(format_cote(1500.0, Some(30.0)), "1.50 km · 30° à gauche");
+    }
     #[test]
     fn formats() {
         assert_eq!(format_longueur(12.34), "12.3 m");
