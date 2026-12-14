@@ -178,6 +178,15 @@ fn barre_outils(
     }
     theme::separateur_vertical(ui);
     aimant(ui, &mut edition.aimant, compact);
+    let mesurer = edition.outil == Outil::Mesurer;
+    if theme::bouton_outil(ui, ic::REGLE, if compact { "" } else { "Mesurer" }, mesurer)
+        .on_hover_text("Mesurer : distance, dénivelé, pente, surface (clics ; double-clic ou Entrée pour figer, Échap pour effacer)")
+        .clicked()
+    {
+        edition.points.clear();
+        edition.mesure_figee = false;
+        edition.outil = if mesurer { Outil::Selection } else { Outil::Mesurer };
+    }
     theme::separateur_vertical(ui);
 
     let promenade = if edition.navigation {

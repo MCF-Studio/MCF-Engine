@@ -28,6 +28,7 @@ mod fondations;
 mod gizmo;
 mod heure;
 mod marqueurs;
+mod mesure;
 #[cfg(feature = "mesures")]
 pub(crate) mod mesure_terrain;
 mod meteo;
@@ -279,6 +280,8 @@ pub enum Outil {
     Cascade,
     /// Tracer une grotte depuis son entrée (clics, Entrée pour finir).
     Grotte,
+    /// Mesurer (lot S3) : clics = points d'une polyligne de mesure ; rien n'est écrit dans la carte.
+    Mesurer,
 }
 
 /// Ce qui est sélectionné.
@@ -452,6 +455,10 @@ pub struct Edition {
     pub accroche: bool,
     /// Aimant géométrique (S2) : point visé sous le curseur et tolérance (m), pour le repère et le prochain point.
     pub aimant_vise: Option<(accroche::Accroche, f64)>,
+    /// Outil Mesurer : mesure figée (double-clic ou Entrée) ; le prochain clic en commence une autre.
+    pub mesure_figee: bool,
+    /// Longueur tapée au clavier pendant un tracé (S3 c) ; Entrée pose le point suivant à cette distance.
+    pub saisie_longueur: String,
     /// Chemin saisi (ouvrir / enregistrer).
     pub chemin: String,
     /// Nom saisi d'une nouvelle carte.
@@ -573,6 +580,8 @@ impl Default for Edition {
             depart: None,
             accroche: true,
             aimant_vise: None,
+            mesure_figee: false,
+            saisie_longueur: String::new(),
             chemin: String::new(),
             nouveau_nom: "ma_carte".into(),
             nouvelle_taille: 1536.0,
@@ -762,6 +771,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
             pilotage::tableau,
             depart::menu,
             outils::dessiner_rectangle,
+            mesure::afficher,
             notifications::afficher,
         )
             .chain()

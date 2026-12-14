@@ -491,6 +491,11 @@ pub fn terminer(projet: &mut Projet, edition: &mut Edition, sans_accroche: bool)
             edition.points = points;
             projet.echec("Il manque des points (route, ligne, rivière, grotte : 2, zone : 3).");
         }
+        // Mesure : rien n'est écrit ; les points restent affichés, figés.
+        Outil::Mesurer => {
+            edition.mesure_figee = points.len() >= 2;
+            edition.points = points;
+        }
         _ => {}
     }
 }
@@ -777,6 +782,26 @@ fn souris(
                     projet
                         .echec("Point refusé : l'aimant le pose sur le point précédent (Alt : sans aimant).");
                 } else {
+                    edition.points.push(q);
+                }
+            }
+        }
+        Outil::Mesurer => {
+            if appui {
+                let q = edition.aimant_vise.map_or(p, |(a, _)| a.point);
+                if edition.mesure_figee {
+                    // Mesure figée : le clic en commence une autre.
+                    edition.points.clear();
+                    edition.mesure_figee = false;
+                    edition.points.push(q);
+                } else if edition.points.len() >= 2
+                    && edition
+                        .points
+                        .last()
+                        .is_some_and(|d| mcf_geo::distance(*d, p) < 0.75)
+                {
+                    edition.mesure_figee = true;
+                } else if edition.points.last() != Some(&q) {
                     edition.points.push(q);
                 }
             }
@@ -1471,7 +1496,12 @@ fn aimante(edition: &Edition) -> bool {
         ),
         None => matches!(
             edition.outil,
-            Outil::ZoneLibre | Outil::ZoneSol(_) | Outil::LigneElectrique | Outil::Riviere | Outil::Grotte
+            Outil::ZoneLibre
+                | Outil::ZoneSol(_)
+                | Outil::LigneElectrique
+                | Outil::Riviere
+                | Outil::Grotte
+                | Outil::Mesurer
         ),
     }
 }
@@ -1819,6 +1849,7 @@ fn clavier(
     zone: Res<ZoneVues>,
     mut projet: ResMut<Projet>,
     mut edition: ResMut<Edition>,
+    mut frappes: MessageReader<bevy::input::keyboard::KeyboardInput>,
 ) {
     // En conduite, le clavier est au véhicule (1 à 3 clignotants, R remettre sur les roues…), pas aux outils.
     if zone.clavier_ui || edition.conduite || (edition.promenade && edition.navigation) {
@@ -1864,6 +1895,37 @@ fn clavier(
         let sens = if maj { -90.0 } else { 90.0 };
         tourner_90(&mut projet, &mut edition, sens);
     }
+    // S3 c : longueur tapée pendant un tracé (chiffres, virgule ; Entrée pose, Retour arrière corrige, Échap efface).
+    let saisie = super::mesure::saisie_ouverte(&edition);
+    if saisie {
+        for e in frappes.read() {
+            if e.state == bevy::input::ButtonState::Pressed
+                && let Some(texte) = &e.text
+            {
+                for c in texte.chars() {
+                    super::mesure::taper(&mut edition.saisie_longueur, c);
+                }
+            }
+        }
+    } else {
+        frappes.clear();
+        if !edition.saisie_longueur.is_empty() {
+            edition.saisie_longueur.clear();
+        }
+    }
+    let tape = saisie && !edition.saisie_longueur.is_empty();
+    if tape && touches.just_pressed(KeyCode::Escape) {
+        edition.saisie_longueur.clear();
+        return;
+    }
+    if tape && (touches.just_pressed(KeyCode::Enter) || touches.just_pressed(KeyCode::NumpadEnter)) {
+        poser_saisie(&mut projet, &mut edition);
+        return;
+    }
+    if tape && touches.just_pressed(KeyCode::Backspace) {
+        edition.saisie_longueur.pop();
+        return;
+    }
     if touches.just_pressed(KeyCode::Escape)
         && matches!(edition.outil, Outil::Poser(_) | Outil::PoserObjet(_))
     {
@@ -1875,6 +1937,7 @@ fn clavier(
             edition.selection = Selection::Rien;
         }
         edition.points.clear();
+        edition.mesure_figee = false;
         edition.glisse = None;
     }
     if touches.just_pressed(KeyCode::Enter) || touches.just_pressed(KeyCode::NumpadEnter) {
@@ -1894,6 +1957,10 @@ fn clavier(
             projet.info("Pas d'outil de sélection dans cette étape.");
         }
     }
+    // Pendant un tracé, les chiffres vont à la saisie de la longueur, pas au changement d'étape.
+    if saisie {
+        return;
+    }
     for (k, e) in [
         KeyCode::Digit1,
         KeyCode::Digit2,
@@ -1911,6 +1978,35 @@ fn clavier(
             edition.aller_a(e);
         }
     }
+}
+
+/// S3 c : pose le point suivant du tracé à la longueur tapée, dans la direction du curseur.
+fn poser_saisie(projet: &mut Projet, edition: &mut Edition) {
+    let s = std::mem::take(&mut edition.saisie_longueur);
+    let l = match super::mesure::lire_longueur(&s) {
+        Ok(l) => l,
+        Err(e) => {
+            projet.echec(e);
+            return;
+        }
+    };
+    let Some(&dernier) = edition.points.last() else {
+        return;
+    };
+    let Some((vise, _)) = edition.curseur else {
+        projet.echec("Longueur tapée : placez le curseur sur la carte pour donner la direction.");
+        return;
+    };
+    let Some(q) = super::mesure::point_a_distance(dernier, vise, l) else {
+        projet.echec("Longueur tapée : éloignez le curseur du dernier point pour donner la direction.");
+        return;
+    };
+    if !projet.carte.manifeste.contient(q) {
+        projet.echec("Point refusé : hors des limites de la carte.");
+        return;
+    }
+    edition.points.push(q);
+    projet.info(format!("Point posé à {}.", super::mesure::format_longueur(l)));
 }
 
 /// R : tourne de `deg` le bâtiment en cours de pose, sinon les bâtiments sélectionnés (autour de leur centre).
@@ -2477,10 +2573,21 @@ fn dessiner(
     let mut pts = edition.points.clone();
     if let Some((p, _)) = edition.curseur
         && !pts.is_empty()
+        && !(edition.outil == Outil::Mesurer && edition.mesure_figee)
     {
-        pts.push(p);
+        // Avec l'aimant, l'aperçu suit le point accroché (le point qui sera posé).
+        pts.push(edition.aimant_vise.map_or(p, |(a, _)| a.point));
     }
     match edition.outil {
+        Outil::Mesurer if pts.len() >= 2 => {
+            let cyan = Color::srgb(0.2, 0.95, 1.0);
+            dessus.linestrip(drape(terrain, &pts, false, 0.8), cyan);
+            if pts.len() >= 3 {
+                // Bord de fermeture de la surface, plus pâle.
+                let fermeture = [pts[pts.len() - 1], pts[0]];
+                dessus.linestrip(drape(terrain, &fermeture, false, 0.8), cyan.with_alpha(0.35));
+            }
+        }
         Outil::Tracer if pts.len() >= 2 => {
             // Aperçu exact : mêmes fonctions que le noyau (arrondis par défaut de la classe, profil en travers).
             let rayons: Vec<f64> = (0..pts.len())
