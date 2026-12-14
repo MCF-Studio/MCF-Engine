@@ -457,6 +457,8 @@ pub struct Edition {
     pub aimant_vise: Option<(accroche::Accroche, f64)>,
     /// Outil Mesurer : mesure figée (double-clic ou Entrée) ; le prochain clic en commence une autre.
     pub mesure_figee: bool,
+    /// Longueur tapée au clavier pendant un tracé (S3 c) ; Entrée pose le point suivant à cette distance.
+    pub saisie_longueur: String,
     /// Chemin saisi (ouvrir / enregistrer).
     pub chemin: String,
     /// Nom saisi d'une nouvelle carte.
@@ -579,6 +581,7 @@ impl Default for Edition {
             accroche: true,
             aimant_vise: None,
             mesure_figee: false,
+            saisie_longueur: String::new(),
             chemin: String::new(),
             nouveau_nom: "ma_carte".into(),
             nouvelle_taille: 1536.0,

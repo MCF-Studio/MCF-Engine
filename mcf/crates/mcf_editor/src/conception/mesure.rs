@@ -168,6 +168,53 @@ fn trace_cote(outil: super::Outil) -> bool {
             | Outil::Grotte
     )
 }
+/// Longueur saisie au plus (m).
+pub const SAISIE_MAX_M: f64 = 10_000.0;
+/// Longueur saisie au moins (m).
+pub const SAISIE_MIN_M: f64 = 0.05;
+/// Caractères gardés au plus dans la saisie.
+pub const SAISIE_MAX_CARACTERES: usize = 10;
+
+/// Lit une longueur tapée (virgule ou point), bornée à [`SAISIE_MIN_M`, `SAISIE_MAX_M`]. Refus avec message, jamais
+/// de valeur tronquée.
+pub fn lire_longueur(s: &str) -> Result<f64, String> {
+    let v: f64 = s
+        .trim()
+        .replace(',', ".")
+        .parse()
+        .map_err(|_| format!("Longueur « {s} » illisible."))?;
+    if !v.is_finite() || !(SAISIE_MIN_M..=SAISIE_MAX_M).contains(&v) {
+        return Err(format!(
+            "Longueur refusée : {s} m (entre {SAISIE_MIN_M} et {SAISIE_MAX_M:.0} m)."
+        ));
+    }
+    Ok(v)
+}
+
+/// Point à `longueur` m de `dernier`, dans la direction de `vise` ; `None` si la direction est nulle.
+pub fn point_a_distance(dernier: P2, vise: P2, longueur: f64) -> Option<P2> {
+    let d = [vise[0] - dernier[0], vise[1] - dernier[1]];
+    let n = d[0].hypot(d[1]);
+    (n.is_finite() && n > 1e-6).then(|| [dernier[0] + d[0] / n * longueur, dernier[1] + d[1] / n * longueur])
+}
+
+/// Ajoute un caractère tapé à la saisie : chiffres, une seule virgule ou un seul point, longueur bornée.
+pub fn taper(saisie: &mut String, c: char) {
+    let separateur = c == ',' || c == '.';
+    if saisie.chars().count() >= SAISIE_MAX_CARACTERES
+        || !(c.is_ascii_digit() || separateur)
+        || (separateur && saisie.contains([',', '.']))
+    {
+        return;
+    }
+    saisie.push(c);
+}
+
+/// La saisie au clavier est ouverte : outil de tracé (ou Mesurer) avec au moins un point posé.
+pub fn saisie_ouverte(edition: &super::Edition) -> bool {
+    !edition.points.is_empty()
+        && (trace_cote(edition.outil) || (edition.outil == super::Outil::Mesurer && !edition.mesure_figee))
+}
 /// Points mesurés, avec le point visé par le curseur si la mesure n'est pas figée (aimant compris).
 fn points_affiches(edition: &super::Edition) -> Vec<P2> {
     let mut pts = edition.points.clone();
@@ -246,6 +293,14 @@ pub fn afficher(
         format_cote(l, angle)
     } else {
         return Ok(());
+    };
+    let texte = if edition.saisie_longueur.is_empty() || !saisie_ouverte(&edition) {
+        texte
+    } else {
+        format!(
+            "{texte}\nLongueur tapée : {} m (Entrée pour poser)",
+            edition.saisie_longueur
+        )
     };
     let Some(c) = fenetre.cursor_position() else {
         return Ok(());
@@ -348,6 +403,29 @@ mod tests {
         assert_eq!(format_cote(12.34, Some(0.2)), "12.3 m · tout droit");
         assert_eq!(format_cote(12.34, Some(-15.4)), "12.3 m · 15° à droite");
         assert_eq!(format_cote(1500.0, Some(30.0)), "1.50 km · 30° à gauche");
+    }
+    #[test]
+    fn saisie_au_clavier() {
+        assert_eq!(lire_longueur("12,5"), Ok(12.5));
+        assert_eq!(lire_longueur("7.25"), Ok(7.25));
+        assert_eq!(lire_longueur("10000"), Ok(10_000.0));
+        assert!(lire_longueur("0,01").is_err());
+        assert!(lire_longueur("10001").is_err());
+        assert!(lire_longueur("").is_err());
+        assert!(lire_longueur(",").is_err());
+        let mut s = String::new();
+        for c in "1a2,3.4,5".chars() {
+            taper(&mut s, c);
+        }
+        assert_eq!(s, "12,345");
+        let mut long = String::new();
+        for _ in 0..30 {
+            taper(&mut long, '9');
+        }
+        assert_eq!(long.len(), SAISIE_MAX_CARACTERES);
+        let q = point_a_distance([10.0, 10.0], [10.0, 0.0], 4.0).expect("point");
+        assert!((q[0] - 10.0).abs() < 1e-12 && (q[1] - 6.0).abs() < 1e-12);
+        assert_eq!(point_a_distance([1.0, 1.0], [1.0, 1.0], 4.0), None);
     }
     #[test]
     fn formats() {

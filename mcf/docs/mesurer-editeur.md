@@ -1,7 +1,7 @@
 # Outil Mesurer et cotes de l'éditeur (lot S3)
 
-Consigne C-2026-12-14-E9, lot S3 (décision de Boss, `pistes-sig-audit.md`). État : **spec**. Code : étapes S3 a à
-S3 c ci-dessous, une PR par étape.
+Consigne C-2026-12-14-E9, lot S3 (décision de Boss, `pistes-sig-audit.md`). État : **S3 a, S3 b, S3 c codés** (PR séparées), sans essai à l'écran (exe unique après les routes, décision
+d'Aroun du 14/12).
 
 ## But
 
@@ -27,6 +27,9 @@ S3 c ci-dessous, une PR par étape.
 - Saisie clavier : champ numérique borné (0,05 m à 10 000 m), accepte la virgule et le point ; une valeur
   invalide est refusée avec un message, jamais tronquée en silence. Le champ prend le clavier seulement pendant un
   tracé avec au moins un point posé (les raccourcis restent libres sinon).
+- Pendant un tracé avec au moins un point posé, les touches 1 à 8 ne changent plus d'étape : elles écrivent la longueur.
+  Entrée pose le point quand une longueur est tapée (sinon elle termine le tracé, comme avant) ; Retour arrière corrige la
+  saisie, Échap l'efface. La saisie marche aussi avec l'outil Mesurer.
 - Cotes : texte egui posé sur la vue (même méthode que le rectangle de sélection, `dessiner_rectangle`), pas de
   maillage ; coût nul hors d'un tracé.
 
