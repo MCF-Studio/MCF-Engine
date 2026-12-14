@@ -4,6 +4,16 @@
 Règles d'équipe : skill `mcf-equipe`. Méthode du chef : skill `mcf-chef-orchestre`.
 Règle d'exclusion : un seul agent par zone.
 
+**CI et PR (décision d'Aroun, 2026-12-14)** : CI seulement pour une mise en production (tag `prod-*` ou lancement
+manuel, posé par Boss). Les sessions commitent directement sur `main` ; contrôle léger local avant (fmt, clippy de la
+crate touchée). PR seulement pour Codex, un collaborateur ou Dependabot. Créneau PC : demander à Boss avant toute
+compilation, même légère.
+
+**Ordre de 2026-12-14** : Engine = QGIS S4 b à S4 d, puis routes (verrou + fusion des tronçons), puis un seul exe de
+l'éditeur, puis streaming des bâtiments (chunks, LOD, instanciation). Game = demande d'Aroun (HUD, M4 + tir, carte
+Tab, boîte manuelle / auto, motricité, retourner le véhicule, pick-up A), puis nouvelle CI (tag `prod-*`), puis
+première mise en production.
+
 Dernière mise à jour : 2026-12-09 (Boss : demandes d'Aroun du 09/12 : carte dans le jeu avec PNJ et circulation, ponts, scripts Lua et éditeur du joueur ; fusions moteur #143 à #145, jeu #78 en brouillon, #79, #80 ; kit de test du jeu). Avant : 2026-12-08, ≈ 9 h 30 (Boss).
 
 Relais des passations : `mcf/tools/orchestre/relais.ps1` (processus caché, journal `I:\Aa_MCF_Studio\orchestre\relais\relais.log`). Une session écrit son prompt de reprise dans `I:\Aa_MCF_Studio\orchestre\relais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
