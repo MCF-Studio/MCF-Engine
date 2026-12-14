@@ -365,8 +365,14 @@ mod tests {
 
     #[test]
     fn groupe_hors_tolerance() {
-        assert_eq!(deplacement_accroche(&[[5.0, 5.0]], [0.0, 0.0], &CARRE, 1.0, Axe::Libre), None);
-        assert_eq!(deplacement_accroche(&[], [0.0, 0.0], &CARRE, 1.0, Axe::Libre), None);
+        assert_eq!(
+            deplacement_accroche(&[[5.0, 5.0]], [0.0, 0.0], &CARRE, 1.0, Axe::Libre),
+            None
+        );
+        assert_eq!(
+            deplacement_accroche(&[], [0.0, 0.0], &CARRE, 1.0, Axe::Libre),
+            None
+        );
     }
 
     #[test]

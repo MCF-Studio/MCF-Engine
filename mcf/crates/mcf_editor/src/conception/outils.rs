@@ -647,8 +647,12 @@ fn souris(
                 let points = points_deplaces(&projet.carte, &edition.selection);
                 if !points.is_empty() && points.len() <= MAX_POINTS_ACCROCHE {
                     index.suivre(&projet.carte);
-                    let tolerance =
-                        marge_px_m(&mut projet, g.actuel, Some((cam, gt, c)), super::accroche::TOLERANCE_PX);
+                    let tolerance = marge_px_m(
+                        &mut projet,
+                        g.actuel,
+                        Some((cam, gt, c)),
+                        super::accroche::TOLERANCE_PX,
+                    );
                     let brut_m = [g.actuel[0] - g.depart[0], g.actuel[1] - g.depart[1]];
                     let mut segments = Vec::new();
                     for v in &points {
