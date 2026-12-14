@@ -124,9 +124,7 @@ fn vu(edition: &Edition, alt: bool, id: Id, o: &ObjetDecor) -> ObjetDecor {
         match g.cible {
             // Aperçu avec les crans de l'aimant, comme au relâchement.
             CibleGlisse::Objets => {
-                let d = edition
-                    .aimant
-                    .deplacement([g.actuel[0] - g.depart[0], g.actuel[1] - g.depart[1]], alt);
+                let d = super::gizmo::deplacement_glisse(g, &edition.aimant, alt);
                 v.position = [o.position[0] + d[0], o.position[1] + d[1]];
             }
             CibleGlisse::Gizmo(_) => {

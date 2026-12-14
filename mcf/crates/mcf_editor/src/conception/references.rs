@@ -295,6 +295,7 @@ mod tests {
             ecran: [Vec2::ZERO; 2],
             cible: CibleGlisse::Reference(id),
             bouge: true,
+            accroche: None,
         });
         let enregistre = carte.references.references[&id].clone();
         let vu = references_affichees(&carte, &edition);
