@@ -539,6 +539,99 @@ impl Reseau {
         }
     }
 
+    /// Fusionne les tronçons qui s'enchaînent : à un nœud qui relie exactement deux tronçons (pas de carrefour), sans
+    /// rond-point ni règle de priorité, deux tronçons de mêmes réglages (classe, nom, revêtement, marquages, voies,
+    /// sens unique dans le même sens), tous deux non verrouillés, deviennent un seul tronçon. Le nœud devient un point
+    /// de forme à angle vif (rayon 0, comme avant à la jonction) : le tracé ne bouge pas. Le tronçon gardé est celui
+    /// de plus petit identifiant. Rend le nombre de nœuds retirés.
+    pub fn fusionner_enchainements(&mut self) -> usize {
+        let mut fusions = 0;
+        loop {
+            let avant = fusions;
+            let noeuds: Vec<Id> = self.noeuds.keys().copied().collect();
+            for n in noeuds {
+                if self.fusionner_en(n) {
+                    fusions += 1;
+                }
+            }
+            if fusions == avant {
+                return fusions;
+            }
+        }
+    }
+
+    /// Une fusion au nœud `n` (voir [`Self::fusionner_enchainements`]).
+    fn fusionner_en(&mut self, n: Id) -> bool {
+        let Some(noeud) = self.noeuds.get(&n) else {
+            return false;
+        };
+        if noeud.rond_point_m.is_some() || noeud.regle.is_some() {
+            return false;
+        }
+        let jonction = noeud.position;
+        let incidents = self.incidents(n);
+        let [ia, ib] = incidents[..] else {
+            return false;
+        };
+        let (Some(a), Some(b)) = (self.troncons.get(&ia), self.troncons.get(&ib)) else {
+            return false;
+        };
+        let memes_reglages = a.classe == b.classe
+            && a.nom == b.nom
+            && a.surface == b.surface
+            && a.marquages == b.marquages
+            && a.voies == b.voies
+            && a.sens_unique == b.sens_unique;
+        if !memes_reglages || a.verrou || b.verrou || a.de == a.vers || b.de == b.vers {
+            return false;
+        }
+        // Ordre du tracé : `premier` arrive au nœud, `second` en repart. Sens unique : le sens de circulation décide.
+        let (premier, second) = if a.vers == n && b.de == n {
+            (a, b)
+        } else if b.vers == n && a.de == n {
+            (b, a)
+        } else if a.sens_unique {
+            // Les deux arrivent au nœud (ou en partent) : sens de circulation opposés, pas de fusion.
+            return false;
+        } else {
+            (a, b)
+        };
+        // Morceau qui arrive au nœud : (départ, points, rayons) dans le sens du tracé.
+        let arrivee = |t: &Troncon| {
+            if t.vers == n {
+                (t.de, t.points.clone(), t.rayons.clone())
+            } else {
+                let mut p = t.points.clone();
+                let mut r = t.rayons.clone();
+                p.reverse();
+                r.reverse();
+                (t.vers, p, r)
+            }
+        };
+        let (debut, mut points, mut rayons) = arrivee(premier);
+        let (fin, mut p2, mut r2) = arrivee(second);
+        p2.reverse();
+        r2.reverse();
+        if debut == fin || points.len() + p2.len() + 1 > MAX_POINTS {
+            return false;
+        }
+        points.push(jonction);
+        rayons.push(0.0);
+        points.append(&mut p2);
+        rayons.append(&mut r2);
+        let mut fusionne = premier.clone();
+        fusionne.de = debut;
+        fusionne.vers = fin;
+        fusionne.points = points;
+        fusionne.rayons = rayons;
+        let garde = ia.min(ib);
+        self.troncons.remove(&ia);
+        self.troncons.remove(&ib);
+        self.troncons.insert(garde, fusionne);
+        self.noeuds.remove(&n);
+        true
+    }
+
     /// Raccorde le nœud `n`, qui vient d'être déplacé, au réseau voisin (même règle que l'accroche du tracé) : fusion
     /// avec un autre nœud à moins de `accroche` mètres, sinon coupe du tronçon le plus proche (hors des tronçons de
     /// `n`) et fusion avec le point de coupe. Renvoie le nœud qui reste.
