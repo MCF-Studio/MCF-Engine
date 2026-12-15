@@ -1,4 +1,4 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 16 h 45, E3 en cours)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 17 h 35, E6 fait, E3 étape 0 à mesurer)
 
 ## RÈGLE PERMANENTE (Boss, 2026-12-15) — plugins du moteur sans rendu ni glTF
 
@@ -9,6 +9,26 @@
 - Cause : 2 pannes le même jour (feux, puis fusion d0f6c2ce7 : `McfBatiPlugin` → `McfFusionPlugin` →
   `Res<Assets<Gltf>>` ; CI prod du jeu rouge, prod-2026-12-15-7). Exemple : `bati.rs`,
   test `appli_minimale_sans_rendu_ni_gltf`.
+
+## 2026-12-15 (17 h 35) — C-2026-12-15-E6 FAITE, mesures E3 étape 0 ARRÊTÉES (mémoire) (À LIRE EN PREMIER)
+
+- Correctif CI prod : `6b231c919` (fusion : deux `run_if`), poussé, clippy + test `appli_minimale` verts.
+- E6-1 perso : `perso_joueur_std.glb` du jeu (empreinte 28f525d9…, source `G:\cargo-cibles\wt-civil\assets\
+  personnages\perso_joueur_std`) copié dans le worktree ET dans `G:\MCF-Engine-exe` (ancien gardé :
+  `perso_joueur_std.avant_2026-12-15.glb`). Commit `bdea296b5` (`.sha256`). **Piège** : dans `G:\MCF-Engine-exe`,
+  le `.sha256` est modifié localement : faire `git checkout -- <fichier>` avant de mettre ce worktree à jour.
+  Pas de capture en marche : la marche demande le focus clavier (interdit). À faire : déclencheur d'essai, ou
+  contrôle visuel d'Aroun.
+- E6-3 crépuscule : `f4203baa8`. Cause : `AtmosphereEnvironmentMapLight` claire sous l'horizon + EV qui descend à 3 ;
+  nuages éclairés par le soleil couché. `intensite_environnement` (mcf_ambiance), `facteur_horizon` (mcf_meteo
+  nuages.rs). Planches : `I:\cargo-cibles\essai-e3\captures\planche-crep-*.png`, script `essai-crepuscule.sh`.
+  Reste à Nature : 18 h 30 un peu pâle, couleur des nuages au coucher, étalonnage par heure.
+- E6-2 slider : `63a72b303` (`theme::curseur`, champ de largeur fixe). Reproduit et corrigé à l'écran
+  (`fenetre.ps1` : capture PrintWindow, clic, saisie au pavé numérique). Les 27 curseurs egui bruts : non traités.
+- E3 étape 0 : `ebb7711d0` compilé (release + clippy `remote,trajet` verts), poussé. Mesure `e0-avec` arrêtée par
+  le manque de mémoire au 1er trajet (17 h 24). Pas de relance sans accord. Prochaine action, avec l'accord de
+  Boss : `mesure.ps1 -Phase e0-avec -Essai "repartition"` puis `-Phase e0-sans -Essai "repartition,sans-minicarte"`.
+- Exe d'Aroun (`G:\MCF-Engine-exe`) : PAS refait (seul le perso y est copié).
 
 ## 2026-12-15 (16 h 45) — CI prod du jeu rouge : correctif de la fusion POUSSÉ sans compiler
 
