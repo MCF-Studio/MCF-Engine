@@ -49,6 +49,7 @@ mod releve;
 mod sante;
 mod scene;
 mod semblables;
+mod sol_biome;
 mod sol_peint;
 mod sons;
 mod terrain_fin;

@@ -22,7 +22,7 @@ import bevy_pbr::render::{
 
 struct UniformesPlanPeint {
     peinture: vec4<f32>, // coin x, z du premier texel (m), texels par mètre, 1 si active
-    couleurs: array<vec4<f32>, 16>,
+    couleurs: array<vec4<f32>, 20>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> plan: UniformesPlanPeint;

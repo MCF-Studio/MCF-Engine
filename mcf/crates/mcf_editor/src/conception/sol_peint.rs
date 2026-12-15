@@ -35,6 +35,7 @@ use mcf_meteo::materiau_meteo::{COUCHES_SOL, MateriauMeteo};
 use mcf_monde::rendu::revetement;
 
 use super::calques::{Calques, Categorie};
+use super::sol_biome;
 use super::camera::Vue;
 use super::{COUCHE_PLAN, Projet};
 
@@ -100,6 +101,10 @@ struct TuileSol {
     generation: u64,
     routes: Handle<ShaderBuffer>,
     routes_zone: Vec4,
+    /// Image des sols de biome (`sol_biome`, 4 m par texel ; 1 × 1 vide sans biome).
+    biomes: Handle<Image>,
+    /// Placement de l'image des biomes (`w = 0` : inactive).
+    placement_biomes: Vec4,
 }
 
 #[derive(Resource, Default)]
@@ -114,6 +119,41 @@ struct TuilesSol {
     masque: Masque,
     dessin: mcf_carte::routes_peintes::DessinRoutes,
     index_routes: std::collections::BTreeMap<(usize, usize), Vec<usize>>,
+    /// Révision de la végétation, révision du manifeste et résolution du terrain des sols de biome affichés.
+    biomes_vus: Option<(u64, u64, u64)>,
+    /// Signature de la densité des biomes par tuile (`sol_biome::signatures`).
+    signatures_biomes: HashMap<(usize, usize), u64>,
+}
+
+/// Uniformes du sol d'une tuile en 3D : revêtements peints (selon le masque), sols de biome, neige PBR.
+fn uniformes_3d(t: &TuileSol, masque: Masque) -> mcf_meteo::materiau_meteo::UniformesSol {
+    let mut u = revetement::uniformes_sol(masque.trois_d.peinture(t.placement));
+    sol_biome::completer(&mut u, t.placement_biomes);
+    u
+}
+
+/// Remplace les données d'une image `Rg8Unorm` si elle a la même taille, sinon en crée une autre.
+fn poser_image(images: &mut Assets<Image>, h: &mut Handle<Image>, l: usize, haut: usize, donnees: Vec<u8>) {
+    let meme_taille = images
+        .get(&*h)
+        .is_some_and(|im| im.width() == l as u32 && im.height() == haut as u32);
+    if meme_taille {
+        if let Some(mut im) = images.get_mut(&*h) {
+            im.data = Some(donnees);
+        }
+        return;
+    }
+    *h = images.add(Image::new(
+        Extent3d {
+            width: l as u32,
+            height: haut as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        donnees,
+        TextureFormat::Rg8Unorm,
+        RenderAssetUsages::default(),
+    ));
 }
 
 /// Ce qu'un morceau de terrain affiche : son matériau d'origine et la génération de peinture posée.
@@ -189,7 +229,8 @@ fn ecrire_tuile(
     mats_plan: &mut Assets<MateriauPlanPeint>,
 ) {
     if let Some(mut m) = t.mat_3d.as_ref().and_then(|h| mats_3d.get_mut(h)) {
-        m.extension.sol = revetement::uniformes_sol(masque.trois_d.peinture(t.placement));
+        m.extension.sol = uniformes_3d(t, masque);
+        m.extension.carte_biomes = t.biomes.clone();
         m.extension.routes = t.routes.clone();
         m.extension.routes_zone = masque.trois_d.routes(t.routes_zone);
     }
@@ -242,14 +283,18 @@ fn charger(assets: Res<AssetServer>, mut textures: ResMut<TexturesSol>) {
             })
             .load(chemin)
     };
-    textures.sources = Surface::TOUTES
+    // Revêtements peints (PNG), puis sols de la nature (`sol_biome`, JPEG) : rangs des couches des tableaux.
+    let couches = Surface::TOUTES
         .iter()
-        .map(|s| {
-            let d = format!("textures/sol/{}", s.cle());
+        .map(|s| (s.cle(), "png"))
+        .chain(sol_biome::COUCHES.iter().map(|c| (c.cle, "jpg")));
+    textures.sources = couches
+        .map(|(cle, ext)| {
+            let d = format!("textures/sol/{cle}");
             [
-                image(format!("{d}/diff.png"), true),
-                image(format!("{d}/nor_gl.png"), false),
-                image(format!("{d}/arm.png"), false),
+                image(format!("{d}/diff.{ext}"), true),
+                image(format!("{d}/nor_gl.{ext}"), false),
+                image(format!("{d}/arm.{ext}"), false),
             ]
         })
         .collect();
@@ -303,9 +348,11 @@ fn tuiles(
     let resolution = projet.carte.derive().terrain.resolution.to_bits();
     let revision_routes = (projet.carte.revisions.reseau, manifeste, resolution);
     let routes_change = etat.routes_vues != Some(revision_routes);
+    let revision_biomes = (projet.carte.revisions.vegetation, manifeste, resolution);
+    let biomes_change = etat.biomes_vus != Some(revision_biomes);
     let mut a_refaire: HashSet<(usize, usize)> = match etat.vu {
         Some((v, m, r)) if m == manifeste && r == resolution => {
-            if v == version && !routes_change {
+            if v == version && !routes_change && !biomes_change {
                 return;
             }
             let blocs: Vec<_> = projet.carte.peinture.blocs_changes_depuis(v).collect();
@@ -315,6 +362,8 @@ fn tuiles(
                 .collect()
         }
         _ => {
+            // Terrain ou manifeste changé : toutes les tuiles de biome sont à refaire.
+            etat.signatures_biomes.clear();
             let anciens: Vec<_> = etat.tuiles.keys().copied().collect();
             let blocs: Vec<_> = projet.carte.peinture.blocs().map(|(k, _)| *k).collect();
             anciens
@@ -338,15 +387,37 @@ fn tuiles(
         a_refaire.extend(etat.routes_tuiles.iter().copied());
         etat.routes_vues = Some(revision_routes);
     }
+    if biomes_change {
+        // Seules les tuiles dont la densité peinte a changé (ou qui n'en ont plus) sont refaites.
+        let signatures = sol_biome::signatures(&projet.carte.vegetation, &terrain);
+        for (k, h) in &signatures {
+            if etat.signatures_biomes.get(k) != Some(h) {
+                a_refaire.insert(*k);
+            }
+        }
+        a_refaire.extend(
+            etat.signatures_biomes
+                .keys()
+                .filter(|k| !signatures.contains_key(*k))
+                .copied(),
+        );
+        etat.signatures_biomes = signatures;
+        etat.biomes_vus = Some(revision_biomes);
+    }
     etat.vu = Some((version, manifeste, resolution));
     let masque = etat.masque;
     for k in a_refaire {
         let im = revetement::image_peinture(&projet.carte.peinture, &projet.carte.manifeste, &terrain, k);
         let ids = etat.index_routes.get(&k);
-        if !im.peint && ids.is_none() {
+        let biomes = sol_biome::image(&projet.carte.vegetation, &terrain, k);
+        if !im.peint && ids.is_none() && biomes.is_none() {
             etat.tuiles.remove(&k);
             continue;
         }
+        let (bl, bh, placement_biomes, donnees_biomes) = match biomes {
+            Some(b) => (b.largeur, b.hauteur, b.placement, b.texels.as_flattened().to_vec()),
+            None => (1, 1, Vec4::ZERO, vec![0, 0]),
+        };
         let (l, h, placement) = (im.largeur, im.hauteur, im.placement);
         let coin_routes = revetement::coin_tuile(&terrain, k);
         let (routes, routes_zone) = if !routes_change && etat.tuiles.contains_key(&k) {
@@ -383,6 +454,8 @@ fn tuiles(
             t.routes = routes;
             t.routes_zone = routes_zone;
             t.generation = generation;
+            poser_image(&mut images, &mut t.biomes, bl, bh, donnees_biomes);
+            t.placement_biomes = placement_biomes;
             ecrire_tuile(t, masque, &mut mats_3d, &mut mats_plan);
         } else {
             let image = images.add(Image::new(
@@ -396,6 +469,8 @@ fn tuiles(
                 TextureFormat::Rg8Unorm,
                 RenderAssetUsages::default(),
             ));
+            let mut image_biomes = Handle::default();
+            poser_image(&mut images, &mut image_biomes, bl, bh, donnees_biomes);
             etat.tuiles.insert(
                 k,
                 TuileSol {
@@ -406,6 +481,8 @@ fn tuiles(
                     generation,
                     routes,
                     routes_zone,
+                    biomes: image_biomes,
+                    placement_biomes,
                 },
             );
         }
@@ -532,7 +609,8 @@ fn poser_materiaux(
                     m.extension.sol_couleur = Some(couleur.clone());
                     m.extension.sol_normale = Some(normale.clone());
                     m.extension.sol_arm = Some(arm.clone());
-                    m.extension.sol = revetement::uniformes_sol(masque.trois_d.peinture(t.placement));
+                    m.extension.sol = uniformes_3d(t, masque);
+                    m.extension.carte_biomes = t.biomes.clone();
                     m.extension.routes = t.routes.clone();
                     m.extension.routes_zone = masque.trois_d.routes(t.routes_zone);
                     let h = mats_3d.add(m);
@@ -540,7 +618,18 @@ fn poser_materiaux(
                     h
                 }
             },
-            None => base.clone(),
+            None => {
+                // Terrain sans peinture ni biome : la neige PBR seulement (mêmes tableaux, partagés).
+                if mats_3d.get(&base).is_some_and(|m| m.extension.sol.neige.w < 0.5)
+                    && let Some(mut m) = mats_3d.get_mut(&base)
+                {
+                    m.extension.sol_couleur = Some(couleur.clone());
+                    m.extension.sol_normale = Some(normale.clone());
+                    m.extension.sol_arm = Some(arm.clone());
+                    sol_biome::completer(&mut m.extension.sol, Vec4::ZERO);
+                }
+                base.clone()
+            }
         };
         if meteo.0 != voulu_mat {
             meteo.0 = voulu_mat;
@@ -656,6 +745,8 @@ mod tests {
             generation: 1,
             routes: Handle::default(),
             routes_zone: Vec4::new(0.0, 512.0, 8.0, 64.0),
+            biomes: Handle::default(),
+            placement_biomes: Vec4::ZERO,
         }
     }
 

@@ -135,10 +135,17 @@ pub struct ExtensionMeteo {
     /// `w = 1` sur le terrain ; reste à 0 sur les bateaux, bâtiments et autres objets.
     #[uniform(114)]
     pub marin: Vec4,
+    /// Sols des biomes du morceau de terrain (onglet Nature de l'éditeur), lue sans filtrage, 4 m par texel :
+    /// R = code du sol de biome / 255 (1 à [`SOLS_BIOME`], rang dans [`UniformesSol::sols_biome`]), G = densité du
+    /// biome. Voir [`UniformesSol::biomes`] ; inactive par défaut.
+    #[texture(115, filterable = false)]
+    pub carte_biomes: Handle<Image>,
 }
 
-/// Couches de revêtement au plus.
-pub const COUCHES_SOL: usize = 16;
+/// Couches des tableaux de textures du sol au plus : revêtements peints, sols des biomes, neige.
+pub const COUCHES_SOL: usize = 20;
+/// Sols de biome au plus (codes 1 à `SOLS_BIOME` de [`ExtensionMeteo::carte_biomes`]).
+pub const SOLS_BIOME: usize = 8;
 
 /// Peinture du sol : placement de [`ExtensionMeteo::carte_peinture`] et réglages des couches (même ordre que
 /// `UniformesSol` dans `materiau_meteo.wesl`).
@@ -150,6 +157,14 @@ pub struct UniformesSol {
     /// [`UniformesSurface::porosite`]), z = relief (mélange par hauteur entre revêtements, 0 à 1), w = 1 pour une texture sans motif (relue
     /// tournée par plaques contre la répétition visible).
     pub couches: [Vec4; COUCHES_SOL],
+    /// Placement de [`ExtensionMeteo::carte_biomes`] : coin x, z du premier texel (m), texels par mètre, 1 si active.
+    pub biomes: Vec4,
+    /// Par code de sol de biome (rang = code − 1) : x = couche A, y = couche B (rangs dans les tableaux), z = part
+    /// de la couche B (0 à 1, par plaques de bruit), w = 1 si le code est défini.
+    pub sols_biome: [Vec4; SOLS_BIOME],
+    /// Neige PBR du terrain : x, y, z = couches de neige (rangs dans les tableaux), w = 1 si les tableaux portent
+    /// la neige. Sinon la neige reste l'aplat blanc des objets.
+    pub neige: Vec4,
 }
 
 impl Default for UniformesSol {
@@ -157,6 +172,9 @@ impl Default for UniformesSol {
         Self {
             peinture: Vec4::ZERO,
             couches: [Vec4::new(0.5, 0.5, 0.0, 0.0); COUCHES_SOL],
+            biomes: Vec4::ZERO,
+            sols_biome: [Vec4::ZERO; SOLS_BIOME],
+            neige: Vec4::ZERO,
         }
     }
 }
