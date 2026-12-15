@@ -48,7 +48,7 @@ const AVANCEE_ENTREE_M: f64 = 1.5;
 
 /// Voûte : cosinus et sinus de `π·k/14`, k = 0..=14 (14 facettes, comme le rendu). Littéraux symétriques : aucune
 /// fonction trigonométrique à l'exécution.
-const ARC: usize = 14;
+pub(crate) const ARC: usize = 14;
 const COS_ARC: [f64; ARC + 1] = [
     1.0,
     0.974_927_912_181_823_6,
@@ -275,6 +275,9 @@ pub(crate) struct Collisions {
     blocs: BTreeMap<BlocId, CollisionsBloc>,
     grands: Vec<TriangleCollision>,
     perces: BTreeSet<CleTerrain>,
+    // Les portails traversent parfois une seule grande maille. Tester le point de contact
+    // exact évite les trous de collision à côté et les marches invisibles dans la chaussée.
+    tunnels: Vec<([P2; 2], GeoGrotte)>,
     nb_triangles: usize,
     /// Triées par identifiant.
     portes: Vec<PorteCollision>,
@@ -530,7 +533,7 @@ impl Ajout<'_> {
     }
 }
 
-/// Grotte : sol plat sur la largeur, voûte en demi-ellipse (14 facettes), fond fermé, entrée ouverte et avancée de
+/// Tunnel ouvert aux deux bouts. Autres souterrains : fond fermé, entrée ouverte et avancée de
 /// 1,5 m (comme le rendu de l'éditeur, sans le bruit des parois rocheuses, ± 0,18 m).
 fn triangles_grotte(id: Id, g: &GeoGrotte, aj: &mut Ajout<'_>) -> Result<(), String> {
     let n = g.axe.len();
@@ -553,16 +556,18 @@ fn triangles_grotte(id: Id, g: &GeoGrotte, aj: &mut Ajout<'_>) -> Result<(), Str
     };
     // Anneaux : centre au sol et gauche.
     let mut anneaux: Vec<([f64; 3], P2)> = Vec::with_capacity(n + 1);
-    let g0 = gauche(0);
-    let avant = [-g0[1], g0[0]];
-    anneaux.push((
-        [
-            g.axe[0][0] - avant[0] * AVANCEE_ENTREE_M,
-            g.sols[0],
-            g.axe[0][1] - avant[1] * AVANCEE_ENTREE_M,
-        ],
-        g0,
-    ));
+    if g.genre != GenreSouterrain::Tunnel {
+        let g0 = gauche(0);
+        let avant = [-g0[1], g0[0]];
+        anneaux.push((
+            [
+                g.axe[0][0] - avant[0] * AVANCEE_ENTREE_M,
+                g.sols[0],
+                g.axe[0][1] - avant[1] * AVANCEE_ENTREE_M,
+            ],
+            g0,
+        ));
+    }
     for (i, (p, s)) in g.axe.iter().zip(&g.sols).enumerate() {
         anneaux.push(([p[0], *s, p[1]], gauche(i)));
     }
@@ -600,6 +605,9 @@ fn triangles_grotte(id: Id, g: &GeoGrotte, aj: &mut Ajout<'_>) -> Result<(), Str
             source,
             nature,
         )?;
+    }
+    if g.genre == GenreSouterrain::Tunnel {
+        return Ok(());
     }
     // Fond : éventail depuis le milieu de la dernière section, normale vers l'avant-dernier anneau.
     let (c, l) = anneaux[anneaux.len() - 1];
@@ -1168,6 +1176,12 @@ impl Collisions {
         let mut examines = 0;
         for (id, g) in grottes {
             triangles_grotte(*id, g, &mut aj).map_err(|e| format!("grotte {id} : {e}"))?;
+            if g.genre == GenreSouterrain::Tunnel {
+                if let Some(rect) = g.englobant(g.demi_largeur) {
+                    c.tunnels.push((rect, g.clone()));
+                }
+                continue;
+            }
             perces_grotte(g, terrain, &mut c.perces, &mut examines, limites)
                 .map_err(|e| format!("grotte {id} : {e}"))?;
         }
@@ -1403,7 +1417,14 @@ impl Collisions {
 
     /// Le terrain est-il percé par une grotte sous `p` ?
     pub(crate) fn troue(&self, terrain: &Relief, p: P2) -> bool {
-        !self.perces.is_empty() && self.perces.contains(&cle_terrain(terrain, p))
+        (!self.perces.is_empty() && self.perces.contains(&cle_terrain(terrain, p)))
+            || (!self.tunnels.is_empty() && self.dans_tunnel(p, terrain.hauteur_maillage(p)))
+    }
+
+    fn dans_tunnel(&self, p: P2, h: f64) -> bool {
+        self.tunnels.iter().any(|([min, max], g)| {
+            p[0] >= min[0] && p[0] <= max[0] && p[1] >= min[1] && p[1] <= max[1] && g.perce(p, h, 0.0)
+        })
     }
 
     /// Premier sol sous `p`, entre `p.y − descente_max` et `p.y` : `(y, normale, source, nature)` ; nature `None`
@@ -1517,6 +1538,9 @@ impl Collisions {
                             continue;
                         }
                         if let Some(t) = intersection(o, d, &s).filter(|t| *t <= t_max) {
+                            if self.dans_tunnel([o[0] + d[0] * t, o[2] + d[2] * t], o[1] + d[1] * t) {
+                                continue;
+                            }
                             meilleur_impact(&mut meilleur, t, u32::MAX, || Impact {
                                 t,
                                 point: [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t],

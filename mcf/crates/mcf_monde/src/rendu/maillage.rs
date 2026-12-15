@@ -209,8 +209,8 @@ pub fn recentrer(mut mesh: Mesh) -> (Mesh, Transform) {
 }
 
 /// Maillages (Plan, 3D) d'un morceau en une seule passe : échantillons `xs` × `zs` du relief, couleur de sommet du
-/// Plan donnée par `couleur_plan(h, normale)`. Les triangles de la 3D dont le centre est dans le volume d'une grotte
-/// de `grottes` sont retirés (entrée percée) ; le Plan garde tout.
+/// Plan donnée par `couleur_plan(h, normale)`. La 3D découpe les tunnels selon leur voûte et
+/// retire les triangles centrés dans les autres souterrains. Le Plan garde tout.
 pub fn maillage_morceau(
     t: &Relief,
     xs: &[usize],
@@ -324,28 +324,57 @@ fn construire<const PLAN: bool, const TROIS_D: bool>(
                 .is_some_and(|r| se_touchent(&r, &rect))
         })
         .collect();
-    let idx_3d: Vec<u32> = if proches.is_empty() {
-        idx
-    } else {
-        idx.as_chunks::<3>()
-            .0
-            .iter()
-            .filter(|tri| {
-                let c = tri.iter().fold([0.0f64; 3], |s, &k| {
-                    let p = pos[k as usize];
-                    [
-                        s[0] + f64::from(p[0]),
-                        s[1] + f64::from(p[1]),
-                        s[2] + f64::from(p[2]),
-                    ]
-                });
-                let (p, h) = ([c[0] / 3.0, c[2] / 3.0], c[1] / 3.0);
-                !proches.iter().any(|g| g.perce(p, h, 0.3))
-            })
-            .flatten()
-            .copied()
-            .collect()
-    };
+    let mut idx_3d = idx;
+    if !proches.is_empty() {
+        let coin = |p: P2, y| Vec3::new(p[0] as f32, y, p[1] as f32);
+        let tunnels = super::tunnel::tranches(
+            proches.iter().copied(),
+            coin(rect[0], f32::MIN),
+            coin(rect[1], f32::MAX),
+        );
+        let autres: Vec<_> = proches
+            .into_iter()
+            .filter(|g| g.genre != mcf_carte::paysage::GenreSouterrain::Tunnel)
+            .collect();
+        let indices = std::mem::take(&mut idx_3d);
+        idx_3d.reserve(indices.len());
+        for tri in indices.as_chunks::<3>().0 {
+            let points = tri.map(|k| Vec3::from_array(pos[k as usize]));
+            if !autres.is_empty() {
+                let c = points
+                    .map(|p| p.as_dvec3())
+                    .into_iter()
+                    .sum::<bevy::math::DVec3>()
+                    / 3.0;
+                if autres.iter().any(|g| g.perce([c.x, c.z], c.y, 0.3)) {
+                    continue;
+                }
+            }
+            let Some(polys) = super::tunnel::decouper(points, &tunnels) else {
+                idx_3d.extend(tri);
+                continue;
+            };
+            for poly in polys {
+                let mut sommets = Vec::with_capacity(poly.len());
+                for p in poly {
+                    if let Some(i) = points.iter().position(|&q| q == p) {
+                        sommets.push(tri[i]);
+                        continue;
+                    }
+                    sommets.push(pos.len() as u32);
+                    let n = t.normale([f64::from(p.x), f64::from(p.z)]);
+                    pos.push(p.to_array());
+                    nor.push(n.map(|v| v as f32));
+                    col_3d.push(lin_f(teinte_terrain(f64::from(p.y), n, eau)));
+                    uv.push([p.x, p.z]);
+                    tan.push(tangente_sol(Vec3::from_array(n.map(|v| v as f32))));
+                }
+                for paire in sommets[1..].windows(2) {
+                    idx_3d.extend([sommets[0], paire[0], paire[1]]);
+                }
+            }
+        }
+    }
     // Le Plan n'a pas de texture : UV et tangentes seulement pour la 3D.
     let trois_d = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
@@ -395,6 +424,43 @@ mod tests {
             h: (0..42)
                 .map(|i| (i % 7) as f32 * 0.4 + (i / 7) as f32 * 0.2)
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn decoupe_du_tunnel_dans_une_grande_maille_sans_trou_aux_portails() {
+        let mut t = relief_test();
+        t.h.fill(0.);
+        let g = GeoGrotte {
+            genre: mcf_carte::paysage::GenreSouterrain::Tunnel,
+            axe: (0..=16).map(|i| [1004. + f64::from(i), -990.]).collect(),
+            sols: vec![0.; 17],
+            demi_largeur: 3.,
+            hauteur: 5.,
+        };
+        for (xs, zs) in [(vec![0, 6], vec![0, 5]), ((0..7).collect(), (0..6).collect())] {
+            let couleur = |_, _| [1.; 4];
+            let (plan, mesh) = maillage_morceau(&t, &xs, &zs, None, &[&g], couleur);
+            assert!(plan == maillage_plan(&t, &xs, &zs, couleur));
+            assert!(mesh == maillage_morceau_3d(&t, &xs, &zs, None, &[&g]));
+            let positions = mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .expect("positions")
+                .as_float3()
+                .expect("xyz");
+            let indices: Vec<_> = mesh.indices().expect("indices").iter().collect();
+            let mut aire = 0.;
+            for tri in indices.as_chunks::<3>().0 {
+                let [a, b, c] = tri.map(|i| Vec3::from_array(positions[i]));
+                let centre = (a + b + c) / 3.;
+                assert!(
+                    !(1004.01..1019.99).contains(&centre.x) || (centre.z + 990.).abs() > 2.95,
+                    "{a:?} {b:?} {c:?}"
+                );
+                aire += (b - a).cross(c - a).y * 0.5;
+            }
+            // La route recouvre le terrain de 2 cm de chaque côté.
+            assert!((aire - (24. * 20. - 16. * 5.96)).abs() < 0.15, "aire {aire}");
         }
     }
 

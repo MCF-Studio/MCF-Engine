@@ -14,6 +14,7 @@ mod maillage;
 pub mod mipmaps_modeles;
 pub mod revetement;
 mod terrain;
+mod tunnel;
 
 use std::sync::Arc;
 
@@ -31,6 +32,7 @@ pub use terrain::{
     EmpriseTerrain, McfTerrainPlugin, MorceauGrossier, Oeil, PORTEE_FIN_M, SourceTerrain, TUILES_PAR_IMAGE,
     TerrainRendu, TerrainSet, TuileFine, VueTerrain, portee_grossier,
 };
+pub use tunnel::oeil_promenade;
 
 use crate::Monde;
 

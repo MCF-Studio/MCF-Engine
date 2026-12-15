@@ -499,6 +499,21 @@ impl Carte {
         carte.vegetation = vegetation;
         carte.peinture = peinture;
         carte.valider()?;
+        // Le relief est quantifié sur 16 bits, les sols JSON ne le sont pas. Reconnaître
+        // l'ancien profil automatique à un demi-pas près, après validation du tracé.
+        let tolerance =
+            (carte.manifeste.altitude_max_m - carte.manifeste.altitude_min_m) / (2. * 65535.) + 1e-5;
+        for g in carte.paysage.grottes.values_mut() {
+            if g.genre == crate::paysage::GenreSouterrain::Tunnel
+                && (g.sols[0] - carte.relief.hauteur(g.points[0])).abs() <= tolerance
+                && crate::paysage::proposer_sols(&g.points, &carte.relief, g.hauteur_m, &carte.manifeste)
+                    .iter()
+                    .zip(&g.sols)
+                    .all(|(a, b)| (a - b).abs() <= tolerance)
+            {
+                g.sols = crate::paysage::sols_tunnel(&g.points, &carte.relief);
+            }
+        }
         Ok(carte)
     }
 
@@ -670,6 +685,33 @@ mod tests {
     use crate::ids::Id;
     use crate::relief::Pinceau;
     use mcf_geo::ClasseRoute;
+
+    #[test]
+    fn ancien_tunnel_ouvert_sans_modifier_les_sols_regles_ou_enterres() {
+        use crate::paysage::{GenreSouterrain::Tunnel, proposer_sols};
+        let d = dossier_test("tunnels");
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 256.)).expect("carte");
+        let axe = [[-40., 0.], [40., 0.]];
+        let ancien = c.creuser_grotte(&axe, Tunnel, (10., 6.), None).expect("ancien");
+        let regle = c.creuser_grotte(&axe, Tunnel, (10., 6.), None).expect("manuel");
+        let enterre = c
+            .creuser_grotte(&axe, Tunnel, (10., 6.), Some(4.))
+            .expect("enterré");
+        let profil = proposer_sols(&axe, &c.relief, 6., &c.manifeste);
+        assert!(profil[1] < profil[0]);
+        c.paysage.grottes.get_mut(&ancien).expect("ancien").sols = profil;
+        c.paysage.grottes.get_mut(&regle).expect("manuel").sols[1] = -2.;
+        c.enregistrer(Some(&d)).expect("enregistrer");
+        let r = Carte::ouvrir(&d).expect("ouvrir");
+        assert_eq!(
+            r.paysage.grottes[&ancien].sols,
+            crate::paysage::sols_tunnel(&axe, &r.relief)
+        );
+        for id in [regle, enterre] {
+            assert_eq!(r.paysage.grottes[&id], c.paysage.grottes[&id]);
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn paysage_aller_retour_et_piege() {

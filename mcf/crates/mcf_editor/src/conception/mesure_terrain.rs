@@ -59,7 +59,16 @@ pub fn mesurer(dossier: &Path) -> Result<(), String> {
             cellules.insert(cellule(*p));
         }
     }
-    let grottes: Vec<_> = d.grottes.values().collect();
+    // La référence figée ne sait pas découper les portails. Comparer les mêmes
+    // entrées sur les trois chemins et signaler explicitement cette exclusion.
+    let grottes: Vec<_> = d
+        .grottes
+        .values()
+        .filter(|g| g.genre != mcf_carte::paysage::GenreSouterrain::Tunnel)
+        .collect();
+    if grottes.len() != d.grottes.len() {
+        println!("# Tunnels exclus des trois variantes : découpe absente de la référence.");
+    }
     for grotte in &grottes {
         if let Some([a, b]) = grotte.englobant(grotte.demi_largeur + 1.0) {
             cellules.insert(cellule([(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]));

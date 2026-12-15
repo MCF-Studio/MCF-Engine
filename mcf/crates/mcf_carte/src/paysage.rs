@@ -792,6 +792,26 @@ impl Grotte {
     }
 }
 
+/// Rampe de pente constante entre les deux portails, y compris dans les courbes.
+pub fn sols_tunnel(points: &[P2], terrain: &Relief) -> Vec<f64> {
+    let (Some(&a), Some(&b)) = (points.first(), points.last()) else {
+        return Vec::new();
+    };
+    let debut = terrain.hauteur_maillage(a);
+    let pente = (terrain.hauteur_maillage(b) - debut) / mcf_geo::longueur(points).max(1e-9);
+    let mut distance_m = 0.0;
+    points
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| {
+            if i > 0 {
+                distance_m += distance(points[i - 1], p);
+            }
+            debut + pente * distance_m
+        })
+        .collect()
+}
+
 /// Sols proposés pour une grotte tracée le long de `points` sous le terrain `terrain` : le sol part du terrain de
 /// l'entrée, puis reste à plat ou descend pour garder [`COUVERTURE_M`] de roche au-dessus de la voûte (sauf dans les
 /// premiers mètres, là où l'entrée perce le flanc). Jamais sous la borne de validation.
@@ -864,14 +884,19 @@ impl GeoGrotte {
     /// Point de l'axe le plus proche de `p` : écart à l'axe et altitude du sol à cet endroit.
     pub fn proche(&self, p: P2) -> Option<(f64, f64)> {
         let mut meilleur: Option<(f64, f64)> = None;
+        let mut hors_portail = false;
         for (i, s) in self.axe.windows(2).enumerate() {
             let (q, t) = projection(p, s[0], s[1]);
             let d = distance(p, q);
             if meilleur.is_none_or(|(e, _)| d < e) {
+                // Pas de demi-disque de terrain percé au-delà des deux portails plans.
+                let cote = |q: P2| (p[0] - q[0]) * (s[1][0] - s[0][0]) + (p[1] - q[1]) * (s[1][1] - s[0][1]);
+                hors_portail = self.genre == GenreSouterrain::Tunnel
+                    && ((i == 0 && cote(s[0]) < 0.0) || (i + 2 == self.axe.len() && cote(s[1]) > 0.0));
                 meilleur = Some((d, self.sols[i] + (self.sols[i + 1] - self.sols[i]) * t));
             }
         }
-        meilleur
+        if hors_portail { None } else { meilleur }
     }
 
     /// Hauteur de la voûte au-dessus du sol à `ecart` mètres de l'axe (demi-ellipse ; 0 au-delà de la largeur).

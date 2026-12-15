@@ -1454,7 +1454,7 @@ impl Carte {
     }
 
     /// Creuse une grotte ou un autre ouvrage souterrain. Sans `profondeur`, l'entrée est au premier point (sols
-    /// proposés d'après le terrain final, 3 m de roche ensuite) ; avec, l'ouvrage est enterré sur toute sa longueur,
+    /// proposés selon le terrain, sortie au dernier point pour les tunnels) ; avec, l'ouvrage est enterré,
     /// voûte à `profondeur` mètres sous le terrain.
     pub fn creuser_grotte(
         &mut self,
@@ -1467,6 +1467,7 @@ impl Carte {
         let m = self.manifeste.clone();
         let terrain = &self.derive().terrain;
         let sols = match profondeur {
+            None if genre == paysage::GenreSouterrain::Tunnel => paysage::sols_tunnel(&points, terrain),
             None => paysage::proposer_sols(&points, terrain, hauteur_m, &m),
             Some(p) => paysage::sols_enterres(&points, terrain, hauteur_m, p, &m),
         };
@@ -1502,6 +1503,44 @@ impl Carte {
         self.modifier(&format!("Tracer : {}", classe.nom()), |tx| {
             let (r, m) = tx.reseau_et_manifeste();
             r.tracer(classe, chemin, accroche, m)
+        })
+    }
+
+    /// Verrouille ou déverrouille tous les tracés de route en une seule étape annulable.
+    pub fn verrouiller_routes(&mut self, verrou: bool) -> Result<usize, String> {
+        let n = self
+            .reseau
+            .troncons
+            .values()
+            .filter(|t| t.verrou != verrou)
+            .count();
+        if n == 0 {
+            return Ok(0);
+        }
+        let titre = if verrou {
+            "Verrouiller toutes les routes"
+        } else {
+            "Déverrouiller toutes les routes"
+        };
+        self.modifier(titre, |tx| {
+            for t in tx.reseau().troncons.values_mut() {
+                t.verrou = verrou;
+            }
+            Ok(n)
+        })
+    }
+
+    /// Fusionne les enchaînements du réseau ou seulement la chaîne du tronçon choisi.
+    /// Une action sans effet ne doit ni remplir l’historique ni effacer un rétablissement.
+    pub fn fusionner_troncons(&mut self, depart: Option<Id>) -> Result<(usize, Option<Id>), String> {
+        let mut reseau = self.reseau.clone();
+        let resultat = reseau.fusionner_enchainements(depart);
+        if resultat.0 == 0 {
+            return Ok(resultat);
+        }
+        self.modifier("Fusionner les tronçons", |tx| {
+            *tx.reseau() = reseau;
+            Ok(resultat)
         })
     }
 
@@ -3026,6 +3065,48 @@ mod tests {
                 .filter_map(|x| x.fondation)
                 .all(|f| f.valider().is_ok())
         );
+    }
+
+    #[test]
+    fn verrou_et_fusion_des_routes_annulables_et_persistants() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("routes", 512.)).expect("carte");
+        let mut ids = Vec::new();
+        for z in [0., 100.] {
+            for x in [-60., -20., 20.] {
+                ids.extend(
+                    c.tracer_route(ClasseRoute::Rue, &[[x, z], [x + 40., z]], 2.)
+                        .expect("rue"),
+                );
+            }
+        }
+        let avant = c.reseau.clone();
+        assert_eq!(c.verrouiller_routes(true), Ok(6));
+        assert!(c.reseau.troncons.values().all(|t| t.verrou));
+        assert_eq!(c.verrouiller_routes(true), Ok(0));
+        assert_eq!(c.fusionner_troncons(None), Ok((0, None)));
+        c.annuler();
+        assert_eq!(c.reseau, avant);
+        c.refaire();
+        assert_eq!(c.verrouiller_routes(false), Ok(6));
+        let garde = ids[..3].iter().min().copied();
+        assert_eq!(c.fusionner_troncons(Some(ids[1])), Ok((2, garde)));
+        assert_eq!(c.reseau.troncons.len(), 4);
+        assert!(ids[3..].iter().all(|id| c.reseau.troncons.contains_key(id)));
+        c.annuler();
+        assert_eq!(c.reseau, avant);
+        assert_eq!(c.fusionner_troncons(None), Ok((4, None)));
+        assert_eq!(c.reseau.troncons.len(), 2);
+        let apres = c.reseau.clone();
+        c.annuler();
+        assert_eq!(c.reseau, avant);
+        assert_eq!(c.verrouiller_routes(false), Ok(0));
+        c.refaire();
+        assert_eq!(c.reseau, apres);
+        c.verrouiller_routes(true).expect("verrouiller");
+        let dossier = std::env::temp_dir().join(format!("mcf_routes_{}", Id::nouveau()));
+        c.enregistrer(Some(&dossier)).expect("enregistrer");
+        assert_eq!(Carte::ouvrir(&dossier).expect("ouvrir").reseau, c.reseau);
+        let _ = std::fs::remove_dir_all(dossier);
     }
 
     #[test]
