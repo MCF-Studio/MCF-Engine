@@ -1,42 +1,46 @@
 # Passation — session Nature (2e agent moteur)
 
-Consigne en cours : **C-2026-12-15-N1** (Boss). Spec : `mcf/docs/vegetation.md` § 9 à 12.
+Consigne en cours : **C-2026-12-15-N2** (Boss). Spec N1 : `mcf/docs/vegetation.md` § 9 à 12.
 Worktree : `G:\MCF-Engine-wt\nature`, branche locale `nature/n1` (base `origin/main` c00851821). Ne jamais changer
 la branche de `G:\MCF-Engine` (Codex et d'autres sessions y travaillent).
 
-## État au 2026-12-15 (cinquième relais)
+## État au 2026-12-15 (sixième relais)
 
-**Sur `main`** (`f7292852a` + mesure) : onglet Nature complet (étape 6, pinceau + gomme, densité globale, neige,
-aperçu 160 m / 4 000, pont `nature` / `neige` / `etape`). Preuves : test `mcf_editor --features remote` 178/178,
-clippy -D warnings mcf_editor + mcf_carte avec et sans `remote`, fmt. Captures + mesure faites (créneau de Boss) :
-`mcf/docs/mesures/2026-12-15-nature-n1.md` ; forêt de 1 km² en 1,2 s par le pont ; aperçu ≈ +1,1 ms à 200 m.
-Critère N1 rempli sauf : exe d'Aroun non refait (Engine / Boss) et essai à la main non fait.
+Consigne en cours : **C-2026-12-15-N2** (Boss), rendu réaliste. Référence : `I:\game_dev\assets\MCF-Asset-library\nature\lisiere.png`.
+N1 sur `main` (4e3421805). Branche locale `nature/n1` : **2 commits N2 NON COMPILÉS, NON POUSSÉS** :
+- `1bd71e217` : (1) panneau Nature : plantes sans modèle comptées, modèle + chemin attendu listés
+  (`decor::Modeles::attendu`, test `modele_manquant_dit_le_chemin_attendu`) ; (2) feuillage (découpe alpha + double
+  face) : `diffuse_transmission` 0,4 (`nature::preparer_feuillage`, StandardMaterial ET matériau météo).
+  Réglage d'essai TEMPORAIRE `MCF_ESSAI_FEUILLAGE=<t>[,sans_ombre]` (à retirer après le choix).
+- `dffae2e75` : (3) sols des biomes : `conception/sol_biome.rs` (table biome → 2 couches, image 4 m/texel par tuile,
+  signature par tuile), branché dans `sol_peint.rs` ; (4) neige : plaques larges + seuil lissé, neige PBR
+  (snow_02 / 01 / 05) projetée dessus et de côté sur TOUT le terrain (matériaux de base équipés dans
+  `poser_materiaux`), moins sur pente raide, bord de fonte mouillé. `COUCHES_SOL` 16 → 20, `SOLS_BIOME` = 8,
+  binding 115 `carte_biomes`, `UniformesSol` + `biomes`, `sols_biome`, `neige` (WGSL aligné, `plan_peint.wesl` 20).
+  12 textures JPEG dans `assets/textures/sol/<clé>/` (SOURCES.md). Le jeu garde 8 couches : rien d'actif chez lui.
 
-## Prochaine action : consigne C-2026-12-15-N2 (Boss), rendu réaliste
+Analyse des arbres sombres (mesure, pas de cargo) : Blender multiplie aussi COLOR_0 (importeur glTF 5.2) → même
+albédo ; feuille du chêne ≈ (0,06 ; 0,09 ; 0,01) linéaire après couleur de sommet ; sur la capture N1 le feuillage
+reçoit ≈ 3 fois moins de lumière que le sol. Shader météo neutre par beau temps. Pistes : transmission (faite),
+ombres portées des feuilles sur elles-mêmes (variante `sans_ombre` à comparer au créneau).
 
-Fonctionnel N1 validé par Boss. Rendu pas au niveau (« environnement le plus réaliste possible »). Référence :
-`I:\game_dev\assets\MCF-Asset-library\nature\lisiere.png`. Sans cargo jusqu'au créneau de Boss (Engine a le PC).
-Dans cet ordre :
-1. Modèle manquant : message clair dans le panneau Nature (nom du modèle + chemin attendu), jamais 0 plante en
-   silence (`nature::apercu` saute aujourd'hui `modeles.chemin == None` sans rien dire).
-2. Arbres presque noirs. Vérifier : normales des cartes de feuillage double face (face arrière éclairée à l'envers),
-   couleur de sommet multipliée deux fois, sRGB / linéaire des textures, AO appliqué deux fois, alpha (seuil,
-   mipmaps). Piste : `decor::preparer` (observateur des plantes de l'aperçu). Critère : le même chêne à côté de
-   son rendu Blender, teinte proche.
-3. Sol nu : chaque biome peint AUSSI son sol (sols du pack, sous sa densité, avec fondu) : campagne / forêt =
-   forest_ground_04 + leaves_forest_ground ; prairie = leafy_grass ; bord de route = sparse_grass /
-   withered_grass ; désert = red_sand / sable_ride / sandstone_cracks ; montagne = dark_rock_02 +
-   rock_boulder_dry. Plus la couche d'herbe du biome, visible de près.
-4. Neige : PBR avec snow_01 / 02 / 05 (couleur, relief, ORM), triplanaire sur les pentes, fondu DOUX (bruit basse
-   fréquence + seuil lissé, aucun motif au pixel), moins de neige sur pente raide (roche visible), bords plus
-   sombres et mouillés. Critère : plus d'« aspect plâtre ». Shader : `mcf_meteo`, `materiau_meteo.wesl`.
-5. Au créneau : clippy + test, push, captures APRÈS dans
-   `I:\Aa_MCF_Studio\orchestre\captures\nature-n1-2026-12-15\` (suffixe `_v2`) + planche avant / après ;
-   compte rendu à Boss, créneau rendu.
-Gardé de côté (après la mesure APRÈS d'Engine) : herbe GPU (V5), arbres loin (V4) via `flux` ; temps GPU au pont ;
-actions `nature` / `neige` / `etape` dans `mcf_mcp` ; reste du § 12 (vignettes, outil zone, glisser-déposer).
-Streaming : brouillon `mcf/docs/brouillon-streaming-vegetation.md` (un `Flux` par couche ; hystérésis réglable
-demandée à Engine).
+## Prochaine action
+
+1. Attendre « Nature : créneau seul » de Boss (Engine a le PC). Aucun cargo avant.
+2. Au créneau, `CARGO_TARGET_DIR=I:\cargo-cibles\nature-dev` : `cargo clippy -p mcf_meteo -p mcf_editor
+   --features mcf_editor/remote -j 4 -- -D warnings`, `cargo test -p mcf_editor --features remote --lib -j 4`
+   (tests neufs : `sol_biome::tests`, `decor::tests::modele_manquant…`), `cargo test -p mcf_meteo --lib`, fmt
+   (`--config-path mcf/rustfmt.toml`). Corriger, commit.
+3. Build release remote, essai sur la copie de carte : chêne de près, 3 variantes feuillage (défaut 0,4 ;
+   `0.6` ; `0.4,sans_ombre`) → choisir, retirer le réglage d'essai ; forêt (sol forest_ground), désert, sommet
+   enneigé. Captures `_v2` + planche avant / après dans `I:\Aa_MCF_Studio\orchestre\captures\nature-n1-2026-12-15\`.
+4. Rebase + `git push origin HEAD:main`, compte rendu à Boss, « créneau rendu ».
+Reste N2 non fait : couche d'herbe du biome visible de près (strate herbe à 900/ha seulement : à juger à l'écran ;
+vraie herbe dense = V5 GPU). Alpha des feuilles au loin (mipmaps) non traité.
+Gardé de côté : herbe GPU (V5), arbres loin (V4) via `flux` ; temps GPU au pont ; actions `nature` / `neige` /
+`etape` dans `mcf_mcp` ; reste du § 12. Streaming : `mcf/docs/brouillon-streaming-vegetation.md`.
+Pour Engine (jeu) : sols de biome et neige PBR à brancher dans `mcf_monde::rendu::revetement` (tableaux à 20
+couches + `sol_biome::completer` / `image`, à déplacer dans `mcf_monde`).
 
 ## Plan des captures (pont distant, outils MCP `mcf-engine`)
 
