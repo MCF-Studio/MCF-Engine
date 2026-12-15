@@ -1,5 +1,23 @@
 # Passation — session MCF Engine (dernière mise à jour : 2026-12-15 midi, E3 en cours)
 
+## 2026-12-15 (après-midi) — C-2026-12-15-E3 : pistes mesurées AVEC les modèles (À LIRE EN PREMIER)
+
+Poussé sur main : `8f0e73672` (fusion compilée, tests corrigés, clippy), `f5e4f6ae5` (3 cascades par défaut, mise
+en garde des modèles manquants, compteurs du dédoublonnage), puis ce commit (doc). Détail et tableaux : section
+« Créneau du 15/12 après-midi » de `mcf/docs/mesures/2026-12-15-e3-apres.md`.
+- **Biais trouvé** : toutes les mesures E3 d'avant tournaient SANS modèles (worktree sans assets hors git ; dossier
+  des modèles = `CARGO_MANIFEST_DIR`). Corrigé dans le worktree : copies des dossiers `batiments\*` hors git (une
+  jonction est refusée par `modele_present`) + jonction `bibliotheque`. Ne pas les supprimer avant la fin d'E3.
+- Fusion des sous-maillages : 0 gain (catalogue déjà en un maillage par matériau). Dédoublonnage : +7 %.
+  3 cascades : +20 %, adoptées (captures sans perte visible ; mais aucune ombre portée visible au sol dans
+  aucune version, AVANT compris : défaut à part, signalé à Boss).
+- AVANT / APRÈS avec modèles : carte d'Aroun 8,0–8,4 → 31,6–31,9 i/s ; dense 2,0–2,2 → 6,9–7,2. **< 60 i/s.**
+Reste E3 : décision de Boss sur la piste suivante (terrain lointain regroupé, ≈ 10 800 entités ; ou
+`MateriauMeteo` « bindless », spec courte d'abord) ; exe d'Aroun refait ; ménage des cibles.
+Outils hors git (`I:\cargo-cibles\essai-e3\`) : `pistes.ps1`, `mesure.ps1 -Phase x -Exe y`, `tableau.py`,
+`lancer-capture.ps1` + `pont.py` + `captures.sh <étiquette>` (pont en lecture seule, profil isolé : l'outil MCP
+mcf-engine ne voit pas ce profil, passer par `pont.py`).
+
 ## 2026-12-15 (midi) — C-2026-12-15-E3 : pistes a, b, c PRÉPARÉES sans compiler (À LIRE EN PREMIER)
 
 Commits LOCAUX (2), **non poussés, non compilés** (worktree `G:\MCF-Engine-wt\main-direct`, HEAD détachée) : voir
