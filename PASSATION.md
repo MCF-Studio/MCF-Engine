@@ -1,4 +1,27 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-15, consigne C-2026-12-15-E1 FAITE)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-15, E3 en cours)
+
+## 2026-12-15 — C-2026-12-15-E3 EN COURS : S4 b-d + streaming du bâti (À LIRE EN PREMIER)
+
+Partage (Boss, décision d'Aroun) : Engine = E3 seulement. E2 (végétation, neige) et E4 (ciel) = session Nature.
+E5 fait : `baa457d7c` (feux sans rendu, CI prod du jeu). main = `baa457d7c`.
+
+Travail NON COMMITÉ dans `G:\MCF-Engine-wt\main-direct` (HEAD détachée = main) :
+- S4 b-d : `mcf_carte/src/controle.rs` (`controler_si`, règles `HorsSol`, `AssetAbsent`, `Fondations`, cible `Objet`,
+  impasse voulue respectée), `mcf_carte/src/reseau.rs` (champ `Noeud::impasse_voulue`, serde défaut faux),
+  `mcf_editor/src/conception/controle.rs` (panneau CONTRÔLE de l'inspecteur, règles de l'éditeur, clic = caméra +
+  sélection, clic droit = impasse voulue), `ui.rs`, `mod.rs`, doc `mcf/docs/controle-carte.md`.
+- Streaming : `mcf_monde/src/flux.rs` (Index par chunk de 128 m, Flux : ensemble voulu, hystérésis, file par
+  distance), PAS encore branché dans `McfBatiPlugin` ni l'éditeur ; spec brouillon `mcf/docs/streaming-bati.md`.
+- Mesure : `mcf_editor/src/conception/trajet.rs`, feature `trajet` (mcf_bench), `MCF_TRAJET=<json>`.
+Tests verts : `mcf_carte --lib controle` 6/6, `mcf_monde --lib flux` 5/5. `cargo check -p mcf_editor` vert avant S4 d.
+Test de l'éditeur (`-p mcf_editor --bins --features trajet -- controle trajet`) ARRÊTÉ par Claude Code (mémoire
+basse) : à relancer à -j 2 avec l'accord de Boss, puis clippy, fmt, commits séparés (S4 b-d ; flux ; trajet).
+Copies de carte (lecture seule des originaux) : `I:\cargo-cibles\essai-e3\carte` (Aroun : 73 bâtiments, 483 objets)
+et `...\carte-dense` (ancienne carte : 16 533 bâtiments). Trajets : `I:\cargo-cibles\essai-e3\trajets\` et
+`trajets-dense\` (`voiture.json` 1,6 m 14 m/s, `survol.json` 150 m 60 m/s, par le réseau, au centre du bâti).
+Suite : commits ; essai à l'écran du panneau sur la copie (créneau Boss) ; mesure AVANT (release `--features trajet`,
+2 cartes × 2 trajets) ; brancher `flux` (jeu puis éditeur) ; mesure APRÈS ; section « Clients du streaming :
+végétation » avec Nature ; exe d'Aroun.
 
 ## 2026-12-15 — C-2026-12-15-E1 reprise et FAITE (À LIRE EN PREMIER)
 
