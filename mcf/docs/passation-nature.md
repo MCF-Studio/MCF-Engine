@@ -12,19 +12,31 @@ clippy -D warnings mcf_editor + mcf_carte avec et sans `remote`, fmt. Captures +
 `mcf/docs/mesures/2026-12-15-nature-n1.md` ; forêt de 1 km² en 1,2 s par le pont ; aperçu ≈ +1,1 ms à 200 m.
 Critère N1 rempli sauf : exe d'Aroun non refait (Engine / Boss) et essai à la main non fait.
 
-## Prochaine action (sans cargo jusqu'au prochain créneau de Boss)
+## Prochaine action : consigne C-2026-12-15-N2 (Boss), rendu réaliste
 
-1. Défaut 1 : aperçu à 0 plante sans message quand `assets/bibliotheque` manque → compter les modèles introuvables
-   dans `nature::apercu` et l'afficher dans le panneau (« N modèles introuvables : bibliothèque absente ? »).
-2. Défaut 2 : bord du fondu de la neige en points au pixel, neige unie (aspect plâtre) → `materiau_meteo.wesl` :
-   fondu doux (smoothstep sur `fondu_m`, bruit de plaques à basse fréquence), légère variation de teinte / normales.
-3. Défaut 3 (à voir) : arbres de l'aperçu très sombres, sol nu sous la forêt.
-4. Au créneau suivant : clippy + test, push, captures avant / après des défauts 1 et 2.
-5. Suite : temps GPU au pont (`RenderDiagnosticsPlugin`, lecture déjà dans `mcf_bench/src/metrics.rs`) ; actions
-   `nature` / `neige` / `etape` dans `mcf_mcp` (pour l'instant : client Python, voir Pièges).
-6. Reste de l'onglet (§ 12) : vignettes des biomes, outil zone, glisser-déposer d'un modèle dans un biome.
-7. Streaming : brouillon `mcf/docs/brouillon-streaming-vegetation.md` (réponses d'Engine dedans : un `Flux` par
-   couche ; hystérésis réglable demandée). V4 / V5 attendent la section d'Engine dans `streaming-bati.md`.
+Fonctionnel N1 validé par Boss. Rendu pas au niveau (« environnement le plus réaliste possible »). Référence :
+`I:\game_dev\assets\MCF-Asset-library\nature\lisiere.png`. Sans cargo jusqu'au créneau de Boss (Engine a le PC).
+Dans cet ordre :
+1. Modèle manquant : message clair dans le panneau Nature (nom du modèle + chemin attendu), jamais 0 plante en
+   silence (`nature::apercu` saute aujourd'hui `modeles.chemin == None` sans rien dire).
+2. Arbres presque noirs. Vérifier : normales des cartes de feuillage double face (face arrière éclairée à l'envers),
+   couleur de sommet multipliée deux fois, sRGB / linéaire des textures, AO appliqué deux fois, alpha (seuil,
+   mipmaps). Piste : `decor::preparer` (observateur des plantes de l'aperçu). Critère : le même chêne à côté de
+   son rendu Blender, teinte proche.
+3. Sol nu : chaque biome peint AUSSI son sol (sols du pack, sous sa densité, avec fondu) : campagne / forêt =
+   forest_ground_04 + leaves_forest_ground ; prairie = leafy_grass ; bord de route = sparse_grass /
+   withered_grass ; désert = red_sand / sable_ride / sandstone_cracks ; montagne = dark_rock_02 +
+   rock_boulder_dry. Plus la couche d'herbe du biome, visible de près.
+4. Neige : PBR avec snow_01 / 02 / 05 (couleur, relief, ORM), triplanaire sur les pentes, fondu DOUX (bruit basse
+   fréquence + seuil lissé, aucun motif au pixel), moins de neige sur pente raide (roche visible), bords plus
+   sombres et mouillés. Critère : plus d'« aspect plâtre ». Shader : `mcf_meteo`, `materiau_meteo.wesl`.
+5. Au créneau : clippy + test, push, captures APRÈS dans
+   `I:\Aa_MCF_Studio\orchestre\captures\nature-n1-2026-12-15\` (suffixe `_v2`) + planche avant / après ;
+   compte rendu à Boss, créneau rendu.
+Gardé de côté (après la mesure APRÈS d'Engine) : herbe GPU (V5), arbres loin (V4) via `flux` ; temps GPU au pont ;
+actions `nature` / `neige` / `etape` dans `mcf_mcp` ; reste du § 12 (vignettes, outil zone, glisser-déposer).
+Streaming : brouillon `mcf/docs/brouillon-streaming-vegetation.md` (un `Flux` par couche ; hystérésis réglable
+demandée à Engine).
 
 ## Plan des captures (pont distant, outils MCP `mcf-engine`)
 
