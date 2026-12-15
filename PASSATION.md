@@ -1,4 +1,28 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 2 h, reprise dans un nouvel environnement, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-15, consigne C-2026-12-15-E1 en PAUSE)
+
+## 2026-12-15 — C-2026-12-15-E1 suspendue par Aroun (À LIRE EN PREMIER)
+
+Consigne de Boss (retours d'Aroun sur la conduite, moteur `34af3cf47`), un commit direct sur `main` par point :
+1. manette qui ne marche plus (éditeur et jeu) ; 2. retirer le souffle (vent) du son en voiture ; 3. crissement et
+fumée des pneus seulement sur gros dérapage ou burn (valeur avant / après) ; 4. plus d'adhérence latérale à vitesse
+ville (valeur avant / après) ; 5. clignotants (existent déjà : `mcf_vehicule::feux`, `Clignotant`, touches 1/2/3 et
+croix) et phares du pickup à vérifier ; Game câble les touches (G1). Cible `I:\cargo-cibles\moteur-dev`, créneau PC
+à demander à Boss, pas de PR ni de CI.
+
+Point faits : aucun. Aucun build lancé.
+
+Point 1 en cours (worktree `G:\MCF-Engine-wt\main-direct`, HEAD détachée = `origin/main` `34af3cf47`) :
+- Cause probable : Windows voit 2 manettes chez Aroun (« Manette Xbox One » `VID_045E&PID_02EA` et
+  « Contrôleur XBOX 360 pour Windows » `VID_16D0&PID_12F7`). Le code prend `manettes.iter().next()` : il peut lire
+  la manette qui ne bouge pas. Ni le code manette (dernier changement 06/12) ni gilrs (0.11.2) n'ont changé.
+- Fichier NON commité, NON compilé : `mcf/crates/mcf_vehicule/src/manette.rs` (marqueur `ManetteActive` sur la
+  dernière manette qui a servi, `ManetteActivePlugin`, `installer(app)`, 3 tests de `elue`).
+- Prochaine action : `#[cfg(feature = "rendu")] pub mod manette;` dans `lib.rs` ; appeler `manette::installer` dans
+  `McfVehiculeEntreesPlugin` ; filtrer `With<ManetteActive>` dans `entree.rs` (l. 136, 260), `mcf_vol/src/entree.rs`
+  (l. 66 ; ajouter `mcf_vehicule/rendu` à la feature `rendu` de mcf_vol, appeler `installer`), éditeur
+  `conception/promenade.rs` (l. 1060, 1260) et `conception/navires.rs` (l. 186, 319) ; démo `demo_vehicule.rs` l. 576.
+  Puis check + test `-p mcf_vehicule --lib`, fmt, clippy ciblé, commit, push `HEAD:main`. Prévenir Game : son jeu
+  doit filtrer avec `ManetteActive` s'il lit la manette lui-même.
 
 ## 2026-12-15, 2 h — Reprise à froid dans un nouvel environnement (À LIRE EN PREMIER)
 
