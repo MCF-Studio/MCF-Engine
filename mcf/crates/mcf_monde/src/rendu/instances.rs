@@ -80,6 +80,9 @@ pub struct MateriauLointain {
     pub reflectance: f32,
     /// Double face (pas d'élimination des faces arrière).
     pub double_face: bool,
+    /// Normale retournée sur la face arrière (`StandardMaterial::double_sided`). Faux pour le feuillage à normales
+    /// sphériques (`super::feuillage`) : les deux faces d'une carte gardent la normale de la couronne.
+    pub retourner_normale: bool,
 }
 
 impl MateriauLointain {
@@ -96,7 +99,8 @@ impl MateriauLointain {
             metal: m.metallic.clamp(0.0, 1.0),
             transmission: transmission.clamp(0.0, 1.0),
             reflectance: m.reflectance.clamp(0.0, 1.0),
-            double_face: m.double_sided,
+            double_face: m.double_sided || m.cull_mode.is_none(),
+            retourner_normale: m.double_sided,
         }
     }
 
@@ -113,7 +117,7 @@ impl MateriauLointain {
             self.transmission,
             if self.double_face { 1.0 } else { 0.0 },
             self.reflectance,
-            0.0,
+            if self.retourner_normale { 1.0 } else { 0.0 },
             0.0,
         ];
         let mut o = [0u8; OCTETS_MATERIAU];
@@ -628,6 +632,19 @@ mod tests {
         assert_eq!(lire(4), 0.4, "découpe");
         assert_eq!(lire(7), 0.4, "transmission");
         assert_eq!(lire(8), 1.0, "double face");
+        assert_eq!(lire(10), 1.0, "normale retournée (double_sided)");
+        // Feuillage à normales sphériques : deux faces, sans retournement de la normale.
+        let spherique = MateriauLointain::depuis(
+            &StandardMaterial {
+                alpha_mode: AlphaMode::Mask(0.4),
+                double_sided: false,
+                cull_mode: None,
+                ..default()
+            },
+            0.4,
+        );
+        assert!(spherique.double_face && !spherique.retourner_normale);
+        assert!(spherique.cle() != m.cle());
         // Même matériau = même clé ; autre transmission = autre clé.
         assert!(m.cle() == materiau_test().cle());
         let mut autre = materiau_test();

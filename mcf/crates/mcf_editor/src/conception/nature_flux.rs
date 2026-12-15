@@ -31,6 +31,7 @@ use bevy::{
     },
     light::NotShadowCaster,
     math::Affine3A,
+    mesh::VertexAttributeValues,
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
     world_serialization::{WorldAsset, WorldInstanceReady},
@@ -39,6 +40,7 @@ use mcf_carte::relief::Relief;
 use mcf_geo::P2;
 use mcf_meteo::MateriauMeteo;
 use mcf_monde::flux::{COTE_CHUNK_M, Chunk, Flux, Index};
+use mcf_monde::rendu::feuillage;
 use mcf_monde::rendu::instances::{
     InstanceLointaine, LotInstances, MateriauLointain, McfInstancesPlugin, bande_de, portee_lot,
     pose_et_boite,
@@ -403,8 +405,8 @@ enum Dispo {
 #[derive(Resource, Default)]
 struct Aplatis {
     modeles: HashMap<String, EtatModele>,
-    /// Matériau météo de chaque `StandardMaterial` (un seul par matériau source).
-    meteo: HashMap<AssetId<StandardMaterial>, Handle<MateriauMeteo>>,
+    /// Matériau météo de chaque `StandardMaterial` source (clé : source, feuillage préparé ou non).
+    meteo: HashMap<(AssetId<StandardMaterial>, bool), Handle<MateriauMeteo>>,
 }
 
 /// Racine d'une scène chargée pour être aplatie (cachée, retirée après lecture).
@@ -457,7 +459,9 @@ impl Aplatis {
 }
 
 /// Scène d'un gabarit prête : lit chaque primitive (maillage, matériau, pose dans le modèle), écarte les `-col`, crée
-/// les matériaux (météo pour le proche, simplifié pour les lots ; feuillage : transmission), puis retire le gabarit.
+/// les matériaux (météo pour le proche, simplifié pour les lots), puis retire le gabarit. Feuillage : normales
+/// sphériques autour du centre de la couronne du modèle (copie du maillage) et matériau commun aux entités et aux lots
+/// ([`preparer_materiau_feuillage`]).
 #[allow(clippy::too_many_arguments)]
 fn aplatir(
     pret: On<WorldInstanceReady>,
@@ -468,7 +472,7 @@ fn aplatir(
     poses: Query<&Transform>,
     noms: Query<&Name>,
     pieces: Query<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
-    maillages: Res<Assets<Mesh>>,
+    mut maillages: ResMut<Assets<Mesh>>,
     standards: Res<Assets<StandardMaterial>>,
     mut meteos: ResMut<Assets<MateriauMeteo>>,
     carte: Option<Res<mcf_meteo::CarteAbris>>,
@@ -485,8 +489,8 @@ fn aplatir(
             .take_while(|&a| a != racine)
             .collect()
     };
-    let mut parties = Vec::new();
-    let mut rayon = 0.0f32;
+    // 1. Primitives visibles : maillage, matériau source, pose dans le modèle.
+    let mut pieces_vues = Vec::new();
     for e in enfants.iter_descendants(racine) {
         let Ok((maillage, materiau)) = pieces.get(e) else {
             continue;
@@ -504,16 +508,40 @@ fn aplatir(
                 local = t.compute_affine() * local;
             }
         }
-        let mut base = standards.get(&materiau.0).cloned().unwrap_or_default();
-        if est_feuillage(&base) {
-            base.diffuse_transmission = TRANSMISSION_FEUILLAGE;
+        let base = standards.get(&materiau.0).cloned().unwrap_or_default();
+        pieces_vues.push((maillage.0.clone(), materiau.0.id(), base, local));
+    }
+    // 2. Centre de la couronne : boîte de tous les sommets du feuillage, dans le repère du modèle.
+    let centre = feuillage::centre_couronne(
+        pieces_vues
+            .iter()
+            .filter(|(_, _, base, _)| est_feuillage(base))
+            .filter_map(|(m, _, _, local)| Some((positions(maillages.get(m)?)?, *local)))
+            .flat_map(|(ps, local)| {
+                ps.iter()
+                    .map(move |p| local.transform_point3(Vec3::from(*p)))
+                    .collect::<Vec<_>>()
+            }),
+    );
+    // 3. Parties : feuillage = normales sphériques (copie du maillage), même matériau pour les entités et les lots.
+    let mut parties = Vec::new();
+    let mut rayon = 0.0f32;
+    for (mut maillage, id_source, mut base, local) in pieces_vues {
+        let feuille = est_feuillage(&base);
+        if feuille {
+            preparer_materiau_feuillage(&mut base);
+            if let Some(c) = centre
+                && let Some(copie) = maillage_spherique(maillages.get(&maillage), local, c)
+            {
+                maillage = maillages.add(copie);
+            }
         }
         let meteo = aplatis
             .meteo
-            .entry(materiau.0.id())
+            .entry((id_source, feuille))
             .or_insert_with(|| meteos.add(mcf_meteo::materiau_objet(base.clone(), carte.as_deref())))
             .clone();
-        let r = match maillages.get(&maillage.0).and_then(MeshAabb::get_aabb) {
+        let r = match maillages.get(&maillage).and_then(MeshAabb::get_aabb) {
             Some(b) => {
                 let m = local.matrix3;
                 let echelle = m.x_axis.length().max(m.y_axis.length()).max(m.z_axis.length());
@@ -524,7 +552,7 @@ fn aplatir(
         };
         rayon = rayon.max(r);
         parties.push(Partie {
-            maillage: maillage.0.clone(),
+            maillage,
             meteo,
             lointain: MateriauLointain::depuis(&base, base.diffuse_transmission),
             local,
@@ -538,6 +566,41 @@ fn aplatir(
         EtatModele::Pret(Arc::new(ModeleAplati { parties, rayon })),
     );
     commands.entity(racine).despawn();
+}
+
+/// Positions d'un maillage (`Float32x3`) ; `None` : absentes, autre format ou données déjà parties au GPU.
+fn positions(m: &Mesh) -> Option<&Vec<[f32; 3]>> {
+    match m.try_attribute_option(Mesh::ATTRIBUTE_POSITION).ok()?? {
+        VertexAttributeValues::Float32x3(v) => Some(v),
+        _ => None,
+    }
+}
+
+/// Copie du maillage avec les normales sphériques (`mcf_monde::rendu::feuillage`) ; `None` : pas de normales lisibles.
+fn maillage_spherique(source: Option<&Mesh>, local: Affine3A, centre: Vec3) -> Option<Mesh> {
+    let source = source?;
+    let ps = positions(source)?.clone();
+    let mut copie = source.clone();
+    let Ok(Some(VertexAttributeValues::Float32x3(normales))) =
+        copie.try_attribute_mut_option(Mesh::ATTRIBUTE_NORMAL)
+    else {
+        return None;
+    };
+    feuillage::normales_spheriques(&ps, normales, local, centre, feuillage::PART_SPHERIQUE);
+    Some(copie)
+}
+
+/// Matériau du feuillage, identique pour les entités proches et les lots (même éclairage des deux côtés de la
+/// frontière) : transmission diffuse [`TRANSMISSION_FEUILLAGE`] ; deux faces SANS retournement de la normale (normales
+/// sphériques) ; pas de carte de normales, d'occlusion ni de métal / rugosité en texture (le shader des lots ne les lit
+/// pas). Ombres de la canopée gardées : aucune lumière ajoutée.
+fn preparer_materiau_feuillage(m: &mut StandardMaterial) {
+    m.diffuse_transmission = TRANSMISSION_FEUILLAGE;
+    m.double_sided = false;
+    m.cull_mode = None;
+    m.normal_map_texture = None;
+    m.occlusion_texture = None;
+    m.metallic_roughness_texture = None;
 }
 
 /// Plante du niveau proche : pose, modèle, portée.

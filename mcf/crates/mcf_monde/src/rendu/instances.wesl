@@ -17,7 +17,8 @@ struct Materiau {
     couleur: vec4<f32>,
     // x : seuil de découpe alpha (0 = opaque), y : rugosité perçue, z : métal, w : transmission diffuse.
     params: vec4<f32>,
-    // x : 1 = double face, y : réflectance.
+    // x : 1 = double face (pas d'élimination), y : réflectance, z : 1 = normale retournée sur la face arrière
+    // (0 : feuillage à normales sphériques, même règle que `StandardMaterial` sans `double_sided`).
     params2: vec4<f32>,
 };
 
@@ -120,7 +121,7 @@ fn fragment(s: Sortie, @builtin(front_facing) face_avant: bool) -> @location(0) 
     if (materiau.params.x > 0.0 && couleur.a < materiau.params.x) {
         discard;
     }
-    let double_face = materiau.params2.x > 0.5;
+    let retourner = materiau.params2.z > 0.5;
 
     var pbr = pbr_input_new();
     pbr.material.base_color = vec4<f32>(couleur.rgb, 1.0);
@@ -129,13 +130,13 @@ fn fragment(s: Sortie, @builtin(front_facing) face_avant: bool) -> @location(0) 
     pbr.material.diffuse_transmission = materiau.params.w;
     pbr.material.reflectance = vec3<f32>(materiau.params2.y);
     pbr.material.flags = STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
-    if (double_face) {
+    if (retourner) {
         pbr.material.flags = pbr.material.flags | STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT;
     }
     pbr.flags = MESH_FLAGS_SHADOW_RECEIVER_BIT | MESH_FLAGS_TRANSMITTED_SHADOW_RECEIVER_BIT;
     pbr.frag_coord = s.position;
     pbr.world_position = s.monde;
-    pbr.world_normal = prepare_world_normal(s.normale, double_face, face_avant);
+    pbr.world_normal = prepare_world_normal(s.normale, retourner, face_avant);
     pbr.is_orthographic = view.clip_from_view[3].w == 1.0;
     pbr.N = normalize(pbr.world_normal);
     pbr.V = calculate_view(s.monde, pbr.is_orthographic);
