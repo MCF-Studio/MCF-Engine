@@ -5,6 +5,29 @@ Consigne en cours : **C-2026-12-15-N3** (Boss) : nature de loin. N2 ACCEPTÉ par
 Worktree : `G:\MCF-Engine-wt\nature`, branche locale `nature/n1` (base `origin/main` c00851821). Ne jamais changer
 la branche de `G:\MCF-Engine` (Codex et d'autres sessions y travaillent).
 
+## État au 2026-12-15 (douzième relais) : créneau fait — compilé, essayé, NON poussé (défaut des imposteurs)
+
+- Rebase sur `841b66b48` (conflit `rendu/mod.rs` réglé). fmt : rien. clippy `-p mcf_monde -p mcf_editor
+  --features remote,trajet` : propre. Tests : `mcf_monde --lib` 120 ok ; `mcf_editor --features remote --bins`
+  191 ok (2e essai à `-j 2`, le 1er arrêté pour mémoire). Build release `remote,trajet` `-j 4` : 7 min 43 s.
+- Essai (copie `essai-carte`, bâtiments en blocs : modèles absents du worktree ; forêt gommée puis repeinte
+  `campagne`, 9 × 300 m, centre (−870, −1140)). Captures : `I:\Aa_MCF_Studio\orchestre\captures\nature-n3-creneau-2026-12-15\`.
+  - `image_ms` médiane sans → avec forêt : 200 m 27,5 → 29,9 ; 900 m 26,9 → 31,2 ; 1 400 m 27,5 → 30,7 ;
+    2 000 m 27,8 → 31,7 ; près (25 m) 32,0.
+  - Couronne (luminance des pixels à vert dominant) : près 38,6 ; 200 m de biais 31,1 (**81 %**, critère 85 % NON
+    atteint, 70 % avant) ; 200 m de dessus 30,9 (80 %, ≈ 52 % avant). Bandes à 200 m : 35,2 / 32,1 / 30,1 / 27,4
+    (du fond vers le bas) : pas de saut net à la frontière entités / lots.
+  - **Imposteurs : DÉFAUT VISIBLE**. À 1 400 m et 2 000 m, la forêt lointaine = carrés presque noirs (quads
+    opaques, sans découpe ni couleur). Piste : atlas de cuisson vide ou noir (risque noté au onzième relais).
+    `imposteurs` = 6, `cuissons` = 0 après la cuisson.
+  - Pire image pendant la cuisson : NON mesurée proprement (voir défaut du flux ci-dessous ; la cuisson a eu lieu
+    hors relevé). Pire image vue ensuite : 46,2 ms. Pose de la forêt : une image de 165,5 ms.
+  - Scintillement à 1 400 m (6 captures, zone de la forêt) : 0,35 % des pixels changent de plus de 24.
+  - Ombres au sol (info pour Engine) : à 200 m, arbres sans ombre visible sur le terrain, comme Engine l'a vu.
+- **Défaut du flux (existait avant N3)** : `Index::construire` (`mcf_monde/src/flux.rs:59`) donne toujours la
+  version 1. Après gomme + pose sans bouger la caméra, `Flux::mettre_a_jour` ne recalcule rien : la forêt
+  n'apparaît qu'au prochain changement de chunk de l'œil. Correction simple : version unique par construction.
+
 ## État au 2026-12-15 (onzième relais) : critère (1) et N3-3 écrits SANS cargo, commits locaux NON poussés
 
 Décision de Boss pour (1) : garder les ombres de la canopée ; normales « sphériques » (70 % vers l'extérieur de la
@@ -136,7 +159,8 @@ ombres portées des feuilles sur elles-mêmes (variante `sans_ombre` à comparer
 
 ## Prochaine action (N3)
 
-**Après le onzième relais** : AU CRÉNEAU (signal de Boss, Nature après Engine) : fmt, clippy, tests, build release
+**Après le douzième relais** : attendre la décision de Boss (pousser ou non ; corriger les imposteurs noirs et la
+version de l'index du flux, sans cargo, puis prochain créneau). (Ancien texte, après le onzième relais :) AU CRÉNEAU (signal de Boss, Nature après Engine) : fmt, clippy, tests, build release
 `remote,trajet`, essai : peindre la forêt à neuf (la copie de carte garde l'ancienne palette à 1 500 m), RVB à
 200 m de biais (≥ 85 % de la luminance de près) et à la frontière ~157 m, forêt à 900 m, 1 400 m et 2 000 m,
 `image_ms` avant / après, `imposteurs` / `cuissons`, PIRE IMAGE pendant la cuisson (`image_ms_pire`, relevés
