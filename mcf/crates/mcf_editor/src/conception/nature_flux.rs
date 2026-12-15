@@ -539,10 +539,16 @@ pub fn plantes_du_chunk(inst: &Instantane, couche: CoucheFlux, k: Chunk) -> (Vec
 const DEMI_DIAGONALE_M: f64 = COTE_CHUNK_M * std::f64::consts::FRAC_1_SQRT_2;
 /// Rayon d'un maillage dont la boîte n'est pas lisible (m).
 const RAYON_PAR_DEFAUT_M: f32 = 10.0;
+/// Avance du niveau proche (m). Sans elle, un chunk entre dans le flux proche au moment exact où sa plante la plus
+/// proche passe sous la fin de la première bande : le lot la cache déjà, l'entité n'existe pas encore (tâche, budget
+/// de l'image) et l'arbre disparaît devant la caméra puis revient d'un coup (retour d'Aroun du 15/12, N4).
+/// 64 m = 2 s à 32 m/s (caméra libre rapide).
+const AVANCE_PRES_M: f64 = 64.0;
 
 impl Reglage {
     /// Portée du niveau proche (entités de Bevy), distance au centre du chunk : fin de la première bande avec son
-    /// fondu (celui de [`mcf_monde::rendu::portees_bandes`]), plus la demi-diagonale du chunk.
+    /// fondu (celui de [`mcf_monde::rendu::portees_bandes`]), plus la demi-diagonale du chunk et
+    /// [`AVANCE_PRES_M`].
     pub fn portee_pres(&self) -> f64 {
         if self.lots_seulement {
             return 0.0;
@@ -550,7 +556,7 @@ impl Reglage {
         let fin = mcf_monde::rendu::portees_bandes(self.bandes, self.fondu_m)
             .first()
             .map_or(0.0, |r| r.end_margin.end);
-        f64::from(fin) + DEMI_DIAGONALE_M
+        f64::from(fin) + DEMI_DIAGONALE_M + AVANCE_PRES_M
     }
 }
 
@@ -1566,12 +1572,44 @@ fn suivre(
         }
     }
 
-    // 5. Lots des chunks prêts, dans le budget de l'image. Un chunk dont un modèle charge encore attend.
+    // 5. Niveau proche des chunks près de l'œil (le plus proche d'abord), AVANT les lots lointains : ce qui est
+    // devant la caméra passe en premier dans le budget de l'image (pop-in, N4).
     aplatis.surveiller(&mut commands, &assets);
     let debut = Instant::now();
     let dans_budget =
         |crees: usize| crees < BUDGET_ENTITES && debut.elapsed().as_secs_f32() * 1000.0 < BUDGET_MS;
     let mut crees = 0;
+    for c in CoucheFlux::TOUTES {
+        let ombre = c.reglage().ombre;
+        let couche = &mut etat.couches[c.rang()];
+        let mut a_faire: Vec<(f64, Chunk)> = couche
+            .pres_attente
+            .iter()
+            .filter(|k| couche.chunks.contains_key(k))
+            .map(|&k| {
+                let p = centre_cle(c, k);
+                ((p[0] - oeil[0]).hypot(p[1] - oeil[1]), k)
+            })
+            .collect();
+        a_faire.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, k) in a_faire {
+            if !dans_budget(crees) {
+                break;
+            }
+            let Some(v) = couche.chunks.get_mut(&k) else {
+                continue;
+            };
+            let (parent, n) = poser_proches(&mut commands, &v.proches, ombre);
+            if let Some((ancien, _)) = v.pres.replace((parent, n)) {
+                commands.entity(ancien).despawn();
+            }
+            couche.pres_attente.remove(&k);
+            crees += n + 1;
+        }
+    }
+
+    // 6. Lots des chunks prêts, dans le reste du budget. Un chunk dont un modèle charge encore attend. Un chunk posé
+    // ici reçoit son niveau proche à l'image suivante (étape 5).
     let mut manquants = BTreeMap::new();
     let mut sans_modele = 0;
     let mut reportes = Vec::new();
@@ -1613,7 +1651,7 @@ fn suivre(
         );
         if let Some(ancien) = ancien {
             // Chunk refait : les anciens lots partent quand les nouveaux sont posés ; les anciennes entités proches
-            // restent jusqu'aux nouvelles (étape 6).
+            // restent jusqu'aux nouvelles (étape 5, image suivante).
             commands.entity(ancien.lots).despawn();
             if let Some(pres) = ancien.pres {
                 if let Some(v) = couche.chunks.get_mut(&k) {
@@ -1624,36 +1662,6 @@ fn suivre(
         }
     }
     etat.prets.extend(reportes);
-
-    // 6. Niveau proche des chunks près de l'œil (le plus proche d'abord), dans le même budget.
-    for c in CoucheFlux::TOUTES {
-        let ombre = c.reglage().ombre;
-        let couche = &mut etat.couches[c.rang()];
-        let mut a_faire: Vec<(f64, Chunk)> = couche
-            .pres_attente
-            .iter()
-            .filter(|k| couche.chunks.contains_key(k))
-            .map(|&k| {
-                let p = centre_cle(c, k);
-                ((p[0] - oeil[0]).hypot(p[1] - oeil[1]), k)
-            })
-            .collect();
-        a_faire.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (_, k) in a_faire {
-            if !dans_budget(crees) {
-                break;
-            }
-            let Some(v) = couche.chunks.get_mut(&k) else {
-                continue;
-            };
-            let (parent, n) = poser_proches(&mut commands, &v.proches, ombre);
-            if let Some((ancien, _)) = v.pres.replace((parent, n)) {
-                commands.entity(ancien).despawn();
-            }
-            couche.pres_attente.remove(&k);
-            crees += n + 1;
-        }
-    }
 
     let mut bilan = etat.bilan();
     bilan.modeles = aplatis.prets();
@@ -1884,7 +1892,7 @@ mod tests {
                 .end_margin
                 .end;
             assert!(fin >= r.bandes[0].1, "{c:?}");
-            assert!(p >= f64::from(fin) + 90.0, "{c:?} : {p}");
+            assert!(p >= f64::from(fin) + 90.0 + AVANCE_PRES_M, "{c:?} : {p}");
         }
         assert!(CoucheFlux::Arbres.reglage().portee_pres() < CoucheFlux::Arbres.reglage().portee_m);
     }

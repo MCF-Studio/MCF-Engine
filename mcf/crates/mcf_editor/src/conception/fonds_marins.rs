@@ -184,31 +184,69 @@ fn bruit(x: i32, z: i32, k: u64, graine: u64) -> f32 {
     (n >> 40) as f32 / (1u32 << 24) as f32
 }
 
-fn positions(terrain: &mcf_carte::Relief, niveau: f64, graine: u64, centre: (i32, i32)) -> Vec<(Vec3, f32)> {
+/// Côté d'une cellule de vie marine (m).
+const COTE_CELLULE_M: f32 = 32.0;
+/// Demi-côté de la fenêtre autour de l'œil (cellules).
+const RAYON_FENETRE: i32 = 2;
+/// Part des herbiers qui portent un banc de poissons.
+const PART_BANCS: f32 = 0.125;
+
+/// Herbiers d'une cellule : position, cap, banc de poissons. Le banc dépend de la cellule et de l'herbier seulement
+/// (pas du rang dans la fenêtre) : un poisson ne change pas d'herbier quand l'œil change de cellule (pop-in, N4).
+fn positions_cellule(
+    terrain: &mcf_carte::Relief,
+    niveau: f64,
+    graine: u64,
+    (x, z): (i32, i32),
+) -> Vec<(Vec3, f32, bool)> {
     let mut r = Vec::new();
-    for z in centre.1 - 2..=centre.1 + 2 {
-        for x in centre.0 - 2..=centre.0 + 2 {
-            for k in 0..6 {
-                let p = [
-                    (x as f64 + f64::from(bruit(x, z, k * 2, graine))) * 32.0,
-                    (z as f64 + f64::from(bruit(x, z, k * 2 + 1, graine))) * 32.0,
-                ];
-                let max = terrain.position(terrain.nx - 1, terrain.nz - 1);
-                if p[0] < terrain.origine[0] || p[1] < terrain.origine[1] || p[0] > max[0] || p[1] > max[1] {
-                    continue;
-                }
-                let h = terrain.hauteur(p);
-                if !(1.5..=35.0).contains(&(niveau - h)) {
-                    continue;
-                }
-                r.push((
-                    Vec3::new(p[0] as f32, h as f32 + 0.02, p[1] as f32),
-                    bruit(x, z, k + 100, graine) * std::f32::consts::TAU,
-                ));
-            }
+    let cote = f64::from(COTE_CELLULE_M);
+    let max = terrain.position(terrain.nx - 1, terrain.nz - 1);
+    for k in 0..6 {
+        let p = [
+            (x as f64 + f64::from(bruit(x, z, k * 2, graine))) * cote,
+            (z as f64 + f64::from(bruit(x, z, k * 2 + 1, graine))) * cote,
+        ];
+        if p[0] < terrain.origine[0] || p[1] < terrain.origine[1] || p[0] > max[0] || p[1] > max[1] {
+            continue;
         }
+        let h = terrain.hauteur(p);
+        if !(1.5..=35.0).contains(&(niveau - h)) {
+            continue;
+        }
+        r.push((
+            Vec3::new(p[0] as f32, h as f32 + 0.02, p[1] as f32),
+            bruit(x, z, k + 100, graine) * std::f32::consts::TAU,
+            bruit(x, z, k + 200, graine) < PART_BANCS,
+        ));
     }
     r
+}
+
+/// Cellules de la fenêtre autour de la cellule de l'œil.
+fn fenetre(centre: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
+    (centre.1 - RAYON_FENETRE..=centre.1 + RAYON_FENETRE)
+        .flat_map(move |z| (centre.0 - RAYON_FENETRE..=centre.0 + RAYON_FENETRE).map(move |x| (x, z)))
+}
+
+/// Herbiers de la fenêtre (essais).
+#[cfg(test)]
+fn positions(
+    terrain: &mcf_carte::Relief,
+    niveau: f64,
+    graine: u64,
+    centre: (i32, i32),
+) -> Vec<(Vec3, f32, bool)> {
+    fenetre(centre)
+        .flat_map(|c| positions_cellule(terrain, niveau, graine, c))
+        .collect()
+}
+
+/// Entités de vie marine posées, par cellule, et clé du contenu (graine, terrain, actif).
+#[derive(Default)]
+struct Peuple {
+    cle: Option<(u64, u64, bool)>,
+    cellules: std::collections::HashMap<(i32, i32), Vec<Entity>>,
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -218,57 +256,97 @@ fn peupler(
     mut projet: ResMut<Projet>,
     modeles: Res<Modeles>,
     cameras: Query<&GlobalTransform, (With<mcf_meteo::CameraMeteo>, With<super::camera::Vue>)>,
-    anciens: Query<Entity, With<VieMarine>>,
-    mut precedent: Local<Option<(i32, i32, u64, u64, bool)>>,
+    mut peuple: Local<Peuple>,
+    mut precedent: Local<Option<(i32, i32)>>,
 ) {
     let Some(oeil) = cameras.iter().next().map(GlobalTransform::translation) else {
         return;
     };
     let niveau = projet.carte.manifeste.niveau_eau_m;
     let actif = affichage.vie_marine && niveau.is_some_and(|n| oeil.y < n as f32 + 80.0);
-    let etat = (
-        (oeil.x / 32.0).floor() as i32,
-        (oeil.z / 32.0).floor() as i32,
+    let cle = (
         projet.carte.manifeste.graine ^ projet.carte.revisions.manifeste,
         projet.carte.version_terrain(),
         actif,
     );
-    if *precedent == Some(etat) {
+    let centre = (
+        (oeil.x / COTE_CELLULE_M).floor() as i32,
+        (oeil.z / COTE_CELLULE_M).floor() as i32,
+    );
+    // Contenu changé (graine, relief, affichage) : tout est refait. Sinon, seules les cellules qui entrent dans la
+    // fenêtre ou en sortent changent : rien ne disparaît devant la caméra.
+    if peuple.cle != Some(cle) {
+        peuple.cle = Some(cle);
+        *precedent = None;
+        for (_, es) in peuple.cellules.drain() {
+            for e in es {
+                commands.entity(e).despawn();
+            }
+        }
+    }
+    if *precedent == Some(centre) {
         return;
     }
-    *precedent = Some(etat);
+    *precedent = Some(centre);
     debug!(
         "Biotope marin : œil {oeil:?}, actif={actif}, mer={niveau:?}, maillage={:?}",
         modeles.herbe.id()
     );
-    for e in &anciens {
-        commands.entity(e).despawn();
-    }
     if !actif {
         return;
     }
+    let voulues: std::collections::HashSet<(i32, i32)> = fenetre(centre).collect();
+    peuple.cellules.retain(|c, es| {
+        let garder = voulues.contains(c);
+        if !garder {
+            for e in es.drain(..) {
+                commands.entity(e).despawn();
+            }
+        }
+        garder
+    });
     let niveau = niveau.expect("niveau testé");
     let graine = projet.carte.manifeste.graine;
     let terrain = &projet.carte.derive().terrain;
-    for (i, (p, phase)) in positions(terrain, niveau, graine, (etat.0, etat.1))
-        .into_iter()
-        .enumerate()
-    {
-        commands.spawn((
-            VieMarine,
-            Algue { phase, cap: phase },
-            Mesh3d(modeles.herbe.clone()),
-            MeshMaterial3d(modeles.vert.clone()),
-            Transform::from_translation(p).with_rotation(Quat::from_rotation_y(phase)),
-            RenderLayers::layer(COUCHE_3D),
-        ));
-        if i % 8 != 0 || f64::from(p.y) > niveau - 3.0 {
+    for c in voulues {
+        if peuple.cellules.contains_key(&c) {
+            continue;
+        }
+        let entites = peupler_cellule(&mut commands, &modeles, terrain, niveau, graine, c);
+        peuple.cellules.insert(c, entites);
+    }
+}
+
+/// Pose les herbiers et les bancs d'une cellule ; rend les entités racines.
+fn peupler_cellule(
+    commands: &mut Commands,
+    modeles: &Modeles,
+    terrain: &mcf_carte::Relief,
+    niveau: f64,
+    graine: u64,
+    cellule: (i32, i32),
+) -> Vec<Entity> {
+    let mut entites = Vec::new();
+    for (p, phase, banc) in positions_cellule(terrain, niveau, graine, cellule) {
+        entites.push(
+            commands
+                .spawn((
+                    VieMarine,
+                    Algue { phase, cap: phase },
+                    Mesh3d(modeles.herbe.clone()),
+                    MeshMaterial3d(modeles.vert.clone()),
+                    Transform::from_translation(p).with_rotation(Quat::from_rotation_y(phase)),
+                    RenderLayers::layer(COUCHE_3D),
+                ))
+                .id(),
+        );
+        if !banc || f64::from(p.y) > niveau - 3.0 {
             continue;
         }
         for k in 0..4 {
             let position = (p + Vec3::new(k as f32 * 0.5, 2.0, k as f32 * 0.7))
                 .with_y((p.y + 2.0).min(niveau as f32 - 0.8));
-            commands
+            let poisson = commands
                 .spawn((
                     VieMarine,
                     Poisson {
@@ -289,9 +367,12 @@ fn peupler(
                             RenderLayers::layer(COUCHE_3D),
                         ));
                     }
-                });
+                })
+                .id();
+            entites.push(poisson);
         }
     }
+    entites
 }
 
 fn animer(
@@ -431,8 +512,21 @@ mod tests {
         let a = positions(&t, 0.0, 10, (0, 0));
         assert!(!a.is_empty());
         assert_eq!(a, positions(&t, 0.0, 10, (0, 0)));
-        assert!(a.iter().all(|(p, _)| p.x < 1.0 && p.y < 0.0));
+        assert!(a.iter().all(|(p, _, _)| p.x < 1.0 && p.y < 0.0));
         assert_ne!(a, positions(&t, 0.0, 11, (0, 0)));
+        // Pop-in (N4) : une cellule garde ses herbiers et ses bancs quand l'œil change de cellule.
+        let avant: Vec<_> = fenetre((0, 0)).collect();
+        let apres: Vec<_> = fenetre((1, 0)).collect();
+        let communes: Vec<_> = avant.iter().filter(|c| apres.contains(c)).collect();
+        assert_eq!(communes.len(), 20);
+        for &&c in &communes {
+            assert_eq!(
+                positions_cellule(&t, 0.0, 10, c),
+                positions_cellule(&t, 0.0, 10, c)
+            );
+        }
+        let bancs = positions(&t, 0.0, 10, (0, 0)).iter().filter(|h| h.2).count();
+        assert!(bancs <= a.len());
         for m in [poisson(), herbier()] {
             assert!(m.count_vertices() > 20);
         }
