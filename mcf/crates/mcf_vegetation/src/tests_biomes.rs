@@ -157,6 +157,61 @@ fn foret_peinte_deterministe_dans_l_image_et_identifiants_reserves() {
     assert!(n2 < a.len() * 3 / 4, "densité 0,5 : {n2} contre {}", a.len());
 }
 
+/// Herbe dense (V5) : la grille couvre la boîte sans doublon entre deux boîtes voisines, suit la peinture et la gomme,
+/// ne dépasse pas une touffe par case, et donne le même résultat à chaque appel.
+#[test]
+fn herbe_dense_en_grille() {
+    use crate::geometrie::Boite;
+    use crate::prereglage::Couche;
+    let p = palettes();
+    let biome = &p.biomes["prairie"];
+    let (rang, strate) = biome
+        .strates
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.couche == Couche::Herbe)
+        .expect("strate d'herbe de la prairie");
+    let pre = strate.prereglage(&biome.nom);
+    let mut couche = CoucheDensite::default();
+    couche
+        .remplir(&carre(0.0, 0.0, 128.0, 128.0), 255)
+        .expect("remplir");
+    couche.peindre([72.0, 72.0], 10.0, 1.0, true).expect("gomme");
+    let obs = Obstacles::default();
+    let terrain = TerrainPlat { altitude_m: 50.0 };
+    let id = crate::biome::id_strate(1, rang);
+    let g = Generateur::peint(id, 11, 1.0, &couche, &pre, &obs, &terrain).expect("générateur");
+    let boite = |x0: f32, z0: f32, cote: f32| Boite {
+        min: [x0, z0],
+        max: [x0 + cote, z0 + cote],
+    };
+    // Une boîte de 32 m = deux boîtes de 16 m côte à côte (× 2) : mêmes touffes, aucun doublon.
+    let pas = 1.0;
+    let (tout, bilan) = g.generer_grille(boite(48.0, 48.0, 32.0), pas);
+    let mut morceaux = Vec::new();
+    for (x0, z0) in [(48.0, 48.0), (64.0, 48.0), (48.0, 64.0), (64.0, 64.0)] {
+        morceaux.extend(g.generer_grille(boite(x0, z0, 16.0), pas).0);
+    }
+    let tout = triees(tout);
+    assert_eq!(tout, triees(morceaux), "découpage en tuiles sans effet");
+    assert_eq!(tout, triees(g.generer_grille(boite(48.0, 48.0, 32.0), pas).0), "déterministe");
+    // Au plus une touffe par case de 1 m (32 × 32 cases), et une prairie pleine en garde une bonne part.
+    assert!(tout.len() <= 32 * 32, "{} touffes", tout.len());
+    assert!(tout.len() > 100, "prairie pleine : {} touffes", tout.len());
+    assert_eq!(bilan.gardees as usize, tout.len());
+    for i in &tout {
+        let (x, z) = (i.x_cm as f32 / 100.0, i.z_cm as f32 / 100.0);
+        assert!((48.0..80.0).contains(&x) && (48.0..80.0).contains(&z), "hors boîte : {x}, {z}");
+        let dx = x - 72.0;
+        let dz = z - 72.0;
+        assert!(dx * dx + dz * dz > 4.5 * 4.5, "touffe dans la gomme : {x}, {z}");
+    }
+    // Hors peinture : rien. Pas absurde : borné, sans panique.
+    assert!(g.generer_grille(boite(500.0, 500.0, 16.0), pas).0.is_empty());
+    assert!(g.generer_grille(boite(0.0, 0.0, 16.0), f32::NAN).0.len() <= 4);
+    assert!(g.generer_grille(boite(0.0, 0.0, 16.0), 0.01).0.len() <= 32 * 32);
+}
+
 struct Pente {
     /// Altitude = x (m) : 0 m à l'ouest, 2 000 m à l'est.
     pente: f32,

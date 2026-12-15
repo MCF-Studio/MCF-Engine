@@ -104,6 +104,24 @@ impl Bilan {
     }
 }
 
+/// Pas le plus fin de [`Generateur::generer_grille`] (m) : 128 cases par côté de cellule, rang < 2^16.
+pub const PAS_GRILLE_MIN_M: f32 = 0.5;
+/// Pas le plus large de [`Generateur::generer_grille`] (m).
+pub const PAS_GRILLE_MAX_M: f32 = 8.0;
+/// Sel des graines de la grille (herbe dense) : tirages indépendants de ceux de [`Generateur::generer_cellule`].
+const SEL_GRILLE: u64 = 0x6E55_E0DE_45E0_0005;
+
+/// Valeurs d'un tirage, avant les filtres (ordre des tirages : voir [`Generateur::evaluer`]).
+struct Tirage {
+    x_cm: i32,
+    z_cm: i32,
+    u_densite: f32,
+    u_espece: f32,
+    u_echelle: f32,
+    angles: u64,
+    u_inclinaison: f32,
+}
+
 struct Candidat {
     instance: Instance,
     priorite: u64,
@@ -338,13 +356,55 @@ impl<'a> Generateur<'a> {
         {
             return None;
         }
+        let tirage = Tirage {
+            x_cm,
+            z_cm,
+            u_densite,
+            u_espece,
+            u_echelle,
+            angles,
+            u_inclinaison,
+        };
+        Some(
+            self.retenir(cellule, rang, &tirage, &mut a, obst, pinceaux)
+                .map(|instance| {
+                    let e = &self.prereglage.especes[usize::from(instance.espece)];
+                    Candidat {
+                        instance,
+                        priorite,
+                        espacement_cm: (e.espacement_m * 100.0).round() as i64,
+                    }
+                }),
+        )
+    }
+
+    /// Filtres d'un tirage (zone, bosquets, lisière, pinceaux, exclusions, mer, sol dur, pente, altitude, neige),
+    /// puis l'instance. `a` ne sert qu'à la neige (tirage en plus, après les autres : ordre de la V1 gardé).
+    fn retenir(
+        &self,
+        cellule: Cellule,
+        rang: u16,
+        tirage: &Tirage,
+        a: &mut Alea,
+        obst: &ObstaclesLocaux<'_>,
+        pinceaux: &[&PinceauDensite],
+    ) -> Result<Instance, Motif> {
+        let &Tirage {
+            x_cm,
+            z_cm,
+            u_densite,
+            u_espece,
+            u_echelle,
+            angles,
+            u_inclinaison,
+        } = tirage;
         let p = [x_cm as f32 / 100.0, z_cm as f32 / 100.0];
         // t = 0 au bord, 1 au cœur (au-delà de la bande de lisière). Biome peint : la lisière suit l'image de
         // densité (fondu du pinceau), t vaut la densité peinte.
         let t = match &self.zone {
             Emprise::Zone(zone) => {
                 if !zone.polygone.contient(p) {
-                    return Some(Err(Motif::HorsZone));
+                    return Err(Motif::HorsZone);
                 }
                 if zone.lisiere_m > 0.0 {
                     (zone.polygone.distance_bord(p) / zone.lisiere_m).min(1.0)
@@ -355,7 +415,7 @@ impl<'a> Generateur<'a> {
             Emprise::Peinte { couche, .. } => {
                 let f = couche.facteur_cm(x_cm, z_cm);
                 if f <= 0.0 {
-                    return Some(Err(Motif::HorsZone));
+                    return Err(Motif::HorsZone);
                 }
                 f
             }
@@ -376,32 +436,32 @@ impl<'a> Generateur<'a> {
         // Produit dans l'ordre de la carte ; un pinceau loin du point vaut exactement 1 (sans effet sur l'arrondi).
         let f_pinceaux = pinceaux.iter().fold(1.0, |f, pc| f * pc.facteur_en(p));
         if u_densite >= f_bosquets * f_lisiere * f_pinceaux {
-            return Some(Err(Motif::Densite));
+            return Err(Motif::Densite);
         }
         let i_espece = self.choisir_espece(u_espece, t);
         let e = &self.prereglage.especes[i_espece];
         if let Some(m) = obst.exclut(p, e.sorte) {
-            return Some(Err(m));
+            return Err(m);
         }
         let altitude = self.terrain.altitude(p[0], p[1]);
         if altitude < self.obstacles.niveau_mer_m {
-            return Some(Err(Motif::Mer));
+            return Err(Motif::Mer);
         }
         if self.terrain.sol_dur(p[0], p[1]) {
-            return Some(Err(Motif::SolDur));
+            return Err(Motif::SolDur);
         }
         let pente = self.terrain.pente(p[0], p[1]);
         if pente.is_nan() || pente > e.pente_max {
-            return Some(Err(Motif::Pente));
+            return Err(Motif::Pente);
         }
         if !(altitude >= e.altitude_min_m && altitude <= e.altitude_max_m) {
-            return Some(Err(Motif::Altitude));
+            return Err(Motif::Altitude);
         }
         // Tirage en plus, seulement avec la neige (les zones V1 / V2 gardent exactement leurs tirages).
         if let Some(n) = &self.neige
             && a.unite() < n.couverture(altitude, pente)
         {
-            return Some(Err(Motif::Neige));
+            return Err(Motif::Neige);
         }
         let echelle = 1.0 + e.variation_echelle * (2.0 * u_echelle - 1.0);
         let facteur_inclinaison = match e.sorte {
@@ -431,11 +491,98 @@ impl<'a> Generateur<'a> {
                 .round() as u16,
             inclinaison_direction: ((angles >> 16) & 0xFFFF) as u16,
         };
-        Some(Ok(Candidat {
-            instance,
-            priorite,
-            espacement_cm: (e.espacement_m * 100.0).round() as i64,
-        }))
+        Ok(instance)
+    }
+
+    /// Herbe dense (V5, étape N3-4) : une case de `pas_m` × `pas_m` m par tirage, point tiré au hasard dans la case,
+    /// sur les cases de chaque cellule dont le point tombe dans `boite` (bord min compris, bord max exclu). Mêmes
+    /// filtres que [`Self::generer_cellule`] (densité peinte, bosquets, pinceaux, exclusions, pente, altitude,
+    /// neige), mais **sans règle d'espacement** : la grille espace déjà les touffes, et le coût reste linéaire.
+    /// Le pas est borné entre [`PAS_GRILLE_MIN_M`] et [`PAS_GRILLE_MAX_M`] (rang d'une case < 2^16).
+    ///
+    /// Déterministe (graine de l'emprise + cellule + rang de la case) : deux boîtes qui se touchent ne donnent
+    /// jamais deux fois la même touffe. Identifiants : même zone que les tirages de [`Self::generer_cellule`], rang
+    /// = rang de la case (espace à part : ne pas mélanger les deux sorties dans un même ensemble d'identifiants).
+    pub fn generer_grille(&self, boite: Boite, pas_m: f32) -> (Vec<Instance>, Bilan) {
+        let mut bilan = Bilan::default();
+        let mut sortie = Vec::new();
+        let pas_m = if pas_m.is_finite() {
+            pas_m.clamp(PAS_GRILLE_MIN_M, PAS_GRILLE_MAX_M)
+        } else {
+            PAS_GRILLE_MAX_M
+        };
+        let pas_cm = (pas_m * 100.0).round() as i32;
+        // Cases par côté de cellule (la dernière peut dépasser : son point est ramené dans la cellule).
+        let n = (CM_PAR_CELLULE + pas_cm - 1) / pas_cm;
+        bilan.tirages = (n * n) as u32;
+        let (bx0, bz0) = ((boite.min[0] * 100.0).floor() as i32, (boite.min[1] * 100.0).floor() as i32);
+        let (bx1, bz1) = ((boite.max[0] * 100.0).floor() as i32, (boite.max[1] * 100.0).floor() as i32);
+        if bx1 <= bx0 || bz1 <= bz0 {
+            return (sortie, bilan);
+        }
+        for cellule in crate::zone::cellules_de(boite) {
+            if !self.zone.touche(cellule) {
+                continue;
+            }
+            let [ox, oz] = cellule.origine_cm();
+            // Cases dont le point peut tomber dans la boîte.
+            let i0 = ((bx0 - ox).div_euclid(pas_cm)).clamp(0, n);
+            let i1 = ((bx1 - ox).div_euclid(pas_cm) + 1).clamp(0, n);
+            let j0 = ((bz0 - oz).div_euclid(pas_cm)).clamp(0, n);
+            let j1 = ((bz1 - oz).div_euclid(pas_cm) + 1).clamp(0, n);
+            if i0 >= i1 || j0 >= j1 {
+                continue;
+            }
+            let obst = self
+                .obstacles
+                .locaux((-1..=1).flat_map(|dz| (-1..=1).map(move |dx| cellule.decalee(dx, dz))));
+            let region = cellule.boite();
+            let pinceaux: Vec<&PinceauDensite> = self
+                .pinceaux
+                .iter()
+                .copied()
+                .filter(|p| p.boite().recoupe(&region))
+                .collect();
+            let graine_cellule = combiner(
+                combiner(
+                    combiner(self.zone.graine(), SEL_GRILLE),
+                    u64::from(cellule.x as u32),
+                ),
+                u64::from(cellule.z as u32),
+            );
+            for j in j0..j1 {
+                for i in i0..i1 {
+                    let rang = (j * n + i) as u16;
+                    let mut a = Alea::new(combiner(graine_cellule, u64::from(rang)));
+                    let dx = (a.unite() * pas_cm as f32) as i32;
+                    let dz = (a.unite() * pas_cm as f32) as i32;
+                    let x_cm = ox + (i * pas_cm + dx).min(CM_PAR_CELLULE - 1);
+                    let z_cm = oz + (j * pas_cm + dz).min(CM_PAR_CELLULE - 1);
+                    if x_cm < bx0 || x_cm >= bx1 || z_cm < bz0 || z_cm >= bz1 {
+                        continue;
+                    }
+                    let tirage = Tirage {
+                        x_cm,
+                        z_cm,
+                        u_densite: a.unite(),
+                        u_espece: a.unite(),
+                        u_echelle: a.unite(),
+                        angles: a.suivant(),
+                        u_inclinaison: a.unite(),
+                    };
+                    let u_global = a.unite();
+                    match self.retenir(cellule, rang, &tirage, &mut a, &obst, &pinceaux) {
+                        Err(m) => bilan.refus[m as usize] += 1,
+                        Ok(_) if matches!(self.zone, Emprise::Peinte { densite, .. } if u_global >= densite) => {
+                            bilan.refus[Motif::Densite as usize] += 1;
+                        }
+                        Ok(instance) => sortie.push(instance),
+                    }
+                }
+            }
+        }
+        bilan.gardees = sortie.len() as u32;
+        (sortie, bilan)
     }
 
     /// Calcule une cellule seule. Instances rangées par rang de tirage.

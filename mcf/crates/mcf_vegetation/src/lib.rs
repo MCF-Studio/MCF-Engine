@@ -33,7 +33,7 @@ mod tests_v2;
 pub use biome::{Biome, Collision, Palettes, Plante, Strate};
 pub use densite::CoucheDensite;
 pub use fichier::{BiomeCarte, VegetationCarte, ZoneCarte};
-pub use generation::{Bilan, Generateur, IdInstance, Instance};
+pub use generation::{Bilan, Generateur, IdInstance, Instance, PAS_GRILLE_MAX_M, PAS_GRILLE_MIN_M};
 pub use geometrie::{Boite, Polygone};
 pub use neige::NeigeAltitude;
 pub use obstacles::{Obstacles, Terrain, TerrainPlat, Troncon};
