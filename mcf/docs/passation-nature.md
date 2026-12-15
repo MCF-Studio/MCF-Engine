@@ -4,35 +4,33 @@ Consigne en cours : **C-2026-12-15-N1** (Boss). Spec : `mcf/docs/vegetation.md` 
 Worktree : `G:\MCF-Engine-wt\nature`, branche locale `nature/n1` (base `origin/main` c00851821). Ne jamais changer
 la branche de `G:\MCF-Engine` (Codex et d'autres sessions y travaillent).
 
-## État au 2026-12-15 (fin du premier relais)
+## État au 2026-12-15 (deuxième relais)
 
-Commits **locaux, pas encore poussés** sur `main` :
-1. `4b1af89c9` + `77d7b8895` — `mcf_vegetation` : `biome.rs` (palettes), `densite.rs` (image de densité, pinceau,
-   gomme, zone, annulation, fichier binaire), `neige.rs`, emprise peinte dans `generation.rs`, `fichier.rs`
-   (biomes, densité globale, neige). **fmt + clippy -D warnings + 29 tests verts** (PC, créneau de Boss).
-2. `30c477437` — `mcf_carte` : `nature/<biome>.densite` lu / écrit, biome hors carte refusé. **181 tests verts**.
-   **Clippy de `mcf_carte` PAS encore passé** (pause de compilation demandée par Boss).
-3. `5697e0b78` — spec, `bibliotheque.json` (+49 modèles nature), `mcf/tools/nature/importer.py`.
+**Tout est sur `main`** (`6b5c40577`) : `mcf_vegetation` (biomes, image de densité, neige, densité globale),
+`mcf_carte` (`nature/<biome>.densite`), spec, catalogue (+47 modèles nature), outils `mcf/tools/nature/`.
+Preuves (PC, créneau de Boss) : `cargo fmt --check` sans écart ; clippy -D warnings propre sur les deux crates ;
+29 tests `mcf_vegetation` + 181 tests `mcf_carte` verts.
 
-Hors git (fait) : 196 fichiers (GLB × 3 LOD + vignettes, 91,6 Mo) copiés dans
+Hors git (fait) : GLB × 3 LOD + vignettes des modèles des palettes dans
 `G:\MCF-Engine\mcf\crates\mcf_editor\assets\bibliotheque\props\07_Campagne_Nature\…` ;
-`I:\game_dev\assets\MCF-Asset-library\nature_biomes\PROVENANCE.md` écrit (`givre.png` : origine non documentée).
+`I:\game_dev\assets\MCF-Asset-library\nature_biomes\PROVENANCE.md` écrit.
+`givre.png` (origine non documentée) : sapins blanc / trapu / nain et genévrier **retirés** des palettes, du
+catalogue et de la bibliothèque (décision de Boss) ; biome montagne = épicéas du pack `nature` + mélèze.
 
 Mesure brute : biome campagne sur 1 km² = 108 567 instances (7 145 arbres, 21 921 sous-bois, 79 501 herbes) en
-180 ms (PC, profil dev, 1 cœur).
+180 ms (PC, profil dev, 1 cœur), calcul seul, sans rendu.
 
 ## Prochaine action
 
-1. Au signal « Nature : créneau léger » de Boss : `cargo clippy -p mcf_carte --all-targets -j 2 -- -D warnings`
-   (cible `CARGO_TARGET_DIR=I:\cargo-cibles\nature-dev`), puis `git push origin HEAD:main` (rebaser sur
-   `origin/main` avant).
-2. Neige dans le shader : `mcf_meteo/src/materiau_meteo.rs` (`UniformesSurface`, champ `_r1` libre) +
+Ces deux tâches tirent Bevy : **attendre le créneau de Boss** (après le test de l'éditeur d'Engine).
+1. Neige dans le shader : `mcf_meteo/src/materiau_meteo.rs` (`UniformesSurface`, champ `_r1` libre) +
    `materiau_meteo.wesl` ligne ~618 (`couche = meteo.neige * …`) : prendre le max avec la couverture d'altitude.
-   Ressource `NeigeAltitude` copiée dans les matériaux par `appliquer`. Tire Bevy : serveur ou créneau de Boss.
-3. Onglet Nature de l'éditeur : `mcf_editor/src/conception/mod.rs` (`enum Etape` l. 147 : ajouter `Nature` entre
+   Ressource `NeigeAltitude` copiée dans les matériaux par `appliquer`.
+2. Onglet Nature de l'éditeur : `mcf_editor/src/conception/mod.rs` (`enum Etape` l. 147 : ajouter `Nature` entre
    `Sol` et `Quartiers` ; `enum Outil` l. 242), `ui.rs` (`barre_outils` l. 98, `Etape::Sol => sol_outils` l. 515).
    **Prévenir Engine par SendMessage avant de toucher la barre d'outils.** Modifs de carte par
    `Carte::remplacer_vegetation` / transaction `tx.vegetation()` (une étape d'historique = un geste).
+En attendant sans compiler : préparer le code de ces deux tâches dans le worktree, sans le commiter non testé.
 
 ## Décisions prises (Aroun délègue, consigne N1)
 
@@ -42,9 +40,11 @@ Mesure brute : biome campagne sur 1 km² = 108 567 instances (7 145 arbres, 21 9
 - Palette copiée dans la carte à la pose : le client et le serveur n'ont pas besoin des palettes de l'éditeur.
 - `NeigeAltitude` vit dans `vegetation.json` (champ `neige`) : un seul réglage pour le shader et le générateur.
 - Catalogue : seulement les modèles des palettes (règle « copier seulement les fichiers utilisés »).
+- Aucun modèle texturé avec `givre.png` tant que GPT n'a pas documenté son origine.
 
 ## Pièges
 
+- Worktree : branche locale `nature/n1`, poussée par `git push origin HEAD:main` après rebase.
 - Serveur `mcf-build` en panne le 15/12 (port 32220 refusé). `mcf-distant.ps1 -Session Engine` en attendant
   (Nature pas encore dans le `ValidateSet`).
 - PC 16 Go : aucun cargo sans le signal de Boss ; jamais la cible d'Engine (`moteur-dev`).
