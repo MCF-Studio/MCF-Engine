@@ -1,38 +1,35 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-15, E3 en cours)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 fin de matinée, E3 en cours)
 
-## 2026-12-15 — C-2026-12-15-E3 EN COURS, priorité changée par Boss (À LIRE EN PREMIER)
+## 2026-12-15 (fin de matinée) — C-2026-12-15-E3 EN COURS : causes A et B corrigées (À LIRE EN PREMIER)
 
-Partage (Boss, décision d'Aroun) : Engine = E3 seulement. E2 et E4 = session Nature. Aroun se repose : Boss
-décide ; pour une question dont la réponse est dans les docs ou la consigne, choisir le plus sûr et le noter ici.
-Règle de Boss : build arrêté pour mémoire = relancer UNE fois à -j 2 sans demander ; deuxième arrêt = remonter.
+Partage (Boss, décision d'Aroun) : Engine = E3 seulement ; E2/E4 = Nature. Créneau PC donné par Boss (attendre
+son signal, même pour un `cargo check`). Règle de Boss : arrêt pour mémoire = 1 relance à -j 2 sans demander,
+message seulement au 2e arrêt. Ne pas lancer tous les binaires de test de mcf_meteo (mémoire) : `--lib --test abris`.
 
-Fait et poussé sur main : `520a24e3a` contrôle S4 b-d (panneau CONTRÔLE), `3ce08cca1` `mcf_monde::flux`,
-`bfd0306cb` trajet de mesure (`--features trajet`, `MCF_TRAJET`). Mesure AVANT faite et commitée :
-`mcf/docs/mesures/2026-12-15-streaming-bati-avant.md` (carte d'Aroun 12 i/s, dense 2,3 i/s ; GPU 16 / 58 ms,
-le reste = fil principal de l'éditeur, coût constant ; passes `uniform_allocation` + `bin_unpacking` = coût par entité).
+Poussé sur main (worktree `G:\MCF-Engine-wt\main-direct`, HEAD détachée, push `HEAD:main`) :
+`050ba38bf` bâti sur `flux` + `Flux::avec_marge` ; `6e1ff1bd5` retrait de `retirer` ; `e6f692cc9` abris (B1) ;
+`bcc5a6c5a` `PorteeOmbres` (A) ; `ccc3a82a0` diagnostic `trajet` ; `25e4c0e5d` rivage (B2) ;
+`be08b6ceb` `MCF_TRAJET_SANS_VSYNC=1`.
+Mesures et causes : `mcf/docs/mesures/2026-12-15-e3-apres.md` (à lire). Carte d'Aroun survol 12,3 → 29,0 i/s,
+dense 2,3 → 6,0 i/s. **Cible ≥ 60 i/s NON atteinte.**
 
-**Nouvelle priorité (Boss)** : coût constant du fil principal de l'éditeur. Étapes :
-1. Créneau PC à demander à Boss (Nature l'a). Profil Tracy (ou `profil-fichier`, voir Cargo.toml de mcf_editor)
-   de l'éditeur release sur `I:\cargo-cibles\essai-e3\carte` et `carte-dense`. Lister les 5 systèmes les plus
-   chers (ms par image). Corriger les causes. Cible : carte d'Aroun ≥ 60 i/s en survol, éditeur release.
-2. Vérifier si le jeu (client) a le même coût (plugins partagés) : le noter dans le compte rendu.
-3. Puis streaming (flux) et mesure APRÈS, même tableau.
-
-Travail NON commité, NON compilé (worktree `G:\MCF-Engine-wt\main-direct`, HEAD détachée) :
-- `mcf_monde/src/flux.rs` : `Flux::avec_marge(m)` (hystérésis par client, défaut 128 m), test `marge_reglable`.
-  Demande de Nature (herbe +20 m, buissons +40 m, arbres +128 m).
-- `mcf_monde/src/rendu/bati.rs` : `McfBatiPlugin` sur `flux` (index par révision dans `construire`, `synchroniser`
-  avec budget `CREATIONS_PAR_IMAGE` 32, `BUDGET_IMAGE_MS` 1,0, `RETRAITS_PAR_IMAGE` 256 ; `BatiJeu::en_file`,
-  `pret` attend les files vides). Champs `zone_bati`/`zone_decor` retirés ; consts `PAS_ZONE_*` gardées (API).
-  À faire : `cargo check -p mcf_monde`, tests `--lib flux` et bati, clippy, essai du jeu, grep du jeu sur origin/main.
-Outil de mesure : script `mesure.ps1` (exe `G:\cargo-cibles\mcf-exe\release\mcf_editor.exe`,
-`BEVY_ASSET_ROOT` = crate mcf_editor du worktree, `LOCALAPPDATA` isolé, `MCF_BENCH_OUT` par essai) : recopie
-dans `I:\cargo-cibles\essai-e3\mesure.ps1`. Build de mesure : cible `G:\cargo-cibles\mcf-exe`,
-`CARGO_PROFILE_RELEASE_LTO=false`, `CODEGEN_UNITS=16`, `--features remote,trajet`, -j 4 : 11 min 51 s.
-Nature : son onglet Nature (mod.rs, ui.rs, decor.rs, conduite.rs…) attend sur main ; `conduite.rs:128` (exp2)
-casse clippy -D warnings jusqu'à son commit. Après E3 : neige d'altitude dans le jeu (`rendu/revetement.rs` →
-`NeigeAltitudeRendu`), noté par Boss.
-Exe d'Aroun : PAS refait (critère de fin E3).
+Reste à faire pour E3 :
+1. Captures des ombres avant / après (même vue, hauteur d'homme ET 150 m ; condition de Boss : aucune perte de
+   près ; pas de bâtiment qui flotte au-delà de 1 200 m). Exe AVANT : `I:\cargo-cibles\essai-e3\exe-avant\
+   mcf_editor.exe` (remote, trajet) ; skill `mcf-essai-ecran`.
+2. Coût restant (profil `profil-apres`, 34,5 ms) : `write_binned_instance_buffers<Shadow>` 8,3 ms,
+   `prepare_preprocess_bind_groups` 8,1, `queue_submit` 6,4, encodage des passes ≈ 11. Croît avec les entités
+   maillées (10 809 pour 73 bâtiments + 483 objets : sous-maillages des glTF). Pistes, à mesurer une par une :
+   3 cascades au lieu de 4 ; moins d'entités (fusion des sous-maillages par matériau au chargement des modèles) ;
+   pourquoi `prepare_preprocess_bind_groups` coûte 8 ms (lire `bevy_pbr/src/render/gpu_preprocess.rs`).
+3. Trajet voiture après B2 : non mesuré. Puis exe d'Aroun refait (critère de fin), ménage des cibles.
+Jeu : B1/B2 corrigés aussi pour lui (mêmes plugins mcf_meteo) ; A ne change rien au jeu sans la ressource
+`PorteeOmbres` (suite pour Game, notée par Boss). Test du jeu sur le flux : fait par Boss (worktree I:\boss-build).
+Outils (hors git, `I:\cargo-cibles\essai-e3\`) : `build-profil.sh` (cible `G:\cargo-cibles\mcf-exe`, sans LTO,
+features dans le script : en ce moment `remote,trajet,profil-fichier` → retirer `profil-fichier` pour une mesure),
+`profil.ps1 -Phase <x> -Cartes aroun,dense -Trajet survol|voiture [-SansVsync]`, `lire_trace.py <trace> <s> <images>`
+(trace Chrome de 1 à 2 Go : la supprimer après lecture, disque I: presque plein), `mesure.ps1`.
+Après E3 : neige d'altitude dans le jeu (`rendu/revetement.rs` → `NeigeAltitudeRendu`), noté par Boss.
 
 ## 2026-12-15 — C-2026-12-15-E1 reprise et FAITE (À LIRE EN PREMIER)
 
