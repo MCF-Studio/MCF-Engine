@@ -209,9 +209,11 @@ fn herbe_dense_en_grille() {
             (48.0..80.0).contains(&x) && (48.0..80.0).contains(&z),
             "hors boîte : {x}, {z}"
         );
+        // Gomme de 10 m : densité nulle sur 5 m (moitié intérieure), lue entre des texels de 4 m (demi-diagonale
+        // 2,83 m) : seul le cœur de 2 m est vide à coup sûr.
         let dx = x - 72.0;
         let dz = z - 72.0;
-        assert!(dx * dx + dz * dz > 4.5 * 4.5, "touffe dans la gomme : {x}, {z}");
+        assert!(dx * dx + dz * dz > 2.0 * 2.0, "touffe dans la gomme : {x}, {z}");
     }
     // Hors peinture : rien. Pas absurde : borné, sans panique.
     assert!(g.generer_grille(boite(500.0, 500.0, 16.0), pas).0.is_empty());

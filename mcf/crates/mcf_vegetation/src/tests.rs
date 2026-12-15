@@ -548,4 +548,4 @@ fn empreinte_peinte_avec_neige() {
 }
 
 /// À REMPLIR au créneau avec la valeur de l'ancien code (voir le test). 0 = pas encore mesurée : le test échoue.
-const EMPREINTE_PEINTE_V1: u64 = 0;
+const EMPREINTE_PEINTE_V1: u64 = 2_087_383_282_803_311_780;
