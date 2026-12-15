@@ -161,10 +161,10 @@ pub(super) fn tranches<'a>(
             // Demi-ellipse polygonale, avec 2 cm de recouvrement sous le parement.
             let pas = std::f32::consts::PI / ARC as f32;
             for k in 0..ARC {
-                let (s, c) = ((k as f32 + 0.5) * pas).sin_cos();
+                let (s, c) = bevy::math::ops::sin_cos((k as f32 + 0.5) * pas);
                 let n = droite * (c / w) + haut * (s / h);
                 tranche.plans.push(Plan(
-                    a + n * ((pas * 0.5).cos() / n.length_squared()) - n.normalize() * 0.02,
+                    a + n * (bevy::math::ops::cos(pas * 0.5) / n.length_squared()) - n.normalize() * 0.02,
                     n,
                 ));
             }

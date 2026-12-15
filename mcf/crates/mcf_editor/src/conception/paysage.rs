@@ -608,7 +608,7 @@ mod tests_tunnel {
                     let p = (a + b + c) / 3.;
                     let hauteur = p.y - p.x / 16.;
                     assert!(
-                        (p.z / 5.).powi(2) + (hauteur / 6.).powi(2) > 0.96,
+                        (p.z / 5.) * (p.z / 5.) + (hauteur / 6.) * (hauteur / 6.) > 0.96,
                         "portail fermé à {p:?}"
                     );
                 }
