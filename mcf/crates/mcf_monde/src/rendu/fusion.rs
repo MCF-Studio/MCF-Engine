@@ -24,9 +24,20 @@
 //! Coût : les maillages fusionnés s'ajoutent aux maillages d'origine (gardés par l'asset `Gltf`) en mémoire, par
 //! fichier. Non mesuré.
 //!
-//! Réglage : [`ReglagesFusion::actif`] (faux : la scène d'origine, comme avant ; sert à la mesure avant / après).
+//! Dédoublonnage des matériaux (décision de Boss, 2026-12-15, avant la fusion) : un `StandardMaterial` identique à
+//! un matériau déjà vu (mêmes valeurs, mêmes textures) est remplacé par lui dans la scène dérivée. Raison : chaque
+//! matériau devient un `MateriauMeteo` (non « bindless »), donc un groupe de liaison et un lot de dessin par vue
+//! (`prepare_preprocess_bind_groups`) ; 287 matériaux pour 73 bâtiments, surtout des doublons entre fichiers.
+//! Texture identique : même asset (fichier d'image externe, cas des bâtiments : `_textures/*.jpg`), ou texture
+//! incluse dans le `.glb` de même taille, même format et même contenu du niveau 0 (empreinte 64 bits). Un matériau
+//! dont une texture n'a pas ses données en mémoire principale garde son asset.
+//!
+//! Réglages : [`ReglagesFusion`] (`fusion` et `dedoublonnage` ; les deux faux : la scène d'origine, comme avant ;
+//! sert à la mesure avant / après de chaque piste).
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::hash::BuildHasher;
 
 use bevy::{
     asset::AssetPath,
@@ -38,7 +49,10 @@ use bevy::{
         Indices, MeshVertexAttributeId, PrimitiveTopology, VertexAttributeValues, VertexFormat,
         morph::MeshMorphWeights, skinning::SkinnedMesh,
     },
+    platform::hash::FixedState,
     prelude::*,
+    reflect::{PartialReflect, ReflectRef},
+    render::render_resource::TextureFormat,
     world_serialization::{WorldAsset, WorldAssetRoot},
 };
 
@@ -47,16 +61,28 @@ use super::bati::niveau_lod;
 /// Mots d'un nom de nœud qui désignent un ouvrant (mêmes mots que le jeu, `rtl_noyau::collision::MOTS_OUVRANT`).
 const MOTS_OUVRANT: [&str; 4] = ["door", "shutter", "porte", "volet"];
 
-/// Réglage de la fusion.
+/// Réglages de la scène dérivée. Les deux faux : chaque modèle garde sa scène d'origine.
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct ReglagesFusion {
-    /// Faux : chaque modèle garde sa scène d'origine (une entité par primitive glTF).
-    pub actif: bool,
+    /// Fusion des sous-maillages par matériau.
+    pub fusion: bool,
+    /// Matériaux identiques remplacés par un seul asset.
+    pub dedoublonnage: bool,
 }
 
 impl Default for ReglagesFusion {
     fn default() -> Self {
-        Self { actif: true }
+        Self {
+            fusion: true,
+            dedoublonnage: true,
+        }
+    }
+}
+
+impl ReglagesFusion {
+    /// Une scène dérivée est-elle à faire ?
+    fn derivee(&self) -> bool {
+        self.fusion || self.dedoublonnage
     }
 }
 
@@ -69,6 +95,8 @@ pub struct BilanFusion {
     pub primitives_fusionnees: usize,
     /// Maillages fusionnés créés.
     pub maillages_crees: usize,
+    /// Primitives dont le matériau a été remplacé par un matériau identique déjà vu.
+    pub materiaux_remplaces: usize,
 }
 
 impl BilanFusion {
@@ -76,6 +104,7 @@ impl BilanFusion {
         self.fichiers += autre.fichiers;
         self.primitives_fusionnees += autre.primitives_fusionnees;
         self.maillages_crees += autre.maillages_crees;
+        self.materiaux_remplaces += autre.materiaux_remplaces;
     }
 }
 
@@ -83,6 +112,16 @@ impl BilanFusion {
 /// tant qu'une pose la tient ([`WorldAssetRoot`]) ; ensuite elle est refaite à la pose suivante.
 #[derive(Resource, Default)]
 struct ScenesFusionnees(HashMap<AssetId<WorldAsset>, AssetId<WorldAsset>>);
+
+/// Mémoire du dédoublonnage : clé de chaque image et de chaque matériau déjà lus (`None` : pas de clé, asset
+/// gardé), matériau de référence par clé. Identifiants seulement : un matériau de référence disparu est remplacé
+/// par le suivant de même clé.
+#[derive(Resource, Default)]
+struct MateriauxUniques {
+    images: HashMap<AssetId<Image>, Option<String>>,
+    materiaux: HashMap<AssetId<StandardMaterial>, Option<String>>,
+    reference: HashMap<String, AssetId<StandardMaterial>>,
+}
 
 /// Racine d'un modèle à poser : à la place de [`WorldAssetRoot`]. Quand le `.glb` est chargé, [`McfFusionPlugin`]
 /// pose sur la racine la scène fusionnée (ou la scène d'origine, voir le module). Le composant reste sur la racine :
@@ -117,6 +156,7 @@ impl Plugin for McfFusionPlugin {
         app.init_resource::<ReglagesFusion>()
             .init_resource::<BilanFusion>()
             .init_resource::<ScenesFusionnees>()
+            .init_resource::<MateriauxUniques>()
             .add_systems(Update, poser_scenes);
     }
 }
@@ -132,12 +172,15 @@ fn poser_scenes(
     gltfs: Res<Assets<Gltf>>,
     mut scenes: ResMut<Assets<WorldAsset>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut materiaux: ResMut<Assets<StandardMaterial>>,
+    images: Res<Assets<Image>>,
+    mut uniques: ResMut<MateriauxUniques>,
     mut faites: ResMut<ScenesFusionnees>,
     mut bilan: ResMut<BilanFusion>,
 ) {
     for (e, m) in &attente {
         let origine = m.scene.clone();
-        if !reglages.actif {
+        if !reglages.derivee() {
             commands.entity(e).insert(WorldAssetRoot(origine));
             continue;
         }
@@ -161,7 +204,15 @@ fn poser_scenes(
             continue;
         };
         let derivee = if gltf.skins.is_empty() {
-            deriver(&origine, &registre, &mut scenes, &mut meshes)
+            let mut ctx = Derivation {
+                reglages: *reglages,
+                meshes: &mut *meshes,
+                materiaux: &mut *materiaux,
+                images: &*images,
+                serveur: &*serveur,
+                uniques: &mut *uniques,
+            };
+            deriver(&origine, &registre, &mut scenes, &mut ctx)
         } else {
             None
         };
@@ -172,8 +223,9 @@ fn poser_scenes(
             continue;
         };
         debug!(
-            "fusion : {:?}, {} primitives en {} maillages",
+            "fusion : {:?}, {} matériaux remplacés, {} primitives en {} maillages",
             serveur.get_path(&m.gltf),
+            b.materiaux_remplaces,
             b.primitives_fusionnees,
             b.maillages_crees
         );
@@ -183,12 +235,23 @@ fn poser_scenes(
     }
 }
 
-/// Copie de la scène `origine`, primitives fusionnées. `None` : scène absente ou copie refusée par la réflexion.
+/// Ressources d'une dérivation de scène.
+struct Derivation<'a> {
+    reglages: ReglagesFusion,
+    meshes: &'a mut Assets<Mesh>,
+    materiaux: &'a mut Assets<StandardMaterial>,
+    images: &'a Assets<Image>,
+    serveur: &'a AssetServer,
+    uniques: &'a mut MateriauxUniques,
+}
+
+/// Copie de la scène `origine`, matériaux dédoublonnés puis primitives fusionnées (selon les réglages). `None` :
+/// scène absente ou copie refusée par la réflexion.
 fn deriver(
     origine: &Handle<WorldAsset>,
     registre: &AppTypeRegistry,
     scenes: &mut Assets<WorldAsset>,
-    meshes: &mut Assets<Mesh>,
+    ctx: &mut Derivation,
 ) -> Option<(Handle<WorldAsset>, BilanFusion)> {
     let copie = match scenes.get(origine)?.clone_with(registre) {
         Ok(c) => c,
@@ -198,9 +261,140 @@ fn deriver(
         }
     };
     let mut monde = copie.world;
-    let mut b = fusionner_monde(&mut monde, meshes);
+    let remplaces = if ctx.reglages.dedoublonnage {
+        dedoublonner_monde(&mut monde, ctx)
+    } else {
+        0
+    };
+    let mut b = if ctx.reglages.fusion {
+        fusionner_monde(&mut monde, ctx.meshes)
+    } else {
+        BilanFusion::default()
+    };
     b.fichiers = 1;
+    b.materiaux_remplaces = remplaces;
     Some((scenes.add(WorldAsset::new(monde)), b))
+}
+
+/// Remplace dans le monde d'une scène chaque `StandardMaterial` par le matériau de référence de même clé
+/// ([`cle_materiau`]) ; le premier vu d'une clé devient la référence. Rend le nombre de primitives modifiées.
+fn dedoublonner_monde(monde: &mut World, ctx: &mut Derivation) -> usize {
+    let mut q = monde.query::<&mut MeshMaterial3d<StandardMaterial>>();
+    let ids: Vec<AssetId<StandardMaterial>> = q.iter(monde).map(|m| m.0.id()).collect();
+    // Matériau à poser par matériau d'origine (calculé une fois par matériau de la scène).
+    let mut remplacement: HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial>> = HashMap::new();
+    for id in ids {
+        if remplacement.contains_key(&id) {
+            continue;
+        }
+        let cle = match ctx.uniques.materiaux.get(&id) {
+            Some(c) => c.clone(),
+            None => {
+                let Some(m) = ctx.materiaux.get(id) else {
+                    continue;
+                };
+                let (images, serveur, cache) = (ctx.images, ctx.serveur, &mut ctx.uniques.images);
+                let mut cle_img = |i: AssetId<Image>| -> Option<String> {
+                    cache
+                        .entry(i)
+                        .or_insert_with(|| {
+                            let fichier = serveur.get_path(i).is_some_and(|p| p.label().is_none());
+                            cle_image(i, images, fichier)
+                        })
+                        .clone()
+                };
+                let c = cle_materiau(m, &mut cle_img);
+                ctx.uniques.materiaux.insert(id, c.clone());
+                c
+            }
+        };
+        let Some(cle) = cle else {
+            continue;
+        };
+        let reference = ctx
+            .uniques
+            .reference
+            .get(&cle)
+            .and_then(|r| ctx.materiaux.get_strong_handle(*r));
+        match reference {
+            Some(r) if r.id() != id => {
+                remplacement.insert(id, r);
+            }
+            Some(_) => {}
+            None => {
+                ctx.uniques.reference.insert(cle, id);
+            }
+        }
+    }
+    let mut n = 0;
+    for mut m in q.iter_mut(monde) {
+        if let Some(r) = remplacement.get(&m.0.id()) {
+            m.0 = r.clone();
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Clé d'une image pour le dédoublonnage. `fichier` : asset d'un fichier d'image (chemin sans étiquette) : même
+/// fichier = même asset, la clé est son identifiant. Sinon (texture incluse dans un `.glb`) : taille, format et
+/// empreinte du niveau 0 (le calcul des mipmaps de `mipmaps_modeles` ajoute des niveaux après le niveau 0 sans le
+/// changer : même clé avant et après). `None` : données absentes, ou format dont la taille du niveau 0 n'est pas
+/// connue ici.
+fn cle_image(id: AssetId<Image>, images: &Assets<Image>, fichier: bool) -> Option<String> {
+    if fichier {
+        return Some(format!("a:{id:?}"));
+    }
+    let image = images.get(id)?;
+    let data = image.data.as_ref()?;
+    let d = &image.texture_descriptor;
+    let (l, h) = (d.size.width as usize, d.size.height as usize);
+    let n = if d.mip_level_count == 1 && d.size.depth_or_array_layers == 1 {
+        data.len()
+    } else if matches!(
+        d.format,
+        TextureFormat::Rgba8UnormSrgb | TextureFormat::Rgba8Unorm
+    ) && d.size.depth_or_array_layers == 1
+    {
+        l * h * 4
+    } else {
+        return None;
+    };
+    let niveau0 = data.get(..n)?;
+    let empreinte = FixedState::with_seed(0x6d63_665f_7465_7874).hash_one(niveau0);
+    Some(format!("c:{l}x{h}:{:?}:{n}:{empreinte:016x}", d.format))
+}
+
+/// Clé d'un matériau : toutes ses valeurs lues par réflexion (dans l'ordre des champs), `cull_mode` (ignoré par la
+/// réflexion de Bevy) et la clé de chaque texture (`cle_img`). Deux matériaux de même clé se dessinent pareil.
+/// `None` : une texture sans clé (asset gardé tel quel).
+fn cle_materiau(
+    m: &StandardMaterial,
+    cle_img: &mut impl FnMut(AssetId<Image>) -> Option<String>,
+) -> Option<String> {
+    let ReflectRef::Struct(s) = m.reflect_ref() else {
+        return None;
+    };
+    let mut cle = format!("cull_mode:{:?};", m.cull_mode);
+    for i in 0..s.field_len() {
+        let (Some(nom), Some(champ)) = (s.name_at(i), s.field_at(i)) else {
+            return None;
+        };
+        if let Some(texture) = champ.try_downcast_ref::<Option<Handle<Image>>>() {
+            match texture {
+                Some(h) => {
+                    let c = cle_img(h.id())?;
+                    let _ = write!(cle, "{nom}:{c};");
+                }
+                None => {
+                    let _ = write!(cle, "{nom}:-;");
+                }
+            }
+        } else {
+            let _ = write!(cle, "{nom}:{champ:?};");
+        }
+    }
+    Some(cle)
 }
 
 /// Le nœud `e` (nom `nom`) borne-t-il un groupe de fusion ? Voir le module.
@@ -431,6 +625,50 @@ mod tests {
             Some(VertexAttributeValues::Float32x3(p)) => p.clone(),
             _ => Vec::new(),
         }
+    }
+
+    fn image(octets: u8) -> Image {
+        Image::new_fill(
+            bevy::render::render_resource::Extent3d {
+                width: 2,
+                height: 2,
+                depth_or_array_layers: 1,
+            },
+            bevy::render::render_resource::TextureDimension::D2,
+            &[octets, 0, 0, 255],
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        )
+    }
+
+    #[test]
+    fn materiaux_identiques_meme_cle() {
+        let mut images = Assets::<Image>::default();
+        let (a, b, c) = (
+            images.add(image(10)),
+            images.add(image(10)),
+            images.add(image(200)),
+        );
+        let mut cle_img = |i: AssetId<Image>| cle_image(i, &images, false);
+        let mat = |t: &Handle<Image>| StandardMaterial {
+            base_color_texture: Some(t.clone()),
+            perceptual_roughness: 0.7,
+            ..default()
+        };
+        let ka = cle_materiau(&mat(&a), &mut cle_img).expect("clé");
+        // Autre asset, même contenu : même clé.
+        assert_eq!(Some(&ka), cle_materiau(&mat(&b), &mut cle_img).as_ref());
+        // Contenu différent, valeur différente, culling différent : clés différentes.
+        assert_ne!(Some(&ka), cle_materiau(&mat(&c), &mut cle_img).as_ref());
+        let mut rugueux = mat(&a);
+        rugueux.perceptual_roughness = 0.8;
+        assert_ne!(Some(&ka), cle_materiau(&rugueux, &mut cle_img).as_ref());
+        let mut sans_culling = mat(&a);
+        sans_culling.cull_mode = None;
+        assert_ne!(Some(&ka), cle_materiau(&sans_culling, &mut cle_img).as_ref());
+        // Texture sans données : pas de clé.
+        let vide = Handle::<Image>::default();
+        assert!(cle_materiau(&mat(&vide), &mut cle_img).is_none());
     }
 
     #[test]

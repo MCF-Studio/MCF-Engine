@@ -109,17 +109,24 @@ impl Plugin for ModelesPlugin {
     }
 }
 
-/// Fusion des sous-maillages par matériau des modèles du bâti et du décor (E3, `mcf_monde::rendu::fusion`).
-/// `MCF_SANS_FUSION=1` : scènes d'origine, pour la mesure avant / après.
+/// Scènes dérivées des modèles du bâti et du décor (E3, `mcf_monde::rendu::fusion`) : matériaux dédoublonnés et
+/// sous-maillages fusionnés par matériau. Mesure de chaque piste : `MCF_SANS_FUSION=1`, `MCF_SANS_DEDOUBLONNAGE=1`.
 pub(super) fn installer_fusion(app: &mut App) {
     if app.is_plugin_added::<mcf_monde::rendu::McfFusionPlugin>() {
         return;
     }
     app.add_plugins(mcf_monde::rendu::McfFusionPlugin);
-    if std::env::var_os("MCF_SANS_FUSION").is_some_and(|v| v == "1") {
-        info!("MCF_SANS_FUSION=1 : modèles sans fusion des sous-maillages");
-        app.insert_resource(mcf_monde::rendu::ReglagesFusion { actif: false });
-    }
+    let sans = |nom: &str| std::env::var_os(nom).is_some_and(|v| v == "1");
+    let reglages = mcf_monde::rendu::ReglagesFusion {
+        fusion: !sans("MCF_SANS_FUSION"),
+        dedoublonnage: !sans("MCF_SANS_DEDOUBLONNAGE"),
+    };
+    info!(
+        "modèles : fusion des sous-maillages {}, dédoublonnage des matériaux {}",
+        if reglages.fusion { "oui" } else { "non" },
+        if reglages.dedoublonnage { "oui" } else { "non" }
+    );
+    app.insert_resource(reglages);
 }
 
 pub(super) fn dossier() -> PathBuf {

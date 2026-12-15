@@ -2,8 +2,8 @@
 
 ## 2026-12-15 (midi) — C-2026-12-15-E3 : pistes a, b, c PRÉPARÉES sans compiler (À LIRE EN PREMIER)
 
-Commit LOCAL, **non poussé, non compilé** (worktree `G:\MCF-Engine-wt\main-direct`, HEAD détachée) : voir
-`git log -1` (« E3 : fusion des sous-maillages… »). Détail et analyse : section « Pistes préparées sans compiler »
+Commits LOCAUX (2), **non poussés, non compilés** (worktree `G:\MCF-Engine-wt\main-direct`, HEAD détachée) : voir
+`git log -2`. Détail et analyse : section « Pistes préparées sans compiler »
 de `mcf/docs/mesures/2026-12-15-e3-apres.md`.
 - (a) `mcf_monde/src/rendu/fusion.rs` (`McfFusionPlugin`, `ModeleAFusionner`, `ReglagesFusion`, `BilanFusion`) :
   scène fusionnée une fois par `.glb`, branchée dans `bati.rs::poser`, éditeur `modeles.rs` / `decor.rs`.
@@ -11,8 +11,11 @@ de `mcf/docs/mesures/2026-12-15-e3-apres.md`.
 - (b) Lu dans Bevy : 2 bind groups par lot × vue × phase refaits à chaque image ; un lot par matériau, car
   `MateriauMeteo` n'est pas « bindless ». (a) ne réduit pas ce coût. Pistes plus fortes à proposer à Boss.
 - (c) `MCF_CASCADES=1..4` (éditeur, `portee_ombres`) ; défaut toujours 4.
+- (b1) Décision de Boss : dédoublonnage des matériaux identiques, codé dans `fusion.rs` (`dedoublonner_monde`,
+  `cle_materiau`, `cle_image`), mesuré à part : `MCF_SANS_DEDOUBLONNAGE=1`. `ReglagesFusion { fusion, dedoublonnage }`.
+  Ensuite, si < 60 i/s : `MateriauMeteo` « bindless » (accordé, spec courte d'abord). `[bevy-patch]` : avec accord.
 Au créneau, dans l'ordre : `cargo check -p mcf_monde --features rendu` puis éditeur (cible `I:\cargo-cibles\moteur-dev`,
--j 4) ; corriger ; tests `-p mcf_monde --features rendu --lib fusion` + `--ignored fusion_reelle` (MCF_MODELES_JEU) ;
+-j 4) ; corriger ; tests `-p mcf_monde --features rendu --lib fusion` + `--ignored fusion_reelle` (MCF_MODELES_JEU) ; tests `materiaux_identiques_meme_cle` ;
 fmt, clippy ciblé ; push `HEAD:main` (rebase avant) ; captures des ombres AVANT / APRÈS (obligatoires) ; une mesure
 par piste (`profil.ps1`, sans `profil-fichier`).
 
