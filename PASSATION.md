@@ -13,6 +13,13 @@ Poussé sur main (worktree `G:\MCF-Engine-wt\main-direct`, HEAD détachée, push
 Mesures et causes : `mcf/docs/mesures/2026-12-15-e3-apres.md` (à lire). Carte d'Aroun survol 12,3 → 29,0 i/s,
 dense 2,3 → 6,0 i/s. **Cible ≥ 60 i/s NON atteinte.**
 
+**Ordre de Boss (après le compte rendu)** : pendant le créneau de Nature, SANS compiler, préparer dans l'ordre :
+(a) fusion des sous-maillages par matériau au chargement des bâtiments et du décor (racine du reste), en gardant
+hors fusion les nœuds nommés que le jeu utilise (portes, `-col`, PHARE_*, etc. : relire `NoeudModele`,
+`pose_dans_racine` dans `mcf_monde/src/rendu/bati.rs`) ; (b) lire dans Bevy pourquoi `prepare_preprocess_bind_groups`
+coûte 8 ms ; (c) 3 cascades au lieu de 4, à mesurer. Au créneau : captures des ombres avant / après
+(OBLIGATOIRES avant publication par Boss), puis une mesure par piste.
+
 Reste à faire pour E3 :
 1. Captures des ombres avant / après (même vue, hauteur d'homme ET 150 m ; condition de Boss : aucune perte de
    près ; pas de bâtiment qui flotte au-delà de 1 200 m). Exe AVANT : `I:\cargo-cibles\essai-e3\exe-avant\
