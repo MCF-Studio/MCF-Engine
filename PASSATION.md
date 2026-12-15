@@ -1,4 +1,4 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 18 h 40, E3 étapes 0 et 1 faites)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 19 h 50, curseurs poussés, exe refait)
 
 ## RÈGLE PERMANENTE (Boss, 2026-12-15) — plugins du moteur sans rendu ni glTF
 
@@ -9,6 +9,21 @@
 - Cause : 2 pannes le même jour (feux, puis fusion d0f6c2ce7 : `McfBatiPlugin` → `McfFusionPlugin` →
   `Res<Assets<Gltf>>` ; CI prod du jeu rouge, prod-2026-12-15-7). Exemple : `bati.rs`,
   test `appli_minimale_sans_rendu_ni_gltf`.
+
+## 2026-12-15 (19 h 50) — curseurs egui sur le thème POUSSÉS, exe d'Aroun refait (À LIRE EN PREMIER)
+
+- Consigne de Boss : les 27 `egui::Slider` bruts passent par `theme::curseur` / `theme::curseur_options`
+  (pas, décimales, format, lecture, largeur du champ, `valider_a_la_fin`). Commit `29eb71579`, poussé sur main.
+  Tests `theme::` 4 verts (dont `aucun_curseur_brut_hors_du_theme` et `curseur_ne_deborde_jamais_de_sa_ligne`),
+  clippy `-p mcf_editor --all-targets` propre, `-j 2`. mcf_editor = binaire : `cargo test --bins`, pas `--lib`.
+  egui 0.36 : `Context::run_ui`, les panneaux prennent un `&mut Ui`. Non vérifié : que le test de débordement
+  échoue avec un `Slider` brut ; rendu à l'écran des panneaux modifiés.
+- Exe d'Aroun refait depuis `7b2e9d746` (étalonnage, nuages dorés, herbe dense ; SANS les curseurs), release
+  `-j 2` en 5,3 min, SHA 44298A87…7907EB36B, ancien « MCF Engine avant etalonnage nuages herbe dense
+  2026-12-15-193158.exe ». Les curseurs iront dans l'exe suivant.
+- 1er essai de test arrêté pour mémoire (rust-analyzer 23040 d'une autre session, ≈ 3 Go) ; relance `-j 2`
+  accordée par Boss, passée. Ménage : `moteur-dev\debug\incremental` (3,2 Go).
+- E3 étape 2 : toujours EN ATTENTE de Boss (mesure avec modèles impossible tant que la mémoire est juste).
 
 ## 2026-12-15 (18 h 40) — E3 étapes 0 et 1 FAITES, exe d'Aroun refait, ménage fait (À LIRE EN PREMIER)
 
@@ -25,7 +40,6 @@
   supprimés. Pas touché : `nature-dev` (27 Go, Nature), `jeu-dev` (Game), `G:\cargo-cibles\wt-*` (worktrees
   avec sources et assets, pas des caches).
 - Étape 2 (macro-morceaux) : EN ATTENTE, décision de Boss après une mesure avec modèles (serveur ou PC libéré).
-- Plus tard, pas urgent : 27 curseurs egui bruts → `theme::curseur`.
 
 ## 2026-12-15 (18 h 20) — exe d'Aroun REFAIT, mesure E3 arrêtée une 2e fois (mémoire) (À LIRE EN PREMIER)
 
