@@ -1,17 +1,48 @@
 # Passation — session Nature (2e agent moteur)
 
-Consigne en cours : **C-2026-12-15-N4** (Boss, retours d'Aroun dans l'éditeur), AVANT la fin de N3 / V5. Ordre :
-(1) pop-in des arbres et des poissons ; (2) imposteurs (DeviceLost) ; (3) ambiance E4 avancée (soleil : disque
-atténué + éblouissement + halos ; rayons à travers le feuillage dans la brume volumétrique ; étalonnage CHAUD par
-heure, ton « Vice City ») ; (4) V5 herbe dense. Le crépuscule « négatif » de 18 h 30 = Engine. `mcf_ambiance` :
-un seul de Nature / Engine touche un fichier à la fois (coordonner par message avant). Critères N4 : (1) suite de
-captures en marchant 200 m en forêt, aucun arbre ne disparaît devant la caméra, idem poissons ; (3) captures
-avant / après au lever, à midi, au coucher, forêt dans la brume avec rayons.
+Consigne en cours : **C-2026-12-15-N5** (Boss) : le jeu doit afficher la nature de la carte. Plugin générique
+`McfNaturePlugin` hors de l'éditeur, même rendu dans l'éditeur. Critère : clippy et tests ciblés verts ; test
+`MinimalPlugins` sans panique ; empreinte de Poisson identique ; capture avant / après identique ; sha à Boss ET Game
+(Game prépare son branchement, ~150 lignes, et attend le sha). Consigne N4 : faite (voir vingtième relais).
+
 **Accord avec Engine (15/12)** : Engine réserve, jusqu'à son commit du crépuscule (après E6-2), `mcf_ambiance/src/cycle/lumiere.rs`,
 `mcf_ambiance/src/cycle/rendu.rs`, `mcf_editor/src/conception/heure.rs`, et `Tonemapping` / `Exposure` de
 `mcf_editor/src/conception/camera.rs` (exposition, tonemapping, couleur du soleil et du ciel par heure). Le reste est
 à Nature : soleil (disque, halos, bloom), brume volumétrique, rayons. Toucher un fichier réservé : écrire à Engine
 d'abord. Étalonnage par heure : seulement après le sha du commit du crépuscule envoyé par Engine.
+
+## État au 2026-12-15 (vingt et unième relais) : N5 écrit SANS cargo, commit local `96487c72d` NON COMPILÉ, NON poussé
+
+- Plan suivi : `nature_flux.rs` déplacé (git mv) dans `mcf_monde/src/rendu/nature.rs` (feature `rendu`) ;
+  `mcf_vegetation` ajouté aux dépendances de `mcf_monde` (déjà dans l'arbre par `mcf_carte`) → `Cargo.lock` change
+  au 1er build : le commiter.
+- Interface (types publics, réexportés par `mcf_monde::rendu`) : `SourceNature` (`remplacer(Option<Instantane>)`,
+  `retoucher(inst, zones)`), `Instantane { vegetation, obstacles, relief }`, `obstacles_de_carte(&mut Carte)`,
+  `OeilNature` (composant ; `Transform` de la 1re entité marquée ; aucune = tout se retire), `CatalogueNature
+  { modeles: HashMap<id, Result<chemin, raison>>, racine_assets }`, `ReglagesNature::selon(imposteurs,
+  herbe_dense)` (+ `couches`, `taches_en_vol` 4 par défaut, budget, `couches_rendu`), `NatureSet`, sortie
+  `NatureFlux::bilan()` / `manquants()` / `rendu()`, marqueur `PlanteNature`. Réglages changés = tout refait.
+- `finish()` du plugin : rendu = `Assets<Mesh>`, `<StandardMaterial>`, `<MateriauMeteo>`, `<WorldAsset>` présents ;
+  sinon tirage seul (chunks vivants sans entité), ni `aplatir` ni `cuire_imposteurs`.
+- Éditeur : `nature_flux.rs` = branchement seul (`fournir` : instantané + pause geste + catalogue par
+  `Modeles::chemin` ; `rapporter` : bilan → `Edition`) ; `CoupsNature` remplace `NatureFlux::coups` ;
+  `calques::appliquer` range `PlanteNature` dans Décor / `COUCHE_3D` (pas d'observateur) ; la caméra 3D porte
+  `OeilNature`. Différence voulue : l'œil = `Transform` de la caméra (une image de retard, suit la promenade et la
+  conduite) au lieu de `camera::oeil(&orbite)`.
+- Tests écrits (mcf_monde, `--features rendu`) : `plugin_sans_rendu_sans_panique`, `empreinte_de_poisson_identique`,
+  `retouches_cumulees`, + anciens tests (réglages sur les 4 combinaisons).
+- **Empreinte** : `EMPREINTE_AVANT_N5 = (0, 0)` à remplir. Fichier hors git
+  `I:\cargo-cibles\nature-dev\n5_empreinte_avant.rs` = même carte d'essai pour l'ANCIEN code.
+
+### Créneau N5 (ordre)
+1. Worktree temporaire au commit `fe5daf39d` (`git worktree add I:\cargo-cibles\nature-dev\wt-avant fe5daf39d`),
+   coller `n5_empreinte_avant.rs` dans `mod tests` de `nature_flux.rs`, puis depuis son `mcf/` :
+   `cargo test -p mcf_editor --features remote,trajet --lib empreinte_avant_n5 -j 4 -- --nocapture`
+   (CARGO_TARGET_DIR=I:\cargo-cibles\nature-dev). Noter la valeur, retirer le worktree.
+2. Écrire la valeur dans `EMPREINTE_AVANT_N5` ; `cargo test -p mcf_monde --features rendu --lib nature -j 4`.
+3. clippy `-p mcf_monde -p mcf_editor --all-targets` (features `rendu` / `remote,trajet`), corriger.
+4. Captures avant / après : exe de `fe5daf39d` (déjà construit ?) puis release N5, même carte, même vue (`h1.sh`).
+5. fmt, commit (Cargo.lock compris), rebase, `git push origin HEAD:main`, sha à Boss et Game.
 
 ## État au 2026-12-15 (vingtième relais) : créneau N4 fait, POUSSÉ (`main` = `d324a24be`) ; consigne suivante N5
 
