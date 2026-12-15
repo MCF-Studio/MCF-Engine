@@ -9,7 +9,7 @@
 // angles voisins et éclaire avec le même chemin que les autres lots.
 
 import bevy_pbr::render::{
-    mesh_view_bindings::view,
+    mesh_view_bindings::{view, globals},
     pbr_types::{pbr_input_new, STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT},
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing, prepare_world_normal, calculate_view},
     mesh_types::{MESH_FLAGS_SHADOW_RECEIVER_BIT, MESH_FLAGS_TRANSMITTED_SHADOW_RECEIVER_BIT},
@@ -21,7 +21,8 @@ struct Materiau {
     // x : seuil de découpe alpha (0 = opaque), y : rugosité perçue, z : métal, w : transmission diffuse.
     params: vec4<f32>,
     // x : 1 = double face (pas d'élimination), y : réflectance, z : 1 = normale retournée sur la face arrière
-    // (0 : feuillage à normales sphériques, même règle que `StandardMaterial` sans `double_sided`).
+    // (0 : feuillage à normales sphériques, même règle que `StandardMaterial` sans `double_sided`),
+    // w : vent (herbe dense, V5) : déplacement (m) d'un sommet à 1 m de hauteur du modèle, 0 = pas de vent.
     params2: vec4<f32>,
     // Imposteur : x = côté du carré (m, échelle 1), yzw = centre du carré dans le repère du modèle.
     imposteur: vec4<f32>,
@@ -97,6 +98,23 @@ fn tramer(frag_coord: vec4<f32>, niveau: i32) {
     }
 }
 
+// Vent de l'herbe dense (V5) : balancement horizontal d'un sommet à la hauteur `hauteur` (repère du modèle), pied
+// fixe (carré de la hauteur). Phase tirée de la position de l'instance (les touffes ne bougent pas ensemble), rafale
+// lente qui passe sur le terrain. Pas de vent si `materiau.params2.w` vaut 0.
+fn balancement(origine: vec3<f32>, hauteur: f32) -> vec3<f32> {
+    let amplitude = materiau.params2.w;
+    if (amplitude <= 0.0 || hauteur <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let t = globals.time;
+    let phase = dot(origine.xz, vec2<f32>(0.37, 0.53));
+    let rafale = 0.65 + 0.35 * sin(t * 0.6 - origine.x * 0.045 - origine.z * 0.03);
+    let h2 = hauteur * hauteur;
+    let dx = sin(t * 1.9 + phase) * rafale;
+    let dz = 0.5 * cos(t * 1.4 + phase * 1.3) * rafale;
+    return vec3<f32>(dx, 0.0, dz) * (amplitude * h2);
+}
+
 @if(!IMPOSTEUR)
 @vertex
 fn vertex(e: Entree) -> Sortie {
@@ -110,7 +128,8 @@ fn vertex(e: Entree) -> Sortie {
         return s;
     }
     let p = vec4<f32>(e.position, 1.0);
-    let monde = vec3<f32>(dot(e.ligne_x, p), dot(e.ligne_y, p), dot(e.ligne_z, p));
+    var monde = vec3<f32>(dot(e.ligne_x, p), dot(e.ligne_y, p), dot(e.ligne_z, p));
+    monde = monde + balancement(origine, e.position.y);
     s.monde = vec4<f32>(monde, 1.0);
     s.position = position_world_to_clip(monde);
     var n = vec3<f32>(0.0, 1.0, 0.0);

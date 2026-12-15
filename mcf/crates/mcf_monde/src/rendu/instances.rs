@@ -86,6 +86,9 @@ pub struct MateriauLointain {
     /// Imposteur (`super::imposteurs`) : le maillage est un carré tourné vers la caméra, `texture` = atlas des
     /// couleurs. `None` : maillage ordinaire.
     pub imposteur: Option<ImposteurLot>,
+    /// Vent (herbe dense, V5) : déplacement horizontal (m) d'un sommet à 1 m de hauteur dans le repère du modèle ;
+    /// il croît comme le carré de la hauteur (pied fixe). 0 = pas de vent. Ignoré par les imposteurs.
+    pub vent: f32,
 }
 
 /// Données d'un imposteur pour le shader des lots.
@@ -116,6 +119,7 @@ impl MateriauLointain {
             double_face: m.double_sided || m.cull_mode.is_none(),
             retourner_normale: m.double_sided,
             imposteur: None,
+            vent: 0.0,
         }
     }
 
@@ -138,6 +142,7 @@ impl MateriauLointain {
                 taille: i.taille,
                 centre: i.centre,
             }),
+            vent: 0.0,
         }
     }
 
@@ -156,7 +161,7 @@ impl MateriauLointain {
             if self.double_face { 1.0 } else { 0.0 },
             self.reflectance,
             if self.retourner_normale { 1.0 } else { 0.0 },
-            0.0,
+            if self.vent.is_finite() { self.vent.clamp(0.0, 1.0) } else { 0.0 },
             imp.map_or(0.0, |i| i.taille),
             imp.map_or(0.0, |i| i.centre.x),
             imp.map_or(0.0, |i| i.centre.y),
@@ -185,6 +190,20 @@ type CleMateriau = (
     Option<AssetId<Image>>,
     [u8; OCTETS_MATERIAU],
 );
+
+/// Bande qui contient celles de toutes les instances (entrée la plus tôt, sortie la plus tard) : portée d'un lot
+/// dont les instances ont des bandes différentes (herbe dense : fin tirée par touffe). `None` sans instance.
+pub fn bande_englobante(instances: &[InstanceLointaine]) -> Option<[f32; 4]> {
+    let premier = instances.first()?.bande;
+    Some(instances.iter().fold(premier, |a, i| {
+        [
+            a[0].min(i.bande[0]),
+            a[1].min(i.bande[1]),
+            a[2].max(i.bande[2]),
+            a[3].max(i.bande[3]),
+        ]
+    }))
+}
 
 /// Une instance : pose monde ← local (3 lignes d'une matrice affine : 3 × 3 puis translation) et bande de distance
 /// (`[début du fondu d'entrée, fin du fondu d'entrée, début du fondu de sortie, fin du fondu de sortie]`, m).
@@ -723,6 +742,24 @@ mod tests {
         let mut autre = materiau_test();
         autre.transmission = 0.0;
         assert!(m.cle() != autre.cle());
+        // Vent (herbe dense) : 12e valeur du bloc, bornée ; autre vent = autre clé.
+        let mut venteux = materiau_test();
+        venteux.vent = 0.08;
+        assert!(venteux.cle() != m.cle());
+        let o = venteux.octets();
+        assert_eq!(f32::from_le_bytes(o[44..48].try_into().expect("4 octets")), 0.08);
+        venteux.vent = f32::NAN;
+        assert_eq!(f32::from_le_bytes(venteux.octets()[44..48].try_into().expect("4 octets")), 0.0);
+    }
+
+    #[test]
+    fn bande_englobante_des_instances() {
+        let p = Affine3A::IDENTITY;
+        let a = InstanceLointaine::new(&p, &portee(0.0, 0.0, 20.0, 40.0));
+        let b = InstanceLointaine::new(&p, &portee(0.0, 0.0, 50.0, 70.0));
+        assert_eq!(bande_englobante(&[a, b]), Some([0.0, 0.0, 50.0, 70.0]));
+        assert_eq!(bande_englobante(&[a]), Some(a.bande));
+        assert_eq!(bande_englobante(&[]), None);
     }
 
     #[test]
