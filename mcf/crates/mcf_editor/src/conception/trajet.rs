@@ -12,6 +12,7 @@ use std::path::Path;
 
 use bevy::prelude::*;
 use mcf_bench::{BenchPlugin, BenchSettings, CameraKey, CameraPath};
+use mcf_meteo::materiau_meteo::MateriauMeteo;
 use serde::Deserialize;
 
 use super::camera::Orbite;
@@ -118,7 +119,121 @@ pub fn installer(app: &mut App) {
             chemin,
             chauffe_s,
         })
-        .add_systems(Update, suivre);
+        .add_systems(Update, (suivre, diagnostiquer));
+}
+
+/// Période du diagnostic des changements (s).
+const PERIODE_DIAGNOSTIC_S: f32 = 2.0;
+
+/// Cumul des changements depuis le dernier journal du diagnostic.
+#[derive(Default)]
+struct Cumul {
+    images: u32,
+    debut_s: f32,
+    /// Événements « modifié » / « ajouté » : matériaux météo, matériaux standard, maillages, images.
+    meteo: (u32, u32),
+    standard: (u32, u32),
+    maillages: (u32, u32),
+    textures: (u32, u32),
+    /// Entités dessinées dont le matériau ou la pose a changé.
+    materiau_change: u32,
+    pose_changee: u32,
+}
+
+fn compter<A: Asset>(evenements: &mut MessageReader<AssetEvent<A>>, n: &mut (u32, u32)) {
+    for ev in evenements.read() {
+        match ev {
+            AssetEvent::Modified { .. } => n.0 += 1,
+            AssetEvent::Added { .. } => n.1 += 1,
+            _ => {}
+        }
+    }
+}
+
+/// Diagnostic du coût constant du rendu (E3) : toutes les [`PERIODE_DIAGNOSTIC_S`] s, journal des changements par
+/// image (un changement refait la préparation du rendu de l'asset ou de l'entité) et des matériaux météo dont une
+/// texture n'est pas chargée (Bevy réessaie leur groupe de liaison à chaque image).
+#[allow(clippy::too_many_arguments)]
+fn diagnostiquer(
+    temps: Res<Time<Real>>,
+    mut cumul: Local<Cumul>,
+    mut ev_meteo: MessageReader<AssetEvent<MateriauMeteo>>,
+    mut ev_standard: MessageReader<AssetEvent<StandardMaterial>>,
+    mut ev_maillages: MessageReader<AssetEvent<Mesh>>,
+    mut ev_textures: MessageReader<AssetEvent<Image>>,
+    materiaux_changes: Query<
+        (),
+        (
+            With<Mesh3d>,
+            Or<(
+                Changed<MeshMaterial3d<StandardMaterial>>,
+                Changed<MeshMaterial3d<MateriauMeteo>>,
+            )>,
+        ),
+    >,
+    poses_changees: Query<(), (With<Mesh3d>, Changed<GlobalTransform>)>,
+    meteo: Res<Assets<MateriauMeteo>>,
+    images: Res<Assets<Image>>,
+    entites: Query<(), With<Mesh3d>>,
+) {
+    let c = &mut *cumul;
+    compter(&mut ev_meteo, &mut c.meteo);
+    compter(&mut ev_standard, &mut c.standard);
+    compter(&mut ev_maillages, &mut c.maillages);
+    compter(&mut ev_textures, &mut c.textures);
+    c.materiau_change += materiaux_changes.iter().count() as u32;
+    c.pose_changee += poses_changees.iter().count() as u32;
+    c.images += 1;
+    let maintenant = temps.elapsed_secs();
+    if maintenant - c.debut_s < PERIODE_DIAGNOSTIC_S {
+        return;
+    }
+    let absente = |h: &Handle<Image>| images.get(h).is_none();
+    let sans_texture = meteo
+        .iter()
+        .filter(|(_, m)| {
+            let e = &m.extension;
+            let b = &m.base;
+            [&e.carte_abris, &e.carte_rivage, &e.carte_eau, &e.carte_peinture]
+                .into_iter()
+                .any(absente)
+                || [&e.sol_couleur, &e.sol_normale, &e.sol_arm]
+                    .into_iter()
+                    .flatten()
+                    .any(absente)
+                || [
+                    &b.base_color_texture,
+                    &b.normal_map_texture,
+                    &b.metallic_roughness_texture,
+                    &b.occlusion_texture,
+                    &b.emissive_texture,
+                ]
+                .into_iter()
+                .flatten()
+                .any(absente)
+        })
+        .count();
+    let n = c.images.max(1) as f32;
+    let par = |v: (u32, u32)| format!("{:.1} modif. / {:.1} ajout", v.0 as f32 / n, v.1 as f32 / n);
+    info!(
+        "diagnostic E3 ({} images) : par image, matériaux météo {}, standard {}, maillages {}, textures {} ; \
+         entités : matériau changé {:.1}, pose changée {:.1} ; {} entités maillées ; matériaux météo : {} dont {} \
+         avec une texture absente",
+        c.images,
+        par(c.meteo),
+        par(c.standard),
+        par(c.maillages),
+        par(c.textures),
+        c.materiau_change as f32 / n,
+        c.pose_changee as f32 / n,
+        entites.iter().count(),
+        meteo.len(),
+        sans_texture,
+    );
+    *c = Cumul {
+        debut_s: maintenant,
+        ..default()
+    };
 }
 
 /// Lacet, tangage et distance de l'orbite qui place l'œil en `oeil` en visant `vise` (inverse de
