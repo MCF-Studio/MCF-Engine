@@ -13,6 +13,27 @@ avant / après au lever, à midi, au coucher, forêt dans la brume avec rayons.
 à Nature : soleil (disque, halos, bloom), brume volumétrique, rayons. Toucher un fichier réservé : écrire à Engine
 d'abord. Étalonnage par heure : seulement après le sha du commit du crépuscule envoyé par Engine.
 
+## État au 2026-12-15 (dix-huitième relais) : 2e créneau fait, POUSSÉ (`main` = `03b2fe947`)
+
+- Étalonnage chaud par heure : `lumiere::ReglagesEtalonnage` + `etalonner` (exposition, température, teinte,
+  saturation, contraste selon la hauteur du soleil) ; `rendu::EtalonnageDuCycle` (exige `ColorGrading`), posé par
+  l'éditeur avec `NuitLisibleDuCycle`. `MCF_ETALONNAGE="h,ev,temp,teinte,sat,contraste;…"` règle la courbe à
+  l'écran sans recompiler. Courbe réglée à l'écran : neutre sous −10°, −1,2 EV à −6° (18 h 30 d'équinoxe = −5,4°).
+  Captures : `captures\nature-n4-2026-12-15\planche_heures_l270.png`, `planche_1830_fort.png` (avant / v1 / réglé),
+  `planche_19h_rayons.png`. Les captures réglées viennent de la variable (mêmes valeurs que le code poussé, sauf
+  −1,3 → −1,2 EV à −6° et neutre dès −10° au lieu de −14°) : exe NON refait après ce dernier réglage.
+- Nuages dorés au coucher : `nuages::teinte_soleil_bas` (filtre de la lumière des nuages selon la hauteur), sans
+  toucher `facteur_horizon`. Test `nuages_dores_au_coucher`. Effet à l'écran NON jugé (pas de capture dédiée).
+- Rayons dans le voile : PAS vus. À 7 h face au soleil : halo doré dans la brume, pas de rayons nets.
+- Imposteurs (`MCF_IMPOSTEURS=1`) : AUCUN DeviceLost, 6 imposteurs, forêt à 1 400 m et 2 000 m sans carrés noirs
+  (`planche_imposteurs.png`), 16,5 ms. PIRE IMAGE pendant la cuisson : 309 ms. Restent COUPÉS par défaut (à-coup).
+- Herbe dense : ACTIVE par défaut (`HERBE_DENSE = true`). Prairie : 16,9 ms avec / 16,4 ms sans (15 m de haut),
+  33 552 touffes, 1 204 lots (`planche_herbe.png`). Vent : 2 captures prises, NON comparées.
+- Mesures de ce créneau ≈ 16 ms partout (mini-carte d'Engine) : `vis` très bas (77 à 860), à comprendre avant de
+  comparer avec les 30 ms du premier créneau.
+- Suite : à-coup de la cuisson des imposteurs (309 ms) ; rayons nets (densité du voile, `HALO_*`) ; 17 h 30 peut-être
+  trop rouge (à juger par Aroun) ; vent de l'herbe (`mcf_meteo`).
+
 ## État au 2026-12-15 (dix-septième relais) : créneau fait, POUSSÉ (`main` = `513b6dcc2`)
 
 - Compilé (release `remote,trajet`, 9 min 23 s), clippy propre (4 crates, `--all-targets`), tests verts :
