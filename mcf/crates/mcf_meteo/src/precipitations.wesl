@@ -25,7 +25,7 @@ struct Uniformes {
     quantum_vitesse: f32,       // pas des vitesses de chute : hauteur de boîte / période (m/s)
     periode: f32,               // période de bouclage (s)
     albedo_locales: f32,        // albédo pour les lumières locales (lampadaires, phares) ; 0 = pas lues
-    abris: vec4<f32>,           // carte des abris : origine x, origine z, côté d'une case, cases par côté
+    abris: vec4<f32>,           // carte des abris : inutilisé (0), inutilisé (0), côté d'une case, cases par côté
 };
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> u: Uniformes;
 // Hauteur du plus haut toit au-dessus de chaque case (R32Float).
@@ -34,7 +34,13 @@ struct Uniformes {
 // Vrai si le point est sous un abri (toit, pont, véhicule).
 fn sous_abri(p: vec3<f32>) -> bool {
     let n = i32(u.abris.w);
-    let c = vec2<i32>(floor((p.xz - u.abris.xy) / u.abris.z));
+    if (n <= 0) {
+        return false;
+    }
+    // Origine (x, z) de la grille : 2 premières cases de la ligne n de la texture, pas un uniforme. Le matériau ne
+    // change donc pas quand la caméra bouge (C-2026-12-15-E3, voir `GrilleAbris::image`).
+    let o = vec2<f32>(textureLoad(carte_abris, vec2<i32>(0, n), 0).r, textureLoad(carte_abris, vec2<i32>(1, n), 0).r);
+    let c = vec2<i32>(floor((p.xz - o) / u.abris.z));
     if (any(c < vec2<i32>(0)) || any(c >= vec2<i32>(n))) {
         return false;
     }

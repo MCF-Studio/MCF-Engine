@@ -17,7 +17,7 @@ struct Params {
     actives: f32,       // nombre d'éclaboussures vivantes
     demi_largeur: f32,  // demi-côté de la zone autour de la caméra (m)
     vie: f32,           // durée d'une éclaboussure (s)
-    abris: vec4<f32>,   // carte des abris : origine x, origine z, côté d'une case, cases par côté
+    abris: vec4<f32>,   // carte des abris : inutilisé (0), inutilisé (0), côté d'une case, cases par côté
 };
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -35,8 +35,14 @@ struct Params {
 
 fn sous_abri(pos: vec3<f32>) -> bool {
     let n = i32(p.abris.w);
-    let c = vec2<i32>(floor((pos.xz - p.abris.xy) / p.abris.z));
-    if (n <= 0 || any(c < vec2<i32>(0)) || any(c >= vec2<i32>(n))) {
+    if (n <= 0) {
+        return false;
+    }
+    // Origine (x, z) de la grille : 2 premières cases de la ligne n de la texture, pas un uniforme. Le matériau ne
+    // change donc pas quand la caméra bouge (C-2026-12-15-E3, voir `GrilleAbris::image`).
+    let o = vec2<f32>(textureLoad(carte_abris, vec2<i32>(0, n), 0).r, textureLoad(carte_abris, vec2<i32>(1, n), 0).r);
+    let c = vec2<i32>(floor((pos.xz - o) / p.abris.z));
+    if (any(c < vec2<i32>(0)) || any(c >= vec2<i32>(n))) {
         return false;
     }
     return pos.y < textureLoad(carte_abris, c, 0).r - 0.05;

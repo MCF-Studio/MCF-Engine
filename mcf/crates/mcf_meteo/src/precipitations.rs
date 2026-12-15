@@ -320,14 +320,7 @@ pub(crate) fn mettre_a_jour_precipitations(
     let uniformes = UniformesPrecipitations {
         decalage_vent: etat.decalage_vent,
         temps: etat.temps,
-        abris: carte.map_or(u0.abris, |c| {
-            Vec4::new(
-                c.grille.origine.x,
-                c.grille.origine.y,
-                c.grille.texel,
-                c.grille.taille as f32,
-            )
-        }),
+        abris: carte.map_or(u0.abris, |c| c.grille.uniforme()),
         ..u0
     };
     // Ne touche l'asset que s'il change (sinon Bevy le renverrait au GPU pour rien).

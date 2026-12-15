@@ -437,14 +437,9 @@ fn mettre_a_jour_materiaux(
         _ => RiveMouillee::default(),
     };
     let image_rivage = texture_rivage.map(|t| t.0.clone()).unwrap_or_default();
-    let abris = carte.as_ref().map_or(Vec4::new(0.0, 0.0, 1.0, 0.0), |c| {
-        Vec4::new(
-            c.grille.origine.x,
-            c.grille.origine.y,
-            c.grille.texel,
-            c.grille.taille as f32,
-        )
-    });
+    let abris = carte
+        .as_ref()
+        .map_or(Vec4::new(0.0, 0.0, 1.0, 0.0), |c| c.grille.uniforme());
     let pluie = etat.pluie();
     let neige = neige_altitude.map_or(Vec4::ZERO, |n| n.uniforme());
     // Repère d'abord les matériaux à changer (`iter_mut` les marquerait tous comme modifiés).

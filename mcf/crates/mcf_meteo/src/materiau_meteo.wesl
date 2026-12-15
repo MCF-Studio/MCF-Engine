@@ -42,7 +42,7 @@ struct ExtensionMeteo {
     reception_givre: f32, // 1 = objet (reçoit le givre), 0 = sol, routes
     eau_locale: f32,     // 1 = la carte d'eau locale (eau embarquée sur un pont) est active
     _r1: f32,
-    abris: vec4<f32>,    // carte des abris : origine x, origine z, côté d'une case, cases par côté
+    abris: vec4<f32>,    // carte des abris : inutilisé (0), inutilisé (0), côté d'une case, cases par côté
     rivage: vec4<f32>,   // grille du rivage : origine x, origine z, côté (m), 1 si active
     grille_eau: vec4<f32>, // carte d'eau locale (UV_1, m) : origine u, origine v, 1 / largeur, 1 / profondeur
     neige_altitude: vec4<f32>, // altitude de début (m), fondu (m), pente max (tangente), 1 si active
@@ -111,8 +111,14 @@ fn plan_local(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
 
 fn sous_abri(p: vec3<f32>) -> bool {
     let n = i32(meteo.abris.w);
-    let c = vec2<i32>(floor((p.xz - meteo.abris.xy) / meteo.abris.z));
-    if (n <= 0 || any(c < vec2<i32>(0)) || any(c >= vec2<i32>(n))) {
+    if (n <= 0) {
+        return false;
+    }
+    // Origine (x, z) de la grille : 2 premières cases de la ligne n de la texture, pas un uniforme. Le matériau ne
+    // change donc pas quand la caméra bouge (C-2026-12-15-E3, voir `GrilleAbris::image`).
+    let o = vec2<f32>(textureLoad(carte_abris, vec2<i32>(0, n), 0).r, textureLoad(carte_abris, vec2<i32>(1, n), 0).r);
+    let c = vec2<i32>(floor((p.xz - o) / meteo.abris.z));
+    if (any(c < vec2<i32>(0)) || any(c >= vec2<i32>(n))) {
         return false;
     }
     // Petite marge : une surface juste sous le toit est abritée, le toit lui-même ne l'est pas.

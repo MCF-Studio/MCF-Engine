@@ -62,9 +62,29 @@ fn boite_monde_tournee() {
 
 #[test]
 fn image_au_bon_format() {
-    let g = GrilleAbris::nouvelle(64, 1.0);
+    let mut g = GrilleAbris::nouvelle(64, 1.0);
+    g.remplir(Vec2::new(-12.0, 37.0), []);
     let img = g.image();
-    assert_eq!(img.data.as_ref().map(Vec::len), Some(64 * 64 * 4));
+    // 64 lignes de hauteurs + 1 ligne pour l'origine.
+    assert_eq!((img.width(), img.height()), (64, 65));
+    let data = img.data.as_ref().expect("données");
+    assert_eq!(data.len(), 64 * 65 * 4);
+    let f = |i: usize| f32::from_le_bytes(data[i * 4..i * 4 + 4].try_into().expect("4 octets"));
+    assert_eq!(
+        (f(64 * 64), f(64 * 64 + 1)),
+        (-12.0, 37.0),
+        "origine dans la dernière ligne"
+    );
+}
+
+/// L'uniforme ne porte pas l'origine : il ne change pas quand la caméra passe une case (C-2026-12-15-E3).
+#[test]
+fn uniforme_sans_origine() {
+    let mut g = GrilleAbris::nouvelle(128, 0.75);
+    let avant = g.uniforme();
+    g.remplir(g.origine_pour(Vec2::new(500.0, -300.0)), []);
+    assert_eq!(g.uniforme(), avant);
+    assert_eq!(avant, Vec4::new(0.0, 0.0, 0.75, 128.0));
 }
 
 #[test]
