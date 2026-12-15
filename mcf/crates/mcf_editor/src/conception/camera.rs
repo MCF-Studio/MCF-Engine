@@ -213,8 +213,10 @@ fn disposer(
     let f = window.scale_factor();
     let taille = UVec2::new(window.physical_width(), window.physical_height());
     for (vue, mut camera) in &mut cameras {
-        let Some(r) =
-            rect_de(*vue, zone.rect, edition.disposition).filter(|r| r.width() >= 8.0 && r.height() >= 8.0)
+        // Mini-carte (vue 3D) : le Plan reste inactif, la vignette est une image (`minicarte.rs`, E3 étape 1).
+        let mini = *vue == Vue::Plan && edition.disposition == Disposition::Perspective;
+        let Some(r) = rect_de(*vue, zone.rect, edition.disposition)
+            .filter(|r| r.width() >= 8.0 && r.height() >= 8.0 && !mini)
         else {
             if *vue == Vue::Perspective {
                 // La 3D cachée (Plan seul, première image avant la mesure des panneaux) reste active sur 1 pixel :

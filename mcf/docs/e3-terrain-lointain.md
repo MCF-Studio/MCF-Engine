@@ -2,8 +2,8 @@
 
 Consigne : C-2026-12-15-E3, piste (1) de Boss. But : moins d'entités maillées dans l'éditeur, pour aller vers
 ≥ 60 i/s en survol sur la carte d'Aroun avec modèles (31,6–31,9 i/s le 15/12, ombres corrigées après).
-Statut : **spec accordée par Boss (ordre 0 → 1 → 2, 2026-12-15), rien de codé**. Le code se fait au créneau
-donné par Boss.
+Statut : étapes 0 et 1 **faites** (2026-12-15) ; étape 2 **en attente** (décision de Boss après une mesure avec
+modèles).
 
 ## Constat (lecture du code, sans mesure)
 
@@ -46,6 +46,23 @@ change), avec le repère de la caméra 3D par-dessus (UI). Le Plan complet reste
 - Image refaite automatiquement quand la carte change, avec un délai court après un geste (pas à chaque image
   d'un pinceau), et à un clic sur la vignette.
 - Courbes de niveau et scène Plan entière actives **seulement** quand la vue Plan est affichée en grand.
+
+**Fait (2026-12-15, `minicarte.rs`)** : caméra hors écran (HDR, sans tonemapping, ordre −1) qui dessine la scène
+Plan dans une image de 1024² (4 Mio), active 3 images par refait (60 au premier : compilation des pipelines),
+refaite 0,4 s après le dernier changement (révisions, calques, scène, matériaux du Plan ; 2 s au plus pendant un
+geste long) et au retour en vue 3D. Caméra Plan inactive en « perspective » ; gizmos du Plan coupés ; caméra 3D
+(position, cap), sélection (bâtiments, objets) et curseur dessinés en egui par-dessus.
+
+Mesures (carte d'Aroun **sans modèles**, survol 35 s, 1600×900, vsync, release sans LTO, 2026-12-15) :
+
+| | i/s moy | 1 % low | p99 ms | GPU ms | triangles |
+|---|---|---|---|---|---|
+| e0, mini-carte = scène Plan | 35,3 | 27,6 | 32,7 | 7,94 | 2 456 058 |
+| e0, Plan inactif (sans mini-carte) | 60,0 | 37,0 | 24,5 | 4,62 | 42 045 |
+| e1, mini-carte en image | 60,0 | 37,1 | 24,5 | 4,92 | 42 047 |
+
+Répartition e0 : caméra 3D 10–11 entités ; caméra Plan 6 795 (terrain 3 969 / 282 matériaux, courbes 2 818).
+Pas mesuré : avec modèles, voiture, carte dense. Non vérifié à l'écran : refait après un geste d'édition.
 
 ## Étape 2 — macro-morceaux 3D au loin
 

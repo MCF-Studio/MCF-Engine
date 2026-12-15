@@ -33,6 +33,7 @@ mod mesure;
 #[cfg(feature = "mesures")]
 pub(crate) mod mesure_terrain;
 mod meteo;
+mod minicarte;
 mod modeles;
 mod nature;
 mod nature_flux;
@@ -790,6 +791,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         calques::CalquesPlugin,
         pose_ligne::PoseLignePlugin,
         heure::HeurePlugin,
+        minicarte::MiniCartePlugin,
         // Journal de santé (temps d'image, entités, assets, mémoire, historique) : une ligne par minute.
         sante::SantePlugin,
     ))
