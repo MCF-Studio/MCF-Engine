@@ -13,6 +13,32 @@ avant / après au lever, à midi, au coucher, forêt dans la brume avec rayons.
 à Nature : soleil (disque, halos, bloom), brume volumétrique, rayons. Toucher un fichier réservé : écrire à Engine
 d'abord. Étalonnage par heure : seulement après le sha du commit du crépuscule envoyé par Engine.
 
+## État au 2026-12-15 (vingtième relais) : créneau N4 fait, POUSSÉ (`main` = `d324a24be`) ; consigne suivante N5
+
+- Les 3 commits « NON COMPILÉ » du 19e relais (`208399f7e`, `e54ce950c`, `59edb8b81`) SONT compilés et vérifiés :
+  clippy `-p mcf_editor -p mcf_monde --all-targets` (features `remote,trajet`, lancé depuis `mcf/`) sans
+  avertissement ; tests `passes_de_premier_niveau`, `une_tuile_par_image_apres_l_attente` (`-p mcf_monde
+  --features rendu`), `herbe_dense_coupable_par_la_variable` verts ; release 9 min 05 s.
+- `gpu_ms` fonctionne (Vulkan). Herbe, prairie à 13 h : herbe dense 3,33 ms GPU à 2 m / 4,06 ms à 15 m ;
+  `MCF_HERBE_DENSE=0` (ancienne herbe en entités, 2 284 proches) 5,62 / 5,39 ms (`main_opaque_pass_3d` 1,69 au
+  lieu de 0,45). L'herbe dense coûte MOINS que l'ancienne : elle reste, portée inchangée. Coût « herbe contre rien
+  du tout » NON mesuré (pas d'option zéro herbe). `image_ms` ≈ 16 ms = plafond vers 60 Hz, sans valeur.
+- Imposteurs (`MCF_IMPOSTEURS=1`), cuisson étalée : pire image 85 ms (1er lancement), 194,5 ms (2e lancement
+  neuf) ; avant : 309 ms. Toujours > 50 ms. Pendant le pic : `gpu_ms` 2,3, `rendu.cpu_ms` 0,17 → le coût n'est PAS
+  dans les passes GPU. 6 cuissons en parallèle (`cuissons 6`) = 6 paires de caméras actives = 12 vues + 6 atlas
+  créés dans la même image. Pistes : une seule cuisson à la fois (file globale), puis préchauffer les pipelines
+  (matériau sans éclairage + `MateriauNormales`) avant la 1re cuisson. Imposteurs : toujours COUPÉS par défaut.
+  Une pose de forêt sans cuisson donne aussi un pic de 61 ms (`uniform_allocation`, `bin_unpacking`).
+- 7 h : `d324a24be`, étalonnage 3° (−0,8 EV, temp 0,03, sat 1,12) et 10° (−0,35 EV, temp 0,02), `HALO_ECLAT`
+  0,10 → 0,06. Courbe vue à l'écran par `MCF_ETALONNAGE` (`planche_7h_v1.png` : avant / après) : moins sépia,
+  moins brûlé, ciel encore blanc près du soleil. `HALO_ECLAT` 0,06 NON vu : la release de contrôle a été tuée
+  (mémoire basse, un `cargo test -p bevy_render -j 2` d'une autre session tournait). Point −2° (18 h 30) inchangé ;
+  le point 3° touche aussi le coucher (17 h 30 : Aroun juge).
+- 13 h en prairie : clair, fleurs lisibles (`planche_13h_prairie.png`). Rayons face au soleil bas : NON refaits.
+- Scripts hors git : `heure.sh` passe par `lancer2.ps1` + `</dev/null` + `timeout` (bloquait avant) ; `h1.sh H NOM
+  ETALONNAGE` (une vue l270) ; `n5.py poser` affiche cpu / gpu / passes.
+- Suite : consigne N5 de Boss (plugin `McfNaturePlugin` générique hors de l'éditeur, pour le jeu).
+
 ## État au 2026-12-15 (dix-neuvième relais) : préparation SANS cargo, 3 commits locaux NON COMPILÉS, NON poussés
 
 - `7ebc7a7f2` pont : `mcf.etat` → `mesures.rendu` = `cpu_ms`, `gpu_ms` (somme des passes de premier niveau,
