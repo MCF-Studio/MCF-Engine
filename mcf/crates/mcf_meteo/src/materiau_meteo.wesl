@@ -45,6 +45,7 @@ struct ExtensionMeteo {
     abris: vec4<f32>,    // carte des abris : origine x, origine z, côté d'une case, cases par côté
     rivage: vec4<f32>,   // grille du rivage : origine x, origine z, côté (m), 1 si active
     grille_eau: vec4<f32>, // carte d'eau locale (UV_1, m) : origine u, origine v, 1 / largeur, 1 / profondeur
+    neige_altitude: vec4<f32>, // altitude de début (m), fondu (m), pente max (tangente), 1 si active
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(113) var<uniform> distance_routes: f32;
@@ -615,7 +616,17 @@ fn fragment(
 
     // 4. Neige : comme les flaques, elle vient par plaques qui grandissent avec la couche (bruit à trois
     // échelles), d'abord en pellicule claire, puis couvre tout. Seulement les faces tournées vers le ciel.
-    let couche = meteo.neige * expose * smoothstep(0.35, 0.8, vers_ciel);
+    // Neige d'altitude de la carte (`NeigeAltitude` de `mcf_vegetation`, même formule que `couverture`) : le plus
+    // fort des deux. Le bruit de plaques donne un bord naturel dans le fondu.
+    let couche_meteo = meteo.neige * expose * smoothstep(0.35, 0.8, vers_ciel);
+    var couche_altitude = 0.0;
+    if (meteo.neige_altitude.w > 0.5) {
+        let ny = max(n.y, 0.001);
+        let pente = sqrt(max(1.0 - ny * ny, 0.0)) / ny; // tangente de la pente
+        let a = meteo.neige_altitude;
+        couche_altitude = smoothstep(a.x, a.x + a.y, p.y) * (1.0 - smoothstep(a.z * 0.75, a.z, pente)) * expose;
+    }
+    let couche = max(couche_meteo, couche_altitude);
     let relief_neige = bruit_valeur(p.xz * 0.45) * 0.55 + bruit_valeur(p.xz * 1.7) * 0.3 + bruit_valeur(p.xz * 6.3) * 0.15;
     let seuil_neige = 1.0 - couche * 1.2;
     let plaque = smoothstep(seuil_neige - 0.08, seuil_neige + 0.08, relief_neige);

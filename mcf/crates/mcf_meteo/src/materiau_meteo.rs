@@ -59,6 +59,9 @@ pub struct UniformesSurface {
     /// Carte d'eau locale, lue avec la 2e coordonnée de texture du maillage (`UV_1`, en mètres) : origine u, origine
     /// v, 1 / largeur, 1 / profondeur (m⁻¹).
     pub grille_eau: Vec4,
+    /// Neige d'altitude de la carte : altitude de début (m), fondu (m), pente max (tangente), 1 si active. Voir
+    /// [`NeigeAltitudeRendu`].
+    pub neige_altitude: Vec4,
 }
 
 impl Default for UniformesSurface {
@@ -79,6 +82,7 @@ impl Default for UniformesSurface {
             abris: Vec4::new(0.0, 0.0, 1.0, 0.0),
             rivage: Vec4::ZERO,
             grille_eau: Vec4::ZERO,
+            neige_altitude: Vec4::ZERO,
         }
     }
 }
@@ -291,6 +295,42 @@ pub struct RiveMouillee {
     pub hauteur: f32,
 }
 
+/// Neige d'altitude de la carte, pour le shader : copie de `NeigeAltitude` (`mcf_vegetation`, champ `neige` de
+/// `vegetation.json`), posée par l'hôte (éditeur, jeu) quand la carte change. Absente ou `None` = pas de neige
+/// d'altitude. Le shader prend le plus fort de cette neige et de la neige météo.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Default)]
+pub struct NeigeAltitudeRendu(pub Option<ReglageNeigeAltitude>);
+
+/// Réglage de la neige d'altitude (mêmes champs et mêmes bornes que `mcf_vegetation::NeigeAltitude`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReglageNeigeAltitude {
+    /// Altitude où la neige commence à paraître (m).
+    pub altitude_debut_m: f32,
+    /// Largeur du fondu (m) : neige pleine à `altitude_debut_m + fondu_m`.
+    pub fondu_m: f32,
+    /// Pente au-delà de laquelle la neige ne tient pas (tangente ; 1,0 = 45°).
+    pub pente_max: f32,
+}
+
+impl NeigeAltitudeRendu {
+    /// Valeur de [`UniformesSurface::neige_altitude`]. Une valeur non finie ou hors bornes désactive la neige
+    /// (la carte est validée au chargement ; ceci protège le GPU d'une division par zéro).
+    pub fn uniforme(&self) -> Vec4 {
+        match self.0 {
+            Some(r)
+                if r.altitude_debut_m.is_finite()
+                    && r.fondu_m.is_finite()
+                    && r.fondu_m >= 1.0
+                    && r.pente_max.is_finite()
+                    && r.pente_max >= 0.1 =>
+            {
+                Vec4::new(r.altitude_debut_m, r.fondu_m, r.pente_max, 1.0)
+            }
+            _ => Vec4::ZERO,
+        }
+    }
+}
+
 /// Recopie les valeurs globales dans les uniformes d'un matériau. Renvoie vrai si quelque chose a changé de façon
 /// visible.
 pub fn appliquer(
@@ -299,6 +339,7 @@ pub fn appliquer(
     pluie: f32,
     abris: Vec4,
     rive: RiveMouillee,
+    neige_altitude: Vec4,
 ) -> bool {
     let proche = |a: f32, b: f32| (a - b).abs() < SEUIL;
     // Hauteurs en mètres : 1 cm près.
@@ -312,6 +353,7 @@ pub fn appliquer(
         && u.rivage == rive.grille
         && proche_m(u.niveau_mer, rive.niveau)
         && proche_m(u.hauteur_mouillee, rive.hauteur)
+        && u.neige_altitude == neige_altitude
     {
         return false;
     }
@@ -324,6 +366,7 @@ pub fn appliquer(
     u.rivage = rive.grille;
     u.niveau_mer = rive.niveau;
     u.hauteur_mouillee = rive.hauteur;
+    u.neige_altitude = neige_altitude;
     true
 }
 
@@ -361,6 +404,7 @@ fn mettre_a_jour_materiaux(
     rivage: Option<Res<CarteRivage>>,
     parametres_rivage: Option<Res<ParametresRivage>>,
     texture_rivage: Option<Res<TextureRivage>>,
+    neige_altitude: Option<Res<NeigeAltitudeRendu>>,
     mut materiaux: ResMut<Assets<MateriauMeteo>>,
 ) {
     let rive = match (&ocean, &rivage, &parametres_rivage) {
@@ -384,18 +428,20 @@ fn mettre_a_jour_materiaux(
         )
     });
     let pluie = etat.pluie();
+    let neige = neige_altitude.map_or(Vec4::ZERO, |n| n.uniforme());
     // Repère d'abord les matériaux à changer (`iter_mut` les marquerait tous comme modifiés).
     let a_changer: Vec<AssetId<MateriauMeteo>> = materiaux
         .iter()
         .filter(|(_, m)| {
             let mut u = m.extension.uniformes;
-            appliquer(&mut u, &surfaces, pluie, abris, rive) || m.extension.carte_rivage != image_rivage
+            appliquer(&mut u, &surfaces, pluie, abris, rive, neige)
+                || m.extension.carte_rivage != image_rivage
         })
         .map(|(id, _)| id)
         .collect();
     for id in a_changer {
         if let Some(mut m) = materiaux.get_mut(id) {
-            appliquer(&mut m.extension.uniformes, &surfaces, pluie, abris, rive);
+            appliquer(&mut m.extension.uniformes, &surfaces, pluie, abris, rive, neige);
             m.extension.carte_rivage = image_rivage.clone();
         }
     }

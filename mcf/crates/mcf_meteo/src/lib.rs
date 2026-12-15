@@ -80,7 +80,10 @@ pub use embruns::{Embruns, EmbrunsVagues, ReglagesEmbruns};
 pub use etat::{EtatMeteo, PresetMeteo};
 pub use houle::Ocean;
 #[cfg(feature = "rendu")]
-pub use materiau_meteo::{MateriauMeteo, McfMateriauMeteoPlugin, ObjetMeteo, materiau_meteo, materiau_objet};
+pub use materiau_meteo::{
+    MateriauMeteo, McfMateriauMeteoPlugin, NeigeAltitudeRendu, ObjetMeteo, ReglageNeigeAltitude,
+    materiau_meteo, materiau_objet,
+};
 pub use mer_du_vent::{MerDuVent, ReglagesFft};
 #[cfg(feature = "rendu")]
 pub use nuages::{McfNuagesPlugin, NuagesVolumetriques, ReglagesNuages};
