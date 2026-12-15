@@ -144,6 +144,20 @@ le brouillon de la session Nature (supprimé). Si `flux` change, cette section s
   Le shader de vertex lit la carte des biomes (`sol_biome`, 4 m par texel) et la densité de la couche herbe :
   un brin au-dessus de la densité locale est écrasé à zéro. Vent léger : balancement par le temps et la position.
 - Fondu : densité multipliée par une rampe de 60 à 80 m. Pas d'ombre portée de l'herbe.
+- **Écrit le 15/12 sans compiler (v1, écarts à valider par Boss)** — essai : `MCF_HERBE_DENSE=1`
+  (`nature_flux::HERBE_DENSE = false` par défaut) :
+  - Touffes tirées sur le **CPU** en grille (`mcf_vegetation::Generateur::generer_grille` : un point au hasard par
+    case, mêmes filtres que le tirage de Poisson — densité peinte, bosquets, pinceaux, routes, bâtiments, mer, sol
+    dur, pente, altitude, neige — sans règle d'espacement). Pas = √(10 000 / (densité de la strate × 12)) : prairie
+    900/ha → 0,96 m. Raison : les filtres existent et sont testés ; une tuile = ~280 touffes, < 1 ms.
+  - Modèles = touffes RTL des palettes (20 à 60 triangles, texture alpha), en **lots instanciés** (un appel par
+    tuile et par modèle), sans entité ni ombre. Vent : `MateriauLointain::vent` (0,4 m à 1 m de hauteur, carré de la
+    hauteur), balancement + rafale lente dans `instances.wesl` (`globals.time`). Pas encore lu dans `mcf_meteo`.
+  - Anneau : clé = tuile de 16 m dans `nature_flux` (même machinerie que les chunks : tâches, budget, refaits au
+    pinceau). L'index de l'herbe ne contient que les tuiles peintes à moins de 80 + 8 + 16 m de l'œil, refait quand
+    l'œil change de tuile : jamais d'index sur toute la carte.
+  - Fondu : chaque touffe a sa fin de vue tirée entre 0,35 et 1 × la distance de la plante (70 m), fondu tramé de
+    12 m : la densité baisse de ~25 m à 70 m, sans bord net.
 
 ### Collisions
 - Arbres seulement (cylindre du tronc), même tirage que le rendu, dans le rayon de physique de l'hôte. Le serveur
@@ -169,7 +183,7 @@ le brouillon de la session Nature (supprimé). Si `flux` change, cette section s
 | N3-1 | Forêt sombre de loin : couverture alpha conservée dans les mipmaps du feuillage (`revetement::mipmaps_decoupe`, appliqué par `mipmaps_modeles` à toute texture de couleur d'un matériau `AlphaMode::Mask`), couleur pondérée par l'alpha ; normales des cartes : non fait | capture à 200 m : teinte de couronne proche de la vue de près (mesure RVB) |
 | N3-2 | Client arbres + buissons sur `flux`, LOD1 / LOD2 ; aperçu N1 retiré. Code : `mcf_editor/src/conception/nature_flux.rs` (écrit le 15/12 sans compiler). Rendu refait le 15/12 sur décision de Boss (sans compiler) : modèles aplatis une fois ; niveau proche (avant la fin de la 1re bande) = une entité par primitive, flux proche à part ; au-delà = lots instanciés `mcf_monde::rendu::instances` (une entité par chunk et par (maillage, matériau, bande), passe juste avant l'opaque, sans ombre). Provisoire jusqu'à N3-3 : arbres à 1 000 m (LOD2 de 150 à 1 000 m), herbe dans `flux` à 80 m (sans ombre) jusqu'à N3-4 | tests sans GPU ; forêt visible à 900 m |
 | N3-3 | Imposteurs 8 angles. Code (15/12, sans compiler) : `mcf_monde::rendu::imposteurs` (cuisson par 2 × 8 caméras orthographiques dans deux atlas 512 × 64, couleur sans éclairage + normale du modèle ; fin quand textures chargées et pipelines au repos 3 images de suite) ; shader des lots, variante `IMPOSTEUR` (carré tourné vers la caméra, 2 angles fondus, lecture 2 × 2) ; arbres : 4e bande 1 000 à 2 000 m, `distance_m` des arbres des palettes 1 500 → 2 000. Écarts « v1 » acceptés par Boss : tuiles de 64 px (à 1 400 m : si l'imposteur scintille, mipmaps de l'atlas ou 128 px), vue latérale sans tangage, sans cache disque (le jeu cuit aussi au premier besoin : mesurer la pire image pendant une cuisson, `image_ms_pire` de `mcf.etat`). Avant : normales sphériques du feuillage (décision de Boss après N3-2), même matériau pour entités et lots | forêt visible à 2 km, sans trou ni saut ; images/s avant / après |
-| N3-4 | Herbe GPU (V5) | capture de près, vent ; images/s avant / après |
+| N3-4 | Herbe dense (V5). Code (15/12, sans compiler) : `Generateur::generer_grille`, `MateriauLointain::vent` + `balancement` (shader des lots), tuiles d'herbe de `nature_flux` (`MCF_HERBE_DENSE=1`) | capture de près, vent ; images/s avant / après |
 
 ## Ce qui n'est pas vérifié
 

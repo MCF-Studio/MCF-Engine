@@ -5,6 +5,18 @@ Consigne en cours : **C-2026-12-15-N3** (Boss) : nature de loin. N2 ACCEPTÉ par
 Worktree : `G:\MCF-Engine-wt\nature`, branche locale `nature/n1` (base `origin/main` c00851821). Ne jamais changer
 la branche de `G:\MCF-Engine` (Codex et d'autres sessions y travaillent).
 
+## État au 2026-12-15 (quatorzième relais) : V5 herbe dense ÉCRITE SANS cargo, commits locaux NON poussés
+
+- Commits locaux (après `7f6dd488d`, une cuisson à la fois), tous NON COMPILÉS : `11e6ef1cd` (`mcf_vegetation` :
+  `evaluer` coupé en tirage + `retenir`, ordre des tirages gardé ; `Generateur::generer_grille` + test
+  `herbe_dense_en_grille`), `fb2a872e1` (`mcf_monde::rendu::instances` : `MateriauLointain::vent`, `bande_englobante`,
+  `balancement` dans `instances.wesl` avec `globals.time`), `cfb6a6abb` + `f2fbbf375` (`nature_flux` : herbe dense,
+  tests `tuiles_d_herbe_dense`, `densite_et_vue_de_l_herbe_dense`). `rustfmt` passé sur les 4 fichiers (syntaxe lue).
+- Coupée par défaut : `HERBE_DENSE = false` ; essai par `MCF_HERBE_DENSE=1`. Détail et écarts v1 à valider par Boss :
+  `streaming-bati.md`, section « Herbe (V5) » (touffes tirées sur le CPU, pas de lecture de `mcf_meteo` pour le vent).
+- Risques au créneau : WESL (`mesh_view_bindings::{view, globals}` dans un import imbriqué ; `var monde`) ;
+  `const _` de la tuile ; le refactor de `evaluer` doit garder les tests de `mcf_vegetation` verts (même sortie).
+
 ## État au 2026-12-15 (treizième relais) : créneau fait — 2 défauts des imposteurs corrigés, DeviceLost restant
 
 - Poussé sur `main` : `b021e95f3` (essai `MCF_IMPOSTEURS=1` / `MCF_IMPOSTEUR_PNG`) et `30b93b9bf` (corrections).
@@ -173,6 +185,17 @@ reçoit ≈ 3 fois moins de lumière que le sol. Shader météo neutre par beau 
 ombres portées des feuilles sur elles-mêmes (variante `sans_ombre` à comparer au créneau).
 
 ## Prochaine action (N3)
+
+**Après le quatorzième relais** — attendre le créneau de Boss (aucun cargo avant). Au créneau, dans l'ordre :
+1. `cargo fmt` (déjà fait par `rustfmt`), clippy `-p mcf_vegetation -p mcf_monde -p mcf_editor --features remote,trajet
+   -j 4` ; tests ciblés : `cargo test -p mcf_vegetation --lib -j 4` (sortie de Poisson inchangée + grille),
+   `cargo test -p mcf_monde --lib -j 4 instances`, `cargo test -p mcf_editor --features remote --bins -j 4 nature_flux`.
+2. Build release `--features remote,trajet -j 4`.
+3. Essai imposteurs (`MCF_IMPOSTEURS=1`, `MCF_IMPOSTEUR_PNG=I:\cargo-cibles\nature-dev\atlas`) comme prévu ci-dessous.
+4. Essai herbe dense : `MCF_HERBE_DENSE=1`, copie `essai-carte`, peindre `prairie` (pas `campagne` seule : son
+   herbe est clairsemée), vue de près (2 m et 15 m de haut) et à 60 m ; captures avec vent (2 captures à 1 s) ;
+   `image_ms` avec / sans la variable ; clé `nature` de `etat` (herbe : tuiles, lots, instances).
+5. Push des commits bons, « créneau rendu » + chiffres bruts à Boss.
 
 **Après le treizième relais** — décision de Boss : une cuisson à la fois, vues de cuisson sans ombres ni passes
 globales, limite de vues par image. FAIT sans cargo (commit local NON COMPILÉ, NON poussé) :
