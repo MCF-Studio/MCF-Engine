@@ -1,6 +1,7 @@
 # Passation — session Nature (2e agent moteur)
 
-Consigne en cours : **C-2026-12-15-N2** (Boss). Spec N1 : `mcf/docs/vegetation.md` § 9 à 12.
+Consigne en cours : **C-2026-12-15-N3** (Boss) : nature de loin. N2 ACCEPTÉ par Boss (15/12). Spec N3 :
+`mcf/docs/streaming-bati.md`, section « Clients du streaming : végétation » (écrite, étapes N3-1 à N3-4).
 Worktree : `G:\MCF-Engine-wt\nature`, branche locale `nature/n1` (base `origin/main` c00851821). Ne jamais changer
 la branche de `G:\MCF-Engine` (Codex et d'autres sessions y travaillent).
 
@@ -34,19 +35,29 @@ albédo ; feuille du chêne ≈ (0,06 ; 0,09 ; 0,01) linéaire après couleur de
 reçoit ≈ 3 fois moins de lumière que le sol. Shader météo neutre par beau temps. Pistes : transmission (faite),
 ombres portées des feuilles sur elles-mêmes (variante `sans_ombre` à comparer au créneau).
 
-## Prochaine action
+## Prochaine action (N3)
 
-1. N2 rendu à Boss. Attendre sa décision ou une nouvelle consigne (aucun cargo sans créneau).
+Consigne N3 (Boss, ordre) : (1) forêt à 200 m trop sombre (couronne presque noire vue d'en haut ; critère : teinte
+moyenne de couronne à 200 m proche de celle de près) ; (2) V4 arbres au loin sur `flux` (LOD1 / LOD2, imposteurs
+8 angles au-delà de ~300 m ; critère : forêt visible à 900 m et à 2 km, sans trou ni saut) ; (3) V5 herbe dense de
+près. Mesures : images/s avant / après (forêt 200 m et 900 m) + compteur d'instances.
+Créneau : AUCUN cargo, Engine a le PC (matériaux météo + ombres) ; Boss redonne le PC après lui.
+1. Fait : section de spec (sans compiler). Suite sans cargo : coder N3-1 puis N3-2.
+2. N3-1, piste forte NON MESURÉE : Bevy ne calcule pas de mipmaps pour les images glTF ; l'éditeur en calcule
+   seulement pour ses PNG (`conception/textures.rs`, code partagé `mcf_monde::rendu::mipmaps`). Feuillage : mipmaps
+   avec couverture alpha conservée (rééchelle de l'alpha par niveau pour garder la part > seuil du niveau 0), sur
+   les images des matériaux `est_feuillage` (`nature::preparer_feuillage`). Autres pistes : normales des cartes vues
+   de dessus, ombres de la canopée (cascade lointaine). Mesure : RVB de couronne de près / à 200 m
+   (`chene_pres_t04_v2` : 30/37/13).
+3. N3-2 : client `flux` (arbres, buissons) ; LOD `<nom>_LOD1.glb` / `_LOD2.glb` (présents pour les arbres RTL).
    Commandes (dans `mcf/`, `CARGO_TARGET_DIR=I:\cargo-cibles\nature-dev`) : `cargo test -p mcf_editor --features
-   remote --bins -j 4` (pas `--lib` : l'éditeur n'a pas de lib) ; fmt par crate (`cargo fmt -p <crate> --
-   --config-path rustfmt.toml`, `--all` échoue : chemin trop long). Client du pont (hors git) :
-   `python -I I:\cargo-cibles\nature-dev\essai_n2.py` (`scenario -870 -1140 4000 -9000 -5392 5972 1655`).
-2. Défauts vus et non traités : forêt de loin (200 m) encore sombre ; à 900 m aucun arbre (V4) ; la 1re capture
-   après la pose montre des arbres sans feuilles (textures pas encore chargées, attendre ~8 s).
+   remote --bins -j 4` (pas `--lib`) ; fmt par crate (`cargo fmt -p <crate> -- --config-path rustfmt.toml`).
+   Client du pont (hors git) : `python -I I:\cargo-cibles\nature-dev\essai_n2.py`
+   (`scenario -870 -1140 4000 -9000 -5392 5972 1655`) ; 1re capture après la pose : attendre ~8 s.
 Reste N2 non fait : couche d'herbe du biome visible de près (strate herbe à 900/ha seulement : à juger à l'écran ;
 vraie herbe dense = V5 GPU). Alpha des feuilles au loin (mipmaps) non traité.
 Gardé de côté : herbe GPU (V5), arbres loin (V4) via `flux` ; temps GPU au pont ; actions `nature` / `neige` /
-`etape` dans `mcf_mcp` ; reste du § 12. Streaming : `mcf/docs/brouillon-streaming-vegetation.md`.
+`etape` dans `mcf_mcp` ; reste du § 12. Streaming : `mcf/docs/streaming-bati.md`, section « Clients du streaming : végétation ».
 Pour Engine (jeu) : sols de biome et neige PBR à brancher dans `mcf_monde::rendu::revetement` (tableaux à 20
 couches + `sol_biome::completer` / `image`, à déplacer dans `mcf_monde`).
 
