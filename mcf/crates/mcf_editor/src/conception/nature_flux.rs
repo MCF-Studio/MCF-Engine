@@ -80,9 +80,9 @@ pub fn imposteurs_actifs() -> bool {
     *ACTIFS.get_or_init(|| IMPOSTEURS || std::env::var("MCF_IMPOSTEURS").is_ok_and(|v| v == "1"))
 }
 
-/// Herbe dense (V5, N3-4) : coupée par défaut tant qu'elle n'est pas essayée à l'écran (écrite le 15/12 sans
-/// compiler). Coupée : l'herbe reste en tirage de Poisson à 900 touffes/ha (entités proches).
-pub const HERBE_DENSE: bool = false;
+/// Herbe dense (V5, N3-4) : active par défaut depuis l'essai à l'écran du 15/12 (prairie : +0,5 ms par image,
+/// 33 552 touffes). Coupée : l'herbe reste en tirage de Poisson à 900 touffes/ha (entités proches).
+pub const HERBE_DENSE: bool = true;
 
 /// Herbe dense active : [`HERBE_DENSE`], ou variable d'essai `MCF_HERBE_DENSE=1` (lue une fois).
 pub fn herbe_dense_active() -> bool {
@@ -1887,6 +1887,11 @@ mod tests {
         for c in CoucheFlux::TOUTES {
             let r = c.reglage();
             let p = r.portee_pres();
+            // Herbe dense : lots seulement, pas de niveau proche.
+            if r.lots_seulement {
+                assert_eq!(p, 0.0, "{c:?}");
+                continue;
+            }
             // Couvre la fin de la première bande et son fondu, pour toute plante du chunk.
             let fin = mcf_monde::rendu::portees_bandes(r.bandes, r.fondu_m)[0]
                 .end_margin
