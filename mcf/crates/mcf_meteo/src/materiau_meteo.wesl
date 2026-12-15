@@ -43,7 +43,7 @@ struct ExtensionMeteo {
     eau_locale: f32,     // 1 = la carte d'eau locale (eau embarquée sur un pont) est active
     _r1: f32,
     abris: vec4<f32>,    // carte des abris : inutilisé (0), inutilisé (0), côté d'une case, cases par côté
-    rivage: vec4<f32>,   // grille du rivage : origine x, origine z, côté (m), 1 si active
+    rivage: vec4<f32>,   // grille du rivage : 0, 0, 0, 1 si active (origine et côté : dans carte_rivage)
     grille_eau: vec4<f32>, // carte d'eau locale (UV_1, m) : origine u, origine v, 1 / largeur, 1 / profondeur
     neige_altitude: vec4<f32>, // altitude de début (m), fondu (m), pente max (tangente), 1 si active
 };
@@ -131,9 +131,15 @@ fn rive_mouillee(p: vec3<f32>) -> f32 {
     if (meteo.rivage.w <= 0.0) {
         return 0.0;
     }
-    // La carte fait 2n × n texels : la moitié gauche porte le fond et la distance.
-    let n = vec2<i32>(i32(textureDimensions(carte_rivage).y));
-    let c = vec2<i32>(floor((p.xz - meteo.rivage.xy) / meteo.rivage.z * vec2<f32>(n)));
+    // La carte fait 2n × (n + 1) texels : la moitié gauche porte le fond et la distance ; la ligne n porte la
+    // grille (origine x, origine z, côté, 1 si active), pas un uniforme : le matériau ne change pas quand la grille
+    // suit la caméra (C-2026-12-15-E3).
+    let n = vec2<i32>(i32(textureDimensions(carte_rivage).x) / 2);
+    let g = textureLoad(carte_rivage, vec2<i32>(0, n.y), 0);
+    if (g.w <= 0.0 || g.z <= 0.0) {
+        return 0.0;
+    }
+    let c = vec2<i32>(floor((p.xz - g.xy) / g.z * vec2<f32>(n)));
     if (any(c < vec2<i32>(0)) || any(c >= n)) {
         return 0.0;
     }

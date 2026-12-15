@@ -305,7 +305,9 @@ const SEUIL: f32 = 1.0 / 256.0;
 /// Sable mouillé par les vagues de bord : grille du rivage, niveau de la mer et hauteur atteinte par l'eau.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct RiveMouillee {
-    /// Grille du rivage : origine x, origine z, côté (m), 1 si active.
+    /// Grille du rivage : `(0, 0, 0, 1 si active)`. L'origine et le côté sont dans la dernière ligne de la texture
+    /// du rivage (`ocean::image_rivage`) : la grille suit la caméra, et la recopier dans chaque matériau météo
+    /// refaisait la préparation de tous les matériaux à chaque reconstruction (C-2026-12-15-E3).
     pub grille: Vec4,
     /// Niveau de la mer (m).
     pub niveau: f32,
@@ -427,10 +429,12 @@ fn mettre_a_jour_materiaux(
 ) {
     let rive = match (&ocean, &rivage, &parametres_rivage) {
         (Some(ocean), Some(rivage), Some(parametres)) => RiveMouillee {
-            grille: rivage
-                .grille()
-                .map(|g| Vec4::new(g.origine().x, g.origine().y, g.taille_m(), 1.0))
-                .unwrap_or(Vec4::ZERO),
+            // Origine et côté : dans la texture du rivage (voir `RiveMouillee::grille`).
+            grille: if rivage.grille().is_some() {
+                Vec4::W
+            } else {
+                Vec4::ZERO
+            },
             niveau: ocean.niveau,
             hauteur: hauteur_mouillee(&params_bord(&etat, parametres)),
         },

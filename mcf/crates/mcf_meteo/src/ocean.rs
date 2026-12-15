@@ -263,7 +263,11 @@ fn creer_ocean(
         largeurs: tampons.add(ShaderBuffer::from(vec![[0.0_f32; 4]; TAILLE_LARGEURS])),
     };
     commandes.insert_resource(coques.clone());
-    let rivage = images.add(image_rivage(1, vec![[0.0, -LOIN, 0.0, 0.0], [0.0; 4]]));
+    let rivage = images.add(image_rivage(
+        1,
+        vec![[0.0, -LOIN, 0.0, 0.0], [0.0; 4]],
+        Vec4::ZERO,
+    ));
     commandes.insert_resource(TextureRivage(rivage.clone()));
     let eau = StandardMaterial {
         // Eau profonde : bleu océan sombre (lumière diffusée sous la surface, le rouge absorbé) ; le reflet du ciel et
@@ -305,16 +309,22 @@ const LOIN: f32 = crate::rivage::LOIN_DU_RIVAGE;
 #[derive(Resource, Debug, Clone)]
 pub struct TextureRivage(pub Handle<Image>);
 
-fn image_rivage(n: u32, donnees: Vec<[f32; 4]>) -> Image {
+/// Image du rivage : `n` lignes de `2n` texels (deux moitiés côte à côte, voir `GrilleRivage::donnees_gpu`), puis
+/// une ligne dont le 1er texel porte `grille` (origine x, origine z, côté, 1 si active). Le matériau météo lit la
+/// grille là, pas dans ses uniformes (C-2026-12-15-E3). Même taille d'une grille à l'autre : Bevy récrit la même
+/// texture GPU.
+pub(crate) fn image_rivage(n: u32, donnees: Vec<[f32; 4]>, grille: Vec4) -> Image {
+    let mut ligne = vec![[0.0_f32; 4]; 2 * n as usize];
+    ligne[0] = grille.to_array();
     let octets: Vec<u8> = donnees
         .iter()
+        .chain(&ligne)
         .flat_map(|c| c.iter().flat_map(|v| v.to_le_bytes()))
         .collect();
     Image::new(
-        // Deux moitiés côte à côte, voir `GrilleRivage::donnees_gpu`.
         Extent3d {
             width: 2 * n,
-            height: n,
+            height: n + 1,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
@@ -380,8 +390,12 @@ fn mettre_a_jour_rivage(
         return;
     };
     let image = match carte.grille() {
-        Some(g) => image_rivage(g.n(), g.donnees_gpu()),
-        None => image_rivage(1, vec![[0.0, -LOIN, 0.0, 0.0], [0.0; 4]]),
+        Some(g) => image_rivage(
+            g.n(),
+            g.donnees_gpu(),
+            Vec4::new(g.origine().x, g.origine().y, g.taille_m(), 1.0),
+        ),
+        None => image_rivage(1, vec![[0.0, -LOIN, 0.0, 0.0], [0.0; 4]], Vec4::ZERO),
     };
     if let Some(mut i) = images.get_mut(&texture.0) {
         *i = image;
@@ -508,6 +522,25 @@ fn envoyer_coques(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// La grille est dans la dernière ligne de l'image, pas dans les uniformes du matériau météo (E3).
+    #[test]
+    fn image_rivage_porte_la_grille() {
+        let n = 4;
+        let donnees = vec![[1.0_f32, 2.0, 3.0, 4.0]; 2 * n * n];
+        let grille = Vec4::new(-512.0, 256.0, 512.0, 1.0);
+        let img = image_rivage(n as u32, donnees, grille);
+        assert_eq!((img.width(), img.height()), (2 * n as u32, n as u32 + 1));
+        let data = img.data.as_ref().expect("données");
+        assert_eq!(data.len(), 2 * n * (n + 1) * 16);
+        let f = |i: usize| f32::from_le_bytes(data[i * 4..i * 4 + 4].try_into().expect("4 octets"));
+        let debut = 2 * n * n * 4;
+        assert_eq!(
+            [f(debut), f(debut + 1), f(debut + 2), f(debut + 3)],
+            grille.to_array()
+        );
+        assert_eq!(f(debut - 1), 4.0, "dernier texel de la grille intact");
+    }
 
     /// La première grille est construite tout de suite ; quand la caméra s'éloigne, l'ancienne reste en place
     /// pendant que la nouvelle se construit en tâche de fond, puis elle est remplacée.
