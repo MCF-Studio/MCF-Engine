@@ -40,6 +40,7 @@ use mcf_carte::{Batiment, Famille, Fiche, Id, ModelePose, ObjetDecor};
 use mcf_geo::{Maillage, P2, polygone};
 
 use crate::distances::{Categorie, Distances, FIN_DECOR_MAX_M, PIXELS_FIN_DEFAUT, bandes, fin_a_l_ecran};
+use crate::flux::{Flux, Index};
 use crate::fondations::{Jupe, escaliers_ext, passages, rampes_ext, socle};
 
 use super::lod_auto::{DemandeLod, McfLodAutoPlugin, ReglagesLod};
@@ -62,7 +63,8 @@ pub const PORTEE_BLOC_M: f32 = 4500.0;
 pub const FONDU_BLOC_M: f32 = 400.0;
 /// Côté des cases du bâti en blocs (m) : un maillage de toits et un de murs par case.
 pub const MORCEAU_BATI_M: f64 = 512.0;
-/// Case du chargement des modèles de bâtiments (m) : la liste est refaite quand l'œil en change.
+/// Case du chargement des modèles de bâtiments (m), ancien mécanisme : le jeu suit [`crate::flux`] depuis E3 (chunk
+/// de 128 m) ; gardée pour les hôtes qui la lisent.
 pub const PAS_ZONE_BATI_M: f32 = 200.0;
 /// Case du chargement des modèles du décor (m).
 pub const PAS_ZONE_DECOR_M: f32 = 100.0;
@@ -357,8 +359,12 @@ pub struct BatiJeu {
     materiaux: Option<MateriauxBati>,
     /// Images en attente de mipmaps, avec le matériau à rafraîchir ensuite.
     images: Vec<(Handle<Image>, Handle<StandardMaterial>)>,
-    zone_bati: Option<(i64, i64)>,
-    zone_decor: Option<(i64, i64)>,
+    /// Streaming (E3, `crate::flux`) : bâtiments modélisés et objets du décor, rangés par chunk à chaque
+    /// révision ; les flux disent quoi créer et retirer autour de l'œil, dans le budget de l'image.
+    index_bati: Index<Id>,
+    flux_bati: Option<Flux<Id>>,
+    index_decor: Index<Id>,
+    flux_decor: Option<Flux<Id>>,
     modeles: HashMap<Id, Entity>,
     decor: HashMap<Id, Entity>,
     /// Modèles créés dont la scène n'est pas encore prête.
@@ -405,9 +411,22 @@ impl BatiJeu {
         n
     }
 
-    /// Blocs faits et scènes de tous les modèles créés prêtes.
+    /// Blocs faits, aucune création ni retrait en attente, et scènes de tous les modèles créés prêtes.
     pub fn pret(&self) -> bool {
-        self.revision.is_some() && self.en_attente.is_empty()
+        let vide = |f: &Option<Flux<Id>>| f.as_ref().is_none_or(|f| f.en_attente() == (0, 0));
+        self.revision.is_some()
+            && self.en_attente.is_empty()
+            && vide(&self.flux_bati)
+            && vide(&self.flux_decor)
+    }
+
+    /// Créations et retraits de modèles en attente (bâti + décor), pour le diagnostic et les mesures.
+    pub fn en_file(&self) -> (usize, usize) {
+        [&self.flux_bati, &self.flux_decor]
+            .into_iter()
+            .flatten()
+            .map(Flux::en_attente)
+            .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
     }
 }
 
@@ -742,10 +761,29 @@ fn construire(
     etat.decor.clear();
     etat.en_attente.clear();
     etat.categories.clear();
-    etat.zone_bati = None;
-    etat.zone_decor = None;
     etat.generation += 1;
     etat.revision = Some(m.revision());
+    // Index du streaming : candidats seulement (filtre, modèle, fiche `-col`, fichier connu), un parcours par
+    // révision au lieu d'un à chaque changement de case de l'œil.
+    etat.index_bati = Index::construire(
+        m.batiments()
+            .iter()
+            .filter(|(_, b)| reglages.filtre.batiment(b) && m.en_modele(b))
+            .filter(|(_, b)| b.modele.as_ref().is_some_and(|p| m.fiche(&p.fiche).is_some()))
+            .map(|(id, b)| (*id, b.centre())),
+    );
+    etat.index_decor = if reglages.filtre.decor() {
+        Index::construire(
+            m.decor()
+                .iter()
+                .filter(|(_, o)| m.fichier_decor(&o.modele).is_some())
+                .map(|(id, o)| (*id, o.position)),
+        )
+    } else {
+        Index::default()
+    };
+    etat.flux_bati = Some(Flux::nouveau(f64::from(PORTEE_MODELE_M)));
+    etat.flux_decor = Some(Flux::nouveau(f64::from(PORTEE_DECOR_M)));
     // E-42 : un avertissement par fiche sans `-col` fixe, à chaque monde chargé.
     for fiche in m.fiches_en_bloc() {
         warn!(
@@ -864,12 +902,16 @@ fn construire(
     etat.nb_cases = nb_cases;
 }
 
-/// Case de chargement de l'œil (`None` : œil plus haut que la portée, aucun modèle).
-fn zone(sol: Vec3, hauteur: f32, pas: f32, portee: f32) -> Option<(i64, i64)> {
-    (hauteur < portee).then(|| ((sol.x / pas).floor() as i64, (sol.z / pas).floor() as i64))
-}
+/// Créations de modèles au plus par image (bâti et décor ensemble) : départ de la spec `streaming-bati.md`.
+pub const CREATIONS_PAR_IMAGE: usize = 32;
+/// Temps du fil principal au plus par image pour créer et retirer des modèles (ms).
+pub const BUDGET_IMAGE_MS: f64 = 1.0;
+/// Retraits au plus par image (un retrait coûte peu, mais 10 000 d'un coup gèlent une image).
+pub const RETRAITS_PAR_IMAGE: usize = 256;
 
-/// Crée et retire les modèles autour de l'œil du terrain, quand il change de case de chargement.
+/// Crée et retire les modèles autour de l'œil du terrain avec [`Flux`] : le plus proche d'abord, dans le budget
+/// de l'image ([`CREATIONS_PAR_IMAGE`], [`BUDGET_IMAGE_MS`], [`RETRAITS_PAR_IMAGE`]) ; le reste attend l'image
+/// suivante. Un œil plus haut que la portée d'une catégorie retire tous ses modèles.
 fn synchroniser(
     mut commands: Commands,
     assets: Res<AssetServer>,
@@ -889,94 +931,69 @@ fn synchroniser(
         .oeil
         .as_ref()
         .map_or((Vec3::ZERO, f32::INFINITY), |o| (o.sol, o.hauteur));
+    let oeil = |portee: f32| (hauteur < portee).then_some([f64::from(sol.x), f64::from(sol.z)]);
     let relief = m.terrain();
     let etat = &mut *etat;
+    let (Some(flux_bati), Some(flux_decor)) = (etat.flux_bati.as_mut(), etat.flux_decor.as_mut()) else {
+        return;
+    };
+    flux_bati.mettre_a_jour(&etat.index_bati, oeil(PORTEE_MODELE_M));
+    flux_decor.mettre_a_jour(&etat.index_decor, oeil(PORTEE_DECOR_M));
 
-    let zb = zone(sol, hauteur, PAS_ZONE_BATI_M, PORTEE_MODELE_M);
-    if zb != etat.zone_bati {
-        etat.zone_bati = zb;
-        let rayon = PORTEE_MODELE_M + PAS_ZONE_BATI_M * 1.5;
-        let mut gardes = HashSet::new();
-        for (id, b) in m.batiments() {
-            if zb.is_none() || !reglages.filtre.batiment(b) {
-                continue;
+    for (flux, modeles) in [
+        (&mut *flux_bati, &mut etat.modeles),
+        (&mut *flux_decor, &mut etat.decor),
+    ] {
+        for _ in 0..RETRAITS_PAR_IMAGE {
+            let Some(id) = flux.prochain_retrait() else { break };
+            if let Some(e) = modeles.remove(&id) {
+                etat.en_attente.remove(&e);
+                etat.categories.remove(&e);
+                commands.entity(e).despawn();
             }
-            let Some(pose) = &b.modele else { continue };
-            // Fiche sans `-col` fixe (E-42) : bloc plein seulement, pas de modèle.
-            if !m.en_modele(b) {
-                continue;
-            }
-            let Some(fiche) = m.fiche(&pose.fiche) else {
-                continue;
-            };
-            let c = b.centre();
-            if Vec2::new(c[0] as f32 - sol.x, c[1] as f32 - sol.z).length() >= rayon {
-                continue;
-            }
-            let dalle = dalle_modele(b, m.assise(*id), relief);
-            let Some(t) = placement_batiment_dalle(fiche, b, dalle) else {
-                continue;
-            };
-            gardes.insert(*id);
-            if etat.modeles.contains_key(id) {
-                continue;
-            }
-            let chemin = chemin_modele(&reglages.dossier_batiments, &fiche.fichier);
+        }
+    }
+
+    let debut = std::time::Instant::now();
+    let mut crees = 0;
+    while crees < CREATIONS_PAR_IMAGE && debut.elapsed().as_secs_f64() * 1000.0 < BUDGET_IMAGE_MS {
+        // Bâtiments d'abord (plus gros à l'écran), puis le décor.
+        if let Some(id) = flux_bati.prochain() {
+            let pose = m.batiments().get(&id).and_then(|b| {
+                let fiche = m.fiche(&b.modele.as_ref()?.fiche)?;
+                let dalle = dalle_modele(b, m.assise(id), relief);
+                Some((placement_batiment_dalle(fiche, b, dalle)?, &fiche.fichier))
+            });
+            // Bâtiment sans pose possible (fiche invalide) : marqué vivant sans entité, il ne revient pas en file.
+            let Some((t, fichier)) = pose else { continue };
+            let chemin = chemin_modele(&reglages.dossier_batiments, fichier);
             let e = poser(
                 &mut commands,
                 &assets,
                 chemin,
                 t,
                 ModeleMonde(Some(Categorie::Batiment)),
-                Some(*id),
+                Some(id),
             );
-            etat.modeles.insert(*id, e);
+            etat.modeles.insert(id, e);
             etat.en_attente.insert(e);
+        } else if let Some(id) = flux_decor.prochain() {
+            let Some((o, fichier)) = m
+                .decor()
+                .get(&id)
+                .and_then(|o| Some((o, m.fichier_decor(&o.modele)?)))
+            else {
+                continue;
+            };
+            let t = placement_decor(o, relief.hauteur(o.position));
+            let chemin = chemin_modele(&reglages.dossier_decor, fichier);
+            let e = poser(&mut commands, &assets, chemin, t, ModeleMonde(None), None);
+            etat.decor.insert(id, e);
+            etat.en_attente.insert(e);
+        } else {
+            break;
         }
-        retirer(
-            &mut commands,
-            &mut etat.modeles,
-            &mut etat.en_attente,
-            &mut etat.categories,
-            &gardes,
-        );
-    }
-
-    let zd = if reglages.filtre.decor() {
-        zone(sol, hauteur, PAS_ZONE_DECOR_M, PORTEE_DECOR_M)
-    } else {
-        None
-    };
-    if zd != etat.zone_decor {
-        etat.zone_decor = zd;
-        let rayon = PORTEE_DECOR_M + PAS_ZONE_DECOR_M * 1.5;
-        let mut gardes = HashSet::new();
-        if zd.is_some() {
-            for (id, o) in m.decor() {
-                if Vec2::new(o.position[0] as f32 - sol.x, o.position[1] as f32 - sol.z).length() >= rayon {
-                    continue;
-                }
-                let Some(fichier) = m.fichier_decor(&o.modele) else {
-                    continue;
-                };
-                gardes.insert(*id);
-                if etat.decor.contains_key(id) {
-                    continue;
-                }
-                let t = placement_decor(o, relief.hauteur(o.position));
-                let chemin = chemin_modele(&reglages.dossier_decor, fichier);
-                let e = poser(&mut commands, &assets, chemin, t, ModeleMonde(None), None);
-                etat.decor.insert(*id, e);
-                etat.en_attente.insert(e);
-            }
-        }
-        retirer(
-            &mut commands,
-            &mut etat.decor,
-            &mut etat.en_attente,
-            &mut etat.categories,
-            &gardes,
-        );
+        crees += 1;
     }
 }
 

@@ -116,11 +116,18 @@ impl<K: Copy + Eq + Hash> Index<K> {
     }
 }
 
+/// Distance lue d'un appelant : finie et positive, sinon 0.
+fn borne(m: f64) -> f64 {
+    if m.is_finite() { m.max(0.0) } else { 0.0 }
+}
+
 /// Streaming d'une catégorie d'éléments (bâtiments modélisés, décor…).
 #[derive(Debug, Clone)]
 pub struct Flux<K> {
     /// Portée de création (m, distance au centre de l'élément).
     portee: f64,
+    /// Hystérésis (m) : un élément créé reste tant qu'il est à moins de `portee + marge`.
+    marge: f64,
     /// Éléments créés (vivants chez l'hôte).
     vivants: HashSet<K>,
     /// Créations en attente, triées du plus loin au plus proche (le prochain est à la fin).
@@ -132,15 +139,25 @@ pub struct Flux<K> {
 }
 
 impl<K: Copy + Eq + Hash> Flux<K> {
-    /// Flux de portée `portee` m.
+    /// Flux de portée `portee` m, hystérésis d'un chunk ([`COTE_CHUNK_M`]).
     pub fn nouveau(portee: f64) -> Self {
         Self {
-            portee: if portee.is_finite() { portee.max(0.0) } else { 0.0 },
+            portee: borne(portee),
+            marge: COTE_CHUNK_M,
             vivants: HashSet::new(),
             file: Vec::new(),
             retraits: Vec::new(),
             dernier: None,
         }
+    }
+
+    /// Change l'hystérésis (m, ≥ 0 ; une valeur non finie donne 0). Chaque client règle la sienne (herbe : quelques
+    /// mètres, bâtiments : un chunk). Prise en compte au prochain recalcul, qui n'a lieu qu'au changement de chunk de
+    /// l'œil ou d'index.
+    pub fn avec_marge(mut self, marge: f64) -> Self {
+        self.marge = borne(marge);
+        self.dernier = None;
+        self
     }
 
     /// Recalcule l'ensemble voulu si l'œil a changé de chunk ou si l'index a changé. `oeil` : `None` = rien de
@@ -156,8 +173,8 @@ impl<K: Copy + Eq + Hash> Flux<K> {
             self.retraits.extend(self.vivants.iter().copied());
             return;
         };
-        // Hystérésis : un vivant reste tant qu'il est à moins de portée + un chunk.
-        let garde = self.portee + COTE_CHUNK_M;
+        // Hystérésis : un vivant reste tant qu'il est à moins de portée + marge.
+        let garde = self.portee + self.marge;
         let mut gardes = HashSet::new();
         let mut file = Vec::new();
         for (k, p) in index.autour(o, garde) {
@@ -255,6 +272,20 @@ mod tests {
         let retires: HashSet<u32> = std::iter::from_fn(|| f.prochain_retrait()).collect();
         assert_eq!(retires, (0..6).collect());
         assert_eq!(f.vivants(), 0);
+    }
+
+    #[test]
+    fn marge_reglable() {
+        let index = ligne(100, 10.0);
+        let mut f = Flux::nouveau(55.0).avec_marge(20.0);
+        f.mettre_a_jour(&index, Some([0.0, 0.0]));
+        tout_creer(&mut f);
+        // L'œil avance de 130 m (chunk suivant) : garde = 75 m, 0..5 sont à 80 m et plus, donc tous retirés.
+        f.mettre_a_jour(&index, Some([130.0, 0.0]));
+        let retires: HashSet<u32> = std::iter::from_fn(|| f.prochain_retrait()).collect();
+        assert_eq!(retires, (0..6).collect());
+        let f = Flux::<u32>::nouveau(10.0).avec_marge(f64::NAN);
+        assert_eq!(f.marge, 0.0);
     }
 
     #[test]
