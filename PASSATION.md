@@ -1,4 +1,18 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-15, consigne C-2026-12-15-E1 en PAUSE)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-15, consigne C-2026-12-15-E1 FAITE)
+
+## 2026-12-15 — C-2026-12-15-E1 reprise et FAITE (À LIRE EN PREMIER)
+
+Commits directs sur main (worktree `G:\MCF-Engine-wt\main-direct`, HEAD détachée, push `HEAD:main`) :
+- `d52d06524` manette active (`mcf_vehicule::ManetteActive`, `manette::installer`) : conduite, vibrations, vol,
+  éditeur (promenade, navires), démo. Pas essayé avec les 2 manettes d'Aroun : à valider par lui.
+- `4e4aad0fa` bruit d'air coupé en voiture ; crissement (1,6-3 × pic, 2,5-6 m/s) et fumée (1,6-3 × pic, 4-14 m/s)
+  moins sensibles ; adhérence latérale ×1,2 jusqu'à 50 km/h, ×1 à 90 km/h (`pneu::facteur_lateral_ville`).
+  Valeurs avant dans le message de commit. Pas essayé en conduite.
+- `02ebd6984` `ModeleFeux { vehicule }` + `McfVehiculeFeuxPlugin` (demande de Game : modèle sur un nœud de scène à
+  part). Game câble les touches et la réplication (G1).
+Contrôle : check éditeur + vol + démo, tests `mcf_vehicule --lib` 44/44, `mcf_core --features son son_mobilite`
+11/11, clippy `-D warnings` sur mcf_vehicule, mcf_core, mcf_vol, rustfmt des fichiers. Pas de build release.
+Pendant le créneau : builds du Studio lancés par Codex hors équipe (Boss : ne rien arrêter).
 
 ## 2026-12-15 — C-2026-12-15-E1 suspendue par Aroun (À LIRE EN PREMIER)
 
