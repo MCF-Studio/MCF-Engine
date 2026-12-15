@@ -1160,25 +1160,6 @@ fn numeroter(
     }
 }
 
-/// Retire les modèles qui ne sont pas dans `gardes`.
-fn retirer(
-    commands: &mut Commands,
-    modeles: &mut HashMap<Id, Entity>,
-    en_attente: &mut HashSet<Entity>,
-    categories: &mut HashMap<Entity, Categorie>,
-    gardes: &HashSet<Id>,
-) {
-    modeles.retain(|id, e| {
-        let garder = gardes.contains(id);
-        if !garder {
-            en_attente.remove(e);
-            categories.remove(e);
-            commands.entity(*e).despawn();
-        }
-        garder
-    });
-}
-
 /// Pose de l'entité `e` dans le repère de la racine : produit des poses locales, de `e` jusqu'à la racine (exclue).
 /// `None` : `e` ou l'un de ses parents est un maillage de collision (`-col` dans le nom), ou la chaîne est coupée.
 fn pose_dans_racine(
