@@ -20,6 +20,8 @@ rendu = ["dep:bevy", "bevy/3d_bevy_render", "bevy/jpeg", "dep:mcf_meteo", "mcf_m
 [dependencies]
 mcf_carte.workspace = true
 mcf_geo.workspace = true
+# Tirage des plantes (`rendu::nature`) : pur Rust, déjà dans l'arbre par `mcf_carte` (aucune nouvelle crate).
+mcf_vegetation.workspace = true
 thiserror.workspace = true
 # Lecteur des `.glb` (`glb.rs`) et pose des modèles : déjà dans l'arbre de dépendances (aucune nouvelle crate).
 libm = "0.2.16"

@@ -135,6 +135,8 @@ fn creer(mut commands: Commands, projet: Res<Projet>) {
     ));
     commands.spawn((
         Vue::Perspective,
+        // La végétation (`mcf_monde::rendu::nature`) se tire autour de cette caméra.
+        mcf_monde::rendu::OeilNature,
         // La pluie, la neige et la carte des abris suivent cette caméra (pas celle du Plan).
         mcf_meteo::CameraMeteo,
         mcf_meteo::gouttes::GouttesObjectif::default(),

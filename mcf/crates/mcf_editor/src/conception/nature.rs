@@ -1,19 +1,19 @@
 //! Onglet Nature (consigne N1, spec `mcf/docs/vegetation.md` § 11 et 12) : biomes peints au pinceau, densité
-//! globale, neige d'altitude. Les plantes sont affichées par le streaming de [`super::nature_flux`] (N3-2).
+//! globale, neige d'altitude. Les plantes sont affichées par le streaming de `mcf_monde::rendu::nature`, branché par
+//! [`super::nature_flux`] (N5).
 //!
 //! - Palettes : `assets/nature/biomes.json`, lues une fois (`mcf_carte::io::lire_palettes` : taille bornée, clés en
 //!   double refusées, bornes vérifiées). Un fichier refusé n'empêche pas d'ouvrir la carte : l'onglet le dit.
 //! - Pinceau : `outils::souris` note le coup (`Edition::coup_nature`, il garde ses règles de clic) ; ce module
 //!   l'applique à la carte (`Carte::peindre_nature`). Un geste = une étape d'historique (fermée au relâchement).
 //! - Feuillage des plantes (matériau à découpe alpha et double face) : transmission diffuse
-//!   ([`TRANSMISSION_FEUILLAGE`]), posée à l'aplatissement des modèles (`nature_flux`).
+//!   (`mcf_monde::rendu::nature::TRANSMISSION_FEUILLAGE`), posée à l'aplatissement des modèles.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use mcf_carte::relief::Relief;
-use mcf_vegetation::{Biome, NeigeAltitude, Obstacles, Polygone, Terrain, Troncon, VegetationCarte};
+use mcf_vegetation::{Biome, NeigeAltitude, VegetationCarte};
 
-use super::{Edition, Outil, Projet, bibliotheque, nature_flux::NatureFlux};
+use super::{Edition, Outil, Projet, bibliotheque, nature_flux::CoupsNature};
 use crate::theme;
 
 /// Rayon du pinceau (m), bornes de `CoucheDensite::peindre`.
@@ -68,7 +68,7 @@ pub(super) fn appliquer_coup(
     palettes: Res<PalettesNature>,
     mut projet: ResMut<Projet>,
     mut edition: ResMut<Edition>,
-    mut flux: ResMut<NatureFlux>,
+    mut coups: ResMut<CoupsNature>,
 ) {
     let Some(p) = edition.coup_nature.take() else {
         return;
@@ -87,70 +87,9 @@ pub(super) fn appliquer_coup(
     let force = (edition.nature_debit * 8.0 * dt).clamp(0.01, 1.0);
     let rayon = edition.nature_rayon.clamp(RAYON_MIN_M, RAYON_MAX_M);
     match projet.carte.peindre_nature(biome, p, rayon, force) {
-        Ok(_) => flux.coups.push((p, rayon)),
+        Ok(_) => coups.0.push((p, rayon)),
         Err(e) => projet.echec(e),
     }
-}
-
-/// Terrain final de la carte vu par le générateur (interpolation bilinéaire déterministe du relief).
-pub(super) struct TerrainCarte<'a>(pub(super) &'a Relief);
-
-impl Terrain for TerrainCarte<'_> {
-    fn altitude(&self, x: f32, z: f32) -> f32 {
-        self.0.hauteur([f64::from(x), f64::from(z)]) as f32
-    }
-
-    fn pente(&self, x: f32, z: f32) -> f32 {
-        let n = self.0.normale([f64::from(x), f64::from(z)]);
-        let ny = n[1].abs().max(1e-3);
-        ((1.0 - ny * ny).max(0.0).sqrt() / ny) as f32
-    }
-}
-
-/// Obstacles des plantes de l'éditeur : routes (emprise de leurs bandes) et empreintes des bâtiments. Un obstacle
-/// refusé (trop grand, hors bornes) est ignoré : l'éditeur n'est pas la donnée du jeu.
-pub(super) fn obstacles(projet: &mut Projet) -> Obstacles {
-    let mer = projet.carte.manifeste.niveau_eau_m.map_or(-1.0e4, |m| m as f32);
-    let mut o = Obstacles::new(mer);
-    let derive = projet.carte.derive();
-    for t in derive.geo.troncons.values() {
-        let Some(&debut) = t.axe_rogne.first() else {
-            continue;
-        };
-        let demi = t
-            .bandes
-            .iter()
-            .flat_map(|b| b.gauche.first().into_iter().chain(b.droite.first()))
-            .map(|q| mcf_geo::distance(*q, debut))
-            .fold(0.0_f64, f64::max) as f32;
-        for s in t.axe_rogne.windows(2) {
-            let _ = o.ajouter_route(Troncon {
-                a: [s[0][0] as f32, s[0][1] as f32],
-                b: [s[1][0] as f32, s[1][1] as f32],
-                demi_largeur_m: demi.min(100.0),
-            });
-        }
-    }
-    for b in projet.carte.batiments.values() {
-        let points = b.empreinte.iter().map(|q| [q[0] as f32, q[1] as f32]).collect();
-        if let Ok(p) = Polygone::nouveau(points) {
-            let _ = o.ajouter_batiment(p);
-        }
-    }
-    o
-}
-
-/// Part de la lumière diffuse qui traverse une feuille (`StandardMaterial::diffuse_transmission`). Une carte de
-/// feuillage vue par en dessous (face arrière) reçoit sinon seulement la lumière ambiante : couronne presque noire
-/// (mesure N1 : feuillage ≈ 3 fois moins éclairé que le sol, albédo compris). 0,4 : la face au soleil reste la plus
-/// claire (au-delà de 0,5, c'est l'inverse, voir la doc de Bevy). Essai N2 du 15/12 (chêne de près, même vue) :
-/// couronne RVB moyenne 30 / 37 / 13 à 0,4 ; 27 / 33 / 12 à 0,6 ; 28 / 35 / 14 à 0,4 sans ombre reçue → 0,4 avec ombres.
-pub(super) const TRANSMISSION_FEUILLAGE: f32 = 0.4;
-
-/// Carte de feuillage (cartes de feuilles, brins d'herbe) : découpe alpha et double face. Elle reçoit
-/// [`TRANSMISSION_FEUILLAGE`] à l'aplatissement du modèle (`nature_flux`).
-pub(super) fn est_feuillage(m: &StandardMaterial) -> bool {
-    matches!(m.alpha_mode, AlphaMode::Mask(_)) && m.double_sided
 }
 
 /// Densité estimée de toute la carte : somme, par strate, de la densité × surface peinte × densité globale (une

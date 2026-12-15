@@ -6,6 +6,7 @@
 //!   l'emprise de chaque morceau ([`EmpriseTerrain`]).
 //! - Le bâti et le décor (B-05) : pose et géométrie des blocs dans [`bati`], partagées avec l'éditeur, et
 //!   [`McfBatiPlugin`] pour le jeu (blocs, modèles des bâtiments et du décor autour de l'œil du terrain).
+//! - La végétation peinte (N5) : [`McfNaturePlugin`], le même pour l'éditeur et le jeu ([`nature`]).
 
 pub mod bati;
 pub mod budget;
@@ -16,6 +17,7 @@ pub mod instances;
 pub mod lod_auto;
 mod maillage;
 pub mod mipmaps_modeles;
+pub mod nature;
 pub mod revetement;
 mod terrain;
 mod tunnel;
@@ -34,6 +36,10 @@ pub use maillage::{
     morceaux_terrain, recentrer, rect_morceau, tangente, tangente_sol, tangentes_par_uv, teinte_terrain,
 };
 pub use mipmaps_modeles::{DossiersModeles, McfMipmapsModelesPlugin, MipmapsModeles};
+pub use nature::{
+    CatalogueNature, Instantane, McfNaturePlugin, NatureFlux, NatureSet, OeilNature, PlanteNature,
+    ReglagesNature, SourceNature,
+};
 pub use revetement::{
     McfRevetementPlugin, ReglagesRevetement, RevetementJeu, mipmaps, mipmaps_decoupe, tampon_routes,
 };

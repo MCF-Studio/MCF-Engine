@@ -236,7 +236,13 @@ impl Plugin for CalquesPlugin {
 
 /// Remet `RenderLayers` des entités `Calque` : toutes quand `Calques` change, sinon les nouvelles seulement. Ne touche
 /// pas `Visibility` (pilotée par les portées et `VisibilityRange`).
-fn appliquer(calques: Res<Calques>, mut entites: Query<(Ref<Calque>, &mut RenderLayers)>) {
+/// Les plantes de la nature (`mcf_monde::rendu::nature::PlanteNature`, posées hors de l'éditeur) sont du Décor de la
+/// vue 3D.
+fn appliquer(
+    calques: Res<Calques>,
+    mut entites: Query<(Ref<Calque>, &mut RenderLayers)>,
+    mut plantes: Query<(Ref<mcf_monde::rendu::PlanteNature>, &mut RenderLayers), Without<Calque>>,
+) {
     let tout = calques.is_changed();
     for (calque, mut couches) in &mut entites {
         if !tout && !calque.is_added() {
@@ -245,6 +251,12 @@ fn appliquer(calques: Res<Calques>, mut entites: Query<(Ref<Calque>, &mut Render
         let voulu = calques.couches(calque.categorie, calque.couche);
         if *couches != voulu {
             *couches = voulu;
+        }
+    }
+    let voulu = calques.couches(Categorie::Decor, super::COUCHE_3D);
+    for (plante, mut couches) in &mut plantes {
+        if (tout || plante.is_added()) && *couches != voulu {
+            *couches = voulu.clone();
         }
     }
 }
