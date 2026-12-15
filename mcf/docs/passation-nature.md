@@ -24,6 +24,27 @@ pas relancé, remonté à Boss.
 2. Au créneau suivant : build de l'éditeur avec `remote`, captures par le pont distant (skill `mcf-essai-ecran`) :
    pinceau, forêt (campagne), désert, sommet enneigé (`neige`) ; mesure brute images/s et ms GPU.
 3. Reste de l'onglet (§ 12) : vignettes des biomes, outil zone, glisser-déposer d'un modèle dans un biome.
+4. Brouillon « Clients du streaming : végétation » prêt : `mcf/docs/brouillon-streaming-vegetation.md`, envoyé à
+   Engine. `streaming-bati.md` et `mcf_monde::flux` n'existent pas encore sur `main` (15/12 matin).
+
+## Plan des captures (pont distant, outils MCP `mcf-engine`)
+
+Carte : une **copie** de la carte de test dans le bac à sable de la session, jamais la carte d'Aroun ; jamais
+`enregistrer`. Biomes des palettes : `campagne`, `prairie`, `bord_de_route`, `desert`, `montagne`.
+
+1. `etat` → bornes, altitudes min / max. Choisir P1 (plaine), P2 (zone sèche, loin de P1), P3 (sommet, altitude max).
+2. `commande etape {nom: "Nature"}`.
+3. Pinceau : `camera` 3D sur P1, `commande nature {biome: "campagne", centre: P1, rayon_m: 60}`, `capture 3d`.
+4. Forêt 1 km² : 9 coups `nature {biome: "campagne", rayon_m: 300}` sur une grille 3 × 3 au pas de 333 m centrée
+   sur P1 (un disque de 300 m couvre un carré de 333 m). Noter l'heure du 1er coup et de la capture → durée
+   (< 60 s visé). `camera` en hauteur, `capture 3d` et `capture plan`.
+5. Désert : `nature {biome: "desert", centre: P2, rayon_m: 300}`, `camera` sur P2, `capture 3d`.
+6. Sommet enneigé : `neige {altitude_debut_m: altitude max − 150, fondu_m: 60, pente_max: 1.0}`,
+   `nature {biome: "montagne", centre: P3, rayon_m: 300}`, `camera` vers P3, `capture 3d`.
+7. Mesure : `etat` 10 fois (une par seconde) vue 3D sur la forêt, aperçu actif → `image_ms` brut (min, médiane,
+   max) ; images/s = 1000 / image_ms. **Le pont ne donne pas le temps GPU** : le dire tel quel dans le compte rendu
+   (pas de mesure GPU sans un outil en plus).
+8. Fermer l'éditeur par son PID, sans enregistrer.
 Hors Nature : neige dans le jeu (`mcf_monde` revetement.rs) → Engine, après E3.
 
 ## Décisions prises (Aroun délègue, consigne N1)
