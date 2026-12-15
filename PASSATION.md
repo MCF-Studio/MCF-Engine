@@ -1,4 +1,4 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 16 h 30, E3 en cours)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 16 h 45, E3 en cours)
 
 ## RÈGLE PERMANENTE (Boss, 2026-12-15) — plugins du moteur sans rendu ni glTF
 
@@ -9,6 +9,31 @@
 - Cause : 2 pannes le même jour (feux, puis fusion d0f6c2ce7 : `McfBatiPlugin` → `McfFusionPlugin` →
   `Res<Assets<Gltf>>` ; CI prod du jeu rouge, prod-2026-12-15-7). Exemple : `bati.rs`,
   test `appli_minimale_sans_rendu_ni_gltf`.
+
+## 2026-12-15 (16 h 45) — CI prod du jeu rouge : correctif de la fusion POUSSÉ sans compiler
+
+- `810c25501` sur main : `poser_scenes` (fusion.rs) seulement avec `Assets<Gltf>` et `Assets<WorldAsset>` ;
+  test `appli_minimale_sans_rendu_ni_gltf` (bati.rs). Poussé SANS test local, décision de Boss (mémoire prise par
+  l'éditeur d'Aroun). **À faire au prochain créneau** : `cargo test -p mcf_monde --lib appli_minimale` (dans
+  `mcf/`, cible `I:\cargo-cibles\moteur-dev`). Sha envoyé à Boss et à Game (MOTEUR.rev, tag prod-8).
+- Règle dans `CLAUDE.md` du moteur : en attente de l'accord direct d'Aroun (pas sur demande d'une session).
+- Info de Nature (pour E3, plus tard) : ombres d'arbres nettes à 60 m, aucune à 200 m de biais (fin de cascade
+  ou `PorteeOmbres` ?).
+- Worktree `G:\MCF-Engine-wt\fix-fusion` : poussé, supprimable.
+
+## 2026-12-15 (16 h) — C-2026-12-15-E3 : étape 0 PRÉPARÉE sans compiler, attente du créneau (À LIRE EN PREMIER)
+
+- Commit LOCAL `a1daa2b91` (worktree `main-direct`, HEAD détachée, 1 commit devant origin/main, NON poussé :
+  pas encore compilé). `trajet.rs` (feature `trajet`) : `MCF_ESSAI_OMBRES=repartition` = journal
+  `REPARTITION camera <e> vue=… actif=… ordre=… total=… grossier=<entités>/<matériaux> …` toutes les 120 images
+  (catégories : grossier, fin, plan_terrain, plan_courbes, plan_autre, bati, modeles, decor, nature, autre ; classées
+  par marqueur sur l'entité ou un ancêtre, 12 au plus) ; `sans-minicarte` = caméra Plan inactive hors disposition
+  « plan ». Marqueurs `ModeleDecor`, `ChunkNature`, `modeles::ModeleBatiment` passés en `pub(super)`.
+- `I:\cargo-cibles\essai-e3\mesure.ps1` : nouveau paramètre `-Essai "repartition"` (copie d'origine :
+  `mesure.ps1.avant-repartition`). Comparer `repartition` et `repartition,sans-minicarte` (mêmes journaux des deux
+  côtés), phases distinctes (`-Phase e0-avec`, `-Phase e0-sans`).
+- Au créneau : build par `build-profil.sh` (vérifier qu'il active `trajet`), clippy
+  `-p mcf_editor --features remote,trajet -D warnings`, puis les deux mesures, puis push `HEAD:main`.
 
 ## 2026-12-15 (15 h 30) — C-2026-12-15-E3 : spec du terrain lointain ACCORDÉE, attente du créneau (À LIRE EN PREMIER)
 
