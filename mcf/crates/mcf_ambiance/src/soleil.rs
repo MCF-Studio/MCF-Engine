@@ -25,7 +25,8 @@ pub const LUMINANCE_DISQUE: f32 = 40.0;
 /// Intensité du bloom quand le soleil est dans le dos ou couché (lumières vives, reflets).
 pub const HALO_BASE: f32 = 0.05;
 /// Intensité ajoutée au bloom quand la caméra regarde le soleil en face, soleil levé.
-pub const HALO_ECLAT: f32 = 0.10;
+/// 0,10 jusqu'au 2026-12-15 : ciel blanc face au soleil levant (7 h).
+pub const HALO_ECLAT: f32 = 0.06;
 /// Demi-angle (°) du cône d'éblouissement : au-delà de cet écart entre le regard et le soleil, pas d'éclat ajouté.
 pub const CONE_ECLAT_DEG: f32 = 35.0;
 

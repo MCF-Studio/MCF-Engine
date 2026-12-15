@@ -374,9 +374,10 @@ impl Default for ReglagesEtalonnage {
                 p(-6.0, -1.2, 0.0, 0.02, 1.1, 1.12),
                 // Soleil juste couché (18 h 30 d'Aroun) : l'image la plus « chaude », plus sombre et contrastée.
                 p(-2.0, -0.9, 0.05, 0.015, 1.2, 1.12),
-                // Heure dorée.
-                p(3.0, -0.5, 0.06, 0.008, 1.2, 1.1),
-                p(10.0, -0.2, 0.035, 0.0, 1.12, 1.06),
+                // Heure dorée. Lever (7 h) moins brûlé : moins chaud et un peu plus sombre (réglé à l'écran avec
+                // `MCF_ETALONNAGE`, 2026-12-15 ; avant : 3° = −0,5 EV, 0,06 ; 10° = −0,2 EV, 0,035).
+                p(3.0, -0.8, 0.03, 0.006, 1.12, 1.08),
+                p(10.0, -0.35, 0.02, 0.0, 1.08, 1.05),
                 // Jour : à peine plus chaud et plus vif que l'image physique.
                 p(25.0, 0.0, 0.012, 0.0, 1.06, 1.04),
                 p(50.0, 0.0, 0.008, 0.0, 1.05, 1.03),
