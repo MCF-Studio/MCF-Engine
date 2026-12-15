@@ -155,6 +155,10 @@ impl ModeleAFusionner {
 }
 
 /// Fusion des sous-maillages des modèles posés avec [`ModeleAFusionner`].
+///
+/// Hôte sans glTF ni scènes (tests, serveur sans rendu : `MinimalPlugins` + `AssetPlugin`) : la fusion ne tourne
+/// pas, aucun modèle n'est posé, et rien ne panique (Bevy panique sur un `Res` absent ; CI prod du jeu,
+/// 2026-12-15).
 pub struct McfFusionPlugin;
 
 impl Plugin for McfFusionPlugin {
@@ -163,7 +167,11 @@ impl Plugin for McfFusionPlugin {
             .init_resource::<BilanFusion>()
             .init_resource::<ScenesFusionnees>()
             .init_resource::<MateriauxUniques>()
-            .add_systems(Update, poser_scenes);
+            .add_systems(
+                Update,
+                poser_scenes
+                    .run_if(resource_exists::<Assets<Gltf>>.and(resource_exists::<Assets<WorldAsset>>)),
+            );
     }
 }
 

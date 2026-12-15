@@ -1,4 +1,14 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 15 h 30, E3 en cours)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 16 h 30, E3 en cours)
+
+## RÈGLE PERMANENTE (Boss, 2026-12-15) — plugins du moteur sans rendu ni glTF
+
+- Tout plugin du moteur doit tourner **sans panique** dans une appli sans rendu ni glTF (`MinimalPlugins` +
+  `AssetPlugin`, comme les tests du jeu et un serveur). **Un test minimal de ce type est obligatoire** pour chaque
+  plugin. Un système qui lit une ressource d'un plugin facultatif (`Assets<Gltf>`, `Assets<WorldAsset>`, rendu…)
+  prend `Option<Res<…>>` ou `run_if(resource_exists::<…>)` : Bevy 0.20 panique sur un `Res` absent.
+- Cause : 2 pannes le même jour (feux, puis fusion d0f6c2ce7 : `McfBatiPlugin` → `McfFusionPlugin` →
+  `Res<Assets<Gltf>>` ; CI prod du jeu rouge, prod-2026-12-15-7). Exemple : `bati.rs`,
+  test `appli_minimale_sans_rendu_ni_gltf`.
 
 ## 2026-12-15 (15 h 30) — C-2026-12-15-E3 : spec du terrain lointain ACCORDÉE, attente du créneau (À LIRE EN PREMIER)
 

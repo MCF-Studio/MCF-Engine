@@ -1928,4 +1928,73 @@ mod tests {
         assert_eq!(dalle_modele(&b, Some(&a), &t), 4.0);
         assert_eq!(dalle_modele(&b, None, &t), t.hauteur(b.centre()));
     }
+
+    /// Règle du moteur (2026-12-15) : un plugin du moteur tourne sans panique dans une appli sans rendu ni glTF
+    /// (`MinimalPlugins` + `AssetPlugin`), comme les tests du jeu et un serveur. Même appli que le test du jeu
+    /// `bati_en_bloc_dessine_et_visible_sans_textures` : sans caméra ni bibliothèque de modèles, les deux
+    /// bâtiments sont des blocs, et le bâti est prêt.
+    #[test]
+    fn appli_minimale_sans_rendu_ni_gltf() {
+        use std::sync::Arc;
+
+        use mcf_carte::{Carte, Manifeste, Origine};
+
+        use crate::{Monde, Options};
+
+        let mut c = Carte::nouvelle(Manifeste::nouveau("bati", 512.0)).expect("carte");
+        let modele = ModelePose {
+            enseigne: None,
+            fiche: "boite_test".into(),
+            cap_deg: 0.0,
+            tangage_deg: 0.0,
+            roulis_deg: 0.0,
+        };
+        for (x, modele) in [(100.0, None), (140.0, Some(modele))] {
+            let b = Batiment {
+                empreinte: vec![[x, 100.0], [x + 10.0, 100.0], [x + 10.0, 110.0], [x, 110.0]],
+                niveaux: 2,
+                hauteur_niveau_m: 3.0,
+                famille: Famille::Residentiel,
+                origine: Origine::Manuel,
+                verrou: false,
+                affectation: None,
+                modele,
+                decalage_y_m: 0.0,
+                fondation: None,
+            };
+            c.modifier("Poser un bâtiment", |tx| {
+                tx.poser_batiment(Id::nouveau(), b);
+                Ok(())
+            })
+            .expect("bâtiment");
+        }
+        let monde = Monde::depuis_carte(&mut c, &Options::default()).expect("monde");
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Image>()
+            .insert_resource(MondeCharge(Arc::new(monde)))
+            .add_plugins((
+                super::super::McfTerrainPlugin::<MondeCharge>::default(),
+                McfBatiPlugin,
+            ));
+        for _ in 0..10 {
+            app.update();
+            let bati = app.world().resource::<BatiJeu>();
+            if bati.pret() {
+                assert_eq!(bati.nb_blocs(), 2, "les deux bâtiments, modélisé compris");
+                assert_eq!(bati.nb_modeles_bati(), 0, "aucun modèle sans bibliothèque");
+                let parties = app
+                    .world_mut()
+                    .query_filtered::<(), (With<PartieBati>, With<MeshMaterial3d<StandardMaterial>>)>()
+                    .iter(app.world())
+                    .count();
+                assert!(parties > 0, "blocs dessinés");
+                return;
+            }
+        }
+        panic!("bâti pas prêt après 10 images");
+    }
 }
