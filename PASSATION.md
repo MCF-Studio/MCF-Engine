@@ -1,4 +1,4 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 21 h, E7 + E8 préparés sans compiler)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 21 h 15, E7 + E8 POUSSÉS, captures E7 à faire)
 
 ## RÈGLE PERMANENTE (Boss, 2026-12-15) — plugins du moteur sans rendu ni glTF
 
@@ -9,6 +9,26 @@
 - Cause : 2 pannes le même jour (feux, puis fusion d0f6c2ce7 : `McfBatiPlugin` → `McfFusionPlugin` →
   `Res<Assets<Gltf>>` ; CI prod du jeu rouge, prod-2026-12-15-7). Exemple : `bati.rs`,
   test `appli_minimale_sans_rendu_ni_gltf`.
+
+## 2026-12-15 (21 h 15) — C-2026-12-15-E7 + E8 POUSSÉS sur main `488a6aaf4` ; captures E7 À FAIRE (À LIRE EN PREMIER)
+
+- Poussé sur ordre de Boss (choix a) : `6c521234a` [bevy-patch], `f446b6901`, `6eb2c3fdb` (E8), `488a6aaf4`
+  [bevy-patch] (test sans hypothèse sur l'ordre des numéros d'entité : l'assertion `map_camera < camera_3d`
+  échouait, l'ordre des bits d'`Entity` ne suit pas l'ordre de création ; le patch ne dépend pas de cet ordre).
+- Preuves : `cargo test -p bevy_render --lib lod_view_world_position` 2/2 ; `cargo test -p mcf_editor --bins
+  publication` 10/10 (dans `mcf/`, cible `I:\cargo-cibles\moteur-dev`) ; clippy `-p bevy_render` et
+  `-p mcf_editor` sans avertissement dans notre code (2 avertissements amont dans `bevy_ecs`, pas touché).
+  Aucun push réel sur le jeu.
+- Build release des captures (`I:\cargo-cibles\essai-e3\build-profil.sh`, -j 4) ARRÊTÉ par le manque de mémoire
+  à 20 h 52 (1er arrêt). Cargo orphelin arrêté par PID.
+- Exe d'Aroun : PAS par Engine. Le script de Boss `I:\Aa_MCF_Studio\orchestre\publier-maj\` le refait sur
+  origin/main.
+- RESTE (créneau de Boss, après Nature N5 et Game G5) : build release `build-profil.sh` en -j 2 ; captures
+  `essai-ombres-2.ps1` avec une variante `MCF_ESSAI_OMBRES=sans-lod-origine` (à ajouter au tableau
+  `$variantes`), lacet 220 ; avant = `captures\AVANT-bat30-l220.png` (exe sans correctif) ; si bon : issue Bevy
+  (`mcf/docs/amont/bevy-issue-ombres-lod.md`), puis passation.
+- Erreur du jour : test lancé à la fin d'un PID de Nature, sans signal : sa release a été tuée. Attendre le mot
+  « CRÉNEAU » de Boss.
 
 ## 2026-12-15 (21 h) — C-2026-12-15-E8 : « Publier sur le jeu » en commit direct, PRÉPARÉ sans compiler (À LIRE EN PREMIER)
 
