@@ -24,6 +24,8 @@
   puis essai à l'écran (feature `trajet`, `MCF_ESSAI_OMBRES=sans-lod-origine`, avant = main sans patch /
   après = branche) avec captures ; puis fusion rapide sur main, push, exe d'Aroun (patch + curseurs + Nature).
 - Le test unitaire prouve le choix de la position, pas l'ombre à l'écran : la preuve d'ombre = captures.
+- Décision d'Aroun (via Boss, 20 h 40) : correctif dans le fork d'abord ; l'issue Bevy (avec la solution) est
+  publiée SEULEMENT si les captures sans-lod-origine avant / après sont bonnes. Boss envoie le signal après Nature.
 
 ## 2026-12-15 (19 h 50) — curseurs egui sur le thème POUSSÉS, exe d'Aroun refait (À LIRE EN PREMIER)
 
