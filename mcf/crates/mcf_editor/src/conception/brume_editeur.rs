@@ -13,6 +13,14 @@
 //!   `aube`) × facteur de la météo ([`facteur_meteo_brume`] : vent, précipitations). L'heure s'y ajoute dans le
 //!   moteur ([`BrumeDuMatin`] : formation la nuit, dissipation après le lever).
 //!
+//! - [`voile`] pose en Haut, de jour, un voile d'air humide ([`VoileDeJour`]) de [`COTE_VOILE_M`] m autour de la
+//!   caméra 3D quand elle est à moins de [`HAUTEUR_VOILE_MAX_M`] m du sol : la brume du matin se dissipe après le
+//!   lever, le voile garde les rayons du soleil entre les feuilles et les immeubles à toute heure du jour
+//!   (C-2026-12-15-N4, point 3). Densité : [`densite_voile`]. Coût : une 2e marche de rayon (à mesurer).
+//!
+//! La caméra 3D reçoit aussi [`HaloSoleil`] (halo et éblouissement du soleil, bloom réglé par le moteur), en Haut
+//! comme en Bas.
+//!
 //! Une seule boîte (pas de grille) : Bevy marche chaque `FogVolume` à part, et une grande boîte s'assombrit
 //! (piège 1 de `mcf_ambiance::brume`, compensé). La brume n'est éclairée que dans les cascades du soleil (4 km au
 //! plus dans l'éditeur, piège 3) : la nappe y tient.
@@ -22,6 +30,7 @@ use bevy::prelude::*;
 use mcf_ambiance::brume::{self, BrumeDerivante, ProfilBrume};
 use mcf_ambiance::cycle::brume_matin::{BrumeDuMatin, facteur_meteo_brume};
 use mcf_ambiance::qualite::{CameraAmbiance, QualiteAmbiance, SoleilAmbiance};
+use mcf_ambiance::soleil::{HaloSoleil, VoileDeJour};
 use mcf_meteo::EtatMeteo;
 
 use super::Projet;
@@ -43,9 +52,33 @@ const PAS_METEO: f32 = 64.0;
 /// Dérive de la texture (part de la boîte par seconde) : ≈ 1,2 m/s vers l'est, un peu vers le sud.
 const DERIVE_NAPPE: Vec2 = Vec2::new(0.0015, 0.0004);
 
+/// Côté du voile de jour (m), réduit à la taille de la carte si elle est plus petite.
+pub const COTE_VOILE_M: f32 = 400.0;
+/// Hauteur de la boîte du voile (m) : au-dessus des cimes (arbres de 25 à 30 m) et des petits immeubles.
+pub const HAUTEUR_VOILE_M: f32 = 45.0;
+/// Le voile se recentre quand sa place voulue s'éloigne de plus de cette distance de son centre (m, à plat).
+pub const RECENTRAGE_VOILE_M: f32 = 80.0;
+/// Au-dessus de cette hauteur de la caméra sur le sol (m), pas de voile : vu d'avion, la boîte se verrait et les
+/// rayons sous les arbres ne se voient pas.
+pub const HAUTEUR_VOILE_MAX_M: f32 = 120.0;
+/// Densité du voile à la densité relative 1 du panneau : air humide léger (≈ 1/3 de la nappe du matin).
+const DENSITE_VOILE_REFERENCE: f32 = 0.004;
+/// Dérive du voile (part de la boîte par seconde) : ≈ 0,6 m/s, plus lent que la nappe.
+const DERIVE_VOILE: Vec2 = Vec2::new(0.0015, 0.0006);
+
 /// Marque la nappe de brume de l'éditeur.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct NappeEditeur;
+
+/// Marque le voile de jour de l'éditeur.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct VoileEditeur;
+
+/// Densité du voile plein (avant le facteur du soleil, appliqué par le moteur) : densité relative du panneau ×
+/// facteur de la météo, comme [`densite_nappe`].
+pub fn densite_voile(densite_relative: f32, meteo: Option<&EtatMeteo>) -> f32 {
+    densite_nappe(densite_relative, meteo) / DENSITE_NAPPE_REFERENCE * DENSITE_VOILE_REFERENCE
+}
 
 /// Réglage voulu : Haut seulement avec le cycle actif et la case cochée.
 pub fn qualite_voulue(panneau: &PanneauHeure) -> QualiteAmbiance {
@@ -86,7 +119,7 @@ pub fn regler(
     }
     for (entite, vue) in &cameras {
         if *vue == Vue::Perspective {
-            commandes.entity(entite).insert(CameraAmbiance);
+            commandes.entity(entite).insert((CameraAmbiance, HaloSoleil));
         }
     }
     for entite in &soleils {
@@ -98,6 +131,11 @@ pub fn regler(
 /// carte si elle est plus petite), centre le plus près possible de `oeil` sans que la boîte sorte des bornes
 /// `min`..`max` (coins `(x, z)` de la carte). `None` : valeurs non finies ou carte de moins de 1 m.
 pub fn boite_dans_carte(oeil: Vec2, min: Vec2, max: Vec2) -> Option<(Vec2, Vec2)> {
+    boite_dans_carte_de(oeil, min, max, COTE_NAPPE_M)
+}
+
+/// [`boite_dans_carte`] pour une boîte de côté `cote_max` (m).
+fn boite_dans_carte_de(oeil: Vec2, min: Vec2, max: Vec2, cote_max: f32) -> Option<(Vec2, Vec2)> {
     if !(oeil.is_finite() && min.is_finite() && max.is_finite()) {
         return None;
     }
@@ -105,7 +143,7 @@ pub fn boite_dans_carte(oeil: Vec2, min: Vec2, max: Vec2) -> Option<(Vec2, Vec2)
     if etendue.x < 1.0 || etendue.y < 1.0 {
         return None;
     }
-    let cote = etendue.min(Vec2::splat(COTE_NAPPE_M));
+    let cote = etendue.min(Vec2::splat(cote_max));
     let demi = 0.5 * cote;
     Some((oeil.clamp(min + demi, max - demi), cote))
 }
@@ -229,6 +267,98 @@ pub fn nappe(
     ));
 }
 
+/// Pose, déplace ou retire le voile de jour selon le réglage, la caméra 3D (hauteur sur le sol), la carte, le
+/// panneau et la météo. Le moteur ([`VoileDeJour`]) applique le facteur du soleil et retire le `FogVolume` la nuit.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub fn voile(
+    mut commandes: Commands,
+    qualite: Option<Res<QualiteAmbiance>>,
+    panneau: Res<PanneauHeure>,
+    meteo: Option<Res<EtatMeteo>>,
+    mut projet: ResMut<Projet>,
+    mut images: ResMut<Assets<Image>>,
+    cameras: Query<(&GlobalTransform, &Vue)>,
+    mut voiles: Query<(Entity, &mut Transform, &mut VoileDeJour, Option<&mut FogVolume>), With<VoileEditeur>>,
+    mut texture: Local<Option<Handle<Image>>>,
+) {
+    let oeil = cameras
+        .iter()
+        .find(|(_, vue)| **vue == Vue::Perspective)
+        .map(|(t, _)| t.translation());
+    // Lire le terrain dérivé ne modifie pas le projet.
+    let projet = projet.bypass_change_detection();
+    let place = match oeil {
+        _ if !qualite.is_some_and(|q| q.brume()) => None,
+        None => return,
+        Some(o) if o.y - sol_sous(projet, o.xz()) > HAUTEUR_VOILE_MAX_M => None,
+        Some(o) => {
+            let (a, b) = projet.carte.manifeste.bornes();
+            boite_dans_carte_de(
+                o.xz(),
+                Vec2::new(a[0] as f32, a[1] as f32),
+                Vec2::new(b[0] as f32, b[1] as f32),
+                COTE_VOILE_M,
+            )
+        }
+    };
+    let Some((cible, cote)) = place else {
+        for (entite, ..) in &voiles {
+            commandes.entity(entite).despawn();
+        }
+        return;
+    };
+    let densite = densite_voile(panneau.densite_brume, meteo.as_deref());
+    let hauteur_centre = |sol: f32| sol + 0.5 * HAUTEUR_VOILE_M - ENFOUISSEMENT_M;
+    if let Some((entite, mut transform, mut v, volume)) = voiles.iter_mut().next() {
+        if (transform.scale.xz() - cote).abs().max_element() > 0.5 {
+            commandes.entity(entite).despawn();
+            return;
+        }
+        if v.volume.density_factor != densite {
+            v.volume.density_factor = densite;
+        }
+        let centre = transform.translation.xz();
+        if centre.distance(cible) <= RECENTRAGE_VOILE_M {
+            return;
+        }
+        // Même méthode que la nappe : le décalage de la texture garde le voile au même endroit du monde.
+        let saut = cible - centre;
+        transform.translation = Vec3::new(cible.x, hauteur_centre(sol_sous(projet, cible)), cible.y);
+        v.volume.density_texture_offset = decalage_apres_saut(v.volume.density_texture_offset, saut, cote);
+        if let Some(mut f) = volume {
+            f.density_texture_offset = decalage_apres_saut(f.density_texture_offset, saut, cote);
+        }
+        return;
+    }
+    let texture = texture
+        .get_or_insert_with(|| brume::texture_densite(&mut images, &ProfilBrume::air_humide()))
+        .clone();
+    commandes.spawn((
+        Name::new("Voile de jour (éditeur)"),
+        VoileEditeur,
+        Transform {
+            translation: Vec3::new(cible.x, hauteur_centre(sol_sous(projet, cible)), cible.y),
+            rotation: Quat::IDENTITY,
+            scale: Vec3::new(cote.x, HAUTEUR_VOILE_M, cote.y),
+        },
+        BrumeDerivante {
+            vitesse: DERIVE_VOILE,
+        },
+        VoileDeJour {
+            // Air humide : diffuse vers l'avant (rayons en contre-jour), absorbe peu.
+            volume: FogVolume {
+                density_factor: densite,
+                density_texture: Some(texture),
+                absorption: 0.02,
+                scattering: 0.30,
+                scattering_asymmetry: 0.7,
+                ..default()
+            },
+            compensation: Some(0.8),
+        },
+    ));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,6 +439,21 @@ mod tests {
     }
 
     #[test]
+    fn voile_plus_leger_que_la_nappe() {
+        assert_eq!(densite_voile(1.0, None), DENSITE_VOILE_REFERENCE);
+        assert!(densite_voile(1.0, None) < densite_nappe(1.0, None));
+        assert_eq!(densite_voile(f32::NAN, None), 0.0);
+        let (_, cote) = boite_dans_carte_de(
+            Vec2::ZERO,
+            Vec2::splat(-2000.0),
+            Vec2::splat(2000.0),
+            COTE_VOILE_M,
+        )
+        .expect("boîte");
+        assert_eq!(cote, Vec2::splat(COTE_VOILE_M));
+    }
+
+    #[test]
     fn regler_marque_la_camera_3d_et_le_soleil() {
         let mut app = App::new();
         app.init_resource::<PanneauHeure>().add_systems(Update, regler);
@@ -318,6 +463,7 @@ mod tests {
         app.update();
         assert_eq!(*app.world().resource::<QualiteAmbiance>(), QualiteAmbiance::Bas);
         assert!(app.world().get::<CameraAmbiance>(camera).is_some());
+        assert!(app.world().get::<HaloSoleil>(camera).is_some());
         assert!(app.world().get::<CameraAmbiance>(plan).is_none());
         assert!(app.world().get::<SoleilAmbiance>(soleil).is_some());
         {

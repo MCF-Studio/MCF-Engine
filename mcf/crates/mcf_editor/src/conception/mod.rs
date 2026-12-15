@@ -797,6 +797,14 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         OnEnter(crate::moteur::Module::Carte),
         (notifications::bienvenue, preparer).in_set(crate::moteur::Preparation::Principale),
     )
+    // Voile de jour (rayons du soleil dans la brume, C-2026-12-15-N4 point 3) : après le réglage de la qualité
+    // (`heure::HeurePlugin`).
+    .add_systems(
+        Update,
+        brume_editeur::voile
+            .after(brume_editeur::nappe)
+            .in_set(crate::moteur::CARTE),
+    )
     .add_systems(
         EguiPrimaryContextPass,
         (

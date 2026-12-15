@@ -32,6 +32,9 @@ struct Algue {
 struct SousMarin {
     brouillard: Option<DistanceFog>,
     bloom: Option<Bloom>,
+    /// La caméra avait le halo du soleil (`mcf_ambiance::soleil::HaloSoleil`, qui règle son `Bloom`) : retiré sous
+    /// l'eau, rendu à la sortie.
+    halo: bool,
     profondeur: i32,
 }
 
@@ -429,11 +432,12 @@ fn ambiance(
             Option<&DistanceFog>,
             Option<&Bloom>,
             Option<&SousMarin>,
+            Has<mcf_ambiance::soleil::HaloSoleil>,
         ),
         (With<mcf_meteo::CameraMeteo>, With<super::camera::Vue>),
     >,
 ) {
-    for (e, tr, fog, bloom, ancien) in &cameras {
+    for (e, tr, fog, bloom, ancien, halo) in &cameras {
         let mut profondeur = projet
             .carte
             .manifeste
@@ -462,21 +466,25 @@ fn ambiance(
             let sauvegarde = SousMarin {
                 brouillard: ancien.map_or_else(|| fog.cloned(), |a| a.brouillard.clone()),
                 bloom: ancien.map_or_else(|| bloom.cloned(), |a| a.bloom.clone()),
+                halo: ancien.map_or(halo, |a| a.halo),
                 profondeur: pas,
             };
             let facteur = ops::exp(-profondeur * 0.025).max(0.2);
-            commands.entity(e).insert((
-                sauvegarde,
-                DistanceFog {
-                    color: Color::srgb(0.025 * facteur, 0.22 * facteur, 0.24 * facteur),
-                    falloff: FogFalloff::Exponential { density: 0.045 },
-                    ..default()
-                },
-                Bloom {
-                    intensity: 0.08,
-                    ..Bloom::NATURAL
-                },
-            ));
+            commands
+                .entity(e)
+                .remove::<mcf_ambiance::soleil::HaloSoleil>()
+                .insert((
+                    sauvegarde,
+                    DistanceFog {
+                        color: Color::srgb(0.025 * facteur, 0.22 * facteur, 0.24 * facteur),
+                        falloff: FogFalloff::Exponential { density: 0.045 },
+                        ..default()
+                    },
+                    Bloom {
+                        intensity: 0.08,
+                        ..Bloom::NATURAL
+                    },
+                ));
         } else if let Some(a) = ancien {
             let mut ec = commands.entity(e);
             ec.remove::<SousMarin>();
@@ -489,6 +497,9 @@ fn ambiance(
                 ec.insert(b.clone());
             } else {
                 ec.remove::<Bloom>();
+            }
+            if a.halo {
+                ec.insert(mcf_ambiance::soleil::HaloSoleil);
             }
         }
     }
