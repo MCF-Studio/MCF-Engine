@@ -1,0 +1,1363 @@
+{
+ "format": "mcfbiomes",
+ "version": 1,
+ "biomes": {
+  "campagne": {
+   "nom": "Campagne / forêt",
+   "vignette": "rtl_chene",
+   "arret_neige": true,
+   "strates": [
+    {
+     "couche": "foret",
+     "densite_ha": 240.0,
+     "bosquets": {
+      "echelle_m": 120.0,
+      "clairieres": 0.3,
+      "densite_clairiere": 0.12
+     },
+     "plantes": [
+      {
+       "modele": "rtl_chene",
+       "sorte": "arbre",
+       "poids": 5,
+       "echelle": [
+        0.85,
+        1.15
+       ],
+       "pente_max": 0.9,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 7.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 0.45
+        }
+       },
+       "distance_m": 1500.0
+      },
+      {
+       "modele": "rtl_chene_vieux",
+       "sorte": "arbre",
+       "poids": 1,
+       "echelle": [
+        0.85,
+        1.1
+       ],
+       "pente_max": 0.9,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 12.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 0.7
+        }
+       },
+       "distance_m": 1500.0
+      },
+      {
+       "modele": "rtl_chene_jeune",
+       "sorte": "arbre",
+       "poids": 3,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 0.9,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 4.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 0.2
+        }
+       },
+       "distance_m": 1500.0
+      },
+      {
+       "modele": "rtl_chene_automne",
+       "sorte": "arbre",
+       "poids": 1.5,
+       "echelle": [
+        0.85,
+        1.15
+       ],
+       "pente_max": 0.9,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 7.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 0.45
+        }
+       },
+       "distance_m": 1500.0
+      },
+      {
+       "modele": "rtl_feuillu",
+       "sorte": "arbre",
+       "poids": 3,
+       "echelle": [
+        0.85,
+        1.15
+       ],
+       "pente_max": 0.9,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 6.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 0.35
+        }
+       },
+       "distance_m": 1500.0
+      },
+      {
+       "modele": "rtl_peuplier",
+       "sorte": "arbre",
+       "poids": 1,
+       "echelle": [
+        0.85,
+        1.15
+       ],
+       "pente_max": 0.6,
+       "altitude_m": [
+        0.0,
+        900.0
+       ],
+       "espacement_m": 5.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 0.35
+        }
+       },
+       "distance_m": 1500.0
+      },
+      {
+       "modele": "rtl_epicea",
+       "sorte": "arbre",
+       "poids": 1.5,
+       "echelle": [
+        0.85,
+        1.15
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        300.0,
+        2500.0
+       ],
+       "espacement_m": 5.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 0.35
+        }
+       },
+       "distance_m": 1500.0
+      }
+     ]
+    },
+    {
+     "couche": "maquis",
+     "densite_ha": 260.0,
+     "bosquets": {
+      "echelle_m": 60.0,
+      "clairieres": 0.25,
+      "densite_clairiere": 0.3
+     },
+     "plantes": [
+      {
+       "modele": "rtl_troene",
+       "sorte": "arbuste",
+       "poids": 2,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 2.5,
+       "collision": "ralentit",
+       "distance_m": 400.0
+      },
+      {
+       "modele": "rtl_fourre",
+       "sorte": "arbuste",
+       "poids": 1.5,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 3.5,
+       "collision": "ralentit",
+       "distance_m": 400.0
+      },
+      {
+       "modele": "rtl_buisson_bas",
+       "sorte": "arbuste",
+       "poids": 2,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.8,
+       "collision": "ralentit",
+       "distance_m": 400.0
+      },
+      {
+       "modele": "rtl_fougere",
+       "sorte": "herbe",
+       "poids": 3,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.2,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.4,
+       "collision": "aucune",
+       "distance_m": 120.0
+      },
+      {
+       "modele": "rtl_fougere_basse",
+       "sorte": "herbe",
+       "poids": 3,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.2,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.0,
+       "collision": "aucune",
+       "distance_m": 120.0
+      },
+      {
+       "modele": "rtl_pierre",
+       "sorte": "arbuste",
+       "poids": 0.5,
+       "echelle": [
+        0.7,
+        1.4
+       ],
+       "pente_max": 2.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.5,
+       "collision": "aucune",
+       "distance_m": 400.0
+      }
+     ]
+    },
+    {
+     "couche": "herbe",
+     "densite_ha": 900.0,
+     "bosquets": {
+      "echelle_m": 30.0,
+      "clairieres": 0.2,
+      "densite_clairiere": 0.4
+     },
+     "plantes": [
+      {
+       "modele": "rtl_graminees",
+       "sorte": "herbe",
+       "poids": 4,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.4,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 0.9,
+       "collision": "aucune",
+       "distance_m": 70.0
+      },
+      {
+       "modele": "rtl_herbe_verte",
+       "sorte": "herbe",
+       "poids": 4,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.4,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 0.8,
+       "collision": "aucune",
+       "distance_m": 70.0
+      },
+      {
+       "modele": "rtl_touffe",
+       "sorte": "herbe",
+       "poids": 3,
+       "echelle": [
+        0.8,
+        1.3
+       ],
+       "pente_max": 1.4,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 0.6,
+       "collision": "aucune",
+       "distance_m": 70.0
+      },
+      {
+       "modele": "rtl_prairie_large",
+       "sorte": "herbe",
+       "poids": 2,
+       "echelle": [
+        0.9,
+        1.1
+       ],
+       "pente_max": 1.2,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.4,
+       "collision": "aucune",
+       "distance_m": 70.0
+      }
+     ]
+    }
+   ]
+  },
+  "prairie": {
+   "nom": "Prairie",
+   "vignette": "rtl_prairie_large",
+   "arret_neige": true,
+   "strates": [
+    {
+     "couche": "foret",
+     "densite_ha": 3.0,
+     "bosquets": {
+      "echelle_m": 200.0,
+      "clairieres": 0.5,
+      "densite_clairiere": 0.0
+     },
+     "plantes": [
+      {
+       "modele": "rtl_chene_vieux",
+       "sorte": "arbre",
+       "poids": 2,
+       "echelle": [
+        0.85,
+        1.1
+       ],
+       "pente_max": 0.9,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 20.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 0.7
+        }
+       },
+       "distance_m": 1500.0
+      },
+      {
+       "modele": "rtl_feuillu",
+       "sorte": "arbre",
+       "poids": 1,
+       "echelle": [
+        0.85,
+        1.15
+       ],
+       "pente_max": 0.9,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 15.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 0.35
+        }
+       },
+       "distance_m": 1500.0
+      }
+     ]
+    },
+    {
+     "couche": "maquis",
+     "densite_ha": 25.0,
+     "bosquets": {
+      "echelle_m": 80.0,
+      "clairieres": 0.5,
+      "densite_clairiere": 0.1
+     },
+     "plantes": [
+      {
+       "modele": "rtl_buisson_bas",
+       "sorte": "arbuste",
+       "poids": 2,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 3.0,
+       "collision": "ralentit",
+       "distance_m": 400.0
+      },
+      {
+       "modele": "rtl_troene",
+       "sorte": "arbuste",
+       "poids": 1,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 3.0,
+       "collision": "ralentit",
+       "distance_m": 400.0
+      }
+     ]
+    },
+    {
+     "couche": "herbe",
+     "densite_ha": 1400.0,
+     "bosquets": {
+      "echelle_m": 25.0,
+      "clairieres": 0.15,
+      "densite_clairiere": 0.5
+     },
+     "plantes": [
+      {
+       "modele": "rtl_graminees",
+       "sorte": "herbe",
+       "poids": 4,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.4,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 0.9,
+       "collision": "aucune",
+       "distance_m": 70.0
+      },
+      {
+       "modele": "rtl_herbe_verte",
+       "sorte": "herbe",
+       "poids": 4,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.4,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 0.8,
+       "collision": "aucune",
+       "distance_m": 70.0
+      },
+      {
+       "modele": "rtl_touffe",
+       "sorte": "herbe",
+       "poids": 3,
+       "echelle": [
+        0.8,
+        1.3
+       ],
+       "pente_max": 1.4,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 0.6,
+       "collision": "aucune",
+       "distance_m": 70.0
+      },
+      {
+       "modele": "rtl_prairie_large",
+       "sorte": "herbe",
+       "poids": 2,
+       "echelle": [
+        0.9,
+        1.1
+       ],
+       "pente_max": 1.2,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.4,
+       "collision": "aucune",
+       "distance_m": 70.0
+      },
+      {
+       "modele": "rtl_marguerites",
+       "sorte": "herbe",
+       "poids": 1,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.2,
+       "collision": "aucune",
+       "distance_m": 120.0
+      },
+      {
+       "modele": "rtl_coquelicots",
+       "sorte": "herbe",
+       "poids": 1,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.2,
+       "collision": "aucune",
+       "distance_m": 120.0
+      },
+      {
+       "modele": "rtl_bleuets",
+       "sorte": "herbe",
+       "poids": 1,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.2,
+       "collision": "aucune",
+       "distance_m": 120.0
+      },
+      {
+       "modele": "rtl_boutons_or",
+       "sorte": "herbe",
+       "poids": 1,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.0,
+       "collision": "aucune",
+       "distance_m": 120.0
+      },
+      {
+       "modele": "rtl_mauves",
+       "sorte": "herbe",
+       "poids": 0.6,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.2,
+       "collision": "aucune",
+       "distance_m": 120.0
+      }
+     ]
+    }
+   ]
+  },
+  "bord_de_route": {
+   "nom": "Bord de route",
+   "vignette": "rtl_herbe_seche",
+   "arret_neige": true,
+   "strates": [
+    {
+     "couche": "maquis",
+     "densite_ha": 40.0,
+     "bosquets": {
+      "echelle_m": 40.0,
+      "clairieres": 0.4,
+      "densite_clairiere": 0.1
+     },
+     "plantes": [
+      {
+       "modele": "rtl_buisson_roux",
+       "sorte": "arbuste",
+       "poids": 2,
+       "echelle": [
+        0.7,
+        1.1
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 2.5,
+       "collision": "ralentit",
+       "distance_m": 400.0
+      },
+      {
+       "modele": "rtl_buisson_bas",
+       "sorte": "arbuste",
+       "poids": 2,
+       "echelle": [
+        0.7,
+        1.1
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 2.0,
+       "collision": "ralentit",
+       "distance_m": 400.0
+      },
+      {
+       "modele": "rtl_pierre",
+       "sorte": "arbuste",
+       "poids": 1,
+       "echelle": [
+        0.6,
+        1.2
+       ],
+       "pente_max": 2.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.5,
+       "collision": "aucune",
+       "distance_m": 400.0
+      }
+     ]
+    },
+    {
+     "couche": "herbe",
+     "densite_ha": 1100.0,
+     "bosquets": {
+      "echelle_m": 20.0,
+      "clairieres": 0.2,
+      "densite_clairiere": 0.4
+     },
+     "plantes": [
+      {
+       "modele": "rtl_herbe_seche",
+       "sorte": "herbe",
+       "poids": 4,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.4,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 0.8,
+       "collision": "aucune",
+       "distance_m": 70.0
+      },
+      {
+       "modele": "rtl_graminees",
+       "sorte": "herbe",
+       "poids": 3,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.4,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 0.9,
+       "collision": "aucune",
+       "distance_m": 70.0
+      },
+      {
+       "modele": "rtl_touffe",
+       "sorte": "herbe",
+       "poids": 2,
+       "echelle": [
+        0.8,
+        1.3
+       ],
+       "pente_max": 1.4,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 0.6,
+       "collision": "aucune",
+       "distance_m": 70.0
+      },
+      {
+       "modele": "rtl_coquelicots",
+       "sorte": "herbe",
+       "poids": 0.6,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.2,
+       "collision": "aucune",
+       "distance_m": 120.0
+      },
+      {
+       "modele": "rtl_mauves",
+       "sorte": "herbe",
+       "poids": 0.4,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.2,
+       "collision": "aucune",
+       "distance_m": 120.0
+      }
+     ]
+    }
+   ]
+  },
+  "desert": {
+   "nom": "Désert",
+   "vignette": "rtl_saguaro",
+   "arret_neige": true,
+   "strates": [
+    {
+     "couche": "foret",
+     "densite_ha": 12.0,
+     "bosquets": {
+      "echelle_m": 150.0,
+      "clairieres": 0.4,
+      "densite_clairiere": 0.2
+     },
+     "plantes": [
+      {
+       "modele": "rtl_saguaro",
+       "sorte": "arbre",
+       "poids": 3,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 0.8,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 9.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 0.35
+        }
+       },
+       "distance_m": 1500.0
+      },
+      {
+       "modele": "rtl_cierge",
+       "sorte": "arbre",
+       "poids": 2,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 0.8,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 4.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 0.15
+        }
+       },
+       "distance_m": 400.0
+      },
+      {
+       "modele": "rtl_arbre_sec",
+       "sorte": "arbre",
+       "poids": 1.5,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 0.8,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 10.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 0.2
+        }
+       },
+       "distance_m": 1500.0
+      },
+      {
+       "modele": "rtl_palmier_bas",
+       "sorte": "arbre",
+       "poids": 0.4,
+       "echelle": [
+        0.85,
+        1.15
+       ],
+       "pente_max": 0.4,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 8.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 0.25
+        }
+       },
+       "distance_m": 1500.0
+      },
+      {
+       "modele": "rtl_cheminee",
+       "sorte": "arbuste",
+       "poids": 0.15,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 0.6,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 25.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 2.2
+        }
+       },
+       "distance_m": 1500.0
+      }
+     ]
+    },
+    {
+     "couche": "maquis",
+     "densite_ha": 80.0,
+     "bosquets": {
+      "echelle_m": 60.0,
+      "clairieres": 0.35,
+      "densite_clairiere": 0.2
+     },
+     "plantes": [
+      {
+       "modele": "rtl_agave",
+       "sorte": "arbuste",
+       "poids": 2,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 2.5,
+       "collision": "ralentit",
+       "distance_m": 400.0
+      },
+      {
+       "modele": "rtl_agaves",
+       "sorte": "arbuste",
+       "poids": 1,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 3.0,
+       "collision": "ralentit",
+       "distance_m": 400.0
+      },
+      {
+       "modele": "rtl_opuntia",
+       "sorte": "arbuste",
+       "poids": 1.5,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 2.0,
+       "collision": "ralentit",
+       "distance_m": 400.0
+      },
+      {
+       "modele": "rtl_armoise",
+       "sorte": "arbuste",
+       "poids": 3,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 2.2,
+       "collision": "ralentit",
+       "distance_m": 400.0
+      },
+      {
+       "modele": "rtl_broussaille",
+       "sorte": "arbuste",
+       "poids": 2,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.6,
+       "collision": "ralentit",
+       "distance_m": 400.0
+      },
+      {
+       "modele": "rtl_gres",
+       "sorte": "arbuste",
+       "poids": 0.6,
+       "echelle": [
+        0.6,
+        1.3
+       ],
+       "pente_max": 2.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 4.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 1.0
+        }
+       },
+       "distance_m": 400.0
+      },
+      {
+       "modele": "rtl_cailloux",
+       "sorte": "arbuste",
+       "poids": 1,
+       "echelle": [
+        0.7,
+        1.3
+       ],
+       "pente_max": 2.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 3.0,
+       "collision": "aucune",
+       "distance_m": 400.0
+      }
+     ]
+    },
+    {
+     "couche": "herbe",
+     "densite_ha": 250.0,
+     "bosquets": {
+      "echelle_m": 40.0,
+      "clairieres": 0.35,
+      "densite_clairiere": 0.2
+     },
+     "plantes": [
+      {
+       "modele": "rtl_stipe",
+       "sorte": "herbe",
+       "poids": 3,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.4,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.0,
+       "collision": "aucune",
+       "distance_m": 70.0
+      },
+      {
+       "modele": "rtl_immortelles",
+       "sorte": "herbe",
+       "poids": 1,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.2,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.2,
+       "collision": "aucune",
+       "distance_m": 120.0
+      },
+      {
+       "modele": "rtl_herbe_seche",
+       "sorte": "herbe",
+       "poids": 1,
+       "echelle": [
+        0.6,
+        1.0
+       ],
+       "pente_max": 1.4,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.0,
+       "collision": "aucune",
+       "distance_m": 70.0
+      }
+     ]
+    }
+   ]
+  },
+  "montagne": {
+   "nom": "Neige / montagne",
+   "vignette": "rtl_sapin_blanc",
+   "arret_neige": false,
+   "strates": [
+    {
+     "couche": "foret",
+     "densite_ha": 200.0,
+     "bosquets": {
+      "echelle_m": 100.0,
+      "clairieres": 0.35,
+      "densite_clairiere": 0.1
+     },
+     "plantes": [
+      {
+       "modele": "rtl_sapin_blanc",
+       "sorte": "arbre",
+       "poids": 4,
+       "echelle": [
+        0.85,
+        1.15
+       ],
+       "pente_max": 1.1,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 6.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 0.4
+        }
+       },
+       "distance_m": 1500.0
+      },
+      {
+       "modele": "rtl_sapin_trapu",
+       "sorte": "arbre",
+       "poids": 3,
+       "echelle": [
+        0.85,
+        1.15
+       ],
+       "pente_max": 1.1,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 6.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 0.4
+        }
+       },
+       "distance_m": 1500.0
+      },
+      {
+       "modele": "rtl_sapin_nain",
+       "sorte": "arbre",
+       "poids": 2,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.2,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 3.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 0.15
+        }
+       },
+       "distance_m": 1500.0
+      },
+      {
+       "modele": "rtl_meleze_sec",
+       "sorte": "arbre",
+       "poids": 1,
+       "echelle": [
+        0.85,
+        1.15
+       ],
+       "pente_max": 1.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 6.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 0.3
+        }
+       },
+       "distance_m": 1500.0
+      }
+     ]
+    },
+    {
+     "couche": "maquis",
+     "densite_ha": 60.0,
+     "bosquets": {
+      "echelle_m": 60.0,
+      "clairieres": 0.3,
+      "densite_clairiere": 0.2
+     },
+     "plantes": [
+      {
+       "modele": "rtl_genevrier",
+       "sorte": "arbuste",
+       "poids": 3,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.2,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 2.5,
+       "collision": "ralentit",
+       "distance_m": 400.0
+      },
+      {
+       "modele": "rtl_saule_nain",
+       "sorte": "arbuste",
+       "poids": 2,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.2,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 2.0,
+       "collision": "ralentit",
+       "distance_m": 400.0
+      },
+      {
+       "modele": "rtl_granite_neige",
+       "sorte": "arbuste",
+       "poids": 0.6,
+       "echelle": [
+        0.6,
+        1.3
+       ],
+       "pente_max": 3.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 6.0,
+       "collision": {
+        "tronc": {
+         "rayon_m": 1.3
+        }
+       },
+       "distance_m": 1500.0
+      },
+      {
+       "modele": "rtl_pierres_neige",
+       "sorte": "arbuste",
+       "poids": 1,
+       "echelle": [
+        0.7,
+        1.3
+       ],
+       "pente_max": 3.0,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 3.0,
+       "collision": "aucune",
+       "distance_m": 400.0
+      },
+      {
+       "modele": "rtl_congere",
+       "sorte": "arbuste",
+       "poids": 0.4,
+       "echelle": [
+        0.7,
+        1.3
+       ],
+       "pente_max": 0.6,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 10.0,
+       "collision": "aucune",
+       "distance_m": 400.0
+      }
+     ]
+    },
+    {
+     "couche": "herbe",
+     "densite_ha": 400.0,
+     "bosquets": {
+      "echelle_m": 30.0,
+      "clairieres": 0.3,
+      "densite_clairiere": 0.3
+     },
+     "plantes": [
+      {
+       "modele": "rtl_carex",
+       "sorte": "herbe",
+       "poids": 3,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.4,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 0.8,
+       "collision": "aucune",
+       "distance_m": 70.0
+      },
+      {
+       "modele": "rtl_saxifrages",
+       "sorte": "herbe",
+       "poids": 1,
+       "echelle": [
+        0.8,
+        1.2
+       ],
+       "pente_max": 1.4,
+       "altitude_m": [
+        0.0,
+        2500.0
+       ],
+       "espacement_m": 1.0,
+       "collision": "aucune",
+       "distance_m": 120.0
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

@@ -6,8 +6,10 @@
 //! seule, en parallèle, et donne le même résultat sur l'éditeur, le client et le serveur.
 
 use crate::bruit::bosquets;
+use crate::densite::CoucheDensite;
 use crate::geometrie::Boite;
 use crate::hachage::{Alea, combiner};
+use crate::neige::NeigeAltitude;
 use crate::obstacles::{Obstacles, ObstaclesLocaux, Terrain};
 use crate::pinceau::{PinceauDensite, Pinceaux};
 use crate::prereglage::{Espece, Prereglage, Sorte};
@@ -122,9 +124,55 @@ impl Candidat {
     }
 }
 
-/// Générateur d'une zone : zone + préréglage + obstacles + terrain.
+/// Où pousse la végétation : une zone polygonale (V1, V2) ou une image de densité peinte (biome, N1).
+enum Emprise<'a> {
+    Zone(&'a Zone),
+    Peinte {
+        id: u32,
+        graine: u64,
+        densite: f32,
+        couche: &'a CoucheDensite,
+        boite: Boite,
+    },
+}
+
+impl Emprise<'_> {
+    fn id(&self) -> u32 {
+        match self {
+            Emprise::Zone(z) => z.id,
+            Emprise::Peinte { id, .. } => *id,
+        }
+    }
+    fn graine(&self) -> u64 {
+        match self {
+            Emprise::Zone(z) => z.graine,
+            Emprise::Peinte { graine, .. } => *graine,
+        }
+    }
+    fn densite(&self) -> f32 {
+        match self {
+            Emprise::Zone(z) => z.densite,
+            Emprise::Peinte { densite, .. } => *densite,
+        }
+    }
+    fn boite(&self) -> Boite {
+        match self {
+            Emprise::Zone(z) => z.polygone.boite(),
+            Emprise::Peinte { boite, .. } => *boite,
+        }
+    }
+    /// La cellule peut-elle porter des tirages ?
+    fn touche(&self, c: Cellule) -> bool {
+        match self {
+            Emprise::Zone(z) => z.polygone.boite().recoupe(&c.boite()),
+            Emprise::Peinte { couche, .. } => couche.touche(c),
+        }
+    }
+}
+
+/// Générateur d'une zone ou d'une strate de biome peinte : emprise + préréglage + obstacles + terrain.
 pub struct Generateur<'a> {
-    zone: &'a Zone,
+    zone: Emprise<'a>,
     prereglage: &'a Prereglage,
     obstacles: &'a Obstacles,
     terrain: &'a dyn Terrain,
@@ -133,6 +181,7 @@ pub struct Generateur<'a> {
     tirages_par_cellule: u32,
     espacement_max_cm: i32,
     graine_bosquets: u64,
+    neige: Option<NeigeAltitude>,
 }
 
 impl<'a> Generateur<'a> {
@@ -143,8 +192,49 @@ impl<'a> Generateur<'a> {
         obstacles: &'a Obstacles,
         terrain: &'a dyn Terrain,
     ) -> Result<Self, ErreurVegetation> {
+        Self::avec_emprise(Emprise::Zone(zone), prereglage, obstacles, terrain)
+    }
+
+    /// Prépare la génération d'une strate de biome peinte : la densité suit l'image `couche` (0 à 1) multipliée par
+    /// `densite` (0 à 1). `id` entre dans l'identifiant des instances (voir [`crate::biome::id_strate`]).
+    pub fn peint(
+        id: u32,
+        graine: u64,
+        densite: f32,
+        couche: &'a CoucheDensite,
+        prereglage: &'a Prereglage,
+        obstacles: &'a Obstacles,
+        terrain: &'a dyn Terrain,
+    ) -> Result<Self, ErreurVegetation> {
+        if !(densite.is_finite() && (0.0..=1.0).contains(&densite)) {
+            return Err(ErreurVegetation::Parametre {
+                champ: "densite",
+                valeur: densite,
+            });
+        }
+        let boite = couche.boite().unwrap_or(Boite {
+            min: [0.0, 0.0],
+            max: [0.0, 0.0],
+        });
+        let emprise = Emprise::Peinte {
+            id,
+            graine,
+            densite,
+            couche,
+            boite,
+        };
+        Self::avec_emprise(emprise, prereglage, obstacles, terrain)
+    }
+
+    fn avec_emprise(
+        zone: Emprise<'a>,
+        prereglage: &'a Prereglage,
+        obstacles: &'a Obstacles,
+        terrain: &'a dyn Terrain,
+    ) -> Result<Self, ErreurVegetation> {
         prereglage.valider()?;
-        let tirages = (prereglage.densite_ha * zone.densite * SURFACE_CELLULE_HA).ceil() as u32;
+        let tirages = (prereglage.densite_ha * zone.densite() * SURFACE_CELLULE_HA).ceil() as u32;
+        let graine = zone.graine();
         Ok(Self {
             zone,
             prereglage,
@@ -153,8 +243,15 @@ impl<'a> Generateur<'a> {
             pinceaux: Vec::new(),
             tirages_par_cellule: tirages.min(MAX_INSTANCES_CELLULE as u32),
             espacement_max_cm: (prereglage.espacement_max_m() * 100.0).round() as i32,
-            graine_bosquets: combiner(zone.graine, 0x0B05_CE75),
+            graine_bosquets: combiner(graine, 0x0B05_CE75),
+            neige: None,
         })
+    }
+
+    /// Neige d'altitude : les plantes s'arrêtent sous la neige (biome réglé « s'arrête sous la neige »).
+    pub fn avec_neige(mut self, neige: Option<NeigeAltitude>) -> Self {
+        self.neige = neige;
+        self
     }
 
     /// Ajoute les pinceaux de densité de la carte. Seuls comptent ceux de la couche du préréglage qui touchent la
@@ -162,7 +259,7 @@ impl<'a> Generateur<'a> {
     pub fn avec_pinceaux(mut self, pinceaux: &'a Pinceaux) -> Self {
         let couche = self.prereglage.couche;
         let marge = self.espacement_max_cm as f32 / 100.0 + crate::TAILLE_CELLULE_M;
-        let boite = self.zone.polygone.boite().agrandie(marge);
+        let boite = self.zone.boite().agrandie(marge);
         self.pinceaux = pinceaux
             .tous()
             .iter()
@@ -177,8 +274,11 @@ impl<'a> Generateur<'a> {
     }
 
     /// Cellules à calculer pour couvrir la zone.
-    pub fn cellules(&self) -> impl Iterator<Item = Cellule> + use<'_> {
-        self.zone.cellules()
+    pub fn cellules(&self) -> std::vec::IntoIter<Cellule> {
+        match &self.zone {
+            Emprise::Zone(z) => z.cellules().collect::<Vec<_>>().into_iter(),
+            Emprise::Peinte { couche, .. } => couche.cellules().into_iter(),
+        }
     }
 
     fn choisir_espece(&self, u: f32, t: f32) -> usize {
@@ -218,7 +318,7 @@ impl<'a> Generateur<'a> {
         // Ordre des tirages fixé par VERSION_ALGORITHME : ne pas le changer sans changer la version.
         let graine = combiner(
             combiner(
-                combiner(self.zone.graine, u64::from(cellule.x as u32)),
+                combiner(self.zone.graine(), u64::from(cellule.x as u32)),
                 u64::from(cellule.z as u32),
             ),
             u64::from(rang),
@@ -239,14 +339,26 @@ impl<'a> Generateur<'a> {
             return None;
         }
         let p = [x_cm as f32 / 100.0, z_cm as f32 / 100.0];
-        if !self.zone.polygone.contient(p) {
-            return Some(Err(Motif::HorsZone));
-        }
-        // t = 0 au bord, 1 au cœur (au-delà de la bande de lisière).
-        let t = if self.zone.lisiere_m > 0.0 {
-            (self.zone.polygone.distance_bord(p) / self.zone.lisiere_m).min(1.0)
-        } else {
-            1.0
+        // t = 0 au bord, 1 au cœur (au-delà de la bande de lisière). Biome peint : la lisière suit l'image de
+        // densité (fondu du pinceau), t vaut la densité peinte.
+        let t = match &self.zone {
+            Emprise::Zone(zone) => {
+                if !zone.polygone.contient(p) {
+                    return Some(Err(Motif::HorsZone));
+                }
+                if zone.lisiere_m > 0.0 {
+                    (zone.polygone.distance_bord(p) / zone.lisiere_m).min(1.0)
+                } else {
+                    1.0
+                }
+            }
+            Emprise::Peinte { couche, .. } => {
+                let f = couche.facteur_cm(x_cm, z_cm);
+                if f <= 0.0 {
+                    return Some(Err(Motif::HorsZone));
+                }
+                f
+            }
         };
         let b = &self.prereglage.bosquets;
         let f_bosquets = if b.clairieres > 0.0 {
@@ -257,7 +369,10 @@ impl<'a> Generateur<'a> {
         } else {
             1.0
         };
-        let f_lisiere = 0.35 + 0.65 * t;
+        let f_lisiere = match self.zone {
+            Emprise::Zone(_) => 0.35 + 0.65 * t,
+            Emprise::Peinte { .. } => t,
+        };
         // Produit dans l'ordre de la carte ; un pinceau loin du point vaut exactement 1 (sans effet sur l'arrondi).
         let f_pinceaux = pinceaux.iter().fold(1.0, |f, pc| f * pc.facteur_en(p));
         if u_densite >= f_bosquets * f_lisiere * f_pinceaux {
@@ -282,6 +397,12 @@ impl<'a> Generateur<'a> {
         if !(altitude >= e.altitude_min_m && altitude <= e.altitude_max_m) {
             return Some(Err(Motif::Altitude));
         }
+        // Tirage en plus, seulement avec la neige (les zones V1 / V2 gardent exactement leurs tirages).
+        if let Some(n) = &self.neige
+            && a.unite() < n.couverture(altitude, pente)
+        {
+            return Some(Err(Motif::Neige));
+        }
         let echelle = 1.0 + e.variation_echelle * (2.0 * u_echelle - 1.0);
         let facteur_inclinaison = match e.sorte {
             Sorte::Arbre => {
@@ -295,7 +416,7 @@ impl<'a> Generateur<'a> {
         };
         let instance = Instance {
             id: IdInstance {
-                zone: self.zone.id,
+                zone: self.zone.id(),
                 cellule,
                 rang,
             },
@@ -320,8 +441,7 @@ impl<'a> Generateur<'a> {
     /// Calcule une cellule seule. Instances rangées par rang de tirage.
     pub fn generer_cellule(&self, cellule: Cellule) -> (Vec<Instance>, Bilan) {
         let mut bilan = Bilan::default();
-        let boite_zone = self.zone.polygone.boite();
-        if !boite_zone.recoupe(&cellule.boite()) {
+        if !self.zone.touche(cellule) {
             return (Vec::new(), bilan);
         }
         let r = self.espacement_max_cm;
@@ -347,7 +467,7 @@ impl<'a> Generateur<'a> {
             for dx in -1..=1 {
                 let c = cellule.decalee(dx, dz);
                 let est_centre = dx == 0 && dz == 0;
-                if !est_centre && !boite_zone.recoupe(&c.boite()) {
+                if !est_centre && !self.zone.touche(c) {
                     continue;
                 }
                 for rang in 0..self.tirages_par_cellule {

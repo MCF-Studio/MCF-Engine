@@ -10,11 +10,14 @@
 //!
 //! Aucune dépendance de rendu : le serveur dédié l'utilise pour les collisions des troncs.
 
+pub mod biome;
 mod bruit;
+pub mod densite;
 pub mod fichier;
 mod generation;
 pub mod geometrie;
 pub mod hachage;
+pub mod neige;
 pub mod obstacles;
 pub mod pinceau;
 pub mod prereglage;
@@ -23,11 +26,16 @@ pub mod zone;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_biomes;
+#[cfg(test)]
 mod tests_v2;
 
-pub use fichier::{VegetationCarte, ZoneCarte};
+pub use biome::{Biome, Collision, Palettes, Plante, Strate};
+pub use densite::CoucheDensite;
+pub use fichier::{BiomeCarte, VegetationCarte, ZoneCarte};
 pub use generation::{Bilan, Generateur, IdInstance, Instance};
 pub use geometrie::{Boite, Polygone};
+pub use neige::NeigeAltitude;
 pub use obstacles::{Obstacles, Terrain, TerrainPlat, Troncon};
 pub use pinceau::{PinceauDensite, Pinceaux};
 pub use prereglage::{Bosquets, Couche, Espece, Prereglage, Sorte};
@@ -74,11 +82,13 @@ pub enum Motif {
     Pente,
     /// Altitude hors des bornes de l'espèce.
     Altitude,
+    /// Sous la neige d'altitude (biome réglé « s'arrête sous la neige »).
+    Neige,
 }
 
 impl Motif {
     /// Nombre de motifs.
-    pub const NOMBRE: usize = 9;
+    pub const NOMBRE: usize = 10;
 }
 
 /// Erreur de validation : donnée de carte ou de préréglage refusée.
@@ -173,6 +183,31 @@ pub enum ErreurVegetation {
     PrereglageInconnu {
         /// Zone fautive.
         zone: u32,
+    },
+    /// Plus de [`densite::MAX_TUILES`] tuiles de densité.
+    #[error("trop de tuiles de densité (maximum : {max})", max = densite::MAX_TUILES)]
+    TropDeTuiles,
+    /// Tuile de densité entièrement vide (un fichier écrit par l'éditeur n'en contient jamais).
+    #[error("tuile de densité vide ({x}, {z})")]
+    TuileVide {
+        /// Indice X de la cellule.
+        x: i32,
+        /// Indice Z de la cellule.
+        z: i32,
+    },
+    /// Deux tuiles de densité pour la même cellule.
+    #[error("tuile de densité en double ({x}, {z})")]
+    TuileEnDouble {
+        /// Indice X de la cellule.
+        x: i32,
+        /// Indice Z de la cellule.
+        z: i32,
+    },
+    /// Zone polygonale dont l'identifiant est dans la plage réservée aux biomes.
+    #[error("zone {id} : identifiant réservé aux biomes")]
+    IdentifiantReserve {
+        /// Identifiant lu.
+        id: u32,
     },
     /// Erreur située (préréglage ou zone nommé).
     #[error("{ou} : {erreur}")]
