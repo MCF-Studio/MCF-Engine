@@ -34,7 +34,10 @@ use std::{
 use bevy::{
     diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured},
+    render::{
+        diagnostic::RenderDiagnosticsPlugin,
+        view::screenshot::{Screenshot, ScreenshotCaptured},
+    },
     window::PrimaryWindow,
 };
 use mcf_carte::Id;
@@ -117,6 +120,11 @@ pub fn installer(app: &mut App, options: OptionsDistant) {
             );
             if !app.is_plugin_added::<FrameTimeDiagnosticsPlugin>() {
                 app.add_plugins(FrameTimeDiagnosticsPlugin::default());
+            }
+            // Temps CPU / GPU de chaque passe de rendu (`render/<passe>/elapsed_*`), lus par `mcf.etat` : `image_ms`
+            // seul ne dit rien du coût quand l'image attend la synchro de l'écran (plafond vers 60 Hz).
+            if !app.is_plugin_added::<RenderDiagnosticsPlugin>() {
+                app.add_plugins(RenderDiagnosticsPlugin);
             }
             app.insert_resource(boite)
                 .insert_resource(fichier)
@@ -422,8 +430,47 @@ fn etat(
                 .and_then(|d| d.values().copied().reduce(f64::max))
                 .map(arrondi),
             "scene_ms": arrondi(edition.duree_scene_ms),
+            "rendu": rendu_json(diagnostics),
         },
         "nature": nature_json(&edition.nature_flux),
+    })
+}
+
+/// Une mesure de rendu est « fraîche » si elle date de moins de ce délai avant la plus récente : une passe qui ne
+/// tourne plus (cuisson unique d'un imposteur) laisse sa dernière valeur dans le `DiagnosticsStore`.
+const FRAICHEUR_RENDU: Duration = Duration::from_secs(1);
+
+/// Passes GPU renvoyées par `mcf.etat` (les plus coûteuses).
+const PASSES_GPU_MAX: usize = 12;
+
+/// Temps de rendu lissés (`RenderDiagnosticsPlugin`) : totaux CPU / GPU des passes de premier niveau et passes GPU
+/// les plus coûteuses. `null` : mesure indisponible (temps GPU : Vulkan / DX12 seulement, requêtes d'horodatage).
+fn rendu_json(diagnostics: &DiagnosticsStore) -> Value {
+    let rendu: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.path().as_str().starts_with("render/"))
+        .filter_map(|d| Some((d.path().as_str(), d.measurement()?.time, d.smoothed()?)))
+        .collect();
+    let Some(recente) = rendu.iter().map(|(_, t, _)| *t).max() else {
+        return Value::Null;
+    };
+    let frais: Vec<(&str, f64)> = rendu
+        .into_iter()
+        .filter(|(_, t, _)| recente.saturating_duration_since(*t) <= FRAICHEUR_RENDU)
+        .map(|(p, _, v)| (p, v))
+        .collect();
+    let totaux = mcf_bench::aggregate_render(frais.iter().copied());
+    let mut passes = mcf_bench::gpu_par_passe(frais.iter().copied());
+    passes.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    passes.truncate(PASSES_GPU_MAX);
+    json!({
+        "cpu_ms": totaux.cpu_ms.map(arrondi),
+        "gpu_ms": totaux.gpu_ms.map(arrondi),
+        "triangles": totaux.triangles.map(f64::round),
+        "passes_gpu_ms": passes
+            .into_iter()
+            .map(|(p, v)| json!([p, arrondi(v)]))
+            .collect::<Vec<_>>(),
     })
 }
 

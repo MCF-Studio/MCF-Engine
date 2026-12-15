@@ -14,7 +14,7 @@ mesures = []
 dev = ["bevy/dynamic_linking", "bevy/file_watcher"]
 # Pilotage par l'IA (pont MCP `mcf_mcp`, spec docs/SPEC_MCP_LSP_MOTEUR.md) : outil de développement, jamais dans un
 # build distribué. Actif seulement avec l'option `--remote` au lancement.
-remote = ["dep:getrandom", "dep:png", "dep:serde", "dep:serde_json"]
+remote = ["dep:getrandom", "dep:mcf_bench", "dep:png", "dep:serde", "dep:serde_json"]
 # Trajet de mesure (`MCF_TRAJET`, streaming du bâti, E3) : outil d'essai, jamais dans un build distribué.
 trajet = ["dep:mcf_bench", "dep:serde", "dep:serde_json"]
 # Profilage (docs/profiling.md de Bevy) : chaque système, chaque étape du rendu, mesurés image par image.
