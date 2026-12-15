@@ -335,7 +335,8 @@ mod tests {
 /// par des virgules de `sans-ciel` (sans lumière du ciel sur les caméras), `sans-brume` (sans brume ni rayons
 /// volumétriques), `biais0` (biais d'ombre à 0), `standard` (terrain en `StandardMaterial` gris simple, à la place
 /// des matériaux météo et peint), `une-camera`, `sans-ombres`, `temoin`, `repartition` (journal `REPARTITION` des
-/// entités maillées visibles par vue et par catégorie), `sans-minicarte` (Plan inactif hors disposition « plan ») ;
+/// entités maillées visibles par vue et par catégorie), `sans-minicarte` (Plan inactif hors disposition « plan »), `sans-lod-origine` (`ShadowLodOrigin` retiré des caméras :
+/// preuve du `[bevy-patch]` des vues d'ombre, C-2026-12-15-E7) ;
 /// `MCF_ESSAI_SOLEIL_DEG` = hauteur du soleil (°, 1 à 89).
 #[derive(Resource, Debug, Default, Clone)]
 struct EssaiOmbres {
@@ -350,6 +351,8 @@ struct EssaiOmbres {
     repartition: bool,
     /// Caméra Plan inactive hors disposition « plan » : vue 3D sans mini-carte (étape 0 du terrain lointain).
     sans_minicarte: bool,
+    /// `ShadowLodOrigin` retiré des caméras : les ombres des modèles à portée doivent rester (C-2026-12-15-E7).
+    sans_lod_origine: bool,
     soleil_deg: Option<f32>,
 }
 
@@ -371,6 +374,7 @@ impl EssaiOmbres {
             temoin: a("temoin"),
             repartition: a("repartition"),
             sans_minicarte: a("sans-minicarte"),
+            sans_lod_origine: a("sans-lod-origine"),
             soleil_deg,
         };
         (e.sans_ciel
@@ -382,6 +386,7 @@ impl EssaiOmbres {
             || e.temoin
             || e.repartition
             || e.sans_minicarte
+            || e.sans_lod_origine
             || e.soleil_deg.is_some())
         .then_some(e)
     }
@@ -421,7 +426,13 @@ fn essai_ombres(
             )>,
         ),
     >,
+    origines_lod: Query<Entity, With<bevy::camera::ShadowLodOrigin>>,
 ) {
+    if essai.sans_lod_origine {
+        for e in &origines_lod {
+            commandes.entity(e).remove::<bevy::camera::ShadowLodOrigin>();
+        }
+    }
     for e in &cameras {
         let mut c = commandes.entity(e);
         if essai.sans_ciel {

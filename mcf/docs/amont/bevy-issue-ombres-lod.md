@@ -2,6 +2,8 @@
 
 État : texte prêt, **ne pas publier** sans l'accord d'Aroun (dépôt privé, compte à choisir). Trouvé par Engine,
 E3, 2026-12-15. Contournement en place dans l'éditeur : `ShadowLodOrigin` sur la caméra 3D (`camera.rs`).
+Correction appliquée dans le fork (`[bevy-patch]`, C-2026-12-15-E7, liste : `patchs-bevy.md`) ; le contournement
+reste en place (sécurité).
 
 ---
 
@@ -55,3 +57,8 @@ the camera's render entity on the shadow view.
 **Workaround**
 
 Add `ShadowLodOrigin` to the main camera.
+
+**Status**
+
+The fix above (a `MainEntity -> camera position` map built before the loop of `prepare_view_uniforms`) is applied
+in our fork, with unit tests. Happy to open a PR.
