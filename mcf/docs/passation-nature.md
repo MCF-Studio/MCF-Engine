@@ -5,6 +5,27 @@ Consigne en cours : **C-2026-12-15-N3** (Boss) : nature de loin. N2 ACCEPTÉ par
 Worktree : `G:\MCF-Engine-wt\nature`, branche locale `nature/n1` (base `origin/main` c00851821). Ne jamais changer
 la branche de `G:\MCF-Engine` (Codex et d'autres sessions y travaillent).
 
+## État au 2026-12-15 (neuvième relais) : rendu de N3-2 refait selon Boss, SANS cargo, commit local NON poussé
+
+Fait (décision de Boss ci-dessous), aucun cargo (Engine a le PC) ; seul `rustfmt` a tourné sur les fichiers touchés :
+- `mcf_monde::rendu::instances` (+ `instances.wesl`, embarqué) : `LotInstances` (maillage, `MateriauLointain`,
+  instances en octets : 3 lignes de la pose monde + bande `VisibilityRange`), classe de visibilité à elle (calques,
+  `Aabb`, `portee_lot` = chunk entier hors bande sauté). Monde de rendu : tampon d'instances par lot (gardé tant que
+  le lot vit), groupe matériau refait à chaque image (mipmaps), pipeline = `MeshPipeline::specialize` + shader maison
+  (groupe 2 vide, matériau en groupe 3, instances aux emplacements 8 à 11). Dessin : système `Core3d` dans
+  `MainPass`, AVANT `main_opaque_pass_3d`, même cible et même profondeur : la passe du ciel (`render_sky`, après
+  l'opaque) pose la perspective aérienne sur les lots. Fragment : `apply_pbr_lighting` + brouillard, transmission
+  diffuse, tramage du fondu identique à celui de Bevy. Pas d'ombre, pas de normal map, pas de météo sur les lots.
+- `nature_flux.rs` : `Aplatis` (scène chargée une fois dans un gabarit caché, lue par l'observateur `aplatir`, puis
+  retirée ; `-col` écartés ; matériau météo par `materiau_objet`, feuillage = transmission 0,4) ; `morceaux` (vue
+  d'une plante coupée à la fin de la 1re bande : avant = entités, après = lots) ; flux proche par couche
+  (`Reglage::portee_pres`, arbres ≈ 157 m) ; étape 5 = lots, étape 6 = entités proches (le plus proche d'abord),
+  même budget. `preparer_plante`, `PlanteNature` et `nature::preparer_feuillage` retirés. Bilan : `lots`,
+  `instances_lots`, `entites_proches` par couche, `modeles` (clé `nature` de `etat`, panneau Nature).
+Risques au créneau : compilation (API Bevy 0.20 lues dans le code, jamais compilées) ; shader WESL (imports
+`bevy_pbr::render::…`, `@if` sur les attributs) ; passe avant l'opaque (le 1er usage de la cible fait l'effacement :
+à vérifier à l'écran, ciel compris) ; lot vide si la texture n'est pas encore au GPU (attente voulue).
+
 ## État au 2026-12-15 (huitième relais) : N3-1 et N3-2 écrits SANS cargo, commits locaux NON poussés
 
 Engine avait le PC : aucun cargo. Deux commits sur `nature/n1`, pas sur `main` (code jamais compilé) :
@@ -24,7 +45,7 @@ Engine avait le PC : aucun cargo. Deux commits sur `nature/n1`, pas sur `main` (
 Risques à voir au créneau : erreurs de compilation (rien n'a tourné), nombre d'entités (1 scène glTF par plante et
 par niveau : à mesurer), rendu de `bandes_niveaux` avec un modèle sans LOD (une seule bande 0 à 1 000 m).
 
-### Décision de Boss (15/12, après N3-2) : refaire le rendu de N3-2 AVANT le créneau (sans cargo)
+### Décision de Boss (15/12, après N3-2) : refaire le rendu de N3-2 AVANT le créneau (sans cargo) — FAIT (neuvième relais)
 Profil d'Engine : l'extraction de rendu de Bevy coûte déjà ~70 ms pour 10 800 entités maillées. Une scène glTF par
 plante et par niveau ne tient pas. Ordre :
 1. Jamais de scène glTF (arbre d'entités) par plante. Aplatir chaque modèle UNE fois : liste
@@ -76,10 +97,12 @@ moyenne de couronne à 200 m proche de celle de près) ; (2) V4 arbres au loin s
 8 angles au-delà de ~300 m ; critère : forêt visible à 900 m et à 2 km, sans trou ni saut) ; (3) V5 herbe dense de
 près. Mesures : images/s avant / après (forêt 200 m et 900 m) + compteur d'instances.
 Créneau : AUCUN cargo, Engine a le PC (matériaux météo + ombres) ; Boss redonne le PC après lui.
-1. Fait : section de spec ; N3-1 et N3-2 écrits (sans compiler, commits locaux). AU CRÉNEAU, dans l'ordre :
+1. Fait : section de spec ; N3-1, N3-2 et son rendu refait (lots instanciés) écrits sans compiler, commits locaux.
+   AU CRÉNEAU (signal de Boss « Nature : créneau seul »), dans l'ordre :
    `cargo fmt` des 2 crates, `cargo clippy -p mcf_monde -p mcf_editor --features remote -j 4`, tests
    (`cargo test -p mcf_monde --lib -j 4` ; `cargo test -p mcf_editor --features remote --bins -j 4`), build release
-   remote, essai forêt 200 m / 900 m (RVB de couronne, `image_ms`, clé `nature` de `etat`), puis rebase + push
+   remote, essai forêt 200 m / 900 m (RVB de couronne, `image_ms`, clé `nature` de `etat` : entités proches, lots,
+   instances ; mesure avec et sans forêt), puis rebase + push
    `HEAD:main`. Ensuite N3-3 (imposteurs, arbres à 2 000 m).
 2. N3-1, piste forte NON MESURÉE : Bevy ne calcule pas de mipmaps pour les images glTF ; l'éditeur en calcule
    seulement pour ses PNG (`conception/textures.rs`, code partagé `mcf_monde::rendu::mipmaps`). Feuillage : mipmaps

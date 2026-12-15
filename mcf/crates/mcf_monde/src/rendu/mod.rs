@@ -9,6 +9,7 @@
 
 pub mod bati;
 pub mod budget;
+pub mod instances;
 pub mod lod_auto;
 mod maillage;
 pub mod mipmaps_modeles;

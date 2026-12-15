@@ -5,29 +5,47 @@
 //!   L'index d'une couche contient les chunks qui ont au moins une cellule de génération (64 m) peinte ou voisine
 //!   d'une cellule peinte. Pas de second index ni de second ordonnanceur.
 //! - Entrée d'un chunk : tâche de fond qui tire ses plantes (même tirage que l'aperçu N1 : densité peinte, biomes,
-//!   neige, routes et bâtiments écartés), bornée par [`Reglage::plafond`]. Puis, sur le fil principal et dans le
-//!   budget de l'image : une entité parent par chunk, une entité par plante et par niveau de détail présent
-//!   (`<nom>_LOD1.glb`, `<nom>_LOD2.glb`), chacune avec sa `VisibilityRange` (fondu croisé, pas de saut).
-//! - Sortie : `despawn` du parent. Pinceau : les chunks touchés sont refaits (le nouveau contenu remplace l'ancien
-//!   quand il est prêt : pas de trou). Autre changement (relief, routes, bâtiments, annulation) : tous les chunks
-//!   vivants sont refaits.
+//!   neige, routes et bâtiments écartés), bornée par [`Reglage::plafond`].
+//! - Rendu (décision de Boss du 15/12 : aucune scène glTF par plante) :
+//!   - chaque fichier de modèle est aplati UNE fois ([`Aplatis`]) : scène chargée dans un gabarit caché, lue
+//!     (maillage, matériau, pose de chaque primitive ; `-col` écartés), puis retirée ;
+//!   - vue d'une plante découpée en [`morceaux`] : avant la fin de la première bande de la couche, niveau 0 en
+//!     entités de Bevy (une par primitive, matériau météo partagé : lot automatique de Bevy, ombre selon la couche) ;
+//!     au-delà, niveaux 1 / 2 (`<nom>_LOD1.glb`, `<nom>_LOD2.glb`, sinon le niveau précédent) en lots instanciés
+//!     ([`mcf_monde::rendu::instances`] : une entité par chunk et par (maillage, matériau, bande), sans ombre) ;
+//!   - le niveau proche a son propre flux (portée [`Reglage::portee_pres`]) : ses entités n'existent que pour les
+//!     chunks voisins de l'œil.
+//! - Sortie : `despawn` des entités du chunk. Pinceau : les chunks touchés sont refaits (le nouveau contenu remplace
+//!   l'ancien quand il est prêt : pas de trou). Autre changement (relief, routes, bâtiments, annulation) : tous les
+//!   chunks vivants sont refaits.
 //! - L'herbe passe ici à courte portée en attendant l'herbe GPU (V5, étape N3-4).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
 use bevy::{
-    camera::visibility::{RenderLayers, VisibilityRange},
+    camera::{
+        primitives::MeshAabb,
+        visibility::{RenderLayers, VisibilityRange},
+    },
     light::NotShadowCaster,
+    math::Affine3A,
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
-    world_serialization::WorldInstanceReady,
+    world_serialization::{WorldAsset, WorldInstanceReady},
 };
 use mcf_carte::relief::Relief;
 use mcf_geo::P2;
+use mcf_meteo::MateriauMeteo;
 use mcf_monde::flux::{COTE_CHUNK_M, Chunk, Flux, Index};
-use mcf_vegetation::{Cellule, Couche, Generateur, Instance, Obstacles, Plante, TAILLE_CELLULE_M, VegetationCarte};
+use mcf_monde::rendu::instances::{
+    InstanceLointaine, LotInstances, MateriauLointain, McfInstancesPlugin, bande_de, portee_lot,
+    pose_et_boite,
+};
+use mcf_vegetation::{
+    Cellule, Couche, Generateur, Instance, Obstacles, Plante, TAILLE_CELLULE_M, VegetationCarte,
+};
 
 use super::{
     COUCHE_3D, Edition, Projet,
@@ -35,7 +53,7 @@ use super::{
     calques::{Calque, Categorie},
     camera::{self, Orbite},
     decor::Modeles,
-    nature::{TerrainCarte, obstacles},
+    nature::{TRANSMISSION_FEUILLAGE, TerrainCarte, est_feuillage, obstacles},
 };
 
 /// Pendant un geste, l'instantané de la carte est refait au plus une fois par cet intervalle (s).
@@ -135,7 +153,10 @@ const CELLULES_PAR_CHUNK: i32 = (COTE_CHUNK_M / TAILLE_CELLULE_M as f64) as i32;
 
 /// Chunk qui contient la cellule (les deux grilles partent de l'origine).
 pub fn chunk_de_cellule(c: Cellule) -> Chunk {
-    (c.x.div_euclid(CELLULES_PAR_CHUNK), c.z.div_euclid(CELLULES_PAR_CHUNK))
+    (
+        c.x.div_euclid(CELLULES_PAR_CHUNK),
+        c.z.div_euclid(CELLULES_PAR_CHUNK),
+    )
 }
 
 /// Centre d'un chunk (m).
@@ -149,8 +170,12 @@ pub fn centre_chunk(k: Chunk) -> P2 {
 /// Cellules de génération d'un chunk.
 fn cellules_du_chunk(k: Chunk) -> impl Iterator<Item = Cellule> {
     let (x0, z0) = (k.0 * CELLULES_PAR_CHUNK, k.1 * CELLULES_PAR_CHUNK);
-    (0..CELLULES_PAR_CHUNK)
-        .flat_map(move |dz| (0..CELLULES_PAR_CHUNK).map(move |dx| Cellule { x: x0 + dx, z: z0 + dz }))
+    (0..CELLULES_PAR_CHUNK).flat_map(move |dz| {
+        (0..CELLULES_PAR_CHUNK).map(move |dx| Cellule {
+            x: x0 + dx,
+            z: z0 + dz,
+        })
+    })
 }
 
 /// Chunks de la couche où une plante peut pousser (cellules peintes et voisines).
@@ -184,11 +209,7 @@ pub fn chemin_lod(chemin: &str, n: u8) -> Option<String> {
 /// Bandes des niveaux présents (`presents[k]` : fichier du niveau `k` trouvé ; le niveau 0 l'est toujours) : un
 /// niveau absent laisse sa bande au précédent. Fin bornée par la distance de vue de la plante (`distance_m`, ignorée
 /// si non finie ou nulle). Rend `(niveau, (début, fin))`.
-pub fn bandes_niveaux(
-    bandes: &[(f32, f32)],
-    presents: &[bool],
-    distance_m: f32,
-) -> Vec<(usize, (f32, f32))> {
+pub fn bandes_niveaux(bandes: &[(f32, f32)], presents: &[bool], distance_m: f32) -> Vec<(usize, (f32, f32))> {
     let mut v: Vec<(usize, (f32, f32))> = Vec::new();
     for (k, &b) in bandes.iter().enumerate() {
         let present = k == 0 || presents.get(k).copied().unwrap_or(false);
@@ -289,14 +310,394 @@ pub fn plantes_du_chunk(inst: &Instantane, couche: CoucheFlux, k: Chunk) -> (Vec
     (plantes, false)
 }
 
-/// Racine d'une plante en streaming : portée de visibilité à poser sur ses maillages quand la scène est prête.
-#[derive(Component, Clone)]
-pub struct PlanteNature {
-    portee: VisibilityRange,
-    ombre: bool,
+/// Demi-diagonale d'un chunk (m) : écart le plus grand, au sol, d'une plante au centre de son chunk.
+const DEMI_DIAGONALE_M: f64 = COTE_CHUNK_M * std::f64::consts::FRAC_1_SQRT_2;
+/// Rayon d'un maillage dont la boîte n'est pas lisible (m).
+const RAYON_PAR_DEFAUT_M: f32 = 10.0;
+
+impl Reglage {
+    /// Portée du niveau proche (entités de Bevy), distance au centre du chunk : fin de la première bande avec son
+    /// fondu (celui de [`mcf_monde::rendu::portees_bandes`]), plus la demi-diagonale du chunk.
+    pub fn portee_pres(&self) -> f64 {
+        let fin = mcf_monde::rendu::portees_bandes(self.bandes, self.fondu_m)
+            .first()
+            .map_or(0.0, |r| r.end_margin.end);
+        f64::from(fin) + DEMI_DIAGONALE_M
+    }
 }
 
-/// Parent des plantes d'un chunk.
+/// Morceau de la vue d'une plante : niveau de détail et bande `[début, fin[` (m). `proche` : entités de Bevy, sinon
+/// lot instancié.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Morceau {
+    /// Niveau de détail (0, 1, 2).
+    pub niveau: usize,
+    /// Bande de distance.
+    pub bande: (f32, f32),
+    /// Dessiné par des entités de Bevy (niveau proche).
+    pub proche: bool,
+}
+
+/// Morceaux d'une plante : bandes des niveaux présents ([`bandes_niveaux`]), coupées à la fin de la première bande de
+/// la couche. Avant la coupe : entités de Bevy (niveau 0) ; après : lots. Un modèle sans LOD donne donc un morceau
+/// proche et un lot du niveau 0.
+pub fn morceaux(bandes: &[(f32, f32)], presents: &[bool], distance_m: f32) -> Vec<Morceau> {
+    let coupe = bandes.first().map_or(0.0, |b| b.1);
+    let mut v = Vec::new();
+    for (niveau, (debut, fin)) in bandes_niveaux(bandes, presents, distance_m) {
+        if debut < coupe && fin > coupe {
+            v.push(Morceau {
+                niveau,
+                bande: (debut, coupe),
+                proche: true,
+            });
+            v.push(Morceau {
+                niveau,
+                bande: (coupe, fin),
+                proche: false,
+            });
+        } else {
+            v.push(Morceau {
+                niveau,
+                bande: (debut, fin),
+                proche: debut < coupe,
+            });
+        }
+    }
+    v
+}
+
+/// Une partie d'un modèle aplati (une primitive glTF).
+struct Partie {
+    maillage: Handle<Mesh>,
+    /// Matériau des entités proches (météo, comme le reste du décor ; feuillage : transmission posée).
+    meteo: Handle<MateriauMeteo>,
+    /// Matériau des lots.
+    lointain: MateriauLointain,
+    /// Pose dans le repère du modèle.
+    local: Affine3A,
+}
+
+/// Modèle aplati : (maillage, matériau, pose) de chaque primitive visible, lus une fois.
+struct ModeleAplati {
+    parties: Vec<Partie>,
+    /// Rayon autour de l'origine du modèle (m, échelle 1).
+    rayon: f32,
+}
+
+enum EtatModele {
+    /// Scène en chargement dans un gabarit caché.
+    Charge(Handle<WorldAsset>, Entity),
+    Pret(Arc<ModeleAplati>),
+    Echec,
+}
+
+/// Réponse d'une demande de modèle.
+enum Dispo {
+    Pret(Arc<ModeleAplati>),
+    Attente,
+    Echec,
+}
+
+/// Modèles aplatis, par chemin de fichier.
+#[derive(Resource, Default)]
+struct Aplatis {
+    modeles: HashMap<String, EtatModele>,
+    /// Matériau météo de chaque `StandardMaterial` (un seul par matériau source).
+    meteo: HashMap<AssetId<StandardMaterial>, Handle<MateriauMeteo>>,
+}
+
+/// Racine d'une scène chargée pour être aplatie (cachée, retirée après lecture).
+#[derive(Component)]
+struct Gabarit(String);
+
+impl Aplatis {
+    /// Modèle du fichier ; lance son chargement au premier appel.
+    fn demander(&mut self, commands: &mut Commands, assets: &AssetServer, fichier: &str) -> Dispo {
+        match self.modeles.get(fichier) {
+            Some(EtatModele::Pret(m)) => return Dispo::Pret(m.clone()),
+            Some(EtatModele::Charge(..)) => return Dispo::Attente,
+            Some(EtatModele::Echec) => return Dispo::Echec,
+            None => {}
+        }
+        let scene = assets.load(GltfAssetLabel::Scene(0).from_asset(fichier.to_owned()));
+        let gabarit = commands
+            .spawn((
+                Gabarit(fichier.to_owned()),
+                WorldAssetRoot(scene.clone()),
+                Transform::default(),
+                Visibility::Hidden,
+            ))
+            .id();
+        self.modeles
+            .insert(fichier.to_owned(), EtatModele::Charge(scene, gabarit));
+        Dispo::Attente
+    }
+
+    /// Chargements échoués : passés en échec, gabarit retiré.
+    fn surveiller(&mut self, commands: &mut Commands, assets: &AssetServer) {
+        for (fichier, etat) in &mut self.modeles {
+            if let EtatModele::Charge(scene, gabarit) = etat
+                && assets.load_state(scene.id()).is_failed()
+            {
+                warn!("nature : modèle illisible {fichier}");
+                commands.entity(*gabarit).try_despawn();
+                *etat = EtatModele::Echec;
+            }
+        }
+    }
+
+    /// Modèles aplatis.
+    fn prets(&self) -> usize {
+        self.modeles
+            .values()
+            .filter(|e| matches!(e, EtatModele::Pret(_)))
+            .count()
+    }
+}
+
+/// Scène d'un gabarit prête : lit chaque primitive (maillage, matériau, pose dans le modèle), écarte les `-col`, crée
+/// les matériaux (météo pour le proche, simplifié pour les lots ; feuillage : transmission), puis retire le gabarit.
+#[allow(clippy::too_many_arguments)]
+fn aplatir(
+    pret: On<WorldInstanceReady>,
+    mut commands: Commands,
+    gabarits: Query<&Gabarit>,
+    enfants: Query<&Children>,
+    parents: Query<&ChildOf>,
+    poses: Query<&Transform>,
+    noms: Query<&Name>,
+    pieces: Query<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
+    maillages: Res<Assets<Mesh>>,
+    standards: Res<Assets<StandardMaterial>>,
+    mut meteos: ResMut<Assets<MateriauMeteo>>,
+    carte: Option<Res<mcf_meteo::CarteAbris>>,
+    mut aplatis: ResMut<Aplatis>,
+) {
+    let racine = pret.event_target();
+    let Ok(Gabarit(fichier)) = gabarits.get(racine) else {
+        return;
+    };
+    // L'entité et ses ancêtres sous la racine.
+    let lignee = |e: Entity| -> Vec<Entity> {
+        std::iter::once(e)
+            .chain(parents.iter_ancestors(e))
+            .take_while(|&a| a != racine)
+            .collect()
+    };
+    let mut parties = Vec::new();
+    let mut rayon = 0.0f32;
+    for e in enfants.iter_descendants(racine) {
+        let Ok((maillage, materiau)) = pieces.get(e) else {
+            continue;
+        };
+        if lignee(e)
+            .into_iter()
+            .any(|a| noms.get(a).is_ok_and(|n| n.as_str().contains("-col")))
+        {
+            continue;
+        }
+        // Pose dans le modèle : composée de l'entité vers la racine (exclue).
+        let mut local = Affine3A::IDENTITY;
+        for a in lignee(e) {
+            if let Ok(t) = poses.get(a) {
+                local = t.compute_affine() * local;
+            }
+        }
+        let mut base = standards.get(&materiau.0).cloned().unwrap_or_default();
+        if est_feuillage(&base) {
+            base.diffuse_transmission = TRANSMISSION_FEUILLAGE;
+        }
+        let meteo = aplatis
+            .meteo
+            .entry(materiau.0.id())
+            .or_insert_with(|| meteos.add(mcf_meteo::materiau_objet(base.clone(), carte.as_deref())))
+            .clone();
+        let r = match maillages.get(&maillage.0).and_then(MeshAabb::get_aabb) {
+            Some(b) => {
+                let m = local.matrix3;
+                let echelle = m.x_axis.length().max(m.y_axis.length()).max(m.z_axis.length());
+                local.transform_point3(Vec3::from(b.center)).length()
+                    + Vec3::from(b.half_extents).length() * echelle
+            }
+            None => RAYON_PAR_DEFAUT_M,
+        };
+        rayon = rayon.max(r);
+        parties.push(Partie {
+            maillage: maillage.0.clone(),
+            meteo,
+            lointain: MateriauLointain::depuis(&base, base.diffuse_transmission),
+            local,
+        });
+    }
+    if parties.is_empty() {
+        warn!("nature : aucun maillage visible dans {fichier}");
+    }
+    aplatis.modeles.insert(
+        fichier.clone(),
+        EtatModele::Pret(Arc::new(ModeleAplati { parties, rayon })),
+    );
+    commands.entity(racine).despawn();
+}
+
+/// Plante du niveau proche : pose, modèle, portée.
+struct PlanteProche {
+    pose: Affine3A,
+    modele: Arc<ModeleAplati>,
+    portee: VisibilityRange,
+}
+
+/// Lot prévu : une partie d'un modèle, ses instances, l'échelle la plus grande.
+struct LotPrevu {
+    modele: Arc<ModeleAplati>,
+    partie: usize,
+    instances: Vec<InstanceLointaine>,
+    echelle: f32,
+}
+
+/// Vue d'un chunk, faite quand tous ses modèles sont aplatis.
+struct PlanChunk {
+    lots: Vec<LotPrevu>,
+    proches: Vec<PlanteProche>,
+    plantes: usize,
+    sans_modele: usize,
+}
+
+/// Plan d'un chunk ; `None` tant qu'un de ses modèles est en chargement (le chunk attend, son chargement est lancé).
+#[allow(clippy::too_many_arguments)]
+fn planifier(
+    reglage: &Reglage,
+    plantes: &[PlanteTiree],
+    commands: &mut Commands,
+    assets: &AssetServer,
+    biblio: &Bibliotheque,
+    modeles: &mut Modeles,
+    etat: &mut NatureFlux,
+    aplatis: &mut Aplatis,
+    manquants: &mut BTreeMap<String, String>,
+) -> Option<PlanChunk> {
+    let mut lots: HashMap<(usize, usize, [u32; 4]), LotPrevu> = HashMap::new();
+    let mut proches = Vec::new();
+    let (mut attente, mut sans_modele, mut n) = (false, 0, 0);
+    for p in plantes {
+        let Some(chemin) = modeles.chemin(biblio, &p.modele) else {
+            sans_modele += 1;
+            manquants
+                .entry(p.modele.clone())
+                .or_insert_with(|| Modeles::attendu(biblio, &p.modele));
+            continue;
+        };
+        let base = match aplatis.demander(commands, assets, &chemin) {
+            Dispo::Pret(m) => m,
+            Dispo::Attente => {
+                attente = true;
+                continue;
+            }
+            Dispo::Echec => {
+                sans_modele += 1;
+                continue;
+            }
+        };
+        let presents = etat.niveaux_presents(&chemin);
+        let morceaux = morceaux(reglage.bandes, &[true, presents[0], presents[1]], p.distance_m);
+        let seules: Vec<(f32, f32)> = morceaux.iter().map(|m| m.bande).collect();
+        let portees = mcf_monde::rendu::portees_bandes(&seules, reglage.fondu_m);
+        let pose = p.transform.compute_affine();
+        let echelle = p.transform.scale.max_element();
+        for (m, portee) in morceaux.iter().zip(portees) {
+            // Niveau illisible : rabattu sur le niveau 0.
+            let modele = match chemin_lod(&chemin, m.niveau as u8).filter(|_| m.niveau > 0) {
+                None => base.clone(),
+                Some(fichier) => match aplatis.demander(commands, assets, &fichier) {
+                    Dispo::Pret(x) => x,
+                    Dispo::Attente => {
+                        attente = true;
+                        continue;
+                    }
+                    Dispo::Echec => base.clone(),
+                },
+            };
+            if m.proche {
+                proches.push(PlanteProche { pose, modele, portee });
+                continue;
+            }
+            let bande = bande_de(&portee);
+            for (k, partie) in modele.parties.iter().enumerate() {
+                let lot = lots
+                    .entry((Arc::as_ptr(&modele) as usize, k, bande.map(f32::to_bits)))
+                    .or_insert_with(|| LotPrevu {
+                        modele: modele.clone(),
+                        partie: k,
+                        instances: Vec::new(),
+                        echelle: 0.0,
+                    });
+                lot.instances
+                    .push(InstanceLointaine::new(&(pose * partie.local), &portee));
+                lot.echelle = lot.echelle.max(echelle);
+            }
+        }
+        n += 1;
+    }
+    (!attente).then(|| PlanChunk {
+        lots: lots.into_values().collect(),
+        proches,
+        plantes: n,
+        sans_modele,
+    })
+}
+
+/// Lots d'un chunk sous un parent : une entité par (maillage, matériau, bande).
+fn poser_lots(commands: &mut Commands, lots: Vec<LotPrevu>) -> Entity {
+    let parent = commands
+        .spawn((ChunkNature, Transform::default(), Visibility::default()))
+        .id();
+    for lot in lots {
+        let partie = &lot.modele.parties[lot.partie];
+        let Some((centre, boite, ecart)) = pose_et_boite(&lot.instances, lot.modele.rayon * lot.echelle)
+        else {
+            continue;
+        };
+        let bande = lot.instances[0].bande;
+        commands.spawn((
+            LotInstances::new(partie.maillage.clone(), partie.lointain.clone(), &lot.instances),
+            Transform::from_translation(centre),
+            boite,
+            portee_lot(bande, ecart),
+            RenderLayers::layer(COUCHE_3D),
+            Calque::new(Categorie::Decor, COUCHE_3D),
+            ChildOf(parent),
+        ));
+    }
+    parent
+}
+
+/// Niveau proche d'un chunk sous un parent : une entité par plante et par primitive. Rend `(parent, entités)`.
+fn poser_proches(commands: &mut Commands, proches: &[PlanteProche], ombre: bool) -> (Entity, usize) {
+    let parent = commands
+        .spawn((ChunkNature, Transform::default(), Visibility::default()))
+        .id();
+    let mut n = 0;
+    for p in proches {
+        for partie in &p.modele.parties {
+            let mut ec = commands.spawn((
+                Mesh3d(partie.maillage.clone()),
+                MeshMaterial3d(partie.meteo.clone()),
+                Transform::from_matrix(Mat4::from(p.pose * partie.local)),
+                p.portee.clone(),
+                RenderLayers::layer(COUCHE_3D),
+                Calque::new(Categorie::Decor, COUCHE_3D),
+                ChildOf(parent),
+            ));
+            if !ombre {
+                ec.insert(NotShadowCaster);
+            }
+            n += 1;
+        }
+    }
+    (parent, n)
+}
+
+/// Parent des entités d'un chunk (lots ou niveau proche).
 #[derive(Component)]
 struct ChunkNature;
 
@@ -307,11 +708,25 @@ struct TacheChunk {
     calcul: Task<(Vec<PlanteTiree>, bool)>,
 }
 
-/// Une couche : flux, index des chunks peints, chunks vivants (parent, plantes).
+/// Un chunk vivant : lots, plantes du niveau proche, entités proches si le chunk est près de l'œil.
+struct ChunkVivant {
+    lots: Entity,
+    nb_lots: usize,
+    instances_lots: usize,
+    plantes: usize,
+    proches: Arc<Vec<PlanteProche>>,
+    /// Parent et nombre des entités du niveau proche.
+    pres: Option<(Entity, usize)>,
+}
+
+/// Une couche : flux (lots) et flux proche (entités), index des chunks peints, chunks vivants.
 struct EtatCouche {
     flux: Flux<Chunk>,
+    pres: Flux<Chunk>,
     index: Index<Chunk>,
-    chunks: HashMap<Chunk, (Entity, usize)>,
+    chunks: HashMap<Chunk, ChunkVivant>,
+    /// Chunks du flux proche dont les entités sont à (re)faire.
+    pres_attente: HashSet<Chunk>,
 }
 
 impl EtatCouche {
@@ -319,9 +734,23 @@ impl EtatCouche {
         let r = c.reglage();
         Self {
             flux: Flux::nouveau(r.portee_m).avec_marge(r.marge_m),
+            pres: Flux::nouveau(r.portee_pres()).avec_marge(r.marge_m),
             index: Index::default(),
             chunks: HashMap::new(),
+            pres_attente: HashSet::new(),
         }
+    }
+
+    /// Retire un chunk et toutes ses entités.
+    fn retirer(&mut self, commands: &mut Commands, k: Chunk) {
+        if let Some(v) = self.chunks.remove(&k) {
+            commands.entity(v.lots).despawn();
+            if let Some((e, _)) = v.pres {
+                commands.entity(e).despawn();
+            }
+        }
+        self.pres.oublier(k);
+        self.pres_attente.remove(&k);
     }
 }
 
@@ -336,6 +765,12 @@ pub struct BilanCouche {
     pub file: usize,
     /// Chunks en attente de retrait.
     pub retraits: usize,
+    /// Lots instanciés (entités non maillées).
+    pub lots: usize,
+    /// Instances dans les lots.
+    pub instances_lots: usize,
+    /// Entités maillées du niveau proche.
+    pub entites_proches: usize,
 }
 
 /// Bilan du streaming, par couche dans l'ordre de [`CoucheFlux::TOUTES`].
@@ -345,8 +780,10 @@ pub struct BilanNature {
     pub couches: [BilanCouche; 3],
     /// Tâches de génération en vol.
     pub taches: usize,
-    /// Chunks calculés en attente du budget de création.
+    /// Chunks calculés en attente du budget de création (ou de leurs modèles).
     pub prets: usize,
+    /// Modèles aplatis.
+    pub modeles: usize,
 }
 
 /// État du streaming de la végétation (diagnostic : [`NatureFlux::bilan`]).
@@ -355,7 +792,7 @@ pub struct NatureFlux {
     couches: [EtatCouche; 3],
     instantane: Option<Arc<Instantane>>,
     taches: Vec<TacheChunk>,
-    /// Résultats qui attendent le budget de création.
+    /// Résultats qui attendent le budget de création ou leurs modèles.
     prets: Vec<(CoucheFlux, Chunk, Vec<PlanteTiree>)>,
     /// Chunks vivants à refaire (pinceau, carte changée), avant les nouveaux.
     a_refaire: Vec<(CoucheFlux, Chunk)>,
@@ -385,24 +822,29 @@ impl Default for NatureFlux {
 impl NatureFlux {
     /// Plantes vivantes de la couche.
     pub fn instances(&self, c: CoucheFlux) -> usize {
-        self.couches[c.rang()].chunks.values().map(|(_, n)| n).sum()
+        self.couches[c.rang()].chunks.values().map(|v| v.plantes).sum()
     }
 
     /// Bilan du streaming (panneau Nature, `etat` du pont distant).
     pub fn bilan(&self) -> BilanNature {
         BilanNature {
             couches: CoucheFlux::TOUTES.map(|c| {
-                let f = &self.couches[c.rang()].flux;
-                let (file, retraits) = f.en_attente();
+                let couche = &self.couches[c.rang()];
+                let (file, retraits) = couche.flux.en_attente();
+                let v = couche.chunks.values();
                 BilanCouche {
                     instances: self.instances(c),
-                    chunks: f.vivants(),
+                    chunks: couche.flux.vivants(),
                     file,
                     retraits,
+                    lots: v.clone().map(|v| v.nb_lots).sum(),
+                    instances_lots: v.clone().map(|v| v.instances_lots).sum(),
+                    entites_proches: v.filter_map(|v| v.pres.map(|(_, n)| n)).sum(),
                 }
             }),
             taches: self.taches.len(),
             prets: self.prets.len(),
+            modeles: 0,
         }
     }
 
@@ -432,13 +874,19 @@ pub struct NatureFluxPlugin;
 impl Plugin for NatureFluxPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<NatureFlux>()
-            .add_observer(preparer_plante)
+            .init_resource::<Aplatis>()
+            .add_observer(aplatir)
             .add_systems(
                 Update,
                 suivre
                     .after(super::nature::appliquer_coup)
                     .in_set(crate::moteur::CARTE),
             );
+        // Lots instanciés : seulement avec le rendu (pas dans une appli de test sans fenêtre).
+        if app.get_sub_app(bevy::render::RenderApp).is_some() && !app.is_plugin_added::<McfInstancesPlugin>()
+        {
+            app.add_plugins(McfInstancesPlugin);
+        }
     }
 }
 
@@ -496,6 +944,7 @@ fn suivre(
     mut projet: ResMut<Projet>,
     mut edition: ResMut<Edition>,
     mut modeles: ResMut<Modeles>,
+    mut aplatis: ResMut<Aplatis>,
     mut etat: ResMut<NatureFlux>,
     mut vu: Local<Option<(u64, u64)>>,
     mut dernier: Local<f32>,
@@ -508,27 +957,33 @@ fn suivre(
         r.relief.wrapping_add(r.reseau).wrapping_add(r.batiments),
     );
     let maintenant = temps.elapsed_secs();
-    if *vu != Some(cle)
-        && !(boutons.pressed(MouseButton::Left) && maintenant - *dernier < PAUSE_GESTE_S)
-    {
+    if *vu != Some(cle) && !(boutons.pressed(MouseButton::Left) && maintenant - *dernier < PAUSE_GESTE_S) {
         let seule_vegetation = vu.is_some_and(|(_, autre)| autre == cle.1);
         *vu = Some(cle);
         *dernier = maintenant;
         rafraichir(&mut projet, etat, seule_vegetation);
     }
 
-    // 2. Ensemble voulu autour de l'œil, retraits.
+    // 2. Ensembles voulus autour de l'œil (lots, niveau proche), retraits.
     let o = camera::oeil(&orbite);
-    let oeil = Some([f64::from(o.x), f64::from(o.z)]);
+    let oeil = [f64::from(o.x), f64::from(o.z)];
     for c in CoucheFlux::TOUTES {
         let couche = &mut etat.couches[c.rang()];
-        couche.flux.mettre_a_jour(&couche.index, oeil);
+        couche.flux.mettre_a_jour(&couche.index, Some(oeil));
         let mut retraits = Vec::new();
         while let Some(k) = couche.flux.prochain_retrait() {
-            if let Some((e, _)) = couche.chunks.remove(&k) {
+            couche.retirer(&mut commands, k);
+            retraits.push(k);
+        }
+        couche.pres.mettre_a_jour(&couche.index, Some(oeil));
+        while let Some(k) = couche.pres.prochain_retrait() {
+            if let Some((e, _)) = couche.chunks.get_mut(&k).and_then(|v| v.pres.take()) {
                 commands.entity(e).despawn();
             }
-            retraits.push(k);
+            couche.pres_attente.remove(&k);
+        }
+        while let Some(k) = couche.pres.prochain() {
+            couche.pres_attente.insert(k);
         }
         for k in retraits {
             etat.abandonner(c, k);
@@ -558,14 +1013,11 @@ fn suivre(
     // 4. Lancements : chunks à refaire d'abord, puis nouveaux (arbres, buissons, herbe ; le plus proche d'abord).
     if let Some(inst) = etat.instantane.clone() {
         while etat.taches.len() < TACHES_EN_VOL {
-            let suivant = etat
-                .a_refaire
-                .pop()
-                .or_else(|| {
-                    CoucheFlux::TOUTES
-                        .into_iter()
-                        .find_map(|c| etat.couches[c.rang()].flux.prochain().map(|k| (c, k)))
-                });
+            let suivant = etat.a_refaire.pop().or_else(|| {
+                CoucheFlux::TOUTES
+                    .into_iter()
+                    .find_map(|c| etat.couches[c.rang()].flux.prochain().map(|k| (c, k)))
+            });
             let Some((c, k)) = suivant else {
                 break;
             };
@@ -579,60 +1031,97 @@ fn suivre(
         }
     }
 
-    // 5. Création dans le budget de l'image.
+    // 5. Lots des chunks prêts, dans le budget de l'image. Un chunk dont un modèle charge encore attend.
+    aplatis.surveiller(&mut commands, &assets);
     let debut = Instant::now();
+    let dans_budget =
+        |crees: usize| crees < BUDGET_ENTITES && debut.elapsed().as_secs_f32() * 1000.0 < BUDGET_MS;
     let mut crees = 0;
-    let mut manquants = std::collections::BTreeMap::new();
+    let mut manquants = BTreeMap::new();
     let mut sans_modele = 0;
-    while crees < BUDGET_ENTITES && debut.elapsed().as_secs_f32() * 1000.0 < BUDGET_MS {
+    let mut reportes = Vec::new();
+    while dans_budget(crees) {
         let Some((c, k, plantes)) = etat.prets.pop() else {
             break;
         };
         let reglage = c.reglage();
-        let parent = commands
-            .spawn((ChunkNature, Transform::default(), Visibility::default()))
-            .id();
-        let mut n = 0;
-        for p in plantes {
-            let Some(chemin) = modeles.chemin(&biblio, &p.modele) else {
-                sans_modele += 1;
-                manquants
-                    .entry(p.modele.clone())
-                    .or_insert_with(|| Modeles::attendu(&biblio, &p.modele));
-                continue;
-            };
-            let presents = etat.niveaux_presents(&chemin);
-            let bandes = bandes_niveaux(reglage.bandes, &[true, presents[0], presents[1]], p.distance_m);
-            let seules: Vec<(f32, f32)> = bandes.iter().map(|(_, b)| *b).collect();
-            let portees = mcf_monde::rendu::portees_bandes(&seules, reglage.fondu_m);
-            for ((niveau, _), portee) in bandes.iter().zip(portees) {
-                let fichier = match niveau {
-                    0 => chemin.clone(),
-                    n => chemin_lod(&chemin, *n as u8).unwrap_or_else(|| chemin.clone()),
-                };
-                let scene = assets.load(GltfAssetLabel::Scene(0).from_asset(fichier));
-                commands.spawn((
-                    PlanteNature {
-                        portee,
-                        ombre: reglage.ombre,
-                    },
-                    WorldAssetRoot(scene),
-                    mcf_meteo::ObjetMeteo,
-                    p.transform,
-                    RenderLayers::layer(COUCHE_3D),
-                    ChildOf(parent),
-                ));
-                crees += 1;
-            }
-            n += 1;
-        }
+        let Some(plan) = planifier(
+            &reglage,
+            &plantes,
+            &mut commands,
+            &assets,
+            &biblio,
+            &mut modeles,
+            etat,
+            &mut aplatis,
+            &mut manquants,
+        ) else {
+            reportes.push((c, k, plantes));
+            continue;
+        };
+        sans_modele += plan.sans_modele;
+        let nb_lots = plan.lots.len();
+        let instances_lots = plan.lots.iter().map(|l| l.instances.len()).sum();
+        let lots = poser_lots(&mut commands, plan.lots);
+        crees += nb_lots + 1;
         let couche = &mut etat.couches[c.rang()];
-        if let Some((ancien, _)) = couche.chunks.insert(k, (parent, n)) {
-            // Chunk refait : l'ancien contenu part quand le nouveau est posé.
-            commands.entity(ancien).despawn();
+        let ancien = couche.chunks.insert(
+            k,
+            ChunkVivant {
+                lots,
+                nb_lots,
+                instances_lots,
+                plantes: plan.plantes,
+                proches: Arc::new(plan.proches),
+                pres: None,
+            },
+        );
+        if let Some(ancien) = ancien {
+            // Chunk refait : les anciens lots partent quand les nouveaux sont posés ; les anciennes entités proches
+            // restent jusqu'aux nouvelles (étape 6).
+            commands.entity(ancien.lots).despawn();
+            if let Some(pres) = ancien.pres {
+                if let Some(v) = couche.chunks.get_mut(&k) {
+                    v.pres = Some(pres);
+                }
+                couche.pres_attente.insert(k);
+            }
         }
     }
-    let bilan = etat.bilan();
+    etat.prets.extend(reportes);
+
+    // 6. Niveau proche des chunks près de l'œil (le plus proche d'abord), dans le même budget.
+    for c in CoucheFlux::TOUTES {
+        let ombre = c.reglage().ombre;
+        let couche = &mut etat.couches[c.rang()];
+        let mut a_faire: Vec<(f64, Chunk)> = couche
+            .pres_attente
+            .iter()
+            .filter(|k| couche.chunks.contains_key(k))
+            .map(|&k| {
+                let p = centre_chunk(k);
+                ((p[0] - oeil[0]).hypot(p[1] - oeil[1]), k)
+            })
+            .collect();
+        a_faire.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, k) in a_faire {
+            if !dans_budget(crees) {
+                break;
+            }
+            let Some(v) = couche.chunks.get_mut(&k) else {
+                continue;
+            };
+            let (parent, n) = poser_proches(&mut commands, &v.proches, ombre);
+            if let Some((ancien, _)) = v.pres.replace((parent, n)) {
+                commands.entity(ancien).despawn();
+            }
+            couche.pres_attente.remove(&k);
+            crees += n + 1;
+        }
+    }
+
+    let mut bilan = etat.bilan();
+    bilan.modeles = aplatis.prets();
     edition.nature_apercu = bilan.couches.iter().map(|c| c.instances).sum();
     edition.nature_flux = bilan;
     if sans_modele > 0 {
@@ -642,35 +1131,6 @@ fn suivre(
         }
         edition.nature_manquants = manquants;
         edition.nature_sans_modele = sans_modele;
-    }
-}
-
-/// Scène d'une plante prête : couche 3D, calque Décor, portée de visibilité et ombre sur toute la hiérarchie,
-/// maillages de collision `-col` cachés.
-fn preparer_plante(
-    pret: On<WorldInstanceReady>,
-    mut commands: Commands,
-    plantes: Query<&PlanteNature>,
-    enfants: Query<&Children>,
-    noms: Query<&Name>,
-) {
-    let racine = pret.event_target();
-    let Ok(plante) = plantes.get(racine) else {
-        return;
-    };
-    for e in enfants.iter_descendants(racine) {
-        let mut ec = commands.entity(e);
-        ec.insert((
-            RenderLayers::layer(COUCHE_3D),
-            Calque::new(Categorie::Decor, COUCHE_3D),
-            plante.portee.clone(),
-        ));
-        if !plante.ombre {
-            ec.insert(NotShadowCaster);
-        }
-        if noms.get(e).is_ok_and(|n| n.as_str().contains("-col")) {
-            ec.insert(Visibility::Hidden);
-        }
     }
 }
 
@@ -740,9 +1200,15 @@ mod tests {
         for c in CoucheFlux::TOUTES {
             let r = c.reglage();
             assert_eq!(r.bandes[0].0, 0.0, "{c:?}");
-            assert!(r.bandes.windows(2).all(|w| w[0].1 == w[1].0), "{c:?} : bandes contiguës");
+            assert!(
+                r.bandes.windows(2).all(|w| w[0].1 == w[1].0),
+                "{c:?} : bandes contiguës"
+            );
             let fin = r.bandes.last().expect("une bande").1;
-            assert!(f64::from(fin) <= r.portee_m + COTE_CHUNK_M, "{c:?} : fin dans la portée");
+            assert!(
+                f64::from(fin) <= r.portee_m + COTE_CHUNK_M,
+                "{c:?} : fin dans la portée"
+            );
             assert!(r.fondu_m < fin - r.bandes.last().expect("une bande").0, "{c:?}");
             assert_eq!(CoucheFlux::TOUTES[c.rang()], c);
         }
@@ -757,5 +1223,52 @@ mod tests {
         for c in CoucheFlux::TOUTES {
             assert!(chunks_peints(&v, c).is_empty());
         }
+    }
+
+    #[test]
+    fn morceaux_proches_puis_lots() {
+        let b = CoucheFlux::Arbres.reglage().bandes;
+        let m = |niveau, debut, fin, proche| Morceau {
+            niveau,
+            bande: (debut, fin),
+            proche,
+        };
+        assert_eq!(
+            morceaux(b, &[true, true, true], 0.0),
+            vec![
+                m(0, 0.0, 60.0, true),
+                m(1, 60.0, 150.0, false),
+                m(2, 150.0, 1_000.0, false)
+            ]
+        );
+        // Sans LOD : le niveau 0 est coupé à la fin de la première bande (entités, puis lot).
+        assert_eq!(
+            morceaux(b, &[true, false, false], 0.0),
+            vec![m(0, 0.0, 60.0, true), m(0, 60.0, 1_000.0, false)]
+        );
+        // Plante vue à 40 m au plus : rien en lot.
+        assert_eq!(
+            morceaux(b, &[true, true, true], 40.0),
+            vec![m(0, 0.0, 40.0, true)]
+        );
+        // Herbe : une seule bande, tout en entités proches.
+        let h = CoucheFlux::Herbe.reglage().bandes;
+        assert_eq!(
+            morceaux(h, &[true, false, false], 0.0),
+            vec![m(0, 0.0, 80.0, true)]
+        );
+    }
+
+    #[test]
+    fn portee_du_niveau_proche() {
+        for c in CoucheFlux::TOUTES {
+            let r = c.reglage();
+            let p = r.portee_pres();
+            // Couvre la fin de la première bande et son fondu, pour toute plante du chunk.
+            let fin = mcf_monde::rendu::portees_bandes(r.bandes, r.fondu_m)[0].end_margin.end;
+            assert!(fin >= r.bandes[0].1, "{c:?}");
+            assert!(p >= f64::from(fin) + 90.0, "{c:?} : {p}");
+        }
+        assert!(CoucheFlux::Arbres.reglage().portee_pres() < CoucheFlux::Arbres.reglage().portee_m);
     }
 }

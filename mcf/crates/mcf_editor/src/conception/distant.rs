@@ -417,7 +417,15 @@ fn etat(
 /// retrait ; tâches en vol et résultats en attente du budget.
 fn nature_json(b: &super::nature_flux::BilanNature) -> Value {
     let couche = |c: &super::nature_flux::BilanCouche| {
-        json!({ "instances": c.instances, "chunks": c.chunks, "file": c.file, "retraits": c.retraits })
+        json!({
+            "instances": c.instances,
+            "chunks": c.chunks,
+            "file": c.file,
+            "retraits": c.retraits,
+            "lots": c.lots,
+            "instances_lots": c.instances_lots,
+            "entites_proches": c.entites_proches,
+        })
     };
     json!({
         "arbres": couche(&b.couches[0]),
@@ -425,6 +433,7 @@ fn nature_json(b: &super::nature_flux::BilanNature) -> Value {
         "herbe": couche(&b.couches[2]),
         "taches": b.taches,
         "prets": b.prets,
+        "modeles": b.modeles,
     })
 }
 

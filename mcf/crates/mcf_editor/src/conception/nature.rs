@@ -6,14 +6,14 @@
 //! - Pinceau : `outils::souris` note le coup (`Edition::coup_nature`, il garde ses règles de clic) ; ce module
 //!   l'applique à la carte (`Carte::peindre_nature`). Un geste = une étape d'historique (fermée au relâchement).
 //! - Feuillage des plantes (matériau à découpe alpha et double face) : transmission diffuse
-//!   ([`TRANSMISSION_FEUILLAGE`]).
+//!   ([`TRANSMISSION_FEUILLAGE`]), posée à l'aplatissement des modèles (`nature_flux`).
 
-use bevy::{prelude::*, world_serialization::WorldInstanceReady};
+use bevy::prelude::*;
 use bevy_egui::egui;
 use mcf_carte::relief::Relief;
 use mcf_vegetation::{Biome, NeigeAltitude, Obstacles, Polygone, Terrain, Troncon, VegetationCarte};
 
-use super::{Edition, Outil, Projet, bibliotheque, nature_flux::NatureFlux, nature_flux::PlanteNature};
+use super::{Edition, Outil, Projet, bibliotheque, nature_flux::NatureFlux};
 use crate::theme;
 
 /// Rayon du pinceau (m), bornes de `CoucheDensite::peindre`.
@@ -25,14 +25,12 @@ pub struct NaturePlugin;
 
 impl Plugin for NaturePlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(PalettesNature::charger())
-            .add_observer(preparer_feuillage)
-            .add_systems(
-                Update,
-                appliquer_coup
-                    .after(super::outils::SystemesOutils)
-                    .in_set(crate::moteur::CARTE),
-            );
+        app.insert_resource(PalettesNature::charger()).add_systems(
+            Update,
+            appliquer_coup
+                .after(super::outils::SystemesOutils)
+                .in_set(crate::moteur::CARTE),
+        );
     }
 }
 
@@ -147,47 +145,11 @@ pub(super) fn obstacles(projet: &mut Projet) -> Obstacles {
 /// (mesure N1 : feuillage ≈ 3 fois moins éclairé que le sol, albédo compris). 0,4 : la face au soleil reste la plus
 /// claire (au-delà de 0,5, c'est l'inverse, voir la doc de Bevy). Essai N2 du 15/12 (chêne de près, même vue) :
 /// couronne RVB moyenne 30 / 37 / 13 à 0,4 ; 27 / 33 / 12 à 0,6 ; 28 / 35 / 14 à 0,4 sans ombre reçue → 0,4 avec ombres.
-const TRANSMISSION_FEUILLAGE: f32 = 0.4;
+pub(super) const TRANSMISSION_FEUILLAGE: f32 = 0.4;
 
-/// Feuillage : un matériau à découpe alpha et double face (cartes de feuilles, brins d'herbe) laisse passer une part
-/// de la lumière. Le matériau d'un glTF est partagé par toutes ses instances : il n'est modifié qu'une fois. Les deux
-/// matériaux sont traités : le `StandardMaterial` (pas encore converti) et le matériau météo (déjà converti par
-/// `mcf_meteo`, qui copie le `StandardMaterial` à la conversion). Observateur global : seules les scènes des plantes
-/// ([`PlanteNature`]) sont traitées.
-fn preparer_feuillage(
-    pret: On<WorldInstanceReady>,
-    plantes: Query<(), With<PlanteNature>>,
-    enfants: Query<&Children>,
-    standards: Query<&MeshMaterial3d<StandardMaterial>>,
-    meteos: Query<&MeshMaterial3d<mcf_meteo::MateriauMeteo>>,
-    mut mats_std: ResMut<Assets<StandardMaterial>>,
-    mut mats_meteo: ResMut<Assets<mcf_meteo::MateriauMeteo>>,
-) {
-    if !plantes.contains(pret.event_target()) {
-        return;
-    }
-    for e in enfants.iter_descendants(pret.event_target()) {
-        if let Ok(m) = standards.get(e)
-            && let Some(base) = mats_std.get(&m.0)
-            && est_feuillage(base)
-            && base.diffuse_transmission != TRANSMISSION_FEUILLAGE
-            && let Some(mut base) = mats_std.get_mut(&m.0)
-        {
-            base.diffuse_transmission = TRANSMISSION_FEUILLAGE;
-        }
-        if let Ok(m) = meteos.get(e)
-            && let Some(mat) = mats_meteo.get(&m.0)
-            && est_feuillage(&mat.base)
-            && mat.base.diffuse_transmission != TRANSMISSION_FEUILLAGE
-            && let Some(mut mat) = mats_meteo.get_mut(&m.0)
-        {
-            mat.base.diffuse_transmission = TRANSMISSION_FEUILLAGE;
-        }
-    }
-}
-
-/// Carte de feuillage : découpe alpha et double face.
-fn est_feuillage(m: &StandardMaterial) -> bool {
+/// Carte de feuillage (cartes de feuilles, brins d'herbe) : découpe alpha et double face. Elle reçoit
+/// [`TRANSMISSION_FEUILLAGE`] à l'aplatissement du modèle (`nature_flux`).
+pub(super) fn est_feuillage(m: &StandardMaterial) -> bool {
     matches!(m.alpha_mode, AlphaMode::Mask(_)) && m.double_sided
 }
 
@@ -308,6 +270,17 @@ pub(super) fn panneau(
             grouper(herbe.instances as u64),
             herbe.chunks,
             b.couches.iter().map(|c| c.file).sum::<usize>() + b.taches + b.prets,
+        ))
+        .small()
+        .color(theme::couleur::TEXTE_DOUX),
+    );
+    ui.label(
+        egui::RichText::new(format!(
+            "rendu : {} entités proches · {} lots ({} instances) · {} modèles",
+            grouper(b.couches.iter().map(|c| c.entites_proches).sum::<usize>() as u64),
+            grouper(b.couches.iter().map(|c| c.lots).sum::<usize>() as u64),
+            grouper(b.couches.iter().map(|c| c.instances_lots).sum::<usize>() as u64),
+            b.modeles,
         ))
         .small()
         .color(theme::couleur::TEXTE_DOUX),
