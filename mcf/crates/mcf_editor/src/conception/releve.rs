@@ -267,21 +267,39 @@ pub fn panneau(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition, pl
         edition.points.clear();
     }
     let etat = &mut edition.releve;
-    let mut relancer = false;
-    egui::Grid::new("releve").num_columns(2).show(ui, |ui| {
-        ui.label("Tolérance couleur");
-        relancer |= ui
-            .add(egui::Slider::new(&mut etat.reglages.tolerance, 2.0..=60.0))
-            .on_hover_text("Écart de couleur accepté (≈ 2 : identique, 10 : proche, 40 : très large).")
-            .drag_stopped();
-        ui.end_row();
-        ui.label("Combler");
-        relancer |= ui
-            .add(egui::Slider::new(&mut etat.reglages.combler_px, 0..=releve::MAX_COMBLER_PX).suffix(" px"))
-            .on_hover_text("Referme les textes et traits fins qui coupent une tache (pixels du calque).")
-            .drag_stopped();
-        ui.end_row();
-        match etat.sorte {
+    // Relancé à la fin du réglage (relâchement, Entrée), pas à chaque image du glissement.
+    let fini = |r: egui::Response| r.drag_stopped() || (r.changed() && !r.dragged());
+    let mut relancer = fini(
+        crate::theme::curseur_options(
+            ui,
+            "Tolérance",
+            &mut etat.reglages.tolerance,
+            2.0..=60.0,
+            "",
+            crate::theme::OptionsCurseur {
+                valider_a_la_fin: true,
+                ..Default::default()
+            },
+        )
+        .on_hover_text("Tolérance couleur : écart accepté (≈ 2 : identique, 10 : proche, 40 : très large)."),
+    );
+    relancer |= fini(
+        crate::theme::curseur_options(
+            ui,
+            "Combler",
+            &mut etat.reglages.combler_px,
+            0..=releve::MAX_COMBLER_PX,
+            "px",
+            crate::theme::OptionsCurseur {
+                valider_a_la_fin: true,
+                ..Default::default()
+            },
+        )
+        .on_hover_text("Referme les textes et traits fins qui coupent une tache (pixels du calque)."),
+    );
+    egui::Grid::new("releve")
+        .num_columns(2)
+        .show(ui, |ui| match etat.sorte {
             Sorte::Eau | Sorte::Zone => {
                 ui.label("Aire minimale");
                 relancer |= ui
@@ -312,8 +330,7 @@ pub fn panneau(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition, pl
                     .drag_stopped();
                 ui.end_row();
             }
-        }
-    });
+        });
     relancer |= ui
         .checkbox(&mut etat.reglages.toutes, "Toutes les taches de cette couleur")
         .changed();

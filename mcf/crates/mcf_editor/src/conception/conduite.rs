@@ -504,14 +504,22 @@ fn choisir_entrainement(ui: &mut egui::Ui, fiche: &Fiche) -> Option<[f32; 2]> {
     });
     if let Entrainement::QuatreRoues(avant) = actuel {
         let mut pourcent = (avant * 100.0).round();
-        let curseur = ui.add(
-            egui::Slider::new(&mut pourcent, 10.0..=90.0)
-                .step_by(5.0)
-                .suffix(" % à l'avant")
-                .text("Répartition"),
-        );
+        let curseur = crate::theme::curseur_options(
+            ui,
+            "Répartition",
+            &mut pourcent,
+            10.0..=90.0,
+            "% avant",
+            crate::theme::OptionsCurseur {
+                pas: Some(5.0),
+                decimales: Some(0),
+                ..Default::default()
+            },
+        )
+        .on_hover_text("Part du couple envoyée à l'avant.");
         if curseur.changed() {
-            voulu = Entrainement::QuatreRoues(pourcent / 100.0);
+            // La saisie au clavier n'a pas le pas de la glissière : arrondi à 5 %.
+            voulu = Entrainement::QuatreRoues((pourcent / 5.0).round() * 5.0 / 100.0);
         }
     }
     (voulu != actuel).then(|| voulu.parts())
@@ -554,12 +562,13 @@ pub fn tableau(
         .collapsible(true)
         .show(ctx, |ui| {
             ui.strong(&v.0.fiche.nom);
-            ui.add(egui::Slider::new(&mut volume.0, 0.0..=1.0).text("Volume du véhicule"));
+            crate::theme::curseur(ui, "Volume", &mut volume.0, 0.0..=1.0, "", false)
+                .on_hover_text("Volume du véhicule.");
             // État de surface (E-15) : essai local, jamais envoyé à un serveur. N'écrit que si la valeur change
             // (sinon `Changed<EtatSurface>` serait vrai à chaque image).
             let (mut salete, mut usure) = (surface.salete, surface.usure);
-            ui.add(egui::Slider::new(&mut salete, 0.0..=1.0).text("Saleté"));
-            ui.add(egui::Slider::new(&mut usure, 0.0..=1.0).text("Usure"));
+            crate::theme::curseur(ui, "Saleté", &mut salete, 0.0..=1.0, "", false);
+            crate::theme::curseur(ui, "Usure", &mut usure, 0.0..=1.0, "", false);
             if salete != surface.salete || usure != surface.usure {
                 *surface = mcf_vehicule::EtatSurface { salete, usure }.bornee();
             }

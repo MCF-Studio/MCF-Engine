@@ -581,7 +581,8 @@ pub fn tableau(
                 ui.small("A border · E choquer (vert : bien réglée)");
             }
             ui.small("Rouge : vent apparent (celui des voiles) · bleu : vent réel");
-            ui.add(egui::Slider::new(&mut volume.0, 0.0..=1.0).text("Volume du véhicule"));
+            crate::theme::curseur(ui, "Volume", &mut volume.0, 0.0..=1.0, "", false)
+                .on_hover_text("Volume du véhicule.");
             ui.small("Manette : stick gauche barre · RT / LT toile · stick droit caméra");
             ui.small("A navire suivant · Y simple / expert · LB / RB border / choquer · B sortir");
             ui.small(

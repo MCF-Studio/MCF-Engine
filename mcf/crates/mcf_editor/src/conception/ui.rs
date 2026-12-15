@@ -785,9 +785,18 @@ fn cadre(
         .checkbox(&mut avec_eau, "Mer / lac (niveau d'eau global)")
         .changed();
     if avec_eau {
-        change |= ui
-            .add(egui::Slider::new(&mut niveau, m.altitude_min_m..=50.0).text("niveau (m)"))
-            .drag_stopped();
+        let r = theme::curseur_options(
+            ui,
+            "Niveau",
+            &mut niveau,
+            m.altitude_min_m..=50.0,
+            "m",
+            crate::theme::OptionsCurseur {
+                valider_a_la_fin: true,
+                ..Default::default()
+            },
+        );
+        change |= r.drag_stopped() || (r.changed() && !r.dragged());
     }
     if change {
         let cible = avec_eau.then_some(niveau);
@@ -1132,14 +1141,18 @@ fn souterrain_reglages(ui: &mut egui::Ui, edition: &mut Edition) {
             .on_hover_text("Aucune ouverture : la voûte suit le terrain à la profondeur choisie.");
     });
     if edition.souterrain_enterre {
-        ui.add(
-            egui::Slider::new(&mut edition.profondeur_souterrain, 1.0..=200.0)
-                .logarithmic(true)
-                .text("sous le terrain (m)"),
-        );
+        theme::curseur(
+            ui,
+            "Profondeur",
+            &mut edition.profondeur_souterrain,
+            1.0..=200.0,
+            "m",
+            true,
+        )
+        .on_hover_text("Profondeur sous le terrain.");
     }
-    ui.add(egui::Slider::new(&mut edition.largeur_grotte, 2.0..=60.0).text("largeur (m)"));
-    ui.add(egui::Slider::new(&mut edition.hauteur_grotte, 2.0..=40.0).text("hauteur (m)"));
+    theme::curseur(ui, "Largeur", &mut edition.largeur_grotte, 2.0..=60.0, "m", false);
+    theme::curseur(ui, "Hauteur", &mut edition.hauteur_grotte, 2.0..=40.0, "m", false);
     if !edition.points.is_empty() {
         ui.label(format!("{} point(s) posé(s).", edition.points.len()));
     }
@@ -3163,10 +3176,8 @@ fn calques_reference(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Editi
         return;
     };
     let (min, max) = mcf_carte::references::ECHELLE_M_PAR_PX;
+    theme::curseur(ui, "Opacité", &mut saisie.opacite, 0.05..=1.0, "", false);
     egui::Grid::new("reference").num_columns(2).show(ui, |ui| {
-        ui.label("Opacité");
-        ui.add(egui::Slider::new(&mut saisie.opacite, 0.05..=1.0));
-        ui.end_row();
         ui.label("Échelle");
         let vitesse = saisie.m_par_px * 0.002;
         ui.add(
@@ -3349,24 +3360,32 @@ fn relief_depuis_calque(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Ed
         )
         .on_hover_text("Adoucit les marches des 256 niveaux de gris (0 = aucun).");
         ui.end_row();
-        // Niveaux : équilibrer clair et foncé sans retoucher l'image.
-        let n = &mut edition.relief_niveaux;
-        ui.label("Gris du noir");
-        ui.add(egui::Slider::new(&mut n.gris_noir, 0.0..=0.99).fixed_decimals(2))
-            .on_hover_text("Tout gris plus sombre que celui-ci prend l'altitude du noir.");
-        ui.end_row();
-        ui.label("Gris du blanc");
-        ui.add(egui::Slider::new(&mut n.gris_blanc, 0.01..=1.0).fixed_decimals(2))
-            .on_hover_text("Tout gris plus clair que celui-ci prend l'altitude du blanc : baissez-le pour monter les reliefs.");
-        ui.end_row();
-        if n.gris_blanc <= n.gris_noir + 0.01 {
-            n.gris_blanc = (n.gris_noir + 0.01).min(1.0);
-        }
-        ui.label("Courbe");
-        ui.add(egui::Slider::new(&mut n.courbe, 0.2..=5.0).logarithmic(true).fixed_decimals(2))
-            .on_hover_text("1 = linéaire. Plus de 1 : plaines plus basses, sommets gardés. Moins de 1 : plaines relevées.");
-        ui.end_row();
     });
+    // Niveaux : équilibrer clair et foncé sans retoucher l'image.
+    let n = &mut edition.relief_niveaux;
+    let deux = || theme::OptionsCurseur {
+        decimales: Some(2),
+        ..Default::default()
+    };
+    theme::curseur_options(ui, "Gris du noir", &mut n.gris_noir, 0.0..=0.99, "", deux())
+        .on_hover_text("Tout gris plus sombre que celui-ci prend l'altitude du noir.");
+    theme::curseur_options(ui, "Gris du blanc", &mut n.gris_blanc, 0.01..=1.0, "", deux()).on_hover_text(
+        "Tout gris plus clair que celui-ci prend l'altitude du blanc : baissez-le pour monter les reliefs.",
+    );
+    if n.gris_blanc <= n.gris_noir + 0.01 {
+        n.gris_blanc = (n.gris_noir + 0.01).min(1.0);
+    }
+    theme::curseur_options(
+        ui,
+        "Courbe",
+        &mut n.courbe,
+        0.2..=5.0,
+        "",
+        theme::OptionsCurseur { log: true, ..deux() },
+    )
+    .on_hover_text(
+        "1 = linéaire. Plus de 1 : plaines plus basses, sommets gardés. Moins de 1 : plaines relevées.",
+    );
     ui.label(egui::RichText::new("Peindre le calque (Ctrl+clic : prendre le gris)").small());
     ui.horizontal_wrapped(|ui| {
         for m in mcf_carte::relief_image::PinceauCalque::TOUS {
@@ -3376,13 +3395,10 @@ fn relief_depuis_calque(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Ed
             }
         }
     });
-    ui.add(
-        egui::Slider::new(&mut edition.calque_rayon_m, 5.0..=5000.0)
-            .logarithmic(true)
-            .text("rayon (m)"),
-    );
-    ui.add(egui::Slider::new(&mut edition.calque_force, 0.05..=1.0).text("force / s"));
-    ui.add(egui::Slider::new(&mut edition.calque_gris, 0.0..=1.0).text("gris visé (Niveau)"));
+    theme::curseur(ui, "Rayon", &mut edition.calque_rayon_m, 5.0..=5000.0, "m", true);
+    theme::curseur(ui, "Force", &mut edition.calque_force, 0.05..=1.0, "/ s", false);
+    theme::curseur(ui, "Gris visé", &mut edition.calque_gris, 0.0..=1.0, "", false)
+        .on_hover_text("Gris visé par le pinceau Niveau.");
     if ui.small_button("Niveaux par défaut").clicked() {
         edition.relief_niveaux = mcf_carte::relief_image::Niveaux::default();
     }

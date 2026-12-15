@@ -423,23 +423,28 @@ pub fn fenetre(
                     }
                 }
             });
-            let curseur = ui
-                .add(
-                    egui::Slider::new(&mut panneau.force_tempete, 0.0..=1.0)
-                        .text("force de la tempête")
-                        .fixed_decimals(2),
-                )
-                .on_hover_text(
-                    "0 : petite tempête (Beaufort 8, 19 m/s, Hs ≈ 5 m) ; 1 : très grosse tempête (Beaufort 11, 29 m/s, Hs ≈ 11,5 m, creux de plus de 10 m). Règle le vent et le fetch : la mer suit le vent. Lâcher le curseur applique la tempête.",
-                );
+            let curseur = crate::theme::curseur_options(
+                ui,
+                "Tempête",
+                &mut panneau.force_tempete,
+                0.0..=1.0,
+                "",
+                crate::theme::OptionsCurseur { decimales: Some(2), valider_a_la_fin: true, ..Default::default() },
+            )
+            .on_hover_text(
+                "Force de la tempête. 0 : petite tempête (Beaufort 8, 19 m/s, Hs ≈ 5 m) ; 1 : très grosse tempête (Beaufort 11, 29 m/s, Hs ≈ 11,5 m, creux de plus de 10 m). Règle le vent et le fetch : la mer suit le vent. Lâcher le curseur applique la tempête.",
+            );
             // Appliquée au lâcher (ou au clavier) : pas une transition par image pendant le glissement.
             if curseur.drag_stopped() || (curseur.changed() && !curseur.dragged()) {
                 changer(PresetMeteo::Tempete, &mut panneau, &mut demandes, &mut notifications);
             }
-            ui.add(
-                egui::Slider::new(&mut panneau.duree_s, 0.0..=60.0)
-                    .text("transition (s)")
-                    .fixed_decimals(0),
+            crate::theme::curseur_options(
+                ui,
+                "Transition",
+                &mut panneau.duree_s,
+                0.0..=60.0,
+                "s",
+                crate::theme::OptionsCurseur { decimales: Some(0), ..Default::default() },
             );
             if transition.en_cours() {
                 ui.add(

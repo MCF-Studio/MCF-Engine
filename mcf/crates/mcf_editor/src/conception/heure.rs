@@ -366,30 +366,31 @@ pub fn section(
     let par_an = reglages.jours_par_an.max(1);
     let mut h = panneau.heure.normalisee();
     let mut heure = h.heure;
-    if ui
-        .add(
-            egui::Slider::new(&mut heure, 0.0..=23.99)
-                .text("heure")
-                .custom_formatter(|v, _| libelle_heure(v as f32))
-                .custom_parser(|t| {
-                    let (a, b) = t.split_once('h').unwrap_or((t, "0"));
-                    let heures = lire_nombre(a)?;
-                    let minutes = if b.trim().is_empty() { 0.0 } else { lire_nombre(b)? };
-                    Some(f64::from(heures + minutes / 60.0))
-                }),
-        )
-        .changed()
-    {
+    let format_heure = |v: f64| libelle_heure(v as f32);
+    let lire_heure = |t: &str| {
+        let (a, b) = t.split_once('h').unwrap_or((t, "0"));
+        let heures = lire_nombre(a)?;
+        let minutes = if b.trim().is_empty() { 0.0 } else { lire_nombre(b)? };
+        Some(f64::from(heures + minutes / 60.0))
+    };
+    let options = crate::theme::OptionsCurseur {
+        format: Some(&format_heure),
+        lecture: Some(&lire_heure),
+        ..Default::default()
+    };
+    if crate::theme::curseur_options(ui, "Heure", &mut heure, 0.0..=23.99, "", options).changed() {
         h.heure = heure;
     }
     let annee = h.jour / par_an;
     let mut jour = h.jour % par_an;
-    if ui
-        .add(
-            egui::Slider::new(&mut jour, 0..=par_an - 1)
-                .text("jour")
-                .custom_formatter(|v, _| libelle_jour(v as u32, par_an)),
-        )
+    let format_jour = |v: f64| libelle_jour(v as u32, par_an);
+    let options = crate::theme::OptionsCurseur {
+        format: Some(&format_jour),
+        // « 30 septembre » : plus large que le champ par défaut.
+        largeur_valeur: Some(104.0),
+        ..Default::default()
+    };
+    if crate::theme::curseur_options(ui, "Jour", &mut jour, 0..=par_an - 1, "", options)
         .on_hover_text("Saison : hauteur du soleil à midi, heures du lever et du coucher, ciel étoilé.")
         .changed()
     {
@@ -398,15 +399,20 @@ pub fn section(
     if h != panneau.heure.normalisee() {
         panneau.heure = h;
     }
-    ui.horizontal(|ui| {
-        ui.checkbox(&mut panneau.pause, "pause");
-        ui.add_enabled(
-            !panneau.pause,
-            egui::Slider::new(&mut panneau.vitesse, 0.0..=VITESSE_MAX)
-                .logarithmic(true)
-                .smallest_positive(0.1)
-                .text("× jeu")
-                .fixed_decimals(1),
+    ui.checkbox(&mut panneau.pause, "pause");
+    ui.add_enabled_ui(!panneau.pause, |ui| {
+        crate::theme::curseur_options(
+            ui,
+            "Vitesse",
+            &mut panneau.vitesse,
+            0.0..=VITESSE_MAX,
+            "× jeu",
+            crate::theme::OptionsCurseur {
+                log: true,
+                plus_petit_positif: Some(0.1),
+                decimales: Some(1),
+                ..Default::default()
+            },
         )
         .on_hover_text(
             "1 = règle du jeu : 1 jour en 48 min réelles. 120 = 1 heure de jeu par seconde. 500 = un jour en \
@@ -419,19 +425,20 @@ pub fn section(
              coucher du soleil et se dissipe dans les 3 h qui suivent le lever : à midi, rien à voir. Coupé : \
              réglage Bas, sans brume volumétrique.",
         );
-    ui.add_enabled(
-        panneau.brume_haute,
-        egui::Slider::new(
+    ui.add_enabled_ui(panneau.brume_haute, |ui| {
+        crate::theme::curseur_options(
+            ui,
+            "Densité brume",
             &mut panneau.densite_brume,
             DENSITE_BRUME_MIN..=DENSITE_BRUME_MAX,
+            "",
+            crate::theme::OptionsCurseur { decimales: Some(2), ..Default::default() },
         )
-        .text("densité de la brume")
-        .fixed_decimals(2),
-    )
-    .on_hover_text(
-        "1 = nappe de vallée de la démo (dense). La météo s'y ajoute : pleine par air calme, plus faible avec le \
-         vent (rien au-delà de 10 m/s), moitié moins sous la pluie.",
-    );
+        .on_hover_text(
+            "Densité de la brume. 1 = nappe de vallée de la démo (dense). La météo s'y ajoute : pleine par air \
+             calme, plus faible avec le vent (rien au-delà de 10 m/s), moitié moins sous la pluie.",
+        );
+    });
     let mut lignes = Vec::new();
     if let Some(e) = etat {
         lignes.push((
