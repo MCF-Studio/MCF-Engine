@@ -1,4 +1,4 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 17 h 35, E6 fait, E3 étape 0 à mesurer)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 18 h 40, E3 étapes 0 et 1 faites)
 
 ## RÈGLE PERMANENTE (Boss, 2026-12-15) — plugins du moteur sans rendu ni glTF
 
@@ -9,6 +9,23 @@
 - Cause : 2 pannes le même jour (feux, puis fusion d0f6c2ce7 : `McfBatiPlugin` → `McfFusionPlugin` →
   `Res<Assets<Gltf>>` ; CI prod du jeu rouge, prod-2026-12-15-7). Exemple : `bati.rs`,
   test `appli_minimale_sans_rendu_ni_gltf`.
+
+## 2026-12-15 (18 h 40) — E3 étapes 0 et 1 FAITES, exe d'Aroun refait, ménage fait (À LIRE EN PREMIER)
+
+- Étape 0 mesurée sur la carte d'Aroun **sans modèles** (décision de Boss après 2 arrêts pour mémoire), survol
+  seul : mini-carte = scène Plan 35,3 i/s ; Plan inactif 60,0 i/s. Script `I:\cargo-cibles\essai-e3\mesure-leger.ps1`
+  (retire les modèles du worktree pendant la mesure, puis les remet dans un `finally` ; si le shell est tué,
+  vérifier `assets\batiments` (7 dossiers + catalogue) et la jonction `bibliotheque`, garage `assets\..\hors-e0`).
+- Étape 1 : `99d080171` (`minicarte.rs`), poussé. Mesure e1 : **60,0 i/s** avec la vignette affichée (critère de
+  Boss ≥ 59). Tableau dans `mcf/docs/e3-terrain-lointain.md`. Capture : `I:\cargo-cibles\essai-e3\captures\
+  e1b-minicarte.png`. Piège vu : 2 images actives au 1er refait = image vide (pipelines en compilation) → caméra
+  en HDR + 60 images au 1er refait. Non vérifié à l'écran : refait après un geste d'édition.
+- Exe d'Aroun refait sur `99d080171`, SHA D329ACB7…8E7B22, ancien « MCF Engine avant minicarte image … ».
+- Ménage : `G:\cargo-cibles\rtl-lot2` (21 Go), `I:\cargo-cibles\wt-s4`, `moteur-dev\debug\incremental`
+  supprimés. Pas touché : `nature-dev` (27 Go, Nature), `jeu-dev` (Game), `G:\cargo-cibles\wt-*` (worktrees
+  avec sources et assets, pas des caches).
+- Étape 2 (macro-morceaux) : EN ATTENTE, décision de Boss après une mesure avec modèles (serveur ou PC libéré).
+- Plus tard, pas urgent : 27 curseurs egui bruts → `theme::curseur`.
 
 ## 2026-12-15 (18 h 20) — exe d'Aroun REFAIT, mesure E3 arrêtée une 2e fois (mémoire) (À LIRE EN PREMIER)
 
