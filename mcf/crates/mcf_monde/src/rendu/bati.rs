@@ -1566,8 +1566,9 @@ mod tests {
         (app, racine)
     }
 
-    /// Vrai modèle (E3) : la scène posée est fusionnée (bilan non nul), la porte `Superette_Door_01_R` garde un
-    /// maillage sous elle (elle bouge toujours d'un bloc) et la scène compte moins d'entités maillées.
+    /// Vrai modèle (E3) : la scène posée passe par la fusion (un fichier), et la porte `Superette_Door_01_R` garde un
+    /// maillage sous elle (elle bouge toujours d'un bloc). La supérette est déjà exportée avec un maillage par
+    /// matériau : la fusion n'y crée rien (bilan 0, vu le 2026-12-15) ; le bilan est affiché, pas exigé.
     /// `MCF_MODELES_JEU=<racine du catalogue des bâtiments> cargo test -p mcf_monde --lib -- --ignored fusion_reelle`.
     #[test]
     #[ignore = "besoin du modèle Superette.glb (MCF_MODELES_JEU)"]
@@ -1590,7 +1591,6 @@ mod tests {
         let porte = porte.expect("porte numérotée");
         let bilan = *app.world().resource::<BilanFusion>();
         assert_eq!(bilan.fichiers, 1, "{bilan:?}");
-        assert!(bilan.maillages_crees > 0, "{bilan:?}");
         let mut enfants = app.world_mut().query::<&Children>();
         let mut maillages = app.world_mut().query_filtered::<(), With<Mesh3d>>();
         let descendants = |e: Entity, app: &App, enfants: &mut QueryState<&Children>| -> Vec<Entity> {

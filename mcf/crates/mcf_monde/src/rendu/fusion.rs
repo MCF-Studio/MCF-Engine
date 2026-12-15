@@ -206,11 +206,11 @@ fn poser_scenes(
         let derivee = if gltf.skins.is_empty() {
             let mut ctx = Derivation {
                 reglages: *reglages,
-                meshes: &mut *meshes,
-                materiaux: &mut *materiaux,
-                images: &*images,
-                serveur: &*serveur,
-                uniques: &mut *uniques,
+                meshes: &mut meshes,
+                materiaux: &mut materiaux,
+                images: &images,
+                serveur: &serveur,
+                uniques: &mut uniques,
             };
             deriver(&origine, &registre, &mut scenes, &mut ctx)
         } else {
@@ -721,8 +721,8 @@ mod tests {
     }
 
     /// Scène : racine → bâtiment (2 murs de même matériau, 1 vitre) + porte (2 morceaux) + `Mur-col`. Après fusion :
-    /// un maillage pour les murs, la vitre seule, un maillage dans la porte, la collision intacte, tous les nœuds
-    /// gardés.
+    /// un maillage pour les murs, sous la racine (« Batiment » n'est pas une frontière), la vitre seule à sa place,
+    /// un maillage dans la porte, la collision intacte, tous les nœuds gardés.
     #[test]
     fn scene_fusionnee_par_groupe() {
         let mut meshes = Assets::<Mesh>::default();
@@ -775,7 +775,12 @@ mod tests {
         let par_parent = |p: Entity, w: &World, q: &mut QueryState<(&Mesh3d, &ChildOf)>| {
             q.iter(w).filter(|(_, c)| c.parent() == p).count()
         };
-        assert_eq!(par_parent(bat, &w, &mut q), 1 + 1, "murs fusionnés + vitre");
+        assert_eq!(par_parent(bat, &w, &mut q), 1, "vitre seule, à sa place");
+        assert_eq!(
+            par_parent(racine, &w, &mut q),
+            1,
+            "murs fusionnés, sous la frontière"
+        );
         assert_eq!(
             par_parent(porte, &w, &mut q),
             1,
@@ -783,14 +788,14 @@ mod tests {
         );
         assert_eq!(par_parent(col, &w, &mut q), 2, "collision intacte");
         assert!(w.get_entity(c1).is_ok() && w.get_entity(c2).is_ok());
-        // Les murs fusionnés sont dans le repère du bâtiment : 2e mur décalé de 3 m.
+        // Les murs fusionnés sont dans le repère de la racine : bâtiment à 5 m, 2e mur décalé de 3 m.
         let murs = q
             .iter(&w)
-            .filter(|(_, c)| c.parent() == bat)
+            .filter(|(_, c)| c.parent() == racine)
             .filter_map(|(m, _)| meshes.get(&m.0))
             .find(|m| m.count_vertices() == 6)
             .expect("murs fusionnés");
         let p = positions(murs);
-        assert!((Vec3::from_array(p[4]) - Vec3::new(4.0, 0.0, 0.0)).length() < 1e-5);
+        assert!((Vec3::from_array(p[4]) - Vec3::new(9.0, 0.0, 0.0)).length() < 1e-5);
     }
 }

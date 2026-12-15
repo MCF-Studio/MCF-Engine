@@ -984,8 +984,8 @@ mod tests {
     fn feuillage_4x4() -> Vec<u8> {
         let opaque = |x: usize, y: usize| match (x / 2, y / 2) {
             (0, 0) => true,
-            (1, 0) => y % 2 == 0,
-            (0, 1) => x % 2 == 0 && y % 2 == 0,
+            (1, 0) => y.is_multiple_of(2),
+            (0, 1) => x.is_multiple_of(2) && y.is_multiple_of(2),
             _ => false,
         };
         let mut data = Vec::new();
