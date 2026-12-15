@@ -35,7 +35,7 @@
 //! Réglages : [`ReglagesFusion`] (`fusion` et `dedoublonnage` ; les deux faux : la scène d'origine, comme avant ;
 //! sert à la mesure avant / après de chaque piste).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::hash::BuildHasher;
 
@@ -97,6 +97,10 @@ pub struct BilanFusion {
     pub maillages_crees: usize,
     /// Primitives dont le matériau a été remplacé par un matériau identique déjà vu.
     pub materiaux_remplaces: usize,
+    /// Matériaux distincts vus par le dédoublonnage.
+    pub materiaux_vus: usize,
+    /// Matériaux gardés tels quels faute de clé (texture sans données côté CPU ou de format non lu).
+    pub materiaux_sans_cle: usize,
 }
 
 impl BilanFusion {
@@ -105,6 +109,8 @@ impl BilanFusion {
         self.primitives_fusionnees += autre.primitives_fusionnees;
         self.maillages_crees += autre.maillages_crees;
         self.materiaux_remplaces += autre.materiaux_remplaces;
+        self.materiaux_vus += autre.materiaux_vus;
+        self.materiaux_sans_cle += autre.materiaux_sans_cle;
     }
 }
 
@@ -230,6 +236,9 @@ fn poser_scenes(
             b.maillages_crees
         );
         bilan.ajouter(b);
+        if bilan.fichiers.is_power_of_two() || bilan.fichiers.is_multiple_of(50) {
+            info!("fusion, bilan cumulé : {:?}", *bilan);
+        }
         faites.0.insert(origine.id(), derivee.id());
         commands.entity(e).insert(WorldAssetRoot(derivee));
     }
@@ -261,10 +270,10 @@ fn deriver(
         }
     };
     let mut monde = copie.world;
-    let remplaces = if ctx.reglages.dedoublonnage {
+    let dedoublonnage = if ctx.reglages.dedoublonnage {
         dedoublonner_monde(&mut monde, ctx)
     } else {
-        0
+        Dedoublonnage::default()
     };
     let mut b = if ctx.reglages.fusion {
         fusionner_monde(&mut monde, ctx.meshes)
@@ -272,19 +281,31 @@ fn deriver(
         BilanFusion::default()
     };
     b.fichiers = 1;
-    b.materiaux_remplaces = remplaces;
+    b.materiaux_remplaces = dedoublonnage.remplaces;
+    b.materiaux_vus = dedoublonnage.vus;
+    b.materiaux_sans_cle = dedoublonnage.sans_cle;
     Some((scenes.add(WorldAsset::new(monde)), b))
 }
 
+/// Compte d'un dédoublonnage : primitives modifiées, matériaux distincts vus, matériaux sans clé.
+#[derive(Default)]
+struct Dedoublonnage {
+    remplaces: usize,
+    vus: usize,
+    sans_cle: usize,
+}
+
 /// Remplace dans le monde d'une scène chaque `StandardMaterial` par le matériau de référence de même clé
-/// ([`cle_materiau`]) ; le premier vu d'une clé devient la référence. Rend le nombre de primitives modifiées.
-fn dedoublonner_monde(monde: &mut World, ctx: &mut Derivation) -> usize {
+/// ([`cle_materiau`]) ; le premier vu d'une clé devient la référence.
+fn dedoublonner_monde(monde: &mut World, ctx: &mut Derivation) -> Dedoublonnage {
+    let mut compte = Dedoublonnage::default();
     let mut q = monde.query::<&mut MeshMaterial3d<StandardMaterial>>();
     let ids: Vec<AssetId<StandardMaterial>> = q.iter(monde).map(|m| m.0.id()).collect();
     // Matériau à poser par matériau d'origine (calculé une fois par matériau de la scène).
     let mut remplacement: HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial>> = HashMap::new();
+    let mut vus = HashSet::new();
     for id in ids {
-        if remplacement.contains_key(&id) {
+        if !vus.insert(id) {
             continue;
         }
         let cle = match ctx.uniques.materiaux.get(&id) {
@@ -309,6 +330,7 @@ fn dedoublonner_monde(monde: &mut World, ctx: &mut Derivation) -> usize {
             }
         };
         let Some(cle) = cle else {
+            compte.sans_cle += 1;
             continue;
         };
         let reference = ctx
@@ -326,14 +348,14 @@ fn dedoublonner_monde(monde: &mut World, ctx: &mut Derivation) -> usize {
             }
         }
     }
-    let mut n = 0;
+    compte.vus = vus.len();
     for mut m in q.iter_mut(monde) {
         if let Some(r) = remplacement.get(&m.0.id()) {
             m.0 = r.clone();
-            n += 1;
+            compte.remplaces += 1;
         }
     }
-    n
+    compte
 }
 
 /// Clé d'une image pour le dédoublonnage. `fichier` : asset d'un fichier d'image (chemin sans étiquette) : même

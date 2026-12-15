@@ -865,8 +865,9 @@ fn preparer(mut commands: Commands, mut milieux: ResMut<Assets<ScatteringMedium>
             ..default()
         },
         SunDisk::EARTH,
-        // Ombres jusqu'à 1 200 m (`PorteeOmbres::EDITEUR`, C-2026-12-15-E3) : au-delà, 4 cascades sur toute la
-        // carte coûtaient ≈ 36 ms par image sur le fil de rendu (10 800 entités). Réglage à chaud par la ressource.
+        // Ombres jusqu'à 1 200 m, 3 cascades (`PorteeOmbres::EDITEUR`, C-2026-12-15-E3) : au-delà, 4 cascades sur
+        // toute la carte coûtaient ≈ 36 ms par image sur le fil de rendu (10 800 entités). Réglage à chaud par la
+        // ressource.
         ombres.config(),
         Transform::from_rotation(soleil(HAUTEUR_SOLEIL_DEG, AZIMUT_SOLEIL_DEG)),
     ));
@@ -891,7 +892,8 @@ fn soleil(hauteur_deg: f32, azimut_deg: f32) -> Quat {
 }
 
 /// Cascades d'ombre de l'éditeur : [`PorteeOmbres::EDITEUR`] ; `MCF_CASCADES=1` à `4` change leur nombre, pour la
-/// mesure de la piste « 3 cascades au lieu de 4 » (C-2026-12-15-E3). Autre valeur : ignorée, avec un avertissement.
+/// mesure (C-2026-12-15-E3 : 3 par défaut, `MCF_CASCADES=4` pour l'ancien réglage). Autre valeur : ignorée, avec un
+/// avertissement.
 fn portee_ombres() -> PorteeOmbres {
     let mut p = PorteeOmbres::EDITEUR;
     if let Some(v) = std::env::var_os("MCF_CASCADES") {

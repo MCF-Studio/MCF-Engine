@@ -39,7 +39,7 @@ impl Plugin for DecorPlugin {
             .init_resource::<Modeles>()
             .add_systems(
                 Update,
-                (synchroniser, dessiner)
+                (synchroniser, dessiner, avertir_manquants)
                     .after(super::outils::SystemesOutils)
                     .in_set(crate::moteur::CARTE),
             );
@@ -160,6 +160,41 @@ fn vu(edition: &Edition, alt: bool, id: Id, o: &ObjetDecor) -> ObjetDecor {
         }
     }
     v
+}
+
+/// Objets du décor dont le modèle manque (bibliothèque ou fichier) : mise en garde (barre d'état, notification,
+/// journal) à chaque changement de leur nombre, avec le chemin attendu du premier ([`Modeles::attendu`]).
+fn avertir_manquants(
+    mut projet: ResMut<Projet>,
+    biblio: Res<Bibliotheque>,
+    mut modeles: ResMut<Modeles>,
+    mut vu: Local<usize>,
+) {
+    if !projet.is_changed() && !biblio.is_changed() {
+        return;
+    }
+    let mut manquants = std::collections::BTreeSet::new();
+    let mut n = 0;
+    for o in projet.carte.decor.values() {
+        if modeles.chemin(&biblio, &o.modele).is_none() {
+            n += 1;
+            manquants.insert(o.modele.clone());
+        }
+    }
+    if n == *vu {
+        return;
+    }
+    *vu = n;
+    let Some(premier) = manquants.first() else {
+        return;
+    };
+    let m = format!(
+        "{n} objet(s) du décor sans modèle ({} modèle(s) manquant(s)) : {}.",
+        manquants.len(),
+        Modeles::attendu(&biblio, premier)
+    );
+    warn!("{m}");
+    projet.attention(m);
 }
 
 /// Garde les modèles en accord avec la carte, autour de l'œil de la caméra. Ne travaille que si la carte, le geste

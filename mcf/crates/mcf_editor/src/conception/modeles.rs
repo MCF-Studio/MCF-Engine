@@ -102,11 +102,49 @@ impl Plugin for ModelesPlugin {
             .init_resource::<Instances>()
             .add_systems(
                 Update,
-                synchroniser
+                (synchroniser, avertir_manquants)
                     .after(super::outils::SystemesOutils)
                     .in_set(crate::moteur::CARTE),
             );
     }
+}
+
+/// Bâtiments de la carte dont le modèle manque dans le dossier des assets : mise en garde (barre d'état,
+/// notification, journal) à chaque changement de leur nombre. Une carte ne reste jamais sans ses modèles sans le
+/// dire (E3 : mesures faites sans modèles depuis un worktree sans les assets hors git).
+fn avertir_manquants(mut projet: ResMut<Projet>, catalogue: Res<Catalogue>, mut vu: Local<usize>) {
+    if !projet.is_changed() && !catalogue.is_changed() {
+        return;
+    }
+    let mut fichiers = std::collections::BTreeSet::new();
+    let mut n = 0;
+    for b in projet.carte.batiments.values() {
+        let Some(m) = &b.modele else { continue };
+        if catalogue.disponibles.contains(&m.fiche) {
+            continue;
+        }
+        n += 1;
+        fichiers.insert(match catalogue.fiche(&m.fiche) {
+            Some(f) => f.fichier.clone(),
+            None => format!("fiche « {} » absente du catalogue", m.fiche),
+        });
+    }
+    if n == *vu {
+        return;
+    }
+    *vu = n;
+    if n == 0 {
+        return;
+    }
+    let exemples: Vec<&str> = fichiers.iter().take(3).map(String::as_str).collect();
+    let m = format!(
+        "{n} bâtiment(s) sans modèle (affichés en blocs) : {} fichier(s) introuvable(s) dans {} (ex. : {}).",
+        fichiers.len(),
+        catalogue.racine.display(),
+        exemples.join(", ")
+    );
+    warn!("{m}");
+    projet.attention(m);
 }
 
 /// Scènes dérivées des modèles du bâti et du décor (E3, `mcf_monde::rendu::fusion`) : matériaux dédoublonnés et

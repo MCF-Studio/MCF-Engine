@@ -82,11 +82,12 @@ pub struct PorteeOmbres {
 }
 
 impl PorteeOmbres {
-    /// Portée de l'éditeur (décision de Boss, 2026-12-15) : 1 200 m, 1re cascade à 40 m.
+    /// Portée de l'éditeur (décision de Boss, 2026-12-15) : 1 200 m, 1re cascade à 40 m, 3 cascades (E3 : +20 %
+    /// d'images par seconde en survol par rapport à 4, sans perte visible sur les captures avant / après).
     pub const EDITEUR: Self = Self {
         portee_m: 1_200.0,
         premiere_cascade_m: 40.0,
-        cascades: 4,
+        cascades: 3,
     };
 
     /// Cascades de ce réglage. Valeurs hors bornes ramenées dans les bornes (portée au moins 2 × la 1re cascade,
@@ -250,9 +251,9 @@ mod tests {
             .get::<CascadeShadowConfig>(soleil)
             .expect("cascades posées")
             .clone();
-        assert_eq!(c.bounds.len(), 4);
+        assert_eq!(c.bounds.len(), 3);
         assert_eq!(c.bounds[0], 40.0);
-        assert!((c.bounds[3] - 1_200.0).abs() < 1e-3, "{:?}", c.bounds);
+        assert!((c.bounds[2] - 1_200.0).abs() < 1e-3, "{:?}", c.bounds);
 
         // Lumière ajoutée après coup (lune) : mêmes cascades.
         let lune = app.world_mut().spawn(DirectionalLight::default()).id();
@@ -267,7 +268,7 @@ mod tests {
         app.world_mut().resource_mut::<PorteeOmbres>().portee_m = 300.0;
         app.update();
         let c = app.world().get::<CascadeShadowConfig>(soleil).expect("cascades");
-        assert!((c.bounds[3] - 300.0).abs() < 1e-3, "{:?}", c.bounds);
+        assert!((c.bounds[2] - 300.0).abs() < 1e-3, "{:?}", c.bounds);
     }
 
     #[test]
