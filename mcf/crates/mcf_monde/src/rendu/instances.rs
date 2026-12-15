@@ -51,6 +51,7 @@ use bevy::{
         texture::{FallbackImage, GpuImage},
         view::{ExtractedView, RenderVisibleEntities, ViewDepthStencilTexture, ViewTarget},
     },
+    shader::ShaderDefVal,
 };
 
 /// Octets d'une instance : 3 lignes de la matrice affine + bande (4 × vec4 f32).

@@ -1265,7 +1265,9 @@ mod tests {
             let r = c.reglage();
             let p = r.portee_pres();
             // Couvre la fin de la première bande et son fondu, pour toute plante du chunk.
-            let fin = mcf_monde::rendu::portees_bandes(r.bandes, r.fondu_m)[0].end_margin.end;
+            let fin = mcf_monde::rendu::portees_bandes(r.bandes, r.fondu_m)[0]
+                .end_margin
+                .end;
             assert!(fin >= r.bandes[0].1, "{c:?}");
             assert!(p >= f64::from(fin) + 90.0, "{c:?} : {p}");
         }

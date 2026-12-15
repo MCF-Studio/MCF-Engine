@@ -228,7 +228,9 @@ fn couverture(rgba: &[u8], seuil: f32) -> f32 {
         return 0.0;
     }
     let gardes = rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| f32::from(p[3]) / 255.0 >= seuil)
         .count();
     gardes as f32 / n as f32
@@ -242,7 +244,7 @@ fn conserver_couverture(niveau: &mut [u8], seuil: f32, cible: f32) {
         return;
     }
     let mut histo = [0u32; 256];
-    for p in niveau.chunks_exact(4) {
+    for p in niveau.as_chunks::<4>().0 {
         histo[usize::from(p[3])] += 1;
     }
     let echelle = |a: usize, s: f32| -> u8 { (a as f32 * s).round().min(255.0) as u8 };
@@ -270,7 +272,7 @@ fn conserver_couverture(niveau: &mut [u8], seuil: f32, cible: f32) {
     } else {
         haut
     };
-    for p in niveau.chunks_exact_mut(4) {
+    for p in niveau.as_chunks_mut::<4>().0 {
         p[3] = echelle(usize::from(p[3]), s);
     }
 }
@@ -1006,7 +1008,11 @@ mod tests {
         // Niveau 1 = 2 × 2 texels, après les 16 du niveau 0. Alphas moyens : 255, 128, 64, 0.
         let niveau_1 = |chaine: &[u8]| chaine[16 * 4..20 * 4].to_vec();
         let (simple, _) = mipmaps(&data, 4, 4, true).expect("4×4");
-        assert_eq!(couverture(&niveau_1(&simple), 0.6), 0.25, "moyenne simple : la couronne se creuse");
+        assert_eq!(
+            couverture(&niveau_1(&simple), 0.6),
+            0.25,
+            "moyenne simple : la couronne se creuse"
+        );
         let (decoupe, niveaux) = mipmaps_decoupe(&data, 4, 4, true, 0.6).expect("4×4");
         assert_eq!(niveaux, 3);
         assert_eq!(&decoupe[..16 * 4], &data[..], "niveau 0 inchangé");
@@ -1022,7 +1028,11 @@ mod tests {
         let (decoupe, _) = mipmaps_decoupe(&data, 2, 2, true, 0.5).expect("2×2");
         assert_eq!(&decoupe[16..19], &[40, 160, 20], "couleur du seul texel visible");
         let (simple, _) = mipmaps(&data, 2, 2, true).expect("2×2");
-        assert!(simple[17] < 100, "moyenne simple : vert assombri ({})", simple[17]);
+        assert!(
+            simple[17] < 100,
+            "moyenne simple : vert assombri ({})",
+            simple[17]
+        );
     }
 
     #[test]
