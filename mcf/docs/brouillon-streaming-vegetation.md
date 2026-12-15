@@ -10,7 +10,8 @@ par l'hôte, générique sur la clé. Si l'interface finale d'Engine change, ce 
 ### Principe
 - Un seul système de chunks : celui du bâti (`mcf_monde::flux`). La végétation est un **client** de plus, avec sa
   propre clé et son propre budget. Pas de second index, pas de second ordonnanceur.
-- Clé : `CleVegetation { chunk: (i32, i32), couche: Couche }`, `couche` ∈ {Arbres, Buissons, Herbe}. Une cellule
+- **Un `Flux` par couche** (Arbres, Buissons, Herbe), chacun avec sa portée (`Flux::nouveau(portee)`, réponse
+  d'Engine 15/12). Clé = le chunk de 128 m (`Flux<K>` / `Index<K>` génériques, `K: Copy + Eq + Hash`). Une cellule
   de génération de 64 m (`mcf_vegetation`) = un quart de chunk : un chunk de 128 m regroupe 4 cellules.
 - La génération reste **déterministe** (graine de la carte + coordonnées de cellule) : un chunk qui sort puis
   revient redonne les mêmes plantes. Aucun état à garder entre deux entrées.
@@ -21,6 +22,9 @@ par l'hôte, générique sur la clé. Si l'interface finale d'Engine change, ce 
 | Arbres | 1 200 m | 1 300 m | LOD0 < 80 m, LOD1 < 300 m, imposteur au-delà |
 | Buissons | 300 m | 340 m | LOD0 < 60 m, LOD1 au-delà |
 | Herbe | 120 m | 140 m | un seul niveau, fondu de densité 80 → 120 m |
+
+Hystérésis aujourd'hui commune dans `flux` : portée + 1 chunk (128 m). Trop large pour l'herbe (120 → 248 m) :
+demande faite à Engine de la rendre réglable par `Flux` (souhaité : +20 m herbe, +40 m buissons, +128 m arbres).
 
 Les distances viennent de `mcf/docs/rendu-lod-objets.md` (budgets mid poly). Les chiffres ci-dessus sont des
 valeurs de départ, pas des mesures.
@@ -50,7 +54,8 @@ valeurs de départ, pas des mesures.
   chunk au plafond se coupe et le dit dans les journaux, sans planter.
 - Modèle absent du catalogue : plante ignorée, compteur d'erreurs, pas de chargement de chemin venu de la carte.
 
-### Questions pour Engine
-1. La clé générique de `Flux` accepte-t-elle une couche en plus du chunk, ou faut-il un `Flux` par couche ?
-2. L'hystérésis et les distances sont-elles par client (souhaité) ou communes ?
-3. Le chemin d'instanciation du bâti accepte-t-il des lots de 40 000 instances (herbe) sans copie par image ?
+### Réponses d'Engine (15/12) et suites
+1. Clé : un `Flux` par couche (ci-dessus).
+2. Portée par client ; hystérésis commune (+1 chunk) → réglable par `Flux` demandé.
+3. Pas mesuré. Le bâti compte sur le regroupement de Bevy (même maillage + même matériau), sans instanciation
+   propre. L'herbe (40 000 brins par lot) demande un chemin d'instanciation à part, décidé sur mesure AVANT / APRÈS.
