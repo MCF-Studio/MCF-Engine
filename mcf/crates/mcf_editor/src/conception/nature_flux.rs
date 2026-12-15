@@ -64,6 +64,13 @@ use super::{
 /// Niveau de détail de l'imposteur (4e bande des arbres) : atlas cuit par `mcf_monde::rendu::imposteurs`.
 pub const NIVEAU_IMPOSTEUR: usize = 3;
 
+/// Imposteurs des arbres (N3-3) : coupés par défaut (décision de Boss, 2026-12-15) tant que leur cuisson donne des
+/// carrés noirs à l'écran. Coupés : portée des arbres = fin de la 3e bande (1 000 m), comme avant N3-3.
+pub const IMPOSTEURS: bool = false;
+
+/// Bandes des arbres, 4e bande (imposteurs) comprise.
+const BANDES_ARBRES: &[(f32, f32)] = &[(0.0, 60.0), (60.0, 150.0), (150.0, 1_000.0), (1_000.0, 2_000.0)];
+
 /// Pendant un geste, l'instantané de la carte est refait au plus une fois par cet intervalle (s).
 const PAUSE_GESTE_S: f32 = 0.25;
 /// Tâches de génération en vol au plus (éditeur ; le jeu : 4).
@@ -125,13 +132,18 @@ impl CoucheFlux {
         }
     }
 
-    /// Réglage de la couche. Arbres : 4e bande = imposteurs ([`NIVEAU_IMPOSTEUR`], N3-3), de 1 000 à 2 000 m.
+    /// Réglage de la couche. Arbres : 4e bande = imposteurs ([`NIVEAU_IMPOSTEUR`], N3-3), de 1 000 à 2 000 m, seulement
+    /// si [`IMPOSTEURS`].
     pub fn reglage(self) -> Reglage {
         match self {
             Self::Arbres => Reglage {
-                portee_m: 2_000.0,
+                portee_m: if IMPOSTEURS { 2_000.0 } else { 1_000.0 },
                 marge_m: COTE_CHUNK_M,
-                bandes: &[(0.0, 60.0), (60.0, 150.0), (150.0, 1_000.0), (1_000.0, 2_000.0)],
+                bandes: if IMPOSTEURS {
+                    BANDES_ARBRES
+                } else {
+                    &BANDES_ARBRES[..3]
+                },
                 fondu_m: 100.0,
                 plafond: 2_000,
                 ombre: true,
@@ -1435,7 +1447,7 @@ mod tests {
 
     #[test]
     fn niveau_absent_laisse_sa_bande_au_precedent() {
-        let b = CoucheFlux::Arbres.reglage().bandes;
+        let b = BANDES_ARBRES;
         assert_eq!(
             bandes_niveaux(b, &[true, false, false], 0.0),
             vec![(0, (0.0, 2_000.0))]
@@ -1492,7 +1504,7 @@ mod tests {
 
     #[test]
     fn morceaux_proches_puis_lots() {
-        let b = CoucheFlux::Arbres.reglage().bandes;
+        let b = BANDES_ARBRES;
         let m = |niveau, debut, fin, proche| Morceau {
             niveau,
             bande: (debut, fin),

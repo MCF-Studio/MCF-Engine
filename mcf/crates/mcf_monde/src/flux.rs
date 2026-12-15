@@ -56,7 +56,11 @@ impl<K: Copy + Eq + Hash> Index<K> {
         for (k, p) in elements {
             chunks.entry(chunk_de(p)).or_default().push((k, p));
         }
-        Self { chunks, version: 1 }
+        // Version unique à chaque construction : un index refait (gomme puis pose, œil immobile) n'a jamais la
+        // version du précédent, sinon le flux ne recalculerait rien.
+        static PROCHAINE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let version = PROCHAINE.fetch_add(1 << 32, std::sync::atomic::Ordering::Relaxed);
+        Self { chunks, version }
     }
 
     /// Nombre d'éléments.
