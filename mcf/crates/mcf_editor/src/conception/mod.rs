@@ -574,6 +574,11 @@ pub struct Edition {
     pub coup_nature: Option<P2>,
     /// Onglet Nature : plantes de l'aperçu à la dernière mise à jour.
     pub nature_apercu: usize,
+    /// Onglet Nature : modèles des plantes de l'aperçu introuvables, `(identifiant, chemin attendu ou raison)`,
+    /// triés. Le panneau les montre : jamais 0 plante sans explication.
+    pub nature_manquants: Vec<(String, String)>,
+    /// Onglet Nature : plantes de l'aperçu non affichées faute de modèle.
+    pub nature_sans_modele: usize,
 }
 
 impl Default for Edition {
@@ -642,6 +647,8 @@ impl Default for Edition {
             nature_debit: 0.5,
             coup_nature: None,
             nature_apercu: 0,
+            nature_manquants: Vec::new(),
+            nature_sans_modele: 0,
             largeur_riviere: 8.0,
             profondeur_riviere: 1.5,
             hauteur_cascade: 6.0,

@@ -9,9 +9,9 @@
 //!   ([`MAX_APERCU`]) et en distance ([`RAYON_APERCU_M`]). Ce n'est pas le rendu du jeu : il est retiré quand le
 //!   rendu V4 (streaming `mcf_monde::flux`) est branché. Pas de second système de chunks : une liste d'entités.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use bevy::{camera::visibility::RenderLayers, prelude::*};
+use bevy::{camera::visibility::RenderLayers, prelude::*, world_serialization::WorldInstanceReady};
 use bevy_egui::egui;
 use mcf_carte::relief::Relief;
 use mcf_vegetation::{
@@ -298,8 +298,14 @@ fn apercu(
         )
     };
     let mut gardees = HashSet::new();
+    let mut manquants = BTreeMap::new();
+    let mut sans_modele = 0;
     for r in retenues {
         let Some(chemin) = modeles.chemin(&biblio, &r.modele) else {
+            sans_modele += 1;
+            manquants
+                .entry(r.modele)
+                .or_insert_with_key(|id| Modeles::attendu(&biblio, id));
             continue;
         };
         gardees.insert(r.cle.clone());
@@ -320,6 +326,7 @@ fn apercu(
                 Calque::new(Categorie::Decor, COUCHE_3D),
             ))
             .observe(super::decor::preparer)
+            .observe(preparer_feuillage)
             .id();
         etat.plantes.insert(r.cle, e);
     }
@@ -331,6 +338,12 @@ fn apercu(
         garder
     });
     edition.nature_apercu = etat.plantes.len();
+    let manquants: Vec<(String, String)> = manquants.into_iter().collect();
+    if !manquants.is_empty() && manquants != edition.nature_manquants {
+        warn!("aperçu nature : {sans_modele} plantes sans modèle ; modèles manquants : {manquants:?}");
+    }
+    edition.nature_manquants = manquants;
+    edition.nature_sans_modele = sans_modele;
     let ms = debut.elapsed().as_secs_f32() * 1000.0;
     if ms > 50.0 {
         debug!(
@@ -338,6 +351,81 @@ fn apercu(
             edition.nature_apercu
         );
     }
+}
+
+/// Part de la lumière diffuse qui traverse une feuille (`StandardMaterial::diffuse_transmission`). Une carte de
+/// feuillage vue par en dessous (face arrière) reçoit sinon seulement la lumière ambiante : couronne presque noire
+/// (mesure N1 : feuillage ≈ 3 fois moins éclairé que le sol, albédo compris). 0,4 : la face au soleil reste la plus
+/// claire (au-delà de 0,5, c'est l'inverse, voir la doc de Bevy).
+const TRANSMISSION_FEUILLAGE: f32 = 0.4;
+
+/// Réglage d'essai du feuillage (consigne N2, à retirer après le choix) : `MCF_ESSAI_FEUILLAGE` =
+/// `<transmission>` ou `<transmission>,sans_ombre` (les feuilles ne reçoivent plus d'ombre portée). Lu une fois.
+fn reglage_feuillage() -> (f32, bool) {
+    static REGLAGE: std::sync::OnceLock<(f32, bool)> = std::sync::OnceLock::new();
+    *REGLAGE.get_or_init(|| {
+        let Ok(v) = std::env::var("MCF_ESSAI_FEUILLAGE") else {
+            return (TRANSMISSION_FEUILLAGE, false);
+        };
+        let mut parties = v.split(',');
+        let t = parties
+            .next()
+            .and_then(|t| t.trim().parse::<f32>().ok())
+            .filter(|t| t.is_finite())
+            .map_or(TRANSMISSION_FEUILLAGE, |t| t.clamp(0.0, 1.0));
+        let sans_ombre = parties.any(|p| p.trim() == "sans_ombre");
+        info!("essai feuillage : transmission {t}, sans ombre reçue : {sans_ombre}");
+        (t, sans_ombre)
+    })
+}
+
+/// Feuillage : un matériau à découpe alpha et double face (cartes de feuilles, brins d'herbe) laisse passer une part
+/// de la lumière. Le matériau d'un glTF est partagé par toutes ses instances : il n'est modifié qu'une fois. Les deux
+/// matériaux sont traités : le `StandardMaterial` (pas encore converti) et le matériau météo (déjà converti par
+/// `mcf_meteo`, qui copie le `StandardMaterial` à la conversion).
+fn preparer_feuillage(
+    pret: On<WorldInstanceReady>,
+    mut commands: Commands,
+    enfants: Query<&Children>,
+    standards: Query<&MeshMaterial3d<StandardMaterial>>,
+    meteos: Query<&MeshMaterial3d<mcf_meteo::MateriauMeteo>>,
+    mut mats_std: ResMut<Assets<StandardMaterial>>,
+    mut mats_meteo: ResMut<Assets<mcf_meteo::MateriauMeteo>>,
+) {
+    let (transmission, sans_ombre) = reglage_feuillage();
+    for e in enfants.iter_descendants(pret.event_target()) {
+        let mut feuillage = false;
+        if let Ok(m) = standards.get(e)
+            && let Some(base) = mats_std.get(&m.0)
+            && est_feuillage(base)
+        {
+            feuillage = true;
+            if base.diffuse_transmission != transmission
+                && let Some(mut base) = mats_std.get_mut(&m.0)
+            {
+                base.diffuse_transmission = transmission;
+            }
+        }
+        if let Ok(m) = meteos.get(e)
+            && let Some(mat) = mats_meteo.get(&m.0)
+            && est_feuillage(&mat.base)
+        {
+            feuillage = true;
+            if mat.base.diffuse_transmission != transmission
+                && let Some(mut mat) = mats_meteo.get_mut(&m.0)
+            {
+                mat.base.diffuse_transmission = transmission;
+            }
+        }
+        if feuillage && sans_ombre {
+            commands.entity(e).insert(bevy::light::NotShadowReceiver);
+        }
+    }
+}
+
+/// Carte de feuillage : découpe alpha et double face.
+fn est_feuillage(m: &StandardMaterial) -> bool {
+    matches!(m.alpha_mode, AlphaMode::Mask(_)) && m.double_sided
 }
 
 /// Densité estimée de toute la carte : somme, par strate, de la densité × surface peinte × densité globale (une
@@ -445,6 +533,7 @@ pub(super) fn panneau(
         .small()
         .color(theme::couleur::TEXTE_DOUX),
     );
+    modeles_manquants(ui, edition);
 
     theme::titre_section(
         ui,
@@ -488,6 +577,38 @@ pub(super) fn panneau(
             v.neige = Some(nouvelle);
             remplacer(projet, v, "Neige d'altitude réglée.");
         }
+    }
+}
+
+/// Modèles manquants de l'aperçu (nom + chemin attendu) : un aperçu vide ou incomplet n'est jamais silencieux.
+fn modeles_manquants(ui: &mut egui::Ui, edition: &Edition) {
+    /// Modèles listés au plus ; le reste est compté.
+    const LISTES: usize = 8;
+    if edition.nature_manquants.is_empty() {
+        return;
+    }
+    ui.colored_label(
+        theme::couleur::ERREUR,
+        format!(
+            "{} plantes de l'aperçu sans modèle : {} modèle(s) manquant(s).",
+            grouper(edition.nature_sans_modele as u64),
+            edition.nature_manquants.len(),
+        ),
+    );
+    for (id, attendu) in edition.nature_manquants.iter().take(LISTES) {
+        ui.label(
+            egui::RichText::new(format!("• {id} — {attendu}"))
+                .small()
+                .color(theme::couleur::ERREUR),
+        );
+    }
+    let reste = edition.nature_manquants.len().saturating_sub(LISTES);
+    if reste > 0 {
+        ui.label(
+            egui::RichText::new(format!("… et {reste} autre(s) (journal de l'éditeur)."))
+                .small()
+                .color(theme::couleur::TEXTE_DOUX),
+        );
     }
 }
 

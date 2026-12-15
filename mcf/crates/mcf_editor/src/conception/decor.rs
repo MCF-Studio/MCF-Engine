@@ -70,6 +70,29 @@ impl Modeles {
         self.0.insert(id.to_owned(), chemin.clone());
         chemin
     }
+
+    /// Pourquoi le modèle `id` n'a pas de chemin, pour l'utilisateur : chemin attendu sur disque, ou raison.
+    pub(super) fn attendu(biblio: &Bibliotheque, id: &str) -> String {
+        let racine = bibliotheque::racine_assets();
+        let Some(b) = &biblio.biblio else {
+            let raison = biblio.erreur.as_deref().unwrap_or("catalogue absent");
+            return format!("catalogue de la bibliothèque illisible ({raison})");
+        };
+        let objet = b
+            .sections
+            .iter()
+            .flat_map(|s| &s.familles)
+            .flat_map(|f| &f.objets)
+            .find(|o| o.id == id);
+        match objet {
+            None => "absent du catalogue de la bibliothèque (bibliotheque.json)".to_owned(),
+            Some(o) if o.fichier.contains('#') => format!("nom de fichier refusé (« # ») : {}", o.fichier),
+            Some(o) => format!(
+                "fichier absent : {}",
+                racine.join(bibliotheque::DOSSIER).join(&o.fichier).display()
+            ),
+        }
+    }
 }
 
 /// Le modèle existe, est un fichier ordinaire (pas un lien) et reste dans le dossier une fois résolu.
@@ -366,5 +389,27 @@ mod tests {
         let racine = bibliotheque::racine_assets().join(bibliotheque::DOSSIER);
         assert!(!present(&racine, "../bibliotheque.json"));
         assert!(!present(&racine, "rien/absent.glb"));
+    }
+
+    #[test]
+    fn modele_manquant_dit_le_chemin_attendu() {
+        let vide = Bibliotheque::default();
+        assert!(Modeles::attendu(&vide, "tree_oak").contains("catalogue de la bibliothèque illisible"));
+        let biblio = Bibliotheque {
+            biblio: Some(
+                mcf_carte::bibliotheque::Bibliotheque::depuis_json(
+                    r#"{"format":"mcfbibliotheque","version":1,"sections":[
+                      {"id":"nature","nom":"Nature","familles":[{"id":"n0","nom":"Arbres","objets":[
+                        {"id":"tree_absent","nom":"Absent","fichier":"rien/TreeAbsent.glb"}]}]}]}"#,
+                )
+                .expect("catalogue valide"),
+            ),
+            erreur: None,
+        };
+        assert!(Modeles::attendu(&biblio, "inconnu").contains("absent du catalogue"));
+        let a = Modeles::attendu(&biblio, "tree_absent");
+        assert!(a.starts_with("fichier absent : "), "{a}");
+        assert!(a.contains("TreeAbsent.glb"), "{a}");
+        assert!(Modeles::default().chemin(&biblio, "tree_absent").is_none());
     }
 }
