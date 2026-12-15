@@ -5,6 +5,25 @@ Consigne en cours : **C-2026-12-15-N3** (Boss) : nature de loin. N2 ACCEPTÉ par
 Worktree : `G:\MCF-Engine-wt\nature`, branche locale `nature/n1` (base `origin/main` c00851821). Ne jamais changer
 la branche de `G:\MCF-Engine` (Codex et d'autres sessions y travaillent).
 
+## État au 2026-12-15 (huitième relais) : N3-1 et N3-2 écrits SANS cargo, commits locaux NON poussés
+
+Engine avait le PC : aucun cargo. Deux commits sur `nature/n1`, pas sur `main` (code jamais compilé) :
+- N3-1 `4d2a3481a` : `mcf_monde::rendu::mipmaps_decoupe` (couleur moyennée avec l'alpha pour poids ; alpha de
+  chaque niveau rééchelonné pour garder la couverture du niveau 0). `mipmaps_modeles` l'applique à la texture de
+  couleur de tout matériau `AlphaMode::Mask` (StandardMaterial ou météo) ; image faite sans seuil puis prise par un
+  matériau à découpe = refaite depuis le niveau 0 ; compteur `nb_decoupe`. Les textures des plantes avaient DÉJÀ des
+  mipmaps (dossier `bibliotheque` dans `DossiersModeles`), mais en moyenne simple : alpha sous le seuil au loin
+  (couronne creuse) et texels transparents noirs dans la couleur (couronne sombre). Piste non mesurée.
+- N3-2 (commit suivant) : `conception/nature_flux.rs` remplace l'aperçu N1 (retiré de `nature.rs`). Un `Flux<Chunk>`
+  par couche (Forêt → arbres 1 000 m, Maquis → buissons 300 m, Herbe → 80 m sans ombre), index = chunks des cellules
+  peintes et voisines ; tâche de fond par chunk (2 en vol), création ≤ 1 ms et ≤ 2 000 entités par image, une entité
+  par plante et par niveau présent (`_LOD1.glb`, `_LOD2.glb`, sinon bande du niveau précédent),
+  `VisibilityRange` par `mcf_monde::rendu::portees_bandes` (rendue publique). Pinceau : chunks du disque + 64 m
+  refaits ; autre changement : tous. Observateurs globaux `preparer_plante` et `preparer_feuillage` (filtre
+  `PlanteNature`). Bilan `Edition::nature_flux` : panneau Nature + `etat` du pont (clé `nature`).
+Risques à voir au créneau : erreurs de compilation (rien n'a tourné), nombre d'entités (1 scène glTF par plante et
+par niveau : à mesurer), rendu de `bandes_niveaux` avec un modèle sans LOD (une seule bande 0 à 1 000 m).
+
 ## État au 2026-12-15 (septième relais) : N2 fait, poussé sur `main`
 
 Créneau seul du 15/12 : clippy + tests (mcf_editor 183, mcf_meteo 10) verts, build release remote, essai sur la
@@ -42,7 +61,11 @@ moyenne de couronne à 200 m proche de celle de près) ; (2) V4 arbres au loin s
 8 angles au-delà de ~300 m ; critère : forêt visible à 900 m et à 2 km, sans trou ni saut) ; (3) V5 herbe dense de
 près. Mesures : images/s avant / après (forêt 200 m et 900 m) + compteur d'instances.
 Créneau : AUCUN cargo, Engine a le PC (matériaux météo + ombres) ; Boss redonne le PC après lui.
-1. Fait : section de spec (sans compiler). Suite sans cargo : coder N3-1 puis N3-2.
+1. Fait : section de spec ; N3-1 et N3-2 écrits (sans compiler, commits locaux). AU CRÉNEAU, dans l'ordre :
+   `cargo fmt` des 2 crates, `cargo clippy -p mcf_monde -p mcf_editor --features remote -j 4`, tests
+   (`cargo test -p mcf_monde --lib -j 4` ; `cargo test -p mcf_editor --features remote --bins -j 4`), build release
+   remote, essai forêt 200 m / 900 m (RVB de couronne, `image_ms`, clé `nature` de `etat`), puis rebase + push
+   `HEAD:main`. Ensuite N3-3 (imposteurs, arbres à 2 000 m).
 2. N3-1, piste forte NON MESURÉE : Bevy ne calcule pas de mipmaps pour les images glTF ; l'éditeur en calcule
    seulement pour ses PNG (`conception/textures.rs`, code partagé `mcf_monde::rendu::mipmaps`). Feuillage : mipmaps
    avec couverture alpha conservée (rééchelle de l'alpha par niveau pour garder la part > seuil du niveau 0), sur

@@ -1,39 +1,21 @@
 //! Onglet Nature (consigne N1, spec `mcf/docs/vegetation.md` § 11 et 12) : biomes peints au pinceau, densité
-//! globale, neige d'altitude, aperçu des vraies plantes.
+//! globale, neige d'altitude. Les plantes sont affichées par le streaming de [`super::nature_flux`] (N3-2).
 //!
 //! - Palettes : `assets/nature/biomes.json`, lues une fois (`mcf_carte::io::lire_palettes` : taille bornée, clés en
 //!   double refusées, bornes vérifiées). Un fichier refusé n'empêche pas d'ouvrir la carte : l'onglet le dit.
 //! - Pinceau : `outils::souris` note le coup (`Edition::coup_nature`, il garde ses règles de clic) ; ce module
 //!   l'applique à la carte (`Carte::peindre_nature`). Un geste = une étape d'historique (fermée au relâchement).
-//! - Aperçu : les plantes des biomes peints autour du point visé par la caméra 3D, bornées en nombre
-//!   ([`MAX_APERCU`]) et en distance ([`RAYON_APERCU_M`]). Ce n'est pas le rendu du jeu : il est retiré quand le
-//!   rendu V4 (streaming `mcf_monde::flux`) est branché. Pas de second système de chunks : une liste d'entités.
+//! - Feuillage des plantes (matériau à découpe alpha et double face) : transmission diffuse
+//!   ([`TRANSMISSION_FEUILLAGE`]).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-
-use bevy::{camera::visibility::RenderLayers, prelude::*, world_serialization::WorldInstanceReady};
+use bevy::{prelude::*, world_serialization::WorldInstanceReady};
 use bevy_egui::egui;
 use mcf_carte::relief::Relief;
-use mcf_vegetation::{
-    Biome, Cellule, Generateur, IdInstance, NeigeAltitude, Obstacles, Polygone, Terrain, Troncon,
-    VegetationCarte,
-};
+use mcf_vegetation::{Biome, NeigeAltitude, Obstacles, Polygone, Terrain, Troncon, VegetationCarte};
 
-use super::{
-    COUCHE_3D, Edition, Outil, Projet,
-    bibliotheque::{self, Catalogue as Bibliotheque},
-    calques::{Calque, Categorie},
-    camera::Orbite,
-    decor::Modeles,
-};
+use super::{Edition, Outil, Projet, bibliotheque, nature_flux::NatureFlux, nature_flux::PlanteNature};
 use crate::theme;
 
-/// Rayon de l'aperçu autour du point visé par la caméra 3D (m).
-pub const RAYON_APERCU_M: f32 = 160.0;
-/// Plantes de l'aperçu au plus (les strates hautes d'abord : arbres, puis sous-bois, puis herbe).
-pub const MAX_APERCU: usize = 4_000;
-/// Pendant un geste, l'aperçu est refait au plus une fois par cet intervalle (s).
-const PAUSE_GESTE_S: f32 = 0.25;
 /// Rayon du pinceau (m), bornes de `CoucheDensite::peindre`.
 pub const RAYON_MIN_M: f64 = 2.0;
 /// Rayon maximal du pinceau (m).
@@ -44,11 +26,10 @@ pub struct NaturePlugin;
 impl Plugin for NaturePlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(PalettesNature::charger())
-            .init_resource::<Apercu>()
+            .add_observer(preparer_feuillage)
             .add_systems(
                 Update,
-                (appliquer_coup, apercu)
-                    .chain()
+                appliquer_coup
                     .after(super::outils::SystemesOutils)
                     .in_set(crate::moteur::CARTE),
             );
@@ -83,22 +64,13 @@ impl PalettesNature {
     }
 }
 
-/// Plantes de l'aperçu : (biome, strate, instance) → entité.
-#[derive(Resource, Default)]
-struct Apercu {
-    plantes: HashMap<(String, usize, IdInstance), Entity>,
-}
-
-/// Racine d'une plante de l'aperçu.
-#[derive(Component)]
-struct PlanteApercu;
-
-/// Applique le coup de pinceau noté par `outils::souris`.
-fn appliquer_coup(
+/// Applique le coup de pinceau noté par `outils::souris`, et le note pour le streaming (chunks à refaire).
+pub(super) fn appliquer_coup(
     temps: Res<Time>,
     palettes: Res<PalettesNature>,
     mut projet: ResMut<Projet>,
     mut edition: ResMut<Edition>,
+    mut flux: ResMut<NatureFlux>,
 ) {
     let Some(p) = edition.coup_nature.take() else {
         return;
@@ -116,13 +88,14 @@ fn appliquer_coup(
     let dt = f64::from(temps.delta_secs()).min(0.05);
     let force = (edition.nature_debit * 8.0 * dt).clamp(0.01, 1.0);
     let rayon = edition.nature_rayon.clamp(RAYON_MIN_M, RAYON_MAX_M);
-    if let Err(e) = projet.carte.peindre_nature(biome, p, rayon, force) {
-        projet.echec(e);
+    match projet.carte.peindre_nature(biome, p, rayon, force) {
+        Ok(_) => flux.coups.push((p, rayon)),
+        Err(e) => projet.echec(e),
     }
 }
 
 /// Terrain final de la carte vu par le générateur (interpolation bilinéaire déterministe du relief).
-struct TerrainCarte<'a>(&'a Relief);
+pub(super) struct TerrainCarte<'a>(pub(super) &'a Relief);
 
 impl Terrain for TerrainCarte<'_> {
     fn altitude(&self, x: f32, z: f32) -> f32 {
@@ -136,9 +109,9 @@ impl Terrain for TerrainCarte<'_> {
     }
 }
 
-/// Obstacles de l'aperçu : routes (emprise de leurs bandes) et empreintes des bâtiments. Un obstacle refusé (trop
-/// grand, hors bornes) est ignoré : l'aperçu n'est pas la donnée du jeu.
-fn obstacles(projet: &mut Projet) -> Obstacles {
+/// Obstacles des plantes de l'éditeur : routes (emprise de leurs bandes) et empreintes des bâtiments. Un obstacle
+/// refusé (trop grand, hors bornes) est ignoré : l'éditeur n'est pas la donnée du jeu.
+pub(super) fn obstacles(projet: &mut Projet) -> Obstacles {
     let mer = projet.carte.manifeste.niveau_eau_m.map_or(-1.0e4, |m| m as f32);
     let mut o = Obstacles::new(mer);
     let derive = projet.carte.derive();
@@ -169,190 +142,6 @@ fn obstacles(projet: &mut Projet) -> Obstacles {
     o
 }
 
-/// Une plante retenue pour l'aperçu.
-struct Retenue {
-    cle: (String, usize, IdInstance),
-    modele: String,
-    transform: Transform,
-    /// Rang de la strate dans le biome (0 = arbres en tête), puis distance au centre : ordre de la borne.
-    tri: (usize, u32),
-}
-
-/// Plantes des biomes peints autour de `centre`, triées (strate, distance), bornées à [`MAX_APERCU`].
-fn plantes_autour(
-    v: &VegetationCarte,
-    obstacles: &Obstacles,
-    relief: &Relief,
-    centre: Vec2,
-) -> (Vec<Retenue>, usize) {
-    let terrain = TerrainCarte(relief);
-    let mut retenues = Vec::new();
-    let a = Cellule::du_point_m(centre.x - RAYON_APERCU_M, centre.y - RAYON_APERCU_M);
-    let b = Cellule::du_point_m(centre.x + RAYON_APERCU_M, centre.y + RAYON_APERCU_M);
-    for s in v.strates() {
-        let Some(biome) = v.biomes.get(s.biome) else {
-            continue;
-        };
-        let Some(strate) = biome.biome.strates.get(s.rang_strate) else {
-            continue;
-        };
-        let Ok(g) = Generateur::peint(
-            s.id_zone,
-            s.graine,
-            v.densite_globale,
-            s.densite,
-            &s.prereglage,
-            obstacles,
-            &terrain,
-        ) else {
-            continue;
-        };
-        let g = g.avec_neige(s.neige);
-        for x in a.x..=b.x {
-            for z in a.z..=b.z {
-                let c = Cellule { x, z };
-                if !s.densite.touche(c) {
-                    continue;
-                }
-                for i in g.generer_cellule(c).0 {
-                    let Some(plante) = strate.plantes.get(i.catalogue as usize) else {
-                        continue;
-                    };
-                    let [px, py, pz] = i.position_m();
-                    let d = Vec2::new(px, pz).distance(centre);
-                    if d > RAYON_APERCU_M.min(plante.distance_m) {
-                        continue;
-                    }
-                    let tour = std::f32::consts::TAU / 65_536.0;
-                    let lacet = Quat::from_rotation_y(i.rotation_rad());
-                    let direction = f32::from(i.inclinaison_direction) * tour;
-                    let (sin, cos) = bevy::math::ops::sin_cos(direction);
-                    let axe = Vec3::new(cos, 0.0, sin);
-                    let penche = Quat::from_axis_angle(axe, f32::from(i.inclinaison_mrad) / 1000.0);
-                    retenues.push(Retenue {
-                        cle: (s.biome.to_owned(), s.rang_strate, i.id),
-                        modele: plante.modele.clone(),
-                        transform: Transform::from_xyz(px, py, pz)
-                            .with_rotation(penche * lacet)
-                            .with_scale(Vec3::splat(plante.echelle_base() * i.echelle())),
-                        tri: (s.rang_strate, d as u32),
-                    });
-                }
-            }
-        }
-    }
-    let trouvees = retenues.len();
-    retenues.sort_by_key(|r| r.tri);
-    retenues.truncate(MAX_APERCU);
-    (retenues, trouvees)
-}
-
-/// Garde l'aperçu en accord avec la carte, autour du point visé par la caméra 3D. Ne travaille que si la végétation,
-/// le terrain ou la case visée ont changé ; pendant un geste, au plus toutes les [`PAUSE_GESTE_S`].
-#[allow(clippy::too_many_arguments)]
-fn apercu(
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    biblio: Res<Bibliotheque>,
-    orbite: Res<Orbite>,
-    temps: Res<Time>,
-    boutons: Res<ButtonInput<MouseButton>>,
-    mut projet: ResMut<Projet>,
-    mut edition: ResMut<Edition>,
-    mut modeles: ResMut<Modeles>,
-    mut etat: ResMut<Apercu>,
-    mut transforms: Query<&mut Transform, With<PlanteApercu>>,
-    mut vu: Local<Option<(u64, u64, (i32, i32))>>,
-    mut dernier: Local<f32>,
-) {
-    let case = (
-        (orbite.cible.x / 32.0).floor() as i32,
-        (orbite.cible.z / 32.0).floor() as i32,
-    );
-    let r = projet.carte.revisions;
-    let cle = (
-        r.vegetation,
-        r.relief.wrapping_add(r.reseau).wrapping_add(r.batiments),
-        case,
-    );
-    if *vu == Some(cle) {
-        return;
-    }
-    let maintenant = temps.elapsed_secs();
-    if boutons.pressed(MouseButton::Left) && maintenant - *dernier < PAUSE_GESTE_S {
-        return;
-    }
-    *vu = Some(cle);
-    *dernier = maintenant;
-    let debut = std::time::Instant::now();
-    let (retenues, trouvees) = if projet.carte.vegetation.biomes.is_empty() {
-        (Vec::new(), 0)
-    } else {
-        let obstacles = obstacles(&mut projet);
-        let relief = projet.carte.derive().terrain.clone();
-        plantes_autour(
-            &projet.carte.vegetation,
-            &obstacles,
-            &relief,
-            Vec2::new(orbite.cible.x, orbite.cible.z),
-        )
-    };
-    let mut gardees = HashSet::new();
-    let mut manquants = BTreeMap::new();
-    let mut sans_modele = 0;
-    for r in retenues {
-        let Some(chemin) = modeles.chemin(&biblio, &r.modele) else {
-            sans_modele += 1;
-            manquants
-                .entry(r.modele)
-                .or_insert_with_key(|id| Modeles::attendu(&biblio, id));
-            continue;
-        };
-        gardees.insert(r.cle.clone());
-        if let Some(e) = etat.plantes.get(&r.cle) {
-            if let Ok(mut t) = transforms.get_mut(*e) {
-                *t = r.transform;
-            }
-            continue;
-        }
-        let scene = assets.load(GltfAssetLabel::Scene(0).from_asset(chemin));
-        let e = commands
-            .spawn((
-                PlanteApercu,
-                WorldAssetRoot(scene),
-                mcf_meteo::ObjetMeteo,
-                r.transform,
-                RenderLayers::layer(COUCHE_3D),
-                Calque::new(Categorie::Decor, COUCHE_3D),
-            ))
-            .observe(super::decor::preparer)
-            .observe(preparer_feuillage)
-            .id();
-        etat.plantes.insert(r.cle, e);
-    }
-    etat.plantes.retain(|k, e| {
-        let garder = gardees.contains(k);
-        if !garder {
-            commands.entity(*e).despawn();
-        }
-        garder
-    });
-    edition.nature_apercu = etat.plantes.len();
-    let manquants: Vec<(String, String)> = manquants.into_iter().collect();
-    if !manquants.is_empty() && manquants != edition.nature_manquants {
-        warn!("aperçu nature : {sans_modele} plantes sans modèle ; modèles manquants : {manquants:?}");
-    }
-    edition.nature_manquants = manquants;
-    edition.nature_sans_modele = sans_modele;
-    let ms = debut.elapsed().as_secs_f32() * 1000.0;
-    if ms > 50.0 {
-        debug!(
-            "aperçu nature : {} plantes ({trouvees} trouvées) en {ms:.0} ms",
-            edition.nature_apercu
-        );
-    }
-}
-
 /// Part de la lumière diffuse qui traverse une feuille (`StandardMaterial::diffuse_transmission`). Une carte de
 /// feuillage vue par en dessous (face arrière) reçoit sinon seulement la lumière ambiante : couronne presque noire
 /// (mesure N1 : feuillage ≈ 3 fois moins éclairé que le sol, albédo compris). 0,4 : la face au soleil reste la plus
@@ -363,15 +152,20 @@ const TRANSMISSION_FEUILLAGE: f32 = 0.4;
 /// Feuillage : un matériau à découpe alpha et double face (cartes de feuilles, brins d'herbe) laisse passer une part
 /// de la lumière. Le matériau d'un glTF est partagé par toutes ses instances : il n'est modifié qu'une fois. Les deux
 /// matériaux sont traités : le `StandardMaterial` (pas encore converti) et le matériau météo (déjà converti par
-/// `mcf_meteo`, qui copie le `StandardMaterial` à la conversion).
+/// `mcf_meteo`, qui copie le `StandardMaterial` à la conversion). Observateur global : seules les scènes des plantes
+/// ([`PlanteNature`]) sont traitées.
 fn preparer_feuillage(
     pret: On<WorldInstanceReady>,
+    plantes: Query<(), With<PlanteNature>>,
     enfants: Query<&Children>,
     standards: Query<&MeshMaterial3d<StandardMaterial>>,
     meteos: Query<&MeshMaterial3d<mcf_meteo::MateriauMeteo>>,
     mut mats_std: ResMut<Assets<StandardMaterial>>,
     mut mats_meteo: ResMut<Assets<mcf_meteo::MateriauMeteo>>,
 ) {
+    if !plantes.contains(pret.event_target()) {
+        return;
+    }
     for e in enfants.iter_descendants(pret.event_target()) {
         if let Ok(m) = standards.get(e)
             && let Some(base) = mats_std.get(&m.0)
@@ -495,9 +289,25 @@ pub(super) fn panneau(
     let estimees = instances_estimees(&projet.carte.vegetation);
     ui.label(
         egui::RichText::new(format!(
-            "≈ {} plantes au plus sur la carte · aperçu : {} plantes",
+            "≈ {} plantes au plus sur la carte · affichées : {} plantes",
             grouper(estimees.round() as u64),
             grouper(edition.nature_apercu as u64),
+        ))
+        .small()
+        .color(theme::couleur::TEXTE_DOUX),
+    );
+    let b = &edition.nature_flux;
+    let [arbres, buissons, herbe] = b.couches;
+    ui.label(
+        egui::RichText::new(format!(
+            "arbres {} ({} chunks) · buissons {} ({}) · herbe {} ({}) · en attente {} chunks",
+            grouper(arbres.instances as u64),
+            arbres.chunks,
+            grouper(buissons.instances as u64),
+            buissons.chunks,
+            grouper(herbe.instances as u64),
+            herbe.chunks,
+            b.couches.iter().map(|c| c.file).sum::<usize>() + b.taches + b.prets,
         ))
         .small()
         .color(theme::couleur::TEXTE_DOUX),
@@ -549,7 +359,7 @@ pub(super) fn panneau(
     }
 }
 
-/// Modèles manquants de l'aperçu (nom + chemin attendu) : un aperçu vide ou incomplet n'est jamais silencieux.
+/// Modèles manquants des plantes affichées (nom + chemin attendu) : une forêt vide n'est jamais silencieuse.
 fn modeles_manquants(ui: &mut egui::Ui, edition: &Edition) {
     /// Modèles listés au plus ; le reste est compté.
     const LISTES: usize = 8;
@@ -559,7 +369,7 @@ fn modeles_manquants(ui: &mut egui::Ui, edition: &Edition) {
     ui.colored_label(
         theme::couleur::ERREUR,
         format!(
-            "{} plantes de l'aperçu sans modèle : {} modèle(s) manquant(s).",
+            "{} plantes affichées sans modèle : {} modèle(s) manquant(s).",
             grouper(edition.nature_sans_modele as u64),
             edition.nature_manquants.len(),
         ),

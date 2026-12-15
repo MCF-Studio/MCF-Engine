@@ -35,6 +35,7 @@ pub(crate) mod mesure_terrain;
 mod meteo;
 mod modeles;
 mod nature;
+mod nature_flux;
 pub mod navires;
 mod notifications;
 mod outils;
@@ -572,13 +573,15 @@ pub struct Edition {
     pub nature_debit: f64,
     /// Onglet Nature : coup de pinceau noté par `outils::souris`, appliqué par `nature::appliquer_coup`.
     pub coup_nature: Option<P2>,
-    /// Onglet Nature : plantes de l'aperçu à la dernière mise à jour.
+    /// Onglet Nature : plantes affichées par le streaming (toutes couches).
     pub nature_apercu: usize,
-    /// Onglet Nature : modèles des plantes de l'aperçu introuvables, `(identifiant, chemin attendu ou raison)`,
+    /// Onglet Nature : modèles des plantes affichées introuvables, `(identifiant, chemin attendu ou raison)`,
     /// triés. Le panneau les montre : jamais 0 plante sans explication.
     pub nature_manquants: Vec<(String, String)>,
-    /// Onglet Nature : plantes de l'aperçu non affichées faute de modèle.
+    /// Onglet Nature : plantes non affichées faute de modèle (dernière image où il en manquait).
     pub nature_sans_modele: usize,
+    /// Onglet Nature : bilan du streaming (instances et chunks par couche).
+    pub nature_flux: nature_flux::BilanNature,
 }
 
 impl Default for Edition {
@@ -649,6 +652,7 @@ impl Default for Edition {
             nature_apercu: 0,
             nature_manquants: Vec::new(),
             nature_sans_modele: 0,
+            nature_flux: nature_flux::BilanNature::default(),
             largeur_riviere: 8.0,
             profondeur_riviere: 1.5,
             hauteur_cascade: 6.0,
@@ -767,7 +771,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         paysage::PaysagePlugin,
         marqueurs::MarqueursPlugin,
     ))
-    .add_plugins(nature::NaturePlugin)
+    .add_plugins((nature::NaturePlugin, nature_flux::NatureFluxPlugin))
     .add_plugins(sons::SonsPlugin)
     // Mipmaps des textures des modèles posés (bâtiments, décor) : sans elles, moiré au loin (E-41 c, même plugin que
     // le jeu).

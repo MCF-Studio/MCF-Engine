@@ -166,8 +166,8 @@ le brouillon de la session Nature (supprimé). Si `flux` change, cette section s
 ### Étapes
 | Étape | Contenu | Preuve |
 |---|---|---|
-| N3-1 | Forêt sombre de loin : couverture alpha conservée dans les mipmaps du feuillage, normales des cartes | capture à 200 m : teinte de couronne proche de la vue de près (mesure RVB) |
-| N3-2 | Client arbres + buissons sur `flux`, LOD1 / LOD2 ; aperçu N1 retiré | tests sans GPU ; forêt visible à 900 m |
+| N3-1 | Forêt sombre de loin : couverture alpha conservée dans les mipmaps du feuillage (`revetement::mipmaps_decoupe`, appliqué par `mipmaps_modeles` à toute texture de couleur d'un matériau `AlphaMode::Mask`), couleur pondérée par l'alpha ; normales des cartes : non fait | capture à 200 m : teinte de couronne proche de la vue de près (mesure RVB) |
+| N3-2 | Client arbres + buissons sur `flux`, LOD1 / LOD2 ; aperçu N1 retiré. Code : `mcf_editor/src/conception/nature_flux.rs` (écrit le 15/12 sans compiler). Provisoire jusqu'à N3-3 : arbres à 1 000 m (LOD2 de 150 à 1 000 m), herbe dans `flux` à 80 m (sans ombre) jusqu'à N3-4 | tests sans GPU ; forêt visible à 900 m |
 | N3-3 | Imposteurs 8 angles | forêt visible à 2 km, sans trou ni saut ; images/s avant / après |
 | N3-4 | Herbe GPU (V5) | capture de près, vent ; images/s avant / après |
 

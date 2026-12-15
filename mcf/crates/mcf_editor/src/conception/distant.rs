@@ -409,6 +409,22 @@ fn etat(
             "image_ms": image_ms.map(arrondi),
             "scene_ms": arrondi(edition.duree_scene_ms),
         },
+        "nature": nature_json(&edition.nature_flux),
+    })
+}
+
+/// Bilan du streaming de la végétation : par couche, plantes vivantes, chunks vivants, en attente de création et de
+/// retrait ; tâches en vol et résultats en attente du budget.
+fn nature_json(b: &super::nature_flux::BilanNature) -> Value {
+    let couche = |c: &super::nature_flux::BilanCouche| {
+        json!({ "instances": c.instances, "chunks": c.chunks, "file": c.file, "retraits": c.retraits })
+    };
+    json!({
+        "arbres": couche(&b.couches[0]),
+        "buissons": couche(&b.couches[1]),
+        "herbe": couche(&b.couches[2]),
+        "taches": b.taches,
+        "prets": b.prets,
     })
 }
 

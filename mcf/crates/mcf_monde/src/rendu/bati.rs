@@ -248,7 +248,7 @@ pub fn bandes_lod(d: &Distances, max: u8) -> Vec<VisibilityRange> {
 /// passage d'une bande à la suivante (10 % de la plus courte des deux, de part et d'autre du seuil), fondu de sortie
 /// `fondu` à la fin de la dernière. Partagé par les LOD faits main ([`bandes_lod`]) et automatiques
 /// ([`super::lod_auto`]).
-pub(crate) fn portees_bandes(b: &[(f32, f32)], fondu: f32) -> Vec<VisibilityRange> {
+pub fn portees_bandes(b: &[(f32, f32)], fondu: f32) -> Vec<VisibilityRange> {
     if b.is_empty() {
         return Vec::new();
     }
