@@ -76,6 +76,7 @@ pub(super) struct CommandesNavigation;
 
 impl Plugin for NaviresPlugin {
     fn build(&self, app: &mut App) {
+        mcf_vehicule::manette::installer(app);
         app.add_plugins((McfNavirePlugin, McfNavireRenduPlugin))
             .configure_sets(FixedUpdate, SimulationNavires.in_set(crate::moteur::CARTE))
             .init_resource::<Navigation>()
@@ -183,7 +184,7 @@ fn chercher_eau(carte: &mut Carte, niveau: f64, depart: P2, rayon_max: f64) -> O
 fn basculer(
     mut commands: Commands,
     touches: Res<ButtonInput<KeyCode>>,
-    manettes: Query<&Gamepad>,
+    manettes: Query<&Gamepad, With<mcf_vehicule::ManetteActive>>,
     fenetres: Query<&Window>,
     zone: Res<ZoneVues>,
     assets: Res<AssetServer>,
@@ -316,7 +317,7 @@ fn basculer(
 #[allow(clippy::too_many_arguments)]
 fn piloter(
     touches: Res<ButtonInput<KeyCode>>,
-    manettes: Query<&Gamepad>,
+    manettes: Query<&Gamepad, With<mcf_vehicule::ManetteActive>>,
     fenetres: Query<&Window>,
     edition: Res<Edition>,
     temps: Res<Time>,

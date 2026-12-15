@@ -10,7 +10,7 @@ publish.workspace = true
 [features]
 default = []
 # Démo jouable (fenêtre, clavier). Le serveur dédié et la CI de la physique s'en passent.
-rendu = ["bevy/3d_bevy_render"]
+rendu = ["bevy/3d_bevy_render", "mcf_vehicule/rendu"]
 
 [dependencies]
 bevy = { workspace = true, features = ["std", "bevy_log"] }

@@ -70,6 +70,7 @@ pub struct PromenadePlugin;
 
 impl Plugin for PromenadePlugin {
     fn build(&self, app: &mut App) {
+        mcf_vehicule::manette::installer(app);
         app.init_resource::<Promenade>().add_systems(
             Update,
             (
@@ -1057,7 +1058,7 @@ fn basculer(
     mut orbite: ResMut<Orbite>,
     navigation: Res<super::navires::Navigation>,
     bateaux: Query<(&mcf_navire::pont::PontPraticable, &Transform), With<super::navires::Bateau>>,
-    manettes: Query<&Gamepad>,
+    manettes: Query<&Gamepad, With<mcf_vehicule::ManetteActive>>,
     fenetres: Query<&Window>,
 ) {
     let manette = manettes.iter().next();
@@ -1257,7 +1258,7 @@ fn marcher(
         (&mcf_navire::pont::PontPraticable, &Transform),
         (With<super::navires::Bateau>, Without<Marcheur>),
     >,
-    manettes: Query<&Gamepad>,
+    manettes: Query<&Gamepad, With<mcf_vehicule::ManetteActive>>,
     fenetres: Query<&Window>,
 ) {
     if !promenade.active {

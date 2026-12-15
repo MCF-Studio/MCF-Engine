@@ -573,7 +573,7 @@ fn tableau(
     voitures: Query<(&VehiculeSimule, &Preferences, &Feux), With<Pilote>>,
     entrainement: Res<Entrainement>,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
-    manettes: Query<&bevy::input::gamepad::Gamepad>,
+    manettes: Query<&bevy::input::gamepad::Gamepad, With<mcf_vehicule::ManetteActive>>,
     mut textes: Query<&mut Text, With<Tableau>>,
 ) {
     let Ok(mut texte) = textes.single_mut() else {

@@ -14,6 +14,8 @@ pub mod effets;
 pub mod entree;
 pub mod feux;
 pub mod fiche;
+#[cfg(feature = "rendu")]
+pub mod manette;
 pub mod physique;
 pub mod pneu;
 #[cfg(feature = "rendu")]
@@ -38,6 +40,8 @@ pub use effets::SurfaceEffets;
 pub use effets::{EffetsVehicule, McfVehiculeEffetsPlugin, ReglagesEffetsVehicule, SolEffets};
 #[cfg(feature = "rendu")]
 pub use entree::{EntreesConduite, McfVehiculeEntreesPlugin, PiloteLocal, ReglagesEntree};
+#[cfg(feature = "rendu")]
+pub use manette::{ChoixManette, ManetteActive, ManetteActivePlugin};
 #[cfg(feature = "rendu")]
 pub use rendu::{McfVehiculeRenduPlugin, RoueVisuelle, VehiculeAuto, VehiculeConstruit};
 

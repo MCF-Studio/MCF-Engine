@@ -123,6 +123,7 @@ pub struct McfVehiculeEntreesPlugin;
 
 impl Plugin for McfVehiculeEntreesPlugin {
     fn build(&self, app: &mut App) {
+        crate::manette::installer(app);
         app.init_resource::<ReglagesEntree>()
             .add_systems(Update, lire_entrees.in_set(EntreesConduite))
             .add_systems(FixedUpdate, vibrer.after(SimulationVehicules));
@@ -133,7 +134,7 @@ impl Plugin for McfVehiculeEntreesPlugin {
 fn lire_entrees(
     mut commandes_ecs: Commands,
     clavier: Res<ButtonInput<KeyCode>>,
-    manettes: Query<&Gamepad>,
+    manettes: Query<&Gamepad, With<crate::manette::ManetteActive>>,
     temps: Res<Time>,
     reglages: Res<ReglagesEntree>,
     mut pilotes: Query<
@@ -257,7 +258,7 @@ fn lire_entrees(
 fn vibrer(
     temps: Res<Time>,
     reglages: Res<ReglagesEntree>,
-    manettes: Query<Entity, With<Gamepad>>,
+    manettes: Query<Entity, (With<Gamepad>, With<crate::manette::ManetteActive>)>,
     mut pilotes: Query<(&VehiculeSimule, &mut EtatEntree), With<PiloteLocal>>,
     mut requetes: MessageWriter<GamepadRumbleRequest>,
 ) {
