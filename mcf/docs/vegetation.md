@@ -5,7 +5,9 @@ végétation par zones et par règles, dans l'éditeur, et la même végétation
 client, collisions côté serveur). Carte cible : 32 × 32 km, proportions réelles, visée semi-réaliste
 (entre GTA IV et GTA V), **mid poly, pas de low poly**.
 
-État : V1 en revue (PR #114, crate `mcf_vegetation`, 11 tests, 0,14 ms par cellule en profil dev). V2 en revue (PR #115, `vegetation.json` + pinceaux, 18 + 127 tests ; relecture de la carte d'Aroun à faire). V3 à V7 : à faire. Décisions prises par Engine (Aroun délègue, 2026-12-06). Rattachée à la phase 4 du
+État (2026-12-15) : V1 et V2 sur `main`. **N1 en cours** (session Nature, consigne C-2026-12-15-N1) : biomes
+peints, palettes, image de densité, neige d'altitude (§ 9 et § 10). V3 : assets livrés par les packs `nature` et
+`nature_biomes` (§ 7). V4 à V7 : à faire, branchés sur le streaming commun (§ 11). Décisions prises par Engine (Aroun délègue, 2026-12-06). Rattachée à la phase 4 du
 `ROADMAP.md` (« herbe en instancing GPU avec densité peinte, arbres en instances + imposteurs »).
 
 ## Décisions
@@ -78,7 +80,8 @@ espacement, pente et altitudes ; fichier de données validé, éditable dans l'�
   si le budget de la vue est dépassé.
 
 ### 7. Assets : mid poly obligatoire
-- Budget arbre (`rendu-lod-objets.md`) : **5 000 à 15 000 triangles au LOD0**, écorce réelle (matériaux Poly
+- Budget arbre : **environ 4 300 triangles au LOD0** (décision de Boss, 2026-12-15 : les arbres livrés, 3 364 à
+  4 334 triangles, sont acceptés ; l'ancien plancher de 5 000 est retiré). Plafond : 15 000. Puis écorce réelle (matériaux Poly
   Haven, `I:/game_dev/assets/MCF-Rp/materials/polyhaven`), feuillage en cartes alpha texturées, textures 1 k, LOD1
   et LOD2 faits main ou simplifiés, imposteur généré par le moteur.
 - Herbe : touffes de cartes texturées (pas de brins plats unis), 3 à 5 variantes par type.
@@ -103,6 +106,54 @@ espacement, pente et altitudes ; fichier de données validé, éditable dans l'�
 - Lecture : 16 Mio au plus, liens symboliques refusés, clés en double refusées (fusion Git mal résolue), champs
   inconnus refusés, zones et pinceaux dans les limites de la carte.
 
+### 9. Biomes peints (N1, demande d'Aroun 2026-12-15 : « peindre la nature » au lieu de poser plante par plante)
+- **Un seul générateur** : `mcf_vegetation`. Un biome n'est pas un second système : chaque strate du biome devient
+  un `Prereglage`, et l'**image de densité peinte** remplace le polygone de la zone (`Generateur::peint`). Le chemin
+  des zones V1 / V2 ne change pas (empreinte de référence V1 inchangée, testée).
+- **Palette** (`mcf_editor/assets/nature/biomes.json`, format `mcfbiomes` v1, écrite par
+  `mcf/tools/nature/palettes.py`) : biomes par identifiant `[a-z0-9_]` ; biome = nom, vignette (modèle du
+  catalogue), `arret_neige`, 1 à 8 strates. Strate = couche, `densite_ha`, bosquets, 1 à 64 plantes. Plante =
+  `modele` (identifiant du catalogue de l'éditeur, **jamais un chemin**), `sorte`, `poids`, `echelle` [min, max]
+  (0,1 à 10), `pente_max`, `altitude_m` [min, max], `espacement_m`, `collision` (`aucune`, `ralentit`,
+  `tronc { rayon_m }`), `distance_m` (10 à 5 000 m). Champs inconnus refusés.
+- Biomes livrés : **campagne / forêt**, **prairie**, **bord de route**, **désert**, **neige / montagne** (64
+  plantes). Les quatre premiers s'arrêtent sous la neige ; la montagne non.
+- **Image de densité** (`densite.rs`) : un octet par texel de 4 m (0 à 255), tuiles de 16 × 16 texels = une
+  cellule de 64 m, seules les tuiles peintes existent (`Arc` : l'historique copie peu). Lecture au point :
+  bilinéaire **entière** (positions en centimètres) → même résultat sur toute machine. Pinceau : plein sur la
+  moitié intérieure du rayon, fondu doux ensuite ; `force` 0 à 1 ; gomme = vers 0. Outil zone : remplir ou vider
+  un polygone. Chaque geste rend l'ancien contenu des tuiles touchées (Ctrl+Z d'un geste entier).
+- Dans la carte : `vegetation.json` porte `biomes` (palette **copiée** à la pose, graine), `densite_globale` (0 à
+  1) et `neige` ; les images sont dans `nature/<biome>.densite` (binaire `MCFVDEN1`, plages, 64 Mio au plus,
+  262 144 tuiles au plus). Une carte sans biome écrit exactement le JSON d'avant.
+- Densité globale : éclaircie **après** l'espacement (tirage déterministe sur la priorité). Avant l'espacement,
+  une forêt saturée ne changeait presque pas (mesure : 0,5 → −22 % seulement).
+- Identifiants des instances : zone = `0x8000_0000 + rang du biome × 16 + strate` ; les zones polygonales
+  au-dessus de `0x7FFF_FFFF` sont refusées.
+- Mesure (PC d'Aroun, profil dev, 1 cœur) : biome campagne sur 1 km² = 108 567 instances (7 145 arbres, 21 921
+  sous-bois, 79 501 herbes) calculées en **180 ms**.
+
+### 10. Neige d'altitude
+- Réglage par carte (`vegetation.json`, champ `neige`) : `altitude_debut_m`, `fondu_m`, `pente_max` (tangente).
+- Rendu : calcul dans le shader du terrain (`mcf_meteo`, `materiau_meteo.wesl`), au-dessus de la neige météo
+  (le plus fort des deux), visible dans l'éditeur.
+- Générateur : `NeigeAltitude::couverture(altitude, pente)` (même formule que le shader, sans le bruit de
+  plaques) ; un biome `arret_neige` refuse un tirage avec cette probabilité (motif `Neige`) → fondu naturel.
+
+### 11. Rendu : interface commune avec le streaming du bâti
+- Pas de second système de chunks ni d'instanciation. Le cœur est `mcf_monde::flux` (`Index` en chunks de 128 m,
+  `Flux` avec hystérésis et budget donné par l'hôte, générique sur la clé) : une cellule de végétation de 64 m =
+  un quart de chunk. Section « Clients du streaming : végétation » de `mcf/docs/streaming-bati.md`, écrite avec
+  Engine après le branchement du bâti. V4 / V5 attendent cette section sur `main`.
+- En attendant, l'éditeur montre un **aperçu** des vraies plantes autour du pinceau et de la caméra (borné en
+  nombre et en distance), retiré quand V4 est branché.
+
+### 12. Onglet « Nature » de l'éditeur
+- Bouton dans la barre d'outils ; liste des biomes avec vignettes ; on choisit, puis on peint.
+- Pinceau rayon / force / gomme, aperçu des plantes pendant le geste ; outil zone (polygone = remplir) ; densité
+  globale + compteur d'instances ; Ctrl+Z d'un geste entier ; glisser-déposer d'un modèle de la bibliothèque dans
+  un biome (ajouté à la strate de sa sorte).
+
 ## Budgets (à valider par les bancs d'essai)
 - Arbres : 30 000 instances proches au départ, 100 000 au palier « stress » (`bancs-essai.md`) ; au-delà,
   imposteurs et HLOD.
@@ -122,7 +173,8 @@ espacement, pente et altitudes ; fichier de données validé, éditable dans l'�
 | Menace | Mesure |
 |---|---|
 | Carte piégée (zones géantes, densité absurde) qui gèle l'éditeur, le client ou le serveur | bornes strictes à la lecture : ≤ 4 096 zones, ≤ 1 024 points par polygone, densité ≤ maximum de l'espèce, ≤ 2 048 instances par cellule et par couche, temps de génération borné par cellule |
-| Chemin de fichier dans un préréglage | espèces référencées par identifiant du catalogue, jamais par chemin libre |
+| Chemin de fichier dans un préréglage ou une palette | espèces et plantes référencées par identifiant du catalogue (`[a-z0-9_]`), jamais par chemin libre |
+| Image de densité piégée (taille, tuiles en nombre absurde, plages qui débordent) | 64 Mio au plus, 262 144 tuiles au plus (compte vérifié avant allocation), plages qui couvrent exactement une tuile, tuile vide ou en double refusée, liens refusés |
 | Client qui triche (retire les arbres pour voir loin, passe à travers) | les collisions sont calculées par le serveur ; masquer la végétation chez soi ne donne aucun passage |
 | Désaccord client / serveur (arbre ici, pas là) | placement déterministe testé (mêmes instances sur deux plateformes, même graine), version de l'algorithme écrite dans la carte |
 | Ordre de calcul en virgule flottante différent | hachage entier pour les graines, positions quantifiées au centimètre avant usage |
