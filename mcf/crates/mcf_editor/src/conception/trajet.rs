@@ -6,7 +6,8 @@
 //! `{ "nom": "voiture", "relatif_sol": true, "cles": [ { "t": 0, "oeil": [x, y, z], "vise": [x, y, z] }, … ] }`.
 //! `relatif_sol` : `y` compté depuis le terrain sous le point (une voiture à 1,6 m, un survol à 150 m).
 //! Autres variables : `MCF_TRAJET_CHAUFFE` (s, défaut 20 : ouverture de la carte et shaders), `MCF_BENCH_OUT`
-//! (dossier des résultats, voir `mcf_bench`).
+//! (dossier des résultats, voir `mcf_bench`), `MCF_TRAJET_SANS_VSYNC=1` (fenêtre en `AutoNoVsync` : temps d'image
+//! réel, pas arrondi au balayage de l'écran).
 
 use std::path::Path;
 
@@ -120,6 +121,17 @@ pub fn installer(app: &mut App) {
             chauffe_s,
         })
         .add_systems(Update, (suivre, diagnostiquer));
+    if std::env::var("MCF_TRAJET_SANS_VSYNC").is_ok_and(|v| v == "1") {
+        app.add_systems(Startup, sans_vsync);
+    }
+}
+
+/// Fenêtre principale sans synchronisation verticale (`MCF_TRAJET_SANS_VSYNC=1`).
+fn sans_vsync(mut fenetres: Query<&mut Window, With<bevy::window::PrimaryWindow>>) {
+    for mut f in &mut fenetres {
+        f.present_mode = bevy::window::PresentMode::AutoNoVsync;
+    }
+    info!("Trajet de mesure : fenêtre sans vsync (AutoNoVsync).");
 }
 
 /// Période du diagnostic des changements (s).
