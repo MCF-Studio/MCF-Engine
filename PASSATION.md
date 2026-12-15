@@ -10,6 +10,14 @@
   `Res<Assets<Gltf>>` ; CI prod du jeu rouge, prod-2026-12-15-7). Exemple : `bati.rs`,
   test `appli_minimale_sans_rendu_ni_gltf`.
 
+## 2026-12-15 (18 h 20) — exe d'Aroun REFAIT, mesure E3 arrêtée une 2e fois (mémoire) (À LIRE EN PREMIER)
+
+- Exe d'Aroun posé sur main `e265b61b7` (crépuscule, slider, perso, Nature N4), SHA 791B8C1C…D70EE6817, ancien
+  « MCF Engine avant crepuscule slider perso nature 2026-12-15-*.exe ». Pas d'essai à l'écran.
+- Build `trajet` (`build-profil.sh`) fait sur `e265b61b7`. Mesure `e0-avec` arrêtée par le manque de mémoire,
+  6 s après le lancement du 1er trajet (2e arrêt). Pas de relance sans accord de Boss. Cible `G:\cargo-cibles\mcf-exe`
+  gardée pour la mesure ; ménage après la mesure.
+
 ## 2026-12-15 (17 h 35) — C-2026-12-15-E6 FAITE, mesures E3 étape 0 ARRÊTÉES (mémoire) (À LIRE EN PREMIER)
 
 - Correctif CI prod : `6b231c919` (fusion : deux `run_if`), poussé, clippy + test `appli_minimale` verts.
