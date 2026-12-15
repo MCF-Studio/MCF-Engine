@@ -13,6 +13,26 @@ avant / après au lever, à midi, au coucher, forêt dans la brume avec rayons.
 à Nature : soleil (disque, halos, bloom), brume volumétrique, rayons. Toucher un fichier réservé : écrire à Engine
 d'abord. Étalonnage par heure : seulement après le sha du commit du crépuscule envoyé par Engine.
 
+## État au 2026-12-15 (dix-septième relais) : créneau fait, POUSSÉ (`main` = `513b6dcc2`)
+
+- Compilé (release `remote,trajet`, 9 min 23 s), clippy propre (4 crates, `--all-targets`), tests verts :
+  `mcf_vegetation` 31, `mcf_ambiance` 103, `mcf_monde` 120, éditeur `nature_flux` 10, `fonds_marins` 1,
+  `portee_du_niveau_proche` 1, `brume_editeur` 6. Deux tests faux corrigés : gomme de l'herbe (texels de 4 m :
+  seul le cœur de 2 m est vide à coup sûr), disque du soleil (sens de l'EV100).
+- Empreinte de Poisson : `EMPREINTE_PEINTE_V1 = 2_087_383_282_803_311_780`, lue sur `7f6dd488d`, identique : preuve.
+- Pop-in : promenade de 200 m (100 captures à 0,5 s, `captures\nature-n4-2026-12-15\planche_promenade.png`) :
+  aucun arbre ne disparaît ; écart max entre deux images = 2 × la médiane (buisson dépassé). Sous l'eau
+  (`planche_sous_eau.png`, 40 captures) : un poisson approche puis sort par le bord, sans disparition.
+- `image_ms` (forêt de 1 km², 9 disques) : au sol 32,0 méd. (3 118 arbres proches) ; 200 m 30,5 ; midi + brume
+  haute 30,5 ; 18 h 30 + brume 16,3 / sans brume 16,8. « Avant l'avance de 64 m » NON mesuré (même exe).
+- Soleil : midi correct. 18 h 30 très pâle (laiteux, rose) AVEC et SANS brume haute : ce n'est pas le voile,
+  c'est l'exposition / l'étalonnage par heure. Rayons dans le voile : NON vus (pas de capture face au soleil bas).
+- Imposteurs et herbe dense : NON essayés à l'écran, poussés COUPÉS par défaut (`IMPOSTEURS`, `HERBE_DENSE` = false).
+- Suite : étalonnage chaud par heure (Engine a libéré `lumiere.rs`, `rendu.rs`, `nuages.rs` ; lui écrire avant de
+  toucher `intensite_environnement` ou `facteur_horizon`) ; 18 h 30 pâle ; nuages blancs au coucher ; essais
+  imposteurs + herbe dense au prochain créneau. Scripts : `n6.py`, `lancer.ps1` dans `I:\cargo-cibles\nature-dev`
+  (piège : `$(powershell lancer.ps1)` en bash bloque, lancer par l'outil PowerShell).
+
 ## État au 2026-12-15 (seizième relais) : point 3 (soleil, halo, voile) écrit SANS cargo (`1ad38fe99`, NON COMPILÉ)
 
 - `mcf_ambiance::soleil` (nouveau, hors fichiers réservés) : `intensite_disque` (disque à 40 après exposition au
