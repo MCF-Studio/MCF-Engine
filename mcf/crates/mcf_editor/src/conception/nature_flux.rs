@@ -80,14 +80,25 @@ pub fn imposteurs_actifs() -> bool {
     *ACTIFS.get_or_init(|| IMPOSTEURS || std::env::var("MCF_IMPOSTEURS").is_ok_and(|v| v == "1"))
 }
 
-/// Herbe dense (V5, N3-4) : active par défaut depuis l'essai à l'écran du 15/12 (prairie : +0,5 ms par image,
-/// 33 552 touffes). Coupée : l'herbe reste en tirage de Poisson à 900 touffes/ha (entités proches).
+/// Herbe dense (V5, N3-4) : active par défaut depuis l'essai à l'écran du 15/12 (prairie, 33 552 touffes ; coût
+/// NON mesuré : les « +0,5 ms » de cet essai étaient sous le plafond vers 60 Hz). Coupée : l'herbe reste en tirage
+/// de Poisson à 900 touffes/ha (entités proches).
 pub const HERBE_DENSE: bool = true;
 
-/// Herbe dense active : [`HERBE_DENSE`], ou variable d'essai `MCF_HERBE_DENSE=1` (lue une fois).
+/// Herbe dense active : variable d'essai `MCF_HERBE_DENSE` (`1` active, `0` coupe : mesure avec / sans), sinon
+/// [`HERBE_DENSE`]. Lue une fois.
 pub fn herbe_dense_active() -> bool {
     static ACTIVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ACTIVE.get_or_init(|| HERBE_DENSE || std::env::var("MCF_HERBE_DENSE").is_ok_and(|v| v == "1"))
+    *ACTIVE.get_or_init(|| herbe_dense_selon(std::env::var("MCF_HERBE_DENSE").ok().as_deref()))
+}
+
+/// Herbe dense selon la valeur de `MCF_HERBE_DENSE` (calcul pur de [`herbe_dense_active`]).
+fn herbe_dense_selon(variable: Option<&str>) -> bool {
+    match variable {
+        Some("1") => true,
+        Some("0") => false,
+        _ => HERBE_DENSE,
+    }
 }
 
 /// Côté d'une tuile d'herbe dense (m). Divise la cellule de génération (64 m) : une tuile est dans une seule cellule.
@@ -1681,6 +1692,14 @@ fn suivre(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn herbe_dense_coupable_par_la_variable() {
+        assert!(herbe_dense_selon(Some("1")));
+        assert!(!herbe_dense_selon(Some("0")));
+        assert_eq!(herbe_dense_selon(None), HERBE_DENSE);
+        assert_eq!(herbe_dense_selon(Some("oui")), HERBE_DENSE);
+    }
 
     #[test]
     fn tuiles_d_herbe_dense() {
