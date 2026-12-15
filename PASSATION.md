@@ -1,4 +1,26 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 soir, E3 en cours)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 15 h, E3 en cours)
+
+## 2026-12-15 (15 h) — C-2026-12-15-E3 : OMBRES CORRIGÉES, exe d'Aroun refait (À LIRE EN PREMIER)
+
+- Cause (défaut de Bevy amont) : position de LOD des `VisibilityRange` d'une vue d'ombre du soleil cherchée avec
+  une entité du monde principal dans une requête du monde de rendu (`prepare_view_uniforms`, `auxiliary_entity`) :
+  échec, repli sur `ShadowLodOrigin` = caméra de fenêtre au plus petit numéro = le Plan, très haut. Tous les
+  modèles à portée sortaient des cartes d'ombre. Preuves : avec / sans ombres 0,06 % de pixels changés ; dalle
+  témoin sans portée = ombre nette. Variantes standard, sans-ciel, sans-brume, biais0, une-camera : sans effet.
+- Correctif `f8713c00e` : `ShadowLodOrigin` sur la caméra 3D (`conception/camera.rs`). Outil d'essai `8369492bc`
+  (`trajet.rs`, feature `trajet` : `MCF_ESSAI_OMBRES` = sans-ciel, sans-brume, biais0, standard, une-camera,
+  sans-ombres, temoin ; `MCF_ESSAI_SOLEIL_DEG` ; journal `OMBRES`). Scripts : `I:\cargo-cibles\essai-e3\
+  essai-ombres-2.ps1 -Noms … -Lacets "220"` + `bat30.sh`. Captures : `captures\AVANT-bat30-l220.png`,
+  `o-base-bat30-l220.png` (midi), `o-soleil15-bat30-l220.png` (soleil bas). Le soleil est à 220° : une vue au
+  lacet 40 ou 250 a le soleil dans le dos (ombres cachées derrière les objets).
+- Exe d'Aroun refait depuis main `8369492bc` (`G:\MCF-Engine-exe`, SHA vérifié, ancien = « avant ombres E3 »).
+  Le worktree `G:\MCF-Engine-exe` est passé sur origin/main ; l'ancien commit temporaire reste dans la branche
+  `essai/s2-rejeu`.
+- Contrôles : clippy `-p mcf_editor --features remote,trajet -D warnings` vert ; tests `trajet` 2/2.
+- Ménage : `I:\cargo-cibles\mcf-exe` supprimé. PC rendu à Boss (Game : ShadowLodOrigin dans le jeu ; Nature :
+  arbres à 200 m avec ombres).
+- À faire : issue Bevy prête en texte, NON publiée : `mcf/docs/amont/bevy-issue-ombres-lod.md` (accord d'Aroun
+  avant publication). Puis spec courte du terrain lointain regroupé (sans compiler), puis code au créneau.
 
 ## 2026-12-15 (soir) — C-2026-12-15-E3 : ORDRE DE BOSS (À LIRE EN PREMIER)
 
