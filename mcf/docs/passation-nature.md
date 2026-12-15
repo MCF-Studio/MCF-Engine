@@ -4,43 +4,27 @@ Consigne en cours : **C-2026-12-15-N1** (Boss). Spec : `mcf/docs/vegetation.md` 
 Worktree : `G:\MCF-Engine-wt\nature`, branche locale `nature/n1` (base `origin/main` c00851821). Ne jamais changer
 la branche de `G:\MCF-Engine` (Codex et d'autres sessions y travaillent).
 
-## État au 2026-12-15 (troisième relais)
+## État au 2026-12-15 (quatrième relais)
 
-**Tout est sur `main`** (`6b5c40577`) : `mcf_vegetation` (biomes, image de densité, neige, densité globale),
-`mcf_carte` (`nature/<biome>.densite`), spec, catalogue (+47 modèles nature), outils `mcf/tools/nature/`.
-Preuves (PC, créneau de Boss) : `cargo fmt --check` sans écart ; clippy -D warnings propre sur les deux crates ;
-29 tests `mcf_vegetation` + 181 tests `mcf_carte` verts.
+**Sur `main`** (`2fcc02237`) : données N1 (biomes, densité, neige, palettes) ; **neige d'altitude dans le shader**
+(`NeigeAltitudeRendu`, test `abris` 9/9) ; clippy -D warnings propre (tunnel.rs, paysage.rs corrigés).
 
-Hors git (fait) : GLB × 3 LOD + vignettes des modèles des palettes dans
-`G:\MCF-Engine\mcf\crates\mcf_editor\assets\bibliotheque\props\07_Campagne_Nature\…` ;
-`I:\game_dev\assets\MCF-Asset-library\nature_biomes\PROVENANCE.md` écrit.
-`givre.png` (origine non documentée) : sapins blanc / trapu / nain et genévrier **retirés** des palettes, du
-catalogue et de la bibliothèque (décision de Boss) ; biome montagne = épicéas du pack `nature` + mélèze.
-
-Mesure brute : biome campagne sur 1 km² = 108 567 instances (7 145 arbres, 21 921 sous-bois, 79 501 herbes) en
-180 ms (PC, profil dev, 1 cœur), calcul seul, sans rendu.
+**En local, NON poussé** (commit `Nature : onglet Nature de l'éditeur…`, branche `nature/n1`) : étape Nature
+(touche 6), `nature.rs` (palettes, pinceau + gomme, densité globale + compteur, neige, aperçu des plantes 160 m /
+4 000), `Carte::peindre_nature` (1 geste = 1 annulation), `io::lire_palettes`, pont distant `nature` / `neige` /
+`etape`. Preuves : clippy -D warnings mcf_carte + mcf_editor (avec et sans `remote`) ; 183 tests mcf_carte.
+Le test de l'éditeur (`cargo test -p mcf_editor --features remote -j 2`) a été **tué par manque de mémoire** :
+pas relancé, remonté à Boss.
 
 ## Prochaine action
 
-Ces deux tâches tirent Bevy : **attendre le créneau de Boss** (après le test de l'éditeur d'Engine).
-1. Neige dans le shader : **code écrit (troisième relais), NON compilé, NON commité**, dans le worktree
-   (`git diff` : 5 fichiers). Contenu : `UniformesSurface::neige_altitude: Vec4` (début, fondu, pente max, 1 si
-   active ; à la fin de la struct Rust et WGSL) ; ressource `NeigeAltitudeRendu(Option<ReglageNeigeAltitude>)`
-   (`mcf_meteo`, feature `rendu` ; `uniforme()` coupe la neige si une valeur est non finie ou hors bornes) ;
-   `appliquer(…, neige_altitude: Vec4)` ; shader l. ~618 : `couche = max(couche_meteo, couche_altitude)`, même
-   formule que `NeigeAltitude::couverture` (pente = tangente tirée de `n.y`), × `expose` ; éditeur
-   `conception/meteo.rs` : système `synchroniser_neige_altitude` (carte → ressource) ; test
-   `tests/abris.rs::neige_altitude_renvoyee_au_gpu`. `rustfmt` passé (sans cargo).
-   Au créneau : `cargo clippy -p mcf_meteo --features rendu --tests -j 2`, `cargo test -p mcf_meteo --features
-   rendu --test abris -j 2`, puis `cargo check -p mcf_editor -j 2` ; capture d'un sommet enneigé ; mettre à jour
-   `vegetation.md` § 10 (ressource `NeigeAltitudeRendu`) ; commit.
-   Reste hors Nature : le jeu (`mcf_monde/src/rendu/revetement.rs`) doit aussi poser `NeigeAltitudeRendu` →
-   le dire à Engine / Boss dans le compte rendu.
-2. Onglet Nature de l'éditeur : `mcf_editor/src/conception/mod.rs` (`enum Etape` l. 147 : ajouter `Nature` entre
-   `Sol` et `Quartiers` ; `enum Outil` l. 242), `ui.rs` (`barre_outils` l. 98, `Etape::Sol => sol_outils` l. 515).
-   **Prévenir Engine par SendMessage avant de toucher la barre d'outils.** Modifs de carte par
-   `Carte::remplacer_vegetation` / transaction `tx.vegetation()` (une étape d'historique = un geste).
-En attendant sans compiler : préparer le code de ces deux tâches dans le worktree, sans le commiter non testé.
+1. Attendre : a) les commits d'Engine sur `conception/mod.rs` et `ui.rs` (panneau CONTRÔLE) → `git fetch` +
+   `git rebase origin/main` (conflits possibles dans mod.rs / ui.rs) ; b) le signal de Boss pour le test de
+   l'éditeur. Puis fmt + clippy + test → `git push origin HEAD:main`.
+2. Au créneau suivant : build de l'éditeur avec `remote`, captures par le pont distant (skill `mcf-essai-ecran`) :
+   pinceau, forêt (campagne), désert, sommet enneigé (`neige`) ; mesure brute images/s et ms GPU.
+3. Reste de l'onglet (§ 12) : vignettes des biomes, outil zone, glisser-déposer d'un modèle dans un biome.
+Hors Nature : neige dans le jeu (`mcf_monde` revetement.rs) → Engine, après E3.
 
 ## Décisions prises (Aroun délègue, consigne N1)
 
