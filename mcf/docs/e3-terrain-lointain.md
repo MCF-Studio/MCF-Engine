@@ -2,7 +2,8 @@
 
 Consigne : C-2026-12-15-E3, piste (1) de Boss. But : moins d'entités maillées dans l'éditeur, pour aller vers
 ≥ 60 i/s en survol sur la carte d'Aroun avec modèles (31,6–31,9 i/s le 15/12, ombres corrigées après).
-Statut : **spec, rien de codé**. Le code se fait au créneau donné par Boss.
+Statut : **spec accordée par Boss (ordre 0 → 1 → 2, 2026-12-15), rien de codé**. Le code se fait au créneau
+donné par Boss.
 
 ## Constat (lecture du code, sans mesure)
 
@@ -39,6 +40,13 @@ change), avec le repère de la caméra 3D par-dessus (UI). Le Plan complet reste
 « partagée ». Effet attendu : − ≈ 7 900 entités et leurs lots par image en vue 3D. Coût : une texture de
 2048² (16 Mio en RGBA8), une mise à jour quand la carte change.
 
+**Conditions de Boss (accord du 2026-12-15)** :
+- Ce qui bouge reste vivant, dessiné **par-dessus** l'image en UI : position et cap de la caméra, sélection,
+  repères, curseur. Seul le fond (terrain, routes, bâti) est figé.
+- Image refaite automatiquement quand la carte change, avec un délai court après un geste (pas à chaque image
+  d'un pinceau), et à un clic sur la vignette.
+- Courbes de niveau et scène Plan entière actives **seulement** quand la vue Plan est affichée en grand.
+
 ## Étape 2 — macro-morceaux 3D au loin
 
 - Au-delà d'une distance `D_MACRO` (proposition : 3 000 m), la 3D affiche des **macro-morceaux** de K × K
@@ -52,7 +60,7 @@ change), avec le repère de la caméra 3D par-dessus (UI). Le Plan complet reste
 - `NotShadowCaster` sur les macro-morceaux : la dernière cascade s'arrête à 1 200 m (`PorteeOmbres::EDITEUR`).
 - Refaits par zone comme les morceaux grossiers (`signaler`), un macro-morceau par image au plus.
 - Jeu : même module (`mcf_monde::rendu`), réglable par l'hôte (`TerrainRendu`), **désactivé par défaut** jusqu'à
-  l'essai de Game.
+  l'essai de Game (Game décide avec la qualité graphique).
 - Effet attendu : − ≈ 3 700 entités en 3D au-delà de 3 km (selon la vue), et les lots des matériaux peints
   lointains.
 
