@@ -5,6 +5,21 @@ Consigne en cours : **C-2026-12-15-N3** (Boss) : nature de loin. N2 ACCEPTÉ par
 Worktree : `G:\MCF-Engine-wt\nature`, branche locale `nature/n1` (base `origin/main` c00851821). Ne jamais changer
 la branche de `G:\MCF-Engine` (Codex et d'autres sessions y travaillent).
 
+## État au 2026-12-15 (treizième relais) : créneau fait — 2 défauts des imposteurs corrigés, DeviceLost restant
+
+- Poussé sur `main` : `b021e95f3` (essai `MCF_IMPOSTEURS=1` / `MCF_IMPOSTEUR_PNG`) et `30b93b9bf` (corrections).
+  `IMPOSTEURS = false` par défaut : aucun effet sans la variable.
+- Corrigé : (1) `imposteurs_normales.wesl` ne compilait pas (`alpha_discard` à 3 arguments dans ce Bevy : `flags`,
+  `alpha_cutoff`, couleur) ; (2) caméras de cuisson : `output_mode: Write { clear_color: Custom(NONE) }`. Sans cela,
+  l'upscaling efface l'atlas au 1er passage avec la `ClearColor` opaque de l'app : cause probable des carrés noirs.
+- **Défaut restant** : avec `MCF_IMPOSTEURS=1`, perte du GPU (`DeviceLost`) ~2 s après le début des 6 cuissons, puis
+  plantage. 2 essais, même résultat. Aucun atlas relu. Piste NON MESURÉE : 6 × 16 = 96 caméras, chacune avec ses
+  cascades d'ombre (nouveau moteur `f8713c00e`). À faire sans cargo : une cuisson à la fois ; caméras de cuisson
+  sans ombres (chercher le composant de Bevy qui coupe les cascades d'une vue, ou lumières hors des calques 29/30).
+- Ombres des arbres (`f8713c00e`, sans imposteurs) : nettes à 60 m ; aucune visible au sol à 200 m de biais.
+  Captures : `I:\Aa_MCF_Studio\orchestre\captures\nature-n3-imposteurs-2026-12-15\`.
+- Build release : 10 min 23 s (-j 4) ; une relance à -j 2 : 13 min 47 s (1 arrêt mémoire du -j 4).
+
 ## État au 2026-12-15 (douzième relais) : créneau fait — compilé, essayé, NON poussé (défaut des imposteurs)
 
 - Rebase sur `841b66b48` (conflit `rendu/mod.rs` réglé). fmt : rien. clippy `-p mcf_monde -p mcf_editor
@@ -158,6 +173,11 @@ reçoit ≈ 3 fois moins de lumière que le sol. Shader météo neutre par beau 
 ombres portées des feuilles sur elles-mêmes (variante `sans_ombre` à comparer au créneau).
 
 ## Prochaine action (N3)
+
+**Après le treizième relais** : sans cargo, corriger le `DeviceLost` de la cuisson (une cuisson à la fois, caméras
+sans ombres), puis au créneau de Boss : clippy, build release `remote,trajet`, essai avec `MCF_IMPOSTEURS=1` et
+`MCF_IMPOSTEUR_PNG=I:\cargo-cibles\nature-dev\atlas`, lire les atlas, forêt à 1 400 m et 2 000 m. Script :
+`python -I I:\cargo-cibles\nature-dev\n5.py gomme|poser|avec|scintille`.
 
 **Après le douzième relais** — décision de Boss (C) : pousser ce qui est bon, imposteurs COUPÉS.
 Fait sans cargo (commit `4ce8b4604`) : `nature_flux::IMPOSTEURS = false` (arbres : 3 bandes, portée 1 000 m, comme
