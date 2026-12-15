@@ -82,8 +82,13 @@ pub struct McfVehiculeFeuxPlugin;
 
 impl Plugin for McfVehiculeFeuxPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<MateriauxFeux>()
-            .add_systems(Update, (construire_feux_modele, allumer_feux).chain());
+        // Sans rendu (serveur, bots, tests du jeu), `Assets<StandardMaterial>` n'existe pas : rien à allumer.
+        app.init_resource::<MateriauxFeux>().add_systems(
+            Update,
+            (construire_feux_modele, allumer_feux)
+                .chain()
+                .run_if(resource_exists::<Assets<StandardMaterial>>),
+        );
     }
 }
 
@@ -96,7 +101,12 @@ impl Plugin for McfVehiculeRenduPlugin {
             app.add_plugins(McfVehiculeFeuxPlugin);
         }
         app.add_plugins(crate::surface::McfSurfaceVehiculePlugin)
-            .add_systems(Update, construire.before(allumer_feux))
+            .add_systems(
+                Update,
+                construire
+                    .before(allumer_feux)
+                    .run_if(resource_exists::<Assets<StandardMaterial>>),
+            )
             .add_systems(PostUpdate, placer_roues.before(TransformSystems::Propagate));
     }
 }
@@ -533,6 +543,22 @@ mod tests {
         assert_eq!(parent.parent(), vehicule, "spot enfant du véhicule");
         assert_eq!(*visible, Visibility::Inherited);
         assert!(spot.intensity > 0.0);
+    }
+
+    #[test]
+    fn feux_sans_rendu_ne_paniquent_pas() {
+        // Appli du jeu sans rendu (tests, serveur, bots) : pas d'`Assets<StandardMaterial>`.
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, McfVehiculeFeuxPlugin));
+        let monde = app.world_mut();
+        let vehicule = monde.spawn((Feux::default(), Transform::default())).id();
+        let modele = monde.spawn((ModeleFeux { vehicule }, Transform::default())).id();
+        monde.spawn((Name::new("PHARE_G"), Transform::default(), ChildOf(modele)));
+        monde.get_mut::<Feux>(vehicule).expect("feux").phares = Phares::Codes;
+        for _ in 0..4 {
+            app.update();
+        }
+        assert!(app.world().get::<FeuxModeleConstruits>(modele).is_none());
     }
 
     #[test]
