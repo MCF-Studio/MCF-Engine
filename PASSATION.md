@@ -1,4 +1,4 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 20 h 30, patch Bevy des ombres préparé)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 21 h, E7 + E8 préparés sans compiler)
 
 ## RÈGLE PERMANENTE (Boss, 2026-12-15) — plugins du moteur sans rendu ni glTF
 
@@ -9,6 +9,20 @@
 - Cause : 2 pannes le même jour (feux, puis fusion d0f6c2ce7 : `McfBatiPlugin` → `McfFusionPlugin` →
   `Res<Assets<Gltf>>` ; CI prod du jeu rouge, prod-2026-12-15-7). Exemple : `bati.rs`,
   test `appli_minimale_sans_rendu_ni_gltf`.
+
+## 2026-12-15 (21 h) — C-2026-12-15-E8 : « Publier sur le jeu » en commit direct, PRÉPARÉ sans compiler (À LIRE EN PREMIER)
+
+- Consigne de Boss : Aroun veut au retour « l'engine prêt à bosser » et « un export pour le jeu directement ».
+- `90e0df3d5` sur la même branche LOCALE `moteur/e7-ombres-lod` (après E7) : `publication.rs` pousse sur `main`
+  du jeu (`pousser_direct`) ; validation inchangée ; si `main` a bougé : fetch, refus si `carte/`,
+  `assets/batiments_col` ou `assets/bibliotheque.json` ont changé depuis la base validée, sinon rebase (3 envois
+  au plus), rien de forcé. Message : SHA + « la mise à jour du serveur se fait avec publier-maj (Boss) ».
+  Voie PR seulement avec `MCF_PUBLICATION_PR=1`.
+- Tests (à lancer au créneau, binaire) : `cargo test -p mcf_editor --bins -j 2 publication` (cible moteur-dev) :
+  `voie_directe_par_defaut`, `message_de_fin_et_refus`, `voie_directe_sur_depot_nu_temporaire` (dépôt nu
+  temporaire, 3 cas : envoi, rebase, refus). AUCUN push réel sur le dépôt du jeu pendant les essais.
+- Ordre au créneau : tests E7 + E8, clippy `-p bevy_render -p mcf_editor`, captures E7, fusion sur main, push,
+  exe d'Aroun (E7 + curseurs + Nature + E8), passation.
 
 ## 2026-12-15 (20 h 30) — C-2026-12-15-E7 : patch Bevy des ombres PRÉPARÉ sans compiler (À LIRE EN PREMIER)
 
