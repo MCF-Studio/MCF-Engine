@@ -253,12 +253,21 @@ fn repondre(
     lecture_seule: Res<LectureSeule>,
     catalogue: Res<super::modeles::Catalogue>,
     biblio: Res<super::bibliotheque::Catalogue>,
+    maillees: Query<&ViewVisibility, With<Mesh3d>>,
 ) {
     let Ok(rx) = boite.0.lock() else { return };
     for _ in 0..8 {
         let Ok(r) = rx.try_recv() else { break };
         let resultat = match r.methode.as_str() {
-            "mcf.etat" => Ok(etat(&mut projet, &edition, &orbite, &plan, &zone, &diagnostics)),
+            "mcf.etat" => {
+                let mut v = etat(&mut projet, &edition, &orbite, &plan, &zone, &diagnostics);
+                // Entités maillées du monde principal (toutes / visibles à l'image précédente) : coût de
+                // l'extraction de rendu, mesure demandée par Boss pour la végétation (N3).
+                let visibles = maillees.iter().filter(|x| x.get()).count();
+                v["mesures"]["entites_maillees"] = json!(maillees.iter().len());
+                v["mesures"]["entites_maillees_visibles"] = json!(visibles);
+                Ok(v)
+            }
             "mcf.camera" => camera(&r.params, &mut projet, &mut edition, &mut orbite, &mut plan),
             "mcf.capture" => match preparer_capture(&r.params, &zone, &edition, window.scale_factor()) {
                 Ok((rect, cote, vue)) => {

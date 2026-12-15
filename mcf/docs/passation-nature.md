@@ -5,6 +5,34 @@ Consigne en cours : **C-2026-12-15-N3** (Boss) : nature de loin. N2 ACCEPTÉ par
 Worktree : `G:\MCF-Engine-wt\nature`, branche locale `nature/n1` (base `origin/main` c00851821). Ne jamais changer
 la branche de `G:\MCF-Engine` (Codex et d'autres sessions y travaillent).
 
+## État au 2026-12-15 (dixième relais) : créneau N3 fait — compilé, testé, essayé à l'écran, poussé
+
+- Compilation : 1 erreur (`ShaderDefVal` : `bevy::shader`), fonction morte `bati::retirer` retirée, `as_chunks`.
+  Clippy propre (`mcf_monde`, `mcf_editor --features remote` et `remote,trajet`). Tests : `mcf_monde --lib` 120 ok,
+  `mcf_editor --features remote --bins` 191 ok.
+- Ajouts : `mcf.etat` → `mesures.entites_maillees` / `entites_maillees_visibles` ; `MCF_TRAJET_SANS_VSYNC=1` agit
+  aussi sans `MCF_TRAJET` (exe construit avec `--features remote,trajet`).
+- Passe des lots avant l'opaque : ciel et effacement CORRECTS à l'écran (aucune correction nécessaire).
+- Mesure (exe release `remote,trajet`, sans vsync, RTX 3060 Ti, copie `essai-carte`, forêt `campagne` 9 × 300 m
+  centrée sur (−870, −1140), médiane de 10 relevés de `image_ms`) :
+
+  | Vue | image_ms sans forêt | image_ms avec forêt | entités maillées (vis.) sans → avec | arbres : proches / lots / inst. lots |
+  |---|---|---|---|---|
+  | 200 m | 32,0 | 34,5 | 10 802 (10 781) → 15 746 (10 784) | 1 442 / 2 060 / 26 904 |
+  | 900 m | 32,4 | 34,3 | 10 807 (10 780) → 11 023 (10 780) | 58 / 1 520 / 21 088 |
+  | près (25 m) | — | 36,6 | → 14 994 (11 045) | 924 / 2 060 / 26 904 |
+
+  Buissons à 200 m : 1 574 proches, 318 lots, 12 549 inst. ; herbe : 1 921 entités proches, 0 lot.
+  Temps GPU : non mesuré (le pont ne le donne pas). Le fond de 32 ms vient de la carte (10 800 entités du bâti).
+- RVB de couronne (pixels à vert dominant, même méthode pour toutes) : de près 28/38/9 (réf. N2 `chene_pres_t04`
+  27/37/9 par cette méthode) ; 200 m de biais 20/26/10 (≈ 70 % de la luminance de près) ; 200 m de dessus 17/22/6.
+  Par bande d'image à 200 m : lots du fond 25/31/16, entités proches du bas 16/21/5. **Critère (1) NON atteint** :
+  le sombre vient des entités proches vues de dessus (ombres de la canopée), pas des lots ni des mipmaps.
+- 900 m : forêt visible ; sa moitié lointaine (≈ 1 100 à 1 400 m de l'œil) s'efface en tramage (fin de la
+  dernière bande des lots). 1 400 m : plus aucun arbre. → N3-3 (imposteurs).
+- Captures : `I:\Aa_MCF_Studio\orchestre\captures\nature-n3-2026-12-15\` (sans_foret_*, chene_pres, foret_200m,
+  foret_200m_dessus, foret_900m, foret_1400m). Scripts hors git : scratchpad de la session (n3.py, rvb.py).
+
 ## État au 2026-12-15 (neuvième relais) : rendu de N3-2 refait selon Boss, SANS cargo, commit local NON poussé
 
 Fait (décision de Boss ci-dessous), aucun cargo (Engine a le PC) ; seul `rustfmt` a tourné sur les fichiers touchés :
@@ -91,6 +119,13 @@ reçoit ≈ 3 fois moins de lumière que le sol. Shader météo neutre par beau 
 ombres portées des feuilles sur elles-mêmes (variante `sans_ombre` à comparer au créneau).
 
 ## Prochaine action (N3)
+
+**Après le dixième relais** : attendre la décision de Boss sur le critère (1) (pistes : ombre de la canopée plus
+claire ou sans ombre propre au loin des entités, même éclairage entités / lots, normales du feuillage vers le haut).
+Puis N3-3 (imposteurs, arbres de 1 100 m à 2 000 m). Lancement de l'essai : exe `I:\cargo-cibles\nature-dev\release`
+avec `LOCALAPPDATA=I:\cargo-cibles\nature-dev\profil`, `MCF_TRAJET_SANS_VSYNC=1`,
+`BEVY_ASSET_ROOT=<worktree>\mcf\crates\mcf_editor`, arguments `--remote I:\cargo-cibles\nature-dev\essai-carte`.
+
 
 Consigne N3 (Boss, ordre) : (1) forêt à 200 m trop sombre (couronne presque noire vue d'en haut ; critère : teinte
 moyenne de couronne à 200 m proche de celle de près) ; (2) V4 arbres au loin sur `flux` (LOD1 / LOD2, imposteurs

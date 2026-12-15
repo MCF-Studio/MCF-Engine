@@ -7,7 +7,7 @@
 //! `relatif_sol` : `y` compté depuis le terrain sous le point (une voiture à 1,6 m, un survol à 150 m).
 //! Autres variables : `MCF_TRAJET_CHAUFFE` (s, défaut 20 : ouverture de la carte et shaders), `MCF_BENCH_OUT`
 //! (dossier des résultats, voir `mcf_bench`), `MCF_TRAJET_SANS_VSYNC=1` (fenêtre en `AutoNoVsync` : temps d'image
-//! réel, pas arrondi au balayage de l'écran).
+//! réel, pas arrondi au balayage de l'écran ; agit aussi sans `MCF_TRAJET`, pour les mesures par le pont distant).
 
 use std::path::Path;
 
@@ -92,6 +92,10 @@ fn lire_fichier(chemin: &Path) -> Result<(String, bool, CameraPath), String> {
 
 /// Ajoute la mesure si `MCF_TRAJET` est posée. Un trajet refusé est signalé et la mesure n'a pas lieu.
 pub fn installer(app: &mut App) {
+    // Sans vsync aussi sans trajet : mesures par le pont distant (`image_ms` de `mcf.etat`, consigne N3).
+    if std::env::var("MCF_TRAJET_SANS_VSYNC").is_ok_and(|v| v == "1") {
+        app.add_systems(Startup, sans_vsync);
+    }
     let Some(chemin) = std::env::var_os("MCF_TRAJET") else {
         return;
     };
@@ -121,9 +125,6 @@ pub fn installer(app: &mut App) {
             chauffe_s,
         })
         .add_systems(Update, (suivre, diagnostiquer));
-    if std::env::var("MCF_TRAJET_SANS_VSYNC").is_ok_and(|v| v == "1") {
-        app.add_systems(Startup, sans_vsync);
-    }
 }
 
 /// Fenêtre principale sans synchronisation verticale (`MCF_TRAJET_SANS_VSYNC=1`).
@@ -131,7 +132,7 @@ fn sans_vsync(mut fenetres: Query<&mut Window, With<bevy::window::PrimaryWindow>
     for mut f in &mut fenetres {
         f.present_mode = bevy::window::PresentMode::AutoNoVsync;
     }
-    info!("Trajet de mesure : fenêtre sans vsync (AutoNoVsync).");
+    info!("Mesure : fenêtre sans vsync (AutoNoVsync).");
 }
 
 /// Période du diagnostic des changements (s).
