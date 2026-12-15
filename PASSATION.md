@@ -29,6 +29,11 @@
   le manque de mémoire au 1er trajet (17 h 24). Pas de relance sans accord. Prochaine action, avec l'accord de
   Boss : `mesure.ps1 -Phase e0-avec -Essai "repartition"` puis `-Phase e0-sans -Essai "repartition,sans-minicarte"`.
 - Exe d'Aroun (`G:\MCF-Engine-exe`) : PAS refait (seul le perso y est copié).
+- **Décision de Boss (17 h 45)** : PC rendu à Nature. Ordre ensuite : (1) attendre le message de fin de Nature ;
+  (2) rebuild release (`build-profil.sh`, main à jour avec le travail de Nature), les 2 mesures E3, lignes
+  REPARTITION, tableau ; (3) exe d'Aroun refait UNE fois avec tout (crépuscule, slider, Nature) ; (4) ménage des
+  cibles. Plus tard, pas urgent : passer les 27 curseurs egui bruts sur `theme::curseur`. Perso : contrôle visuel
+  demandé à Aroun par Boss.
 
 ## 2026-12-15 (16 h 45) — CI prod du jeu rouge : correctif de la fusion POUSSÉ sans compiler
 
