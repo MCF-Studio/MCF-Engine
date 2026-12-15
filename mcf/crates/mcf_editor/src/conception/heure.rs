@@ -23,8 +23,10 @@ use mcf_ambiance::cycle::{
     EtatCycle, HeureDuMonde, ReglagesCycle,
     etoiles::EtoilesDuCycle,
     lever_coucher,
-    lumiere::ReglagesLumiereCycle,
-    rendu::{DISQUE_LUNE, ExpositionDuCycle, LuneDuCycle, NuitLisibleDuCycle, SoleilDuCycle},
+    lumiere::{PointEtalonnage, ReglagesEtalonnage, ReglagesLumiereCycle},
+    rendu::{
+        DISQUE_LUNE, EtalonnageDuCycle, ExpositionDuCycle, LuneDuCycle, NuitLisibleDuCycle, SoleilDuCycle,
+    },
 };
 
 use super::{COUCHE_3D, camera::Vue};
@@ -124,8 +126,43 @@ fn lire_nombre(texte: &str) -> Option<f32> {
         .filter(|v| v.is_finite())
 }
 
-/// `MCF_HEURE` et `MCF_JOUR` : cycle actif dès le lancement, en pause.
-fn heure_de_depart(mut panneau: ResMut<PanneauHeure>, reglages: Res<ReglagesCycle>) {
+/// `MCF_ETALONNAGE` (essai à l'écran, sans recompiler) : courbe d'étalonnage `h,ev,temp,teinte,sat,contraste;…`
+/// (points triés par hauteur du soleil, au plus 32). Texte invalide : `None` (la courbe par défaut reste).
+fn lire_etalonnage(texte: &str) -> Option<ReglagesEtalonnage> {
+    let mut courbe = Vec::new();
+    for point in texte.split(';').filter(|p| !p.trim().is_empty()) {
+        let v: Vec<f32> = point.split(',').map(lire_nombre).collect::<Option<_>>()?;
+        let [h, ev, t, n, s, c] = v[..] else {
+            return None;
+        };
+        if courbe
+            .last()
+            .is_some_and(|p: &PointEtalonnage| p.hauteur_soleil_deg >= h)
+            || courbe.len() >= 32
+        {
+            return None;
+        }
+        courbe.push(PointEtalonnage {
+            hauteur_soleil_deg: h,
+            exposition_ev: ev,
+            temperature: t,
+            teinte: n,
+            saturation: s,
+            contraste: c,
+        });
+    }
+    (!courbe.is_empty()).then_some(ReglagesEtalonnage { courbe })
+}
+
+/// `MCF_HEURE` et `MCF_JOUR` : cycle actif dès le lancement, en pause. `MCF_ETALONNAGE` : [`lire_etalonnage`].
+fn heure_de_depart(mut commandes: Commands, mut panneau: ResMut<PanneauHeure>, reglages: Res<ReglagesCycle>) {
+    if let Some(e) = std::env::var("MCF_ETALONNAGE")
+        .ok()
+        .as_deref()
+        .and_then(lire_etalonnage)
+    {
+        commandes.insert_resource(e);
+    }
     let Some(h) = std::env::var("MCF_HEURE").ok().as_deref().and_then(lire_nombre) else {
         return;
     };
@@ -217,7 +254,9 @@ fn synchroniser(
         }
         for (entite, vue, marque, _, _) in &mut cameras {
             if *vue == Vue::Perspective && !marque {
-                commandes.entity(entite).insert(NuitLisibleDuCycle);
+                commandes
+                    .entity(entite)
+                    .insert((NuitLisibleDuCycle, EtalonnageDuCycle));
             }
         }
         return;
@@ -243,7 +282,13 @@ fn synchroniser(
         if marque {
             commandes
                 .entity(entite)
-                .remove::<(NuitLisibleDuCycle, ExpositionDuCycle, AmbientLight)>();
+                .remove::<(
+                    NuitLisibleDuCycle,
+                    ExpositionDuCycle,
+                    EtalonnageDuCycle,
+                    AmbientLight,
+                )>()
+                .insert(bevy::render::view::ColorGrading::default());
             *exposition = Exposure::SUNLIGHT;
             // Le cycle baisse la lumière du ciel sous l'horizon (E6-3) : retour à la valeur de Bevy.
             if let Some(mut ciel) = ciel {
@@ -423,6 +468,17 @@ pub fn section(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn etalonnage_lu_depuis_la_variable() {
+        let r = lire_etalonnage("-10,0,0,0,1,1; 0,-0.8,0.05,0.01,1.2,1.1;").expect("courbe");
+        assert_eq!(r.courbe.len(), 2);
+        assert_eq!(r.courbe[1].exposition_ev, -0.8);
+        assert!(lire_etalonnage("0,0,0,0,1,1;-5,0,0,0,1,1").is_none(), "non trié");
+        assert!(lire_etalonnage("0,0,0").is_none(), "6 valeurs");
+        assert!(lire_etalonnage("a,0,0,0,1,1").is_none());
+        assert!(lire_etalonnage("").is_none());
+    }
 
     #[test]
     fn vitesse_du_jeu_un_jour_en_48_minutes() {

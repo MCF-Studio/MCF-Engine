@@ -5,7 +5,7 @@
 use bevy::prelude::*;
 use mcf_meteo::nuages::{
     BOUCLE_DECALAGE_M, BOUCLE_TEMPS_S, DeriveNuages, PERIODE_CARTE_M, SoleilNuages, calculer_params,
-    decalage_reprojection, facteur_horizon, taille_marche,
+    decalage_reprojection, facteur_horizon, taille_marche, teinte_soleil_bas,
 };
 use mcf_meteo::{EtatMeteo, PresetMeteo, ReglagesNuages};
 
@@ -127,6 +127,34 @@ fn soleil_couche_n_eclaire_plus_les_nuages() {
         ..default()
     };
     assert_eq!(SoleilNuages::depuis_lumiere(&l, &t).eclairement, 0.0);
+}
+
+/// N4 : nuages orangés au coucher (le ciel de Bevy ne filtre pas leur lumière), blancs en plein jour.
+#[test]
+fn nuages_dores_au_coucher() {
+    let vers = |deg: f32| {
+        let r = deg.to_radians();
+        Vec3::new(bevy::math::ops::cos(r), bevy::math::ops::sin(r), 0.0)
+    };
+    assert!(teinte_soleil_bas(vers(45.0)).abs_diff_eq(Vec3::ONE, 1e-5));
+    let bas = teinte_soleil_bas(vers(1.0));
+    assert!(bas.x > 0.99 && bas.y < 0.3 && bas.z < bas.y, "{bas}");
+    // Sans saut, de plus en plus blanc en montant.
+    let mut avant = teinte_soleil_bas(vers(-5.0));
+    for k in 0..=400 {
+        let t = teinte_soleil_bas(vers(-5.0 + k as f32 * 0.1));
+        assert!(
+            t.y >= avant.y - 1e-6 && t.y - avant.y < 0.02,
+            "{k} : {avant} → {t}"
+        );
+        avant = t;
+    }
+    assert_eq!(teinte_soleil_bas(Vec3::ZERO), Vec3::ONE);
+    assert_eq!(teinte_soleil_bas(Vec3::NAN), Vec3::ONE);
+    // Par la lumière : soleil blanc à 2°, couleur filtrée.
+    let t = GlobalTransform::from(Transform::IDENTITY.looking_to(-vers(2.0), Vec3::Y));
+    let s = SoleilNuages::depuis_lumiere(&DirectionalLight::default(), &t);
+    assert!(s.couleur.z < 0.2 * s.couleur.x, "{}", s.couleur);
 }
 
 #[test]

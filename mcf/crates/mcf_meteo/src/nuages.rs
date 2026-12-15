@@ -243,9 +243,42 @@ impl SoleilNuages {
         Self {
             direction,
             eclairement: lumiere.illuminance.max(0.0) * facteur_horizon(direction),
-            couleur: Vec3::new(lin.red, lin.green, lin.blue),
+            couleur: Vec3::new(lin.red, lin.green, lin.blue) * teinte_soleil_bas(direction),
         }
     }
+}
+
+/// Filtre de couleur (linéaire) de la lumière d'un astre bas qui atteint les nuages : le ciel de Bevy rougit le
+/// soleil pour le sol, pas pour les nuages (C-2026-12-15-N4 : nuages blancs au coucher). Approximation de la
+/// transmittance de l'air (mêmes valeurs sRGB que la courbe sans ciel de `mcf_ambiance`) : orangé à l'horizon,
+/// doré à 5°, presque blanc au-dessus de 30°. Direction nulle ou non finie : pas de filtre.
+pub fn teinte_soleil_bas(vers_l_astre: Vec3) -> Vec3 {
+    // (hauteur en degrés, filtre sRGB) triés.
+    const POINTS: [(f32, [f32; 3]); 6] = [
+        (-2.0, [1.0, 0.36, 0.15]),
+        (0.0, [1.0, 0.42, 0.18]),
+        (2.0, [1.0, 0.52, 0.26]),
+        (5.0, [1.0, 0.66, 0.40]),
+        (12.0, [1.0, 0.84, 0.66]),
+        (30.0, [1.0, 1.0, 1.0]),
+    ];
+    let d = vers_l_astre.normalize_or_zero();
+    if d == Vec3::ZERO || !d.is_finite() {
+        return Vec3::ONE;
+    }
+    let h = bevy::math::ops::asin(d.y.clamp(-1.0, 1.0)).to_degrees();
+    let srgb = if h <= POINTS[0].0 {
+        POINTS[0].1
+    } else if h >= POINTS[POINTS.len() - 1].0 {
+        POINTS[POINTS.len() - 1].1
+    } else {
+        let i = POINTS.iter().position(|p| p.0 > h).unwrap_or(1).max(1);
+        let ((ha, a), (hb, b)) = (POINTS[i - 1], POINTS[i]);
+        let t = ((h - ha) / (hb - ha)).clamp(0.0, 1.0);
+        core::array::from_fn(|k| a[k] + (b[k] - a[k]) * t)
+    };
+    let lin = Color::srgb(srgb[0], srgb[1], srgb[2]).to_linear();
+    Vec3::new(lin.red, lin.green, lin.blue)
 }
 
 /// Part de la lumière d'un astre qui atteint les nuages selon sa hauteur (direction vers l'astre) : 1 au-dessus de

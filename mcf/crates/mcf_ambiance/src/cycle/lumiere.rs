@@ -325,6 +325,119 @@ pub fn intensite_environnement(
     (compensation * lisse(HAUTEUR_CIEL_ETEINT_DEG, 0.0, hauteur_soleil_deg)).clamp(0.0, 1.0)
 }
 
+/// Point de la courbe d'étalonnage ([`ReglagesEtalonnage`]) : réglage de l'image pour un soleil à `hauteur_soleil_deg`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PointEtalonnage {
+    /// Hauteur du soleil en degrés, dans [−90, 90]. Points triés par hauteur strictement croissante.
+    pub hauteur_soleil_deg: f32,
+    /// Décalage d'exposition (EV), dans [−3, 3], ajouté à l'exposition de la caméra.
+    pub exposition_ev: f32,
+    /// Température (décalage de la chromaticité x), dans [−0,3, 0,3] : positive = plus chaud (rouge).
+    pub temperature: f32,
+    /// Teinte (décalage de la chromaticité y), dans [−0,3, 0,3] : positive = plus magenta.
+    pub teinte: f32,
+    /// Saturation, dans [0, 2] : 1 = inchangée.
+    pub saturation: f32,
+    /// Contraste, dans [0, 2] : 1 = inchangé.
+    pub contraste: f32,
+}
+
+/// Étalonnage de l'image selon la hauteur du soleil (C-2026-12-15-N4, ton chaud « Vice City ») : couchers et
+/// levers dorés, crépuscule rose et contrasté, midi à peine réchauffé, nuit neutre (la teinte bleue de la nuit vient
+/// de la lune et de la lumière ambiante). Ressource à part de [`ReglagesLumiereCycle`] : les fichiers d'ambiance
+/// existants restent valides.
+#[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReglagesEtalonnage {
+    /// 1 à [`POINTS_MAX`] points, triés. Valeur bornée aux extrémités. Vide : aucun étalonnage.
+    pub courbe: Vec<PointEtalonnage>,
+}
+
+impl Default for ReglagesEtalonnage {
+    fn default() -> Self {
+        let p =
+            |hauteur_soleil_deg, exposition_ev, temperature, teinte, saturation, contraste| PointEtalonnage {
+                hauteur_soleil_deg,
+                exposition_ev,
+                temperature,
+                teinte,
+                saturation,
+                contraste,
+            };
+        Self {
+            courbe: vec![
+                // Nuit : neutre.
+                p(-14.0, 0.0, 0.0, 0.0, 1.0, 1.0),
+                // Heure bleue : un peu de rose, moins d'exposition (le crépuscule était laiteux).
+                p(-6.0, -0.5, 0.01, 0.015, 1.1, 1.08),
+                // Soleil juste couché (18 h 30 d'Aroun) : l'image la plus « chaude », plus sombre et contrastée.
+                p(-2.0, -0.8, 0.05, 0.015, 1.2, 1.12),
+                // Heure dorée.
+                p(3.0, -0.5, 0.06, 0.008, 1.2, 1.1),
+                p(10.0, -0.2, 0.035, 0.0, 1.12, 1.06),
+                // Jour : à peine plus chaud et plus vif que l'image physique.
+                p(25.0, 0.0, 0.012, 0.0, 1.06, 1.04),
+                p(50.0, 0.0, 0.008, 0.0, 1.05, 1.03),
+            ],
+        }
+    }
+}
+
+/// Étalonnage à appliquer pour un soleil à `hauteur_soleil_deg` : sortie de [`etalonner`], valeurs bornées.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Etalonnage {
+    /// Décalage d'exposition (EV).
+    pub exposition_ev: f32,
+    /// Température (chromaticité x).
+    pub temperature: f32,
+    /// Teinte (chromaticité y).
+    pub teinte: f32,
+    /// Saturation.
+    pub saturation: f32,
+    /// Contraste.
+    pub contraste: f32,
+}
+
+impl Etalonnage {
+    /// Aucun changement de l'image.
+    pub const NEUTRE: Self = Self {
+        exposition_ev: 0.0,
+        temperature: 0.0,
+        teinte: 0.0,
+        saturation: 1.0,
+        contraste: 1.0,
+    };
+}
+
+/// Étalonnage pour un soleil à `hauteur_soleil_deg`. Calcul pur, sans allocation. Courbe vide ou entrée non finie :
+/// valeurs du premier point ou [`Etalonnage::NEUTRE`] ; chaque valeur est bornée à sa plage.
+pub fn etalonner(hauteur_soleil_deg: f32, reglages: &ReglagesEtalonnage) -> Etalonnage {
+    let Some([e, t, n, s, c]) = interpoler(
+        &reglages.courbe,
+        hauteur_soleil_deg,
+        |p| p.hauteur_soleil_deg,
+        |p| {
+            [
+                p.exposition_ev,
+                p.temperature,
+                p.teinte,
+                p.saturation,
+                p.contraste,
+            ]
+        },
+    ) else {
+        return Etalonnage::NEUTRE;
+    };
+    Etalonnage {
+        exposition_ev: finie_ou(e, 0.0).clamp(-3.0, 3.0),
+        temperature: finie_ou(t, 0.0).clamp(-0.3, 0.3),
+        teinte: finie_ou(n, 0.0).clamp(-0.3, 0.3),
+        saturation: finie_ou(s, 1.0).clamp(0.0, 2.0),
+        contraste: finie_ou(c, 1.0).clamp(0.0, 2.0),
+    }
+}
+
 /// Éclairement et couleur d'un astre à `hauteur_deg`, d'éclairement `lux` et de couleur `couleur` hors atmosphère.
 fn astre(reglages: &ReglagesLumiereCycle, hauteur_deg: f32, lux: f32, couleur: [f32; 3]) -> (f32, Color) {
     let lux = finie_ou(lux, 0.0).max(0.0);
@@ -655,6 +768,56 @@ mod tests {
         // Entrées non finies.
         assert_eq!(intensite_environnement(f32::NAN, 3.0, &r), 0.0);
         assert!((0.0..=1.0).contains(&intensite_environnement(-2.0, f32::NAN, &r)));
+    }
+
+    #[test]
+    fn etalonnage_chaud_au_coucher_neutre_la_nuit() {
+        let r = ReglagesEtalonnage::default();
+        let nuit = etalonner(-40.0, &r);
+        assert_eq!(nuit, Etalonnage::NEUTRE);
+        let couche = etalonner(-2.0, &r);
+        let midi = etalonner(60.0, &r);
+        assert!(couche.temperature > midi.temperature * 3.0, "{couche:?} {midi:?}");
+        assert!(
+            couche.exposition_ev < -0.5,
+            "crépuscule moins laiteux : {couche:?}"
+        );
+        assert!(couche.contraste > 1.05 && couche.saturation > 1.1);
+        assert_eq!(midi.exposition_ev, 0.0);
+        // Sans saut : 0,05° ≈ 12 s de jeu.
+        let mut avant = etalonner(-20.0, &r);
+        for k in 0..=1400 {
+            let e = etalonner(-20.0 + k as f32 * 0.05, &r);
+            assert!((e.exposition_ev - avant.exposition_ev).abs() < 0.02, "{k}");
+            assert!((e.temperature - avant.temperature).abs() < 0.002, "{k}");
+            avant = e;
+        }
+        // Courbe vide, entrées et réglages absurdes : bornés.
+        assert_eq!(
+            etalonner(10.0, &ReglagesEtalonnage { courbe: Vec::new() }),
+            Etalonnage::NEUTRE
+        );
+        let absurde = ReglagesEtalonnage {
+            courbe: vec![PointEtalonnage {
+                hauteur_soleil_deg: 0.0,
+                exposition_ev: f32::INFINITY,
+                temperature: f32::NAN,
+                teinte: 9.0,
+                saturation: -1.0,
+                contraste: f32::NAN,
+            }],
+        };
+        let e = etalonner(f32::NAN, &absurde);
+        assert_eq!(
+            e,
+            Etalonnage {
+                exposition_ev: 0.0,
+                temperature: 0.0,
+                teinte: 0.3,
+                saturation: 0.0,
+                contraste: 1.0
+            }
+        );
     }
 
     /// E6-3 (crépuscule « négatif » d'Aroun à 18 h 30) : sur 24 h, à plusieurs jours de l'année, avec et sans le
