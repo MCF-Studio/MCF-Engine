@@ -241,7 +241,9 @@ mod tests {
 
     #[test]
     fn textures_des_couches_presentes() {
-        let racine = super::super::bibliotheque::racine_assets().join("textures").join("sol");
+        let racine = super::super::bibliotheque::racine_assets()
+            .join("textures")
+            .join("sol");
         for c in &COUCHES {
             for f in ["diff.jpg", "nor_gl.jpg", "arm.jpg"] {
                 let p = racine.join(c.cle).join(f);

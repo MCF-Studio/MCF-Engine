@@ -35,8 +35,8 @@ use mcf_meteo::materiau_meteo::{COUCHES_SOL, MateriauMeteo};
 use mcf_monde::rendu::revetement;
 
 use super::calques::{Calques, Categorie};
-use super::sol_biome;
 use super::camera::Vue;
+use super::sol_biome;
 use super::{COUCHE_PLAN, Projet};
 
 /// Morceau de terrain affiché (3D grossier, 3D fin ou Plan) : premier échantillon `(x0, z0)` de sa tuile.
@@ -415,7 +415,12 @@ fn tuiles(
             continue;
         }
         let (bl, bh, placement_biomes, donnees_biomes) = match biomes {
-            Some(b) => (b.largeur, b.hauteur, b.placement, b.texels.as_flattened().to_vec()),
+            Some(b) => (
+                b.largeur,
+                b.hauteur,
+                b.placement,
+                b.texels.as_flattened().to_vec(),
+            ),
             None => (1, 1, Vec4::ZERO, vec![0, 0]),
         };
         let (l, h, placement) = (im.largeur, im.hauteur, im.placement);
