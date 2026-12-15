@@ -13,6 +13,21 @@ avant / après au lever, à midi, au coucher, forêt dans la brume avec rayons.
 à Nature : soleil (disque, halos, bloom), brume volumétrique, rayons. Toucher un fichier réservé : écrire à Engine
 d'abord. Étalonnage par heure : seulement après le sha du commit du crépuscule envoyé par Engine.
 
+## État au 2026-12-15 (seizième relais) : point 3 (soleil, halo, voile) écrit SANS cargo (`1ad38fe99`, NON COMPILÉ)
+
+- `mcf_ambiance::soleil` (nouveau, hors fichiers réservés) : `intensite_disque` (disque à 40 après exposition au
+  lieu de ≈ 48 000 : lu dans `atmosphere/functions.wesl`, `sample_sun_radiance`) ; `HaloSoleil` (caméra) règle le
+  `Bloom` : 0,05, + 0,10 face au soleil levé (cône 35°) ; `VoileDeJour` : `FogVolume` posé de jour (soleil > 0°,
+  plein à 8°), qualité Haut seulement. 6 tests écrits (3 purs, 3 avec `App`).
+- Éditeur : `brume_editeur::regler` pose `HaloSoleil` avec `CameraAmbiance` ; `brume_editeur::voile` (enregistré
+  dans `conception/mod.rs`, PAS dans `heure.rs` réservé) : voile `air_humide` 400 × 45 m autour de la caméra si elle
+  est à moins de 120 m du sol ; `fonds_marins` retire `HaloSoleil` sous l'eau et le rend à la sortie (`SousMarin::halo`).
+- Au créneau, en plus des étapes N3 : `cargo test -p mcf_ambiance --lib -j 4 soleil`, `cargo test -p mcf_editor
+  --features remote --bins -j 4 brume_editeur` ; clippy `-p mcf_ambiance` aussi. Captures : lever, midi, coucher
+  (case « Brume haute qualité » cochée, cycle actif), forêt dans le voile face au soleil ; `image_ms` avec / sans
+  le voile (2e marche de rayon). Régler `LUMINANCE_DISQUE`, `HALO_*`, `DENSITE_VOILE_REFERENCE` à l'écran.
+- Reste du point 3 : étalonnage chaud par heure (« Vice City ») = APRÈS le sha du crépuscule d'Engine.
+
 ## État au 2026-12-15 (quinzième relais) : pop-in corrigé SANS cargo (`f4823a520`, NON COMPILÉ)
 
 - Arbres, cause lue dans le code (pas mesurée) : le flux proche entrait au moment exact où la plante la plus proche
