@@ -486,3 +486,66 @@ fn empreinte_de_reference() {
 }
 
 const EMPREINTE_V1: u64 = 0x4A35_601F_B2F3_740E;
+
+/// Empreinte d'une strate de biome PEINTE avec neige (chemin `Emprise::Peinte`, densité globale, tirage de la
+/// neige). Condition de Boss pour V5 (15/12) : le découpage de `evaluer` en tirage + `retenir` (commit 11e6ef1cd)
+/// doit donner EXACTEMENT la même sortie qu'avant. La valeur vient de l'ancien code (commit 7f6dd488d, ce test
+/// copié tel quel) : procédure dans `mcf/docs/passation-nature.md`. Même règle que [`EMPREINTE_V1`] ensuite.
+#[test]
+fn empreinte_peinte_avec_neige() {
+    let pre = pinede();
+    let (obs, ..) = obstacles_essai();
+    let mut couche = crate::densite::CoucheDensite::default();
+    couche.remplir(&zone_test(0.0).polygone, 255).expect("remplir");
+    couche.peindre([200.0, 40.0], 30.0, 1.0, true).expect("gomme");
+    couche
+        .peindre([120.0, 60.0], 25.0, 0.4, false)
+        .expect("pinceau faible");
+    // Terrain d'essai à 10 m : la neige commence à 6 m, fondu de 8 m (une partie des tirages refusés).
+    let neige = NeigeAltitude {
+        altitude_debut_m: 6.0,
+        fondu_m: 8.0,
+        ..NeigeAltitude::default()
+    };
+    let g = Generateur::peint(
+        crate::biome::id_strate(3, 1),
+        0x5EED,
+        0.7,
+        &couche,
+        &pre,
+        &obs,
+        &TerrainEssai,
+    )
+    .expect("générateur")
+    .avec_neige(Some(neige));
+    let mut v = Vec::new();
+    for c in g.cellules() {
+        v.extend(g.generer_cellule(c).0);
+    }
+    assert!(!v.is_empty());
+    let mut h = u64::from(VERSION_ALGORITHME);
+    for i in triees(v) {
+        for x in [
+            u64::from(i.id.zone),
+            u64::from(i.id.rang),
+            u64::from(i.id.cellule.x as u32),
+            u64::from(i.id.cellule.z as u32),
+            u64::from(i.espece),
+            u64::from(i.catalogue),
+            u64::from(i.x_cm as u32),
+            u64::from(i.z_cm as u32),
+            u64::from(i.altitude_m.to_bits()),
+            u64::from(i.echelle_milliemes),
+            u64::from(i.rotation),
+            u64::from(i.inclinaison_mrad),
+            u64::from(i.inclinaison_direction),
+        ] {
+            h = combiner(h, x);
+        }
+    }
+    println!("empreinte peinte : {h:#018X}");
+    assert_eq!(h, EMPREINTE_PEINTE_V1);
+}
+
+/// À REMPLIR au créneau avec la valeur de l'ancien code (voir le test). 0 = pas encore mesurée : le test échoue.
+const EMPREINTE_PEINTE_V1: u64 = 0;

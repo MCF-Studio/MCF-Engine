@@ -156,6 +156,9 @@ le brouillon de la session Nature (supprimé). Si `flux` change, cette section s
   - Anneau : clé = tuile de 16 m dans `nature_flux` (même machinerie que les chunks : tâches, budget, refaits au
     pinceau). L'index de l'herbe ne contient que les tuiles peintes à moins de 80 + 8 + 16 m de l'œil, refait quand
     l'œil change de tuile : jamais d'index sur toute la carte.
+  - Écarts acceptés par Boss (15/12) à condition de : sortie de Poisson inchangée (test d'empreinte), coût mesuré
+    (> 2 ms : regrouper par anneau ou baisser la portée). **Étape suivante : vent lu dans `mcf_meteo`** (force et
+    direction du vent de la météo vers `MateriauLointain::vent` et une direction dans le bloc uniforme).
   - Fondu : chaque touffe a sa fin de vue tirée entre 0,35 et 1 × la distance de la plante (70 m), fondu tramé de
     12 m : la densité baisse de ~25 m à 70 m, sans bord net.
 

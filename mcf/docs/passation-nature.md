@@ -186,7 +186,18 @@ ombres portées des feuilles sur elles-mêmes (variante `sans_ombre` à comparer
 
 ## Prochaine action (N3)
 
-**Après le quatorzième relais** — attendre le créneau de Boss (aucun cargo avant). Au créneau, dans l'ordre :
+**Après le quatorzième relais** — Boss a ACCEPTÉ les 3 écarts v1 de V5 (15/12), avec 3 conditions : (1) preuve que
+la sortie de Poisson est EXACTEMENT celle d'avant ; (2) `image_ms` avec / sans herbe dans le compte rendu, et si
+l'herbe coûte > 2 ms : regrouper par anneau ou baisser la portée AVANT de pousser ; (3) vent de `mcf_meteo` = étape
+suivante (notée dans la spec). Ordre des créneaux : CI prod du jeu → release du jeu (Boss) → Engine (E3 étape 0) →
+Nature. Attendre le signal. Au créneau, dans l'ordre :
+0. Condition (1) : test `tests::empreinte_peinte_avec_neige` (`mcf_vegetation`, commit après `723e6658b`), constante
+   `EMPREINTE_PEINTE_V1 = 0` à remplir. Procédure : `git worktree add I:\cargo-cibles\nature-dev\ancien 7f6dd488d`,
+   y copier `mcf/crates/mcf_vegetation/src/tests.rs` du worktree nature, `cargo test -p mcf_vegetation --lib -j 4
+   empreinte_peinte -- --nocapture` (CARGO_TARGET_DIR partagé ; crate sans Bevy, court) : lire la valeur imprimée
+   (l'assertion échoue, c'est normal), la mettre dans la constante, puis `git worktree remove --force` le dossier.
+   Dans le worktree nature, le même test doit alors passer : preuve. `empreinte_de_reference` (zones) doit aussi
+   passer.
 1. `cargo fmt` (déjà fait par `rustfmt`), clippy `-p mcf_vegetation -p mcf_monde -p mcf_editor --features remote,trajet
    -j 4` ; tests ciblés : `cargo test -p mcf_vegetation --lib -j 4` (sortie de Poisson inchangée + grille),
    `cargo test -p mcf_monde --lib -j 4 instances`, `cargo test -p mcf_editor --features remote --bins -j 4 nature_flux`.
