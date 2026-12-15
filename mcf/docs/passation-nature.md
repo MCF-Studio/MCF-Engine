@@ -13,6 +13,28 @@ avant / après au lever, à midi, au coucher, forêt dans la brume avec rayons.
 à Nature : soleil (disque, halos, bloom), brume volumétrique, rayons. Toucher un fichier réservé : écrire à Engine
 d'abord. Étalonnage par heure : seulement après le sha du commit du crépuscule envoyé par Engine.
 
+## État au 2026-12-15 (dix-neuvième relais) : préparation SANS cargo, 3 commits locaux NON COMPILÉS, NON poussés
+
+- `7ebc7a7f2` pont : `mcf.etat` → `mesures.rendu` = `cpu_ms`, `gpu_ms` (somme des passes de premier niveau,
+  valeurs lissées), `triangles`, `passes_gpu_ms` (12 passes les plus chères, `[nom, ms]`). Le pont ajoute
+  `RenderDiagnosticsPlugin` s'il manque ; agrégation = `mcf_bench::aggregate_render` / `gpu_par_passe` (feature
+  `remote` → `dep:mcf_bench`, aucune crate nouvelle). Passe dont la dernière mesure a plus d'1 s de retard sur la
+  plus récente : écartée (cuisson finie). `null` si aucun diagnostic `render/` (temps GPU : Vulkan / DX12 seulement).
+- `828d2f6b1` imposteurs : cuisson étalée. Une paire de caméras (couleur + normales d'une tuile) active par image :
+  tuile 0 jusqu'à textures + pipelines stables (`IMAGES_STABLES`), elle seule efface la sortie ; tuiles 1 à 7 une
+  par image, sortie en `Load` (Bevy efface la sortie au 1er passage de l'image : `OutputColorAttachment`). 2 vues
+  par image au lieu de 16. Calcul pur `etape` + test. RISQUE : si les 309 ms viennent de la compilation des
+  pipelines (et pas des 16 vues), l'étalement ne suffit pas → regarder `passes_gpu_ms` et `rendu.cpu_ms` pendant
+  la cuisson (`n5.py`), puis viser une pré-compilation.
+- `dc338c8c6` herbe : `MCF_HERBE_DENSE=0` COUPE l'herbe dense (avant : la variable ne pouvait qu'activer, mesure
+  « sans » impossible avec `HERBE_DENSE = true`). `1` active, autre : la constante.
+- Scripts hors git mis à jour : `n6.py` (`releve` affiche `rendu` cpu / gpu / passes), `herbe.sh NOM 0|1` (mesures
+  à 2 m et à 15 m).
+- AU CRÉNEAU : clippy `-p mcf_editor -p mcf_monde` (features `remote,trajet`), tests ciblés
+  (`une_tuile_par_image`, `herbe_dense_coupable`, `passes_de_premier_niveau`), build release `remote,trajet`, puis
+  l'ordre de la consigne : (1) `herbe.sh avec 1` / `herbe.sh sans 0` → `gpu_ms` (> 2 ms d'écart → couper ou
+  baisser la portée) ; (2) 7 h ; (3) 13 h prairie ; (4) rayons ; (5) `n5.py` avec `MCF_IMPOSTEURS=1` → pire image.
+
 ## État au 2026-12-15 (dix-huitième relais) : 2e créneau fait, POUSSÉ (`main` = `03b2fe947`)
 
 - Étalonnage chaud par heure : `lumiere::ReglagesEtalonnage` + `etalonner` (exposition, température, teinte,
