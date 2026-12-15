@@ -8,9 +8,10 @@
 //!   [`McfBatiPlugin`] pour le jeu (blocs, modèles des bâtiments et du décor autour de l'œil du terrain).
 
 pub mod bati;
-pub mod feuillage;
 pub mod budget;
+pub mod feuillage;
 pub mod fusion;
+pub mod imposteurs;
 pub mod instances;
 pub mod lod_auto;
 mod maillage;

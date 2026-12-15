@@ -5,6 +5,22 @@ Consigne en cours : **C-2026-12-15-N3** (Boss) : nature de loin. N2 ACCEPTÉ par
 Worktree : `G:\MCF-Engine-wt\nature`, branche locale `nature/n1` (base `origin/main` c00851821). Ne jamais changer
 la branche de `G:\MCF-Engine` (Codex et d'autres sessions y travaillent).
 
+## État au 2026-12-15 (onzième relais) : critère (1) et N3-3 écrits SANS cargo, commits locaux NON poussés
+
+Décision de Boss pour (1) : garder les ombres de la canopée ; normales « sphériques » (70 % vers l'extérieur de la
+couronne), calculées une fois à l'aplatissement, pour les entités ET les lots ; même chemin d'éclairage ; pas de
+lumière ajoutée. Critère : à 200 m de biais, luminance de couronne ≥ 85 % de celle de près ; pas de saut de teinte
+à la frontière entités / lots.
+- (1) `mcf_monde::rendu::feuillage` (centre de couronne, mélange, tests) ; `aplatir` copie les maillages du
+  feuillage avec ces normales ; `preparer_materiau_feuillage` : transmission 0,4, deux faces SANS retournement
+  (`double_sided = false`, `cull_mode = None`), sans carte de normales / occlusion / métal-rugosité en texture.
+  Lots : `MateriauLointain::retourner_normale` (uniforme `params2.z`).
+- N3-3 : voir la ligne N3-3 de `streaming-bati.md`. Bilan : `imposteurs` (cuits) et `cuissons` (clé `nature`).
+Risques au créneau : WESL (`@if(!IMPOSTEUR)` sur des fonctions, `pbr_input_from_standard_material` dans
+l'extension des normales) ; caméras de cuisson (effacement par la 1re caméra seulement, viewports sur une image) ;
+`centre_meteo` prend la 1re caméra 3D si aucune `CameraMeteo` (l'éditeur en a une) ; la cuisson voit-elle bien
+les textures (sinon atlas vide : lots invisibles au-delà de 1 000 m).
+
 ## État au 2026-12-15 (dixième relais) : créneau N3 fait — compilé, testé, essayé à l'écran, poussé
 
 - Compilation : 1 erreur (`ShaderDefVal` : `bevy::shader`), fonction morte `bati::retirer` retirée, `as_chunks`.
@@ -120,7 +136,10 @@ ombres portées des feuilles sur elles-mêmes (variante `sans_ombre` à comparer
 
 ## Prochaine action (N3)
 
-**Après le dixième relais** : attendre la décision de Boss sur le critère (1) (pistes : ombre de la canopée plus
+**Après le onzième relais** : AU CRÉNEAU (signal de Boss, Nature après Engine) : fmt, clippy, tests, build release
+`remote,trajet`, essai : peindre la forêt à neuf (la copie de carte garde l'ancienne palette à 1 500 m), RVB à
+200 m de biais (≥ 85 % de la luminance de près) et à la frontière ~157 m, forêt à 900 m, 1 400 m et 2 000 m,
+`image_ms` avant / après, `imposteurs` / `cuissons`, puis push. (Ancien texte : attendre la décision de Boss sur le critère (1) (pistes : ombre de la canopée plus
 claire ou sans ombre propre au loin des entités, même éclairage entités / lots, normales du feuillage vers le haut).
 Puis N3-3 (imposteurs, arbres de 1 100 m à 2 000 m). Lancement de l'essai : exe `I:\cargo-cibles\nature-dev\release`
 avec `LOCALAPPDATA=I:\cargo-cibles\nature-dev\profil`, `MCF_TRAJET_SANS_VSYNC=1`,

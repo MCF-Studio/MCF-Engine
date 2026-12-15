@@ -56,8 +56,8 @@ use bevy::{
 
 /// Octets d'une instance : 3 lignes de la matrice affine + bande (4 × vec4 f32).
 pub const OCTETS_INSTANCE: usize = 64;
-/// Octets du bloc uniforme d'un matériau (3 × vec4 f32).
-const OCTETS_MATERIAU: usize = 48;
+/// Octets du bloc uniforme d'un matériau (4 × vec4 f32).
+const OCTETS_MATERIAU: usize = 64;
 /// Premier emplacement de sommet des instances (0 à 7 : attributs des maillages de Bevy).
 const EMPLACEMENT_INSTANCE: u32 = 8;
 
@@ -83,6 +83,20 @@ pub struct MateriauLointain {
     /// Normale retournée sur la face arrière (`StandardMaterial::double_sided`). Faux pour le feuillage à normales
     /// sphériques (`super::feuillage`) : les deux faces d'une carte gardent la normale de la couronne.
     pub retourner_normale: bool,
+    /// Imposteur (`super::imposteurs`) : le maillage est un carré tourné vers la caméra, `texture` = atlas des
+    /// couleurs. `None` : maillage ordinaire.
+    pub imposteur: Option<ImposteurLot>,
+}
+
+/// Données d'un imposteur pour le shader des lots.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImposteurLot {
+    /// Atlas des normales (repère du modèle, codées 0..1).
+    pub normales: Handle<Image>,
+    /// Côté du carré (m, échelle 1).
+    pub taille: f32,
+    /// Centre du carré dans le repère du modèle (m, échelle 1).
+    pub centre: Vec3,
 }
 
 impl MateriauLointain {
@@ -101,11 +115,35 @@ impl MateriauLointain {
             reflectance: m.reflectance.clamp(0.0, 1.0),
             double_face: m.double_sided || m.cull_mode.is_none(),
             retourner_normale: m.double_sided,
+            imposteur: None,
+        }
+    }
+
+    /// Matériau d'un imposteur (`super::imposteurs::Imposteur`) : atlas des couleurs et des normales, carré à deux
+    /// faces sans retournement de la normale, `rugosite` et `transmission` du feuillage du modèle.
+    pub fn imposteur(i: &super::imposteurs::Imposteur, rugosite: f32, transmission: f32) -> Self {
+        Self {
+            texture: Some(i.couleur.clone()),
+            couleur: LinearRgba::WHITE,
+            // La découpe est faite par le shader de l'imposteur (alpha mélangé des deux angles).
+            decoupe: 0.0,
+            rugosite: rugosite.clamp(0.089, 1.0),
+            metal: 0.0,
+            transmission: transmission.clamp(0.0, 1.0),
+            reflectance: 0.5,
+            double_face: true,
+            retourner_normale: false,
+            imposteur: Some(ImposteurLot {
+                normales: i.normales.clone(),
+                taille: i.taille,
+                centre: i.centre,
+            }),
         }
     }
 
     /// Bloc uniforme (même ordre que `Materiau` du shader).
     fn octets(&self) -> [u8; OCTETS_MATERIAU] {
+        let imp = self.imposteur.as_ref();
         let v = [
             self.couleur.red,
             self.couleur.green,
@@ -119,6 +157,10 @@ impl MateriauLointain {
             self.reflectance,
             if self.retourner_normale { 1.0 } else { 0.0 },
             0.0,
+            imp.map_or(0.0, |i| i.taille),
+            imp.map_or(0.0, |i| i.centre.x),
+            imp.map_or(0.0, |i| i.centre.y),
+            imp.map_or(0.0, |i| i.centre.z),
         ];
         let mut o = [0u8; OCTETS_MATERIAU];
         for (i, x) in v.iter().enumerate() {
@@ -129,11 +171,20 @@ impl MateriauLointain {
 
     /// Clé du matériau dans le monde de rendu (texture + octets du bloc uniforme).
     fn cle(&self) -> CleMateriau {
-        (self.texture.as_ref().map(Handle::id), self.octets())
+        (
+            self.texture.as_ref().map(Handle::id),
+            self.imposteur.as_ref().map(|i| i.normales.id()),
+            self.octets(),
+        )
     }
 }
 
-type CleMateriau = (Option<AssetId<Image>>, [u8; OCTETS_MATERIAU]);
+/// Clé d'un matériau : texture de couleur, atlas des normales (imposteur), bloc uniforme.
+type CleMateriau = (
+    Option<AssetId<Image>>,
+    Option<AssetId<Image>>,
+    [u8; OCTETS_MATERIAU],
+);
 
 /// Une instance : pose monde ← local (3 lignes d'une matrice affine : 3 × 3 puis translation) et bande de distance
 /// (`[début du fondu d'entrée, fin du fondu d'entrée, début du fondu de sortie, fin du fondu de sortie]`, m).
@@ -305,11 +356,13 @@ fn creer_pipeline(mut commandes: Commands, serveur: Res<AssetServer>, maillages:
         materiau: BindGroupLayoutDescriptor::new(
             "mcf_lots_materiau",
             &BindGroupLayoutEntries::sequential(
-                ShaderStages::FRAGMENT,
+                ShaderStages::VERTEX_FRAGMENT,
                 (
                     uniform_buffer_sized(false, NonZeroU64::new(OCTETS_MATERIAU as u64)),
                     texture_2d(TextureSampleType::Float { filterable: true }),
                     sampler(SamplerBindingType::Filtering),
+                    // Atlas des normales d'un imposteur (image de secours sinon).
+                    texture_2d(TextureSampleType::Float { filterable: true }),
                 ),
             ),
         ),
@@ -320,6 +373,7 @@ fn creer_pipeline(mut commandes: Commands, serveur: Res<AssetServer>, maillages:
 struct CleLots {
     maillage: MeshPipelineKey,
     double_face: bool,
+    imposteur: bool,
 }
 
 impl SpecializedMeshPipeline for PipelineLots {
@@ -350,9 +404,15 @@ impl SpecializedMeshPipeline for PipelineLots {
         });
         let transmission: ShaderDefVal = "STANDARD_MATERIAL_DIFFUSE_TRANSMISSION".into();
         d.vertex.shader_defs.push(transmission.clone());
+        if cle.imposteur {
+            d.vertex.shader_defs.push("IMPOSTEUR".into());
+        }
         if let Some(f) = d.fragment.as_mut() {
             f.shader = self.shader.clone();
             f.shader_defs.push(transmission);
+            if cle.imposteur {
+                f.shader_defs.push("IMPOSTEUR".into());
+            }
         }
         if cle.double_face {
             d.primitive.cull_mode = None;
@@ -425,6 +485,7 @@ fn mettre_en_file(
                             maillage.index_format(),
                         ),
                     double_face: lot.materiau.double_face,
+                    imposteur: lot.materiau.imposteur.is_some(),
                 };
                 match pipelines.specialize(&cache, &pipeline, cle, &maillage.layout) {
                     Ok(id) => dessins.push(Dessin {
@@ -464,7 +525,7 @@ fn preparer_tampons(
         if !materiaux.uniformes.contains_key(&cle) {
             let tampon = peripherique.create_buffer_with_data(&BufferInitDescriptor {
                 label: Some("mcf_lots_materiau"),
-                contents: &cle.1,
+                contents: &cle.2,
                 usage: BufferUsages::UNIFORM,
             });
             materiaux.uniformes.insert(cle, tampon);
@@ -498,10 +559,22 @@ fn preparer_groupes(
             },
             None => &secours.d2,
         };
+        let normales = match cle.1 {
+            Some(id) => match images.get(id) {
+                Some(image) => image,
+                None => continue,
+            },
+            None => &secours.d2,
+        };
         let groupe = peripherique.create_bind_group(
             "mcf_lots_materiau",
             &disposition,
-            &BindGroupEntries::sequential((tampon.as_entire_binding(), &image.texture_view, &image.sampler)),
+            &BindGroupEntries::sequential((
+                tampon.as_entire_binding(),
+                &image.texture_view,
+                &image.sampler,
+                &normales.texture_view,
+            )),
         );
         materiaux.groupes.insert(*cle, groupe);
     }

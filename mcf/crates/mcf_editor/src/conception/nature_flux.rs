@@ -41,6 +41,9 @@ use mcf_geo::P2;
 use mcf_meteo::MateriauMeteo;
 use mcf_monde::flux::{COTE_CHUNK_M, Chunk, Flux, Index};
 use mcf_monde::rendu::feuillage;
+use mcf_monde::rendu::imposteurs::{
+    self, CuissonImposteur, MateriauNormales, McfImposteursPlugin, PieceCuisson,
+};
 use mcf_monde::rendu::instances::{
     InstanceLointaine, LotInstances, MateriauLointain, McfInstancesPlugin, bande_de, portee_lot,
     pose_et_boite,
@@ -57,6 +60,9 @@ use super::{
     decor::Modeles,
     nature::{TRANSMISSION_FEUILLAGE, TerrainCarte, est_feuillage, obstacles},
 };
+
+/// Niveau de détail de l'imposteur (4e bande des arbres) : atlas cuit par `mcf_monde::rendu::imposteurs`.
+pub const NIVEAU_IMPOSTEUR: usize = 3;
 
 /// Pendant un geste, l'instantané de la carte est refait au plus une fois par cet intervalle (s).
 const PAUSE_GESTE_S: f32 = 0.25;
@@ -87,7 +93,7 @@ pub struct Reglage {
     pub portee_m: f64,
     /// Hystérésis du retrait (m).
     pub marge_m: f64,
-    /// Bandes `[début, fin[` des niveaux de détail 0, 1, 2 (m).
+    /// Bandes `[début, fin[` des niveaux de détail 0, 1, 2 et de l'imposteur (m).
     pub bandes: &'static [(f32, f32)],
     /// Fondu de sortie à la fin de la dernière bande (m).
     pub fondu_m: f32,
@@ -119,13 +125,13 @@ impl CoucheFlux {
         }
     }
 
-    /// Réglage de la couche. Arbres : 1 000 m tant que les imposteurs (N3-3, portée 2 000 m) ne sont pas faits.
+    /// Réglage de la couche. Arbres : 4e bande = imposteurs ([`NIVEAU_IMPOSTEUR`], N3-3), de 1 000 à 2 000 m.
     pub fn reglage(self) -> Reglage {
         match self {
             Self::Arbres => Reglage {
-                portee_m: 1_000.0,
+                portee_m: 2_000.0,
                 marge_m: COTE_CHUNK_M,
-                bandes: &[(0.0, 60.0), (60.0, 150.0), (150.0, 1_000.0)],
+                bandes: &[(0.0, 60.0), (60.0, 150.0), (150.0, 1_000.0), (1_000.0, 2_000.0)],
                 fondu_m: 100.0,
                 plafond: 2_000,
                 ombre: true,
@@ -376,6 +382,8 @@ struct Partie {
     meteo: Handle<MateriauMeteo>,
     /// Matériau des lots.
     lointain: MateriauLointain,
+    /// Matériau source préparé (cuisson de l'imposteur).
+    standard: StandardMaterial,
     /// Pose dans le repère du modèle.
     local: Affine3A,
 }
@@ -407,6 +415,26 @@ struct Aplatis {
     modeles: HashMap<String, EtatModele>,
     /// Matériau météo de chaque `StandardMaterial` source (clé : source, feuillage préparé ou non).
     meteo: HashMap<(AssetId<StandardMaterial>, bool), Handle<MateriauMeteo>>,
+    /// Imposteurs, par chemin du modèle de base.
+    imposteurs: HashMap<String, EtatImposteur>,
+    /// Numéro de la prochaine cuisson.
+    rang: u32,
+    /// Carré des imposteurs (partagé).
+    carre: Option<Handle<Mesh>>,
+}
+
+/// Imposteur d'une espèce.
+enum EtatImposteur {
+    /// À cuire depuis ce modèle (le plus lointain disponible).
+    Demande(Arc<ModeleAplati>),
+    /// Cuisson lancée ; `vue` : racine déjà vue vivante.
+    Cuisson {
+        racine: Entity,
+        vue: bool,
+        modele: Arc<ModeleAplati>,
+    },
+    Pret(Arc<ModeleAplati>),
+    Echec,
 }
 
 /// Racine d'une scène chargée pour être aplatie (cachée, retirée après lecture).
@@ -447,6 +475,30 @@ impl Aplatis {
                 *etat = EtatModele::Echec;
             }
         }
+    }
+
+    /// Imposteur de l'espèce `cle` (chemin du modèle de base), cuit depuis `loin` au premier appel.
+    fn demander_imposteur(&mut self, cle: &str, loin: &Arc<ModeleAplati>) -> Dispo {
+        match self.imposteurs.get(cle) {
+            Some(EtatImposteur::Pret(m)) => Dispo::Pret(m.clone()),
+            Some(EtatImposteur::Echec) => Dispo::Echec,
+            Some(_) => Dispo::Attente,
+            None => {
+                self.imposteurs
+                    .insert(cle.to_owned(), EtatImposteur::Demande(loin.clone()));
+                Dispo::Attente
+            }
+        }
+    }
+
+    /// Imposteurs cuits et cuissons en cours.
+    fn bilan_imposteurs(&self) -> (usize, usize) {
+        let v = self.imposteurs.values();
+        (
+            v.clone().filter(|e| matches!(e, EtatImposteur::Pret(_))).count(),
+            v.filter(|e| matches!(e, EtatImposteur::Demande(_) | EtatImposteur::Cuisson { .. }))
+                .count(),
+        )
     }
 
     /// Modèles aplatis.
@@ -555,6 +607,7 @@ fn aplatir(
             maillage,
             meteo,
             lointain: MateriauLointain::depuis(&base, base.diffuse_transmission),
+            standard: base,
             local,
         });
     }
@@ -662,23 +715,54 @@ fn planifier(
             }
         };
         let presents = etat.niveaux_presents(&chemin);
-        let morceaux = morceaux(reglage.bandes, &[true, presents[0], presents[1]], p.distance_m);
+        let morceaux = morceaux(
+            reglage.bandes,
+            &[true, presents[0], presents[1], true],
+            p.distance_m,
+        );
         let seules: Vec<(f32, f32)> = morceaux.iter().map(|m| m.bande).collect();
         let portees = mcf_monde::rendu::portees_bandes(&seules, reglage.fondu_m);
         let pose = p.transform.compute_affine();
         let echelle = p.transform.scale.max_element();
         for (m, portee) in morceaux.iter().zip(portees) {
-            // Niveau illisible : rabattu sur le niveau 0.
-            let modele = match chemin_lod(&chemin, m.niveau as u8).filter(|_| m.niveau > 0) {
-                None => base.clone(),
-                Some(fichier) => match aplatis.demander(commands, assets, &fichier) {
+            // Imposteur : cuit depuis le modèle le plus lointain disponible ; échec = lot de ce modèle.
+            let modele = if m.niveau == NIVEAU_IMPOSTEUR {
+                let fichier_loin = [2u8, 1]
+                    .into_iter()
+                    .filter(|&n| presents[usize::from(n) - 1])
+                    .find_map(|n| chemin_lod(&chemin, n));
+                let loin = match fichier_loin {
+                    None => base.clone(),
+                    Some(f) => match aplatis.demander(commands, assets, &f) {
+                        Dispo::Pret(x) => x,
+                        Dispo::Attente => {
+                            attente = true;
+                            continue;
+                        }
+                        Dispo::Echec => base.clone(),
+                    },
+                };
+                match aplatis.demander_imposteur(&chemin, &loin) {
                     Dispo::Pret(x) => x,
                     Dispo::Attente => {
                         attente = true;
                         continue;
                     }
-                    Dispo::Echec => base.clone(),
-                },
+                    Dispo::Echec => loin,
+                }
+            } else {
+                // Niveau illisible : rabattu sur le niveau 0.
+                match chemin_lod(&chemin, m.niveau as u8).filter(|_| m.niveau > 0) {
+                    None => base.clone(),
+                    Some(fichier) => match aplatis.demander(commands, assets, &fichier) {
+                        Dispo::Pret(x) => x,
+                        Dispo::Attente => {
+                            attente = true;
+                            continue;
+                        }
+                        Dispo::Echec => base.clone(),
+                    },
+                }
             };
             if m.proche {
                 proches.push(PlanteProche { pose, modele, portee });
@@ -847,6 +931,10 @@ pub struct BilanNature {
     pub prets: usize,
     /// Modèles aplatis.
     pub modeles: usize,
+    /// Imposteurs cuits.
+    pub imposteurs: usize,
+    /// Cuissons d'imposteurs en cours ou demandées.
+    pub cuissons: usize,
 }
 
 /// État du streaming de la végétation (diagnostic : [`NatureFlux::bilan`]).
@@ -908,6 +996,8 @@ impl NatureFlux {
             taches: self.taches.len(),
             prets: self.prets.len(),
             modeles: 0,
+            imposteurs: 0,
+            cuissons: 0,
         }
     }
 
@@ -941,7 +1031,8 @@ impl Plugin for NatureFluxPlugin {
             .add_observer(aplatir)
             .add_systems(
                 Update,
-                suivre
+                (cuire_imposteurs, suivre)
+                    .chain()
                     .after(super::nature::appliquer_coup)
                     .in_set(crate::moteur::CARTE),
             );
@@ -949,6 +1040,111 @@ impl Plugin for NatureFluxPlugin {
         if app.get_sub_app(bevy::render::RenderApp).is_some() && !app.is_plugin_added::<McfInstancesPlugin>()
         {
             app.add_plugins(McfInstancesPlugin);
+        }
+        if app.get_sub_app(bevy::render::RenderApp).is_some() && !app.is_plugin_added::<McfImposteursPlugin>()
+        {
+            app.add_plugins(McfImposteursPlugin);
+        }
+    }
+}
+
+/// Cuissons d'imposteurs au plus lancées par image.
+const CUISSONS_PAR_IMAGE: usize = 2;
+
+/// Lance les cuissons demandées (au plus [`CUISSONS_PAR_IMAGE`] par image) et passe les cuissons finies (racine
+/// vue vivante puis disparue) à « prêt ». Sans le rendu (appli de test), aucune cuisson ne se lance.
+#[allow(clippy::too_many_arguments)]
+fn cuire_imposteurs(
+    mut commands: Commands,
+    mut aplatis: ResMut<Aplatis>,
+    images: Option<ResMut<Assets<Image>>>,
+    standards: Option<ResMut<Assets<StandardMaterial>>>,
+    normales: Option<ResMut<Assets<MateriauNormales>>>,
+    mut maillages: ResMut<Assets<Mesh>>,
+    cuissons: Query<(), With<CuissonImposteur>>,
+) {
+    let (Some(mut images), Some(mut standards), Some(mut normales)) = (images, standards, normales) else {
+        return;
+    };
+    let aplatis = &mut *aplatis;
+    if aplatis.imposteurs.is_empty() {
+        return;
+    }
+    let carre = aplatis
+        .carre
+        .get_or_insert_with(|| maillages.add(imposteurs::carre()))
+        .clone();
+    let mut lancees = 0;
+    for etat in aplatis.imposteurs.values_mut() {
+        let suivant = match etat {
+            EtatImposteur::Demande(loin) if lancees < CUISSONS_PAR_IMAGE => {
+                lancees += 1;
+                let pieces: Vec<PieceCuisson> = loin
+                    .parties
+                    .iter()
+                    .map(|p| PieceCuisson {
+                        maillage: p.maillage.clone(),
+                        materiau: p.standard.clone(),
+                        local: p.local,
+                    })
+                    .collect();
+                let rang = aplatis.rang;
+                aplatis.rang = aplatis.rang.wrapping_add(1);
+                Some(
+                    match imposteurs::cuire(
+                        &mut commands,
+                        &mut images,
+                        &mut standards,
+                        &mut normales,
+                        &maillages,
+                        &pieces,
+                        rang,
+                    ) {
+                        Some((racine, imp)) => {
+                            // Rugosité et transmission du feuillage du modèle (même éclairage que les lots).
+                            let feuille = loin.parties.iter().find(|p| p.lointain.transmission > 0.0);
+                            let lointain = MateriauLointain::imposteur(
+                                &imp,
+                                feuille.map_or(0.9, |p| p.lointain.rugosite),
+                                feuille.map_or(TRANSMISSION_FEUILLAGE, |p| p.lointain.transmission),
+                            );
+                            let modele = Arc::new(ModeleAplati {
+                                parties: vec![Partie {
+                                    maillage: carre.clone(),
+                                    meteo: Handle::default(),
+                                    lointain,
+                                    standard: StandardMaterial::default(),
+                                    local: Affine3A::IDENTITY,
+                                }],
+                                rayon: imp.rayon(),
+                            });
+                            EtatImposteur::Cuisson {
+                                racine,
+                                vue: false,
+                                modele,
+                            }
+                        }
+                        None => {
+                            warn!("nature : imposteur impossible (modèle sans boîte lisible)");
+                            EtatImposteur::Echec
+                        }
+                    },
+                )
+            }
+            EtatImposteur::Cuisson { racine, vue, modele } => {
+                if cuissons.contains(*racine) {
+                    *vue = true;
+                    None
+                } else if *vue {
+                    Some(EtatImposteur::Pret(modele.clone()))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if let Some(s) = suivant {
+            *etat = s;
         }
     }
 }
@@ -1185,6 +1381,7 @@ fn suivre(
 
     let mut bilan = etat.bilan();
     bilan.modeles = aplatis.prets();
+    (bilan.imposteurs, bilan.cuissons) = aplatis.bilan_imposteurs();
     edition.nature_apercu = bilan.couches.iter().map(|c| c.instances).sum();
     edition.nature_flux = bilan;
     if sans_modele > 0 {
@@ -1241,15 +1438,20 @@ mod tests {
         let b = CoucheFlux::Arbres.reglage().bandes;
         assert_eq!(
             bandes_niveaux(b, &[true, false, false], 0.0),
-            vec![(0, (0.0, 1_000.0))]
+            vec![(0, (0.0, 2_000.0))]
         );
         assert_eq!(
             bandes_niveaux(b, &[true, true, false], f32::NAN),
-            vec![(0, (0.0, 60.0)), (1, (60.0, 1_000.0))]
+            vec![(0, (0.0, 60.0)), (1, (60.0, 2_000.0))]
         );
         assert_eq!(
             bandes_niveaux(b, &[true, false, true], f32::INFINITY),
-            vec![(0, (0.0, 150.0)), (2, (150.0, 1_000.0))]
+            vec![(0, (0.0, 150.0)), (2, (150.0, 2_000.0))]
+        );
+        // Imposteur présent : 4e bande à lui.
+        assert_eq!(
+            bandes_niveaux(b, &[true, false, true, true], 1_500.0),
+            vec![(0, (0.0, 150.0)), (2, (150.0, 1_000.0)), (3, (1_000.0, 1_500.0))]
         );
         // Distance de vue de l'espèce : bandes au-delà retirées, dernière bornée.
         assert_eq!(
@@ -1301,13 +1503,22 @@ mod tests {
             vec![
                 m(0, 0.0, 60.0, true),
                 m(1, 60.0, 150.0, false),
-                m(2, 150.0, 1_000.0, false)
+                m(2, 150.0, 2_000.0, false)
+            ]
+        );
+        assert_eq!(
+            morceaux(b, &[true, true, true, true], 0.0),
+            vec![
+                m(0, 0.0, 60.0, true),
+                m(1, 60.0, 150.0, false),
+                m(2, 150.0, 1_000.0, false),
+                m(NIVEAU_IMPOSTEUR, 1_000.0, 2_000.0, false)
             ]
         );
         // Sans LOD : le niveau 0 est coupé à la fin de la première bande (entités, puis lot).
         assert_eq!(
             morceaux(b, &[true, false, false], 0.0),
-            vec![m(0, 0.0, 60.0, true), m(0, 60.0, 1_000.0, false)]
+            vec![m(0, 0.0, 60.0, true), m(0, 60.0, 2_000.0, false)]
         );
         // Plante vue à 40 m au plus : rien en lot.
         assert_eq!(

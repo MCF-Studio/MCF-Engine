@@ -4,6 +4,9 @@
 // suit celui de Bevy (`mesh_functions::get_visibility_range_dither_level`, `pbr_functions::visibility_range_dither`) :
 // le niveau proche (entités de Bevy) et le lot se croisent sans trou.
 // Éclairage : celui du StandardMaterial (`apply_pbr_lighting`, brouillard), sans carte de normales ni effets météo.
+// Variante IMPOSTEUR (N3-3, `imposteurs.rs`) : le maillage est un carré unité (x, y dans ±0,5) tourné vers la caméra
+// autour de l'axe vertical ; le fragment lit l'atlas des 8 angles (couleur + normale du modèle), fond les deux
+// angles voisins et éclaire avec le même chemin que les autres lots.
 
 import bevy_pbr::render::{
     mesh_view_bindings::view,
@@ -20,11 +23,18 @@ struct Materiau {
     // x : 1 = double face (pas d'élimination), y : réflectance, z : 1 = normale retournée sur la face arrière
     // (0 : feuillage à normales sphériques, même règle que `StandardMaterial` sans `double_sided`).
     params2: vec4<f32>,
+    // Imposteur : x = côté du carré (m, échelle 1), yzw = centre du carré dans le repère du modèle.
+    imposteur: vec4<f32>,
 };
 
 @group(3) @binding(0) var<uniform> materiau: Materiau;
 @group(3) @binding(1) var texture_couleur: texture_2d<f32>;
 @group(3) @binding(2) var echantillonneur: sampler;
+@group(3) @binding(3) var texture_normales: texture_2d<f32>;
+
+// Angles d'un imposteur (tuiles de l'atlas, de gauche à droite).
+const TUILES: f32 = 8.0;
+const TAU: f32 = 6.283185307;
 
 struct Entree {
     @location(0) position: vec3<f32>,
@@ -48,6 +58,11 @@ struct Sortie {
     @location(2) uv: vec2<f32>,
     @location(3) couleur: vec4<f32>,
     @location(4) @interpolate(flat) tramage: i32,
+    // Imposteur : tuiles des deux angles voisins (x, y) et part du second (z) ; rotation du modèle (colonnes).
+    @location(5) @interpolate(flat) tuiles: vec3<f32>,
+    @location(6) @interpolate(flat) rot_x: vec3<f32>,
+    @location(7) @interpolate(flat) rot_y: vec3<f32>,
+    @location(8) @interpolate(flat) rot_z: vec3<f32>,
 };
 
 // Niveau de tramage de l'instance (−16 ou 16 : hors bande ; 0 : pleine), formule de Bevy.
@@ -82,6 +97,7 @@ fn tramer(frag_coord: vec4<f32>, niveau: i32) {
     }
 }
 
+@if(!IMPOSTEUR)
 @vertex
 fn vertex(e: Entree) -> Sortie {
     var s: Sortie;
@@ -114,6 +130,7 @@ fn vertex(e: Entree) -> Sortie {
     return s;
 }
 
+@if(!IMPOSTEUR)
 @fragment
 fn fragment(s: Sortie, @builtin(front_facing) face_avant: bool) -> @location(0) vec4<f32> {
     tramer(s.position, s.tramage);
@@ -122,9 +139,16 @@ fn fragment(s: Sortie, @builtin(front_facing) face_avant: bool) -> @location(0) 
         discard;
     }
     let retourner = materiau.params2.z > 0.5;
+    return eclairer(s, couleur.rgb, prepare_world_normal(s.normale, retourner, face_avant));
+}
+
+// Éclairage commun aux lots et aux imposteurs (StandardMaterial : lumière directe, ombres reçues, transmission
+// diffuse, ambiante, brouillard).
+fn eclairer(s: Sortie, base: vec3<f32>, normale_monde: vec3<f32>) -> vec4<f32> {
+    let retourner = materiau.params2.z > 0.5;
 
     var pbr = pbr_input_new();
-    pbr.material.base_color = vec4<f32>(couleur.rgb, 1.0);
+    pbr.material.base_color = vec4<f32>(base, 1.0);
     pbr.material.perceptual_roughness = materiau.params.y;
     pbr.material.metallic = materiau.params.z;
     pbr.material.diffuse_transmission = materiau.params.w;
@@ -136,7 +160,7 @@ fn fragment(s: Sortie, @builtin(front_facing) face_avant: bool) -> @location(0) 
     pbr.flags = MESH_FLAGS_SHADOW_RECEIVER_BIT | MESH_FLAGS_TRANSMITTED_SHADOW_RECEIVER_BIT;
     pbr.frag_coord = s.position;
     pbr.world_position = s.monde;
-    pbr.world_normal = prepare_world_normal(s.normale, retourner, face_avant);
+    pbr.world_normal = normale_monde;
     pbr.is_orthographic = view.clip_from_view[3].w == 1.0;
     pbr.N = normalize(pbr.world_normal);
     pbr.V = calculate_view(s.monde, pbr.is_orthographic);
@@ -144,4 +168,103 @@ fn fragment(s: Sortie, @builtin(front_facing) face_avant: bool) -> @location(0) 
     var sortie = apply_pbr_lighting(pbr);
     sortie = main_pass_post_lighting_processing(pbr, sortie);
     return sortie;
+}
+
+// ---- Imposteurs (shader def IMPOSTEUR) ----
+
+@if(IMPOSTEUR)
+@vertex
+fn vertex(e: Entree) -> Sortie {
+    var s: Sortie;
+    let origine = vec3<f32>(e.ligne_x.w, e.ligne_y.w, e.ligne_z.w);
+    let niveau = niveau_tramage(length(view.lod_view_world_position.xyz - origine), e.bande);
+    s.tramage = niveau;
+    if (niveau <= -16 || niveau >= 16) {
+        s.position = vec4<f32>(0.0, 0.0, -2.0, 1.0);
+        return s;
+    }
+    // Colonnes de la matrice 3 × 3 (rotation × échelle uniforme).
+    let c0 = vec3<f32>(e.ligne_x.x, e.ligne_y.x, e.ligne_z.x);
+    let c1 = vec3<f32>(e.ligne_x.y, e.ligne_y.y, e.ligne_z.y);
+    let c2 = vec3<f32>(e.ligne_x.z, e.ligne_y.z, e.ligne_z.z);
+    let echelle = max(length(c0), 1e-4);
+    let centre = origine + c0 * materiau.imposteur.y + c1 * materiau.imposteur.z + c2 * materiau.imposteur.w;
+    // Carré vertical tourné vers la caméra.
+    let vers = view.world_position.xyz - centre;
+    var h = vec3<f32>(vers.x, 0.0, vers.z);
+    if (dot(h, h) < 1e-6) {
+        h = vec3<f32>(0.0, 0.0, 1.0);
+    }
+    h = normalize(h);
+    let droite = vec3<f32>(h.z, 0.0, -h.x);
+    let cote = materiau.imposteur.x * echelle;
+    let monde = centre + droite * (e.position.x * cote) + vec3<f32>(0.0, e.position.y * cote, 0.0);
+    s.monde = vec4<f32>(monde, 1.0);
+    s.position = position_world_to_clip(monde);
+    // Direction de la caméra dans le repère du modèle (Mᵀ h) : angle autour de Y. La tuile k est vue depuis
+    // (sin θk, 0, cos θk), θk = k × 2π / 8 (même convention que la cuisson, `imposteurs.rs`).
+    let d = vec3<f32>(dot(c0, h), dot(c1, h), dot(c2, h));
+    var f = atan2(d.x, d.z) / (TAU / TUILES);
+    f = f - floor(f / TUILES) * TUILES;
+    let i0 = min(floor(f), TUILES - 1.0);
+    let i1 = select(i0 + 1.0, 0.0, i0 + 1.0 >= TUILES);
+    s.tuiles = vec3<f32>(i0, i1, clamp(f - i0, 0.0, 1.0));
+    s.rot_x = c0 / echelle;
+    s.rot_y = c1 / echelle;
+    s.rot_z = c2 / echelle;
+    s.normale = h;
+    s.uv = vec2<f32>(e.position.x + 0.5, 0.5 - e.position.y);
+    s.couleur = vec4<f32>(1.0);
+    return s;
+}
+
+// Coordonnée dans l'atlas de la tuile `k` (marge d'un texel et demi : le filtre ne lit pas la tuile voisine).
+fn dans_tuile(uv: vec2<f32>, k: f32, texels: vec2<f32>) -> vec2<f32> {
+    let marge = 1.5 * TUILES / texels.x;
+    let mv = 1.5 / texels.y;
+    return vec2<f32>((k + clamp(uv.x, marge, 1.0 - marge)) / TUILES, clamp(uv.y, mv, 1.0 - mv));
+}
+
+// Lectures filtrées 2 × 2 (atlas sans mipmaps vu de loin : moins de scintillement).
+fn lire_couleur(uv: vec2<f32>, d: vec2<f32>) -> vec4<f32> {
+    return 0.25 * (textureSample(texture_couleur, echantillonneur, uv + vec2<f32>(-d.x, -d.y))
+        + textureSample(texture_couleur, echantillonneur, uv + vec2<f32>(d.x, -d.y))
+        + textureSample(texture_couleur, echantillonneur, uv + vec2<f32>(-d.x, d.y))
+        + textureSample(texture_couleur, echantillonneur, uv + vec2<f32>(d.x, d.y)));
+}
+
+fn lire_normale(uv: vec2<f32>, d: vec2<f32>) -> vec4<f32> {
+    return 0.25 * (textureSample(texture_normales, echantillonneur, uv + vec2<f32>(-d.x, -d.y))
+        + textureSample(texture_normales, echantillonneur, uv + vec2<f32>(d.x, -d.y))
+        + textureSample(texture_normales, echantillonneur, uv + vec2<f32>(-d.x, d.y))
+        + textureSample(texture_normales, echantillonneur, uv + vec2<f32>(d.x, d.y)));
+}
+
+@if(IMPOSTEUR)
+@fragment
+fn fragment(s: Sortie) -> @location(0) vec4<f32> {
+    tramer(s.position, s.tramage);
+    let texels = vec2<f32>(textureDimensions(texture_couleur));
+    let d = 0.5 / texels;
+    let uv_a = dans_tuile(s.uv, s.tuiles.x, texels);
+    let uv_b = dans_tuile(s.uv, s.tuiles.y, texels);
+    let a = lire_couleur(uv_a, d);
+    let b = lire_couleur(uv_b, d);
+    let na = lire_normale(uv_a, d);
+    let nb = lire_normale(uv_b, d);
+    let t = s.tuiles.z;
+    let wa = a.a * (1.0 - t);
+    let wb = b.a * t;
+    let alpha = wa + wb;
+    if (alpha < 0.5) {
+        discard;
+    }
+    // Couleur et normale pondérées par la couverture (un texel vide ne noircit pas le bord).
+    let base = materiau.couleur.rgb * (a.rgb * wa + b.rgb * wb) / max(alpha, 1e-4);
+    let n_modele = (na.xyz * wa + nb.xyz * wb) / max(alpha, 1e-4) * 2.0 - 1.0;
+    var n = s.rot_x * n_modele.x + s.rot_y * n_modele.y + s.rot_z * n_modele.z;
+    if (dot(n, n) < 1e-6) {
+        n = s.normale;
+    }
+    return eclairer(s, base, normalize(n));
 }
