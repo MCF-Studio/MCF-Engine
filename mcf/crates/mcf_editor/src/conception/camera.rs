@@ -138,6 +138,13 @@ fn creer(mut commands: Commands, projet: Res<Projet>) {
         // La pluie, la neige et la carte des abris suivent cette caméra (pas celle du Plan).
         mcf_meteo::CameraMeteo,
         mcf_meteo::gouttes::GouttesObjectif::default(),
+        // Origine des portées d'affichage (`VisibilityRange`) dans les passes d'ombre. Sans elle, Bevy prend la
+        // caméra de fenêtre au plus petit numéro d'entité : le Plan, posé très haut au-dessus de la carte. Tous les
+        // modèles à portée (bâtiments, décor, arbres) sortaient alors des cartes d'ombre du soleil : aucune ombre
+        // portée (E3, 2026-12-15). Bevy amont : la recherche de la caméra d'une vue d'ombre directionnelle
+        // (`prepare_view_uniforms`, `auxiliary_entity`) prend une entité du monde principal pour une entité du
+        // monde de rendu ; elle échoue et retombe sur cette origine.
+        bevy::camera::ShadowLodOrigin,
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection {
             near: 0.5,
