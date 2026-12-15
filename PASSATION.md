@@ -1,4 +1,53 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-14 0 h, E8 + spec S1, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 2 h, reprise dans un nouvel environnement, heure du PC)
+
+## 2026-12-15, 2 h — Reprise à froid dans un nouvel environnement (À LIRE EN PREMIER)
+
+L'ancien environnement refusait aux agents `git fetch/merge`, `cargo fmt`, `cargo clippy` et `gh` : ces étapes restent à faire.
+
+### État des branches (vérifié avec git le 2026-12-15 vers 2 h, SANS fetch)
+
+- `editeur/tunnels-routes` (worktree `G:\MCF-Engine-wt\brume-viewport`) : poussée, suit `origin/editeur/tunnels-routes`.
+  Sur origin : `a26194e8f` (passation, faits seulement) > `586e99036` (Codex : verrouillage global des routes, fusion des
+  tronçons compatibles) > `9537405c9` (tunnels routiers : portails, relief, vues, phares) > `9cbb78cec` (#242).
+  Le commit de cette passation est local, NON poussé. Base = `codex/tunnels-editeur` (`586e99036`, worktree Codex
+  `C:\Users\mcfam\.codex\worktrees\tunnels\MCF-Engine`) : en avance de 2, en retard de 15 sur la ref locale
+  `origin/main` (`3e70b02a4`, pas de fetch depuis : refaire `git fetch`).
+- `editeur/routes-verrou-fusion` (worktree `G:\MCF-Engine-wt\routes-fusion`) : brouillon `89fd457a8` (non compilé) sur
+  origin, REMPLACÉ par `586e99036`. Commit local `6d4503a9f` (`REMPLACEE.md`) NON poussé. Ne pas réappliquer, ne pas
+  supprimer.
+- `G:\MCF-Engine` : sur `codex/banque-centrale` (`6efea449f`). Ne jamais changer sa branche.
+- Tâche `t-ux9w48` (registre de l'équipe, en cours, Engine Dev), intitulée « carte/conception-2d-3d » : la carte est
+  dans main (registre) ; la tâche porte maintenant sur l'intégration de `editeur/tunnels-routes`. La branche locale
+  `carte/conception-2d-3d` (`fb46cc8fe`) a 1 commit non poussé : ne rien en faire sans décision.
+
+### Reste à faire, dans l'ordre (worktree brume-viewport, branche `editeur/tunnels-routes`)
+
+1. `git fetch origin` puis `git merge origin/main`. Conflit attendu sur l'en-tête de ce fichier (section E10 de
+   `a51256d3e`) : garder les deux contenus, sections les plus récentes en haut.
+2. Dans `mcf/` : `cargo fmt --all -- --check`.
+3. Dans `mcf/` : clippy avec `-D warnings` (commande exacte : `CLAUDE.md` d'origin/main, règle E10).
+4. `mcf:check` et `mcf:test` (cargo check / cargo test dans `mcf/`) sur le résultat de la fusion. Référence avant
+   fusion, `586e99036` seul : check OK (4 min 08 s), test OK (1197 s, 0 échec).
+5. Pousser sans force, puis PR vers main (`gh pr create --base main --head editeur/tunnels-routes` ; lien :
+   https://github.com/MCF-Studio/MCF-Engine/pull/new/editeur/tunnels-routes), ou fusion sur main selon E10 (commit
+   direct sur main, CI manuelle) si Boss / Aroun le décident.
+6. Fermer `t-ux9w48` avec les preuves (sorties des commandes, hashes, lien de la PR).
+
+### Décisions en attente d'Aroun
+
+- Pousser ou non `6d4503a9f` (marqueur « remplacée » de `editeur/routes-verrou-fusion`).
+- PR ou fusion directe sur main (E10).
+
+### Standards à respecter (compatibilité entre outils MCF)
+
+- Repère commun : Y vers le haut, main droite, avant = −Z, mètres ; identique à Godot et à `.mcfmap`, aucune conversion.
+- `.mcfmap`, `.mcf`, `.uimcf` : non fiables, validation stricte, jamais d'exécution de code venant d'eux. Formats
+  versionnés : relire les anciennes versions (ex. `mcfbatiments` v3, v2 écrite s'il n'y a pas de fondation).
+- Notre code dans `mcf/` ; Bevy amont seulement en commit `[bevy-patch]` mesuré (chiffre avant / après).
+- Avant chaque commit : `fmt --check` + clippy `-D warnings` dans `mcf/` (E10). Nouvelle crate : licence + `cargo deny`.
+- Changement d'API qui touche le jeu (`G:\MCF-Remember-this-life`) : prévenir Jess / Game ; ne pas modifier le dépôt du jeu.
+- Interdits : push forcé, tag `prod-*`, build release sans accord, changer la branche de `G:\MCF-Engine`, commiter
+  `todo.md` ou `cartes_sauvegarde_*`. Français partout (code, docs, commits).
 
 ## 2026-12-14 — Routes et tunnels (Codex, branche editeur/tunnels-routes)
 
