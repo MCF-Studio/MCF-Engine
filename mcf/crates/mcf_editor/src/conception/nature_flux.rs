@@ -864,7 +864,7 @@ fn poser_proches(commands: &mut Commands, proches: &[PlanteProche], ombre: bool)
 
 /// Parent des entités d'un chunk (lots ou niveau proche).
 #[derive(Component)]
-struct ChunkNature;
+pub(super) struct ChunkNature;
 
 /// Calcul en cours des plantes d'un chunk.
 struct TacheChunk {

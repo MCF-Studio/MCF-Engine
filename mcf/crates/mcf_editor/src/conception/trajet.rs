@@ -101,7 +101,8 @@ pub fn installer(app: &mut App) {
         app.insert_resource(essai)
             .add_systems(PostUpdate, essai_ombres)
             .add_systems(Last, journal_ombres)
-            .add_systems(PostUpdate, (essai_une_camera, essai_temoin));
+            .add_systems(PostUpdate, (essai_une_camera, essai_temoin, essai_sans_minicarte))
+            .add_systems(Last, journal_repartition);
     }
     let Some(chemin) = std::env::var_os("MCF_TRAJET") else {
         return;
@@ -333,7 +334,9 @@ mod tests {
 /// Essai des ombres portées (E3, outil d'essai derrière la feature `trajet`) : `MCF_ESSAI_OMBRES` = liste séparée
 /// par des virgules de `sans-ciel` (sans lumière du ciel sur les caméras), `sans-brume` (sans brume ni rayons
 /// volumétriques), `biais0` (biais d'ombre à 0), `standard` (terrain en `StandardMaterial` gris simple, à la place
-/// des matériaux météo et peint) ; `MCF_ESSAI_SOLEIL_DEG` = hauteur du soleil (°, 1 à 89).
+/// des matériaux météo et peint), `une-camera`, `sans-ombres`, `temoin`, `repartition` (journal `REPARTITION` des
+/// entités maillées visibles par vue et par catégorie), `sans-minicarte` (Plan inactif hors disposition « plan ») ;
+/// `MCF_ESSAI_SOLEIL_DEG` = hauteur du soleil (°, 1 à 89).
 #[derive(Resource, Debug, Default, Clone)]
 struct EssaiOmbres {
     sans_ciel: bool,
@@ -343,6 +346,10 @@ struct EssaiOmbres {
     une_camera: bool,
     sans_ombres: bool,
     temoin: bool,
+    /// Journal des entités maillées visibles par vue et par catégorie (étape 0 du terrain lointain).
+    repartition: bool,
+    /// Caméra Plan inactive hors disposition « plan » : vue 3D sans mini-carte (étape 0 du terrain lointain).
+    sans_minicarte: bool,
     soleil_deg: Option<f32>,
 }
 
@@ -362,6 +369,8 @@ impl EssaiOmbres {
             une_camera: a("une-camera"),
             sans_ombres: a("sans-ombres"),
             temoin: a("temoin"),
+            repartition: a("repartition"),
+            sans_minicarte: a("sans-minicarte"),
             soleil_deg,
         };
         (e.sans_ciel
@@ -371,6 +380,8 @@ impl EssaiOmbres {
             || e.une_camera
             || e.sans_ombres
             || e.temoin
+            || e.repartition
+            || e.sans_minicarte
             || e.soleil_deg.is_some())
         .then_some(e)
     }
@@ -564,4 +575,159 @@ fn essai_temoin(
         couche,
     ));
     info!("OMBRES témoin posé en {base}");
+}
+
+/// Essai `sans-minicarte` : hors disposition « plan », la caméra Plan (mini-carte ou vue partagée) reste inactive.
+/// Mesure de ce que coûte la scène Plan pendant la vue 3D (`mcf/docs/e3-terrain-lointain.md`, étape 0).
+fn essai_sans_minicarte(
+    essai: Res<EssaiOmbres>,
+    edition: Res<Edition>,
+    mut cameras: Query<(&super::camera::Vue, &mut Camera)>,
+) {
+    if !essai.sans_minicarte || edition.disposition == Disposition::Plan {
+        return;
+    }
+    for (vue, mut c) in &mut cameras {
+        if *vue == super::camera::Vue::Plan && c.is_active {
+            c.is_active = false;
+        }
+    }
+}
+
+/// Catégories du journal `REPARTITION`.
+const CATEGORIES: [&str; 10] = [
+    "grossier",
+    "fin",
+    "plan_terrain",
+    "plan_courbes",
+    "plan_autre",
+    "bati",
+    "modeles",
+    "decor",
+    "nature",
+    "autre",
+];
+/// Catégorie `autre` (dernier rang de [`CATEGORIES`]).
+const AUTRE: usize = CATEGORIES.len() - 1;
+/// Ancêtres examinés au plus pour classer une entité (modèles glTF : racine, scène, nœuds).
+const ANCETRES_MAX: usize = 12;
+
+/// Marqueurs qui classent une entité, sur elle ou sur un ancêtre.
+type Marqueurs = (
+    Has<mcf_monde::rendu::MorceauGrossier>,
+    Has<mcf_monde::rendu::TuileFine>,
+    Option<&'static super::scene::Partie>,
+    Has<mcf_monde::rendu::EmpriseTerrain>,
+    Has<mcf_monde::rendu::bati::PartieBati>,
+    Has<mcf_monde::rendu::bati::ModeleBatiment>,
+    Has<super::modeles::ModeleBatiment>,
+    Has<super::decor::ModeleDecor>,
+    Has<super::nature_flux::ChunkNature>,
+    Has<crate::RoadSurface>,
+);
+
+/// Rang dans [`CATEGORIES`] d'une entité d'après ses marqueurs, `None` si aucun ne la classe.
+fn categorie(m: <Marqueurs as bevy::ecs::query::QueryData>::Item<'_, '_>) -> Option<usize> {
+    use super::scene::Partie;
+    let (grossier, fin, partie, emprise, partie_bati, modele_monde, modele, decor, nature, route) = m;
+    Some(if grossier {
+        0
+    } else if fin {
+        1
+    } else if partie == Some(&Partie::Terrain) {
+        // Morceau du Plan : porte l'emprise (peinture) ; courbes de niveau : sans emprise.
+        if emprise { 2 } else { 3 }
+    } else if partie == Some(&Partie::Bati) || partie_bati {
+        5
+    } else if partie.is_some() {
+        4
+    } else if modele_monde || modele {
+        6
+    } else if decor {
+        7
+    } else if nature {
+        8
+    } else if route {
+        AUTRE
+    } else {
+        return None;
+    })
+}
+
+/// Journal de répartition (essai `repartition`, toutes les 120 images) : par caméra, entités `Mesh3d` visibles et
+/// matériaux distincts, par catégorie (`mcf/docs/e3-terrain-lointain.md`, étape 0). Une ligne par caméra :
+/// `REPARTITION camera <e> vue=<Plan|Perspective|-> actif=<b> ordre=<n> total=<n> grossier=<entités>/<matériaux> …`.
+#[allow(clippy::type_complexity)]
+fn journal_repartition(
+    essai: Res<EssaiOmbres>,
+    mut image: Local<u32>,
+    cameras: Query<(
+        Entity,
+        &Camera,
+        Option<&super::camera::Vue>,
+        &bevy::camera::visibility::VisibleEntities,
+    )>,
+    marqueurs: Query<Marqueurs>,
+    parents: Query<&ChildOf>,
+    materiaux: Query<(
+        Option<&MeshMaterial3d<StandardMaterial>>,
+        Option<&MeshMaterial3d<MateriauMeteo>>,
+        Option<&MeshMaterial3d<super::sol_peint::MateriauPlanPeint>>,
+    )>,
+) {
+    if !essai.repartition {
+        return;
+    }
+    *image += 1;
+    if !(*image).is_multiple_of(120) {
+        return;
+    }
+    let classer = |e: Entity| -> usize {
+        let mut courant = e;
+        for _ in 0..ANCETRES_MAX {
+            if let Some(c) = marqueurs.get(courant).ok().and_then(categorie) {
+                return c;
+            }
+            match parents.get(courant) {
+                Ok(p) => courant = p.parent(),
+                Err(_) => break,
+            }
+        }
+        AUTRE
+    };
+    for (e, camera, vue, visibles) in &cameras {
+        let mut entites = [0usize; CATEGORIES.len()];
+        let mut distincts: [bevy::platform::collections::HashSet<(u8, bevy::asset::UntypedAssetId)>;
+            CATEGORIES.len()] = Default::default();
+        let liste = visibles.get(std::any::TypeId::of::<Mesh3d>());
+        for &m in liste {
+            let c = classer(m);
+            entites[c] += 1;
+            if let Ok((standard, meteo, peint)) = materiaux.get(m) {
+                if let Some(h) = standard {
+                    distincts[c].insert((0, h.id().untyped()));
+                }
+                if let Some(h) = meteo {
+                    distincts[c].insert((1, h.id().untyped()));
+                }
+                if let Some(h) = peint {
+                    distincts[c].insert((2, h.id().untyped()));
+                }
+            }
+        }
+        let detail = CATEGORIES
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| entites[*i] > 0)
+            .map(|(i, nom)| format!("{nom}={}/{}", entites[i], distincts[i].len()))
+            .collect::<Vec<_>>()
+            .join(" ");
+        info!(
+            "REPARTITION camera {e} vue={} actif={} ordre={} total={} {detail}",
+            vue.map_or("-".to_string(), |v| format!("{v:?}")),
+            camera.is_active,
+            camera.order,
+            liste.len(),
+        );
+    }
 }

@@ -112,7 +112,7 @@ struct Instances(HashMap<Id, (Entity, String)>);
 
 /// Racine d'un modèle de décor.
 #[derive(Component)]
-struct ModeleDecor;
+pub(super) struct ModeleDecor;
 
 /// Rotation d'un objet : cap, puis tangage (axe X de l'objet), puis roulis (axe Z), comme les bâtiments modélisés.
 /// Code partagé avec le jeu : `mcf_monde::rendu::bati::rotation_decor`.

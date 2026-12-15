@@ -236,7 +236,7 @@ pub(super) struct Instances(pub(super) HashMap<Id, (Entity, String)>);
 
 /// Racine d'un modèle de bâtiment.
 #[derive(Component)]
-struct ModeleBatiment;
+pub(super) struct ModeleBatiment;
 
 /// Orientation d'un modèle posé : cap autour de +Y, puis tangage autour de son axe X, puis roulis autour de son axe
 /// Z (`Ry · Rx · Rz`) ; tourner autour de l'axe X du modèle ajoute donc exactement au tangage, et de même pour le
