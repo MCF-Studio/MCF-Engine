@@ -11,7 +11,7 @@ import bevy_pbr::render::{
 @fragment
 fn fragment(entree: VertexOutput, @builtin(front_facing) face_avant: bool) -> FragmentOutput {
     var pbr = pbr_input_from_standard_material(entree, face_avant);
-    pbr.material.base_color = alpha_discard(pbr.material, pbr.material.base_color);
+    pbr.material.base_color = alpha_discard(pbr.material.flags, pbr.material.alpha_cutoff, pbr.material.base_color);
     var sortie: FragmentOutput;
     sortie.color = vec4<f32>(normalize(pbr.N) * 0.5 + 0.5, 1.0);
     return sortie;

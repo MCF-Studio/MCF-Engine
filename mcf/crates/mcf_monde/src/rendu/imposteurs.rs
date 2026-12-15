@@ -22,7 +22,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset, embedded_path},
     camera::{
-        ClearColorConfig, RenderTarget, ScalingMode, Viewport, primitives::MeshAabb, visibility::RenderLayers,
+        CameraOutputMode, ClearColorConfig, RenderTarget, ScalingMode, Viewport, primitives::MeshAabb,
+        visibility::RenderLayers,
     },
     core_pipeline::tonemapping::{DebandDither, Tonemapping},
     image::ImageSampler,
@@ -295,6 +296,12 @@ pub fn cuire(
                         physical_size: UVec2::splat(COTE_TUILE),
                         ..default()
                     }),
+                    // La sortie (atlas) est effacée au premier passage avec cette couleur. Par défaut, c'est la
+                    // `ClearColor` de l'app, opaque : fond des tuiles plein et sombre (imposteurs noirs du 15/12).
+                    output_mode: CameraOutputMode::Write {
+                        blend_state: None,
+                        clear_color: ClearColorConfig::Custom(Color::NONE),
+                    },
                     ..default()
                 },
                 RenderTarget::Image(cible.clone().into()),
@@ -363,7 +370,7 @@ fn relire_atlas(commands: &mut Commands, dossier: &str, c: &CuissonImposteur) {
             .spawn(ReadbackOnce::texture(atlas.clone()))
             .observe(move |lecture: On<ReadbackComplete>| {
                 // Rgba8 : 4 octets par pixel ; une ligne de 512 px = 2 048 octets, déjà alignée sur 256.
-                let px = lecture.data.chunks_exact(4).take(l * h);
+                let px = lecture.data.as_chunks::<4>().0.iter().take(l * h);
                 let mut rvb = format!("P6 {l} {h} 255\n").into_bytes();
                 let mut alpha = format!("P5 {l} {h} 255\n").into_bytes();
                 for p in px {
