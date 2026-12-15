@@ -174,8 +174,15 @@ ombres portées des feuilles sur elles-mêmes (variante `sans_ombre` à comparer
 
 ## Prochaine action (N3)
 
-**Après le treizième relais** : sans cargo, corriger le `DeviceLost` de la cuisson (une cuisson à la fois, caméras
-sans ombres), puis au créneau de Boss : clippy, build release `remote,trajet`, essai avec `MCF_IMPOSTEURS=1` et
+**Après le treizième relais** — décision de Boss : une cuisson à la fois, vues de cuisson sans ombres ni passes
+globales, limite de vues par image. FAIT sans cargo (commit local NON COMPILÉ, NON poussé) :
+`nature_flux::CUISSONS_SIMULTANEES = 1` (16 vues de cuisson au plus par image, au lieu de 6 × 16 = 96).
+Lu dans le code (pas mesuré) : le soleil est sur les calques `[0, COUCHE_3D]` (`conception/mod.rs:861`) et Bevy
+crée les cascades d'une vue seulement si les calques se croisent (`bevy_pbr/src/render/light.rs:1464` et `:1899`) :
+les vues de cuisson (calques 29 / 30) n'ont donc NI ombres NI soleil. Les lots (`instances.rs:458`) suivent la
+visibilité de chaque vue : rien dans les vues de cuisson. Si le `DeviceLost` reste avec une cuisson : essayer sans
+`MCF_IMPOSTEUR_PNG` (relecture), puis l'atlas couleur seul (8 vues), pour isoler la cause.
+Ensuite (consigne de Boss) : V5 herbe dense, préparation SANS compiler. Puis au créneau de Boss : clippy, build release `remote,trajet`, essai avec `MCF_IMPOSTEURS=1` et
 `MCF_IMPOSTEUR_PNG=I:\cargo-cibles\nature-dev\atlas`, lire les atlas, forêt à 1 400 m et 2 000 m. Script :
 `python -I I:\cargo-cibles\nature-dev\n5.py gomme|poser|avec|scintille`.
 

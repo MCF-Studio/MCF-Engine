@@ -1066,10 +1066,11 @@ impl Plugin for NatureFluxPlugin {
     }
 }
 
-/// Cuissons d'imposteurs au plus lancées par image.
-const CUISSONS_PAR_IMAGE: usize = 2;
+/// Cuissons d'imposteurs en cours au plus. Une cuisson = 2 × `TUILES` caméras (16 vues de plus par image) :
+/// 6 cuissons à la fois (96 vues) ont fait perdre le GPU (`DeviceLost`, essai du 2026-12-15).
+const CUISSONS_SIMULTANEES: usize = 1;
 
-/// Lance les cuissons demandées (au plus [`CUISSONS_PAR_IMAGE`] par image) et passe les cuissons finies (racine
+/// Lance les cuissons demandées (au plus [`CUISSONS_SIMULTANEES`] en cours) et passe les cuissons finies (racine
 /// vue vivante puis disparue) à « prêt ». Sans le rendu (appli de test), aucune cuisson ne se lance.
 #[allow(clippy::too_many_arguments)]
 fn cuire_imposteurs(
@@ -1092,11 +1093,15 @@ fn cuire_imposteurs(
         .carre
         .get_or_insert_with(|| maillages.add(imposteurs::carre()))
         .clone();
-    let mut lancees = 0;
+    let mut en_cours = aplatis
+        .imposteurs
+        .values()
+        .filter(|e| matches!(e, EtatImposteur::Cuisson { .. }))
+        .count();
     for etat in aplatis.imposteurs.values_mut() {
         let suivant = match etat {
-            EtatImposteur::Demande(loin) if lancees < CUISSONS_PAR_IMAGE => {
-                lancees += 1;
+            EtatImposteur::Demande(loin) if en_cours < CUISSONS_SIMULTANEES => {
+                en_cours += 1;
                 let pieces: Vec<PieceCuisson> = loin
                     .parties
                     .iter()
