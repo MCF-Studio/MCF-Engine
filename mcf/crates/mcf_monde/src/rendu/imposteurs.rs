@@ -6,11 +6,15 @@
 //! Cuisson ([`cuire`]) : les primitives du modèle sont posées deux fois loin sous la carte, sur deux calques à part
 //! ([`COUCHE_COULEUR`], [`COUCHE_NORMALES`]) : une fois avec le matériau sans éclairage (couleur de base, découpe
 //! alpha), une fois avec [`MateriauNormales`] (normale du modèle codée 0..1). 2 × [`TUILES`] caméras orthographiques
-//! rendent chacune une tuile ([`COTE_TUILE`] px) de l'atlas (`Viewport`) ; la première de chaque atlas efface, les
-//! autres dessinent par-dessus. La tuile `k` regarde le modèle depuis `(sin θk, 0, cos θk)`, `θk = k × 2π / TUILES`
-//! (même convention que le shader). Quand les textures du modèle sont chargées et qu'aucun pipeline n'est en
-//! compilation pendant [`IMAGES_STABLES`] images de suite, la racine de la cuisson disparaît (caméras et
-//! primitives) : l'atlas reste au GPU, plus aucun coût par image.
+//! rendent chacune une tuile ([`COTE_TUILE`] px) de l'atlas (`Viewport`). La tuile `k` regarde le modèle depuis
+//! `(sin θk, 0, cos θk)`, `θk = k × 2π / TUILES` (même convention que le shader).
+//!
+//! Étalement (pire image de 309 ms avec les 16 vues dans la même image, essai du 2026-12-15) : une seule paire de
+//! caméras (couleur + normales d'une tuile) est active par image. La tuile 0 reste active (et efface l'atlas) tant
+//! que les textures du modèle ne sont pas chargées ou qu'un pipeline compile, puis [`IMAGES_STABLES`] images de
+//! plus ; ensuite chaque image rend la tuile suivante, sans effacer l'atlas (sortie en `Load`). Après la dernière
+//! tuile, la racine de la cuisson disparaît (caméras et primitives) : l'atlas reste au GPU, plus aucun coût par
+//! image.
 //!
 //! Écarts à la spec (assumés, à revoir par la mesure) : tuiles de 64 px (pas 256 : vu à plus de 1 000 m, un arbre
 //! couvre 5 à 20 px ; l'atlas n'a pas de mipmaps, le shader lit 2 × 2 texels) ; vue latérale sans tangage (pas 10°) ;
@@ -116,6 +120,40 @@ pub struct CuissonImposteur {
     /// Numéro de la cuisson et atlas (couleur, normales) : relus en fin de cuisson si `MCF_IMPOSTEUR_PNG`.
     rang: u32,
     atlas: [Handle<Image>; 2],
+    /// Caméras de chaque tuile (couleur, normales), activées une paire par image.
+    cameras: Vec<[Entity; 2]>,
+    /// Tuile active (paire de caméras de `cameras`).
+    tuile: u32,
+}
+
+/// Étape de la cuisson à l'image suivante (calcul pur de [`suivre_cuissons`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Etape {
+    /// Tuile 0 active : attendre textures et pipelines.
+    Attendre,
+    /// Passer à cette tuile (la précédente est rendue).
+    Tuile(u32),
+    /// Toutes les tuiles sont rendues : fin.
+    Fin,
+    /// Textures ou pipelines jamais prêts : fin avec un avertissement.
+    Abandon,
+}
+
+/// Étape suivante d'une cuisson : `tuile` active, `stables` images prêtes de suite, `images` depuis la pose.
+fn etape(tuile: u32, stables: u32, images: u32) -> Etape {
+    if tuile > 0 {
+        if tuile + 1 < TUILES {
+            Etape::Tuile(tuile + 1)
+        } else {
+            Etape::Fin
+        }
+    } else if stables >= IMAGES_STABLES {
+        if TUILES > 1 { Etape::Tuile(1) } else { Etape::Fin }
+    } else if images >= IMAGES_MAX {
+        Etape::Abandon
+    } else {
+        Etape::Attendre
+    }
 }
 
 /// Pipelines au repos (aucun en compilation) à l'image précédente : écrit par le monde de rendu.
@@ -231,13 +269,6 @@ pub fn cuire(
     let racine = commands
         .spawn((
             Name::new("Cuisson d'imposteur"),
-            CuissonImposteur {
-                textures,
-                stables: 0,
-                images: 0,
-                rang,
-                atlas: [couleur.clone(), atlas_normales.clone()],
-            },
             Transform::from_translation(place),
             Visibility::default(),
         ))
@@ -271,8 +302,9 @@ pub fn cuire(
             ChildOf(racine),
         ));
     }
-    // Ordre : chaque atlas est rendu par ses 8 caméras de suite, la première efface.
+    // Ordre : chaque atlas est rendu par ses 8 caméras, une tuile par image (étalement, voir l'en-tête).
     let base_ordre = -1_000_000 + rang as isize * 2 * TUILES as isize;
+    let mut cameras = vec![[Entity::PLACEHOLDER; 2]; TUILES as usize];
     for (n, (cible, couche)) in [
         (couleur.clone(), COUCHE_COULEUR),
         (atlas_normales.clone(), COUCHE_NORMALES),
@@ -282,47 +314,63 @@ pub fn cuire(
     {
         for k in 0..TUILES {
             let oeil = centre + direction_tuile(k) * (2.0 * taille);
-            commands.spawn((
-                Camera3d::default(),
-                Camera {
-                    order: base_ordre + (n as isize) * TUILES as isize + k as isize,
-                    clear_color: if k == 0 {
-                        ClearColorConfig::Custom(Color::NONE)
-                    } else {
-                        ClearColorConfig::None
-                    },
-                    viewport: Some(Viewport {
-                        physical_position: UVec2::new(k * COTE_TUILE, 0),
-                        physical_size: UVec2::splat(COTE_TUILE),
-                        ..default()
-                    }),
-                    // La sortie (atlas) est effacée au premier passage avec cette couleur. Par défaut, c'est la
-                    // `ClearColor` de l'app, opaque : fond des tuiles plein et sombre (imposteurs noirs du 15/12).
-                    output_mode: CameraOutputMode::Write {
-                        blend_state: None,
+            cameras[k as usize][n] = commands
+                .spawn((
+                    Camera3d::default(),
+                    Camera {
+                        order: base_ordre + (n as isize) * TUILES as isize + k as isize,
+                        is_active: k == 0,
+                        // Texture de travail de la vue : effacée à chaque image (une seule tuile par image, seule la
+                        // zone du `Viewport` est recopiée dans l'atlas).
                         clear_color: ClearColorConfig::Custom(Color::NONE),
+                        viewport: Some(Viewport {
+                            physical_position: UVec2::new(k * COTE_TUILE, 0),
+                            physical_size: UVec2::splat(COTE_TUILE),
+                            ..default()
+                        }),
+                        // La sortie (atlas) est effacée au premier passage de l'image avec cette couleur : par la tuile
+                        // 0 seulement, les suivantes gardent les tuiles déjà rendues. Par défaut, c'est la
+                        // `ClearColor` de l'app, opaque : fond des tuiles plein et sombre (imposteurs noirs du 15/12).
+                        output_mode: CameraOutputMode::Write {
+                            blend_state: None,
+                            clear_color: if k == 0 {
+                                ClearColorConfig::Custom(Color::NONE)
+                            } else {
+                                ClearColorConfig::None
+                            },
+                        },
+                        ..default()
                     },
-                    ..default()
-                },
-                RenderTarget::Image(cible.clone().into()),
-                Projection::Orthographic(OrthographicProjection {
-                    scaling_mode: ScalingMode::Fixed {
-                        width: taille,
-                        height: taille,
-                    },
-                    near: 0.0,
-                    far: 4.0 * taille,
-                    ..OrthographicProjection::default_3d()
-                }),
-                Transform::from_translation(oeil).looking_at(centre, Vec3::Y),
-                Tonemapping::None,
-                DebandDither::Disabled,
-                Msaa::Off,
-                RenderLayers::layer(couche),
-                ChildOf(racine),
-            ));
+                    RenderTarget::Image(cible.clone().into()),
+                    Projection::Orthographic(OrthographicProjection {
+                        scaling_mode: ScalingMode::Fixed {
+                            width: taille,
+                            height: taille,
+                        },
+                        near: 0.0,
+                        far: 4.0 * taille,
+                        ..OrthographicProjection::default_3d()
+                    }),
+                    Transform::from_translation(oeil).looking_at(centre, Vec3::Y),
+                    Tonemapping::None,
+                    DebandDither::Disabled,
+                    Msaa::Off,
+                    RenderLayers::layer(couche),
+                    ChildOf(racine),
+                ))
+                .id();
         }
     }
+    // Suivi posé après les caméras (même file de commandes que la racine : présent dès l'image suivante).
+    commands.entity(racine).insert(CuissonImposteur {
+        textures,
+        stables: 0,
+        images: 0,
+        rang,
+        atlas: [couleur.clone(), atlas_normales.clone()],
+        cameras,
+        tuile: 0,
+    });
     Some((
         racine,
         Imposteur {
@@ -334,27 +382,45 @@ pub fn cuire(
     ))
 }
 
-/// Fin des cuissons : textures chargées et pipelines au repos pendant [`IMAGES_STABLES`] images, ou
-/// [`IMAGES_MAX`] atteint. La racine disparaît avec ses enfants.
+/// Suit les cuissons (voir [`etape`]) : tuile 0 jusqu'à textures chargées et pipelines au repos pendant
+/// [`IMAGES_STABLES`] images, puis une tuile par image, ou [`IMAGES_MAX`] atteint. À la fin, la racine disparaît
+/// avec ses enfants.
 fn suivre_cuissons(
     mut commands: Commands,
     images: Res<Assets<Image>>,
     repos: Res<PipelinesAuRepos>,
     mut cuissons: Query<(Entity, &mut CuissonImposteur)>,
+    mut cameras: Query<&mut Camera>,
 ) {
     let au_repos = repos.0.load(Ordering::Relaxed);
     for (e, mut c) in &mut cuissons {
         c.images += 1;
         let pret = c.images > 1 && au_repos && c.textures.iter().all(|t| images.contains(t.id()));
         c.stables = if pret { c.stables + 1 } else { 0 };
-        if c.stables >= IMAGES_STABLES {
-            if let Ok(dossier) = std::env::var("MCF_IMPOSTEUR_PNG") {
-                relire_atlas(&mut commands, &dossier, &c);
+        match etape(c.tuile, c.stables, c.images) {
+            Etape::Attendre => {}
+            Etape::Tuile(k) => {
+                for (t, paire) in c.cameras.iter().enumerate() {
+                    for cam in paire {
+                        if let Ok(mut cam) = cameras.get_mut(*cam) {
+                            cam.is_active = t == k as usize;
+                        }
+                    }
+                }
+                c.tuile = k;
             }
-            commands.entity(e).despawn();
-        } else if c.images >= IMAGES_MAX {
-            warn!("imposteur : cuisson arrêtée après {IMAGES_MAX} images (textures ou pipelines pas prêts)");
-            commands.entity(e).despawn();
+            Etape::Fin => {
+                if let Ok(dossier) = std::env::var("MCF_IMPOSTEUR_PNG") {
+                    relire_atlas(&mut commands, &dossier, &c);
+                }
+                commands.entity(e).despawn();
+            }
+            Etape::Abandon => {
+                warn!(
+                    "imposteur : cuisson arrêtée après {IMAGES_MAX} images (textures ou pipelines pas prêts)"
+                );
+                commands.entity(e).despawn();
+            }
         }
     }
 }
@@ -439,6 +505,34 @@ mod tests {
                 "tuile {k} : {droite}"
             );
         }
+    }
+
+    #[test]
+    fn une_tuile_par_image_apres_l_attente() {
+        // Attente sur la tuile 0 tant que rien n'est stable.
+        assert_eq!(etape(0, 0, 5), Etape::Attendre);
+        assert_eq!(etape(0, IMAGES_STABLES - 1, 50), Etape::Attendre);
+        assert_eq!(etape(0, 0, IMAGES_MAX), Etape::Abandon);
+        // Puis une tuile par image, jusqu'à la dernière.
+        let mut tuile = 0;
+        let mut images = 0;
+        let mut etapes = Vec::new();
+        loop {
+            images += 1;
+            match etape(tuile, IMAGES_STABLES, images) {
+                Etape::Tuile(k) => {
+                    etapes.push(k);
+                    tuile = k;
+                }
+                fin => {
+                    assert_eq!(fin, Etape::Fin);
+                    break;
+                }
+            }
+        }
+        assert_eq!(etapes, (1..TUILES).collect::<Vec<_>>());
+        // Une fois les tuiles commencées, plus d'abandon (la tuile 0 était prête).
+        assert_eq!(etape(3, 0, IMAGES_MAX + 10), Etape::Tuile(4));
     }
 
     #[test]
