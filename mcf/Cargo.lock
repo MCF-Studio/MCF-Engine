@@ -5752,6 +5752,7 @@ dependencies = [
  "egui_dock",
  "getrandom 0.3.4",
  "mcf_ambiance",
+ "mcf_bench",
  "mcf_carte",
  "mcf_core",
  "mcf_geo",

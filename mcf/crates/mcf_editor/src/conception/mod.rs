@@ -52,6 +52,8 @@ mod sol_peint;
 mod sons;
 mod terrain_fin;
 mod textures;
+#[cfg(feature = "trajet")]
+mod trajet;
 mod ui;
 mod vues_conduite;
 
@@ -793,6 +795,8 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         ),
         None => {}
     }
+    #[cfg(feature = "trajet")]
+    trajet::installer(app);
 }
 
 /// Carte de test de référence (`mcf_carte::carte_de_test`). Elle est construite par du code testé : un échec ici
