@@ -15,7 +15,7 @@ param(
     [Parameter(Mandatory)][ValidateSet('MCF-Engine', 'MCF-Remember-this-life', 'MCF-Character-Studio', 'MCF-Tissu', 'mcf-launcher')]
     [string]$Depot,
     [Parameter(Mandatory)][string]$Commande,
-    [Parameter(Mandatory)][ValidateSet('Boss', 'Engine', 'Game', 'Tool', 'Launcher', 'app-rtl', 'carte', 'blender', 'Codex')]
+    [Parameter(Mandatory)][ValidateSet('Boss', 'Engine', 'Game', 'Tool', 'Launcher', 'app-rtl', 'carte', 'blender', 'Codex', 'Nature')]
     [string]$Session,
     [string]$Ref = 'HEAD',
     # Jeu seulement : commit du moteur à utiliser (le jeu dépend de ../MCF-Engine).
