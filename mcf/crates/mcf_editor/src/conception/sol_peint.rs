@@ -134,9 +134,14 @@ fn uniformes_3d(t: &TuileSol, masque: Masque) -> mcf_meteo::materiau_meteo::Unif
 
 /// Remplace les données d'une image `Rg8Unorm` si elle a la même taille, sinon en crée une autre.
 fn poser_image(images: &mut Assets<Image>, h: &mut Handle<Image>, l: usize, haut: usize, donnees: Vec<u8>) {
-    let meme_taille = images
-        .get(&*h)
-        .is_some_and(|im| im.width() == l as u32 && im.height() == haut as u32);
+    // Jamais l'image par défaut de Bevy (1 × 1 RGBA8, partagée) : y écrire 2 octets fait paniquer wgpu au
+    // téléversement (« range end index 4 out of range for slice of length 2 », essai N2 du 15/12).
+    let meme_taille = *h != Handle::default()
+        && images.get(&*h).is_some_and(|im| {
+            im.width() == l as u32
+                && im.height() == haut as u32
+                && im.texture_descriptor.format == TextureFormat::Rg8Unorm
+        });
     if meme_taille {
         if let Some(mut im) = images.get_mut(&*h) {
             im.data = Some(donnees);
@@ -753,6 +758,25 @@ mod tests {
             biomes: Handle::default(),
             placement_biomes: Vec4::ZERO,
         }
+    }
+
+    #[test]
+    fn poser_image_ne_touche_pas_l_image_par_defaut() {
+        let mut images = Assets::<Image>::default();
+        let defaut = Handle::<Image>::default();
+        let _ = images.insert(defaut.id(), Image::default());
+        let avant = images.get(&defaut).and_then(|im| im.data.clone());
+        let mut h = Handle::default();
+        poser_image(&mut images, &mut h, 1, 1, vec![0, 0]);
+        assert_ne!(h, defaut);
+        assert_eq!(images.get(&defaut).and_then(|im| im.data.clone()), avant);
+        let im = images.get(&h).expect("image neuve");
+        assert_eq!(im.texture_descriptor.format, TextureFormat::Rg8Unorm);
+        // Même taille et même format : les données sont remplacées sur place.
+        let neuve = h.clone();
+        poser_image(&mut images, &mut h, 1, 1, vec![7, 9]);
+        assert_eq!(h, neuve);
+        assert_eq!(images.get(&h).and_then(|im| im.data.clone()), Some(vec![7, 9]));
     }
 
     #[test]
