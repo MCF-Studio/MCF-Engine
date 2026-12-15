@@ -416,6 +416,11 @@ fn etat(
         },
         "mesures": {
             "image_ms": image_ms.map(arrondi),
+            // Pire image de l'historique du diagnostic (quelques dizaines d'images) : à-coups (cuisson d'imposteur).
+            "image_ms_pire": diagnostics
+                .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
+                .and_then(|d| d.values().copied().reduce(f64::max))
+                .map(arrondi),
             "scene_ms": arrondi(edition.duree_scene_ms),
         },
         "nature": nature_json(&edition.nature_flux),

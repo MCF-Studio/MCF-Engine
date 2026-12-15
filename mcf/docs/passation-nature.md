@@ -139,7 +139,8 @@ ombres portées des feuilles sur elles-mêmes (variante `sans_ombre` à comparer
 **Après le onzième relais** : AU CRÉNEAU (signal de Boss, Nature après Engine) : fmt, clippy, tests, build release
 `remote,trajet`, essai : peindre la forêt à neuf (la copie de carte garde l'ancienne palette à 1 500 m), RVB à
 200 m de biais (≥ 85 % de la luminance de près) et à la frontière ~157 m, forêt à 900 m, 1 400 m et 2 000 m,
-`image_ms` avant / après, `imposteurs` / `cuissons`, puis push. (Ancien texte : attendre la décision de Boss sur le critère (1) (pistes : ombre de la canopée plus
+`image_ms` avant / après, `imposteurs` / `cuissons`, PIRE IMAGE pendant la cuisson (`image_ms_pire`, relevés
+rapides juste après la pose : demande de Boss, le jeu cuit au premier besoin), scintillement à 1 400 m, puis push. (Ancien texte : attendre la décision de Boss sur le critère (1) (pistes : ombre de la canopée plus
 claire ou sans ombre propre au loin des entités, même éclairage entités / lots, normales du feuillage vers le haut).
 Puis N3-3 (imposteurs, arbres de 1 100 m à 2 000 m). Lancement de l'essai : exe `I:\cargo-cibles\nature-dev\release`
 avec `LOCALAPPDATA=I:\cargo-cibles\nature-dev\profil`, `MCF_TRAJET_SANS_VSYNC=1`,
