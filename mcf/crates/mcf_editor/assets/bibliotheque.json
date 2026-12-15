@@ -7746,6 +7746,28 @@
         "arbres",
         "epicea"
        ]
+      },
+      {
+       "id": "rtl_epicea_dense",
+       "nom": "Épicéa de lisière",
+       "fichier": "props/07_Campagne_Nature/Trees/RTL/rtl_epicea_dense.glb",
+       "mots": [
+        "nature",
+        "arbres",
+        "epicea",
+        "dense"
+       ]
+      },
+      {
+       "id": "rtl_epicea_jeune",
+       "nom": "Jeune épicéa",
+       "fichier": "props/07_Campagne_Nature/Trees/RTL/rtl_epicea_jeune.glb",
+       "mots": [
+        "nature",
+        "arbres",
+        "epicea",
+        "jeune"
+       ]
       }
      ]
     },
@@ -8115,39 +8137,6 @@
      "nom": "Neige · forêt",
      "objets": [
       {
-       "id": "rtl_sapin_blanc",
-       "nom": "Grand sapin enneigé",
-       "fichier": "props/07_Campagne_Nature/Trees/RTL/rtl_sapin_blanc.glb",
-       "mots": [
-        "nature",
-        "neige_arbres",
-        "sapin",
-        "blanc"
-       ]
-      },
-      {
-       "id": "rtl_sapin_trapu",
-       "nom": "Sapin de montagne",
-       "fichier": "props/07_Campagne_Nature/Trees/RTL/rtl_sapin_trapu.glb",
-       "mots": [
-        "nature",
-        "neige_arbres",
-        "sapin",
-        "trapu"
-       ]
-      },
-      {
-       "id": "rtl_sapin_nain",
-       "nom": "Jeune sapin enneigé",
-       "fichier": "props/07_Campagne_Nature/Trees/RTL/rtl_sapin_nain.glb",
-       "mots": [
-        "nature",
-        "neige_arbres",
-        "sapin",
-        "nain"
-       ]
-      },
-      {
        "id": "rtl_meleze_sec",
        "nom": "Conifère dénudé",
        "fichier": "props/07_Campagne_Nature/Trees/RTL/rtl_meleze_sec.glb",
@@ -8183,16 +8172,6 @@
         "nature",
         "neige_flore",
         "carex"
-       ]
-      },
-      {
-       "id": "rtl_genevrier",
-       "nom": "Genévrier sous la neige",
-       "fichier": "props/07_Campagne_Nature/GroundCover/RTL/rtl_genevrier.glb",
-       "mots": [
-        "nature",
-        "neige_flore",
-        "genevrier"
        ]
       },
       {

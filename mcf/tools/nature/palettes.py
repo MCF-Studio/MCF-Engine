@@ -126,16 +126,17 @@ biomes = {
         ],
     },
     "montagne": {
-        "nom": "Neige / montagne", "vignette": "rtl_sapin_blanc", "arret_neige": False,
+        # Sapins et genévrier du pack nature_biomes retirés : leur texture givre.png n'a pas d'origine documentée
+        # (décision de Boss, 2026-12-15). Épicéas du pack nature à la place.
+        "nom": "Neige / montagne", "vignette": "rtl_epicea", "arret_neige": False,
         "strates": [
             strate("foret", 200.0, (100.0, 0.35, 0.1), [
-                plante("rtl_sapin_blanc", ARBRE, 4, (0.85, 1.15), 6.0, 0.4, LOIN, 1.1),
-                plante("rtl_sapin_trapu", ARBRE, 3, (0.85, 1.15), 6.0, 0.4, LOIN, 1.1),
-                plante("rtl_sapin_nain", ARBRE, 2, (0.8, 1.2), 3.0, 0.15, LOIN, 1.2),
+                plante("rtl_epicea", ARBRE, 4, (0.85, 1.15), 6.0, 0.4, LOIN, 1.1),
+                plante("rtl_epicea_dense", ARBRE, 3, (0.85, 1.15), 6.0, 0.4, LOIN, 1.1),
+                plante("rtl_epicea_jeune", ARBRE, 2, (0.8, 1.2), 3.0, 0.15, LOIN, 1.2),
                 plante("rtl_meleze_sec", ARBRE, 1, (0.85, 1.15), 6.0, 0.3, LOIN, 1.0),
             ]),
             strate("maquis", 60.0, (60.0, 0.3, 0.2), [
-                plante("rtl_genevrier", ARBUSTE, 3, (0.8, 1.2), 2.5, "ralentit", MOYEN, 1.2),
                 plante("rtl_saule_nain", ARBUSTE, 2, (0.8, 1.2), 2.0, "ralentit", MOYEN, 1.2),
                 plante("rtl_granite_neige", ARBUSTE, 0.6, (0.6, 1.3), 6.0, 1.3, LOIN, 3.0),
                 plante("rtl_pierres_neige", ARBUSTE, 1, (0.7, 1.3), 3.0, "aucune", MOYEN, 3.0),

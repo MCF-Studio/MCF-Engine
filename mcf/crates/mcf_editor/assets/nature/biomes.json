@@ -1114,7 +1114,7 @@
   },
   "montagne": {
    "nom": "Neige / montagne",
-   "vignette": "rtl_sapin_blanc",
+   "vignette": "rtl_epicea",
    "arret_neige": false,
    "strates": [
     {
@@ -1127,7 +1127,7 @@
      },
      "plantes": [
       {
-       "modele": "rtl_sapin_blanc",
+       "modele": "rtl_epicea",
        "sorte": "arbre",
        "poids": 4,
        "echelle": [
@@ -1148,7 +1148,7 @@
        "distance_m": 1500.0
       },
       {
-       "modele": "rtl_sapin_trapu",
+       "modele": "rtl_epicea_dense",
        "sorte": "arbre",
        "poids": 3,
        "echelle": [
@@ -1169,7 +1169,7 @@
        "distance_m": 1500.0
       },
       {
-       "modele": "rtl_sapin_nain",
+       "modele": "rtl_epicea_jeune",
        "sorte": "arbre",
        "poids": 2,
        "echelle": [
@@ -1221,23 +1221,6 @@
       "densite_clairiere": 0.2
      },
      "plantes": [
-      {
-       "modele": "rtl_genevrier",
-       "sorte": "arbuste",
-       "poids": 3,
-       "echelle": [
-        0.8,
-        1.2
-       ],
-       "pente_max": 1.2,
-       "altitude_m": [
-        0.0,
-        2500.0
-       ],
-       "espacement_m": 2.5,
-       "collision": "ralentit",
-       "distance_m": 400.0
-      },
       {
        "modele": "rtl_saule_nain",
        "sorte": "arbuste",
