@@ -97,6 +97,7 @@ pub struct ModelesPlugin;
 
 impl Plugin for ModelesPlugin {
     fn build(&self, app: &mut App) {
+        installer_fusion(app);
         app.insert_resource(charger(&dossier()))
             .init_resource::<Instances>()
             .add_systems(
@@ -105,6 +106,19 @@ impl Plugin for ModelesPlugin {
                     .after(super::outils::SystemesOutils)
                     .in_set(crate::moteur::CARTE),
             );
+    }
+}
+
+/// Fusion des sous-maillages par matériau des modèles du bâti et du décor (E3, `mcf_monde::rendu::fusion`).
+/// `MCF_SANS_FUSION=1` : scènes d'origine, pour la mesure avant / après.
+pub(super) fn installer_fusion(app: &mut App) {
+    if app.is_plugin_added::<mcf_monde::rendu::McfFusionPlugin>() {
+        return;
+    }
+    app.add_plugins(mcf_monde::rendu::McfFusionPlugin);
+    if std::env::var_os("MCF_SANS_FUSION").is_some_and(|v| v == "1") {
+        info!("MCF_SANS_FUSION=1 : modèles sans fusion des sous-maillages");
+        app.insert_resource(mcf_monde::rendu::ReglagesFusion { actif: false });
     }
 }
 
@@ -292,8 +306,11 @@ fn synchroniser(
                 if let Some((e, _)) = autre {
                     commands.entity(*e).despawn();
                 }
-                let scene =
-                    assets.load(GltfAssetLabel::Scene(0).from_asset(format!("{DOSSIER}/{}", fiche.fichier)));
+                // Scène posée par la fusion (E3) quand le `.glb` est chargé.
+                let modele = mcf_monde::rendu::ModeleAFusionner::charger(
+                    &assets,
+                    format!("{DOSSIER}/{}", fiche.fichier),
+                );
                 let e = commands
                     .spawn((
                         ModeleBatiment,
@@ -301,7 +318,7 @@ fn synchroniser(
                             materiaux: fiche.materiaux_enseigne.clone(),
                             choix: m.enseigne.clone(),
                         },
-                        WorldAssetRoot(scene),
+                        modele,
                         // Mouillé, neige sur le dessus, givre : matériaux du modèle convertis par mcf_meteo.
                         mcf_meteo::ObjetMeteo,
                         t,

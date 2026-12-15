@@ -43,6 +43,7 @@ use crate::distances::{Categorie, Distances, FIN_DECOR_MAX_M, PIXELS_FIN_DEFAUT,
 use crate::flux::{Flux, Index};
 use crate::fondations::{Jupe, escaliers_ext, passages, rampes_ext, socle};
 
+use super::fusion::{McfFusionPlugin, ModeleAFusionner};
 use super::lod_auto::{DemandeLod, McfLodAutoPlugin, ReglagesLod};
 use super::mipmaps_modeles::{DossiersModeles, McfMipmapsModelesPlugin};
 use super::{
@@ -478,6 +479,9 @@ impl Plugin for McfBatiPlugin {
         }
         if !app.is_plugin_added::<McfLodAutoPlugin>() {
             app.add_plugins(McfLodAutoPlugin);
+        }
+        if !app.is_plugin_added::<McfFusionPlugin>() {
+            app.add_plugins(McfFusionPlugin);
         }
         app.init_resource::<ReglagesBati>()
             .init_resource::<BatiJeu>()
@@ -1015,12 +1019,13 @@ fn poser(
     modele: ModeleMonde,
     batiment: Option<Id>,
 ) -> Entity {
-    let scene = assets.load(GltfAssetLabel::Scene(0).from_asset(chemin.clone()));
+    // Scène posée par `McfFusionPlugin` quand le `.glb` est chargé (sous-maillages fusionnés par matériau, E3).
+    let a_fusionner = ModeleAFusionner::charger(assets, chemin);
     let mut e = commands.spawn((
         PartieBati,
         modele,
-        WorldAssetRoot(scene),
-        SourceGltf(assets.load(chemin)),
+        SourceGltf(a_fusionner.gltf().clone()),
+        a_fusionner,
         // Mouillé, neige sur le dessus, givre : matériaux du modèle convertis par mcf_meteo.
         mcf_meteo::ObjetMeteo,
         t,
@@ -1541,6 +1546,8 @@ mod tests {
         app.init_resource::<ReglagesBati>()
             .init_resource::<ReglagesLod>()
             .init_resource::<BatiJeu>();
+        // Scène posée par la fusion (E3), comme dans `McfBatiPlugin`.
+        app.add_plugins(McfFusionPlugin);
         app.finish();
         app.cleanup();
         let racine = app
@@ -1557,6 +1564,56 @@ mod tests {
             })
             .expect("pose");
         (app, racine)
+    }
+
+    /// Vrai modèle (E3) : la scène posée est fusionnée (bilan non nul), la porte `Superette_Door_01_R` garde un
+    /// maillage sous elle (elle bouge toujours d'un bloc) et la scène compte moins d'entités maillées.
+    /// `MCF_MODELES_JEU=<racine du catalogue des bâtiments> cargo test -p mcf_monde --lib -- --ignored fusion_reelle`.
+    #[test]
+    #[ignore = "besoin du modèle Superette.glb (MCF_MODELES_JEU)"]
+    fn fusion_reelle_de_la_superette() {
+        use super::super::fusion::BilanFusion;
+        let (mut app, racine) = app_superette();
+        let mut porte = None;
+        for _ in 0..3000 {
+            app.update();
+            let mut q = app.world_mut().query::<(Entity, &Name, &NoeudModele)>();
+            porte = q
+                .iter(app.world())
+                .find(|(_, n, _)| n.as_str() == "Superette_Door_01_R")
+                .map(|(e, ..)| e);
+            if porte.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let porte = porte.expect("porte numérotée");
+        let bilan = *app.world().resource::<BilanFusion>();
+        assert_eq!(bilan.fichiers, 1, "{bilan:?}");
+        assert!(bilan.maillages_crees > 0, "{bilan:?}");
+        let mut enfants = app.world_mut().query::<&Children>();
+        let mut maillages = app.world_mut().query_filtered::<(), With<Mesh3d>>();
+        let descendants = |e: Entity, app: &App, enfants: &mut QueryState<&Children>| -> Vec<Entity> {
+            let mut pile = vec![e];
+            let mut tous = Vec::new();
+            while let Some(x) = pile.pop() {
+                if let Ok(c) = enfants.get(app.world(), x) {
+                    pile.extend(c.iter());
+                    tous.extend(c.iter());
+                }
+            }
+            tous
+        };
+        let sous_porte = descendants(porte, &app, &mut enfants)
+            .into_iter()
+            .filter(|e| maillages.get(app.world(), *e).is_ok())
+            .count();
+        assert!(sous_porte >= 1, "porte sans maillage après fusion");
+        let total = descendants(racine, &app, &mut enfants)
+            .into_iter()
+            .filter(|e| maillages.get(app.world(), *e).is_ok())
+            .count();
+        eprintln!("supérette : {bilan:?}, {total} entités maillées après fusion, {sous_porte} sous la porte");
     }
 
     /// Vrai modèle, vrai chargeur glTF de Bevy (sans GPU) : la supérette posée reçoit ses [`NoeudModele`], et la

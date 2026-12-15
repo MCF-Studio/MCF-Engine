@@ -1,6 +1,22 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 fin de matinée, E3 en cours)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 midi, E3 en cours)
 
-## 2026-12-15 (fin de matinée) — C-2026-12-15-E3 EN COURS : causes A et B corrigées (À LIRE EN PREMIER)
+## 2026-12-15 (midi) — C-2026-12-15-E3 : pistes a, b, c PRÉPARÉES sans compiler (À LIRE EN PREMIER)
+
+Commit LOCAL, **non poussé, non compilé** (worktree `G:\MCF-Engine-wt\main-direct`, HEAD détachée) : voir
+`git log -1` (« E3 : fusion des sous-maillages… »). Détail et analyse : section « Pistes préparées sans compiler »
+de `mcf/docs/mesures/2026-12-15-e3-apres.md`.
+- (a) `mcf_monde/src/rendu/fusion.rs` (`McfFusionPlugin`, `ModeleAFusionner`, `ReglagesFusion`, `BilanFusion`) :
+  scène fusionnée une fois par `.glb`, branchée dans `bati.rs::poser`, éditeur `modeles.rs` / `decor.rs`.
+  `MCF_SANS_FUSION=1` = sans fusion (mesure A/B).
+- (b) Lu dans Bevy : 2 bind groups par lot × vue × phase refaits à chaque image ; un lot par matériau, car
+  `MateriauMeteo` n'est pas « bindless ». (a) ne réduit pas ce coût. Pistes plus fortes à proposer à Boss.
+- (c) `MCF_CASCADES=1..4` (éditeur, `portee_ombres`) ; défaut toujours 4.
+Au créneau, dans l'ordre : `cargo check -p mcf_monde --features rendu` puis éditeur (cible `I:\cargo-cibles\moteur-dev`,
+-j 4) ; corriger ; tests `-p mcf_monde --features rendu --lib fusion` + `--ignored fusion_reelle` (MCF_MODELES_JEU) ;
+fmt, clippy ciblé ; push `HEAD:main` (rebase avant) ; captures des ombres AVANT / APRÈS (obligatoires) ; une mesure
+par piste (`profil.ps1`, sans `profil-fichier`).
+
+## 2026-12-15 (fin de matinée) — C-2026-12-15-E3 EN COURS : causes A et B corrigées
 
 Partage (Boss, décision d'Aroun) : Engine = E3 seulement ; E2/E4 = Nature. Créneau PC donné par Boss (attendre
 son signal, même pour un `cargo check`). Règle de Boss : arrêt pour mémoire = 1 relance à -j 2 sans demander,

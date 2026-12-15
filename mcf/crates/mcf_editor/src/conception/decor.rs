@@ -34,6 +34,7 @@ pub struct DecorPlugin;
 
 impl Plugin for DecorPlugin {
     fn build(&self, app: &mut App) {
+        super::modeles::installer_fusion(app);
         app.init_resource::<Instances>()
             .init_resource::<Modeles>()
             .add_systems(
@@ -227,11 +228,12 @@ fn synchroniser(
                 if let Some((e, _)) = autre {
                     commands.entity(*e).despawn();
                 }
-                let scene = assets.load(GltfAssetLabel::Scene(0).from_asset(chemin));
+                // Scène posée par la fusion (E3) quand le `.glb` est chargé.
+                let modele = mcf_monde::rendu::ModeleAFusionner::charger(&assets, chemin);
                 let e = commands
                     .spawn((
                         ModeleDecor,
-                        WorldAssetRoot(scene),
+                        modele,
                         mcf_meteo::ObjetMeteo,
                         t,
                         RenderLayers::layer(COUCHE_3D),

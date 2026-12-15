@@ -9,6 +9,7 @@
 
 pub mod bati;
 pub mod budget;
+pub mod fusion;
 pub mod instances;
 pub mod lod_auto;
 mod maillage;
@@ -24,6 +25,7 @@ use bevy::prelude::*;
 pub use bati::{
     BatiJeu, FiltreBati, McfBatiPlugin, ModeleBatiment, NoeudModele, ReglagesBati, portees_bandes,
 };
+pub use fusion::{BilanFusion, McfFusionPlugin, ModeleAFusionner, ReglagesFusion};
 pub use lod_auto::{LodAuto, McfLodAutoPlugin, ReglagesLod};
 pub use maillage::{
     DecoupeMorceau, TUILE, echantillons, lin_f, maillage_morceau, maillage_morceau_3d, maillage_plan,
