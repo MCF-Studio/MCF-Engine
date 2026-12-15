@@ -363,16 +363,16 @@ mod tests {
     fn disque_a_la_luminance_cible() {
         let i = intensite_disque(130_000.0, 15.0, 0.009_308_42);
         // Luminance affichée = éclairement / angle solide × 2^-15 / 1,2 × intensité.
-        let angle = 0.009_308_42_f32.powi(2) * 0.25 * core::f32::consts::PI;
+        let angle = 0.009_308_42_f32 * 0.009_308_42 * 0.25 * core::f32::consts::PI;
         let affichee = 130_000.0 / angle * ops::exp2(-15.0) / 1.2 * i;
         assert!((affichee - LUMINANCE_DISQUE).abs() < 0.01, "{affichee}");
-        // Exposition plus basse (soir) : disque moins atténué.
+        // EV100 plus basse (soir) : image plus claire, donc disque plus atténué pour rester à la cible.
         assert!(intensite_disque(130_000.0, 12.0, 0.009_308_42) < i);
         // Entrées invalides : rien de changé.
         assert_eq!(intensite_disque(f32::NAN, 15.0, 0.01), 1.0);
         assert_eq!(intensite_disque(130_000.0, 15.0, 0.0), 1.0);
-        // Exposition très haute (nuit) : jamais plus que la luminance physique.
-        assert_eq!(intensite_disque(130_000.0, -40.0, 0.009_308_42), 1.0);
+        // EV100 très haute : disque sous la cible même sans atténuation, jamais plus que la luminance physique.
+        assert_eq!(intensite_disque(130_000.0, 40.0, 0.009_308_42), 1.0);
     }
 
     #[test]
