@@ -92,7 +92,7 @@ pub fn herbe_dense_active() -> bool {
 
 /// Côté d'une tuile d'herbe dense (m). Divise la cellule de génération (64 m) : une tuile est dans une seule cellule.
 pub const COTE_TUILE_HERBE_M: f64 = 16.0;
-const _: () = assert!(TAILLE_CELLULE_M as f64 % COTE_TUILE_HERBE_M == 0.0);
+const _: () = assert!(mcf_vegetation::CM_PAR_CELLULE % 1_600 == 0);
 /// Herbe dense : densité = ce multiple de la densité de la strate (`densite_ha`). Prairie (900/ha) : 10 800/ha,
 /// pas de la grille ≈ 0,96 m, touffes de ~1 m : sol presque couvert.
 const MULTIPLE_HERBE_DENSE: f32 = 12.0;
