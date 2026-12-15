@@ -1,27 +1,38 @@
 # Passation — session MCF Engine (dernière mise à jour : 2026-12-15, E3 en cours)
 
-## 2026-12-15 — C-2026-12-15-E3 EN COURS : S4 b-d + streaming du bâti (À LIRE EN PREMIER)
+## 2026-12-15 — C-2026-12-15-E3 EN COURS, priorité changée par Boss (À LIRE EN PREMIER)
 
-Partage (Boss, décision d'Aroun) : Engine = E3 seulement. E2 (végétation, neige) et E4 (ciel) = session Nature.
-E5 fait : `baa457d7c` (feux sans rendu, CI prod du jeu). main = `baa457d7c`.
+Partage (Boss, décision d'Aroun) : Engine = E3 seulement. E2 et E4 = session Nature. Aroun se repose : Boss
+décide ; pour une question dont la réponse est dans les docs ou la consigne, choisir le plus sûr et le noter ici.
+Règle de Boss : build arrêté pour mémoire = relancer UNE fois à -j 2 sans demander ; deuxième arrêt = remonter.
 
-Travail NON COMMITÉ dans `G:\MCF-Engine-wt\main-direct` (HEAD détachée = main) :
-- S4 b-d : `mcf_carte/src/controle.rs` (`controler_si`, règles `HorsSol`, `AssetAbsent`, `Fondations`, cible `Objet`,
-  impasse voulue respectée), `mcf_carte/src/reseau.rs` (champ `Noeud::impasse_voulue`, serde défaut faux),
-  `mcf_editor/src/conception/controle.rs` (panneau CONTRÔLE de l'inspecteur, règles de l'éditeur, clic = caméra +
-  sélection, clic droit = impasse voulue), `ui.rs`, `mod.rs`, doc `mcf/docs/controle-carte.md`.
-- Streaming : `mcf_monde/src/flux.rs` (Index par chunk de 128 m, Flux : ensemble voulu, hystérésis, file par
-  distance), PAS encore branché dans `McfBatiPlugin` ni l'éditeur ; spec brouillon `mcf/docs/streaming-bati.md`.
-- Mesure : `mcf_editor/src/conception/trajet.rs`, feature `trajet` (mcf_bench), `MCF_TRAJET=<json>`.
-Tests verts : `mcf_carte --lib controle` 6/6, `mcf_monde --lib flux` 5/5. `cargo check -p mcf_editor` vert avant S4 d.
-Test de l'éditeur (`-p mcf_editor --bins --features trajet -- controle trajet`) ARRÊTÉ par Claude Code (mémoire
-basse) : à relancer à -j 2 avec l'accord de Boss, puis clippy, fmt, commits séparés (S4 b-d ; flux ; trajet).
-Copies de carte (lecture seule des originaux) : `I:\cargo-cibles\essai-e3\carte` (Aroun : 73 bâtiments, 483 objets)
-et `...\carte-dense` (ancienne carte : 16 533 bâtiments). Trajets : `I:\cargo-cibles\essai-e3\trajets\` et
-`trajets-dense\` (`voiture.json` 1,6 m 14 m/s, `survol.json` 150 m 60 m/s, par le réseau, au centre du bâti).
-Suite : commits ; essai à l'écran du panneau sur la copie (créneau Boss) ; mesure AVANT (release `--features trajet`,
-2 cartes × 2 trajets) ; brancher `flux` (jeu puis éditeur) ; mesure APRÈS ; section « Clients du streaming :
-végétation » avec Nature ; exe d'Aroun.
+Fait et poussé sur main : `520a24e3a` contrôle S4 b-d (panneau CONTRÔLE), `3ce08cca1` `mcf_monde::flux`,
+`bfd0306cb` trajet de mesure (`--features trajet`, `MCF_TRAJET`). Mesure AVANT faite et commitée :
+`mcf/docs/mesures/2026-12-15-streaming-bati-avant.md` (carte d'Aroun 12 i/s, dense 2,3 i/s ; GPU 16 / 58 ms,
+le reste = fil principal de l'éditeur, coût constant ; passes `uniform_allocation` + `bin_unpacking` = coût par entité).
+
+**Nouvelle priorité (Boss)** : coût constant du fil principal de l'éditeur. Étapes :
+1. Créneau PC à demander à Boss (Nature l'a). Profil Tracy (ou `profil-fichier`, voir Cargo.toml de mcf_editor)
+   de l'éditeur release sur `I:\cargo-cibles\essai-e3\carte` et `carte-dense`. Lister les 5 systèmes les plus
+   chers (ms par image). Corriger les causes. Cible : carte d'Aroun ≥ 60 i/s en survol, éditeur release.
+2. Vérifier si le jeu (client) a le même coût (plugins partagés) : le noter dans le compte rendu.
+3. Puis streaming (flux) et mesure APRÈS, même tableau.
+
+Travail NON commité, NON compilé (worktree `G:\MCF-Engine-wt\main-direct`, HEAD détachée) :
+- `mcf_monde/src/flux.rs` : `Flux::avec_marge(m)` (hystérésis par client, défaut 128 m), test `marge_reglable`.
+  Demande de Nature (herbe +20 m, buissons +40 m, arbres +128 m).
+- `mcf_monde/src/rendu/bati.rs` : `McfBatiPlugin` sur `flux` (index par révision dans `construire`, `synchroniser`
+  avec budget `CREATIONS_PAR_IMAGE` 32, `BUDGET_IMAGE_MS` 1,0, `RETRAITS_PAR_IMAGE` 256 ; `BatiJeu::en_file`,
+  `pret` attend les files vides). Champs `zone_bati`/`zone_decor` retirés ; consts `PAS_ZONE_*` gardées (API).
+  À faire : `cargo check -p mcf_monde`, tests `--lib flux` et bati, clippy, essai du jeu, grep du jeu sur origin/main.
+Outil de mesure : script `mesure.ps1` (exe `G:\cargo-cibles\mcf-exe\release\mcf_editor.exe`,
+`BEVY_ASSET_ROOT` = crate mcf_editor du worktree, `LOCALAPPDATA` isolé, `MCF_BENCH_OUT` par essai) : recopie
+dans `I:\cargo-cibles\essai-e3\mesure.ps1`. Build de mesure : cible `G:\cargo-cibles\mcf-exe`,
+`CARGO_PROFILE_RELEASE_LTO=false`, `CODEGEN_UNITS=16`, `--features remote,trajet`, -j 4 : 11 min 51 s.
+Nature : son onglet Nature (mod.rs, ui.rs, decor.rs, conduite.rs…) attend sur main ; `conduite.rs:128` (exp2)
+casse clippy -D warnings jusqu'à son commit. Après E3 : neige d'altitude dans le jeu (`rendu/revetement.rs` →
+`NeigeAltitudeRendu`), noté par Boss.
+Exe d'Aroun : PAS refait (critère de fin E3).
 
 ## 2026-12-15 — C-2026-12-15-E1 reprise et FAITE (À LIRE EN PREMIER)
 
