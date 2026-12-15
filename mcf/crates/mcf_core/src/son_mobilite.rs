@@ -19,6 +19,10 @@
 //! était un bruit grave dont le volume suivait la charge (×3,8 pied au plancher). Le grondement est maintenant tonal
 //! (demi-ordre d'allumage, irrégularité d'un cycle à quatre temps) ; il reste un fond de bruit très bas, fixe, qui ne
 //! suit plus l'accélérateur ([`voix_moteur`]).
+//!
+//! Le 2026-12-15 (retour d'Aroun) : plus aucun bruit d'air en voiture (le synthétiseur ne joue plus
+//! [`volume_air`], gardée pour un réglage futur) ; crissement seulement sur gros dérapage ou burn
+//! ([`volume_crissement`] : seuils 1,1 → 1,6 fois le pic et 1 → 2,5 m/s de glissement).
 
 use bevy::{
     audio::{AddAudioSource, ChannelCount, Decodable, SampleRate, Source},
@@ -134,12 +138,12 @@ pub fn volume_air(vitesse: f32, interieur: f32) -> f32 {
     AIR_MAX * (x * x).min(1.5) * (1.0 - i * (1.0 - AIR_HABITACLE))
 }
 
-/// Gain du crissement : pneu nettement au-delà du pic d'adhérence qui glisse vraiment (plus de 1 m/s), sur sol
+/// Gain du crissement : pneu nettement au-delà du pic d'adhérence qui glisse vraiment (plus de 2,5 m/s), sur sol
 /// dur. Un virage ordinaire, au pic ou juste sous le pic, reste muet.
 pub fn volume_crissement(glissement: f32, vitesse_glissement: f32, sol_meuble: f32) -> f32 {
     CRISSEMENT_MAX
-        * lisse(1.1, 2.5, glissement)
-        * lisse(1.0, 4.0, vitesse_glissement)
+        * lisse(1.6, 3.0, glissement)
+        * lisse(2.5, 6.0, vitesse_glissement)
         * (1.0 - borne(sol_meuble, 1.0))
 }
 
@@ -228,7 +232,8 @@ impl SynthMobilite {
         let voiture = e.type_son == 1;
         let (air, crisse, gravier) = if voiture {
             (
-                volume_air(vitesse, e.interieur),
+                // Pas de bruit d'air en voiture (retour d'Aroun 2026-12-15).
+                0.0,
                 volume_crissement(e.glissement, e.vitesse_glissement, e.sol_meuble),
                 volume_gravier(vitesse, e.vitesse_glissement, e.sol_meuble),
             )
@@ -661,7 +666,7 @@ mod tests {
         );
         assert_eq!(volume_crissement(3.0, 5.0, 1.0), 0.0, "la terre ne crisse pas");
         assert!(
-            (volume_crissement(3.0, 5.0, 0.0) - CRISSEMENT_MAX).abs() < 1e-6,
+            (volume_crissement(3.0, 6.0, 0.0) - CRISSEMENT_MAX).abs() < 1e-6,
             "patinage franc"
         );
         assert!(volume_gravier(15.0, 0.0, 1.0) > volume_gravier(3.0, 0.0, 1.0));
@@ -694,7 +699,7 @@ mod tests {
             );
             assert_eq!(ta, tb);
         }
-        // En ville, la part liée à la vitesse reste faible ; sur voie rapide, elle s'entend.
+        // Sans bruit d'air (2026-12-15), la vitesse n'ajoute rien sur sol dur, en ville comme sur voie rapide.
         let ville = niveaux_voiture(EntreesMobilite {
             vitesse: 50.0 / 3.6,
             ..ralenti
@@ -706,7 +711,7 @@ mod tests {
         })
         .2;
         assert!(
-            ville < 0.003 && rapide > 4.0 * ville,
+            ville < 1e-4 && rapide < 1e-4,
             "ville {ville}, voie rapide {rapide}"
         );
     }
