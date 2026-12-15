@@ -344,7 +344,15 @@ pub fn reglage<R>(ui: &mut Ui, libelle: &str, controle: impl FnOnce(&mut Ui) -> 
     .inner
 }
 
+/// Largeur fixe du champ de valeur d'un [`curseur`] (px).
+pub const LARGEUR_VALEUR: f32 = 72.0;
+
 /// Curseur aligné (libellé à gauche, valeur et unité à droite). `log` : échelle logarithmique.
+///
+/// Le champ de valeur a une largeur **fixe** ([`LARGEUR_VALEUR`]) et ne déborde jamais de la ligne (E6-2,
+/// 2026-12-15) : avant, le champ en saisie était plus large que sa place, la ligne débordait, egui élargissait le
+/// panneau, le curseur prenait la nouvelle largeur à l'image suivante, et le panneau s'ouvrait tout seul jusqu'au
+/// bord de la fenêtre. Un texte trop long est coupé à l'affichage ; la valeur reste bornée à `plage`.
 pub fn curseur<N: egui::emath::Numeric>(
     ui: &mut Ui,
     libelle: &str,
@@ -354,13 +362,30 @@ pub fn curseur<N: egui::emath::Numeric>(
     log: bool,
 ) -> Response {
     reglage(ui, libelle, |ui| {
-        // Place du champ de valeur (≈ 64 px) gardée à droite.
-        ui.spacing_mut().slider_width = (ui.available_width() - 72.0).max(60.0);
-        let mut s = egui::Slider::new(valeur, plage).logarithmic(log);
+        let espace = ui.spacing().item_spacing.x;
+        ui.spacing_mut().slider_width = (ui.available_width() - LARGEUR_VALEUR - espace).max(60.0);
+        let glissiere = ui.add(
+            egui::Slider::new(&mut *valeur, plage.clone())
+                .logarithmic(log)
+                .show_value(false),
+        );
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(LARGEUR_VALEUR, ui.spacing().interact_size.y), Sense::hover());
+        // Sous-zone hors de la mise en page de la ligne : ce qu'elle contient n'agrandit ni la ligne ni le panneau.
+        let mut champ = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        champ.set_clip_rect(rect.intersect(ui.clip_rect()));
+        let (min, max) = (plage.start().to_f64(), plage.end().to_f64());
+        let mut saisie = egui::DragValue::new(valeur)
+            .range(plage)
+            .speed(((max - min).abs() / 200.0).max(1e-6));
         if !unite.is_empty() {
-            s = s.suffix(format!(" {unite}"));
+            saisie = saisie.suffix(format!(" {unite}"));
         }
-        ui.add(s)
+        glissiere | champ.add(saisie)
     })
 }
 
