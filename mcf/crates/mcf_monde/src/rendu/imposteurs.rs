@@ -33,7 +33,8 @@ use bevy::{
     prelude::*,
     render::{
         Render, RenderApp, RenderSystems,
-        render_resource::{AsBindGroup, PipelineCache, TextureFormat},
+        gpu_readback::{ReadbackComplete, ReadbackOnce},
+        render_resource::{AsBindGroup, PipelineCache, TextureFormat, TextureUsages},
     },
     shader::ShaderRef,
 };
@@ -111,6 +112,9 @@ pub struct CuissonImposteur {
     stables: u32,
     /// Images depuis la pose.
     images: u32,
+    /// Numéro de la cuisson et atlas (couleur, normales) : relus en fin de cuisson si `MCF_IMPOSTEUR_PNG`.
+    rang: u32,
+    atlas: [Handle<Image>; 2],
 }
 
 /// Pipelines au repos (aucun en compilation) à l'image précédente : écrit par le monde de rendu.
@@ -191,6 +195,8 @@ fn atlas(srgb: bool) -> Image {
         srgb.then_some(TextureFormat::Rgba8UnormSrgb),
     );
     image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    // Relecture possible (essai `MCF_IMPOSTEUR_PNG`).
+    image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     image.sampler = ImageSampler::linear();
     image
 }
@@ -228,6 +234,8 @@ pub fn cuire(
                 textures,
                 stables: 0,
                 images: 0,
+                rang,
+                atlas: [couleur.clone(), atlas_normales.clone()],
             },
             Transform::from_translation(place),
             Visibility::default(),
@@ -333,11 +341,43 @@ fn suivre_cuissons(
         let pret = c.images > 1 && au_repos && c.textures.iter().all(|t| images.contains(t.id()));
         c.stables = if pret { c.stables + 1 } else { 0 };
         if c.stables >= IMAGES_STABLES {
+            if let Ok(dossier) = std::env::var("MCF_IMPOSTEUR_PNG") {
+                relire_atlas(&mut commands, &dossier, &c);
+            }
             commands.entity(e).despawn();
         } else if c.images >= IMAGES_MAX {
             warn!("imposteur : cuisson arrêtée après {IMAGES_MAX} images (textures ou pipelines pas prêts)");
             commands.entity(e).despawn();
         }
+    }
+}
+
+/// Essai (`MCF_IMPOSTEUR_PNG=<dossier>`) : relit les deux atlas cuits et les écrit dans le dossier, en
+/// `imposteur_<rang>_<couleur|normales>.ppm` (RVB) et `.pgm` (alpha). Diagnostic des imposteurs noirs (essai du
+/// 2026-12-15) : voir ce que la cuisson a vraiment rendu, avant toute correction.
+fn relire_atlas(commands: &mut Commands, dossier: &str, c: &CuissonImposteur) {
+    let (l, h) = ((TUILES * COTE_TUILE) as usize, COTE_TUILE as usize);
+    for (atlas, nom) in c.atlas.iter().zip(["couleur", "normales"]) {
+        let base = std::path::Path::new(dossier).join(format!("imposteur_{}_{nom}", c.rang));
+        commands
+            .spawn(ReadbackOnce::texture(atlas.clone()))
+            .observe(move |lecture: On<ReadbackComplete>| {
+                // Rgba8 : 4 octets par pixel ; une ligne de 512 px = 2 048 octets, déjà alignée sur 256.
+                let px = lecture.data.chunks_exact(4).take(l * h);
+                let mut rvb = format!("P6 {l} {h} 255\n").into_bytes();
+                let mut alpha = format!("P5 {l} {h} 255\n").into_bytes();
+                for p in px {
+                    rvb.extend_from_slice(&p[..3]);
+                    alpha.push(p[3]);
+                }
+                let ecrire = |ext: &str, octets: &[u8]| {
+                    if let Err(e) = std::fs::write(base.with_extension(ext), octets) {
+                        warn!("imposteur : atlas non écrit ({e})");
+                    }
+                };
+                ecrire("ppm", &rvb);
+                ecrire("pgm", &alpha);
+            });
     }
 }
 

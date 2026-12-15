@@ -68,6 +68,12 @@ pub const NIVEAU_IMPOSTEUR: usize = 3;
 /// carrés noirs à l'écran. Coupés : portée des arbres = fin de la 3e bande (1 000 m), comme avant N3-3.
 pub const IMPOSTEURS: bool = false;
 
+/// Imposteurs actifs : [`IMPOSTEURS`], ou variable d'essai `MCF_IMPOSTEURS=1` (lue une fois).
+pub fn imposteurs_actifs() -> bool {
+    static ACTIFS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ACTIFS.get_or_init(|| IMPOSTEURS || std::env::var("MCF_IMPOSTEURS").is_ok_and(|v| v == "1"))
+}
+
 /// Bandes des arbres, 4e bande (imposteurs) comprise.
 const BANDES_ARBRES: &[(f32, f32)] = &[(0.0, 60.0), (60.0, 150.0), (150.0, 1_000.0), (1_000.0, 2_000.0)];
 
@@ -137,9 +143,9 @@ impl CoucheFlux {
     pub fn reglage(self) -> Reglage {
         match self {
             Self::Arbres => Reglage {
-                portee_m: if IMPOSTEURS { 2_000.0 } else { 1_000.0 },
+                portee_m: if imposteurs_actifs() { 2_000.0 } else { 1_000.0 },
                 marge_m: COTE_CHUNK_M,
-                bandes: if IMPOSTEURS {
+                bandes: if imposteurs_actifs() {
                     BANDES_ARBRES
                 } else {
                     &BANDES_ARBRES[..3]

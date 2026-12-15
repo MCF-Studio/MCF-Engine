@@ -168,7 +168,11 @@ Ensuite (sans cargo) : cause des imposteurs noirs. Constat : carrés ENTIERS (al
 sombres. Pistes : (a) atlas pas effacé (clear seulement par la caméra k = 0 ; caméras k > 0 en `ClearColorConfig::None`
 sur des textures principales partagées ?) ; (b) atlas `Rgba8Unorm` + vue sRGB : format écrit par la caméra ;
 (c) passes globales (lots, ciel) dessinées dans les vues de cuisson ; (d) éclairage noir par des normales mal décodées.
-Méthode : option d'essai (variable d'environnement) qui relit l'atlas cuit et l'écrit en PNG, AVANT toute correction.
+Méthode : option d'essai qui relit l'atlas cuit, AVANT toute correction. ÉCRITE SANS cargo (commit local après
+`6248e5940`, NON poussé) : `MCF_IMPOSTEURS=1` (active la 4e bande à l'essai) et `MCF_IMPOSTEUR_PNG=<dossier>`
+(fin de cuisson : `imposteur_<rang>_couleur|normales.ppm` + `.pgm` alpha ; atlas en `COPY_SRC`). Au créneau :
+clippy, build release, essai forêt à 1 400 m avec les 2 variables, ouvrir les atlas : vide (alpha 0) / plein opaque /
+arbres visibles → choisir la piste (a) à (d).
 (Ancien texte, après le onzième relais :) AU CRÉNEAU (signal de Boss, Nature après Engine) : fmt, clippy, tests, build release
 `remote,trajet`, essai : peindre la forêt à neuf (la copie de carte garde l'ancienne palette à 1 500 m), RVB à
 200 m de biais (≥ 85 % de la luminance de près) et à la frontière ~157 m, forêt à 900 m, 1 400 m et 2 000 m,
