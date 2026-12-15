@@ -515,8 +515,14 @@ impl<'a> Generateur<'a> {
         // Cases par côté de cellule (la dernière peut dépasser : son point est ramené dans la cellule).
         let n = (CM_PAR_CELLULE + pas_cm - 1) / pas_cm;
         bilan.tirages = (n * n) as u32;
-        let (bx0, bz0) = ((boite.min[0] * 100.0).floor() as i32, (boite.min[1] * 100.0).floor() as i32);
-        let (bx1, bz1) = ((boite.max[0] * 100.0).floor() as i32, (boite.max[1] * 100.0).floor() as i32);
+        let (bx0, bz0) = (
+            (boite.min[0] * 100.0).floor() as i32,
+            (boite.min[1] * 100.0).floor() as i32,
+        );
+        let (bx1, bz1) = (
+            (boite.max[0] * 100.0).floor() as i32,
+            (boite.max[1] * 100.0).floor() as i32,
+        );
         if bx1 <= bx0 || bz1 <= bz0 {
             return (sortie, bilan);
         }
@@ -570,12 +576,13 @@ impl<'a> Generateur<'a> {
                         angles: a.suivant(),
                         u_inclinaison: a.unite(),
                     };
+                    // Densité globale du biome peint : éclaircit après les filtres, comme `generer_cellule`.
                     let u_global = a.unite();
+                    let eclaircie =
+                        matches!(self.zone, Emprise::Peinte { densite, .. } if u_global >= densite);
                     match self.retenir(cellule, rang, &tirage, &mut a, &obst, &pinceaux) {
                         Err(m) => bilan.refus[m as usize] += 1,
-                        Ok(_) if matches!(self.zone, Emprise::Peinte { densite, .. } if u_global >= densite) => {
-                            bilan.refus[Motif::Densite as usize] += 1;
-                        }
+                        Ok(_) if eclaircie => bilan.refus[Motif::Densite as usize] += 1,
                         Ok(instance) => sortie.push(instance),
                     }
                 }

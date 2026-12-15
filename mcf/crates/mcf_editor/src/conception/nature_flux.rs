@@ -18,7 +18,11 @@
 //! - Sortie : `despawn` des entités du chunk. Pinceau : les chunks touchés sont refaits (le nouveau contenu remplace
 //!   l'ancien quand il est prêt : pas de trou). Autre changement (relief, routes, bâtiments, annulation) : tous les
 //!   chunks vivants sont refaits.
-//! - L'herbe passe ici à courte portée en attendant l'herbe GPU (V5, étape N3-4).
+//! - L'herbe passe ici à courte portée (tirage de Poisson, entités proches). Herbe dense (V5, étape N3-4, essai :
+//!   [`herbe_dense_active`]) : clés = tuiles de [`COTE_TUILE_HERBE_M`] m dans un anneau autour de l'œil (index refait
+//!   quand l'œil change de tuile, jamais sur toute la carte), touffes tirées en grille
+//!   ([`mcf_vegetation::Generateur::generer_grille`]), tout en lots instanciés avec du vent, fin de vue tirée par
+//!   touffe (la densité baisse avec la distance).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -45,11 +49,13 @@ use mcf_monde::rendu::imposteurs::{
     self, CuissonImposteur, MateriauNormales, McfImposteursPlugin, PieceCuisson,
 };
 use mcf_monde::rendu::instances::{
-    InstanceLointaine, LotInstances, MateriauLointain, McfInstancesPlugin, bande_de, portee_lot,
-    pose_et_boite,
+    InstanceLointaine, LotInstances, MateriauLointain, McfInstancesPlugin, bande_de, bande_englobante,
+    portee_lot, pose_et_boite,
 };
 use mcf_vegetation::{
-    Cellule, Couche, Generateur, Instance, Obstacles, Plante, TAILLE_CELLULE_M, VegetationCarte,
+    Boite, Cellule, Couche, Generateur, Instance, Obstacles, PAS_GRILLE_MAX_M, Plante, TAILLE_CELLULE_M,
+    VegetationCarte,
+    hachage::{combiner, unite},
 };
 
 use super::{
@@ -73,6 +79,27 @@ pub fn imposteurs_actifs() -> bool {
     static ACTIFS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ACTIFS.get_or_init(|| IMPOSTEURS || std::env::var("MCF_IMPOSTEURS").is_ok_and(|v| v == "1"))
 }
+
+/// Herbe dense (V5, N3-4) : coupée par défaut tant qu'elle n'est pas essayée à l'écran (écrite le 15/12 sans
+/// compiler). Coupée : l'herbe reste en tirage de Poisson à 900 touffes/ha (entités proches).
+pub const HERBE_DENSE: bool = false;
+
+/// Herbe dense active : [`HERBE_DENSE`], ou variable d'essai `MCF_HERBE_DENSE=1` (lue une fois).
+pub fn herbe_dense_active() -> bool {
+    static ACTIVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ACTIVE.get_or_init(|| HERBE_DENSE || std::env::var("MCF_HERBE_DENSE").is_ok_and(|v| v == "1"))
+}
+
+/// Côté d'une tuile d'herbe dense (m). Divise la cellule de génération (64 m) : une tuile est dans une seule cellule.
+pub const COTE_TUILE_HERBE_M: f64 = 16.0;
+const _: () = assert!(TAILLE_CELLULE_M as f64 % COTE_TUILE_HERBE_M == 0.0);
+/// Herbe dense : densité = ce multiple de la densité de la strate (`densite_ha`). Prairie (900/ha) : 10 800/ha,
+/// pas de la grille ≈ 0,96 m, touffes de ~1 m : sol presque couvert.
+const MULTIPLE_HERBE_DENSE: f32 = 12.0;
+/// Herbe dense : vent (m à 1 m de hauteur du modèle, voir `MateriauLointain::vent`).
+const VENT_HERBE_M: f32 = 0.4;
+/// Herbe dense : fin de vue d'une touffe tirée entre cette part et la totalité de la distance de vue de la plante.
+const PART_VUE_HERBE_MIN: f32 = 0.35;
 
 /// Bandes des arbres, 4e bande (imposteurs) comprise.
 const BANDES_ARBRES: &[(f32, f32)] = &[(0.0, 60.0), (60.0, 150.0), (150.0, 1_000.0), (1_000.0, 2_000.0)];
@@ -114,6 +141,11 @@ pub struct Reglage {
     pub plafond: usize,
     /// Les plantes projettent une ombre.
     pub ombre: bool,
+    /// Tout en lots instanciés (aucune entité proche), un lot par (maillage, matériau) quelle que soit la bande de
+    /// chaque instance (herbe dense).
+    pub lots_seulement: bool,
+    /// Vent des lots (m à 1 m de hauteur, 0 = aucun).
+    pub vent_m: f32,
 }
 
 impl CoucheFlux {
@@ -153,6 +185,8 @@ impl CoucheFlux {
                 fondu_m: 100.0,
                 plafond: 2_000,
                 ombre: true,
+                lots_seulement: false,
+                vent_m: 0.0,
             },
             Self::Buissons => Reglage {
                 portee_m: 300.0,
@@ -161,6 +195,19 @@ impl CoucheFlux {
                 fondu_m: 40.0,
                 plafond: 8_000,
                 ombre: true,
+                lots_seulement: false,
+                vent_m: 0.0,
+            },
+            // Herbe dense : clé = tuile de 16 m ; plafond par tuile (pas de 0,5 m au plus fin : 1 024 cases).
+            Self::Herbe if herbe_dense_active() => Reglage {
+                portee_m: 80.0,
+                marge_m: 8.0,
+                bandes: &[(0.0, 80.0)],
+                fondu_m: 12.0,
+                plafond: 4_000,
+                ombre: false,
+                lots_seulement: true,
+                vent_m: VENT_HERBE_M,
             },
             Self::Herbe => Reglage {
                 portee_m: 80.0,
@@ -169,6 +216,8 @@ impl CoucheFlux {
                 fondu_m: 20.0,
                 plafond: 8_000,
                 ombre: false,
+                lots_seulement: false,
+                vent_m: 0.0,
             },
         }
     }
@@ -212,6 +261,156 @@ pub fn chunks_peints(v: &VegetationCarte, couche: CoucheFlux) -> HashSet<Chunk> 
         .flat_map(|s| s.densite.cellules())
         .map(chunk_de_cellule)
         .collect()
+}
+
+/// Tuile d'herbe dense qui contient le point.
+pub fn tuile_herbe(p: P2) -> Chunk {
+    let c = |v: f64| (v / COTE_TUILE_HERBE_M).floor() as i32;
+    (c(p[0]), c(p[1]))
+}
+
+/// Centre d'une tuile d'herbe dense (m).
+pub fn centre_tuile_herbe(k: Chunk) -> P2 {
+    [
+        (f64::from(k.0) + 0.5) * COTE_TUILE_HERBE_M,
+        (f64::from(k.1) + 0.5) * COTE_TUILE_HERBE_M,
+    ]
+}
+
+/// Boîte d'une tuile d'herbe dense (m).
+fn boite_tuile_herbe(k: Chunk) -> Boite {
+    let x = (f64::from(k.0) * COTE_TUILE_HERBE_M) as f32;
+    let z = (f64::from(k.1) * COTE_TUILE_HERBE_M) as f32;
+    let cote = COTE_TUILE_HERBE_M as f32;
+    Boite {
+        min: [x, z],
+        max: [x + cote, z + cote],
+    }
+}
+
+/// Cellule de génération (64 m) qui contient la tuile d'herbe dense.
+pub fn cellule_de_tuile_herbe(k: Chunk) -> Cellule {
+    let n = (f64::from(TAILLE_CELLULE_M) / COTE_TUILE_HERBE_M) as i32;
+    Cellule {
+        x: k.0.div_euclid(n),
+        z: k.1.div_euclid(n),
+    }
+}
+
+/// Chunk de 128 m qui contient la tuile d'herbe dense (coups de pinceau : `chunks_du_disque`).
+pub fn chunk_de_tuile_herbe(k: Chunk) -> Chunk {
+    mcf_monde::flux::chunk_de(centre_tuile_herbe(k))
+}
+
+/// Tuiles d'herbe dense du disque `(oeil, rayon)` dont la cellule de génération est peinte (`cellules`).
+pub fn tuiles_herbe_autour(cellules: &HashSet<Cellule>, oeil: P2, rayon: f64) -> Vec<Chunk> {
+    if cellules.is_empty() || !(rayon.is_finite() && rayon > 0.0) {
+        return Vec::new();
+    }
+    let a = tuile_herbe([oeil[0] - rayon, oeil[1] - rayon]);
+    let b = tuile_herbe([oeil[0] + rayon, oeil[1] + rayon]);
+    let mut v = Vec::new();
+    for z in a.1..=b.1 {
+        for x in a.0..=b.0 {
+            let c = centre_tuile_herbe((x, z));
+            if (c[0] - oeil[0]).hypot(c[1] - oeil[1]) <= rayon
+                && cellules.contains(&cellule_de_tuile_herbe((x, z)))
+            {
+                v.push((x, z));
+            }
+        }
+    }
+    v
+}
+
+/// Cellules de génération peintes de la couche herbe (index de l'herbe dense).
+fn cellules_herbe(v: &VegetationCarte) -> HashSet<Cellule> {
+    v.strates()
+        .iter()
+        .filter(|s| CoucheFlux::de(s.prereglage.couche) == CoucheFlux::Herbe)
+        .flat_map(|s| s.densite.cellules())
+        .collect()
+}
+
+/// Pas de la grille de l'herbe dense pour une strate de `densite_ha` touffes/ha (borné par `generer_grille`).
+pub fn pas_herbe_dense(densite_ha: f32) -> f32 {
+    let d = densite_ha * MULTIPLE_HERBE_DENSE;
+    if d.is_finite() && d > 0.0 {
+        (10_000.0 / d).sqrt()
+    } else {
+        PAS_GRILLE_MAX_M
+    }
+}
+
+/// Distance de vue d'une touffe d'herbe dense : entre [`PART_VUE_HERBE_MIN`] et 1 fois celle de la plante, tirée de
+/// l'identifiant de la touffe (stable). La densité baisse donc avec la distance, sans saut.
+pub fn distance_touffe(distance_m: f32, i: &Instance) -> f32 {
+    let cellule = (u64::from(i.id.cellule.x as u32) << 32) | u64::from(i.id.cellule.z as u32);
+    let u = unite(combiner(
+        combiner(combiner(u64::from(i.id.zone), cellule), u64::from(i.id.rang)),
+        0x7E55_E5A1,
+    ));
+    distance_m * (PART_VUE_HERBE_MIN + (1.0 - PART_VUE_HERBE_MIN) * u)
+}
+
+/// Touffes d'herbe dense d'une tuile, bornées par le plafond de la couche ; `true` si la tuile est coupée.
+pub fn herbe_de_tuile(inst: &Instantane, k: Chunk) -> (Vec<PlanteTiree>, bool) {
+    let v = &inst.vegetation;
+    let terrain = TerrainCarte(&inst.relief);
+    let plafond = CoucheFlux::Herbe.reglage().plafond;
+    let boite = boite_tuile_herbe(k);
+    let cellule = cellule_de_tuile_herbe(k);
+    let mut plantes = Vec::new();
+    for s in v.strates() {
+        if CoucheFlux::de(s.prereglage.couche) != CoucheFlux::Herbe || !s.densite.touche(cellule) {
+            continue;
+        }
+        let Some(strate) = v
+            .biomes
+            .get(s.biome)
+            .and_then(|b| b.biome.strates.get(s.rang_strate))
+        else {
+            continue;
+        };
+        let Ok(g) = Generateur::peint(
+            s.id_zone,
+            s.graine,
+            v.densite_globale,
+            s.densite,
+            &s.prereglage,
+            &inst.obstacles,
+            &terrain,
+        ) else {
+            continue;
+        };
+        let g = g.avec_neige(s.neige);
+        for i in g
+            .generer_grille(boite, pas_herbe_dense(s.prereglage.densite_ha))
+            .0
+        {
+            let Some(plante) = strate.plantes.get(i.catalogue as usize) else {
+                continue;
+            };
+            if plantes.len() >= plafond {
+                return (plantes, true);
+            }
+            plantes.push(PlanteTiree {
+                modele: plante.modele.clone(),
+                transform: transform_instance(&i, plante),
+                distance_m: distance_touffe(plante.distance_m, &i),
+            });
+        }
+    }
+    (plantes, false)
+}
+
+/// Clé d'une couche → centre (m) : chunk de 128 m, ou tuile de 16 m pour l'herbe dense.
+fn centre_cle(c: CoucheFlux, k: Chunk) -> P2 {
+    if c == CoucheFlux::Herbe && herbe_dense_active() {
+        centre_tuile_herbe(k)
+    } else {
+        centre_chunk(k)
+    }
 }
 
 /// Chunks qui touchent le disque `(centre, rayon)` élargi de [`MARGE_PINCEAU_M`].
@@ -345,6 +544,9 @@ impl Reglage {
     /// Portée du niveau proche (entités de Bevy), distance au centre du chunk : fin de la première bande avec son
     /// fondu (celui de [`mcf_monde::rendu::portees_bandes`]), plus la demi-diagonale du chunk.
     pub fn portee_pres(&self) -> f64 {
+        if self.lots_seulement {
+            return 0.0;
+        }
         let fin = mcf_monde::rendu::portees_bandes(self.bandes, self.fondu_m)
             .first()
             .map_or(0.0, |r| r.end_margin.end);
@@ -687,6 +889,8 @@ struct LotPrevu {
     partie: usize,
     instances: Vec<InstanceLointaine>,
     echelle: f32,
+    /// Vent du matériau du lot (m à 1 m de hauteur).
+    vent: f32,
 }
 
 /// Vue d'un chunk, faite quand tous ses modèles sont aplatis.
@@ -782,11 +986,16 @@ fn planifier(
                     },
                 }
             };
-            if m.proche {
+            if m.proche && !reglage.lots_seulement {
                 proches.push(PlanteProche { pose, modele, portee });
                 continue;
             }
-            let bande = bande_de(&portee);
+            // Lots seulement (herbe dense) : un lot par (maillage, matériau), chaque instance garde sa bande.
+            let bande = if reglage.lots_seulement {
+                [0.0; 4]
+            } else {
+                bande_de(&portee)
+            };
             for (k, partie) in modele.parties.iter().enumerate() {
                 let lot = lots
                     .entry((Arc::as_ptr(&modele) as usize, k, bande.map(f32::to_bits)))
@@ -795,6 +1004,7 @@ fn planifier(
                         partie: k,
                         instances: Vec::new(),
                         echelle: 0.0,
+                        vent: reglage.vent_m,
                     });
                 lot.instances
                     .push(InstanceLointaine::new(&(pose * partie.local), &portee));
@@ -822,9 +1032,13 @@ fn poser_lots(commands: &mut Commands, lots: Vec<LotPrevu>) -> Entity {
         else {
             continue;
         };
-        let bande = lot.instances[0].bande;
+        let Some(bande) = bande_englobante(&lot.instances) else {
+            continue;
+        };
+        let mut materiau = partie.lointain.clone();
+        materiau.vent = lot.vent;
         commands.spawn((
-            LotInstances::new(partie.maillage.clone(), partie.lointain.clone(), &lot.instances),
+            LotInstances::new(partie.maillage.clone(), materiau, &lot.instances),
             Transform::from_translation(centre),
             boite,
             portee_lot(bande, ecart),
@@ -971,6 +1185,10 @@ pub struct NatureFlux {
     niveaux: HashMap<String, [bool; 2]>,
     /// Chunks coupés par le plafond (avertissement donné une fois par chunk).
     coupes: HashSet<(CoucheFlux, Chunk)>,
+    /// Herbe dense : cellules de génération peintes de la couche herbe (refaites avec l'instantané).
+    cellules_herbe: HashSet<Cellule>,
+    /// Herbe dense : tuile de l'œil au dernier index de l'anneau ; `None` = index à refaire.
+    tuile_oeil_herbe: Option<Chunk>,
 }
 
 impl Default for NatureFlux {
@@ -984,6 +1202,8 @@ impl Default for NatureFlux {
             coups: Vec::new(),
             niveaux: HashMap::new(),
             coupes: HashSet::new(),
+            cellules_herbe: HashSet::new(),
+            tuile_oeil_herbe: None,
         }
     }
 }
@@ -1187,6 +1407,12 @@ fn rafraichir(projet: &mut Projet, etat: &mut NatureFlux, seule_vegetation: bool
     };
     let v = &projet.carte.vegetation;
     for c in CoucheFlux::TOUTES {
+        if c == CoucheFlux::Herbe && herbe_dense_active() {
+            // Herbe dense : index de l'anneau autour de l'œil, refait dans `suivre`.
+            etat.cellules_herbe = cellules_herbe(v);
+            etat.tuile_oeil_herbe = None;
+            continue;
+        }
         let chunks = chunks_peints(v, c);
         etat.couches[c.rang()].index = Index::construire(chunks.into_iter().map(|k| (k, centre_chunk(k))));
     }
@@ -1196,14 +1422,26 @@ fn rafraichir(projet: &mut Projet, etat: &mut NatureFlux, seule_vegetation: bool
         .then(|| coups.iter().flat_map(|&(p, r)| chunks_du_disque(p, r)).collect());
     let mut a_refaire = Vec::new();
     for c in CoucheFlux::TOUTES {
+        // Herbe dense : la clé est une tuile de 16 m, touchée si son chunk de 128 m l'est.
+        let chunk_de_cle = |k: Chunk| {
+            if c == CoucheFlux::Herbe && herbe_dense_active() {
+                chunk_de_tuile_herbe(k)
+            } else {
+                k
+            }
+        };
         for &k in etat.couches[c.rang()].chunks.keys() {
-            if touches.as_ref().is_none_or(|t| t.contains(&k)) {
+            if touches.as_ref().is_none_or(|t| t.contains(&chunk_de_cle(k))) {
                 a_refaire.push((c, k));
             }
         }
         // Tâches en vol sur un chunk touché : relancées avec le nouvel instantané.
         for t in &etat.taches {
-            if t.couche == c && touches.as_ref().is_none_or(|s| s.contains(&t.chunk)) {
+            if t.couche == c
+                && touches
+                    .as_ref()
+                    .is_none_or(|s| s.contains(&chunk_de_cle(t.chunk)))
+            {
                 a_refaire.push((c, t.chunk));
             }
         }
@@ -1249,6 +1487,15 @@ fn suivre(
     // 2. Ensembles voulus autour de l'œil (lots, niveau proche), retraits.
     let o = camera::oeil(&orbite);
     let oeil = [f64::from(o.x), f64::from(o.z)];
+    // Herbe dense : index de l'anneau refait quand l'œil change de tuile (ou après un nouvel instantané).
+    if herbe_dense_active() && etat.tuile_oeil_herbe != Some(tuile_herbe(oeil)) {
+        etat.tuile_oeil_herbe = Some(tuile_herbe(oeil));
+        let r = CoucheFlux::Herbe.reglage();
+        let rayon = r.portee_m + r.marge_m + COTE_TUILE_HERBE_M;
+        let tuiles = tuiles_herbe_autour(&etat.cellules_herbe, oeil, rayon);
+        etat.couches[CoucheFlux::Herbe.rang()].index =
+            Index::construire(tuiles.into_iter().map(|k| (k, centre_tuile_herbe(k))));
+    }
     for c in CoucheFlux::TOUTES {
         let couche = &mut etat.couches[c.rang()];
         couche.flux.mettre_a_jour(&couche.index, Some(oeil));
@@ -1304,7 +1551,13 @@ fn suivre(
                 break;
             };
             let inst = inst.clone();
-            let calcul = AsyncComputeTaskPool::get().spawn(async move { plantes_du_chunk(&inst, c, k) });
+            let calcul = AsyncComputeTaskPool::get().spawn(async move {
+                if c == CoucheFlux::Herbe && herbe_dense_active() {
+                    herbe_de_tuile(&inst, k)
+                } else {
+                    plantes_du_chunk(&inst, c, k)
+                }
+            });
             etat.taches.push(TacheChunk {
                 couche: c,
                 chunk: k,
@@ -1381,7 +1634,7 @@ fn suivre(
             .iter()
             .filter(|k| couche.chunks.contains_key(k))
             .map(|&k| {
-                let p = centre_chunk(k);
+                let p = centre_cle(c, k);
                 ((p[0] - oeil[0]).hypot(p[1] - oeil[1]), k)
             })
             .collect();
@@ -1420,6 +1673,71 @@ fn suivre(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tuiles_d_herbe_dense() {
+        // Tuile ↔ cellule ↔ chunk, négatifs compris.
+        assert_eq!(tuile_herbe([0.5, 15.9]), (0, 0));
+        assert_eq!(tuile_herbe([-0.5, 16.0]), (-1, 1));
+        assert_eq!(cellule_de_tuile_herbe((3, 4)), Cellule { x: 0, z: 1 });
+        assert_eq!(cellule_de_tuile_herbe((-1, -4)), Cellule { x: -1, z: -1 });
+        assert_eq!(chunk_de_tuile_herbe((7, 8)), (0, 1));
+        assert_eq!(chunk_de_tuile_herbe((-1, 0)), (-1, 0));
+        let b = boite_tuile_herbe((-1, 2));
+        assert_eq!((b.min, b.max), ([-16.0, 32.0], [0.0, 48.0]));
+        // Anneau : seulement les tuiles des cellules peintes, dans le disque.
+        let peintes: HashSet<Cellule> = [Cellule { x: 0, z: 0 }].into_iter().collect();
+        let v = tuiles_herbe_autour(&peintes, [32.0, 32.0], 104.0);
+        assert_eq!(v.len(), 16, "les 16 tuiles de la cellule (0, 0)");
+        assert!(
+            v.iter()
+                .all(|&k| cellule_de_tuile_herbe(k) == Cellule { x: 0, z: 0 })
+        );
+        let loin = tuiles_herbe_autour(&peintes, [1_000.0, 1_000.0], 104.0);
+        assert!(loin.is_empty());
+        assert!(tuiles_herbe_autour(&peintes, [0.0, 0.0], f64::NAN).is_empty());
+        // Disque de 104 m sur une carte toute peinte : environ π × 104² / 16² ≈ 133 tuiles.
+        let toutes: HashSet<Cellule> = (-3..=3)
+            .flat_map(|x| (-3..=3).map(move |z| Cellule { x, z }))
+            .collect();
+        let n = tuiles_herbe_autour(&toutes, [0.0, 0.0], 104.0).len();
+        assert!((110..=150).contains(&n), "{n} tuiles");
+    }
+
+    #[test]
+    fn densite_et_vue_de_l_herbe_dense() {
+        let pas = pas_herbe_dense(900.0);
+        assert!((pas - 0.962).abs() < 0.01, "pas {pas}");
+        assert_eq!(pas_herbe_dense(0.0), PAS_GRILLE_MAX_M);
+        assert_eq!(pas_herbe_dense(f32::NAN), PAS_GRILLE_MAX_M);
+        // Distance de vue tirée par touffe, stable, dans [0,35 ; 1] × la distance de la plante.
+        let mut i = Instance {
+            id: mcf_vegetation::IdInstance {
+                zone: 7,
+                cellule: Cellule { x: -2, z: 5 },
+                rang: 0,
+            },
+            espece: 0,
+            catalogue: 0,
+            x_cm: 0,
+            z_cm: 0,
+            altitude_m: 0.0,
+            echelle_milliemes: 1_000,
+            rotation: 0,
+            inclinaison_mrad: 0,
+            inclinaison_direction: 0,
+        };
+        let mut vues = Vec::new();
+        for rang in 0..200 {
+            i.id.rang = rang;
+            let d = distance_touffe(70.0, &i);
+            assert!((PART_VUE_HERBE_MIN * 70.0..=70.0).contains(&d), "{d}");
+            assert_eq!(d, distance_touffe(70.0, &i));
+            vues.push(d);
+        }
+        let moyenne = vues.iter().sum::<f32>() / vues.len() as f32;
+        assert!((40.0..52.0).contains(&moyenne), "moyenne {moyenne}");
+    }
 
     #[test]
     fn cellules_et_chunks_alignes() {

@@ -161,7 +161,11 @@ impl MateriauLointain {
             if self.double_face { 1.0 } else { 0.0 },
             self.reflectance,
             if self.retourner_normale { 1.0 } else { 0.0 },
-            if self.vent.is_finite() { self.vent.clamp(0.0, 1.0) } else { 0.0 },
+            if self.vent.is_finite() {
+                self.vent.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
             imp.map_or(0.0, |i| i.taille),
             imp.map_or(0.0, |i| i.centre.x),
             imp.map_or(0.0, |i| i.centre.y),
@@ -749,7 +753,10 @@ mod tests {
         let o = venteux.octets();
         assert_eq!(f32::from_le_bytes(o[44..48].try_into().expect("4 octets")), 0.08);
         venteux.vent = f32::NAN;
-        assert_eq!(f32::from_le_bytes(venteux.octets()[44..48].try_into().expect("4 octets")), 0.0);
+        assert_eq!(
+            f32::from_le_bytes(venteux.octets()[44..48].try_into().expect("4 octets")),
+            0.0
+        );
     }
 
     #[test]

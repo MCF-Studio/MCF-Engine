@@ -194,14 +194,21 @@ fn herbe_dense_en_grille() {
     }
     let tout = triees(tout);
     assert_eq!(tout, triees(morceaux), "découpage en tuiles sans effet");
-    assert_eq!(tout, triees(g.generer_grille(boite(48.0, 48.0, 32.0), pas).0), "déterministe");
+    assert_eq!(
+        tout,
+        triees(g.generer_grille(boite(48.0, 48.0, 32.0), pas).0),
+        "déterministe"
+    );
     // Au plus une touffe par case de 1 m (32 × 32 cases), et une prairie pleine en garde une bonne part.
     assert!(tout.len() <= 32 * 32, "{} touffes", tout.len());
     assert!(tout.len() > 100, "prairie pleine : {} touffes", tout.len());
     assert_eq!(bilan.gardees as usize, tout.len());
     for i in &tout {
         let (x, z) = (i.x_cm as f32 / 100.0, i.z_cm as f32 / 100.0);
-        assert!((48.0..80.0).contains(&x) && (48.0..80.0).contains(&z), "hors boîte : {x}, {z}");
+        assert!(
+            (48.0..80.0).contains(&x) && (48.0..80.0).contains(&z),
+            "hors boîte : {x}, {z}"
+        );
         let dx = x - 72.0;
         let dz = z - 72.0;
         assert!(dx * dx + dz * dz > 4.5 * 4.5, "touffe dans la gomme : {x}, {z}");
