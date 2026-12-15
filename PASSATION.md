@@ -13,6 +13,11 @@ Décisions de Boss (déjà prises, ne pas redemander), dans l'ordre :
    dédoublonnage de 160 matériaux a donné seulement +7 %) ; (2) `MateriauMeteo` « bindless » seulement si (1) ne
    suffit pas.
 Créneau PC : Nature l'a (N3-3). Engine passe juste après, sur signal de Boss. Ne rien compiler avant.
+Règles de VITESSE (Boss, Aroun trouve trop long) : un seul build à la fois, -j 4 ; pas de suite complète de
+l'éditeur (clippy + tests filtrés des modules touchés + essai à l'écran) ; essai des ombres d'abord « standard » et
+« sans-ciel », 1 vue (bâtiment à 30 m), les 7 × 4 seulement si besoin ; correction + exe d'Aroun dans le MÊME build
+release. Objectif : 45 min après le début du créneau. `debug\incremental` de moteur-dev supprimé par Nature :
+1er build dev plus long.
 
 ## 2026-12-15 (après-midi) — C-2026-12-15-E3 : pistes mesurées AVEC les modèles (À LIRE EN PREMIER)
 
