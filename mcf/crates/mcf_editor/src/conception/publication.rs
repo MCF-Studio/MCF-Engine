@@ -1,4 +1,5 @@
-//! « Publier sur le jeu » (consigne C-2026-12-12-E3, étape 1) : envoie la carte ouverte au dépôt du jeu par une PR.
+//! « Publier sur le jeu » (consigne C-2026-12-12-E3, étape 1 ; voie directe : C-2026-12-15-E8) : envoie la carte
+//! ouverte au dépôt du jeu par un commit direct sur `main` (règle du 2026-12-14 : pas de PR pour le travail interne).
 //!
 //! Déroulé (bouton de l'étape Exporter) :
 //! 1. l'éditeur enregistre la carte ;
@@ -12,10 +13,14 @@
 //!    décor doit y exister) ;
 //! 5. il compare les objets (décor, bâtiments, marqueurs) à la carte publiée. Plus de [`SEUIL_RETRAITS`] objets
 //!    retirés : l'éditeur demande une confirmation avec la liste (règle de la carte : contrôle des suppressions) ;
-//! 6. il commite sur `carte/publication-<horodatage UTC>`, pousse et ouvre la PR (`gh`), dont le lien s'affiche.
+//! 6. il commite dans le worktree et pousse sur `main` ([`pousser_direct`]). Si `main` a bougé : `fetch`, puis
+//!    `rebase` seulement si les chemins lus par la validation ([`CHEMINS_VALIDES`]) n'ont pas changé ; sinon refus
+//!    avec un message, rien n'est forcé. L'éditeur affiche le SHA poussé ([`message_direct`]).
+//!    Avec [`VARIABLE_PR`]`=1` : ancienne voie, branche `carte/publication-<horodatage UTC>` et PR (`gh`).
 //!
-//! Aucune clé de signature ici : la mise en ligne sur le serveur reste dans la chaîne signée du jeu. `git` et `gh`
-//! doivent être installés et connectés (compte qui peut pousser sur le dépôt du jeu).
+//! Aucune clé de signature ici : la mise en ligne sur le serveur reste dans la chaîne signée du jeu (`publier-maj`,
+//! par Boss). `git` doit être installé et connecté (compte qui peut pousser sur `main` du jeu) ; `gh` seulement pour
+//! la voie PR.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -27,8 +32,17 @@ use mcf_carte::{Carte, Id};
 
 use super::{Edition, Projet};
 
-/// Dépôt GitHub du jeu (PR ouvertes par `gh`).
+/// Dépôt GitHub du jeu (PR ouvertes par `gh`, voie PR seulement).
 pub const DEPOT_GITHUB_JEU: &str = "MCF-Studio/MCF-Remember-this-life";
+/// Variable d'environnement : `1` = ancienne voie par PR. Sinon : commit direct sur `main` du jeu.
+pub const VARIABLE_PR: &str = "MCF_PUBLICATION_PR";
+/// Chemins du jeu lus par la validation (carte, racine des collisions, catalogue). Si `origin/main` les change
+/// après la validation, la publication est refusée : la validation ne vaut plus.
+pub const CHEMINS_VALIDES: [&str; 3] = ["carte", "assets/batiments_col", "assets/bibliotheque.json"];
+/// Envois tentés au plus (un `rebase` entre deux envois refusés parce que `main` a bougé).
+const ENVOIS_MAX: usize = 3;
+/// Rappel affiché après une publication directe.
+pub const NOTE_SERVEUR: &str = "la mise à jour du serveur se fait avec publier-maj (Boss)";
 /// Au-delà de ce nombre d'objets retirés, la publication attend une confirmation.
 pub const SEUIL_RETRAITS: usize = 20;
 /// Variable d'environnement : dossier du dépôt du jeu (sinon : dossier parent de la carte qui contient `.git`).
@@ -324,6 +338,8 @@ pub fn copier_carte(source: &Path, cible: &Path) -> Result<u64, String> {
 pub struct Rapport {
     /// Worktree de publication.
     pub worktree: PathBuf,
+    /// Commit de `origin/main` sur lequel la validation a été faite.
+    pub base: String,
     /// Erreurs de validation : non vide = publication refusée.
     pub erreurs: Vec<String>,
     /// Écarts avec la carte publiée.
@@ -472,6 +488,7 @@ fn preparer(source: &Path, depot: &Path, etape: &dyn Fn(&str)) -> Result<Rapport
     }
     let mut rapport = Rapport {
         worktree: wt.clone(),
+        base: lancer(&wt, "git", &["rev-parse", "HEAD"])?,
         ..Default::default()
     };
     etape("Lecture de la carte publiée…");
@@ -530,13 +547,99 @@ fn preparer(source: &Path, depot: &Path, etape: &dyn Fn(&str)) -> Result<Rapport
 /// Fin de la publication.
 #[derive(Debug, Clone)]
 pub enum Issue {
-    /// PR ouverte (lien).
+    /// Commit poussé sur `main` du jeu (SHA).
+    Direct(String),
+    /// PR ouverte (lien), voie [`VARIABLE_PR`].
     Pr(String),
     /// La carte est identique à la version publiée.
     RienAPublier,
 }
 
-/// Étape 6 (fil de fond) : commit, push, PR.
+/// Voie de publication.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Voie {
+    /// Commit direct sur `main` du jeu (par défaut).
+    Direct,
+    /// Branche + PR (`gh`), seulement avec [`VARIABLE_PR`]`=1`.
+    Pr,
+}
+
+/// Voie choisie selon la valeur de [`VARIABLE_PR`].
+pub fn voie(variable: Option<&str>) -> Voie {
+    match variable.map(str::trim) {
+        Some("1") => Voie::Pr,
+        _ => Voie::Direct,
+    }
+}
+
+/// Message de fin d'une publication directe.
+pub fn message_direct(sha: &str) -> String {
+    format!("Carte poussée sur main du jeu : {sha}. {NOTE_SERVEUR}.")
+}
+
+/// Refus si `main` a changé un des [`CHEMINS_VALIDES`] depuis la base validée (`fichiers` : sortie de
+/// `git diff --name-only`).
+pub fn refus_main_change(fichiers: &str) -> Option<String> {
+    let liste: Vec<&str> = fichiers
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if liste.is_empty() {
+        return None;
+    }
+    let mut t = format!(
+        "main du jeu a changé {} fichier(s) de la carte ou de la validation depuis la validation ({}",
+        liste.len(),
+        liste.iter().take(5).copied().collect::<Vec<_>>().join(", ")
+    );
+    if liste.len() > 5 {
+        t.push_str(", …");
+    }
+    t.push_str(") : rien n'est forcé. Mettre la carte de travail à jour, puis publier de nouveau.");
+    Some(t)
+}
+
+/// Voie directe : commit (message dans le fichier `message`) sur la base validée, puis push sur `main`. Si `main` a
+/// bougé : `fetch`, refus si un des [`CHEMINS_VALIDES`] a changé depuis `base`, sinon `rebase` et nouvel envoi.
+/// Renvoie le SHA poussé.
+pub fn pousser_direct(wt: &Path, base: &str, message: &Path, etape: &dyn Fn(&str)) -> Result<String, String> {
+    let chemin_message = message.to_string_lossy().into_owned();
+    lancer(wt, "git", &["commit", "-F", &chemin_message])?;
+    let mut tentative = 0;
+    loop {
+        tentative += 1;
+        etape("Envoi direct sur main du jeu (git push)…");
+        let erreur = match lancer(wt, "git", &["push", "origin", "HEAD:refs/heads/main"]) {
+            Ok(_) => return lancer(wt, "git", &["rev-parse", "HEAD"]),
+            Err(e) => e,
+        };
+        lancer(wt, "git", &["fetch", "origin", "main"])?;
+        // `main` n'a pas bougé : l'envoi a échoué pour une autre raison (droits, réseau).
+        if lancer(wt, "git", &["merge-base", "--is-ancestor", "origin/main", "HEAD"]).is_ok() {
+            return Err(erreur);
+        }
+        if tentative >= ENVOIS_MAX {
+            return Err(format!(
+                "main du jeu bouge sans arrêt ({tentative} envois refusés) : {erreur}"
+            ));
+        }
+        let mut args = vec!["diff", "--name-only", base, "origin/main", "--"];
+        args.extend(CHEMINS_VALIDES);
+        if let Some(refus) = refus_main_change(&lancer(wt, "git", &args)?) {
+            return Err(refus);
+        }
+        etape("main du jeu a bougé hors de la carte : rebase…");
+        if let Err(e) = lancer(wt, "git", &["rebase", "origin/main"]) {
+            let _ = lancer(wt, "git", &["rebase", "--abort"]);
+            return Err(format!(
+                "conflit au rebase sur main du jeu, rien n'est forcé : {e}"
+            ));
+        }
+    }
+}
+
+/// Étape 6 (fil de fond) : commit et push direct sur `main` (ou branche + PR avec [`VARIABLE_PR`]`=1`).
 fn publier(rapport: &Rapport, etape: &dyn Fn(&str)) -> Result<Issue, String> {
     let wt = &rapport.worktree;
     lancer(wt, "git", &["add", "-A", "--", DOSSIER_CARTE])?;
@@ -547,14 +650,20 @@ fn publier(rapport: &Rapport, etape: &dyn Fn(&str)) -> Result<Issue, String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let quand = horodatage(secondes);
-    let branche = format!("carte/publication-{quand}");
-    etape(&format!("Commit sur {branche}…"));
-    lancer(wt, "git", &["switch", "-c", &branche])?;
     let titre = format!("Carte : publication {quand} (UTC) — {}", rapport.resume());
     let message = std::env::temp_dir().join(format!("mcf-publication-{quand}.txt"));
     std::fs::write(&message, format!("{titre}\n\n{}", rapport.corps_pr()))
         .map_err(|e| format!("{} : {e}", message.display()))?;
-    let r = envoyer(wt, &branche, &titre, &message, rapport, etape);
+    if voie(std::env::var(VARIABLE_PR).ok().as_deref()) == Voie::Direct {
+        etape("Commit sur main du jeu…");
+        let r = pousser_direct(wt, &rapport.base, &message, etape);
+        let _ = std::fs::remove_file(&message);
+        return r.map(Issue::Direct);
+    }
+    let branche = format!("carte/publication-{quand}");
+    etape(&format!("Commit sur {branche}…"));
+    let r = lancer(wt, "git", &["switch", "-c", &branche])
+        .and_then(|_| envoyer(wt, &branche, &titre, &message, rapport, etape));
     let _ = std::fs::remove_file(&message);
     let sortie = r?;
     let lien = sortie
@@ -698,6 +807,7 @@ impl Publication {
                 }
                 Message::Publie(Ok(issue)) => {
                     match &issue {
+                        Issue::Direct(sha) => projet.succes("Carte publiée", message_direct(sha)),
                         Issue::Pr(lien) => {
                             projet.succes("Carte publiée", format!("PR du jeu ouverte : {lien}"))
                         }
@@ -731,7 +841,10 @@ pub fn panneau(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition) {
     let occupe = matches!(p.etat, Etat::EnCours | Etat::Confirmation(_));
     let bouton = ui
         .add_enabled(!occupe, egui::Button::new("Publier sur le jeu"))
-        .on_hover_text("Enregistre, valide comme le jeu, puis ouvre une PR du dépôt du jeu avec la carte.");
+        .on_hover_text(
+            "Enregistre, valide comme le jeu, puis pousse la carte sur main du dépôt du jeu \
+             (PR seulement avec MCF_PUBLICATION_PR=1).",
+        );
     if bouton.clicked() {
         let depot = PathBuf::from(p.depot.trim());
         if p.depot.trim().is_empty() || !depot.join(".git").exists() {
@@ -770,6 +883,10 @@ pub fn panneau(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition) {
         }
         Etat::Echec(e) => {
             ui.colored_label(egui::Color32::LIGHT_RED, format!("Publication arrêtée : {e}"));
+        }
+        Etat::Faite(Issue::Direct(sha), etape) => {
+            ui.label(etape);
+            ui.label(message_direct(&sha));
         }
         Etat::Faite(Issue::Pr(lien), etape) => {
             ui.label(etape);
@@ -824,6 +941,108 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).expect("fichier de test");
         d
+    }
+
+    #[test]
+    fn voie_directe_par_defaut() {
+        assert_eq!(voie(None), Voie::Direct);
+        assert_eq!(voie(Some("")), Voie::Direct);
+        assert_eq!(voie(Some("0")), Voie::Direct);
+        assert_eq!(voie(Some("oui")), Voie::Direct);
+        assert_eq!(voie(Some("1")), Voie::Pr);
+        assert_eq!(voie(Some(" 1 ")), Voie::Pr);
+    }
+
+    #[test]
+    fn message_de_fin_et_refus() {
+        let m = message_direct("abc123");
+        assert!(m.contains("abc123"), "{m}");
+        assert!(m.contains("publier-maj (Boss)"), "{m}");
+        assert_eq!(refus_main_change(""), None);
+        assert_eq!(refus_main_change("\n  \n"), None);
+        let e = refus_main_change("carte/a.json\ncarte/b.json\n").expect("refus");
+        assert!(e.contains("2 fichier(s)") && e.contains("carte/a.json"), "{e}");
+        let beaucoup: String = (0..7).map(|i| format!("carte/{i}\n")).collect();
+        assert!(refus_main_change(&beaucoup).expect("refus").contains(", …"));
+    }
+
+    /// Lance git dans `dossier` (identité de test locale), panique sur un échec.
+    fn git(dossier: &Path, args: &[&str]) -> String {
+        let mut tout = vec!["-c", "user.name=essai", "-c", "user.email=essai@exemple.invalid"];
+        tout.extend(args);
+        lancer(dossier, "git", &tout).expect("git")
+    }
+
+    /// Essai de la voie directe sur un dépôt nu temporaire (jamais le vrai dépôt du jeu) : envoi simple, `main`
+    /// qui a bougé hors de la carte (rebase puis envoi), `main` qui a changé la carte (refus, rien de forcé).
+    #[test]
+    fn voie_directe_sur_depot_nu_temporaire() {
+        let d = dossier_temp("direct");
+        let origine = d.join("origine.git");
+        std::fs::create_dir_all(&origine).expect("fichier de test");
+        git(&origine, &["init", "--bare", "-b", "main"]);
+        let url = origine.to_string_lossy().into_owned();
+        let cloner = |nom: &str| {
+            git(&d, &["clone", &url, nom]);
+            let c = d.join(nom);
+            git(&c, &["checkout", "-B", "main"]);
+            c
+        };
+        let wt = cloner("wt");
+        std::fs::create_dir_all(wt.join("carte")).expect("fichier de test");
+        std::fs::write(wt.join("carte/a.json"), "1").expect("fichier de test");
+        git(&wt, &["add", "-A"]);
+        git(&wt, &["commit", "-m", "depart"]);
+        git(&wt, &["push", "origin", "main"]);
+        let autre = cloner("autre");
+        let message = d.join("message.txt");
+        std::fs::write(&message, "Carte : essai").expect("fichier de test");
+        let sha_origine = || git(&origine, &["rev-parse", "main"]);
+        // Mêmes options d'identité que `git()` pour le commit de `pousser_direct`.
+        let identite = |c: &Path| {
+            git(c, &["config", "user.name", "essai"]);
+            git(c, &["config", "user.email", "essai@exemple.invalid"]);
+        };
+        identite(&wt);
+
+        // 1. Envoi simple.
+        let base = git(&wt, &["rev-parse", "HEAD"]);
+        std::fs::write(wt.join("carte/a.json"), "2").expect("fichier de test");
+        git(&wt, &["add", "-A"]);
+        let sha = pousser_direct(&wt, &base, &message, &|_| {}).expect("envoi simple");
+        assert_eq!(sha_origine(), sha);
+
+        // 2. main a bougé hors de la carte : rebase, puis envoi.
+        git(&autre, &["pull", "origin", "main"]);
+        std::fs::write(autre.join("LISEZMOI.md"), "doc").expect("fichier de test");
+        git(&autre, &["add", "-A"]);
+        git(&autre, &["commit", "-m", "doc"]);
+        git(&autre, &["push", "origin", "main"]);
+        let base = git(&wt, &["rev-parse", "HEAD"]);
+        std::fs::write(wt.join("carte/a.json"), "3").expect("fichier de test");
+        git(&wt, &["add", "-A"]);
+        let sha = pousser_direct(&wt, &base, &message, &|_| {}).expect("rebase puis envoi");
+        assert_eq!(sha_origine(), sha);
+        assert_eq!(git(&origine, &["show", "main:LISEZMOI.md"]), "doc");
+        assert_eq!(git(&origine, &["show", "main:carte/a.json"]), "3");
+
+        // 3. main a changé la carte : refus, origine intacte.
+        git(&autre, &["pull", "origin", "main"]);
+        std::fs::write(autre.join("carte/b.json"), "autre").expect("fichier de test");
+        git(&autre, &["add", "-A"]);
+        git(&autre, &["commit", "-m", "carte ailleurs"]);
+        git(&autre, &["push", "origin", "main"]);
+        let avant = sha_origine();
+        let base = git(&wt, &["rev-parse", "HEAD"]);
+        std::fs::write(wt.join("carte/a.json"), "4").expect("fichier de test");
+        git(&wt, &["add", "-A"]);
+        let e = pousser_direct(&wt, &base, &message, &|_| {}).expect_err("refus");
+        assert!(
+            e.contains("carte/b.json") && e.contains("rien n'est forcé"),
+            "{e}"
+        );
+        assert_eq!(sha_origine(), avant, "rien n'est forcé sur l'origine");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
