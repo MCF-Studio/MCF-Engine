@@ -170,7 +170,8 @@ impl Plugin for McfFusionPlugin {
             .add_systems(
                 Update,
                 poser_scenes
-                    .run_if(resource_exists::<Assets<Gltf>>.and(resource_exists::<Assets<WorldAsset>>)),
+                    .run_if(resource_exists::<Assets<Gltf>>)
+                    .run_if(resource_exists::<Assets<WorldAsset>>),
             );
     }
 }
