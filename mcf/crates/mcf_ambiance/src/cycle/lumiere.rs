@@ -369,10 +369,11 @@ impl Default for ReglagesEtalonnage {
             courbe: vec![
                 // Nuit : neutre.
                 p(-14.0, 0.0, 0.0, 0.0, 1.0, 1.0),
-                // Heure bleue : un peu de rose, moins d'exposition (le crépuscule était laiteux).
-                p(-6.0, -0.5, 0.01, 0.015, 1.1, 1.08),
+                // Heure bleue : rose, nettement moins d'exposition (le crépuscule était laiteux ; réglé à l'écran,
+                // 18 h 30 d'équinoxe, soleil à −5,4°).
+                p(-6.0, -1.3, 0.0, 0.02, 1.1, 1.12),
                 // Soleil juste couché (18 h 30 d'Aroun) : l'image la plus « chaude », plus sombre et contrastée.
-                p(-2.0, -0.8, 0.05, 0.015, 1.2, 1.12),
+                p(-2.0, -0.9, 0.05, 0.015, 1.2, 1.12),
                 // Heure dorée.
                 p(3.0, -0.5, 0.06, 0.008, 1.2, 1.1),
                 p(10.0, -0.2, 0.035, 0.0, 1.12, 1.06),
