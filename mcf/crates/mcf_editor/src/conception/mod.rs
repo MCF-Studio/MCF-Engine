@@ -62,14 +62,13 @@ mod vues_conduite;
 use std::path::PathBuf;
 
 use bevy::{
-    light::{
-        Atmosphere, CascadeShadowConfigBuilder, SunDisk, atmosphere::ScatteringMedium, light_consts::lux,
-    },
+    light::{Atmosphere, SunDisk, atmosphere::ScatteringMedium, light_consts::lux},
     math::ops,
     prelude::*,
 };
 use bevy_egui::EguiPrimaryContextPass;
 use mcf_ambiance::brume::milieu_terre;
+use mcf_ambiance::qualite::PorteeOmbres;
 use mcf_carte::{Carte, Densite, Famille, Id, relief::Pinceau};
 use mcf_geo::{ClasseRoute, P2};
 use notifications::{Niveau, Nouvelle};
@@ -841,15 +840,14 @@ fn carte_de_test() -> Carte {
 /// Aérosols du ciel de l'éditeur (× air pur) : 10 = beau temps ordinaire, visibilité ≈ 90 km.
 const AEROSOLS_EDITEUR: f32 = 10.0;
 
-fn preparer(mut commands: Commands, mut milieux: ResMut<Assets<ScatteringMedium>>, projet: Res<Projet>) {
+fn preparer(mut commands: Commands, mut milieux: ResMut<Assets<ScatteringMedium>>) {
     // Lumière ambiante : donnée par le ciel (`AtmosphereEnvironmentMapLight` sur la caméra 3D), pas par une
     // constante qui aplatit tout.
     commands.insert_resource(GlobalAmbientLight::NONE);
+    commands.insert_resource(PorteeOmbres::EDITEUR);
     // Air de la Terre corrigé (`mcf_ambiance::brume::milieu_terre` : Mie de `ScatteringMedium::earth` inversée),
     // beau temps ordinaire : même ciel que la démo d'ambiance et la vitrine.
     commands.spawn(Atmosphere::earth(milieux.add(milieu_terre(AEROSOLS_EDITEUR))));
-    let (a, b) = projet.carte.manifeste.bornes();
-    let cote = (b[0] - a[0]).max(b[1] - a[1]) as f32;
     commands.spawn((
         Name::new("Soleil"),
         // Soleil fixe, sauf quand le cycle jour / nuit est actif (`heure`).
@@ -862,14 +860,9 @@ fn preparer(mut commands: Commands, mut milieux: ResMut<Assets<ScatteringMedium>
             ..default()
         },
         SunDisk::EARTH,
-        // Les ombres couvrent la carte vue de loin (la caméra 3D démarre à ~0,9 × le côté de la carte).
-        CascadeShadowConfigBuilder {
-            num_cascades: 4,
-            first_cascade_far_bound: 40.0,
-            maximum_distance: (cote * 2.0).clamp(600.0, 4_000.0),
-            ..default()
-        }
-        .build(),
+        // Ombres jusqu'à 1 200 m (`PorteeOmbres::EDITEUR`, C-2026-12-15-E3) : au-delà, 4 cascades sur toute la
+        // carte coûtaient ≈ 36 ms par image sur le fil de rendu (10 800 entités). Réglage à chaud par la ressource.
+        PorteeOmbres::EDITEUR.config(),
         Transform::from_rotation(soleil(HAUTEUR_SOLEIL_DEG, AZIMUT_SOLEIL_DEG)),
     ));
 }
