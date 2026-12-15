@@ -5834,6 +5834,7 @@ dependencies = [
  "mcf_carte",
  "mcf_geo",
  "mcf_meteo",
+ "mcf_vegetation",
  "mcf_vehicule",
  "meshopt",
  "serde",

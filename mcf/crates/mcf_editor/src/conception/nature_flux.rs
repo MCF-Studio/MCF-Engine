@@ -38,9 +38,11 @@ pub struct NatureFluxPlugin;
 
 impl Plugin for NatureFluxPlugin {
     fn build(&self, app: &mut App) {
-        let mut reglages = ReglagesNature::default();
-        reglages.taches_en_vol = TACHES_EN_VOL;
-        reglages.couches_rendu = RenderLayers::layer(COUCHE_3D);
+        let reglages = ReglagesNature {
+            taches_en_vol: TACHES_EN_VOL,
+            couches_rendu: RenderLayers::layer(COUCHE_3D),
+            ..default()
+        };
         app.add_plugins(McfNaturePlugin)
             .insert_resource(reglages)
             .insert_resource(CatalogueNature {

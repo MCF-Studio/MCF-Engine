@@ -2322,7 +2322,7 @@ mod tests {
 
     /// Empreinte du tirage de l'éditeur AVANT l'extraction (code de `mcf_editor/src/conception/nature_flux.rs` au
     /// commit `fe5daf39d`, même carte d'essai), mesurée au créneau N5.
-    const EMPREINTE_AVANT_N5: (u64, usize) = (0, 0);
+    const EMPREINTE_AVANT_N5: (u64, usize) = (12_593_708_927_027_257_919, 15_839);
 
     #[test]
     fn empreinte_de_poisson_identique() {
