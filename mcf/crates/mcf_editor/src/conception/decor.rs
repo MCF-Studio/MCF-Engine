@@ -230,7 +230,7 @@ fn synchroniser(
 }
 
 /// Modèle instancié : couche 3D sur toute la hiérarchie, portée de visibilité, maillages de collision `-col` cachés.
-fn preparer(
+pub(super) fn preparer(
     pret: On<WorldInstanceReady>,
     mut commands: Commands,
     enfants: Query<&Children>,

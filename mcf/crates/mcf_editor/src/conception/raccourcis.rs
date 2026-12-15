@@ -15,8 +15,8 @@ const RUBRIQUES: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Y · Ctrl+Maj+Z", "refaire"),
             ("Ctrl+S", "enregistrer"),
             (
-                "1 … 8",
-                "aller à l'étape (Cadre, Relief, Eau, Réseau, Sol, Quartiers, Bâti, Exporter)",
+                "1 … 9",
+                "aller à l'étape (Cadre, Relief, Eau, Réseau, Sol, Nature, Quartiers, Bâti, Exporter)",
             ),
             ("²", "outil de sélection de l'étape"),
             (

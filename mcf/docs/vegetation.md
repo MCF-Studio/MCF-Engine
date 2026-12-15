@@ -136,7 +136,9 @@ espacement, pente et altitudes ; fichier de données validé, éditable dans l'�
 ### 10. Neige d'altitude
 - Réglage par carte (`vegetation.json`, champ `neige`) : `altitude_debut_m`, `fondu_m`, `pente_max` (tangente).
 - Rendu : calcul dans le shader du terrain (`mcf_meteo`, `materiau_meteo.wesl`), au-dessus de la neige météo
-  (le plus fort des deux), visible dans l'éditeur.
+  (le plus fort des deux), visible dans l'éditeur. L'hôte recopie le réglage de la carte dans la ressource
+  `NeigeAltitudeRendu` (`mcf_meteo`, feature `rendu`) : l'éditeur le fait (`conception/meteo.rs`) ; le jeu
+  (`mcf_monde`, revêtement du terrain) doit le faire aussi. Une valeur non finie ou hors bornes coupe la neige.
 - Générateur : `NeigeAltitude::couverture(altitude, pente)` (même formule que le shader, sans le bruit de
   plaques) ; un biome `arret_neige` refuse un tirage avec cette probabilité (motif `Neige`) → fondu naturel.
 
@@ -149,10 +151,17 @@ espacement, pente et altitudes ; fichier de données validé, éditable dans l'�
   nombre et en distance), retiré quand V4 est branché.
 
 ### 12. Onglet « Nature » de l'éditeur
-- Bouton dans la barre d'outils ; liste des biomes avec vignettes ; on choisit, puis on peint.
-- Pinceau rayon / force / gomme, aperçu des plantes pendant le geste ; outil zone (polygone = remplir) ; densité
-  globale + compteur d'instances ; Ctrl+Z d'un geste entier ; glisser-déposer d'un modèle de la bibliothèque dans
-  un biome (ajouté à la strate de sa sorte).
+- Étape « Nature » (touche 6) entre Sol et Quartiers ; module `mcf_editor/src/conception/nature.rs`.
+- Palettes `assets/nature/biomes.json` lues par `mcf_carte::io::lire_palettes` (4 Mio au plus, clés en double
+  refusées, bornes vérifiées) ; un fichier refusé n'empêche pas d'ouvrir la carte.
+- Pinceau rayon (2 à 300 m) / débit / gomme (tous les biomes sous le pinceau) : `Carte::peindre_nature`, un geste =
+  une étape d'historique (Ctrl+Z d'un geste entier) ; un biome gommé en entier quitte la carte.
+- Densité globale + compteur (borne haute estimée : densité × surface peinte) ; neige d'altitude (case + début,
+  fondu, pente), une étape d'historique par réglage (au relâchement du curseur).
+- Aperçu des vraies plantes autour du point visé par la caméra 3D : 160 m, 4 000 plantes au plus (arbres d'abord),
+  routes et bâtiments écartés ; refait au plus toutes les 0,25 s pendant un geste. Retiré quand V4 est branché.
+- Pont distant : `nature` {biome, centre, rayon_m, force?}, `neige` {…}, `etape` {nom}.
+- Reste : vignettes des biomes, outil zone (polygone = remplir), glisser-déposer d'un modèle dans un biome.
 
 ## Budgets (à valider par les bancs d'essai)
 - Arbres : 30 000 instances proches au départ, 100 000 au palier « stress » (`bancs-essai.md`) ; au-delà,

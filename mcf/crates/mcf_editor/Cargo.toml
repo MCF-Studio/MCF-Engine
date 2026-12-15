@@ -35,6 +35,7 @@ getrandom = { version = "0.3", optional = true }
 mcf_ambiance = { workspace = true, features = ["rendu"] }
 mcf_bench = { workspace = true, optional = true }
 mcf_carte.workspace = true
+mcf_vegetation.workspace = true
 mcf_core = { workspace = true, features = ["son"] }
 mcf_geo.workspace = true
 mcf_meteo = { workspace = true, features = ["rendu"] }

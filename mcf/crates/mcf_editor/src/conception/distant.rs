@@ -319,7 +319,9 @@ fn selection_json(s: &Selection) -> Value {
         }),
         Selection::Troncon(id) => json!({ "type": "troncon", "id": id.to_string() }),
         Selection::Quartier(id) => json!({ "type": "quartier", "id": id.to_string() }),
-        Selection::LigneElectrique(id) => json!({ "type": "ligne_electrique", "id": id.to_string() }),
+        Selection::LigneElectrique(id) => {
+            json!({ "type": "ligne_electrique", "id": id.to_string() })
+        }
         Selection::Marqueur(id) => json!({ "type": "marqueur", "id": id.to_string() }),
         Selection::Riviere(id) => json!({ "type": "riviere", "id": id.to_string() }),
         Selection::Grotte(id) => json!({ "type": "souterrain", "id": id.to_string() }),
@@ -913,6 +915,9 @@ fn preparer_pose(
 /// - `verrouiller_route` {troncon, verrou} ; `selectionner_route` {troncon} ;
 /// - `selectionner_batiments` {batiments} : sélection de l'éditeur (inspecteur), carte non modifiée ; `LISTE_MAX`
 ///   identifiants au plus, ceux qui n'existent pas sont écartés, liste vide = rien de sélectionné ;
+/// - `nature` {biome, centre, rayon_m, force?} : un coup de pinceau de l'onglet Nature (biome des palettes de
+///   l'éditeur, ou `gomme` : tous les biomes) ; `neige` {altitude_debut_m?, fondu_m?, pente_max?, retirer?} : neige
+///   d'altitude de la carte ; `etape` {nom} : étape affichée (rien n'est écrit dans la carte) ;
 /// - `nommer` {troncon, nom} ; `annuler` ; `refaire` ; `enregistrer` (dossier du projet déjà ouvert seulement) ;
 /// - `piloter` {position?, cap_deg?} : hélicoptère de test (comme Maj + V), rien n'est écrit dans la carte ;
 ///   `quitter_conduite` : fin de la conduite ou du pilotage.
@@ -1256,6 +1261,69 @@ fn commande(
                 ));
             }
             Ok(json!({ "message": format!("sol peint : {nom}") }))
+        }
+        "nature" => {
+            // Biome des palettes de l'éditeur (relues ici : commande rare) ou gomme de tous les biomes.
+            let cle = params
+                .get("biome")
+                .and_then(Value::as_str)
+                .ok_or("« biome » manquant")?;
+            let palettes = mcf_carte::io::lire_palettes(
+                &super::bibliotheque::racine_assets()
+                    .join("nature")
+                    .join("biomes.json"),
+            )?;
+            let biome = match cle {
+                "gomme" => None,
+                c => Some((
+                    c,
+                    palettes.biomes.get(c).ok_or_else(|| {
+                        let tous: Vec<&str> = palettes.biomes.keys().map(String::as_str).collect();
+                        format!("« biome » : {} ou gomme", tous.join(", "))
+                    })?,
+                )),
+            };
+            let centre = point(params, "centre")?;
+            if !projet.carte.manifeste.contient(centre) {
+                return Err("« centre » hors de la carte".into());
+            }
+            let rayon = nombre(params, "rayon_m")?.ok_or("« rayon_m » manquant")?;
+            let force = nombre(params, "force")?.unwrap_or(1.0);
+            let r = projet.carte.peindre_nature(biome, centre, rayon, force);
+            // Un appel = un trait = une annulation.
+            projet.carte.fin_trait();
+            r?;
+            Ok(json!({ "message": format!("nature peinte : {cle}") }))
+        }
+        "neige" => {
+            let mut v = projet.carte.vegetation.clone();
+            v.neige = if params.get("retirer").and_then(Value::as_bool) == Some(true) {
+                None
+            } else {
+                let d = mcf_vegetation::NeigeAltitude::default();
+                let n = mcf_vegetation::NeigeAltitude {
+                    altitude_debut_m: nombre(params, "altitude_debut_m")?
+                        .map_or(d.altitude_debut_m, |x| x as f32),
+                    fondu_m: nombre(params, "fondu_m")?.map_or(d.fondu_m, |x| x as f32),
+                    pente_max: nombre(params, "pente_max")?.map_or(d.pente_max, |x| x as f32),
+                };
+                n.valider().map_err(|e| format!("neige : {e}"))?;
+                Some(n)
+            };
+            projet.carte.remplacer_vegetation(v)?;
+            Ok(json!({ "message": "neige d'altitude réglée" }))
+        }
+        "etape" => {
+            let nom = params
+                .get("nom")
+                .and_then(Value::as_str)
+                .ok_or("« nom » manquant")?;
+            let e = super::Etape::TOUTES
+                .into_iter()
+                .find(|e| e.nom().eq_ignore_ascii_case(nom))
+                .ok_or("« nom » : nom d'une étape (Cadre, Relief, Eau, Réseau, Sol, Nature, Quartiers, Bâti, Exporter)")?;
+            edition.aller_a(e);
+            Ok(json!({ "message": format!("étape : {}", e.nom()) }))
         }
         "nommer" => {
             let id: Id = params

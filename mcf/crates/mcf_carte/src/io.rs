@@ -61,6 +61,8 @@ pub const MAX_VEGETATION: u64 = 16 * 1024 * 1024;
 pub const DOSSIER_NATURE: &str = "nature";
 /// Extension d'une image de densité.
 const EXT_DENSITE: &str = "densite";
+/// Taille maximale du fichier de palettes de biomes de l'éditeur (`assets/nature/biomes.json`).
+pub const MAX_PALETTES: u64 = 4 * 1024 * 1024;
 /// Poids maximal de `references.json` (octets).
 pub const MAX_REFERENCES_JSON: u64 = 1024 * 1024;
 /// Une cellule de bâti.
@@ -101,6 +103,14 @@ pub(crate) fn lire_json<T: DeserializeOwned>(chemin: &Path, max: u64) -> Result<
     serde_json::from_slice::<SansCleEnDouble>(&octets)
         .map_err(|e| erreur(chemin, format!("JSON refusé : {e}")))?;
     serde_json::from_slice(&octets).map_err(|e| erreur(chemin, format!("JSON refusé : {e}")))
+}
+
+/// Palettes de biomes de l'éditeur (onglet Nature) : taille bornée, clés en double refusées, champs connus seulement,
+/// puis toutes les bornes de `mcf_vegetation` vérifiées.
+pub fn lire_palettes(chemin: &Path) -> Result<mcf_vegetation::Palettes, String> {
+    let p: mcf_vegetation::Palettes = lire_json(chemin, MAX_PALETTES)?;
+    p.valider().map_err(|e| erreur(chemin, e))?;
+    Ok(p)
 }
 
 /// Parcours d'un document JSON qui refuse un objet où une clé apparaît deux fois. La profondeur reste bornée par
@@ -819,6 +829,21 @@ mod tests {
         )
         .expect("écrire");
         assert!(Carte::ouvrir(&d).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Palettes livrées avec l'éditeur : lues et valides ; un fichier piégé (clé en double) est refusé.
+    #[test]
+    fn palettes_de_l_editeur_lues() {
+        let livrees = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcf_editor/assets/nature/biomes.json");
+        let p = lire_palettes(&livrees).expect("palettes");
+        assert!(p.biomes.len() >= 5);
+        let d = dossier_test("palettes");
+        fs::create_dir_all(&d).expect("dossier");
+        let texte = fs::read_to_string(&livrees).expect("lire");
+        let piege = texte.replacen("\"version\"", "\"version\": 1, \"version\"", 1);
+        fs::write(d.join("biomes.json"), piege).expect("écrire");
+        assert!(lire_palettes(&d.join("biomes.json")).is_err());
         let _ = fs::remove_dir_all(&d);
     }
 

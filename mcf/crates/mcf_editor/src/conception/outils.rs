@@ -849,6 +849,12 @@ fn souris(
                 }
             }
         }
+        Outil::PeindreNature(_) => {
+            // Le coup est appliqué par `nature::appliquer_coup` (palettes de l'onglet), dans la même image.
+            if boutons.pressed(MouseButton::Left) && !ctrl {
+                edition.coup_nature = Some(p);
+            }
+        }
         Outil::Affecter => {
             if appui {
                 let (f, d) = (edition.famille, edition.densite);
@@ -1970,6 +1976,7 @@ fn clavier(
         KeyCode::Digit6,
         KeyCode::Digit7,
         KeyCode::Digit8,
+        KeyCode::Digit9,
     ]
     .into_iter()
     .zip(Etape::TOUTES)
@@ -2674,6 +2681,28 @@ fn dessiner(
                 let c = Vec3::new(p[0] as f32, h as f32 + 0.5, p[1] as f32);
                 dessus.circle(horizontal(c), edition.rayon as f32, jaune);
                 dessus.circle(horizontal(c), (edition.rayon * 0.5) as f32, jaune.with_alpha(0.4));
+            }
+        }
+        Outil::PeindreNature(b) => {
+            if let Some((p, _)) = edition.curseur {
+                let cercle = |r: f64| -> Vec<P2> {
+                    (0..=48)
+                        .map(|i| {
+                            let a = i as f64 / 48.0 * std::f64::consts::TAU;
+                            [p[0] + r * a.cos(), p[1] + r * a.sin()]
+                        })
+                        .collect()
+                };
+                // Plein sur la moitié intérieure (voir `CoucheDensite::peindre`), fondu ensuite.
+                let couleur = match b {
+                    Some(_) => Color::srgb(0.35, 0.85, 0.35),
+                    None => Color::srgb(0.9, 0.4, 0.3),
+                };
+                dessus.linestrip(drape(terrain, &cercle(edition.nature_rayon), false, 0.3), couleur);
+                dessus.linestrip(
+                    drape(terrain, &cercle(edition.nature_rayon * 0.5), false, 0.3),
+                    couleur.with_alpha(0.5),
+                );
             }
         }
         Outil::PeindreSol(s) => {

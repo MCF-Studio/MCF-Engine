@@ -374,7 +374,10 @@ pub fn interface(
     biblio: Res<super::bibliotheque::Catalogue>,
     mut etat_biblio: ResMut<super::bibliotheque::Etat>,
     mut meteo: ResMut<super::meteo::PanneauMeteo>,
-    pack: Res<super::marqueurs::CatalogueMarqueurs>,
+    (pack, nature): (
+        Res<super::marqueurs::CatalogueMarqueurs>,
+        Res<super::nature::PalettesNature>,
+    ),
     mut controle: ResMut<super::controle::PanneauControle>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
@@ -514,6 +517,7 @@ pub fn interface(
                     Etape::Eau => etape_eau(ui, edition),
                     Etape::Reseau => etape_reseau(ui, projet, edition, &calques),
                     Etape::Sol => sol_outils(ui, edition),
+                    Etape::Nature => super::nature::panneau(ui, projet, edition, &nature),
                     Etape::Quartiers => etape_quartiers(ui, edition),
                     Etape::Bati => {
                         etape_bati(ui, projet, edition, &catalogue, &biblio, &mut etat_biblio);

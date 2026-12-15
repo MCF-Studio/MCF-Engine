@@ -5761,6 +5761,7 @@ dependencies = [
  "mcf_navire",
  "mcf_scene",
  "mcf_ui",
+ "mcf_vegetation",
  "mcf_vehicule",
  "mcf_vol",
  "png",

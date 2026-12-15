@@ -34,6 +34,7 @@ mod mesure;
 pub(crate) mod mesure_terrain;
 mod meteo;
 mod modeles;
+mod nature;
 pub mod navires;
 mod notifications;
 mod outils;
@@ -158,6 +159,8 @@ pub enum Etape {
     Reseau,
     /// Peindre le sol (revêtements), après le terrain et les routes.
     Sol,
+    /// Peindre les biomes (forêts, prairies, désert…), neige d'altitude.
+    Nature,
     /// Affecter les îlots.
     Quartiers,
     /// Faire pousser et ajuster le bâti ; objets et marqueurs.
@@ -167,13 +170,14 @@ pub enum Etape {
 }
 
 impl Etape {
-    /// Toutes les étapes, dans l'ordre (touches 1 à 8).
-    pub const TOUTES: [Self; 8] = [
+    /// Toutes les étapes, dans l'ordre (touches 1 à 9).
+    pub const TOUTES: [Self; 9] = [
         Self::Cadre,
         Self::Relief,
         Self::Eau,
         Self::Reseau,
         Self::Sol,
+        Self::Nature,
         Self::Quartiers,
         Self::Bati,
         Self::Export,
@@ -187,6 +191,7 @@ impl Etape {
             Self::Eau => "Rivières, cascades, grottes et souterrains",
             Self::Reseau => "Tracer et modifier les routes",
             Self::Sol => "Bitume, gravier, dalles… au pinceau ou par zone",
+            Self::Nature => "Forêts, prairies, désert au pinceau ; neige des sommets",
             Self::Quartiers => "Donner un usage aux îlots",
             Self::Bati => "Bâtiments, objets et marqueurs",
             Self::Export => "Plan, minimap, graphe GPS",
@@ -201,6 +206,7 @@ impl Etape {
             Self::Eau => crate::icones::EAU,
             Self::Reseau => crate::icones::RESEAU,
             Self::Sol => crate::icones::SOL,
+            Self::Nature => crate::icones::ARBRES,
             Self::Quartiers => crate::icones::QUARTIERS,
             Self::Bati => crate::icones::BATI,
             Self::Export => crate::icones::EXPORTER,
@@ -215,13 +221,14 @@ impl Etape {
             Self::Eau => "Eau",
             Self::Reseau => "Réseau",
             Self::Sol => "Sol",
+            Self::Nature => "Nature",
             Self::Quartiers => "Quartiers",
             Self::Bati => "Bâti",
             Self::Export => "Exporter",
         }
     }
 
-    /// Numéro de l'étape (1 à 8), aussi sa touche.
+    /// Numéro de l'étape (1 à 9), aussi sa touche.
     pub fn numero(self) -> usize {
         Self::TOUTES.iter().position(|e| *e == self).unwrap_or(0) + 1
     }
@@ -234,6 +241,7 @@ impl Etape {
             Self::Eau => Outil::Riviere,
             Self::Reseau => Outil::Tracer,
             Self::Sol => Outil::PeindreSol(Some(mcf_carte::peinture::Surface::TOUTES[0])),
+            Self::Nature => Outil::PeindreNature(Some(0)),
             Self::Quartiers => Outil::Affecter,
             Self::Bati => Outil::Selection,
         }
@@ -269,6 +277,8 @@ pub enum Outil {
     PeindreSol(Option<mcf_carte::peinture::Surface>),
     /// Remplir une zone de revêtement : clics du contour, Entrée pour finir (`None` : gomme).
     ZoneSol(Option<mcf_carte::peinture::Surface>),
+    /// Peindre un biome au pinceau : rang dans les palettes de l'onglet Nature (`None` : gomme de tous les biomes).
+    PeindreNature(Option<u16>),
     /// Poser le bâtiment modélisé d'indice donné du catalogue (clic : poser, R : tourner de 90°).
     Poser(usize),
     /// Poser l'objet de la bibliothèque à cette place (décor : clic pour poser, R : tourner de 90°).
@@ -556,6 +566,14 @@ pub struct Edition {
     pub sol_debit: f64,
     /// Peinture du sol : fondu du bord d'une zone remplie (m).
     pub sol_fondu: f64,
+    /// Onglet Nature : rayon du pinceau (m).
+    pub nature_rayon: f64,
+    /// Onglet Nature : débit (part du chemin vers la densité pleine parcourue en 1/8 s au centre, 0 à 1).
+    pub nature_debit: f64,
+    /// Onglet Nature : coup de pinceau noté par `outils::souris`, appliqué par `nature::appliquer_coup`.
+    pub coup_nature: Option<P2>,
+    /// Onglet Nature : plantes de l'aperçu à la dernière mise à jour.
+    pub nature_apercu: usize,
 }
 
 impl Default for Edition {
@@ -620,6 +638,10 @@ impl Default for Edition {
             sol_durete: 0.6,
             sol_debit: 0.5,
             sol_fondu: 0.5,
+            nature_rayon: 30.0,
+            nature_debit: 0.5,
+            coup_nature: None,
+            nature_apercu: 0,
             largeur_riviere: 8.0,
             profondeur_riviere: 1.5,
             hauteur_cascade: 6.0,
@@ -738,6 +760,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         paysage::PaysagePlugin,
         marqueurs::MarqueursPlugin,
     ))
+    .add_plugins(nature::NaturePlugin)
     .add_plugins(sons::SonsPlugin)
     // Mipmaps des textures des modèles posés (bâtiments, décor) : sans elles, moiré au loin (E-41 c, même plugin que
     // le jeu).

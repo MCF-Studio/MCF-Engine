@@ -933,6 +933,107 @@ impl Carte {
         complet
     }
 
+    /// Peint l'image de densité du biome `(id, palette)`, ou gomme tous les biomes (`None`) : un coup du geste en
+    /// cours, fermé par [`Carte::fin_trait`] (une étape d'historique par geste). Au premier coup, le biome absent est
+    /// copié dans la carte avec sa palette (la carte ne dépend pas des palettes de l'éditeur) ; un biome gommé en
+    /// entier quitte la carte. Paramètres non fiables : identifiant, palette, centre, rayon et force sont vérifiés.
+    pub fn peindre_nature(
+        &mut self,
+        biome: Option<(&str, &mcf_vegetation::Biome)>,
+        centre: P2,
+        rayon_m: f64,
+        force: f64,
+    ) -> Result<(), String> {
+        if !self.manifeste.contient(centre) {
+            return Ok(());
+        }
+        let c = [centre[0] as f32, centre[1] as f32];
+        let (rayon, force) = (rayon_m as f32, force as f32);
+        // Bornes vérifiées avant de toucher au geste : un refus ne laisse aucune trace.
+        mcf_vegetation::CoucheDensite::default()
+            .peindre(c, rayon, force, true)
+            .map_err(|e| format!("pinceau de nature : {e}"))?;
+        if let Some((id, palette)) = biome
+            && !self.vegetation.biomes.contains_key(id)
+        {
+            if !mcf_vegetation::fichier::id_prereglage_valide(id) {
+                return Err(format!("biome : identifiant invalide « {id} »"));
+            }
+            palette.valider().map_err(|e| format!("biome {id} : {e}"))?;
+            if self.vegetation.biomes.len() >= mcf_vegetation::biome::MAX_BIOMES {
+                return Err(format!(
+                    "trop de biomes peints ({} au plus)",
+                    mcf_vegetation::biome::MAX_BIOMES
+                ));
+            }
+        }
+        let touches: Vec<String> = match biome {
+            Some((id, _)) => vec![id.to_owned()],
+            None => {
+                let boite = mcf_vegetation::Boite {
+                    min: [c[0] - rayon, c[1] - rayon],
+                    max: [c[0] + rayon, c[1] + rayon],
+                };
+                self.vegetation
+                    .biomes
+                    .iter()
+                    .filter(|(_, b)| b.densite.boite().is_some_and(|x| x.recoupe(&boite)))
+                    .map(|(id, _)| id.clone())
+                    .collect()
+            }
+        };
+        if touches.is_empty() {
+            return Ok(());
+        }
+        let libelle = format!("Nature : {}", biome.map_or("gomme", |(id, _)| id));
+        let mut etape = match self.trait_en_cours.take() {
+            // Un geste de sculpture en cours (ne devrait pas arriver) : il est clos avant.
+            Some(e) if !e.relief.is_empty() => {
+                self.trait_en_cours = Some(e);
+                self.fin_trait();
+                Etape {
+                    libelle,
+                    ..Default::default()
+                }
+            }
+            Some(e) => e,
+            None => Etape {
+                libelle,
+                ..Default::default()
+            },
+        };
+        // Copie « avant » prise une fois par geste : les tuiles de densité sont partagées (`Arc`), elle est légère.
+        if etape.vegetation.is_none() {
+            etape.vegetation = Some(self.vegetation.clone());
+        }
+        for id in touches {
+            if let Some((_, palette)) = biome
+                && !self.vegetation.biomes.contains_key(&id)
+            {
+                let graine = graine_biome(&id);
+                self.vegetation.biomes.insert(
+                    id.clone(),
+                    mcf_vegetation::BiomeCarte {
+                        biome: palette.clone(),
+                        graine,
+                        densite: mcf_vegetation::CoucheDensite::default(),
+                    },
+                );
+            }
+            let Some(b) = self.vegetation.biomes.get_mut(&id) else {
+                continue;
+            };
+            // Bornes déjà vérifiées : un refus ici ne peut pas arriver.
+            let _ = b.densite.peindre(c, rayon, force, biome.is_none());
+            if b.densite.is_empty() {
+                self.vegetation.biomes.remove(&id);
+            }
+        }
+        self.revisions.vegetation += 1;
+        self.trait_en_cours = Some(etape);
+        Ok(())
+    }
+
     /// Remplit une zone de peinture du sol (place, quai) : une étape d'historique. Voir [`Peinture::remplir_zone`].
     pub fn peindre_zone(
         &mut self,
@@ -2350,6 +2451,13 @@ impl Carte {
     }
 }
 
+/// Graine d'un biome peint, tirée de son identifiant (FNV-1a puis mélange) : la même carte donne les mêmes plantes.
+fn graine_biome(id: &str) -> u64 {
+    mcf_vegetation::hachage::melanger(id.bytes().fold(0xcbf2_9ce4_8422_2325, |h, o| {
+        (h ^ u64::from(o)).wrapping_mul(0x100_0000_01b3)
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3248,5 +3356,80 @@ mod tests {
         // Une seule étape d'historique.
         c.annuler();
         assert!((c.decor[&ids[0]].decalage_y_m - 0.3).abs() < 1e-9);
+    }
+
+    /// Onglet Nature : un geste de pinceau = une étape d'historique ; la gomme retire le biome vidé ; un identifiant
+    /// ou un rayon piégé est refusé sans rien changer.
+    #[test]
+    fn peindre_la_nature_d_un_geste() {
+        use mcf_vegetation::*;
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 1024.0)).expect("carte");
+        let plante = Plante {
+            modele: "rtl_chene".into(),
+            sorte: Sorte::Arbre,
+            poids: 1.0,
+            echelle: [0.9, 1.1],
+            pente_max: 0.9,
+            altitude_m: [-10.0, 900.0],
+            espacement_m: 6.0,
+            collision: Collision::Tronc { rayon_m: 0.4 },
+            distance_m: 1_500.0,
+        };
+        let biome = Biome {
+            nom: "Forêt".into(),
+            vignette: "rtl_chene".into(),
+            arret_neige: true,
+            strates: vec![Strate {
+                couche: Couche::Foret,
+                densite_ha: 150.0,
+                bosquets: Bosquets {
+                    echelle_m: 80.0,
+                    clairieres: 0.2,
+                    densite_clairiere: 0.2,
+                },
+                plantes: vec![plante],
+            }],
+        };
+        // Trois coups du même geste.
+        for x in [0.0, 20.0, 40.0] {
+            c.peindre_nature(Some(("foret", &biome)), [x, 0.0], 30.0, 1.0)
+                .expect("peindre");
+        }
+        c.fin_trait();
+        let peinte = c.vegetation.biomes["foret"].densite.surface_ha();
+        assert!(peinte > 0.2, "{peinte} ha");
+        assert_eq!(c.vegetation.biomes["foret"].biome, biome);
+        assert!(c.sale.vegetation);
+        // Une seule étape : tout part d'un coup.
+        c.annuler();
+        assert!(c.vegetation.biomes.is_empty());
+        c.refaire();
+        assert!((c.vegetation.biomes["foret"].densite.surface_ha() - peinte).abs() < 1e-6);
+
+        // Gomme (tous les biomes) : le biome vidé quitte la carte.
+        for _ in 0..8 {
+            c.peindre_nature(None, [20.0, 0.0], 200.0, 1.0).expect("gommer");
+        }
+        c.fin_trait();
+        assert!(c.vegetation.biomes.is_empty());
+        c.annuler();
+        assert!(c.vegetation.biomes.contains_key("foret"));
+
+        // Données piégées : refusées, rien ne change.
+        let avant = c.vegetation.clone();
+        assert!(
+            c.peindre_nature(Some(("Forêt!", &biome)), [0.0, 0.0], 30.0, 1.0)
+                .is_err()
+        );
+        assert!(
+            c.peindre_nature(Some(("foret", &biome)), [0.0, 0.0], f64::NAN, 1.0)
+                .is_err()
+        );
+        assert!(
+            c.peindre_nature(Some(("pins", &biome)), [0.0, 0.0], 30.0, 2.0)
+                .is_err()
+        );
+        c.fin_trait();
+        assert_eq!(c.vegetation, avant);
     }
 }
