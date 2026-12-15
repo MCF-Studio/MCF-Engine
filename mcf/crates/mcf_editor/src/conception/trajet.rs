@@ -96,6 +96,13 @@ pub fn installer(app: &mut App) {
     if std::env::var("MCF_TRAJET_SANS_VSYNC").is_ok_and(|v| v == "1") {
         app.add_systems(Startup, sans_vsync);
     }
+    if let Some(essai) = EssaiOmbres::lire() {
+        info!("Essai des ombres : {essai:?}");
+        app.insert_resource(essai)
+            .add_systems(PostUpdate, essai_ombres)
+            .add_systems(Last, journal_ombres)
+            .add_systems(PostUpdate, (essai_une_camera, essai_temoin));
+    }
     let Some(chemin) = std::env::var_os("MCF_TRAJET") else {
         return;
     };
@@ -321,4 +328,240 @@ mod tests {
             {"t":1,"oeil":[0,0,0],"vise":[0,0,1]}]}"#;
         assert!(lire(decroissant).is_err());
     }
+}
+
+/// Essai des ombres portées (E3, outil d'essai derrière la feature `trajet`) : `MCF_ESSAI_OMBRES` = liste séparée
+/// par des virgules de `sans-ciel` (sans lumière du ciel sur les caméras), `sans-brume` (sans brume ni rayons
+/// volumétriques), `biais0` (biais d'ombre à 0), `standard` (terrain en `StandardMaterial` gris simple, à la place
+/// des matériaux météo et peint) ; `MCF_ESSAI_SOLEIL_DEG` = hauteur du soleil (°, 1 à 89).
+#[derive(Resource, Debug, Default, Clone)]
+struct EssaiOmbres {
+    sans_ciel: bool,
+    sans_brume: bool,
+    biais0: bool,
+    standard: bool,
+    une_camera: bool,
+    sans_ombres: bool,
+    temoin: bool,
+    soleil_deg: Option<f32>,
+}
+
+impl EssaiOmbres {
+    fn lire() -> Option<Self> {
+        let liste = std::env::var("MCF_ESSAI_OMBRES").unwrap_or_default();
+        let a = |mot: &str| liste.split(',').any(|m| m.trim() == mot);
+        let soleil_deg = std::env::var("MCF_ESSAI_SOLEIL_DEG")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| (1.0..=89.0).contains(v));
+        let e = Self {
+            sans_ciel: a("sans-ciel"),
+            sans_brume: a("sans-brume"),
+            biais0: a("biais0"),
+            standard: a("standard"),
+            une_camera: a("une-camera"),
+            sans_ombres: a("sans-ombres"),
+            temoin: a("temoin"),
+            soleil_deg,
+        };
+        (e.sans_ciel
+            || e.sans_brume
+            || e.biais0
+            || e.standard
+            || e.une_camera
+            || e.sans_ombres
+            || e.temoin
+            || e.soleil_deg.is_some())
+        .then_some(e)
+    }
+}
+
+/// Applique [`EssaiOmbres`] à chaque image (le reste de l'éditeur peut remettre ses réglages).
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn essai_ombres(
+    mut commandes: Commands,
+    essai: Res<EssaiOmbres>,
+    mut gris: Local<Option<Handle<StandardMaterial>>>,
+    mut materiaux: ResMut<Assets<StandardMaterial>>,
+    cameras: Query<
+        Entity,
+        (
+            With<Camera3d>,
+            Or<(
+                With<bevy::light::AtmosphereEnvironmentMapLight>,
+                With<bevy::light::EnvironmentMapLight>,
+                With<bevy::light::VolumetricFog>,
+            )>,
+        ),
+    >,
+    mut soleils: Query<(
+        Entity,
+        &mut DirectionalLight,
+        &mut Transform,
+        Has<bevy::light::VolumetricLight>,
+    )>,
+    terrain: Query<
+        Entity,
+        (
+            With<mcf_monde::rendu::EmpriseTerrain>,
+            Or<(
+                With<MeshMaterial3d<MateriauMeteo>>,
+                With<MeshMaterial3d<super::sol_peint::MateriauPlanPeint>>,
+            )>,
+        ),
+    >,
+) {
+    for e in &cameras {
+        let mut c = commandes.entity(e);
+        if essai.sans_ciel {
+            c.remove::<(
+                bevy::light::AtmosphereEnvironmentMapLight,
+                bevy::light::EnvironmentMapLight,
+            )>();
+        }
+        if essai.sans_brume {
+            c.remove::<bevy::light::VolumetricFog>();
+        }
+    }
+    for (e, mut l, mut t, rayons) in &mut soleils {
+        if !l.shadow_maps_enabled {
+            continue;
+        }
+        if essai.sans_brume && rayons {
+            commandes.entity(e).remove::<bevy::light::VolumetricLight>();
+        }
+        if essai.biais0 {
+            l.shadow_depth_bias = 0.0;
+            l.shadow_normal_bias = 0.0;
+        }
+        if let Some(h) = essai.soleil_deg {
+            t.rotation = super::soleil(h, super::AZIMUT_SOLEIL_DEG);
+        }
+        if essai.sans_ombres {
+            l.shadow_maps_enabled = false;
+        }
+    }
+    if essai.standard {
+        let gris = gris
+            .get_or_insert_with(|| {
+                materiaux.add(StandardMaterial {
+                    base_color: Color::srgb(0.55, 0.55, 0.5),
+                    perceptual_roughness: 0.9,
+                    ..default()
+                })
+            })
+            .clone();
+        for e in &terrain {
+            commandes
+                .entity(e)
+                .remove::<(
+                    MeshMaterial3d<MateriauMeteo>,
+                    MeshMaterial3d<super::sol_peint::MateriauPlanPeint>,
+                )>()
+                .insert(MeshMaterial3d(gris.clone()));
+        }
+    }
+}
+
+/// Journal de l'état des ombres du soleil (essai E3), toutes les 120 images : visibilité, cascades, frustums et
+/// nombre d'entités qui projettent une ombre, par vue.
+#[allow(clippy::type_complexity)]
+fn journal_ombres(
+    mut image: Local<u32>,
+    soleils: Query<(
+        Entity,
+        &DirectionalLight,
+        &ViewVisibility,
+        &InheritedVisibility,
+        Option<&bevy::light::Cascades>,
+        Option<&bevy::camera::primitives::CascadesFrusta>,
+        Option<&bevy::camera::visibility::CascadesVisibleEntities>,
+        Option<&bevy::camera::visibility::RenderLayers>,
+        Option<&bevy::light::CascadeShadowConfig>,
+    )>,
+    cameras: Query<(Entity, &Camera, Option<&bevy::camera::visibility::RenderLayers>)>,
+) {
+    *image += 1;
+    if !(*image).is_multiple_of(120) {
+        return;
+    }
+    for (e, c, couches) in &cameras {
+        info!(
+            "OMBRES camera {e} actif={} ordre={} couches={couches:?}",
+            c.is_active, c.order
+        );
+    }
+    for (e, l, vv, iv, cascades, frusta, visibles, couches, config) in &soleils {
+        let par_vue = |m: Option<Vec<(Entity, Vec<usize>)>>| m.unwrap_or_default();
+        info!(
+            "OMBRES soleil {e} lux={} ombres={} vue_visible={} herite={} couches={couches:?} bornes={:?} \
+             cascades={:?} frustums={:?} casters={:?}",
+            l.illuminance,
+            l.shadow_maps_enabled,
+            vv.get(),
+            iv.get(),
+            config.map(|c| c.bounds.clone()),
+            cascades.map(|c| c.cascades.iter().map(|(v, l)| (*v, l.len())).collect::<Vec<_>>()),
+            frusta.map(|f| f.frusta.iter().map(|(v, l)| (*v, l.len())).collect::<Vec<_>>()),
+            par_vue(visibles.map(|v| {
+                v.entities
+                    .iter()
+                    .map(|(v, l)| (*v, l.iter().map(|c| c.entities.len()).collect()))
+                    .collect()
+            })),
+        );
+    }
+}
+
+/// Essai `une-camera` : seule la caméra d'ordre 0 (vue 3D) reste active.
+fn essai_une_camera(essai: Res<EssaiOmbres>, mut cameras: Query<&mut Camera>) {
+    if !essai.une_camera {
+        return;
+    }
+    for mut c in &mut cameras {
+        if c.order != 0 && c.is_active {
+            c.is_active = false;
+        }
+    }
+}
+
+/// Essai `temoin` : un cube de 3 m sur une dalle de 30 m, en `StandardMaterial`, sans portée d'affichage, posés
+/// 10 m au-dessus de la cible de la vue « bat30 ». Si le cube ne fait pas d'ombre sur la dalle,
+/// la lecture des ombres est en cause, pas nos matériaux.
+fn essai_temoin(
+    mut commandes: Commands,
+    essai: Res<EssaiOmbres>,
+    mut fait: Local<bool>,
+    orbite: Option<Res<Orbite>>,
+    mut maillages: ResMut<Assets<Mesh>>,
+    mut materiaux: ResMut<Assets<StandardMaterial>>,
+) {
+    if !essai.temoin || *fait {
+        return;
+    }
+    // Attend que la caméra vise la vue « bat30 » de l'essai (captures sh).
+    let Some(o) = orbite.filter(|o| o.cible.xz().distance(Vec2::new(-11_102.5, 8_364.8)) < 5.0) else {
+        return;
+    };
+    *fait = true;
+    let base = o.cible + Vec3::Y * 10.0;
+    let gris = materiaux.add(StandardMaterial {
+        base_color: Color::srgb(0.7, 0.7, 0.7),
+        perceptual_roughness: 0.9,
+        ..default()
+    });
+    let couche = bevy::camera::visibility::RenderLayers::from_layers(&[0, super::COUCHE_3D]);
+    commandes.spawn((
+        Mesh3d(maillages.add(Cuboid::new(30.0, 0.2, 30.0))),
+        MeshMaterial3d(gris.clone()),
+        Transform::from_translation(base),
+        couche.clone(),
+    ));
+    commandes.spawn((
+        Mesh3d(maillages.add(Cuboid::new(3.0, 3.0, 3.0))),
+        MeshMaterial3d(gris),
+        Transform::from_translation(base + Vec3::Y * 1.6),
+        couche,
+    ));
+    info!("OMBRES témoin posé en {base}");
 }
