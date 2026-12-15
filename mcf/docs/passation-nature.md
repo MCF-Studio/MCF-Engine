@@ -7,6 +7,11 @@ heure, ton « Vice City ») ; (4) V5 herbe dense. Le crépuscule « négatif » 
 un seul de Nature / Engine touche un fichier à la fois (coordonner par message avant). Critères N4 : (1) suite de
 captures en marchant 200 m en forêt, aucun arbre ne disparaît devant la caméra, idem poissons ; (3) captures
 avant / après au lever, à midi, au coucher, forêt dans la brume avec rayons.
+**Accord avec Engine (15/12)** : Engine réserve, jusqu'à son commit du crépuscule (après E6-2), `mcf_ambiance/src/cycle/lumiere.rs`,
+`mcf_ambiance/src/cycle/rendu.rs`, `mcf_editor/src/conception/heure.rs`, et `Tonemapping` / `Exposure` de
+`mcf_editor/src/conception/camera.rs` (exposition, tonemapping, couleur du soleil et du ciel par heure). Le reste est
+à Nature : soleil (disque, halos, bloom), brume volumétrique, rayons. Toucher un fichier réservé : écrire à Engine
+d'abord. Étalonnage par heure : seulement après le sha du commit du crépuscule envoyé par Engine.
 
 ## État au 2026-12-15 (quinzième relais) : pop-in corrigé SANS cargo (`f4823a520`, NON COMPILÉ)
 
