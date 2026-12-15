@@ -20,6 +20,7 @@ mod collisions;
 mod commun;
 mod decor;
 pub mod distances;
+pub mod flux;
 mod eau;
 pub mod fondations;
 pub mod glb;
