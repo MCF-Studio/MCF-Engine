@@ -3,13 +3,28 @@
 Consigne en cours : **C-2026-12-15-N5** (Boss) : le jeu doit afficher la nature de la carte. Plugin générique
 `McfNaturePlugin` hors de l'éditeur, même rendu dans l'éditeur. Critère : clippy et tests ciblés verts ; test
 `MinimalPlugins` sans panique ; empreinte de Poisson identique ; capture avant / après identique ; sha à Boss ET Game
-(Game prépare son branchement, ~150 lignes, et attend le sha). Consigne N4 : faite (voir vingtième relais).
+(Game prépare son branchement, ~150 lignes, et attend le sha). Consigne N4 : faite (voir vingtième relais). **N5 : faite** (vingt-deuxième relais).
 
 **Accord avec Engine (15/12)** : Engine réserve, jusqu'à son commit du crépuscule (après E6-2), `mcf_ambiance/src/cycle/lumiere.rs`,
 `mcf_ambiance/src/cycle/rendu.rs`, `mcf_editor/src/conception/heure.rs`, et `Tonemapping` / `Exposure` de
 `mcf_editor/src/conception/camera.rs` (exposition, tonemapping, couleur du soleil et du ciel par heure). Le reste est
 à Nature : soleil (disque, halos, bloom), brume volumétrique, rayons. Toucher un fichier réservé : écrire à Engine
 d'abord. Étalonnage par heure : seulement après le sha du commit du crépuscule envoyé par Engine.
+
+## État au 2026-12-15 (vingt-deuxième relais) : créneau N5 FAIT, POUSSÉ
+
+- Empreinte de l'ancien code (`fe5daf39d`, test collé dans un worktree temporaire, `--bin mcf_editor` : la crate
+  n'a pas de `--lib`) : `(12593708927027257919, 15839)` → `EMPREINTE_AVANT_N5`. `empreinte_de_poisson_identique`
+  vert : le plugin tire les mêmes plantes que l'éditeur, bit à bit.
+- `cargo test -p mcf_monde --features rendu --lib nature` : 18 verts (dont `plugin_sans_rendu_sans_panique`).
+- clippy `-p mcf_monde -p mcf_editor --all-targets` (features `mcf_monde/rendu,mcf_editor/remote,mcf_editor/trajet`) :
+  0 avertissement (`field_reassign_with_default` corrigé dans `nature_flux.rs`).
+- Release : 1re build `-j 4` arrêtée par Claude Code (mémoire basse) ; relance `-j 2` en processus détaché
+  (`tmp/release_n5.ps1`, journal `tmp/release_n5.log`) : 127 min 47 s (Bevy refait en release).
+- Captures 13 h, vue l270 (`h5.sh`, `n7.py`) : `captures/nature-n5-2026-12-15/n5_avant_l270_v2.png` (exe de 20 h 04)
+  et `n5_apres_l270_v2.png` (exe N5). Arbres, rochers, fougères identiques ; 1,2 % des pixels diffèrent de plus de 8
+  (`n5_difference.png`) : herbe (vent) et bords des nuages seulement.
+- Suite : attendre la consigne de Boss. Game branche le plugin dans le jeu avec ce sha.
 
 ## État au 2026-12-15 (vingt et unième relais) : N5 écrit SANS cargo, commit local `96487c72d` NON COMPILÉ, NON poussé
 
