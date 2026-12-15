@@ -4,28 +4,27 @@ Consigne en cours : **C-2026-12-15-N1** (Boss). Spec : `mcf/docs/vegetation.md` 
 Worktree : `G:\MCF-Engine-wt\nature`, branche locale `nature/n1` (base `origin/main` c00851821). Ne jamais changer
 la branche de `G:\MCF-Engine` (Codex et d'autres sessions y travaillent).
 
-## État au 2026-12-15 (quatrième relais)
+## État au 2026-12-15 (cinquième relais)
 
-**Sur `main`** (`2fcc02237`) : données N1 (biomes, densité, neige, palettes) ; **neige d'altitude dans le shader**
-(`NeigeAltitudeRendu`, test `abris` 9/9) ; clippy -D warnings propre (tunnel.rs, paysage.rs corrigés).
+**Sur `main`** (`f7292852a` + mesure) : onglet Nature complet (étape 6, pinceau + gomme, densité globale, neige,
+aperçu 160 m / 4 000, pont `nature` / `neige` / `etape`). Preuves : test `mcf_editor --features remote` 178/178,
+clippy -D warnings mcf_editor + mcf_carte avec et sans `remote`, fmt. Captures + mesure faites (créneau de Boss) :
+`mcf/docs/mesures/2026-12-15-nature-n1.md` ; forêt de 1 km² en 1,2 s par le pont ; aperçu ≈ +1,1 ms à 200 m.
+Critère N1 rempli sauf : exe d'Aroun non refait (Engine / Boss) et essai à la main non fait.
 
-**En local, NON poussé** (commit `Nature : onglet Nature de l'éditeur…`, branche `nature/n1`) : étape Nature
-(touche 6), `nature.rs` (palettes, pinceau + gomme, densité globale + compteur, neige, aperçu des plantes 160 m /
-4 000), `Carte::peindre_nature` (1 geste = 1 annulation), `io::lire_palettes`, pont distant `nature` / `neige` /
-`etape`. Preuves : clippy -D warnings mcf_carte + mcf_editor (avec et sans `remote`) ; 183 tests mcf_carte.
-Le test de l'éditeur (`cargo test -p mcf_editor --features remote -j 2`) a été **tué par manque de mémoire** :
-pas relancé, remonté à Boss.
+## Prochaine action (sans cargo jusqu'au prochain créneau de Boss)
 
-## Prochaine action
-
-1. Attendre : a) les commits d'Engine sur `conception/mod.rs` et `ui.rs` (panneau CONTRÔLE) → `git fetch` +
-   `git rebase origin/main` (conflits possibles dans mod.rs / ui.rs) ; b) le signal de Boss pour le test de
-   l'éditeur. Puis fmt + clippy + test → `git push origin HEAD:main`.
-2. Au créneau suivant : build de l'éditeur avec `remote`, captures par le pont distant (skill `mcf-essai-ecran`) :
-   pinceau, forêt (campagne), désert, sommet enneigé (`neige`) ; mesure brute images/s et ms GPU.
-3. Reste de l'onglet (§ 12) : vignettes des biomes, outil zone, glisser-déposer d'un modèle dans un biome.
-4. Brouillon « Clients du streaming : végétation » prêt : `mcf/docs/brouillon-streaming-vegetation.md`, envoyé à
-   Engine. `streaming-bati.md` et `mcf_monde::flux` n'existent pas encore sur `main` (15/12 matin).
+1. Défaut 1 : aperçu à 0 plante sans message quand `assets/bibliotheque` manque → compter les modèles introuvables
+   dans `nature::apercu` et l'afficher dans le panneau (« N modèles introuvables : bibliothèque absente ? »).
+2. Défaut 2 : bord du fondu de la neige en points au pixel, neige unie (aspect plâtre) → `materiau_meteo.wesl` :
+   fondu doux (smoothstep sur `fondu_m`, bruit de plaques à basse fréquence), légère variation de teinte / normales.
+3. Défaut 3 (à voir) : arbres de l'aperçu très sombres, sol nu sous la forêt.
+4. Au créneau suivant : clippy + test, push, captures avant / après des défauts 1 et 2.
+5. Suite : temps GPU au pont (`RenderDiagnosticsPlugin`, lecture déjà dans `mcf_bench/src/metrics.rs`) ; actions
+   `nature` / `neige` / `etape` dans `mcf_mcp` (pour l'instant : client Python, voir Pièges).
+6. Reste de l'onglet (§ 12) : vignettes des biomes, outil zone, glisser-déposer d'un modèle dans un biome.
+7. Streaming : brouillon `mcf/docs/brouillon-streaming-vegetation.md` (réponses d'Engine dedans : un `Flux` par
+   couche ; hystérésis réglable demandée). V4 / V5 attendent la section d'Engine dans `streaming-bati.md`.
 
 ## Plan des captures (pont distant, outils MCP `mcf-engine`)
 
@@ -64,6 +63,10 @@ Hors Nature : neige dans le jeu (`mcf_monde` revetement.rs) → Engine, après E
 - Worktree : branche locale `nature/n1`, poussée par `git push origin HEAD:main` après rebase.
 - Serveur `mcf-build` en panne le 15/12 (port 32220 refusé). `mcf-distant.ps1 -Session Engine` en attendant
   (Nature pas encore dans le `ValidateSet`).
+- Worktree : `assets/bibliotheque` = jonction vers `G:\MCF-Engine\mcf\crates\mcf_editor\assets\bibliotheque`
+  (hors git). Sans elle, aucune plante dans l'aperçu.
+- Pont sans `mcf_mcp` : une ligne JSON `{jeton, id, methode, params}` en TCP, port et jeton dans
+  `%LOCALAPPDATA%\MCF-Engine\remote\editeur.json`. Carte de test = 256 m : prendre une copie de la carte d'Aroun.
 - PC 16 Go : aucun cargo sans le signal de Boss ; jamais la cible d'Engine (`moteur-dev`).
 - Fichiers en CRLF dans le worktree : éditer avec Python en mode texte ou avec l'outil Edit.
 - Rendu V4 / V5 : pas de second système de chunks ; attendre la section « Clients du streaming : végétation »
