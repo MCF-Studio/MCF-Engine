@@ -222,6 +222,21 @@ impl VegetationCarte {
         Ok(())
     }
 
+    /// Zones prêtes pour le générateur, chacune avec son préréglage. Valide d'abord.
+    pub fn zones_pretes(&self) -> Result<Vec<(Zone, &Prereglage)>, ErreurVegetation> {
+        self.valider()?;
+        self.zones
+            .iter()
+            .map(|z| {
+                let p = self
+                    .prereglages
+                    .get(&z.prereglage)
+                    .ok_or(ErreurVegetation::PrereglageInconnu { zone: z.id })?;
+                Ok((z.zone()?, p))
+            })
+            .collect()
+    }
+
     /// Strates de biome prêtes pour le générateur : (identifiant de zone, graine, préréglage, image de densité,
     /// arrêt sous la neige), dans l'ordre des biomes puis des strates. Ne valide pas : appeler [`Self::valider`] à
     /// la lecture.

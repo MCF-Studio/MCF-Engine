@@ -275,7 +275,7 @@ fn fichier_densite_aller_retour_et_pieges() {
     assert!(CoucheDensite::depuis_tuiles([(cel(0, 0), vide)]).is_err());
     assert!(CoucheDensite::depuis_tuiles([(cel(0, 0), pleine_t), (cel(0, 0), pleine_t)]).is_err());
     assert!(CoucheDensite::depuis_tuiles([(cel(i32::MAX, 0), pleine_t)]).is_err());
-    assert!(MAX_TUILES >= 250_000, "toute la carte de 32 km tient");
+    const { assert!(MAX_TUILES >= 250_000, "toute la carte de 32 km tient") };
 }
 
 #[test]

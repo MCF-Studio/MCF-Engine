@@ -149,12 +149,6 @@ impl Emprise<'_> {
             Emprise::Peinte { graine, .. } => *graine,
         }
     }
-    fn densite(&self) -> f32 {
-        match self {
-            Emprise::Zone(z) => z.densite,
-            Emprise::Peinte { densite, .. } => *densite,
-        }
-    }
     fn boite(&self) -> Boite {
         match self {
             Emprise::Zone(z) => z.polygone.boite(),
@@ -233,7 +227,13 @@ impl<'a> Generateur<'a> {
         terrain: &'a dyn Terrain,
     ) -> Result<Self, ErreurVegetation> {
         prereglage.valider()?;
-        let tirages = (prereglage.densite_ha * zone.densite() * SURFACE_CELLULE_HA).ceil() as u32;
+        // Biome peint : la densité globale éclaircit après l'espacement (voir `generer_cellule`), sinon une forêt
+        // déjà saturée par l'espacement ne change presque pas.
+        let densite_tirages = match zone {
+            Emprise::Zone(z) => z.densite,
+            Emprise::Peinte { .. } => 1.0,
+        };
+        let tirages = (prereglage.densite_ha * densite_tirages * SURFACE_CELLULE_HA).ceil() as u32;
         let graine = zone.graine();
         Ok(Self {
             zone,
@@ -490,6 +490,10 @@ impl<'a> Generateur<'a> {
                 .any(|o| o.cle() > cle && c.trop_pres(o))
             {
                 bilan.espacement += 1;
+            } else if let Emprise::Peinte { densite, .. } = self.zone
+                && crate::hachage::unite(combiner(c.priorite, 0xEC1A_1C1E)) >= densite
+            {
+                bilan.refus[Motif::Densite as usize] += 1;
             } else {
                 sortie.push(c.instance);
             }

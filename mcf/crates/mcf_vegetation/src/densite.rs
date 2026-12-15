@@ -191,11 +191,11 @@ impl CoucheDensite {
             if nouvelle == ancienne {
                 continue;
             }
-            if !avant.contains_key(&c) {
+            if let std::collections::btree_map::Entry::Vacant(e) = avant.entry(c) {
                 if !self.tuiles.contains_key(&c) && self.tuiles.len() >= MAX_TUILES {
                     return Err(ErreurVegetation::TropDeTuiles);
                 }
-                avant.insert(c, self.tuiles.get(&c).cloned());
+                e.insert(self.tuiles.get(&c).cloned());
             }
             let t = self
                 .tuiles
@@ -363,12 +363,12 @@ impl CoucheDensite {
             let p = lire(2 * n)?;
             let mut t = [0u8; TEXELS_TUILE];
             let mut i = 0;
-            for paire in p.chunks_exact(2) {
-                let long = usize::from(paire[0]) + 1;
+            for &[n, valeur] in p.as_chunks::<2>().0 {
+                let long = usize::from(n) + 1;
                 if i + long > TEXELS_TUILE {
                     return erreur_format();
                 }
-                t[i..i + long].fill(paire[1]);
+                t[i..i + long].fill(valeur);
                 i += long;
             }
             if i != TEXELS_TUILE {
