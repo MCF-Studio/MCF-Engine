@@ -159,8 +159,17 @@ ombres portées des feuilles sur elles-mêmes (variante `sans_ombre` à comparer
 
 ## Prochaine action (N3)
 
-**Après le douzième relais** : attendre la décision de Boss (pousser ou non ; corriger les imposteurs noirs et la
-version de l'index du flux, sans cargo, puis prochain créneau). (Ancien texte, après le onzième relais :) AU CRÉNEAU (signal de Boss, Nature après Engine) : fmt, clippy, tests, build release
+**Après le douzième relais** — décision de Boss (C) : pousser ce qui est bon, imposteurs COUPÉS.
+Fait sans cargo (commit `4ce8b4604`) : `nature_flux::IMPOSTEURS = false` (arbres : 3 bandes, portée 1 000 m, comme
+avant N3-3 ; les tests de bandes lisent `BANDES_ARBRES`, 4 bandes) ; `Index::construire` : version unique (compteur
+atomique, pas de 2^32). Créneau COURT (après le message d'Engine « essai des ombres lancé ») : `cargo clippy -p mcf_monde
+-p mcf_editor --features remote -j 2`, puis `git fetch` + rebase + `git push origin HEAD:main`.
+Ensuite (sans cargo) : cause des imposteurs noirs. Constat : carrés ENTIERS (alpha ≥ 0,5 sur toute la tuile) et
+sombres. Pistes : (a) atlas pas effacé (clear seulement par la caméra k = 0 ; caméras k > 0 en `ClearColorConfig::None`
+sur des textures principales partagées ?) ; (b) atlas `Rgba8Unorm` + vue sRGB : format écrit par la caméra ;
+(c) passes globales (lots, ciel) dessinées dans les vues de cuisson ; (d) éclairage noir par des normales mal décodées.
+Méthode : option d'essai (variable d'environnement) qui relit l'atlas cuit et l'écrit en PNG, AVANT toute correction.
+(Ancien texte, après le onzième relais :) AU CRÉNEAU (signal de Boss, Nature après Engine) : fmt, clippy, tests, build release
 `remote,trajet`, essai : peindre la forêt à neuf (la copie de carte garde l'ancienne palette à 1 500 m), RVB à
 200 m de biais (≥ 85 % de la luminance de près) et à la frontière ~157 m, forêt à 900 m, 1 400 m et 2 000 m,
 `image_ms` avant / après, `imposteurs` / `cuissons`, PIRE IMAGE pendant la cuisson (`image_ms_pire`, relevés
