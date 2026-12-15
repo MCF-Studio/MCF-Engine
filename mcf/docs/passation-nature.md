@@ -1,6 +1,28 @@
 # Passation — session Nature (2e agent moteur)
 
-Consigne en cours : **C-2026-12-15-N3** (Boss) : nature de loin. N2 ACCEPTÉ par Boss (15/12). Spec N3 :
+Consigne en cours : **C-2026-12-15-N4** (Boss, retours d'Aroun dans l'éditeur), AVANT la fin de N3 / V5. Ordre :
+(1) pop-in des arbres et des poissons ; (2) imposteurs (DeviceLost) ; (3) ambiance E4 avancée (soleil : disque
+atténué + éblouissement + halos ; rayons à travers le feuillage dans la brume volumétrique ; étalonnage CHAUD par
+heure, ton « Vice City ») ; (4) V5 herbe dense. Le crépuscule « négatif » de 18 h 30 = Engine. `mcf_ambiance` :
+un seul de Nature / Engine touche un fichier à la fois (coordonner par message avant). Critères N4 : (1) suite de
+captures en marchant 200 m en forêt, aucun arbre ne disparaît devant la caméra, idem poissons ; (3) captures
+avant / après au lever, à midi, au coucher, forêt dans la brume avec rayons.
+
+## État au 2026-12-15 (quinzième relais) : pop-in corrigé SANS cargo (`f4823a520`, NON COMPILÉ)
+
+- Arbres, cause lue dans le code (pas mesurée) : le flux proche entrait au moment exact où la plante la plus proche
+  du chunk passait sous 60 m (fin de la 1re bande) ; le lot (bande 60 m +) la cachait déjà, l'entité arrivait 1 à
+  N images plus tard (tâches, budget de 1 ms partagé, lots lointains servis AVANT le proche). Correction :
+  `AVANCE_PRES_M = 64` dans `portee_pres` ; étape « niveau proche » avant « lots » dans `suivre`. Coût à mesurer :
+  ~2× plus d'entités proches (rayon ~220 m au lieu de ~155 m) : `image_ms` avant / après au créneau.
+- Poissons, cause lue : `fonds_marins::peupler` détruisait TOUTE la vie marine à chaque cellule de 32 m et les bancs
+  suivaient le rang `i % 8` dans la fenêtre (ils changeaient d'herbier). Correction : cellules gardées
+  (`Local<Peuple>`), banc par hachage `bruit(x, z, k + 200) < 1/8`. Reste possible : poisson caché quand le fond
+  est à moins de 1 m sous la surface (`animer`), bord de fenêtre à 64-96 m (brume sous l'eau, à vérifier).
+- Au créneau, ajouter aux étapes N3 : `cargo test -p mcf_editor --features remote --bins -j 4 fonds_marins` et
+  `portee_du_niveau_proche`, puis essai promenade 200 m en forêt (captures toutes les 0,5 s) et sous l'eau.
+
+Consigne précédente, toujours ouverte : C-2026-12-15-N3 (nature de loin). N2 ACCEPTÉ par Boss (15/12). Spec N3 :
 `mcf/docs/streaming-bati.md`, section « Clients du streaming : végétation » (écrite, étapes N3-1 à N3-4).
 Worktree : `G:\MCF-Engine-wt\nature`, branche locale `nature/n1` (base `origin/main` c00851821). Ne jamais changer
 la branche de `G:\MCF-Engine` (Codex et d'autres sessions y travaillent).
