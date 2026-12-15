@@ -24,6 +24,21 @@ Engine avait le PC : aucun cargo. Deux commits sur `nature/n1`, pas sur `main` (
 Risques à voir au créneau : erreurs de compilation (rien n'a tourné), nombre d'entités (1 scène glTF par plante et
 par niveau : à mesurer), rendu de `bandes_niveaux` avec un modèle sans LOD (une seule bande 0 à 1 000 m).
 
+### Décision de Boss (15/12, après N3-2) : refaire le rendu de N3-2 AVANT le créneau (sans cargo)
+Profil d'Engine : l'extraction de rendu de Bevy coûte déjà ~70 ms pour 10 800 entités maillées. Une scène glTF par
+plante et par niveau ne tient pas. Ordre :
+1. Jamais de scène glTF (arbre d'entités) par plante. Aplatir chaque modèle UNE fois : liste
+   `(Handle<Mesh>, Handle<Material>)` par niveau de détail.
+2. LOD0 (< ~80-120 m) : une entité par primitive (Mesh3d + matériau partagé) : batch automatique de Bevy.
+3. LOD1 / LOD2 et imposteurs : UNE entité par chunk et par (maillage, matériau), tampon d'instances (position,
+   rotation, échelle) dessiné en un appel : pipeline d'instanciation maison (modèle : exemple Bevy
+   `custom_shader_instancing`). Cœur de V4.
+4. Ombres : LOD0 seulement ; herbe et buissons sans ombre au-delà de la 1re cascade (`NotShadowCaster`). Engine
+   règle la portée des cascades (1 200 m dans l'éditeur).
+Mesure obligatoire au créneau : nombre d'entités maillées avec et sans forêt, et images/s. Nature passe après Engine.
+Ce qui reste valable dans N3-2 : flux par couche, index des chunks, tâches de fond, pinceau, bilan, `bandes_niveaux`
+(à revoir : bandes par entité de chunk), `chemin_lod`. À remplacer : `suivre` étape 5 (création) et `preparer_plante`.
+
 ## État au 2026-12-15 (septième relais) : N2 fait, poussé sur `main`
 
 Créneau seul du 15/12 : clippy + tests (mcf_editor 183, mcf_meteo 10) verts, build release remote, essai sur la
