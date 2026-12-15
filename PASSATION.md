@@ -1,4 +1,18 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 midi, E3 en cours)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 soir, E3 en cours)
+
+## 2026-12-15 (soir) — C-2026-12-15-E3 : ORDRE DE BOSS (À LIRE EN PREMIER)
+
+Décisions de Boss (déjà prises, ne pas redemander), dans l'ordre :
+1. **Priorité n° 1 : ombres portées absentes au sol.** Outil prêt, NON commité, NON compilé :
+   `mcf/crates/mcf_editor/src/conception/trajet.rs` (`EssaiOmbres`, feature `trajet`) : `MCF_ESSAI_OMBRES` =
+   `sans-ciel`, `sans-brume`, `biais0`, `standard` (terrain en `StandardMaterial` gris), combinables ;
+   `MCF_ESSAI_SOLEIL_DEG` = hauteur du soleil. Plan : 7 variantes × 4 vues. Au créneau : compiler, faire l'essai,
+   trouver la cause, corriger, captures AVANT / APRÈS (bâtiment à midi et au soleil bas, lisière de forêt).
+2. Exe d'Aroun refait juste après la correction des ombres, puis ménage des cibles (I: presque plein).
+3. Performance ensuite : (1) **terrain lointain regroupé d'abord** (les entités pèsent plus que les lots ; le
+   dédoublonnage de 160 matériaux a donné seulement +7 %) ; (2) `MateriauMeteo` « bindless » seulement si (1) ne
+   suffit pas.
+Créneau PC : Nature l'a (N3-3). Engine passe juste après, sur signal de Boss. Ne rien compiler avant.
 
 ## 2026-12-15 (après-midi) — C-2026-12-15-E3 : pistes mesurées AVEC les modèles (À LIRE EN PREMIER)
 
