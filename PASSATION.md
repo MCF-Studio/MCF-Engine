@@ -1,4 +1,4 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 19 h 50, curseurs poussés, exe refait)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 20 h 30, patch Bevy des ombres préparé)
 
 ## RÈGLE PERMANENTE (Boss, 2026-12-15) — plugins du moteur sans rendu ni glTF
 
@@ -9,6 +9,21 @@
 - Cause : 2 pannes le même jour (feux, puis fusion d0f6c2ce7 : `McfBatiPlugin` → `McfFusionPlugin` →
   `Res<Assets<Gltf>>` ; CI prod du jeu rouge, prod-2026-12-15-7). Exemple : `bati.rs`,
   test `appli_minimale_sans_rendu_ni_gltf`.
+
+## 2026-12-15 (20 h 30) — C-2026-12-15-E7 : patch Bevy des ombres PRÉPARÉ sans compiler (À LIRE EN PREMIER)
+
+- Consigne de Boss (décision avec Aroun) : corriger dans le fork la recherche de la caméra d'une vue d'ombre
+  directionnelle (`prepare_view_uniforms`), garder `ShadowLodOrigin` sur la caméra 3D.
+- Branche LOCALE `moteur/e7-ombres-lod` (worktree main-direct), NON poussée, NON compilée :
+  `566556ab1` `[bevy-patch]` (`bevy_render/src/view/mod.rs` : table `MainEntity` → position des vues caméra,
+  fonction `lod_view_world_position`, 2 tests `lod_view_world_position_tests`) ;
+  `1b81267db` option `MCF_ESSAI_OMBRES=sans-lod-origine` (trajet.rs), `mcf/docs/amont/patchs-bevy.md`
+  (liste des 6 patchs), issue mise à jour (« fix applied in our fork »).
+- Au créneau de Boss : `cargo test -p bevy_render --lib lod_view_world_position -j 2` (cible moteur-dev, racine
+  du dépôt) ; clippy `-p bevy_render` ; `cargo test --bins` filtré de mcf_editor si trajet.rs le demande ;
+  puis essai à l'écran (feature `trajet`, `MCF_ESSAI_OMBRES=sans-lod-origine`, avant = main sans patch /
+  après = branche) avec captures ; puis fusion rapide sur main, push, exe d'Aroun (patch + curseurs + Nature).
+- Le test unitaire prouve le choix de la position, pas l'ombre à l'écran : la preuve d'ombre = captures.
 
 ## 2026-12-15 (19 h 50) — curseurs egui sur le thème POUSSÉS, exe d'Aroun refait (À LIRE EN PREMIER)
 
