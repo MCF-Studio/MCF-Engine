@@ -1326,15 +1326,17 @@ mod lod_view_world_position_tests {
     use bevy_math::Vec3;
     use bevy_platform::collections::HashMap;
 
-    /// Two window cameras: the map camera (smallest entity id, 5 000 m high,
-    /// i.e. what `RenderShadowLodOrigin` picks) and the 3D camera near the
+    /// Two window cameras: the map camera (5 000 m high, what
+    /// `RenderShadowLodOrigin` can pick) and the 3D camera near the
     /// scene. The cascades of the 3D camera must use the 3D camera position.
     #[test]
     fn directional_cascade_uses_its_own_camera_not_the_shadow_origin() {
         let mut world = bevy_ecs::world::World::new();
         let map_camera = MainEntity::from(world.spawn_empty().id());
         let camera_3d = MainEntity::from(world.spawn_empty().id());
-        assert!(map_camera.id() < camera_3d.id());
+        // The order of the two ids does not matter here: the camera is found
+        // by its `MainEntity`, not by the smallest id.
+        assert_ne!(map_camera, camera_3d);
         let map_position = Vec3::new(0.0, 5_000.0, 0.0);
         let camera_3d_position = Vec3::new(10.0, 2.0, 30.0);
         let cameras =
