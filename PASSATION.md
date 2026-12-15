@@ -1,4 +1,15 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 15 h, E3 en cours)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 15 h 30, E3 en cours)
+
+## 2026-12-15 (15 h 30) — C-2026-12-15-E3 : spec du terrain lointain, ATTENTE de Boss (À LIRE EN PREMIER)
+
+- Spec : `mcf/docs/e3-terrain-lointain.md` (`89ecbbcf0`). Constat : 3 969 morceaux de terrain × 3 (3D, Plan,
+  courbes du Plan) ; en vue « perspective » le Plan reste actif (mini-carte) et voit toute la carte. Ordre proposé :
+  0) mesure de répartition (journal par catégorie et par vue, + mesure sans mini-carte) ; 1) mini-carte en image ;
+  2) macro-morceaux 3D au-delà de 3 km.
+- Question posée à Boss : accord sur 0 → 1 → 2 (l'étape 1 change l'aspect de la mini-carte). Attendre sa réponse
+  ET son signal de créneau. Rien de compilé depuis le rendu du PC.
+- Les fichiers `trajet.rs` et `camera.rs` sont commités. Worktree `main-direct` propre (sauf copies hors git des
+  modèles et jonction `bibliotheque` : ne pas supprimer avant la fin d'E3).
 
 ## 2026-12-15 (15 h) — C-2026-12-15-E3 : OMBRES CORRIGÉES, exe d'Aroun refait (À LIRE EN PREMIER)
 
