@@ -4,14 +4,24 @@ Consigne en cours : **C-2026-12-15-N2** (Boss). Spec N1 : `mcf/docs/vegetation.m
 Worktree : `G:\MCF-Engine-wt\nature`, branche locale `nature/n1` (base `origin/main` c00851821). Ne jamais changer
 la branche de `G:\MCF-Engine` (Codex et d'autres sessions y travaillent).
 
-## État au 2026-12-15 (sixième relais)
+## État au 2026-12-15 (septième relais) : N2 fait, poussé sur `main`
 
-Consigne en cours : **C-2026-12-15-N2** (Boss), rendu réaliste. Référence : `I:\game_dev\assets\MCF-Asset-library\nature\lisiere.png`.
-N1 sur `main` (4e3421805). Branche locale `nature/n1` : **2 commits N2 NON COMPILÉS, NON POUSSÉS** :
+Créneau seul du 15/12 : clippy + tests (mcf_editor 183, mcf_meteo 10) verts, build release remote, essai sur la
+copie de carte. Corrigé pendant l'essai :
+- `567b07661` : panique wgpu au lancement (`poser_image` écrivait 2 octets dans l'image par défaut de Bevy, 1 × 1
+  RGBA8) ; test `poser_image_ne_touche_pas_l_image_par_defaut`.
+- `6cac13d44` : transmission du feuillage fixée à 0,4 (réglage d'essai retiré ; couronne RVB 30/37/13 à 0,4,
+  27/33/12 à 0,6, 28/35/14 sans ombre reçue) ; pente de la neige d'altitude prise sur la normale géométrique
+  (la normale du sol de biome faisait un bord de neige en hachures).
+Shader météo : compile au lancement (journal sans erreur). Mesure (vue forêt 200 m, 10 relevés `image_ms`) :
+37,3 / 38,9 / 123,1 ms (min / méd. / max ; le max = à-coup de chargement) ; pas de temps GPU au pont.
+Captures `_v2` + `planche_n2_avant_apres.png` dans `I:\Aa_MCF_Studio\orchestre\captures\nature-n1-2026-12-15\`.
+Points : P1 forêt (−870, −1140), P2 désert (4000, −9000), P3 sommet (−5392, 5972), altitude max 1655 m.
+
+Historique (sixième relais) : code N2 écrit avant le créneau :
 - `1bd71e217` : (1) panneau Nature : plantes sans modèle comptées, modèle + chemin attendu listés
   (`decor::Modeles::attendu`, test `modele_manquant_dit_le_chemin_attendu`) ; (2) feuillage (découpe alpha + double
   face) : `diffuse_transmission` 0,4 (`nature::preparer_feuillage`, StandardMaterial ET matériau météo).
-  Réglage d'essai TEMPORAIRE `MCF_ESSAI_FEUILLAGE=<t>[,sans_ombre]` (à retirer après le choix).
 - `dffae2e75` : (3) sols des biomes : `conception/sol_biome.rs` (table biome → 2 couches, image 4 m/texel par tuile,
   signature par tuile), branché dans `sol_peint.rs` ; (4) neige : plaques larges + seuil lissé, neige PBR
   (snow_02 / 01 / 05) projetée dessus et de côté sur TOUT le terrain (matériaux de base équipés dans
@@ -26,18 +36,13 @@ ombres portées des feuilles sur elles-mêmes (variante `sans_ombre` à comparer
 
 ## Prochaine action
 
-1. Attendre « Nature : créneau seul » de Boss (Engine a le PC). Aucun cargo avant.
-2. Au créneau, `CARGO_TARGET_DIR=I:\cargo-cibles\nature-dev` : `cargo clippy -p mcf_meteo -p mcf_editor
-   --features mcf_editor/remote -j 4 -- -D warnings`, `cargo test -p mcf_editor --features remote --lib -j 4`
-   (tests neufs : `sol_biome::tests`, `decor::tests::modele_manquant…`), `cargo test -p mcf_meteo --lib`, fmt
-   (`--config-path mcf/rustfmt.toml`). Corriger, commit.
-3. Build release remote, essai sur la copie de carte : chêne de près, 3 variantes feuillage (défaut 0,4 ;
-   `0.6` ; `0.4,sans_ombre`) → choisir, retirer le réglage d'essai ; forêt (sol forest_ground), désert, sommet
-   enneigé. Captures `_v2` + planche avant / après dans `I:\Aa_MCF_Studio\orchestre\captures\nature-n1-2026-12-15\`.
-   Client du pont prêt (hors git) : `python -I I:\cargo-cibles\nature-dev\essai_n2.py` (`etat`, `cam`, `cap NOM`,
-   `cmd '{json}'`, `mesure N`, `scenario X1 Z1 X2 Z2 X3 Z3 ALT_MAX` = toutes les captures `_v2` + mesure).
-   P1 forêt N1 = (−870, −1140) ; P2, P3 et altitude max : lire `etat` d'abord.
-4. Rebase + `git push origin HEAD:main`, compte rendu à Boss, « créneau rendu ».
+1. N2 rendu à Boss. Attendre sa décision ou une nouvelle consigne (aucun cargo sans créneau).
+   Commandes (dans `mcf/`, `CARGO_TARGET_DIR=I:\cargo-cibles\nature-dev`) : `cargo test -p mcf_editor --features
+   remote --bins -j 4` (pas `--lib` : l'éditeur n'a pas de lib) ; fmt par crate (`cargo fmt -p <crate> --
+   --config-path rustfmt.toml`, `--all` échoue : chemin trop long). Client du pont (hors git) :
+   `python -I I:\cargo-cibles\nature-dev\essai_n2.py` (`scenario -870 -1140 4000 -9000 -5392 5972 1655`).
+2. Défauts vus et non traités : forêt de loin (200 m) encore sombre ; à 900 m aucun arbre (V4) ; la 1re capture
+   après la pose montre des arbres sans feuilles (textures pas encore chargées, attendre ~8 s).
 Reste N2 non fait : couche d'herbe du biome visible de près (strate herbe à 900/ha seulement : à juger à l'écran ;
 vraie herbe dense = V5 GPU). Alpha des feuilles au loin (mipmaps) non traité.
 Gardé de côté : herbe GPU (V5), arbres loin (V4) via `flux` ; temps GPU au pont ; actions `nature` / `neige` /
