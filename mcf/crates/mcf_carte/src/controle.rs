@@ -1,6 +1,6 @@
 //! Contrôle de la carte (lot S4, `mcf/docs/controle-carte.md`) : règles pures qui listent les problèmes, sans rien
 //! corriger. Étape S4 a : bâtiments qui se chevauchent, bâtiment sur une route, polygone invalide, route non
-//! raccordée.
+//! raccordée (sauf « impasse voulue », drapeau du nœud, S4 d).
 //!
 //! La carte est une donnée non fiable : chaque règle passe par un index en grille, examine au plus
 //! [`VOISINS_MAX`] voisins par bâtiment, et le rapport garde au plus [`CONSTATS_MAX`] constats (le total exact est
@@ -41,6 +41,12 @@ pub enum Regle {
     PolygoneInvalide,
     /// Nœud de route à un seul bras.
     RouteNonRaccordee,
+    /// Objet ou bâtiment sous le terrain ou qui flotte (règle de l'éditeur, S4 c).
+    HorsSol,
+    /// Modèle hors catalogue ou fichier manquant (règle de l'éditeur, S4 c).
+    AssetAbsent,
+    /// Avertissement des fondations : jupe, escalier ou rampe coupé, garage côté amont (règle de l'éditeur, S4 c).
+    Fondations,
 }
 
 impl Regle {
@@ -51,6 +57,9 @@ impl Regle {
             Regle::BatimentSurRoute => "Bâtiment sur une route",
             Regle::PolygoneInvalide => "Polygone invalide",
             Regle::RouteNonRaccordee => "Route non raccordée",
+            Regle::HorsSol => "Sous le terrain ou qui flotte",
+            Regle::AssetAbsent => "Asset absent",
+            Regle::Fondations => "Fondations",
         }
     }
 }
@@ -64,6 +73,8 @@ pub enum Cible {
     Zone(Id),
     /// Nœud du réseau routier.
     Noeud(Id),
+    /// Objet de décor.
+    Objet(Id),
 }
 
 /// Un problème trouvé.
@@ -91,7 +102,8 @@ pub enum Portee {
 }
 
 impl Portee {
-    fn contient(&self, p: P2) -> bool {
+    /// Le point est-il dans la portée ?
+    pub fn contient(&self, p: P2) -> bool {
         match self {
             Portee::Carte => true,
             Portee::Boite([a, b]) => p[0] >= a[0] && p[0] <= b[0] && p[1] >= a[1] && p[1] <= b[1],
@@ -117,12 +129,18 @@ impl Rapport {
 
 /// Contrôle la carte dans la portée donnée.
 pub fn controler(carte: &mut Carte, portee: Portee) -> Rapport {
-    let mut tous = Vec::new();
+    controler_si(carte, Vec::new(), |c| portee.contient(c.point))
+}
+
+/// Contrôle la carte : constats des règles de ce module plus `autres` (règles de l'éditeur, qui demandent son
+/// catalogue), gardés si `garder` les accepte (portée : vue, sélection), triés puis bornés à [`CONSTATS_MAX`].
+pub fn controler_si(carte: &mut Carte, autres: Vec<Constat>, garder: impl Fn(&Constat) -> bool) -> Rapport {
+    let mut tous = autres;
     chevauchements(carte, &mut tous);
     batiments_sur_route(carte, &mut tous);
     polygones_invalides(carte, &mut tous);
     routes_non_raccordees(carte, &mut tous);
-    tous.retain(|c| portee.contient(c.point));
+    tous.retain(|c| garder(c));
     tous.sort_by_key(|c| (c.gravite, c.regle, c.cible));
     let total = tous.len();
     tous.truncate(CONSTATS_MAX);
@@ -225,7 +243,7 @@ fn routes_non_raccordees(carte: &Carte, sortie: &mut Vec<Constat>) {
         *degres.entry(t.vers).or_default() += 1;
     }
     for (id, n) in &carte.reseau.noeuds {
-        if degres.get(id).copied() == Some(1) {
+        if degres.get(id).copied() == Some(1) && !n.impasse_voulue {
             sortie.push(Constat {
                 gravite: Gravite::Avertissement,
                 regle: Regle::RouteNonRaccordee,
@@ -240,6 +258,34 @@ fn routes_non_raccordees(carte: &Carte, sortie: &mut Vec<Constat>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn impasse_voulue_non_signalee_et_format_ancien_lu() {
+        let mut c = carte();
+        let r = controler(&mut c, Portee::Carte);
+        let Some(n) = de_regle(&r, Regle::RouteNonRaccordee).first().map(|k| k.cible) else {
+            panic!("la carte de test a une impasse");
+        };
+        let Cible::Noeud(id) = n else {
+            panic!("cible nœud")
+        };
+        let avant = de_regle(&r, Regle::RouteNonRaccordee).len();
+        c.reseau.noeuds.get_mut(&id).expect("nœud").impasse_voulue = true;
+        let r = controler(&mut c, Portee::Carte);
+        assert_eq!(de_regle(&r, Regle::RouteNonRaccordee).len(), avant - 1);
+        // Format : absent = faux (carte ancienne) ; écrit seulement si vrai ; relu à l'identique.
+        let ancien: crate::reseau::Noeud =
+            serde_json::from_str(r#"{"position":[1.0,2.0]}"#).expect("nœud ancien");
+        assert!(!ancien.impasse_voulue);
+        assert!(!serde_json::to_string(&ancien).expect("json").contains("impasse"));
+        let marque = c.reseau.noeuds[&id].clone();
+        let texte = serde_json::to_string(&marque).expect("json");
+        assert!(texte.contains("\"impasse_voulue\":true"));
+        assert_eq!(
+            serde_json::from_str::<crate::reseau::Noeud>(&texte).expect("relu"),
+            marque
+        );
+    }
 
     fn carte() -> Carte {
         crate::carte_de_test::construire().expect("carte de test")

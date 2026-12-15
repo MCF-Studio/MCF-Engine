@@ -375,6 +375,7 @@ pub fn interface(
     mut etat_biblio: ResMut<super::bibliotheque::Etat>,
     mut meteo: ResMut<super::meteo::PanneauMeteo>,
     pack: Res<super::marqueurs::CatalogueMarqueurs>,
+    mut controle: ResMut<super::controle::PanneauControle>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     let mut racine = egui::Ui::new(
@@ -536,6 +537,27 @@ pub fn interface(
                 .show(ui, |ui| {
                     inspecteur(ui, projet, edition, &catalogue, &biblio, &pack);
                     ui.add_space(theme::espace::S);
+                    egui::CollapsingHeader::new(
+                        egui::RichText::new("CONTRÔLE")
+                            .font(theme::police_titre(11.0))
+                            .extra_letter_spacing(0.8)
+                            .color(theme::couleur::TEXTE_FAIBLE),
+                    )
+                    .id_salt("controle")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        super::controle::panneau(
+                            ui,
+                            &mut controle,
+                            projet,
+                            edition,
+                            &mut plan,
+                            &mut orbite,
+                            &zone,
+                            &catalogue,
+                            &biblio,
+                        )
+                    });
                     egui::CollapsingHeader::new(
                         egui::RichText::new("STATISTIQUES")
                             .font(theme::police_titre(11.0))

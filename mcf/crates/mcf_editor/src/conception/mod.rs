@@ -12,6 +12,7 @@ mod brume_editeur;
 mod calques;
 mod camera;
 mod conduite;
+mod controle;
 mod enseignes;
 mod ensembles;
 mod fonds_marins;
@@ -714,6 +715,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
     .insert_resource(affichage::Affichage::charger())
     .init_resource::<enseignes::Variantes>()
     .init_resource::<ZoneVues>()
+    .init_resource::<controle::PanneauControle>()
     .init_resource::<accroche::IndexAccroche>()
     .init_resource::<fichiers::Dialogue>()
     .init_resource::<notifications::Notifications>()

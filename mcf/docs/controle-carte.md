@@ -1,6 +1,6 @@
 # Contrôle de la carte (lot S4)
 
-Consigne C-2026-12-14-E9, lot S4 (décision de Boss, `pistes-sig-audit.md` § 3.6). État : **spec**. Une PR par étape.
+Consigne C-2026-12-14-E9, lot S4 (décision de Boss, `pistes-sig-audit.md` § 3.6). État : **S4 a à d codés** (2026-12-15, commits directs sur main, règle E10).
 
 ## But
 
@@ -27,9 +27,17 @@ automatique** dans ce lot : le contrôle montre, l'auteur corrige.
   (asset absent, fondations) restent dans `mcf_editor`.
 - Portée : vue (boîte visible du Plan), sélection, carte entière. Le contrôle se lance au bouton, jamais à chaque
   image. Le résultat garde la révision de la carte ; une modification le marque « périmé » sans le recalculer.
-- Exception « impasse voulue » : drapeau sur le nœud du réseau, enregistré dans la carte (champ optionnel, lu avec
-  la valeur par défaut `false` : les cartes anciennes restent valides). Posé par clic droit sur la ligne du
-  contrôle, annulable (Ctrl+Z).
+- Exception « impasse voulue » : champ `impasse_voulue` du nœud (`reseau::Noeud`), lu `false` s'il manque (les
+  cartes anciennes restent valides), écrit seulement s'il est vrai. Posé par clic droit sur la ligne du contrôle,
+  une étape d'historique (Ctrl+Z). Pour le retirer : Ctrl+Z (pas encore de bouton dans l'inspecteur).
+- Panneau : section repliable « CONTRÔLE » de l'inspecteur (`conception/controle.rs`). Portée « Sélection » :
+  bâtiments, objets, quartier ou tronçon sélectionnés (les nœuds aux bouts du tronçon). Au plus 500 lignes
+  affichées (le total est donné).
+- Règles de l'éditeur (S4 c) : hors sol = décalage vertical d'un bâtiment ou d'un objet de plus de 0,5 m
+  (avertissement) ; asset absent = fiche hors catalogue, fichier du modèle manquant, objet hors bibliothèque
+  (erreur ; rien si la bibliothèque elle-même manque) ; fondations = jupe, escalier ou rampe coupé, garage côté
+  amont (avertissement, bâtiments modélisés avec fondation). Une pente sous un bâtiment sans fondation n'est pas
+  signalée (règle non demandée, risque de milliers de lignes).
 
 ## Permissions et menaces
 
@@ -38,8 +46,9 @@ automatique** dans ce lot : le contrôle montre, l'auteur corrige.
   index en grille, au plus 10 000 constats gardés (le total exact est affiché), au plus 64 voisins examinés par
   bâtiment ; temps du contrôle journalisé (`mcf_editor::mesure_controle`).
 - Menace : noms venant de la carte dans les messages. Mesure : texte affiché seulement, jamais interprété.
-- Menace : drapeau « impasse voulue » sur un nœud qui n'existe pas (fichier modifié à la main). Mesure : validation
-  au chargement, drapeau orphelin ignoré avec un avertissement.
+- Menace : drapeau « impasse voulue » sur un nœud qui n'existe pas (fichier modifié à la main). Mesure : le drapeau
+  est un champ du nœud lui-même : il ne peut pas viser un autre nœud ; sur un nœud qui n'est pas une impasse, il est
+  sans effet.
 
 ## Étapes
 

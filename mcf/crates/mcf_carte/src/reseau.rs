@@ -69,6 +69,11 @@ pub struct Noeud {
     /// Règle de priorité (B-06) ; absente : priorité par classe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regle: Option<RegleNoeud>,
+    /// Impasse voulue (contrôle S4 d) : le contrôle ne signale pas ce nœud comme une route non raccordée. Absent
+    /// des cartes anciennes (lu `false`), écrit seulement s'il est vrai. Sans effet sur un nœud qui n'est pas une
+    /// impasse.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub impasse_voulue: bool,
 }
 
 /// Un tronçon entre deux nœuds.
@@ -266,6 +271,7 @@ impl Reseau {
                 position: q,
                 rond_point_m: None,
                 regle: None,
+                impasse_voulue: false,
             },
         );
         let rayon = |i: usize| t.rayons.get(i).copied().unwrap_or(0.0);
@@ -406,6 +412,7 @@ impl Reseau {
                                 position: p,
                                 rond_point_m: None,
                                 regle: None,
+                                impasse_voulue: false,
                             },
                         );
                         n
