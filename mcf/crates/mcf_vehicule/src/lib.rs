@@ -43,7 +43,10 @@ pub use entree::{EntreesConduite, McfVehiculeEntreesPlugin, PiloteLocal, Reglage
 #[cfg(feature = "rendu")]
 pub use manette::{ChoixManette, ManetteActive, ManetteActivePlugin};
 #[cfg(feature = "rendu")]
-pub use rendu::{McfVehiculeRenduPlugin, RoueVisuelle, VehiculeAuto, VehiculeConstruit};
+pub use rendu::{
+    FeuxModeleConstruits, McfVehiculeFeuxPlugin, McfVehiculeRenduPlugin, ModeleFeux, RoueVisuelle,
+    VehiculeAuto, VehiculeConstruit,
+};
 
 /// Véhicule simulé par le plugin.
 #[derive(Component, Debug, Clone)]
