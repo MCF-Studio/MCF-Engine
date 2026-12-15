@@ -443,6 +443,8 @@ fn nature_json(b: &super::nature_flux::BilanNature) -> Value {
         "taches": b.taches,
         "prets": b.prets,
         "modeles": b.modeles,
+        "imposteurs": b.imposteurs,
+        "cuissons": b.cuissons,
     })
 }
 
