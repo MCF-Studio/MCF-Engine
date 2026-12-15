@@ -4,7 +4,7 @@ Consigne en cours : **C-2026-12-15-N1** (Boss). Spec : `mcf/docs/vegetation.md` 
 Worktree : `G:\MCF-Engine-wt\nature`, branche locale `nature/n1` (base `origin/main` c00851821). Ne jamais changer
 la branche de `G:\MCF-Engine` (Codex et d'autres sessions y travaillent).
 
-## État au 2026-12-15 (deuxième relais)
+## État au 2026-12-15 (troisième relais)
 
 **Tout est sur `main`** (`6b5c40577`) : `mcf_vegetation` (biomes, image de densité, neige, densité globale),
 `mcf_carte` (`nature/<biome>.densite`), spec, catalogue (+47 modèles nature), outils `mcf/tools/nature/`.
@@ -23,9 +23,19 @@ Mesure brute : biome campagne sur 1 km² = 108 567 instances (7 145 arbres, 21 9
 ## Prochaine action
 
 Ces deux tâches tirent Bevy : **attendre le créneau de Boss** (après le test de l'éditeur d'Engine).
-1. Neige dans le shader : `mcf_meteo/src/materiau_meteo.rs` (`UniformesSurface`, champ `_r1` libre) +
-   `materiau_meteo.wesl` ligne ~618 (`couche = meteo.neige * …`) : prendre le max avec la couverture d'altitude.
-   Ressource `NeigeAltitude` copiée dans les matériaux par `appliquer`.
+1. Neige dans le shader : **code écrit (troisième relais), NON compilé, NON commité**, dans le worktree
+   (`git diff` : 5 fichiers). Contenu : `UniformesSurface::neige_altitude: Vec4` (début, fondu, pente max, 1 si
+   active ; à la fin de la struct Rust et WGSL) ; ressource `NeigeAltitudeRendu(Option<ReglageNeigeAltitude>)`
+   (`mcf_meteo`, feature `rendu` ; `uniforme()` coupe la neige si une valeur est non finie ou hors bornes) ;
+   `appliquer(…, neige_altitude: Vec4)` ; shader l. ~618 : `couche = max(couche_meteo, couche_altitude)`, même
+   formule que `NeigeAltitude::couverture` (pente = tangente tirée de `n.y`), × `expose` ; éditeur
+   `conception/meteo.rs` : système `synchroniser_neige_altitude` (carte → ressource) ; test
+   `tests/abris.rs::neige_altitude_renvoyee_au_gpu`. `rustfmt` passé (sans cargo).
+   Au créneau : `cargo clippy -p mcf_meteo --features rendu --tests -j 2`, `cargo test -p mcf_meteo --features
+   rendu --test abris -j 2`, puis `cargo check -p mcf_editor -j 2` ; capture d'un sommet enneigé ; mettre à jour
+   `vegetation.md` § 10 (ressource `NeigeAltitudeRendu`) ; commit.
+   Reste hors Nature : le jeu (`mcf_monde/src/rendu/revetement.rs`) doit aussi poser `NeigeAltitudeRendu` →
+   le dire à Engine / Boss dans le compte rendu.
 2. Onglet Nature de l'éditeur : `mcf_editor/src/conception/mod.rs` (`enum Etape` l. 147 : ajouter `Nature` entre
    `Sol` et `Quartiers` ; `enum Outil` l. 242), `ui.rs` (`barre_outils` l. 98, `Etape::Sol => sol_outils` l. 515).
    **Prévenir Engine par SendMessage avant de toucher la barre d'outils.** Modifs de carte par
