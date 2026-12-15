@@ -29,8 +29,14 @@ d'abord. Étalonnage par heure : seulement après le sha du commit du crépuscul
   (`planche_imposteurs.png`), 16,5 ms. PIRE IMAGE pendant la cuisson : 309 ms. Restent COUPÉS par défaut (à-coup).
 - Herbe dense : ACTIVE par défaut (`HERBE_DENSE = true`). Prairie : 16,9 ms avec / 16,4 ms sans (15 m de haut),
   33 552 touffes, 1 204 lots (`planche_herbe.png`). Vent : 2 captures prises, NON comparées.
-- Mesures de ce créneau ≈ 16 ms partout (mini-carte d'Engine) : `vis` très bas (77 à 860), à comprendre avant de
-  comparer avec les 30 ms du premier créneau.
+- CORRECTION : mesures de ce créneau ≈ 16 ms partout = plafond vers 60 Hz, PAS un coût (Engine). Herbe « +0,5 ms »
+  et imposteurs « 16,5 ms » NON mesurés. `MCF_TRAJET_SANS_VSYNC=1` met bien `AutoNoVsync` (trajet.rs:96) : cause du
+  plafond inconnue (repli Fifo du pilote ? DWM pour la fenêtre hors écran ?). `vis` bas = élimination hors champ.
+  Décision de Boss (b) : herbe dense RESTE active ; au prochain créneau, mesurer en PRIORITÉ le temps CPU / GPU
+  (`RenderDiagnosticsPlugin`, lecture dans `mcf_bench/src/metrics.rs`) ; herbe > 2 ms → la couper ou baisser la
+  portée tout de suite. Puis 7 h presque brûlé : baisser `HALO_ECLAT` et la température du lever (à l'écran avec
+  `MCF_ETALONNAGE`) ; capture 13 h en prairie (13 h sombre sous les arbres : ombre de la couronne probable, déjà
+  vue avant l'étalonnage). 17 h 30 : Aroun juge.
 - Suite : à-coup de la cuisson des imposteurs (309 ms) ; rayons nets (densité du voile, `HALO_*`) ; 17 h 30 peut-être
   trop rouge (à juger par Aroun) ; vent de l'herbe (`mcf_meteo`).
 
