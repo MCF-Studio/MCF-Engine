@@ -5,7 +5,7 @@
 use bevy::prelude::*;
 use mcf_meteo::nuages::{
     BOUCLE_DECALAGE_M, BOUCLE_TEMPS_S, DeriveNuages, PERIODE_CARTE_M, SoleilNuages, calculer_params,
-    decalage_reprojection, taille_marche,
+    decalage_reprojection, facteur_horizon, taille_marche,
 };
 use mcf_meteo::{EtatMeteo, PresetMeteo, ReglagesNuages};
 
@@ -98,6 +98,35 @@ fn soleil_depuis_une_lumiere_directionnelle() {
         s.direction
     );
     assert_eq!(s.eclairement, 1234.0);
+}
+
+/// E6-3 : un soleil couché n'éclaire plus les nuages (avant : nuages blancs sur un ciel de nuit noir).
+#[test]
+fn soleil_couche_n_eclaire_plus_les_nuages() {
+    let vers = |deg: f32| {
+        let r = deg.to_radians();
+        Vec3::new(bevy::math::ops::cos(r), bevy::math::ops::sin(r), 0.0)
+    };
+    assert_eq!(facteur_horizon(vers(1.0)), 1.0);
+    assert_eq!(facteur_horizon(vers(45.0)), 1.0);
+    assert_eq!(facteur_horizon(vers(-6.0)), 0.0);
+    assert_eq!(facteur_horizon(vers(-30.0)), 0.0);
+    // Décroissant et sans saut entre +1° et −6°.
+    let mut avant = 1.0;
+    for k in 0..=70 {
+        let f = facteur_horizon(vers(1.0 - k as f32 * 0.1));
+        assert!(f <= avant + 1e-6 && avant - f < 0.05, "{k} : {avant} → {f}");
+        avant = f;
+    }
+    assert_eq!(facteur_horizon(Vec3::ZERO), 0.0);
+    assert_eq!(facteur_horizon(Vec3::NAN), 0.0);
+    // Par la lumière : soleil de 130 000 lux à −20°, éteint.
+    let t = GlobalTransform::from(Transform::IDENTITY.looking_to(-vers(-20.0), Vec3::Y));
+    let l = DirectionalLight {
+        illuminance: 130_000.0,
+        ..default()
+    };
+    assert_eq!(SoleilNuages::depuis_lumiere(&l, &t).eclairement, 0.0);
 }
 
 #[test]

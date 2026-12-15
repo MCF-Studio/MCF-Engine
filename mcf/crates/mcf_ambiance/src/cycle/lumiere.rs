@@ -294,6 +294,37 @@ pub fn eclairer(etat: &EtatCycle, reglages: &ReglagesLumiereCycle) -> LumiereCyc
     }
 }
 
+/// Hauteur du soleil (degrés) sous laquelle la lumière du ciel (`AtmosphereEnvironmentMapLight`) est éteinte.
+pub const HAUTEUR_CIEL_ETEINT_DEG: f32 = -8.0;
+
+/// Intensité à donner à l'`AtmosphereEnvironmentMapLight` d'une caméra d'exposition `ev100_camera`, pour un soleil à
+/// `hauteur_soleil_deg` (E6-3, 2026-12-15). Le jour : 1 (lumière du ciel de Bevy, inchangée).
+///
+/// Sous l'horizon, la carte d'environnement du ciel de Bevy reste presque aussi claire qu'au coucher (le soleil garde
+/// son éclairement hors atmosphère), alors que l'exposition descend de ≈ 9 à 3 EV : le sol était 60 fois trop
+/// éclairé, blanc, sous un ciel noir (image « négative » vue par Aroun à 18 h 30). Ici, la lumière du ciel
+/// compense la baisse de l'exposition depuis l'horizon (même clarté à l'écran qu'au coucher), puis s'éteint en
+/// douceur jusqu'à [`HAUTEUR_CIEL_ETEINT_DEG`]. La nuit, la lumière vient de la lune et de la lumière ambiante
+/// « nuit lisible ». Valeur dans [0, 1] ; entrée non finie : 0 sous l'horizon, 1 sinon.
+pub fn intensite_environnement(
+    hauteur_soleil_deg: f32,
+    ev100_camera: f32,
+    reglages: &ReglagesLumiereCycle,
+) -> f32 {
+    if !hauteur_soleil_deg.is_finite() {
+        return 0.0;
+    }
+    if hauteur_soleil_deg >= 0.0 {
+        return 1.0;
+    }
+    let ev_horizon = interpoler(&reglages.exposition, 0.0, |p| p.hauteur_soleil_deg, |p| [p.ev100])
+        .map_or(EV100_SANS_COURBE, |[ev]| ev);
+    let ev_horizon = finie_ou(ev_horizon, EV100_SANS_COURBE).clamp(EV100_MIN, EV100_MAX);
+    let ev = finie_ou(ev100_camera, ev_horizon).clamp(EV100_MIN, EV100_MAX);
+    let compensation = ops::exp2(ev - ev_horizon).min(1.0);
+    (compensation * lisse(HAUTEUR_CIEL_ETEINT_DEG, 0.0, hauteur_soleil_deg)).clamp(0.0, 1.0)
+}
+
 /// Éclairement et couleur d'un astre à `hauteur_deg`, d'éclairement `lux` et de couleur `couleur` hors atmosphère.
 fn astre(reglages: &ReglagesLumiereCycle, hauteur_deg: f32, lux: f32, couleur: [f32; 3]) -> (f32, Color) {
     let lux = finie_ou(lux, 0.0).max(0.0);
@@ -587,6 +618,94 @@ mod tests {
                 [c.red, c.green, c.blue].iter().all(|x| (0.0..=1.0).contains(x)),
                 "{c:?}"
             );
+        }
+    }
+
+    #[test]
+    fn lumiere_du_ciel_compensee_puis_eteinte_sous_l_horizon() {
+        let r = ReglagesLumiereCycle::default();
+        let i = |h: f32| {
+            let l = eclairer(&etat(h, -20.0, 0.0), &r);
+            intensite_environnement(h, l.ev100_nuit_lisible, &r)
+        };
+        // Jour : inchangée.
+        for h in [0.0, 0.1, 10.0, 60.0] {
+            assert_eq!(i(h), 1.0, "{h}");
+        }
+        // Sous l'horizon : la clarté à l'écran (intensité / 2^EV) ne dépasse jamais celle du coucher.
+        let ecran = |h: f32| {
+            let l = eclairer(&etat(h, -20.0, 0.0), &r);
+            i(h) / ops::exp2(l.ev100_nuit_lisible)
+        };
+        let coucher = ecran(0.0);
+        let mut avant = i(0.0);
+        for k in 1..=200 {
+            let h = -k as f32 * 0.05;
+            assert!(ecran(h) <= coucher * 1.0001, "{h} : {} > {coucher}", ecran(h));
+            // Décroissante et sans saut (0,05° ≈ 12 s de jeu).
+            assert!(
+                i(h) <= avant + 1e-6 && avant - i(h) < 0.05,
+                "{h} : {avant} → {}",
+                i(h)
+            );
+            avant = i(h);
+        }
+        assert_eq!(i(HAUTEUR_CIEL_ETEINT_DEG), 0.0);
+        assert_eq!(i(-40.0), 0.0);
+        // Entrées non finies.
+        assert_eq!(intensite_environnement(f32::NAN, 3.0, &r), 0.0);
+        assert!((0.0..=1.0).contains(&intensite_environnement(-2.0, f32::NAN, &r)));
+    }
+
+    /// E6-3 (crépuscule « négatif » d'Aroun à 18 h 30) : sur 24 h, à plusieurs jours de l'année, avec et sans le
+    /// ciel de Bevy, aucune couleur ni éclairement négatif ou NaN, et une exposition sans saut.
+    #[test]
+    fn toute_la_journee_couleurs_finies_et_positives() {
+        let cycle = ReglagesCycle::default();
+        for reglages in [ReglagesLumiereCycle::default(), sans_ciel()] {
+            for jour in [0, 79, 172, 266, 355] {
+                let mut avant: Option<LumiereCycle> = None;
+                for minute in 0..24 * 60 {
+                    let h = HeureDuMonde {
+                        jour,
+                        heure: minute as f32 / 60.0,
+                    };
+                    let l = eclairer(&calculer(&h, &cycle), &reglages);
+                    let ou = format!("jour {jour}, {minute} min : {l:?}");
+                    for astre in [l.soleil, l.lune] {
+                        assert!(astre.lux.is_finite() && astre.lux >= 0.0, "{ou}");
+                        let c = astre.couleur.to_linear();
+                        assert!(
+                            [c.red, c.green, c.blue]
+                                .iter()
+                                .all(|x| x.is_finite() && (0.0..=1.0).contains(x)),
+                            "{ou}"
+                        );
+                    }
+                    let a = l.ambiante_nuit_couleur.to_linear();
+                    assert!(
+                        [a.red, a.green, a.blue]
+                            .iter()
+                            .all(|x| x.is_finite() && *x >= 0.0),
+                        "{ou}"
+                    );
+                    assert!(
+                        l.ambiante_nuit_cd_m2.is_finite() && l.ambiante_nuit_cd_m2 >= 0.0,
+                        "{ou}"
+                    );
+                    assert!((EV100_MIN..=EV100_MAX).contains(&l.ev100), "{ou}");
+                    assert!((EV100_MIN..=EV100_MAX).contains(&l.ev100_nuit_lisible), "{ou}");
+                    let hauteur = calculer(&h, &cycle).soleil.hauteur_deg;
+                    let ciel = intensite_environnement(hauteur, l.ev100_nuit_lisible, &reglages);
+                    assert!((0.0..=1.0).contains(&ciel), "{ou}");
+                    if let Some(a) = avant {
+                        // Le soleil bouge de ≈ 0,25° par minute : pas de saut d'exposition d'une minute à l'autre.
+                        assert!((l.ev100 - a.ev100).abs() < 0.3, "{ou}");
+                        assert!((l.ev100_nuit_lisible - a.ev100_nuit_lisible).abs() < 0.3, "{ou}");
+                    }
+                    avant = Some(l);
+                }
+            }
         }
     }
 }

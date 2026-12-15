@@ -174,7 +174,13 @@ fn synchroniser(
     mut soleils: Soleils,
     lunes: Query<Entity, With<LuneDuCycle>>,
     etoiles: Query<Entity, With<EtoilesDuCycle>>,
-    mut cameras: Query<(Entity, &Vue, Has<NuitLisibleDuCycle>, &mut Exposure)>,
+    mut cameras: Query<(
+        Entity,
+        &Vue,
+        Has<NuitLisibleDuCycle>,
+        &mut Exposure,
+        Option<&mut bevy::light::AtmosphereEnvironmentMapLight>,
+    )>,
 ) {
     if panneau.actif {
         match heure {
@@ -209,7 +215,7 @@ fn synchroniser(
             // Vue 3D seulement : le Plan est orthographique, des quads « à l'infini » n'y ont pas de sens.
             commandes.spawn((EtoilesDuCycle, RenderLayers::layer(COUCHE_3D)));
         }
-        for (entite, vue, marque, _) in &mut cameras {
+        for (entite, vue, marque, _, _) in &mut cameras {
             if *vue == Vue::Perspective && !marque {
                 commandes.entity(entite).insert(NuitLisibleDuCycle);
             }
@@ -233,12 +239,16 @@ fn synchroniser(
     for e in lunes.iter().chain(etoiles.iter()) {
         commandes.entity(e).despawn();
     }
-    for (entite, _, marque, mut exposition) in &mut cameras {
+    for (entite, _, marque, mut exposition, ciel) in &mut cameras {
         if marque {
             commandes
                 .entity(entite)
                 .remove::<(NuitLisibleDuCycle, ExpositionDuCycle, AmbientLight)>();
             *exposition = Exposure::SUNLIGHT;
+            // Le cycle baisse la lumière du ciel sous l'horizon (E6-3) : retour à la valeur de Bevy.
+            if let Some(mut ciel) = ciel {
+                ciel.intensity = 1.0;
+            }
         }
     }
 }

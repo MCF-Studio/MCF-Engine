@@ -236,14 +236,30 @@ pub struct SoleilNuages {
 
 impl SoleilNuages {
     /// Soleil donné par un `DirectionalLight` (la lumière part vers −Z local : le soleil est vers +Z local).
+    /// L'éclairement est éteint sous l'horizon ([`facteur_horizon`]) : un astre couché n'éclaire plus les nuages.
     pub fn depuis_lumiere(lumiere: &DirectionalLight, transformation: &GlobalTransform) -> Self {
         let lin = lumiere.color.to_linear();
+        let direction = transformation.back().as_vec3();
         Self {
-            direction: transformation.back().as_vec3(),
-            eclairement: lumiere.illuminance.max(0.0),
+            direction,
+            eclairement: lumiere.illuminance.max(0.0) * facteur_horizon(direction),
             couleur: Vec3::new(lin.red, lin.green, lin.blue),
         }
     }
+}
+
+/// Part de la lumière d'un astre qui atteint les nuages selon sa hauteur (direction vers l'astre) : 1 au-dessus de
+/// +1°, 0 sous −6°, transition douce entre les deux (les nuages, à 1 ou 3 km, voient encore le soleil un peu sous
+/// l'horizon du sol). E6-3 (2026-12-15) : avant, le soleil du cycle (130 000 lux hors atmosphère, même couché)
+/// éclairait les nuages toute la nuit : nuages blancs sur un ciel noir. Direction non finie ou nulle : 0.
+pub fn facteur_horizon(vers_l_astre: Vec3) -> f32 {
+    let d = vers_l_astre.normalize_or_zero();
+    if d == Vec3::ZERO {
+        return 0.0;
+    }
+    let hauteur_deg = bevy::math::ops::asin(d.y.clamp(-1.0, 1.0)).to_degrees();
+    let t = ((hauteur_deg + 6.0) / 7.0).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Paramètres envoyés aux shaders (même ordre que `ParamsNuages` dans `nuages_commun.wesl`).
@@ -436,10 +452,11 @@ fn mettre_a_jour_params(
     mut params: ResMut<ParamsNuages>,
 ) {
     derive.avancer(&etat, reglages.influence_vent, temps.delta_secs());
+    // La lumière la plus forte après l'horizon : la nuit, la lune plutôt que le soleil couché.
     let soleil = lumieres
         .iter()
-        .max_by(|a, b| a.0.illuminance.total_cmp(&b.0.illuminance))
-        .map(|(l, t)| SoleilNuages::depuis_lumiere(l, t));
+        .map(|(l, t)| SoleilNuages::depuis_lumiere(l, t))
+        .max_by(|a, b| a.eclairement.total_cmp(&b.eclairement));
     *params = calculer_params(&etat, &reglages, &derive, soleil);
 }
 

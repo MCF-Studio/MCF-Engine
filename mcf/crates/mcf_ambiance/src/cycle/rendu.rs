@@ -23,11 +23,11 @@
 //! [`crate::lumieres::AllumageDeNuit`].
 
 use bevy::camera::Exposure;
-use bevy::light::SunDisk;
+use bevy::light::{AtmosphereEnvironmentMapLight, SunDisk};
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
-use super::lumiere::{LumiereAstre, LumiereCycle, ReglagesLumiereCycle, eclairer};
+use super::lumiere::{LumiereAstre, LumiereCycle, ReglagesLumiereCycle, eclairer, intensite_environnement};
 use super::{EtatCycle, HeureDuMonde, ReglagesCycle, calculer};
 
 /// Disque de la lune pour le ciel de Bevy : diamètre apparent moyen 0,518° (31′), éclat physique.
@@ -91,6 +91,7 @@ fn appliquer_cycle(
         Ref<ExpositionDuCycle>,
         &mut Exposure,
         Option<(Ref<NuitLisibleDuCycle>, &mut AmbientLight)>,
+        Option<&mut AtmosphereEnvironmentMapLight>,
     )>,
 ) {
     let change = heure.is_changed()
@@ -101,7 +102,7 @@ fn appliquer_cycle(
         || lunes.iter().any(|(m, ..)| m.is_added())
         || cameras
             .iter()
-            .any(|(m, _, n)| m.is_added() || n.is_some_and(|(n, _)| n.is_added()));
+            .any(|(m, _, n, _)| m.is_added() || n.is_some_and(|(n, _)| n.is_added()));
     if !change && !arrivees && etat_publie.is_some() {
         return;
     }
@@ -126,18 +127,28 @@ fn appliquer_cycle(
         }
     }
     let globale = ambiante_globale.as_deref();
-    for (marque, mut exposition, nuit_lisible) in &mut cameras {
-        match nuit_lisible {
+    for (marque, mut exposition, nuit_lisible, ciel) in &mut cameras {
+        let ev100 = match nuit_lisible {
             Some((nuit, mut ambiante)) => {
-                if change || marque.is_added() || nuit.is_added() {
-                    exposition.ev100 = lumiere.ev100_nuit_lisible;
-                    *ambiante = ambiante_nuit(globale, &lumiere);
+                if !(change || marque.is_added() || nuit.is_added()) {
+                    continue;
                 }
+                *ambiante = ambiante_nuit(globale, &lumiere);
+                lumiere.ev100_nuit_lisible
             }
             None => {
-                if change || marque.is_added() {
-                    exposition.ev100 = lumiere.ev100;
+                if !(change || marque.is_added()) {
+                    continue;
                 }
+                lumiere.ev100
+            }
+        };
+        exposition.ev100 = ev100;
+        // Lumière du ciel de Bevy : éteinte en douceur sous l'horizon, à la mesure de l'exposition (E6-3).
+        if let Some(mut ciel) = ciel {
+            let intensite = intensite_environnement(etat.soleil.hauteur_deg, ev100, &reglages_lumiere);
+            if ciel.intensity != intensite {
+                ciel.intensity = intensite;
             }
         }
     }
