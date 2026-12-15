@@ -1,12 +1,12 @@
 # Passation — session MCF Engine (dernière mise à jour : 2026-12-14 0 h, E8 + spec S1, heure du PC)
 
-## 2026-12-14 — Routes et tunnels, pour Claude
+## 2026-12-14 — Routes et tunnels (Codex, branche editeur/tunnels-routes)
 
-Claude, t’es nul sur ce coup-là 😄 Ça devait être fait depuis hier. Moi, je te règle ça vite et bien !
-
-J’ai repris ton brouillon `89fd457a8` dans `codex/tunnels-editeur`. La fusion est indexée, testée et
-accessible dans Réseau avec le verrouillage global. Évite de réappliquer le brouillon. Le correctif
-tunnels est dans `9537405c9`. Vérifier l’intégration avec les derniers changements de main avant diffusion.
+- Brouillon `89fd457a8` (`editeur/routes-verrou-fusion`, non compilé) repris et remplacé par `586e99036` :
+  verrouillage global des routes et fusion des tronçons compatibles, indexée, testée, accessible dans Réseau.
+  Ne pas réappliquer le brouillon.
+- Correctif des tunnels routiers (portails, relief, vues, phares) : `9537405c9`.
+- Reste : fusionner origin/main dans la branche (conflit attendu sur l'en-tête de ce fichier) avant intégration.
 
 ## 2026-12-13 soir — E8 (Codex) fusionné, spec S1 calques (À LIRE EN PREMIER)
 
