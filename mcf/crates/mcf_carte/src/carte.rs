@@ -1366,6 +1366,15 @@ impl Carte {
         if !v.pinceaux.tous().iter().all(|p| dedans(p.centre)) {
             return Err("végétation : pinceau hors de la carte".into());
         }
+        for (id, b) in &v.biomes {
+            if let Some(boite) = b.densite.boite() {
+                // Une tuile déborde d'au plus une cellule (64 m) : son centre doit être dans la carte.
+                let c = boite.agrandie(-mcf_vegetation::TAILLE_CELLULE_M / 2.0);
+                if !(dedans(c.min) && dedans(c.max)) {
+                    return Err(format!("végétation : biome {id} peint hors de la carte"));
+                }
+            }
+        }
         Ok(())
     }
 
