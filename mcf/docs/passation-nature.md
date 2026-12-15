@@ -34,6 +34,9 @@ ombres portées des feuilles sur elles-mêmes (variante `sans_ombre` à comparer
 3. Build release remote, essai sur la copie de carte : chêne de près, 3 variantes feuillage (défaut 0,4 ;
    `0.6` ; `0.4,sans_ombre`) → choisir, retirer le réglage d'essai ; forêt (sol forest_ground), désert, sommet
    enneigé. Captures `_v2` + planche avant / après dans `I:\Aa_MCF_Studio\orchestre\captures\nature-n1-2026-12-15\`.
+   Client du pont prêt (hors git) : `python -I I:\cargo-cibles\nature-dev\essai_n2.py` (`etat`, `cam`, `cap NOM`,
+   `cmd '{json}'`, `mesure N`, `scenario X1 Z1 X2 Z2 X3 Z3 ALT_MAX` = toutes les captures `_v2` + mesure).
+   P1 forêt N1 = (−870, −1140) ; P2, P3 et altitude max : lire `etat` d'abord.
 4. Rebase + `git push origin HEAD:main`, compte rendu à Boss, « créneau rendu ».
 Reste N2 non fait : couche d'herbe du biome visible de près (strate herbe à 900/ha seulement : à juger à l'écran ;
 vraie herbe dense = V5 GPU). Alpha des feuilles au loin (mipmaps) non traité.
