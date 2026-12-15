@@ -43,7 +43,9 @@ Carte : une **copie** de la carte de test dans le bac à sable de la session, ja
    `nature {biome: "montagne", centre: P3, rayon_m: 300}`, `camera` vers P3, `capture 3d`.
 7. Mesure : `etat` 10 fois (une par seconde) vue 3D sur la forêt, aperçu actif → `image_ms` brut (min, médiane,
    max) ; images/s = 1000 / image_ms. **Le pont ne donne pas le temps GPU** : le dire tel quel dans le compte rendu
-   (pas de mesure GPU sans un outil en plus).
+   (pas de mesure GPU sans un outil en plus). Boss (15/12) : OK ainsi ; si c'est rapide pendant le créneau,
+   exposer le temps GPU par passe au pont (`RenderDiagnosticsPlugin`, lecture déjà faite dans
+   `mcf_bench/src/metrics.rs`, à réutiliser), sinon le noter comme suite.
 8. Fermer l'éditeur par son PID, sans enregistrer.
 Hors Nature : neige dans le jeu (`mcf_monde` revetement.rs) → Engine, après E3.
 
