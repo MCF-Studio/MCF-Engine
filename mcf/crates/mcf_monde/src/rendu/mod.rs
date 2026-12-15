@@ -27,7 +27,9 @@ pub use maillage::{
     morceaux_terrain, recentrer, rect_morceau, tangente, tangente_sol, tangentes_par_uv, teinte_terrain,
 };
 pub use mipmaps_modeles::{DossiersModeles, McfMipmapsModelesPlugin, MipmapsModeles};
-pub use revetement::{McfRevetementPlugin, ReglagesRevetement, RevetementJeu, mipmaps, tampon_routes};
+pub use revetement::{
+    McfRevetementPlugin, ReglagesRevetement, RevetementJeu, mipmaps, mipmaps_decoupe, tampon_routes,
+};
 pub use terrain::{
     EmpriseTerrain, McfTerrainPlugin, MorceauGrossier, Oeil, PORTEE_FIN_M, SourceTerrain, TUILES_PAR_IMAGE,
     TerrainRendu, TerrainSet, TuileFine, VueTerrain, portee_grossier,

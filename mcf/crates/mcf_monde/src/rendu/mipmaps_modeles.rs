@@ -12,10 +12,15 @@
 //! - marque modifiés les matériaux qui utilisent l'image (`StandardMaterial` et matériau météo), pour que leur
 //!   groupe de liaison prenne la nouvelle texture.
 //!
+//! Texture de couleur d'un matériau à découpe alpha (`AlphaMode::Mask` : feuillage, grillage) : chaîne
+//! [`super::mipmaps_decoupe`] (couverture alpha conservée, couleur moyennée avec l'alpha pour poids ; N3-1, forêt
+//! sombre et creuse de loin). Le matériau peut arriver après l'image (fichier d'image externe chargé avant le `.glb`) :
+//! une image faite sans seuil puis prise par un matériau à découpe est refaite depuis son niveau 0.
+//!
 //! Formats traités : RGBA 8 bits (sRGB ou linéaire), ce que donnent les PNG et JPEG des `.glb`. Un autre format est
 //! compté dans [`MipmapsModeles::nb_ignorees`] et laissé tel quel.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use bevy::{
     image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
@@ -25,7 +30,7 @@ use bevy::{
 };
 use mcf_meteo::MateriauMeteo;
 
-use super::mipmaps;
+use super::{mipmaps, mipmaps_decoupe};
 
 /// Mipmaps des textures des modèles chargés depuis les dossiers de [`DossiersModeles`]. [`super::McfBatiPlugin`]
 /// l'ajoute et tient les dossiers à jour d'après [`super::ReglagesBati`] ; un autre hôte (éditeur) pose lui-même
@@ -45,14 +50,28 @@ impl Plugin for McfMipmapsModelesPlugin {
 #[derive(Resource, Debug, Clone, Default, PartialEq)]
 pub struct DossiersModeles(pub Vec<String>);
 
-/// Image en cours de traitement : identifiant, taille au lancement, chaîne de mipmaps calculée en tâche de fond.
-type Tache = (AssetId<Image>, (u32, u32), Task<Option<(Vec<u8>, u32)>>);
+/// Image en cours de traitement.
+struct Tache {
+    id: AssetId<Image>,
+    /// Taille au lancement.
+    taille: (u32, u32),
+    /// Nombre de niveaux de l'image au lancement (1 pour une image neuve, plus pour une chaîne refaite).
+    niveaux: u32,
+    /// Seuil de découpe alpha, si la chaîne le conserve.
+    decoupe: Option<f32>,
+    /// Chaîne de mipmaps calculée en tâche de fond.
+    calcul: Task<Option<(Vec<u8>, u32)>>,
+}
 
 /// État des mipmaps des modèles (diagnostic : voir_monde, essais).
 #[derive(Resource, Default)]
 pub struct MipmapsModeles {
     taches: Vec<Tache>,
+    /// Images dont la chaîne est faite (ou en cours) sans seuil de découpe : refaites si un matériau à découpe les
+    /// prend ensuite.
+    sans_decoupe: HashSet<AssetId<Image>>,
     nb_faites: usize,
+    nb_decoupe: usize,
     nb_ignorees: usize,
 }
 
@@ -62,14 +81,62 @@ impl MipmapsModeles {
         self.taches.len()
     }
 
-    /// Images qui ont reçu leurs mipmaps.
+    /// Chaînes posées dans les images (une image refaite avec son seuil de découpe compte deux fois).
     pub fn nb_faites(&self) -> usize {
         self.nb_faites
+    }
+
+    /// Chaînes faites avec la couverture alpha conservée (textures de matériaux à découpe), comprises dans
+    /// [`Self::nb_faites`].
+    pub fn nb_decoupe(&self) -> usize {
+        self.nb_decoupe
     }
 
     /// Images laissées sans mipmaps (format autre que RGBA 8 bits).
     pub fn nb_ignorees(&self) -> usize {
         self.nb_ignorees
+    }
+
+    /// Lance le calcul de la chaîne de `image` depuis son niveau 0 ; une tâche déjà en cours pour elle est abandonnée.
+    fn lancer(&mut self, id: AssetId<Image>, image: &Image, decoupe: Option<f32>) {
+        self.taches.retain(|t| t.id != id);
+        let srgb = match image.texture_descriptor.format {
+            TextureFormat::Rgba8UnormSrgb => true,
+            TextureFormat::Rgba8Unorm => false,
+            _ => {
+                self.nb_ignorees += 1;
+                self.sans_decoupe.remove(&id);
+                return;
+            }
+        };
+        let (l, h) = (image.width(), image.height());
+        // Niveau 0 = début des données, chaîne déjà faite ou non.
+        let Some(niveau_0) = image
+            .data
+            .as_ref()
+            .and_then(|d| d.get(..l as usize * h as usize * 4))
+            .map(<[u8]>::to_vec)
+        else {
+            return;
+        };
+        let calcul = AsyncComputeTaskPool::get().spawn(async move {
+            match decoupe {
+                Some(seuil) => mipmaps_decoupe(&niveau_0, l, h, srgb, seuil),
+                None => mipmaps(&niveau_0, l, h, srgb),
+            }
+        });
+        if decoupe.is_some() {
+            self.sans_decoupe.remove(&id);
+        } else {
+            self.sans_decoupe.insert(id);
+        }
+        self.taches.push(Tache {
+            id,
+            taille: (l, h),
+            niveaux: image.texture_descriptor.mip_level_count,
+            decoupe,
+            calcul,
+        });
     }
 }
 
@@ -105,44 +172,75 @@ pub fn trilineaire(s: &ImageSampler) -> ImageSampler {
     ImageSampler::Descriptor(d)
 }
 
-/// Lance le calcul des mipmaps des textures de modèles nouvellement chargées.
+/// Texture de couleur et seuil d'un matériau à découpe alpha.
+fn decoupe(m: &StandardMaterial) -> Option<(AssetId<Image>, f32)> {
+    match (m.alpha_mode, &m.base_color_texture) {
+        (AlphaMode::Mask(seuil), Some(t)) => Some((t.id(), seuil)),
+        _ => None,
+    }
+}
+
+/// Seuil de découpe de chaque texture de couleur des matériaux à découpe (`StandardMaterial` et matériau météo).
+fn seuils_decoupe<'a>(materiaux: impl Iterator<Item = &'a StandardMaterial>) -> HashMap<AssetId<Image>, f32> {
+    materiaux.filter_map(decoupe).collect()
+}
+
+/// Lance le calcul des mipmaps des textures de modèles nouvellement chargées, et refait celles qu'un matériau à
+/// découpe vient de prendre.
 fn lancer(
-    mut evenements: MessageReader<AssetEvent<Image>>,
+    mut ev_images: MessageReader<AssetEvent<Image>>,
+    mut ev_materiaux: MessageReader<AssetEvent<StandardMaterial>>,
     assets: Res<AssetServer>,
     dossiers: Res<DossiersModeles>,
     images: Res<Assets<Image>>,
+    standards: Res<Assets<StandardMaterial>>,
+    meteo: Option<Res<Assets<MateriauMeteo>>>,
     mut etat: ResMut<MipmapsModeles>,
 ) {
-    for ev in evenements.read() {
-        let AssetEvent::Added { id } = ev else {
-            continue;
-        };
-        let Some(chemin) = assets.get_path(*id) else {
+    let nouvelles: Vec<AssetId<Image>> = ev_images
+        .read()
+        .filter_map(|ev| match ev {
+            AssetEvent::Added { id } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    let materiaux_changes = ev_materiaux
+        .read()
+        .any(|ev| matches!(ev, AssetEvent::Added { .. } | AssetEvent::Modified { .. }));
+    if nouvelles.is_empty() && !(materiaux_changes && !etat.sans_decoupe.is_empty()) {
+        return;
+    }
+    let seuils = seuils_decoupe(
+        standards
+            .iter()
+            .map(|(_, m)| m)
+            .chain(meteo.iter().flat_map(|a| a.iter().map(|(_, m)| &m.base))),
+    );
+    for id in nouvelles {
+        let Some(chemin) = assets.get_path(id) else {
             continue;
         };
         if !texture_de_modele(&chemin, &dossiers.0) {
             continue;
         }
-        let Some(image) = images.get(*id) else {
+        let Some(image) = images.get(id) else {
             continue;
         };
         if image.texture_descriptor.mip_level_count != 1 {
             continue;
         }
-        let srgb = match image.texture_descriptor.format {
-            TextureFormat::Rgba8UnormSrgb => true,
-            TextureFormat::Rgba8Unorm => false,
-            _ => {
-                etat.nb_ignorees += 1;
-                continue;
-            }
-        };
-        let Some(data) = image.data.clone() else {
-            continue;
-        };
-        let (l, h) = (image.width(), image.height());
-        let tache = AsyncComputeTaskPool::get().spawn(async move { mipmaps(&data, l, h, srgb) });
-        etat.taches.push((*id, (l, h), tache));
+        etat.lancer(id, image, seuils.get(&id).copied());
+    }
+    // Image faite sans seuil, prise ensuite par un matériau à découpe : chaîne refaite depuis le niveau 0.
+    let a_refaire: Vec<(AssetId<Image>, f32)> = etat
+        .sans_decoupe
+        .iter()
+        .filter_map(|id| seuils.get(id).map(|s| (*id, *s)))
+        .collect();
+    for (id, seuil) in a_refaire {
+        if let Some(image) = images.get(id) {
+            etat.lancer(id, image, Some(seuil));
+        }
     }
 }
 
@@ -170,20 +268,22 @@ fn appliquer(
         return;
     }
     let mut faites = HashSet::new();
-    etat.taches.retain_mut(|(id, taille, tache)| {
-        let Some(resultat) = check_ready(tache) else {
+    let mut decoupees = 0;
+    etat.taches.retain_mut(|t| {
+        let Some(resultat) = check_ready(&mut t.calcul) else {
             return true;
         };
         if let Some((chaine, niveaux)) = resultat
-            && let Some(mut image) = images.get_mut(*id)
+            && let Some(mut image) = images.get_mut(t.id)
             // Image remplacée pendant le calcul (rechargement) : la chaîne ne correspond plus.
-            && image.texture_descriptor.mip_level_count == 1
-            && (image.width(), image.height()) == *taille
+            && image.texture_descriptor.mip_level_count == t.niveaux
+            && (image.width(), image.height()) == t.taille
         {
             image.data = Some(chaine);
             image.texture_descriptor.mip_level_count = niveaux;
             image.sampler = trilineaire(&image.sampler);
-            faites.insert(*id);
+            faites.insert(t.id);
+            decoupees += usize::from(t.decoupe.is_some());
         }
         false
     });
@@ -191,10 +291,12 @@ fn appliquer(
         return;
     }
     etat.nb_faites += faites.len();
+    etat.nb_decoupe += decoupees;
     info!(
-        "mipmaps : {} texture(s) de modèles de plus ({} en tout, {} en cours, {} ignorée(s))",
+        "mipmaps : {} texture(s) de modèles de plus ({} en tout dont {} à découpe alpha, {} en cours, {} ignorée(s))",
         faites.len(),
         etat.nb_faites,
+        etat.nb_decoupe,
         etat.taches.len(),
         etat.nb_ignorees
     );
@@ -291,5 +393,29 @@ mod tests {
         assert!(utilise(&m, &HashSet::from([a.id()])));
         assert!(!utilise(&m, &HashSet::from([b.id()])));
         assert!(!utilise(&StandardMaterial::default(), &HashSet::from([a.id()])));
+    }
+
+    #[test]
+    fn seule_la_couleur_d_un_materiau_a_decoupe_a_un_seuil() {
+        let mut images = Assets::<Image>::default();
+        let feuille = images.add(Image::default());
+        let normale = images.add(Image::default());
+        let ecorce = images.add(Image::default());
+        let feuillage = StandardMaterial {
+            base_color_texture: Some(feuille.clone()),
+            normal_map_texture: Some(normale.clone()),
+            alpha_mode: AlphaMode::Mask(0.4),
+            double_sided: true,
+            ..default()
+        };
+        let tronc = StandardMaterial {
+            base_color_texture: Some(ecorce.clone()),
+            ..default()
+        };
+        let seuils = seuils_decoupe([&feuillage, &tronc].into_iter());
+        assert_eq!(seuils.get(&feuille.id()), Some(&0.4));
+        assert!(!seuils.contains_key(&normale.id()), "normale : moyenne simple");
+        assert!(!seuils.contains_key(&ecorce.id()), "matériau opaque");
+        assert_eq!(seuils.len(), 1);
     }
 }
