@@ -356,28 +356,9 @@ fn apercu(
 /// Part de la lumière diffuse qui traverse une feuille (`StandardMaterial::diffuse_transmission`). Une carte de
 /// feuillage vue par en dessous (face arrière) reçoit sinon seulement la lumière ambiante : couronne presque noire
 /// (mesure N1 : feuillage ≈ 3 fois moins éclairé que le sol, albédo compris). 0,4 : la face au soleil reste la plus
-/// claire (au-delà de 0,5, c'est l'inverse, voir la doc de Bevy).
+/// claire (au-delà de 0,5, c'est l'inverse, voir la doc de Bevy). Essai N2 du 15/12 (chêne de près, même vue) :
+/// couronne RVB moyenne 30 / 37 / 13 à 0,4 ; 27 / 33 / 12 à 0,6 ; 28 / 35 / 14 à 0,4 sans ombre reçue → 0,4 avec ombres.
 const TRANSMISSION_FEUILLAGE: f32 = 0.4;
-
-/// Réglage d'essai du feuillage (consigne N2, à retirer après le choix) : `MCF_ESSAI_FEUILLAGE` =
-/// `<transmission>` ou `<transmission>,sans_ombre` (les feuilles ne reçoivent plus d'ombre portée). Lu une fois.
-fn reglage_feuillage() -> (f32, bool) {
-    static REGLAGE: std::sync::OnceLock<(f32, bool)> = std::sync::OnceLock::new();
-    *REGLAGE.get_or_init(|| {
-        let Ok(v) = std::env::var("MCF_ESSAI_FEUILLAGE") else {
-            return (TRANSMISSION_FEUILLAGE, false);
-        };
-        let mut parties = v.split(',');
-        let t = parties
-            .next()
-            .and_then(|t| t.trim().parse::<f32>().ok())
-            .filter(|t| t.is_finite())
-            .map_or(TRANSMISSION_FEUILLAGE, |t| t.clamp(0.0, 1.0));
-        let sans_ombre = parties.any(|p| p.trim() == "sans_ombre");
-        info!("essai feuillage : transmission {t}, sans ombre reçue : {sans_ombre}");
-        (t, sans_ombre)
-    })
-}
 
 /// Feuillage : un matériau à découpe alpha et double face (cartes de feuilles, brins d'herbe) laisse passer une part
 /// de la lumière. Le matériau d'un glTF est partagé par toutes ses instances : il n'est modifié qu'une fois. Les deux
@@ -385,40 +366,28 @@ fn reglage_feuillage() -> (f32, bool) {
 /// `mcf_meteo`, qui copie le `StandardMaterial` à la conversion).
 fn preparer_feuillage(
     pret: On<WorldInstanceReady>,
-    mut commands: Commands,
     enfants: Query<&Children>,
     standards: Query<&MeshMaterial3d<StandardMaterial>>,
     meteos: Query<&MeshMaterial3d<mcf_meteo::MateriauMeteo>>,
     mut mats_std: ResMut<Assets<StandardMaterial>>,
     mut mats_meteo: ResMut<Assets<mcf_meteo::MateriauMeteo>>,
 ) {
-    let (transmission, sans_ombre) = reglage_feuillage();
     for e in enfants.iter_descendants(pret.event_target()) {
-        let mut feuillage = false;
         if let Ok(m) = standards.get(e)
             && let Some(base) = mats_std.get(&m.0)
             && est_feuillage(base)
+            && base.diffuse_transmission != TRANSMISSION_FEUILLAGE
+            && let Some(mut base) = mats_std.get_mut(&m.0)
         {
-            feuillage = true;
-            if base.diffuse_transmission != transmission
-                && let Some(mut base) = mats_std.get_mut(&m.0)
-            {
-                base.diffuse_transmission = transmission;
-            }
+            base.diffuse_transmission = TRANSMISSION_FEUILLAGE;
         }
         if let Ok(m) = meteos.get(e)
             && let Some(mat) = mats_meteo.get(&m.0)
             && est_feuillage(&mat.base)
+            && mat.base.diffuse_transmission != TRANSMISSION_FEUILLAGE
+            && let Some(mut mat) = mats_meteo.get_mut(&m.0)
         {
-            feuillage = true;
-            if mat.base.diffuse_transmission != transmission
-                && let Some(mut mat) = mats_meteo.get_mut(&m.0)
-            {
-                mat.base.diffuse_transmission = transmission;
-            }
-        }
-        if feuillage && sans_ombre {
-            commands.entity(e).insert(bevy::light::NotShadowReceiver);
+            mat.base.diffuse_transmission = TRANSMISSION_FEUILLAGE;
         }
     }
 }

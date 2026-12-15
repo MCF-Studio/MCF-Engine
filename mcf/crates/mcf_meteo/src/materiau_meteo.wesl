@@ -741,7 +741,9 @@ fn fragment(
     let couche_meteo = meteo.neige * expose * smoothstep(0.35, 0.8, vers_ciel);
     var couche_altitude = 0.0;
     if (meteo.neige_altitude.w > 0.5) {
-        let ny = max(n.y, 0.001);
+        // Pente du relief (normale géométrique), pas `n` : la carte de normales du sol faisait passer le seuil de
+        // pente d'un texel à l'autre (bord de neige en hachures, essai N2 du 15/12).
+        let ny = max(normalize(pbr_input.world_normal).y, 0.001);
         let pente = sqrt(max(1.0 - ny * ny, 0.0)) / ny; // tangente de la pente
         let a = meteo.neige_altitude;
         couche_altitude = smoothstep(a.x, a.x + a.y, p.y) * (1.0 - smoothstep(a.z * 0.75, a.z, pente)) * expose;
