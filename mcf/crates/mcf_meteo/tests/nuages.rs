@@ -1,5 +1,7 @@
 //! Tests de la partie CPU des nuages volumétriques : dérive bouclée, paramètres envoyés au GPU, soleil, taille de
 //! la marche. Le rendu lui-même est vérifié par captures (voir `mcf/docs/meteo.md`).
+// `perspective_infinite_reverse_rh` (glam, déprécié) : même matrice que la caméra de Bevy, gardée pour la référence f64.
+#![allow(deprecated)]
 #![cfg(feature = "rendu")]
 
 use bevy::prelude::*;
@@ -334,7 +336,8 @@ fn direction_des_rayons_precise_loin_de_l_origine() {
 
     let rotation_f64 = DQuat::from_euler(EulerRot::YXZ, f64::from(lacet), f64::from(tangage), 0.0);
     let view_from_clip_f64 =
-        DMat4::perspective_infinite_reverse_rh(FRAC_PI_4, f64::from(largeur) / f64::from(hauteur), 0.1).inverse();
+        DMat4::perspective_infinite_reverse_rh(FRAC_PI_4, f64::from(largeur) / f64::from(hauteur), 0.1)
+            .inverse();
     let angle_pixel = FRAC_PI_4 / f64::from(hauteur);
 
     let (mut pire_ancien, mut pire_nouveau) = (0.0_f64, 0.0_f64);
@@ -350,7 +353,8 @@ fn direction_des_rayons_precise_loin_de_l_origine() {
             let ancien = (monde.truncate() / monde.w - position).normalize();
             // Calcul des shaders : direction dans la vue, tournée par la rotation seule.
             let vue = view_from_clip * clip;
-            let nouveau = (Mat3::from_mat4(world_from_view) * (vue.truncate() / vue.w).normalize()).normalize();
+            let nouveau =
+                (Mat3::from_mat4(world_from_view) * (vue.truncate() / vue.w).normalize()).normalize();
 
             let vue_f64 = view_from_clip_f64 * DVec4::new(f64::from(ndc.x), f64::from(ndc.y), 1.0, 1.0);
             let reference = (rotation_f64 * (vue_f64.truncate() / vue_f64.w)).normalize();

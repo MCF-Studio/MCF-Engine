@@ -5,6 +5,8 @@
 //! image à l'autre quand la caméra tourne. Les shaders de particules de `mcf_meteo` projettent donc la différence
 //! « point − caméra » (exacte entre deux `f32` voisins), tournée par la rotation de la vue seule
 //! (`vue_depuis_relatif`). Ces tests gardent ce choix et mesurent le gain, sans GPU.
+// `perspective_infinite_reverse_rh` (glam, déprécié) : même matrice que la caméra de Bevy, gardée pour la référence f64.
+#![allow(deprecated)]
 
 use bevy::math::{DMat3, DVec3};
 use bevy::prelude::*;
@@ -17,8 +19,14 @@ fn particules_projetees_relativement_a_la_camera() {
         ("eclaboussures.wesl", include_str!("../src/eclaboussures.wesl")),
         ("embruns.wesl", include_str!("../src/embruns.wesl")),
     ] {
+        // Lignes de code seulement : le commentaire de `vue_depuis_relatif` cite la forme interdite.
+        let code = source
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
         assert!(
-            !source.contains("view.clip_from_world *"),
+            !code.contains("view.clip_from_world *"),
             "{nom} : projeter la position relative à la caméra (`vue_depuis_relatif`), pas une position monde"
         );
         assert!(source.contains("fn vue_depuis_relatif"), "{nom}");
@@ -58,7 +66,12 @@ fn projection_relative_a_la_camera_precise_loin_de_l_origine() {
     let mut precedent: Vec<Option<(DVec3, DVec3)>> = vec![None; points.len()];
     let (mut saut_bevy, mut saut_relatif, mut pire_relatif, mut mesures) = (0.0_f64, 0.0_f64, 0.0_f64, 0u32);
     for image in 0..60 {
-        let rotation = Quat::from_euler(EulerRot::YXZ, lacet + (0.2_f32 * image as f32).to_radians(), tangage, 0.0);
+        let rotation = Quat::from_euler(
+            EulerRot::YXZ,
+            lacet + (0.2_f32 * image as f32).to_radians(),
+            tangage,
+            0.0,
+        );
         let world_from_view = Mat4::from_rotation_translation(rotation, position);
         // Mêmes opérations que `prepare_view_uniforms` de Bevy.
         let view_from_world = world_from_view.inverse();
@@ -69,7 +82,9 @@ fn projection_relative_a_la_camera_precise_loin_de_l_origine() {
         for (i, point) in points.iter().enumerate() {
             let vue = rotation_vue_f64 * (point.as_dvec3() - position.as_dvec3());
             let reference = ecran(focale / aspect * vue.x / -vue.z, focale * vue.y / -vue.z);
-            if vue.z > -0.2 || reference.x.abs() > f64::from(largeur) / 2.0 || reference.y.abs() > f64::from(hauteur) / 2.0
+            if vue.z > -0.2
+                || reference.x.abs() > f64::from(largeur) / 2.0
+                || reference.y.abs() > f64::from(hauteur) / 2.0
             {
                 precedent[i] = None;
                 continue;
