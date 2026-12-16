@@ -10,8 +10,14 @@ fn gauche(g: &GeoGrotte, i: usize) -> Vec3 {
     Vec3::new((b[1] - a[1]) as f32, 0., (a[0] - b[0]) as f32).normalize_or_zero()
 }
 
-fn centre(g: &GeoGrotte, i: usize) -> Vec3 {
-    Vec3::new(g.axe[i][0] as f32, g.sols[i] as f32, g.axe[i][1] as f32)
+/// Point `i` de l'axe, relatif à `origine` (m, coordonnées monde `[x, y, z]`) : la différence est faite en `f64`,
+/// avant le passage en `f32` (`docs/origine-rendu.md`). Origine nulle : coordonnées monde, comme avant.
+fn centre(g: &GeoGrotte, i: usize, origine: [f64; 3]) -> Vec3 {
+    Vec3::new(
+        (g.axe[i][0] - origine[0]) as f32,
+        (g.sols[i] - origine[1]) as f32,
+        (g.axe[i][1] - origine[2]) as f32,
+    )
 }
 
 /// Demi-espace intérieur du côté négatif. Origine locale pour les cartes de plusieurs km.
@@ -114,18 +120,20 @@ impl Tranche {
     }
 }
 
-/// Ne construit les plans que pour les tronçons proches du morceau de terrain.
+/// Ne construit les plans que pour les tronçons proches du morceau de terrain. `min`, `max` et les plans rendus sont
+/// relatifs à `origine` (m, coordonnées monde) ; origine nulle : coordonnées monde.
 pub(super) fn tranches<'a>(
     grottes: impl Iterator<Item = &'a GeoGrotte>,
     min: Vec3,
     max: Vec3,
+    origine: [f64; 3],
 ) -> Vec<Tranche> {
     let mut resultat = Vec::new();
     for g in grottes.filter(|g| g.genre == GenreSouterrain::Tunnel) {
         let w = g.demi_largeur as f32;
         let h = g.hauteur as f32;
         for i in 1..g.axe.len() {
-            let (a, b) = (centre(g, i - 1), centre(g, i));
+            let (a, b) = (centre(g, i - 1, origine), centre(g, i, origine));
             let (l, r) = (gauche(g, i - 1), gauche(g, i));
             let marge = l.abs().max(r.abs()) * w + Vec3::splat(0.03);
             let mut tranche = Tranche {
@@ -206,7 +214,7 @@ pub(super) fn decouper(tri: [Vec3; 3], tranches: &[Tranche]) -> Option<Vec<Vec<V
 pub fn oeil_promenade(d: &mcf_carte::Derive, cible: Vec3, oeil: Vec3) -> Vec3 {
     let rayon = oeil - cible;
     let mut limite = 1.;
-    for t in tranches(d.grottes.values(), cible.min(oeil), cible.max(oeil)) {
+    for t in tranches(d.grottes.values(), cible.min(oeil), cible.max(oeil), [0.0; 3]) {
         t.obstacle(cible, rayon, &mut limite);
     }
     if limite < 1. {
