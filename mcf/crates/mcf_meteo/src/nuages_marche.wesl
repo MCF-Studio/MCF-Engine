@@ -113,6 +113,21 @@ fn monde_depuis_ndc(ndc: vec3<f32>) -> vec3<f32> {
     return w.xyz / w.w;
 }
 
+// Gigue de départ de la marche, attachée à la DIRECTION du rayon (C-2026-12-16-E3) : cellule d'une grille
+// octaédrique du ciel, d'environ un pixel à cette focale. Une gigue liée au pixel de l'écran (ancienne version)
+// restait fixe à l'écran quand la caméra tourne : chaque direction du ciel changeait de point de départ et les
+// nuages « bougeaient » en rotation pure. Ici, une même direction garde la même gigue.
+fn gigue_direction(dir: vec3<f32>, taille_y: f32) -> f32 {
+    var o = dir.xz / (abs(dir.x) + abs(dir.y) + abs(dir.z));
+    if dir.y < 0.0 {
+        o = (1.0 - abs(o.yx)) * select(vec2(-1.0), vec2(1.0), o >= vec2(0.0));
+    }
+    // Pixels par unité octaédrique : ≈ (π/2) / angle d'un pixel = 0,785 × cot(fov/2) × hauteur.
+    let cellules = max(0.785 * view.clip_from_view[1][1] * taille_y, 1.0);
+    let c = floor((o * 0.5 + 0.5) * cellules);
+    return fract(52.9829189 * fract(dot(c, vec2(0.06711056, 0.00583715))));
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn marcher(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= textureDimensions(sortie)) {
@@ -142,7 +157,7 @@ fn marcher(@builtin(global_invocation_id) id: vec3<u32>) {
     if prof > 0.0 {
         distance_scene = length(monde_depuis_ndc(vec3(ndc, prof)) - camera);
     }
-    let gigue = fract(52.9829189 * fract(dot(vec2<f32>(pixel), vec2(0.06711056, 0.00583715))));
+    let gigue = gigue_direction(dir, f32(taille.y));
     var loin = 0.0;
     let nuages = marcher_rayon(camera, dir, distance_scene, gigue, &loin);
     ecrire(id.xy, vec4(nuages.rgb * view.exposure, nuages.a), loin);

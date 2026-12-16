@@ -73,6 +73,7 @@ pub struct MipmapsModeles {
     nb_faites: usize,
     nb_decoupe: usize,
     nb_ignorees: usize,
+    nb_sans_donnees: usize,
 }
 
 impl MipmapsModeles {
@@ -97,6 +98,12 @@ impl MipmapsModeles {
         self.nb_ignorees
     }
 
+    /// Images laissées sans mipmaps parce que leurs données ne sont plus en mémoire principale (image chargée pour
+    /// le GPU seulement). Avertissement au chargement (C-2026-12-16-E3 : ce cas était silencieux).
+    pub fn nb_sans_donnees(&self) -> usize {
+        self.nb_sans_donnees
+    }
+
     /// Lance le calcul de la chaîne de `image` depuis son niveau 0 ; une tâche déjà en cours pour elle est abandonnée.
     fn lancer(&mut self, id: AssetId<Image>, image: &Image, decoupe: Option<f32>) {
         self.taches.retain(|t| t.id != id);
@@ -117,6 +124,10 @@ impl MipmapsModeles {
             .and_then(|d| d.get(..l as usize * h as usize * 4))
             .map(<[u8]>::to_vec)
         else {
+            self.nb_sans_donnees += 1;
+            warn!(
+                "mipmaps des modèles : image {id:?} sans données en mémoire principale, laissée sans mipmaps"
+            );
             return;
         };
         let calcul = AsyncComputeTaskPool::get().spawn(async move {
