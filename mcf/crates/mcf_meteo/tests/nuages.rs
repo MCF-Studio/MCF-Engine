@@ -294,3 +294,77 @@ fn msaa_garde_sur_la_camera_des_nuages() {
     );
     assert!(usages.contains(bevy::render::render_resource::TextureUsages::TEXTURE_BINDING));
 }
+
+/// C-2026-12-16-R3 : la direction d'un rayon des nuages se calcule dans le repère de la vue, jamais par
+/// `world_from_clip` moins la position de la caméra. Le point du plan proche est à 0,1 m de la caméra : à 11 km de
+/// l'origine du monde, un `f32` n'a plus la précision pour cette différence (nuages en pavés qui tremblaient dès que
+/// la caméra bougeait). Mêmes formules que `direction_monde` de `nuages_marche.wesl` et de
+/// `nuages_reconstruction.wesl`, comparées à une référence en `f64`.
+#[test]
+fn direction_des_rayons_precise_loin_de_l_origine() {
+    use bevy::math::{DMat4, DQuat, DVec4};
+    use std::f64::consts::FRAC_PI_4;
+
+    // Garde sur les shaders eux-mêmes : plus aucun passage par la matrice monde ← clip.
+    for (nom, source) in [
+        ("nuages_marche.wesl", include_str!("../src/nuages_marche.wesl")),
+        (
+            "nuages_reconstruction.wesl",
+            include_str!("../src/nuages_reconstruction.wesl"),
+        ),
+    ] {
+        assert!(
+            !source.contains("view.world_from_clip"),
+            "{nom} : direction à calculer dans le repère de la vue (`direction_monde`)"
+        );
+        assert!(source.contains("fn direction_monde"), "{nom}");
+    }
+
+    // Caméra du jeu à l'endroit des captures : 11 km de l'origine, plan proche 0,1 m, focale par défaut, cible des
+    // nuages en demi résolution.
+    let position = Vec3::new(-11_110.0, 30.0, 8_349.0);
+    let (lacet, tangage) = (20.0_f32.to_radians(), 12.0_f32.to_radians());
+    let (largeur, hauteur) = (808.0_f32, 470.0_f32);
+    let rotation = Quat::from_euler(EulerRot::YXZ, lacet, tangage, 0.0);
+    let clip_from_view =
+        Mat4::perspective_infinite_reverse_rh(std::f32::consts::FRAC_PI_4, largeur / hauteur, 0.1);
+    let world_from_view = Mat4::from_rotation_translation(rotation, position);
+    let view_from_clip = clip_from_view.inverse();
+    let world_from_clip = world_from_view * view_from_clip;
+
+    let rotation_f64 = DQuat::from_euler(EulerRot::YXZ, f64::from(lacet), f64::from(tangage), 0.0);
+    let view_from_clip_f64 =
+        DMat4::perspective_infinite_reverse_rh(FRAC_PI_4, f64::from(largeur) / f64::from(hauteur), 0.1).inverse();
+    let angle_pixel = FRAC_PI_4 / f64::from(hauteur);
+
+    let (mut pire_ancien, mut pire_nouveau) = (0.0_f64, 0.0_f64);
+    for x in (0..808).step_by(7) {
+        for y in (0..470).step_by(11) {
+            let ndc = Vec2::new(
+                (x as f32 + 0.5) / largeur * 2.0 - 1.0,
+                1.0 - (y as f32 + 0.5) / hauteur * 2.0,
+            );
+            let clip = Vec4::new(ndc.x, ndc.y, 1.0, 1.0);
+            // Ancien calcul : point du plan proche dans le monde, moins la position de la caméra.
+            let monde = world_from_clip * clip;
+            let ancien = (monde.truncate() / monde.w - position).normalize();
+            // Calcul des shaders : direction dans la vue, tournée par la rotation seule.
+            let vue = view_from_clip * clip;
+            let nouveau = (Mat3::from_mat4(world_from_view) * (vue.truncate() / vue.w).normalize()).normalize();
+
+            let vue_f64 = view_from_clip_f64 * DVec4::new(f64::from(ndc.x), f64::from(ndc.y), 1.0, 1.0);
+            let reference = (rotation_f64 * (vue_f64.truncate() / vue_f64.w)).normalize();
+            pire_ancien = pire_ancien.max(reference.angle_between(ancien.as_dvec3()) / angle_pixel);
+            pire_nouveau = pire_nouveau.max(reference.angle_between(nouveau.as_dvec3()) / angle_pixel);
+        }
+    }
+    assert!(
+        pire_nouveau < 0.01,
+        "direction dans le repère de la vue : {pire_nouveau} pixel d'écart au pire"
+    );
+    // Le défaut corrigé, pour mémoire : plus d'un pixel d'écart avec l'ancien calcul à cet endroit de la carte.
+    assert!(
+        pire_ancien > 1.0,
+        "ancien calcul : {pire_ancien} pixel d'écart au pire (attendu : plusieurs pixels)"
+    );
+}
