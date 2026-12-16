@@ -399,7 +399,10 @@ fn appliquer(
         .map(|(id, _)| id)
         .collect();
     for id in ids {
-        let _ = standards.get_mut(id);
+        if let Some(m) = standards.get_mut(id) {
+            // `AssetMut` n'émet `Modified` qu'à l'accès mutable : `let _ = get_mut(..)` ne marquait rien (C-2026-12-16-E6).
+            m.into_inner();
+        }
     }
     if let Some(mut meteo) = meteo {
         let ids: Vec<_> = meteo
@@ -408,7 +411,9 @@ fn appliquer(
             .map(|(id, _)| id)
             .collect();
         for id in ids {
-            let _ = meteo.get_mut(id);
+            if let Some(m) = meteo.get_mut(id) {
+                m.into_inner();
+            }
         }
     }
 }
@@ -485,6 +490,27 @@ mod tests {
             .world()
             .resource::<AssetServer>()
             .load("batiments/_textures/x.png");
+        // Matériau qui utilise l'image : il doit être marqué modifié quand la chaîne est posée (sinon son groupe de
+        // liaison garde la texture à un niveau : moiré, et MCF_DIAG_MIP sans effet, constaté le 2026-12-16).
+        let materiau = app
+            .world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial {
+                base_color_texture: Some(image.clone()),
+                ..default()
+            });
+        #[derive(Resource, Default)]
+        struct Modifies(usize);
+        let id_materiau = materiau.id();
+        app.init_resource::<Modifies>().add_systems(
+            Last,
+            move |mut ev: MessageReader<AssetEvent<StandardMaterial>>, mut n: ResMut<Modifies>| {
+                n.0 += ev
+                    .read()
+                    .filter(|e| matches!(e, AssetEvent::Modified { id } if *id == id_materiau))
+                    .count();
+            },
+        );
         let niveaux = |app: &App| {
             app.world()
                 .resource::<Assets<Image>>()
@@ -503,6 +529,11 @@ mod tests {
         };
         attendre(&mut app, "1er chargement");
         assert_eq!(niveaux(&app), 3, "4×4, 2×2, 1×1");
+        app.update();
+        assert!(
+            app.world().resource::<Modifies>().0 >= 1,
+            "le matériau qui utilise l'image doit être marqué modifié"
+        );
         app.world()
             .resource::<AssetServer>()
             .reload("batiments/_textures/x.png");

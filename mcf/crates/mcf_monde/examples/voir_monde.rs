@@ -527,7 +527,9 @@ fn completer_mipmaps(
         false
     });
     if fait && let Some(m) = &herbe.materiau {
-        let _ = materiaux.get_mut(m);
+        if let Some(m) = materiaux.get_mut(m) {
+            m.into_inner();
+        }
     }
 }
 
