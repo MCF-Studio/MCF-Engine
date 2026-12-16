@@ -1,4 +1,22 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-16 14 h, E2 + E3 poussés 79d685f27, exe posé)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-16 17 h, main 8b7e0838c poussé, 3 commits locaux)
+
+## 2026-12-16 (17 h) — brique et nuages RÉGLÉS (8b7e0838c) ; (a)(b)(c) préparés SANS cargo (À LIRE EN PREMIER)
+
+- Poussé : E5 (astre enfant signalé), MCF_DIAG_MIP, E6 A+B, **cause finale de la brique** (bfb5ac801) :
+  `let _ = assets.get_mut(id)` n'émet PAS `Modified` (`AssetMut`, `crates/bevy_asset/src/assets.rs:665-686`) ; il
+  faut `into_inner()`. Nuages R3 et particules R4 de Renfort intégrés ; `demo_ocean` : `MCF_CAPTURE_IMAGE=1500`
+  (à l'image 90 les shaders ne sont pas prêts sur ce PC). Mesure nuages : origine contre 90 km, écart 2,68 → 0,30.
+- Exe d'Aroun : 8b7e0838c, SHA-256 `96227FBE4845313B25653B87B638D9D41230AF72AE6938E34D3107168BB9B5F7`.
+- Commits LOCAUX (worktree `G:\MCF-Engine-wt\main-direct`), non compilés : aae2e9040 fondus des plantes ≤ 3 m ;
+  6327c18f2 E7 (soleil sous l'horizon suit `intensite_environnement` si `couleur_par_le_ciel`, environnement à 1) ;
+  570bef976 exemple `saut_pixels` (mesure du [bevy-patch] 7dcbb945e, script `I:\cargo-cibles\essai-e3\saut.py`).
+- Ordre de Boss au prochain créneau : (a) mesure du patch (origine puis −11110,8349, sans puis avec patch ;
+  critère < 0,05 px à 3 m, pas de trou de profondeur, ombres ponctuelle et spot, coût) ; (b) + (c) compilés,
+  captures avant / après (plantes ; jeu ou éditeur à 19 h, 19 h 30, 20 h) ; puis étape 1 de l'origine de rendu
+  (branche `renfort/origine-etape-1`, b44a4142d c8088caf8 f294385d4 : fmt, clippy, tests, test de référence des
+  maillages de l'éditeur inchangé, écran : raccord de l'herbe, entrée de tunnel).
+- Pièges : la capture de `demo_ocean`/`saut_pixels` à l'image 90 est vide ; pas de fenêtre réduite pour les démos ;
+  `$v` après `\\` dans bash est refusé (utiliser `/`) ; exe d'Aroun = build dans `G:\MCF-Engine-exe\mcf`.
 
 ## 2026-12-16 (14 h) — E2 + E3 POUSSÉS (main 79d685f27), exe d'Aroun posé ; E4 = côté jeu (À LIRE EN PREMIER)
 
