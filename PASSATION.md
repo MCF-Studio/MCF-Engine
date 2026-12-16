@@ -21,6 +21,9 @@
   ombres OK ; coût dans le bruit (CPU). Chiffres, planche et diff envoyés à Boss (issue Bevy = décision de Boss).
   Images : `I:\cargo-cibles\essai-e3\patch\{sans,avec}`, script `I:\cargo-cibles\essai-e3\saut2.py` (repère gris 196
   après tonemapping : `saut.py` de Renfort, seuil 245, ne le trouve pas) et `mesure-patch.ps1`.
+- **Retour d'Aroun sur l'exe 3a39d97d3** : « les nuages ne bougent plus » quand la caméra tourne, « les couleurs sont
+  cool ». Ciel et couleurs actuels = RÉFÉRENCE à ne pas dégrader ; témoin pour (c) : `planche-heures-final.png`.
+  R8 passe APRÈS le lot 1 des reprises Bevy.
 - En attente (demain, ordre de Boss) : (c) courbe 18 h-21 h ; mémoire de l'éditeur ; étape 1 de Renfort
   (`renfort/origine-etape-1`, 6 commits, compile + tests) ; R8 nuages en mouvement (`renfort/nuages-mouvement`,
   worktree `G:\MCF-Engine-wt\renfort-nuages-mouvement`, 5 commits, outil `mesurer_nuages` + options une par une).
