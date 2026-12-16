@@ -1,8 +1,10 @@
 # Origine de rendu — spec du chantier (C-2026-12-16-R5)
 
-Statut : **proposition à valider** (Boss, Aroun). Écrite par la session Renfort le 2026-12-16, par lecture du code
-et simulation `f32`. **Rien n'est compilé ni mesuré à l'écran.** Les inventaires « fichier:ligne » viennent d'une
-lecture large (moteur `7fea27b56`, jeu `93914ffc`) : ils sont à confirmer au début de l'étape 1.
+Statut : **validée par Boss le 2026-12-16** (option (b), grille de 512 m, recentrage à 768 m, ordre des étapes).
+Écrite par la session Renfort le 2026-12-16, par lecture du code et simulation `f32`. **Rien n'est compilé ni mesuré
+à l'écran.** Les inventaires « fichier:ligne » viennent d'une lecture large (moteur `7fea27b56`, jeu `93914ffc`).
+Ceux de l'étape 1 (terrain, bâti en blocs, tunnels) ont été relus ligne à ligne le 2026-12-16 (moteur `7dedb6ae8`,
+consigne C-2026-12-16-R6) : voir le § 7.1. Les autres restent à confirmer au début de leur étape.
 
 Chemins : moteur = relatifs à `mcf/crates/` ; Bevy = relatifs à la racine du dépôt (`crates/…`) ; jeu = relatifs au
 dépôt `MCF-Remember-this-life`.
@@ -46,8 +48,8 @@ de rendu sous ≈ 1 km divise donc toutes ces erreurs par 8 à 16.
 |---|---|---|---|
 | Carte (`mcf_carte`, `mcf_geo`) | `P2 = [f64; 2]` en mètres (`mcf_geo/src/lib.rs:21`), JSON en `f64`. Hauteurs : grille `f32` (`relief.rs:14-25`) | aucun (lecture) | `Relief.origine` (coin) |
 | Ancien format (`mcf_map`) | `MapTransform.origin: [f64; 3]` (`model.rs:11`) | `mcf_core/src/coords.rs:11` | non |
-| Terrain (`mcf_monde`) | sommets `f32` absolus | `rendu/maillage.rs:275` (positions), `:282, :369` (UV = mètres absolus) | `recentrer` (`maillage.rs:192-208`) **après** l'arrondi : le millimètre est déjà perdu |
-| Bâti en blocs | sommets `f32` absolus | `rendu/bati.rs:204, 670, 680` (16 conversions), `fondations.rs:154, 419, 816` (10) | `recentrer` (`bati.rs:879, 895`), même défaut |
+| Terrain (`mcf_monde`) | sommets `f32` absolus (**avant l'étape 1**, relu) | `rendu/maillage.rs:275` (positions), `:282, :369` (UV = mètres absolus) ; plans des voûtes des tunnels : `rendu/tunnel.rs:13-15` | `recentrer` (`maillage.rs:192-208`, appelée en `rendu/terrain.rs:253, 381`) **après** l'arrondi : le millimètre est déjà perdu, et les UV restent absolues |
+| Bâti en blocs | sommets `f32` absolus (**avant l'étape 1**, relu) | `rendu/bati.rs:204` (coins des murs), `:671` (toit), `:679-680` (UV du toit) ; `mcf_monde/src/fondations.rs:154, 419, 816` (fondations : fichier hors de `rendu/`), UV `:156, 421, 818`, UV à plat `uv_sol` `:1017, 1255, 1437` | `recentrer` (`bati.rs:879, 895`), même défaut. Aussi dans l'éditeur : `mcf_editor/src/conception/scene.rs:532, 560`, `references.rs:171` |
 | Bâti et décor modélisés | sommets locaux glTF, `Transform` absolu | `bati.rs:109, 122-125` | le modèle lui-même |
 | Végétation proche | `Instance.x_cm / z_cm: i32` (centimètres, `mcf_vegetation/src/generation.rs:40-62`) | `nature.rs:582` | non |
 | Végétation en lots | matrices `f32` absolues par instance (`instances.rs:215-243`) | `nature.rs:1144` | non (le `Transform` du lot ne sert qu'à la visibilité) |
@@ -131,8 +133,10 @@ L'origine suit la caméra par crans, sans rechargement.
      l'identité).
   4. Plus personne ne lit `Transform` / `GlobalTransform` comme une position monde : `vers_monde` obligatoire (liste
      du § 2).
-  5. Maillages construits en `f64` relativement à une origine de morceau **exacte en `f32`** (coin sur la grille de
-     128 m), puis convertis. Sans cela, deux morceaux voisins s'écartent d'un pas à leur bord commun.
+  5. Maillages construits en `f64` relativement à une origine de morceau **exacte en `f32`**, puis convertis. Sans
+     cela, deux morceaux voisins s'écartent d'un pas à leur bord commun. Fait à l'étape 1 : l'origine est le centre
+     de la boîte du morceau, arrondi à la valeur `f32` la plus proche (`RepereMaillage::autour`) ; sur la grille du
+     jeu, c'est un multiple de 2 m.
   6. Ce qui garde un état `f32` en coordonnées de rendu réagit au message : particules CPU, matrice précédente de la
      reprojection des nuages (`mcf_meteo/src/nuages.rs`, à composer avec la translation), cartes calées sur la caméra
      (sillages, abris, rivage, ombre des nuages).
@@ -208,8 +212,9 @@ l'uniforme près pour le cas 3.
 | Test | Ce qu'il prouve | Étape |
 |---|---|---|
 | Unitaire `f32` / `f64` (modèle : `mcf_meteo/tests/loin_origine.rs`) | aller-retour `vers_rendu` / `vers_monde` exact au pas près, aux 4 coins de la carte | 1 |
-| Maillages identiques avec origine nulle (empreinte des sommets avant / après) | l'étape 1 ne change rien à l'écran | 1 |
-| Bord commun de deux morceaux voisins : sommets égaux au bit près après conversion | pas de fissure | 1 |
+| Maillage local = maillage d'avant près de l'origine du monde : X, Z et UV au bit près une fois l'origine rendue, mêmes triangles, normales, couleurs, tangentes (`maillage_local_identique_au_maillage_du_monde`) | l'étape 1 ne déplace rien : loin de l'origine, un sommet bouge de 0,5 mm au plus (c'est le correctif) | 1 |
+| À 14 km : sommets et UV locaux à moins de 0,02 mm du vrai point, contre plus de 0,2 mm en coordonnées monde (`precision_des_sommets_et_des_textures_a_14_km`) | 4b corrigé pour le terrain | 1 |
+| Bord commun de deux morceaux voisins, deux origines : X et Z égaux au bit près après le replacement en `f32`, hauteur à 0,02 mm (`bord_commun_de_deux_morceaux_sans_fissure_a_14_km`) | pas de fissure | 1 |
 | Invariant : aucune racine avec `PositionMonde` à plus de 2 048 m de rendu ; aucune racine de maillage sans `PositionMonde` | pas d'endroit oublié | 2, 4 |
 | Déterminisme : mêmes entrées, même `EtatMarche` bit pour bit avec origine nulle et origine (−11 264, 8 192) | la prédiction du client ne change pas | 2 |
 | Deux captures au même endroit avec deux origines différentes : écart moyen < 1 / 255 | motifs et textures ancrés au monde (§ 5) | 3 |
@@ -227,7 +232,7 @@ Chaque étape est livrable seule. La colonne de droite dit ce qui reste visible 
 | Étape | Contenu | Critère de fin mesurable | Reste visible après |
 |---|---|---|---|
 | 0 | `[bevy-patch]` minimal `position_world_to_clip` (7dcbb945e) + commits R3 et R4 | mesure de R4 : saut à 3 m < 0,05 px à (−11 110, 8 349) ; pas de trou de profondeur entre prepass et passe principale | 4a, 4b, 4c, 4d, 5 |
-| 1 | Vocabulaire, origine toujours nulle. `OrigineRendu`, `PositionMonde`, système unique d'écriture. `mcf_monde` : maillages et UV relatifs à une origine de morceau exacte, calculés en `f64`. Aucune lecture directe d'un `Transform` comme position monde dans `mcf_monde`, `mcf_meteo`, `mcf_ambiance` | tests de l'étape 1 du § 6 ; garde par test sur les `as f32` de coordonnées de carte dans les fichiers listés au § 2.1 | 4a, 4c, 4d, 5. **4b corrigé** pour les UV de maillage |
+| 1 | Vocabulaire, origine toujours nulle. `OrigineRendu`, `PositionMonde`, système unique d'écriture. `mcf_monde` : maillages et UV relatifs à une origine de morceau exacte, calculés en `f64`. Aucune lecture directe d'un `Transform` comme position monde dans `mcf_monde`, `mcf_meteo`, `mcf_ambiance`. **État : § 7.1** | tests de l'étape 1 du § 6 ; garde par test sur les `as f32` de coordonnées de carte dans les fichiers listés au § 2.1 | 4a, 4c, 4d, 5. **4b corrigé** pour les UV de maillage |
 | 2 | Origine fixe non nulle, derrière un réglage de lancement (inactif par défaut). Le jeu passe par `PositionMonde` : écritures et lectures du § 2.2, collision du client | le jeu tourne avec l'origine (−11 264, 8 192) ; invariant et déterminisme du § 6 ; saut à 3 m < 0,05 px **sans** le patch de l'étape 0 | près de l'origine choisie : 5 seulement. Ailleurs : comme avant (réglage inactif par défaut) |
 | 3 | Shaders : règle du § 5 (sol, routes, océan, nuages, pluie, lots de végétation) | deux captures, deux origines : écart moyen < 1 / 255 | près de l'origine choisie : rien de mesurable |
 | 4 | Recentrage en mouvement (grille de 512 m, seuil de 768 m). Réactions au message : particules, nuages, cartes météo | trajet de 5 km du § 6 ; aucune image au-delà de 2 fois la durée médiane ; capture juste avant et juste après un recentrage, même pose : écart moyen < 1 / 255 | rien de mesurable sur toute la carte |
@@ -240,6 +245,40 @@ utile jusqu'à l'étape 5 ; elle peut être retirée ensuite.
 Ce que les étapes ne changent pas : la simulation reste en `f32` absolu (pas de 1 mm à 14 km pour le marcheur et les
 véhicules). L'effet à l'écran est sous 0,2 px à 3 m. Passer la simulation en `f64` est un autre chantier, à ouvrir
 seulement si une mesure le demande.
+
+### 7.1 État de l'étape 1 (C-2026-12-16-R6, branche `renfort/origine-etape-1`)
+
+**Non compilé, non lancé** (consigne : pas de cargo). Les seuils des tests viennent d'une simulation `f32` hors dépôt.
+
+Fait :
+
+| Sujet | Où | Détail |
+|---|---|---|
+| Vocabulaire | `mcf_core/src/origine.rs` | `OrigineRendu` (grille de 512 m, `y = 0`, champ privé), `PositionMonde(DVec3)`, `vers_rendu`, `vers_monde`, `proche_de`, `McfOriginePlugin` (ressource nulle + système unique `ecrire_transforms`, `PostUpdate`, avant la propagation). **Aucune application n'ajoute encore le greffon** |
+| Repère local | `mcf_monde/src/rendu/maillage.rs` | `RepereMaillage` (origine exacte en `f32`, origine des UV multiple de `PERIODE_UV_M` = 60 m), `maillage_morceau_3d_local` |
+| Terrain grossier et fin | `rendu/terrain.rs` (2 appels) | sommets et UV en `f64` relatifs au repère ; plus de `recentrer` |
+| Tunnels | `rendu/tunnel.rs` | `tranches` reçoit l'origine : plans des voûtes et sommets dans le même repère |
+| Bâti en blocs | `rendu/bati.rs` (`TamponBloc`, `construire`) | repère par case de 512 m ; toits : sommets et UV en `f64` |
+
+Règle nouvelle : **toute répétition de texture posée sur un maillage du monde divise 60 m.** Répétitions en service
+relues : 2,5, 3 et 4 m (`mcf_editor/src/conception/textures.rs:51-62`, `rendu/bati.rs:553-557`, jeu
+`modules/terrain/src/lib.rs:51`). Une répétition qui ne divise pas 60 m montre un raccord au bord de chaque morceau.
+
+Reste à faire dans l'étape 1 (non demandé par la consigne R6, à faire avant l'étape 2) :
+
+1. Murs et fondations du bâti en blocs : les sommets arrivent encore en `f32` monde (`rendu/bati.rs:204`,
+   `mcf_monde/src/fondations.rs:154, 419, 816`). Ils sont ramenés au repère de la case par une différence exacte :
+   écart fixe de 0,5 mm au plus, sans fissure, comme avant. Les UV à plat des escaliers et des rampes (`uv_sol`,
+   `fondations.rs:1017, 1255, 1437`) restent absolues : pas de 1 mm à 14 km. Correctif : passer le repère à
+   `geometrie_bloc_assise`, `socle`, `escaliers_ext`, `rampes_ext` (types publics `MurBloc` et `Jupe`, partagés
+   avec l'éditeur et les collisions).
+2. Éditeur : `recentrer` toujours appelée (`scene.rs:532, 560`, `references.rs:171`) ; son terrain 3D passe par
+   `McfTerrainPlugin` et profite donc du correctif.
+3. Lectures directes d'un `Transform` comme position monde (œil du terrain `rendu/terrain.rs:81, 323-347`, flux du
+   bâti, nature) : non touchées. Sans effet tant que l'origine est nulle.
+4. Garde par test sur les `as f32` de coordonnées de carte : non écrite.
+5. Les entités des morceaux reçoivent encore un `Transform` (translation = origine du repère, exacte), pas une
+   `PositionMonde` : le passage se fait à l'étape 2, quand le greffon est ajouté.
 
 ## 8. Permissions, menaces, isolation
 
