@@ -523,6 +523,8 @@ fn materiaux(
     }
     let mut attente = Vec::new();
     let mut faire = |role: &str, repetition_m: f32| -> Handle<StandardMaterial> {
+        // Règle des maillages locaux : la répétition divise 60 m (`super::repetition_valide`).
+        debug_assert!(super::repetition_valide(repetition_m), "{role} : répétition de {repetition_m} m");
         let image = |carte: &str, srgb: bool| -> Handle<Image> {
             assets
                 .load_builder()

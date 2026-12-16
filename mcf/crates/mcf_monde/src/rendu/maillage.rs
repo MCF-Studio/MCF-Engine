@@ -1,6 +1,11 @@
 //! Maillages du terrain, repris tels quels de l'éditeur (`conception/scene.rs`, 2026-12-05) : mêmes sommets, mêmes
 //! octets. Un morceau = une grille d'échantillons `xs` × `zs` du terrain final ; la 3D (éclairée, texturée) et le
 //! Plan de l'éditeur (aplat coloré) partagent les mêmes positions.
+//!
+//! **Règle (validée le 2026-12-16, `docs/origine-rendu.md`) : toute répétition de texture posée sur un maillage du
+//! monde divise [`PERIODE_UV_M`] (60 m).** Les coordonnées de texture d'un maillage local partent d'un multiple de
+//! 60 m ([`RepereMaillage`]) : une répétition qui ne divise pas 60 m montre un raccord au bord de chaque morceau.
+//! Contrôle : [`repetition_valide`].
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -191,6 +196,17 @@ pub fn echantillons(n: usize, pas: usize) -> Vec<usize> {
 /// 60 m (2, 2,5, 3, 4, 5, 6 m…) tombe donc au même endroit qu'avec des coordonnées en mètres absolus, et se raccorde
 /// d'un morceau au suivant. **Toute répétition posée sur un maillage du monde doit diviser 60 m.**
 pub const PERIODE_UV_M: f64 = 60.0;
+
+/// Vrai si une texture répétée tous les `repetition_m` mètres se raccorde d'un maillage local au suivant : la
+/// répétition est finie, positive, et divise [`PERIODE_UV_M`] (2, 2,5, 3, 4, 5, 6 m… ; pas 7 m).
+pub fn repetition_valide(repetition_m: f32) -> bool {
+    if !(repetition_m.is_finite() && repetition_m > 0.0) {
+        return false;
+    }
+    let tours = PERIODE_UV_M / f64::from(repetition_m);
+    // Tolérance : une répétition comme 0,3 m n'est pas exacte en `f32`.
+    (tours - tours.round()).abs() < 1e-4
+}
 
 /// Repère local d'un maillage du monde (`docs/origine-rendu.md`, étape 1).
 ///
@@ -634,12 +650,55 @@ mod tests {
             assert!((uv - centre).abs() <= PERIODE_UV_M * 0.5);
         }
         // Répétitions en service (herbe 3 m, toit 4 m, trottoir 2,5 m…) : toutes divisent la période.
-        for repetition in [2.0, 2.5, 3.0, 4.0, 5.0, 6.0] {
-            assert_eq!((PERIODE_UV_M / repetition).fract(), 0.0, "{repetition} m");
+        for repetition in [0.3, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 60.0] {
+            assert!(repetition_valide(repetition), "{repetition} m");
+        }
+        // Refusées : pas un diviseur de 60 m, ou pas une longueur.
+        for repetition in [7.0, 3.5, 0.7, 8.0, 61.0, 120.0, 0.0, -3.0, f32::NAN, f32::INFINITY] {
+            assert!(!repetition_valide(repetition), "{repetition} m");
         }
         assert_eq!(RepereMaillage::autour([f64::NAN; 3], [0.0; 3]), RepereMaillage::MONDE);
         assert_eq!(RepereMaillage::autour([-1e300; 3], [-1e300; 3]), RepereMaillage::MONDE);
         assert_eq!(RepereMaillage::default(), RepereMaillage::MONDE);
+    }
+
+    /// Garde (`docs/origine-rendu.md`, § 7.2) : dans les fichiers qui fabriquent la géométrie du monde, le nombre de
+    /// lignes (hors tests et commentaires) qui passent une coordonnée indexée (`[0]`, `[1]`, `[2]`) en `f32` ne doit
+    /// pas monter. Une coordonnée de carte passe par un repère ([`RepereMaillage::local`]) ou, à l'étape 2, par
+    /// `PositionMonde`. Le plafond de chaque fichier est son compte du 2026-12-16 : le baisser à chaque site
+    /// corrigé. Ligne légitime en plus (une normale, une taille) : relever le plafond et dire pourquoi dans le commit.
+    #[test]
+    fn pas_de_nouvelle_coordonnee_de_carte_passee_en_f32() {
+        const AIGUILLES: [&str; 3] = ["[0] as f32", "[1] as f32", "[2] as f32"];
+        let fichiers = [
+            // Translation du repère (exacte) et normale du terrain.
+            ("rendu/maillage.rs", include_str!("maillage.rs"), 2),
+            // Œil et coin des tuiles en `f32` absolu : à passer en `f64` à l'étape 2.
+            ("rendu/terrain.rs", include_str!("terrain.rs"), 4),
+            ("rendu/tunnel.rs", include_str!("tunnel.rs"), 0),
+            // Placement des modèles et du décor (étape 2), coins des murs (étape 1, reste).
+            ("rendu/bati.rs", include_str!("bati.rs"), 5),
+            // Obstacles et empreintes donnés à l'herbe.
+            ("rendu/nature.rs", include_str!("nature.rs"), 3),
+            // Origines des grilles données aux shaders (étape 3) et normales des bords.
+            ("rendu/revetement.rs", include_str!("revetement.rs"), 5),
+            // Jupes (étape 1, reste) et normale.
+            ("fondations.rs", include_str!("../fondations.rs"), 2),
+        ];
+        for (nom, source, plafond) in fichiers {
+            let code = source.split("#[cfg(test)]").next().unwrap_or(source);
+            let lignes: Vec<&str> = code
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.starts_with("//") && AIGUILLES.iter().any(|a| l.contains(a)))
+                .collect();
+            assert!(
+                lignes.len() <= plafond,
+                "{nom} : {} conversions de coordonnée indexée en f32, plafond {plafond} :\n{}",
+                lignes.len(),
+                lignes.join("\n")
+            );
+        }
     }
 
     /// Près de l'origine du monde, le maillage local replacé à son origine est le maillage d'avant : mêmes sommets

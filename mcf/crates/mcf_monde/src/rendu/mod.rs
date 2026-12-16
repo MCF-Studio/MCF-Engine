@@ -33,8 +33,8 @@ pub use fusion::{BilanFusion, McfFusionPlugin, ModeleAFusionner, ModeleSansScene
 pub use lod_auto::{LodAuto, McfLodAutoPlugin, ReglagesLod};
 pub use maillage::{
     DecoupeMorceau, PERIODE_UV_M, RepereMaillage, TUILE, echantillons, lin_f, maillage_morceau, maillage_morceau_3d,
-    maillage_morceau_3d_local, maillage_plan, morceaux_terrain, recentrer, rect_morceau, tangente, tangente_sol,
-    tangentes_par_uv, teinte_terrain,
+    maillage_morceau_3d_local, maillage_plan, morceaux_terrain, recentrer, rect_morceau, repetition_valide, tangente,
+    tangente_sol, tangentes_par_uv, teinte_terrain,
 };
 pub use mipmaps_modeles::{DossiersModeles, McfMipmapsModelesPlugin, MipmapsModeles};
 pub use nature::{

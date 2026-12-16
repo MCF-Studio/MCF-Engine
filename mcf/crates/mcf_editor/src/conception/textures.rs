@@ -125,3 +125,17 @@ fn completer_mipmaps(
 
 /// Chaîne de mipmaps (code partagé avec le jeu, dans `mcf_monde::rendu::revetement`, avec ses tests).
 pub use mcf_monde::rendu::mipmaps;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Règle des maillages locaux (`docs/origine-rendu.md`) : chaque répétition divise 60 m, sinon la texture montre
+    /// un raccord au bord de chaque morceau du terrain ou de chaque case du bâti.
+    #[test]
+    fn repetitions_des_roles_divisent_60_m() {
+        for (role, repetition_m) in ROLES {
+            assert!(mcf_monde::rendu::repetition_valide(repetition_m), "{role} : {repetition_m} m");
+        }
+    }
+}
