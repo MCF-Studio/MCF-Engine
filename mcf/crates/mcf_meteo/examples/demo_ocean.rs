@@ -4,7 +4,8 @@
 //! `cargo run -p mcf_meteo --example demo_ocean`
 //! Touches : 1 Clair, 2 Nuageux, 3 Pluie, 4 Tempête, 5 Neige (transition de 10 s) ; flèches haut / bas : monter
 //! ou descendre (400 m/s, pour traverser la couche de nuages).
-//! `MCF_CAPTURE=fichier.png` : capture puis quitte. `MCF_PRESET=tempete|clair|pluie` (nuageux par défaut).
+//! `MCF_CAPTURE=fichier.png` : capture puis quitte (à l'image 90, ou `MCF_CAPTURE_IMAGE=n` : les pipelines compilent
+//! plus lentement sur certaines machines, l'image 90 peut être vide). `MCF_PRESET=tempete|clair|pluie` (nuageux par défaut).
 //! `MCF_CAMERA=ciel` (regard vers le haut), `MCF_CAMERA=eau` (près de la surface, impacts de la pluie), `MCF_CAMERA=nuages` (dans la couche, à 2 500 m),
 //! `MCF_CAMERA=dessus` (au-dessus, à 5 000 m), `MCF_CAMERA=survol` (à 1 200 m, regard plongeant vers la mer).
 //! `MCF_REPROJECTION=0` : nuages marchés en pleine résolution chaque image (sans reprojection temporelle).
@@ -215,8 +216,13 @@ fn capture(
         return;
     };
     *images += 1;
+    let cible = std::env::var("MCF_CAPTURE_IMAGE")
+        .ok()
+        .and_then(|n| n.parse::<u32>().ok())
+        .unwrap_or(90)
+        .max(10);
     // `MCF_OMBRE_PGM=fichier.pgm` : relit aussi la carte d'ombre des nuages (niveaux de gris, `TAILLE_OMBRE` de côté).
-    if *images == 85
+    if *images == cible - 5
         && let Ok(fichier) = std::env::var("MCF_OMBRE_PGM")
     {
         commandes
@@ -228,12 +234,12 @@ fn capture(
                 let _ = std::fs::write(&fichier, pgm);
             });
     }
-    if *images == 90 {
+    if *images == cible {
         commandes
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(chemin));
     }
-    if *images == 110 {
+    if *images == cible + 20 {
         sortie.write(AppExit::Success);
     }
 }
