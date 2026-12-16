@@ -633,7 +633,7 @@ type Marqueurs = (
     Has<mcf_monde::rendu::bati::ModeleBatiment>,
     Has<super::modeles::ModeleBatiment>,
     Has<super::decor::ModeleDecor>,
-    Has<super::nature_flux::ChunkNature>,
+    Has<mcf_monde::rendu::nature::ChunkNature>,
     Has<crate::RoadSurface>,
 );
 
