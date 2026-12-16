@@ -11,11 +11,15 @@
 //!    la racine des collisions des bâtiments modélisés (`assets/batiments_col`) du même `origin/main`, contrôlée avec
 //!    les règles du jeu ([`verifier_racine_collisions`]), et le catalogue `assets/bibliotheque.json` (chaque objet de
 //!    décor doit y exister) ;
+//!    Les plantes de la végétation (biomes) doivent être dans la bibliothèque de l'éditeur, sous
+//!    [`DOSSIER_PLANTES`] : celles qui manquent au catalogue du jeu y sont ajoutées ([`completer_catalogue`],
+//!    consigne de Boss du 2026-12-16) ;
 //! 5. il compare les objets (décor, bâtiments, marqueurs) à la carte publiée. Plus de [`SEUIL_RETRAITS`] objets
 //!    retirés : l'éditeur demande une confirmation avec la liste (règle de la carte : contrôle des suppressions) ;
-//! 6. il commite dans le worktree et pousse sur `main` ([`pousser_direct`]). Si `main` a bougé : `fetch`, puis
-//!    `rebase` seulement si les chemins lus par la validation ([`CHEMINS_VALIDES`]) n'ont pas changé ; sinon refus
-//!    avec un message, rien n'est forcé. L'éditeur affiche le SHA poussé ([`message_direct`]).
+//! 6. il copie les modèles des plantes et leurs LOD dans `assets/` du dépôt du jeu, hors git ([`copier_plantes`]),
+//!    puis il commite (carte et catalogue) dans le worktree et pousse sur `main` ([`pousser_direct`]). Si `main`
+//!    a bougé : `fetch`, puis `rebase` seulement si les chemins lus par la validation ([`CHEMINS_VALIDES`]) n'ont
+//!    pas changé ; sinon refus avec un message, rien n'est forcé. L'éditeur affiche le SHA poussé ([`message_direct`]).
 //!    Avec [`VARIABLE_PR`]`=1` : ancienne voie, branche `carte/publication-<horodatage UTC>` et PR (`gh`).
 //!
 //! Aucune clé de signature ici : la mise en ligne sur le serveur reste dans la chaîne signée du jeu (`publier-maj`,
@@ -333,6 +337,176 @@ pub fn copier_carte(source: &Path, cible: &Path) -> Result<u64, String> {
     Ok(copies)
 }
 
+/// Dossier des plantes, dans la bibliothèque de l'éditeur comme dans `assets` du jeu (hors dépôt du jeu, voir son
+/// `.gitignore`). Seuls les modèles de ce dossier sont publiés.
+pub const DOSSIER_PLANTES: &str = "props/07_Campagne_Nature";
+/// Section du catalogue du jeu qui reçoit les plantes.
+const SECTION_NATURE: (&str, &str, &str) = ("nature", "Campagne et nature", "🌲");
+/// Famille du catalogue du jeu qui reçoit les plantes ajoutées par la publication.
+const FAMILLE_PUBLIEE: (&str, &str) = ("rtl_plantes_publiees", "Plantes publiées par l'éditeur");
+/// Taille maximale d'un fichier de plante copié (un GLB de plante fait quelques Mo).
+const MAX_OCTETS_PLANTE: u64 = 64 * 1024 * 1024;
+
+/// Modèles des plantes de la végétation (biomes peints) : identifiants du catalogue.
+pub fn modeles_plantes(v: &mcf_vegetation::VegetationCarte) -> BTreeSet<String> {
+    v.biomes
+        .values()
+        .flat_map(|b| &b.biome.strates)
+        .flat_map(|s| &s.plantes)
+        .map(|p| p.modele.clone())
+        .collect()
+}
+
+/// Plantes à publier : catalogue du jeu complété, fichiers à copier.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PlantesPubliees {
+    /// Identifiants ajoutés au catalogue du jeu.
+    pub ajoutees: Vec<String>,
+    /// Modèles (relatifs à la bibliothèque) des plantes utilisées, LOD non compris.
+    pub fichiers: Vec<String>,
+}
+
+/// Complète le catalogue du jeu avec les plantes `modeles` prises dans le catalogue de l'éditeur (mêmes identifiant,
+/// nom, fichier, mots). Refus (liste des erreurs) : plante absente de l'éditeur, fichier hors de [`DOSSIER_PLANTES`]
+/// ou chemin non sûr, même identifiant avec un autre fichier dans le jeu, catalogue final invalide. Le catalogue
+/// du jeu n'est modifié qu'en cas de succès.
+pub fn completer_catalogue(
+    jeu: &mut mcf_carte::bibliotheque::Bibliotheque,
+    editeur: &mcf_carte::bibliotheque::Bibliotheque,
+    modeles: &BTreeSet<String>,
+) -> Result<PlantesPubliees, Vec<String>> {
+    use mcf_carte::bibliotheque::{FamilleObjets, Section, chemin_sur};
+    let mut erreurs = Vec::new();
+    let mut resultat = PlantesPubliees::default();
+    let mut nouveaux = Vec::new();
+    let prefixe = format!("{DOSSIER_PLANTES}/");
+    for m in modeles {
+        let Some(o) = editeur.chercher_id(m) else {
+            erreurs.push(format!("plante « {m} » absente de la bibliothèque de l'éditeur"));
+            continue;
+        };
+        if !o.fichier.starts_with(&prefixe) || !chemin_sur(&o.fichier) {
+            erreurs.push(format!(
+                "plante « {m} » : fichier « {} » hors de {DOSSIER_PLANTES}/ ou chemin refusé",
+                o.fichier
+            ));
+            continue;
+        }
+        match jeu.chercher_id(m) {
+            Some(j) if j.fichier == o.fichier => {}
+            Some(j) => {
+                erreurs.push(format!(
+                    "plante « {m} » : le jeu a déjà cet identifiant avec un autre fichier (« {} »)",
+                    j.fichier
+                ));
+                continue;
+            }
+            None => nouveaux.push(o.clone()),
+        }
+        resultat.fichiers.push(o.fichier.clone());
+    }
+    if !erreurs.is_empty() {
+        return Err(erreurs);
+    }
+    if nouveaux.is_empty() {
+        return Ok(resultat);
+    }
+    let mut complete = jeu.clone();
+    let (sid, snom, sicone) = SECTION_NATURE;
+    let s = match complete.sections.iter().position(|s| s.id == sid) {
+        Some(i) => i,
+        None => {
+            complete.sections.push(Section {
+                id: sid.into(),
+                nom: snom.into(),
+                icone: sicone.into(),
+                familles: Vec::new(),
+            });
+            complete.sections.len() - 1
+        }
+    };
+    let familles = &mut complete.sections[s].familles;
+    let (fid, fnom) = FAMILLE_PUBLIEE;
+    let f = match familles.iter().position(|f| f.id == fid) {
+        Some(i) => i,
+        None => {
+            familles.push(FamilleObjets {
+                id: fid.into(),
+                nom: fnom.into(),
+                objets: Vec::new(),
+            });
+            familles.len() - 1
+        }
+    };
+    resultat.ajoutees = nouveaux.iter().map(|o| o.id.clone()).collect();
+    familles[f].objets.extend(nouveaux);
+    complete
+        .valider()
+        .map_err(|e| vec![format!("catalogue du jeu complété invalide : {e}")])?;
+    *jeu = complete;
+    Ok(resultat)
+}
+
+/// Fichiers d'une plante présents dans `source` : le modèle, puis ses niveaux `_LOD1` et `_LOD2` s'ils existent.
+pub fn fichiers_plante(source: &Path, fichier: &str) -> Vec<String> {
+    let mut v = vec![fichier.to_owned()];
+    v.extend(
+        (1..=2)
+            .filter_map(|n| mcf_monde::rendu::nature::chemin_lod(fichier, n))
+            .filter(|l| source.join(l).is_file()),
+    );
+    v
+}
+
+/// Copie les fichiers de plantes (`relatifs`, chemins sûrs sous [`DOSSIER_PLANTES`]) de `source` vers `cible`
+/// (fichiers ordinaires de [`MAX_OCTETS_PLANTE`] au plus ; liens refusés). Un fichier identique déjà présent n'est
+/// pas recopié ; sinon copie dans un fichier temporaire puis renommage. Renvoie (copiés, déjà à jour).
+pub fn copier_plantes(source: &Path, cible: &Path, relatifs: &[String]) -> Result<(usize, usize), String> {
+    let prefixe = format!("{DOSSIER_PLANTES}/");
+    let (mut copies, mut a_jour) = (0, 0);
+    for r in relatifs {
+        if !r.starts_with(&prefixe) || !mcf_carte::bibliotheque::chemin_sur(r) {
+            return Err(format!("chemin de plante refusé : {r}"));
+        }
+        let de = source.join(r);
+        let meta = std::fs::symlink_metadata(&de).map_err(|e| format!("{} : {e}", de.display()))?;
+        if !meta.is_file() || meta.len() > MAX_OCTETS_PLANTE {
+            return Err(format!(
+                "{} : fichier ordinaire de {} Mo au plus attendu",
+                de.display(),
+                MAX_OCTETS_PLANTE / (1024 * 1024)
+            ));
+        }
+        let vers = cible.join(r);
+        if let Ok(m) = std::fs::symlink_metadata(&vers) {
+            if !m.is_file() {
+                return Err(format!(
+                    "{} : lien ou dossier à la place d'une plante",
+                    vers.display()
+                ));
+            }
+            if m.len() == meta.len()
+                && std::fs::read(&vers).ok()
+                    == Some(std::fs::read(&de).map_err(|e| format!("{} : {e}", de.display()))?)
+            {
+                a_jour += 1;
+                continue;
+            }
+        }
+        if let Some(parent) = vers.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{} : {e}", parent.display()))?;
+        }
+        let temporaire = vers.with_extension("glb.copie");
+        std::fs::copy(&de, &temporaire).map_err(|e| format!("{} : {e}", temporaire.display()))?;
+        std::fs::rename(&temporaire, &vers).map_err(|e| {
+            let _ = std::fs::remove_file(&temporaire);
+            format!("{} : {e}", vers.display())
+        })?;
+        copies += 1;
+    }
+    Ok((copies, a_jour))
+}
+
 /// Résultat de la préparation (worktree prêt, carte copiée, validée et comparée).
 #[derive(Debug, Clone, Default)]
 pub struct Rapport {
@@ -348,6 +522,14 @@ pub struct Rapport {
     pub ancienne_illisible: Option<String>,
     /// Empreinte de la carte copiée (SHA-256 hexadécimal), fichiers et octets hachés.
     pub empreinte: Option<(String, u64, u64)>,
+    /// Plantes de la végétation : ajoutées au catalogue du jeu (dans le worktree), modèles utilisés.
+    pub plantes: PlantesPubliees,
+    /// Fichiers de plantes à copier (modèles et LOD, relatifs à la bibliothèque), au moment de publier.
+    pub fichiers_plantes: Vec<String>,
+    /// Bibliothèque de l'éditeur (source des fichiers de plantes).
+    pub source_plantes: PathBuf,
+    /// Dossier `assets` du dépôt du jeu (cible des fichiers de plantes, hors git).
+    pub cible_plantes: PathBuf,
 }
 
 impl Rapport {
@@ -374,6 +556,20 @@ impl Rapport {
             "collisions `assets/batiments_col` et catalogue `assets/bibliotheque.json` de `origin/main`. ",
         );
         t.push_str("Résultat : OK.\n\n");
+        if !self.plantes.fichiers.is_empty() {
+            t.push_str(&format!(
+                "Plantes de la végétation : {} modèle(s), {} ajouté(s) au catalogue (famille `{}`) ; \
+                 {} fichier(s) (modèles + LOD) copiés hors dépôt dans `assets/{DOSSIER_PLANTES}/`.\n",
+                self.plantes.fichiers.len(),
+                self.plantes.ajoutees.len(),
+                FAMILLE_PUBLIEE.0,
+                self.fichiers_plantes.len()
+            ));
+            for a in &self.plantes.ajoutees {
+                t.push_str(&format!("- {a}\n"));
+            }
+            t.push('\n');
+        }
         if let Some((hex, fichiers, octets)) = &self.empreinte {
             t.push_str(&format!(
                 "Empreinte de la carte : `{hex}` ({fichiers} fichiers, {octets} octets).\n\n"
@@ -520,6 +716,10 @@ fn preparer(source: &Path, depot: &Path, etape: &dyn Fn(&str)) -> Result<Rapport
             if let Some(e) = refus_fondations(&c, JEU_LIT_FONDATIONS) {
                 rapport.erreurs.push(e);
             }
+            etape("Plantes de la végétation (catalogue du jeu)…");
+            if let Err(mut e) = preparer_plantes(&c, &assets, depot, &mut rapport) {
+                rapport.erreurs.append(&mut e);
+            }
             Inventaire::depuis(&c)
         }
         Err(e) => {
@@ -542,6 +742,50 @@ fn preparer(source: &Path, depot: &Path, etape: &dyn Fn(&str)) -> Result<Rapport
     }
     rapport.ecarts = ecarts(&ancienne, &nouvelle);
     Ok(rapport)
+}
+
+/// Plantes de la végétation de `carte` : complète `<assets>/bibliotheque.json` du worktree (écrit seulement si une
+/// plante manque), vérifie les modèles dans la bibliothèque de l'éditeur et note les fichiers à copier vers
+/// `<depot>/assets` au moment de publier.
+fn preparer_plantes(
+    carte: &Carte,
+    assets: &Path,
+    depot: &Path,
+    rapport: &mut Rapport,
+) -> Result<(), Vec<String>> {
+    let modeles = modeles_plantes(&carte.vegetation);
+    if modeles.is_empty() {
+        return Ok(());
+    }
+    let editeur = super::bibliotheque::charger(&super::bibliotheque::racine_assets());
+    let Some(editeur) = editeur.biblio else {
+        return Err(vec![format!(
+            "bibliothèque de l'éditeur illisible : {}",
+            editeur.erreur.unwrap_or_default()
+        )]);
+    };
+    let chemin = assets.join("bibliotheque.json");
+    let texte = std::fs::read_to_string(&chemin).map_err(|e| vec![format!("{} : {e}", chemin.display())])?;
+    let mut jeu = mcf_carte::bibliotheque::Bibliotheque::depuis_json(&texte)
+        .map_err(|e| vec![format!("catalogue du jeu : {e}")])?;
+    let plantes = completer_catalogue(&mut jeu, &editeur, &modeles)?;
+    if !plantes.ajoutees.is_empty() {
+        std::fs::write(&chemin, jeu.vers_json()).map_err(|e| vec![format!("{} : {e}", chemin.display())])?;
+    }
+    let source = super::bibliotheque::racine_assets().join(super::bibliotheque::DOSSIER);
+    let mut absents = Vec::new();
+    for f in &plantes.fichiers {
+        if !source.join(f).is_file() {
+            absents.push(format!(
+                "modèle de plante absent de la bibliothèque de l'éditeur : {f}"
+            ));
+        }
+        rapport.fichiers_plantes.extend(fichiers_plante(&source, f));
+    }
+    rapport.plantes = plantes;
+    rapport.source_plantes = source;
+    rapport.cible_plantes = depot.join("assets");
+    if absents.is_empty() { Ok(()) } else { Err(absents) }
 }
 
 /// Fin de la publication.
@@ -642,7 +886,19 @@ pub fn pousser_direct(wt: &Path, base: &str, message: &Path, etape: &dyn Fn(&str
 /// Étape 6 (fil de fond) : commit et push direct sur `main` (ou branche + PR avec [`VARIABLE_PR`]`=1`).
 fn publier(rapport: &Rapport, etape: &dyn Fn(&str)) -> Result<Issue, String> {
     let wt = &rapport.worktree;
-    lancer(wt, "git", &["add", "-A", "--", DOSSIER_CARTE])?;
+    if !rapport.fichiers_plantes.is_empty() {
+        etape("Copie des plantes (modèles + LOD) dans assets du jeu, hors git…");
+        copier_plantes(
+            &rapport.source_plantes,
+            &rapport.cible_plantes,
+            &rapport.fichiers_plantes,
+        )?;
+    }
+    lancer(
+        wt,
+        "git",
+        &["add", "-A", "--", DOSSIER_CARTE, "assets/bibliotheque.json"],
+    )?;
     if lancer(wt, "git", &["diff", "--cached", "--quiet"]).is_ok() {
         return Ok(Issue::RienAPublier);
     }
@@ -941,6 +1197,126 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).expect("fichier de test");
         d
+    }
+
+    /// Catalogue d'essai : une section `nature` avec les objets (identifiant, fichier) donnés.
+    fn catalogue(objets: &[(&str, &str)]) -> mcf_carte::bibliotheque::Bibliotheque {
+        let objets: Vec<String> = objets
+            .iter()
+            .map(|(id, f)| format!(r#"{{"id":"{id}","nom":"{id}","fichier":"{f}","mots":["nature"]}}"#))
+            .collect();
+        mcf_carte::bibliotheque::Bibliotheque::depuis_json(&format!(
+            r#"{{"format":"mcfbibliotheque","version":1,"sections":[{{"id":"nature","nom":"Nature","icone":"",
+            "familles":[{{"id":"rtl_arbres","nom":"Arbres","objets":[{}]}}]}}]}}"#,
+            objets.join(",")
+        ))
+        .expect("catalogue d'essai")
+    }
+
+    fn ids(v: &[&str]) -> BTreeSet<String> {
+        v.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn plantes_ajoutees_au_catalogue_du_jeu() {
+        let chene = "props/07_Campagne_Nature/Trees/RTL/rtl_chene.glb";
+        let herbe = "props/07_Campagne_Nature/GroundCover/rtl_herbe.glb";
+        let editeur = catalogue(&[("rtl_chene", chene), ("rtl_herbe", herbe)]);
+        // Déjà présente avec le même fichier : rien à ajouter, catalogue inchangé.
+        let mut jeu = catalogue(&[("rtl_chene", chene)]);
+        let avant = jeu.clone();
+        let p = completer_catalogue(&mut jeu, &editeur, &ids(&["rtl_chene"])).expect("plantes");
+        assert!(p.ajoutees.is_empty());
+        assert_eq!(p.fichiers, vec![chene.to_owned()]);
+        assert_eq!(jeu, avant);
+        // Absente du jeu : ajoutée dans la famille publiée de la section nature.
+        let p = completer_catalogue(&mut jeu, &editeur, &ids(&["rtl_chene", "rtl_herbe"])).expect("plantes");
+        assert_eq!(p.ajoutees, vec!["rtl_herbe".to_owned()]);
+        let o = jeu.chercher_id("rtl_herbe").expect("ajoutée");
+        assert_eq!(o.fichier, herbe);
+        let nature = jeu.sections.iter().find(|s| s.id == "nature").expect("section");
+        assert!(
+            nature
+                .familles
+                .iter()
+                .any(|f| f.id == FAMILLE_PUBLIEE.0 && f.objets.len() == 1)
+        );
+        // Relu tel qu'écrit.
+        let relu = mcf_carte::bibliotheque::Bibliotheque::depuis_json(&jeu.vers_json()).expect("relu");
+        assert_eq!(relu, jeu);
+        // Seconde fois : plus rien à ajouter.
+        let p = completer_catalogue(&mut jeu, &editeur, &ids(&["rtl_herbe"])).expect("plantes");
+        assert!(p.ajoutees.is_empty());
+    }
+
+    #[test]
+    fn plantes_refusees() {
+        let chene = "props/07_Campagne_Nature/Trees/RTL/rtl_chene.glb";
+        let editeur = catalogue(&[
+            ("rtl_chene", chene),
+            ("rtl_ailleurs", "vehicules/rtl_ailleurs.glb"),
+        ]);
+        let mut jeu = catalogue(&[("rtl_chene", "props/07_Campagne_Nature/autre.glb")]);
+        let avant = jeu.clone();
+        let e = completer_catalogue(
+            &mut jeu,
+            &editeur,
+            &ids(&["rtl_chene", "rtl_ailleurs", "rtl_inconnu"]),
+        )
+        .expect_err("refus");
+        assert_eq!(e.len(), 3, "{e:?}");
+        assert!(
+            e.iter()
+                .any(|m| m.contains("rtl_inconnu") && m.contains("absente")),
+            "{e:?}"
+        );
+        assert!(
+            e.iter()
+                .any(|m| m.contains("rtl_ailleurs") && m.contains("hors de")),
+            "{e:?}"
+        );
+        assert!(
+            e.iter()
+                .any(|m| m.contains("rtl_chene") && m.contains("autre fichier")),
+            "{e:?}"
+        );
+        assert_eq!(jeu, avant, "catalogue modifié malgré le refus");
+    }
+
+    #[test]
+    fn copie_des_plantes_et_lod() {
+        let d = dossier_temp("plantes");
+        let (source, cible) = (d.join("source"), d.join("cible"));
+        let rel = "props/07_Campagne_Nature/Trees/rtl_chene.glb";
+        let dossier = source.join("props/07_Campagne_Nature/Trees");
+        std::fs::create_dir_all(&dossier).expect("dossier");
+        std::fs::write(dossier.join("rtl_chene.glb"), b"modele").expect("fichier");
+        std::fs::write(dossier.join("rtl_chene_LOD1.glb"), b"lod1").expect("fichier");
+        let fichiers = fichiers_plante(&source, rel);
+        assert_eq!(
+            fichiers,
+            vec![
+                rel.to_owned(),
+                "props/07_Campagne_Nature/Trees/rtl_chene_LOD1.glb".to_owned()
+            ],
+            "LOD2 absent : pas listé"
+        );
+        assert_eq!(copier_plantes(&source, &cible, &fichiers), Ok((2, 0)));
+        assert_eq!(std::fs::read(cible.join(rel)).expect("copié"), b"modele");
+        assert_eq!(
+            copier_plantes(&source, &cible, &fichiers),
+            Ok((0, 2)),
+            "déjà à jour"
+        );
+        std::fs::write(dossier.join("rtl_chene.glb"), b"modele v2").expect("fichier");
+        assert_eq!(
+            copier_plantes(&source, &cible, &fichiers),
+            Ok((1, 1)),
+            "modèle changé : recopié"
+        );
+        assert!(copier_plantes(&source, &cible, &["props/07_Campagne_Nature/../x.glb".to_owned()]).is_err());
+        assert!(copier_plantes(&source, &cible, &["vehicules/x.glb".to_owned()]).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

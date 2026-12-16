@@ -123,6 +123,13 @@ pub fn chemin_sur(c: &str) -> bool {
 }
 
 impl Bibliotheque {
+    /// Catalogue en JSON indenté (2 espaces, fin de ligne finale), comme le fichier versionné.
+    pub fn vers_json(&self) -> String {
+        let mut s = serde_json::to_string_pretty(self).unwrap_or_default();
+        s.push('\n');
+        s
+    }
+
     /// Lit et valide un catalogue.
     pub fn depuis_json(texte: &str) -> Result<Self, String> {
         if texte.len() as u64 > MAX_OCTETS {
