@@ -60,7 +60,8 @@ pub struct PointExposition {
 #[serde(deny_unknown_fields)]
 pub struct ReglagesLumiereCycle {
     /// Vrai si le ciel de Bevy (`Atmosphere`) filtre les astres : couleur et fondu à l'horizon viennent de lui, la
-    /// courbe sans ciel est ignorée. Faux : la courbe sans ciel s'applique.
+    /// courbe sans ciel est ignorée. Sous l'horizon, l'éclairement du soleil suit alors [`intensite_environnement`]
+    /// (E7). Faux : la courbe sans ciel s'applique.
     pub couleur_par_le_ciel: bool,
     /// Éclairement du soleil hors atmosphère, en lux, dans [0, 200 000] (Terre : 130 000).
     pub soleil_lux: f32,
@@ -238,12 +239,35 @@ pub fn eclairer(etat: &EtatCycle, reglages: &ReglagesLumiereCycle) -> LumiereCyc
     let hauteur_ombres = finie_ou(reglages.hauteur_ombres_soleil_deg, -1.0);
     let soleil_porte_les_ombres = etat.soleil.hauteur_deg > hauteur_ombres;
 
+    let ev100 = interpoler(
+        &reglages.exposition,
+        etat.soleil.hauteur_deg,
+        |p| p.hauteur_soleil_deg,
+        |p| [p.ev100],
+    )
+    .map_or(EV100_SANS_COURBE, |[ev]| ev);
+    let ev100 = finie_ou(ev100, EV100_SANS_COURBE).clamp(EV100_MIN, EV100_MAX);
+
+    // Nuit lisible : 1 quand le soleil est sous −6°, 0 au-dessus de l'horizon.
+    let nuit = 1.0 - lisse(-6.0, 0.0, etat.soleil.hauteur_deg);
+    let plafond = finie_ou(reglages.ev100_nuit_lisible, ev100).clamp(EV100_MIN, EV100_MAX);
+    let ev100_nuit_lisible = ev100 - nuit * (ev100 - plafond).max(0.0);
+
     let (lux, couleur) = astre(
         reglages,
         etat.soleil.hauteur_deg,
         reglages.soleil_lux,
         reglages.soleil_couleur_srgb,
     );
+    // E7 (C-2026-12-16) : sous l'horizon, le ciel de Bevy, sa perspective aérienne, sa carte d'environnement et les
+    // nuages gardaient le soleil à pleine puissance pendant que l'exposition descendait de 4 EV (ciel blanc et sol
+    // délavé à 20 h dans le jeu). Le soleil baisse donc comme l'exposition (même clarté à l'écran qu'au coucher), puis
+    // s'éteint à `HAUTEUR_CIEL_ETEINT_DEG`. La lumière directe, elle, est déjà nulle sous l'horizon (Bevy).
+    let lux = if reglages.couleur_par_le_ciel {
+        lux * intensite_environnement(etat.soleil.hauteur_deg, ev100_nuit_lisible, reglages)
+    } else {
+        lux
+    };
     let soleil = LumiereAstre {
         lux,
         couleur,
@@ -267,19 +291,6 @@ pub fn eclairer(etat: &EtatCycle, reglages: &ReglagesLumiereCycle) -> LumiereCyc
             && lux > 0.0,
     };
 
-    let ev100 = interpoler(
-        &reglages.exposition,
-        etat.soleil.hauteur_deg,
-        |p| p.hauteur_soleil_deg,
-        |p| [p.ev100],
-    )
-    .map_or(EV100_SANS_COURBE, |[ev]| ev);
-    let ev100 = finie_ou(ev100, EV100_SANS_COURBE).clamp(EV100_MIN, EV100_MAX);
-
-    // Nuit lisible : 1 quand le soleil est sous −6°, 0 au-dessus de l'horizon.
-    let nuit = 1.0 - lisse(-6.0, 0.0, etat.soleil.hauteur_deg);
-    let plafond = finie_ou(reglages.ev100_nuit_lisible, ev100).clamp(EV100_MIN, EV100_MAX);
-    let ev100_nuit_lisible = ev100 - nuit * (ev100 - plafond).max(0.0);
     // Ciel éclairé par la lune : même fondu à l'horizon que les étoiles qu'elle efface.
     let lune_levee = lisse(-2.0, 5.0, etat.lune.hauteur_deg);
     let ciel = finie_ou(reglages.ciel_nuit_cd_m2, 0.0).clamp(0.0, 100.0)
@@ -546,12 +557,36 @@ mod tests {
     #[test]
     fn avec_le_ciel_le_soleil_garde_son_eclairement() {
         let r = ReglagesLumiereCycle::default();
-        // Le ciel de Bevy filtre : ni couleur ni fondu ici, même sous l'horizon (ciel du crépuscule).
-        for hauteur in [-12.0, -0.5, 3.0, 60.0] {
+        // Le ciel de Bevy filtre la couleur : pas de filtre ici. Au-dessus de l'horizon : pleine puissance.
+        for hauteur in [-12.0, -0.5, 0.0, 3.0, 60.0] {
             let l = eclairer(&etat(hauteur, -30.0, 0.5), &r);
-            assert_eq!(l.soleil.lux, 130_000.0);
             assert_eq!(l.soleil.couleur, Color::srgb(1.0, 1.0, 1.0));
+            if hauteur >= 0.0 {
+                assert_eq!(l.soleil.lux, 130_000.0, "{hauteur}");
+            }
         }
+        // Sous l'horizon (E7) : le soleil suit l'exposition, sa clarté à l'écran ne dépasse jamais celle du coucher,
+        // décroissante, éteint à `HAUTEUR_CIEL_ETEINT_DEG`.
+        let ecran = |h: f32| {
+            let l = eclairer(&etat(h, -30.0, 0.5), &r);
+            l.soleil.lux / ops::exp2(l.ev100_nuit_lisible)
+        };
+        let coucher = ecran(0.0);
+        let mut avant = 130_000.0;
+        for k in 1..=200 {
+            let h = -k as f32 * 0.05;
+            let lux = eclairer(&etat(h, -30.0, 0.5), &r).soleil.lux;
+            assert!(ecran(h) <= coucher * 1.0001, "{h} : {} > {coucher}", ecran(h));
+            assert!(lux <= avant, "{h} : {avant} → {lux}");
+            avant = lux;
+        }
+        assert_eq!(
+            eclairer(&etat(HAUTEUR_CIEL_ETEINT_DEG, -30.0, 0.5), &r)
+                .soleil
+                .lux,
+            0.0
+        );
+        assert_eq!(eclairer(&etat(-12.0, -30.0, 0.5), &r).soleil.lux, 0.0);
         assert!(eclairer(&etat(-0.5, -30.0, 0.5), &r).soleil.ombres);
         assert!(!eclairer(&etat(-1.5, -30.0, 0.5), &r).soleil.ombres);
     }

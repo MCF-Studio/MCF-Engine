@@ -197,9 +197,15 @@ fn appliquer_cycle(
             }
         };
         exposition.ev100 = ev100;
-        // Lumière du ciel de Bevy : éteinte en douceur sous l'horizon, à la mesure de l'exposition (E6-3).
+        // Lumière du ciel de Bevy : éteinte en douceur sous l'horizon, à la mesure de l'exposition (E6-3). Avec
+        // `couleur_par_le_ciel`, c'est le soleil qui baisse déjà (E7) : la carte d'environnement le suit, elle ne
+        // doit pas baisser une 2e fois.
         if let Some(mut ciel) = ciel {
-            let intensite = intensite_environnement(etat.soleil.hauteur_deg, ev100, &reglages_lumiere);
+            let intensite = if reglages_lumiere.couleur_par_le_ciel {
+                1.0
+            } else {
+                intensite_environnement(etat.soleil.hauteur_deg, ev100, &reglages_lumiere)
+            };
             if ciel.intensity != intensite {
                 ciel.intensity = intensite;
             }
