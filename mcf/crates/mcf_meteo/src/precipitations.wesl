@@ -59,7 +59,9 @@ fn hachage(x_in: u32) -> u32 {
 fn hachage_f(x: u32) -> f32 { return f32(hachage(x) & 0x00FFFFFFu) / 16777216.0; }
 
 struct Particule {
-    position: vec3<f32>,
+    position: vec3<f32>,   // monde : abris et lumières locales seulement
+    // Position relative à la caméra (m) : géométrie du quad et projection (voir `vue_depuis_relatif`).
+    relatif: vec3<f32>,
     vitesse: vec3<f32>,
     neige: bool,
     alpha: f32,
@@ -92,9 +94,10 @@ fn particule(i: u32) -> Particule {
 
     // Boîte toroïdale centrée sur la caméra.
     let camera = view.world_position;
-    p.position = camera + (fract((rel - camera) / u.boite + 0.5) - 0.5) * u.boite;
+    p.relatif = (fract((rel - camera) / u.boite + 0.5) - 0.5) * u.boite;
+    p.position = camera + p.relatif;
 
-    let distance = length(camera - p.position);
+    let distance = length(p.relatif);
     let demi = 0.5 * min(u.boite.x, u.boite.z);
     // Tout près de la caméra, une goutte floue remplirait l'écran d'une barre : elle s'efface entre 2,5 et 0,6 m
     // (un flocon, lent et petit, peut passer plus près).
@@ -104,6 +107,22 @@ fn particule(i: u32) -> Particule {
         p.alpha = 0.0;
     }
     return p;
+}
+
+// Position dans le repère de la vue d'un point donné RELATIVEMENT à la caméra (m).
+//
+// Jamais `view.clip_from_world * position monde` ici (C-2026-12-16-R4). Loin de l'origine du monde (carte du jeu : 8 à
+// 16 km), une position monde en `f32` n'a plus que 1 mm de précision, et les termes de `clip_from_world` valent des
+// dizaines de milliers : le point projeté saute de 0,5 px en moyenne à 3 m (1,4 px à 1 m) à chaque image quand la
+// caméra tourne (simulation `f32`). La différence « point − caméra » de deux `f32` voisins est exacte : on projette
+// donc cette différence, tournée par la rotation de la vue seule.
+fn vue_depuis_relatif(relatif: vec3<f32>) -> vec3<f32> {
+    let rotation = mat3x3<f32>(
+        view.view_from_world[0].xyz,
+        view.view_from_world[1].xyz,
+        view.view_from_world[2].xyz,
+    );
+    return rotation * relatif;
 }
 
 struct Sommet {
@@ -125,9 +144,12 @@ fn vertex(s: Sommet) -> VersFragment {
     var o: VersFragment;
     let coin = s.position.xy;          // x dans {-1, 1}, y dans {0, 1}
     let p = particule(u32(s.position.z));
-    let vers_camera = normalize(view.world_position - p.position);
+    let vers_camera = normalize(-p.relatif);
 
-    var monde: vec3<f32>;
+    // Coin du quad, relatif à la caméra. Près de la caméra, la demi-largeur d'une goutte vaut 2,5 à 4,5 mm : ajoutée à
+    // une position monde, chaque bord s'arrondissait au pas de 1 mm du `f32` à 14 km (largeur fausse de 1 mm au pire,
+    // soit 10 à 20 %, différente à chaque image).
+    var relatif: vec3<f32>;
     var couverture = 1.0;
     if (p.neige) {
         // Flocon : petit carré face caméra (rond dans le fragment), légère traînée.
@@ -136,23 +158,24 @@ fn vertex(s: Sommet) -> VersFragment {
         let droite = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), vers_camera));
         let haut = cross(vers_camera, droite);
         let q = vec2<f32>(coin.x, coin.y * 2.0 - 1.0);
-        monde = p.position + (droite * q.x + haut * q.y) * taille - p.vitesse * u.trainee * 0.15 * coin.y;
+        relatif = p.relatif + (droite * q.x + haut * q.y) * taille - p.vitesse * u.trainee * 0.15 * coin.y;
     } else {
         // Goutte : étirée selon la vitesse (flou de mouvement simulé), tournée vers la caméra. Diamètre réel de
         // 2,5 à 4,5 mm ; au loin, elle garde au moins ~1,5 pixel de large et s'éclaircit d'autant (sinon le
         // trait, plus fin qu'un pixel, se hache en pointillés).
         let h = hachage(u32(s.position.z) ^ 0xB5297A4Du);
         let rayon = mix(0.00125, 0.00225, hachage_f(h));
-        let distance = length(view.world_position - p.position);
+        let distance = length(p.relatif);
         let pixel = 2.0 * distance / (view.clip_from_view[1][1] * view.viewport.w);
         let demi = max(rayon * 2.0, pixel * 0.75);
         couverture = rayon * 2.0 / demi;
         let axe = p.vitesse * u.trainee;
         let cote = normalize(cross(normalize(axe + 1e-5), vers_camera)) * demi;
-        monde = p.position + cote * coin.x - axe * coin.y;
+        relatif = p.relatif + cote * coin.x - axe * coin.y;
     }
 
-    o.clip = view.clip_from_world * vec4<f32>(monde, 1.0);
+    let vue = vue_depuis_relatif(relatif);
+    o.clip = view.clip_from_view * vec4<f32>(vue, 1.0);
     if (p.alpha <= 0.0) {
         // Sommet dégénéré : le triangle est éliminé.
         o.clip = vec4<f32>(0.0, 0.0, -1.0, 1.0);
@@ -160,8 +183,8 @@ fn vertex(s: Sommet) -> VersFragment {
     o.uv = coin;
     o.alpha = p.alpha * couverture;
     o.neige = select(0.0, 1.0, p.neige);
-    o.monde = monde;
-    o.profondeur = (view.view_from_world * vec4<f32>(monde, 1.0)).z;
+    o.monde = view.world_position + relatif;
+    o.profondeur = vue.z;
     return o;
 }
 

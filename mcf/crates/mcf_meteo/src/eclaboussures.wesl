@@ -26,6 +26,22 @@ fn hachage(x_in: u32) -> u32 {
 }
 fn hachage_f(x: u32) -> f32 { return f32(hachage(x) & 0x00FFFFFFu) / 16777216.0; }
 
+// Position dans le repère de la vue d'un point donné RELATIVEMENT à la caméra (m).
+//
+// Jamais `view.clip_from_world * position monde` ici (C-2026-12-16-R4). Loin de l'origine du monde (carte du jeu : 8 à
+// 16 km), une position monde en `f32` n'a plus que 1 mm de précision, et les termes de `clip_from_world` valent des
+// dizaines de milliers : le point projeté saute de 0,5 px en moyenne à 3 m (1,4 px à 1 m) à chaque image quand la
+// caméra tourne (simulation `f32`). La différence « point − caméra » de deux `f32` voisins est exacte : on projette
+// donc cette différence, tournée par la rotation de la vue seule.
+fn vue_depuis_relatif(relatif: vec3<f32>) -> vec3<f32> {
+    let rotation = mat3x3<f32>(
+        view.view_from_world[0].xyz,
+        view.view_from_world[1].xyz,
+        view.view_from_world[2].xyz,
+    );
+    return rotation * relatif;
+}
+
 struct Sommet {
     @location(0) position: vec3<f32>,
 };
@@ -64,9 +80,10 @@ fn vertex(s: Sommet) -> VersFragment {
     let l = u.taille * (0.7 + 0.6 * hachage_f(o.graine));
     // Légèrement vers la caméra, pour ne pas se battre avec la surface touchée.
     // Le quad descend de 0,2 sous le point d'impact : la moitié avant du rond à la surface y tient.
-    let monde = e.xyz + (droite * s.position.x + haut * (s.position.y * 1.2 - 0.2)) * l + vers_camera * 0.02;
+    // `vers` = caméra − impact : le coin relatif à la caméra part de `-vers` (différence exacte de deux `f32` voisins).
+    let relatif = (droite * s.position.x + haut * (s.position.y * 1.2 - 0.2)) * l + vers_camera * 0.02 - vers;
     o.elevation = abs(vers_camera.y);
-    o.clip = view.clip_from_world * vec4<f32>(monde, 1.0);
+    o.clip = view.clip_from_view * vec4<f32>(vue_depuis_relatif(relatif), 1.0);
     o.alpha = saturate(1.0 - distance / u.demi_largeur) * saturate(distance / 0.3) * u.luminosite;
     return o;
 }
