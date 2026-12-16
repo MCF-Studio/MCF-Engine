@@ -194,6 +194,16 @@ sans toucher à `crates/bevy_*`. Repère MCF : Y vers le haut, main droite, avan
   Captures fixes (ciel, dans les nuages, dessus) identiques à l'œil ; caméra qui tourne de 0,5° par image
   (`MCF_MOUVEMENT=1`) : pas de traînée visible, écart moyen 1,4 / 255 (ciel) et 0,6 / 255 (dans la couche).
   Non mesuré : vol rapide à travers la couche et vrai GPU.
+- Nuages loin de l'origine du monde (C-2026-12-16-R3, **non compilé ni mesuré à l'écran à l'écriture**) : la marche
+  et la reconstruction calculaient la direction d'un rayon par `world_from_clip` moins la position de la caméra.
+  À 11 km de l'origine (carte du jeu), un `f32` n'a plus la précision pour ce point du plan proche (à 0,1 m de la
+  caméra) : direction fausse de 0,57° au pire (6 px de la cible en demi résolution), par paliers (nuages en pavés),
+  et qui saute de 2,5 px en moyenne entre deux images en rotation sur place (simulation `f32`). Correctif :
+  `direction_monde` (direction dans le repère de la vue, tournée par la rotation seule) dans `nuages_marche.wesl`
+  et `nuages_reconstruction.wesl` ; test `direction_des_rayons_precise_loin_de_l_origine`. Les démos mesuraient
+  toutes à l'origine : le défaut n'y paraît pas (0,01 px). Mesure à faire : `demo_ocean` avec `MCF_CAMERA=ciel`,
+  avec et sans `MCF_MOUVEMENT=1`, capture à l'origine puis avec `MCF_ORIGINE=90000,0` (mêmes nuages) ; l'écart
+  moyen entre les deux captures doit tomber près de 0 (le ciel de l'atmosphère peut différer un peu à 90 km).
 - ✅ Étape 15 : ombre des nuages au sol et sur la mer (`ombre_nuages`, dans `McfNuagesPlugin`). Une passe
   `nuages_ombre` écrit chaque image la transmittance des nuages vue du soleil (carte 128 × 128 sur 8 km centrée
   sur la caméra, 62 m par texel, 16 pas dans la couche, densité grossière de la marche). La carte est posée sur

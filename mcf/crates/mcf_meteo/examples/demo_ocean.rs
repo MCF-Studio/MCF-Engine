@@ -9,6 +9,8 @@
 //! `MCF_CAMERA=dessus` (au-dessus, à 5 000 m), `MCF_CAMERA=survol` (à 1 200 m, regard plongeant vers la mer).
 //! `MCF_REPROJECTION=0` : nuages marchés en pleine résolution chaque image (sans reprojection temporelle).
 //! `MCF_MOUVEMENT=1` : la caméra tourne de 0,5° par image (30°/s à 60 i/s), pour juger les traînées.
+//! `MCF_ORIGINE=x,z` : caméra déplacée de (x, z) mètres, pour juger les nuages loin de l'origine du monde (précision
+//! `f32`, C-2026-12-16-R3). `MCF_ORIGINE=90000,0` : mêmes nuages qu'à l'origine (90 km = boucle de tous les motifs).
 //! `MCF_SOLEIL=haut` : soleil haut (~55°) au lieu du soleil bas de fin d'après-midi.
 //! `MCF_CIEL=0` : reflets et lumière ambiante sans les nuages (comparaison).
 //! `MCF_MSAA=0` : sans anticrénelage MSAA (×4 par défaut).
@@ -60,6 +62,18 @@ fn main() {
 #[derive(Component)]
 struct Bouee;
 
+/// Déplacement horizontal de la caméra demandé par `MCF_ORIGINE=x,z` (m) ; nul si absent ou illisible.
+fn origine_demandee() -> Vec3 {
+    let Ok(texte) = std::env::var("MCF_ORIGINE") else {
+        return Vec3::ZERO;
+    };
+    let mut nombres = texte.split(',').map(|n| n.trim().parse::<f32>());
+    match (nombres.next(), nombres.next()) {
+        (Some(Ok(x)), Some(Ok(z))) if x.is_finite() && z.is_finite() => Vec3::new(x, 0.0, z),
+        _ => Vec3::ZERO,
+    }
+}
+
 fn scene(
     mut commandes: Commands,
     mut milieux: ResMut<Assets<ScatteringMedium>>,
@@ -81,7 +95,7 @@ fn scene(
             Transform::from_xyz(1.0, 0.35, -0.6).looking_at(Vec3::ZERO, Vec3::Y)
         },
     ));
-    let transformation = match std::env::var("MCF_CAMERA").as_deref() {
+    let mut transformation = match std::env::var("MCF_CAMERA").as_deref() {
         Ok("ciel") => Transform::from_xyz(0.0, 6.0, 20.0).looking_at(Vec3::new(0.0, 40.0, -60.0), Vec3::Y),
         // Près de l'eau, regard vers la surface : les impacts de la pluie sur la mer.
         Ok("eau") => Transform::from_xyz(0.0, 2.2, 20.0).looking_at(Vec3::new(0.0, 0.0, 12.0), Vec3::Y),
@@ -97,6 +111,8 @@ fn scene(
         }
         _ => Transform::from_xyz(0.0, 6.0, 20.0).looking_at(Vec3::new(0.0, 2.0, -60.0), Vec3::Y),
     };
+    // Après `looking_at` : l'orientation ne change pas, seule la position s'éloigne de l'origine.
+    transformation.translation += origine_demandee();
     commandes.spawn((
         Camera3d::default(),
         transformation,
