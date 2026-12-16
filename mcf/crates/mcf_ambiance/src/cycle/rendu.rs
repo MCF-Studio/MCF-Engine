@@ -4,6 +4,11 @@
 //! Utilisation :
 //! - poser [`SoleilDuCycle`] sur la `DirectionalLight` du soleil, [`LuneDuCycle`] sur une seconde
 //!   `DirectionalLight` (avec le ciel de Bevy : `SunDisk::EARTH` sur le soleil, [`DISQUE_LUNE`] sur la lune) ;
+//! - **soleil et lune en entités racines** (sans `ChildOf`) : le cycle écrit la rotation LOCALE ; sous un parent
+//!   tourné, le vrai soleil n'est plus celui du cycle (jeu noir à 19 h : soleil enfant d'un nœud de scène, couché à
+//!   18 h 24 au lieu de 19 h 37, C-2026-12-16-E5). Pas de compensation par le `GlobalTransform` du parent (une image
+//!   de retard, visible avec une heure figée) : un avertissement est écrit une fois par entité
+//!   ([`AstresHorsRacine`]) ;
 //! - poser [`ExpositionDuCycle`] sur la caméra (elle reçoit `Exposure`), ou [`NuitLisibleDuCycle`] pour une
 //!   caméra de jeu dont la nuit doit rester lisible hors des villes (lumière ambiante du ciel de nuit, exposition
 //!   plafonnée) ;
@@ -76,12 +81,38 @@ pub(crate) fn construire(app: &mut App) {
     app.init_resource::<ReglagesCycle>()
         .init_resource::<ReglagesLumiereCycle>()
         .init_resource::<ReglagesEtalonnage>()
+        .init_resource::<AstresHorsRacine>()
         .add_systems(
             PostUpdate,
-            appliquer_cycle
-                .run_if(resource_exists::<HeureDuMonde>)
-                .before(TransformSystems::Propagate),
+            (
+                appliquer_cycle
+                    .run_if(resource_exists::<HeureDuMonde>)
+                    .before(TransformSystems::Propagate),
+                signaler_astres_enfants,
+            ),
         );
+}
+
+/// Soleils et lunes du cycle trouvés avec un parent (`ChildOf`), déjà signalés : un avertissement par entité.
+#[derive(Resource, Debug, Default)]
+pub struct AstresHorsRacine(pub std::collections::HashSet<Entity>);
+
+/// Avertit (une fois par entité) qu'un [`SoleilDuCycle`] ou une [`LuneDuCycle`] a un parent : le cycle écrit la
+/// rotation locale, l'astre réel ne suit donc pas l'heure (voir le module).
+fn signaler_astres_enfants(
+    astres: Query<(Entity, &ChildOf, Has<SoleilDuCycle>), Or<(With<SoleilDuCycle>, With<LuneDuCycle>)>>,
+    mut signales: ResMut<AstresHorsRacine>,
+) {
+    for (entite, parent, soleil) in &astres {
+        if signales.0.insert(entite) {
+            warn!(
+                "cycle jour / nuit : {} {entite} est l'enfant de {} ; le cycle écrit sa rotation locale, l'astre \
+                 réel ne suit pas l'heure. Le poser en entité racine.",
+                if soleil { "le soleil" } else { "la lune" },
+                parent.parent()
+            );
+        }
+    }
 }
 
 /// Orientation d'une lumière directionnelle (elle éclaire vers son −Z local) pour un astre dans la direction
@@ -249,6 +280,22 @@ mod tests {
             .expect("Transform requis par DirectionalLight")
             .rotation
             * Vec3::NEG_Z
+    }
+
+    #[test]
+    fn soleil_enfant_signale_une_fois() {
+        let mut app = App::new();
+        construire(&mut app);
+        let racine = app.world_mut().spawn(SoleilDuCycle).id();
+        let noeud = app.world_mut().spawn(Transform::default()).id();
+        let soleil = app.world_mut().spawn((SoleilDuCycle, ChildOf(noeud))).id();
+        let lune = app.world_mut().spawn((LuneDuCycle, ChildOf(noeud))).id();
+        app.update();
+        app.update();
+        let signales = &app.world().resource::<AstresHorsRacine>().0;
+        assert_eq!(signales.len(), 2);
+        assert!(signales.contains(&soleil) && signales.contains(&lune));
+        assert!(!signales.contains(&racine), "un soleil racine n'est pas signalé");
     }
 
     #[test]
