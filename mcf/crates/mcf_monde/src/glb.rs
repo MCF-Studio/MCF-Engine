@@ -866,12 +866,12 @@ impl<R: Read + Seek> Lecteur<'_, R> {
     }
 }
 
-/// Lit un `.glb` de `taille` octets : maillages `-col`, vitres et portes animables (repère, mouvement, boîte).
-pub fn lire_modele<R: Read + Seek>(
+/// En-tête GLB et bloc JSON, bornés par `limites` : (JSON, longueur totale annoncée, longueur du JSON).
+fn lire_bloc_json<R: Read + Seek>(
     r: &mut R,
     taille: u64,
     limites: &LimitesGlb,
-) -> Result<ModeleGlb, String> {
+) -> Result<(Vec<u8>, u64, u64), String> {
     if taille > limites.taille_fichier {
         return Err(format!(
             "fichier trop gros (max {} octets)",
@@ -898,6 +898,48 @@ pub fn lire_modele<R: Read + Seek>(
     }
     let mut texte = vec![0u8; longueur_json as usize];
     r.read_exact(&mut texte).map_err(|e| format!("lecture : {e}"))?;
+    Ok((texte, longueur, longueur_json))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct JsonUris {
+    images: Vec<ImageUri>,
+    buffers: Vec<Tampon>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ImageUri {
+    uri: Option<String>,
+}
+
+/// Fichiers externes d'un modèle `.glb` : `uri` des images et des tampons qui ne sont pas des `data:`, tels
+/// qu'écrits (relatifs au dossier du modèle, non vérifiés : l'appelant les contrôle). Lit seulement l'en-tête et
+/// le JSON, avec les mêmes plafonds que [`lire_modele`].
+pub fn uris_externes<R: Read + Seek>(
+    r: &mut R,
+    taille: u64,
+    limites: &LimitesGlb,
+) -> Result<Vec<String>, String> {
+    let (texte, _, _) = lire_bloc_json(r, taille, limites)?;
+    let json: JsonUris = serde_json::from_slice(&texte).map_err(|e| format!("JSON illisible : {e}"))?;
+    Ok(json
+        .images
+        .into_iter()
+        .filter_map(|i| i.uri)
+        .chain(json.buffers.into_iter().filter_map(|b| b.uri))
+        .filter(|u| !u.starts_with("data:"))
+        .collect())
+}
+
+/// Lit un `.glb` de `taille` octets : maillages `-col`, vitres et portes animables (repère, mouvement, boîte).
+pub fn lire_modele<R: Read + Seek>(
+    r: &mut R,
+    taille: u64,
+    limites: &LimitesGlb,
+) -> Result<ModeleGlb, String> {
+    let (texte, longueur, longueur_json) = lire_bloc_json(r, taille, limites)?;
     let json: Json = serde_json::from_slice(&texte).map_err(|e| format!("JSON illisible : {e}"))?;
     drop(texte);
     // Bloc binaire (facultatif) : juste après le JSON.
@@ -1140,6 +1182,24 @@ pub(crate) mod tests {
     fn modele(noeuds: &str) -> Vec<u8> {
         let (b, lp, li) = carre();
         glb(&json(noeuds, 4, lp, 6, li), &b)
+    }
+
+    #[test]
+    fn uris_externes_hors_data() {
+        let json = concat!(
+            r#"{"asset":{"version":"2.0"},"#,
+            r#""images":[{"uri":"../_textures/brique.jpg"},{"uri":"data:image/png;base64,AA=="},{"bufferView":0}],"#,
+            r#""buffers":[{"byteLength":4,"uri":"maison.bin"},{"byteLength":4}]}"#
+        );
+        let octets = glb(json, &[0; 4]);
+        let mut c = std::io::Cursor::new(&octets);
+        let uris = uris_externes(&mut c, octets.len() as u64, &LimitesGlb::default()).expect("uris");
+        assert_eq!(
+            uris,
+            vec!["../_textures/brique.jpg".to_owned(), "maison.bin".to_owned()]
+        );
+        let mut pas_glb = std::io::Cursor::new(b"pas un glb du tout".to_vec());
+        assert!(uris_externes(&mut pas_glb, 18, &LimitesGlb::default()).is_err());
     }
 
     #[test]

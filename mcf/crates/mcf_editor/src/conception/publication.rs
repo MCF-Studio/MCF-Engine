@@ -6,17 +6,21 @@
 //! 2. un fil de fond prépare un **worktree dédié** du dépôt du jeu, créé depuis `origin/main` (jamais la copie de
 //!    travail de l'utilisateur, souvent sur une autre branche) : `<dépôt>-publication`, à côté du dépôt ;
 //! 3. il lit la carte publiée (`origin/main:carte`), puis la remplace par la carte enregistrée (sans `exports/` ni
-//!    `references/`, que le jeu ne lit pas) ;
+//!    `references/`, que le jeu ne lit pas). Avant la copie : fichiers de `carte/` changés sur `main` du jeu depuis
+//!    la base du disque ([`base_du_disque`], [`changements_du_jeu`]). Le disque a encore l'ancienne version = refus
+//!    (publier effacerait le changement du jeu) ; changé des deux côtés = confirmation avec la liste ;
 //! 4. il valide la copie **comme le jeu** : `mcf_monde::Monde::ouvrir` (qui passe par `Carte::ouvrir_pour_jeu`), avec
 //!    la racine des collisions des bâtiments modélisés (`assets/batiments_col`) du même `origin/main`, contrôlée avec
 //!    les règles du jeu ([`verifier_racine_collisions`]), et le catalogue `assets/bibliotheque.json` (chaque objet de
 //!    décor doit y exister) ;
 //!    Les plantes de la végétation (biomes) doivent être dans la bibliothèque de l'éditeur, sous
 //!    [`DOSSIER_PLANTES`] : celles qui manquent au catalogue du jeu y sont ajoutées ([`completer_catalogue`],
-//!    consigne de Boss du 2026-12-16) ;
+//!    consigne de Boss du 2026-12-16). Tous les fichiers que la carte utilise (plantes et LOD, modèles des fiches
+//!    de bâtiments et du décor avec leurs fichiers externes, textures des blocs) doivent exister dans l'éditeur
+//!    ([`livrer`]) : sinon refus avec la liste, pas de publication partielle (C-2026-12-16-E2) ;
 //! 5. il compare les objets (décor, bâtiments, marqueurs) à la carte publiée. Plus de [`SEUIL_RETRAITS`] objets
 //!    retirés : l'éditeur demande une confirmation avec la liste (règle de la carte : contrôle des suppressions) ;
-//! 6. il copie les modèles des plantes et leurs LOD dans `assets/` du dépôt du jeu, hors git ([`copier_plantes`]),
+//! 6. il copie les fichiers que la carte utilise dans `assets/` du dépôt du jeu, hors git ([`copier_livraison`]),
 //!    puis il commite (carte et catalogue) dans le worktree et pousse sur `main` ([`pousser_direct`]). Si `main`
 //!    a bougé : `fetch`, puis `rebase` seulement si les chemins lus par la validation ([`CHEMINS_VALIDES`]) n'ont
 //!    pas changé ; sinon refus avec un message, rien n'est forcé. L'éditeur affiche le SHA poussé ([`message_direct`]).
@@ -344,8 +348,6 @@ pub const DOSSIER_PLANTES: &str = "props/07_Campagne_Nature";
 const SECTION_NATURE: (&str, &str, &str) = ("nature", "Campagne et nature", "🌲");
 /// Famille du catalogue du jeu qui reçoit les plantes ajoutées par la publication.
 const FAMILLE_PUBLIEE: (&str, &str) = ("rtl_plantes_publiees", "Plantes publiées par l'éditeur");
-/// Taille maximale d'un fichier de plante copié (un GLB de plante fait quelques Mo).
-const MAX_OCTETS_PLANTE: u64 = 64 * 1024 * 1024;
 
 /// Modèles des plantes de la végétation (biomes peints) : identifiants du catalogue.
 pub fn modeles_plantes(v: &mcf_vegetation::VegetationCarte) -> BTreeSet<String> {
@@ -458,36 +460,149 @@ pub fn fichiers_plante(source: &Path, fichier: &str) -> Vec<String> {
     v
 }
 
-/// Copie les fichiers de plantes (`relatifs`, chemins sûrs sous [`DOSSIER_PLANTES`]) de `source` vers `cible`
-/// (fichiers ordinaires de [`MAX_OCTETS_PLANTE`] au plus ; liens refusés). Un fichier identique déjà présent n'est
-/// pas recopié ; sinon copie dans un fichier temporaire puis renommage. Renvoie (copiés, déjà à jour).
-pub fn copier_plantes(source: &Path, cible: &Path, relatifs: &[String]) -> Result<(usize, usize), String> {
-    let prefixe = format!("{DOSSIER_PLANTES}/");
-    let (mut copies, mut a_jour) = (0, 0);
-    for r in relatifs {
-        if !r.starts_with(&prefixe) || !mcf_carte::bibliotheque::chemin_sur(r) {
-            return Err(format!("chemin de plante refusé : {r}"));
+/// Taille maximale d'un fichier livré au jeu (un modèle de bâtiment peut dépasser 75 Mo).
+const MAX_OCTETS_LIVRE: u64 = 256 * 1024 * 1024;
+/// Dossier des modèles de bâtiments dans `assets` (éditeur et jeu : `ReglagesBati::dossier_batiments`).
+const DOSSIER_BATIMENTS: &str = "batiments";
+/// Textures des blocs dans `assets` de l'éditeur (`ReglagesBati::dossier_textures` de l'éditeur).
+const TEXTURES_EDITEUR: &str = "textures";
+/// Textures des blocs dans `assets` du jeu (`DOSSIER_TEXTURES_BATI` du jeu).
+const TEXTURES_JEU: &str = "textures/bati";
+/// Rôles des textures des blocs (façade, toit, béton des fondations) et cartes de chaque rôle.
+const ROLES_BATI: [&str; 3] = ["facade", "toit", "fondation"];
+/// Cartes de chaque rôle (`<role>/<carte>.png`).
+const CARTES_BATI: [&str; 3] = ["diff", "nor_gl", "arm"];
+/// Fichier, dans le dossier git commun du dépôt du jeu, qui garde le SHA de la dernière publication directe.
+const FICHIER_DERNIERE: &str = "mcf-publication-derniere";
+
+/// Un fichier à livrer : chemin dans les assets de l'éditeur → chemin dans `assets` du dépôt du jeu (hors git).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Livre {
+    /// Source (éditeur).
+    pub de: PathBuf,
+    /// Cible (jeu).
+    pub vers: PathBuf,
+}
+
+/// Chemin relatif sûr (tout fichier) : segments non vides, sans `.` ni `..`, sans `\`, `:` ni caractère de contrôle,
+/// 256 caractères au plus.
+pub fn relatif_sur(c: &str) -> bool {
+    c.len() <= mcf_carte::bibliotheque::MAX_CHEMIN
+        && !c.starts_with('/')
+        && !c.chars().any(|ch| ch == '\\' || ch == ':' || ch.is_control())
+        && c.split('/').all(|s| !s.is_empty() && s != "." && s != "..")
+}
+
+/// Résout l'`uri` d'un fichier externe du modèle `modele` (chemins relatifs à une même racine) : `%XX` décodé,
+/// `..` permis tant que le résultat reste sous la racine. `None` : URI absolue, hors de la racine ou non sûre.
+pub fn resoudre_uri(modele: &str, uri: &str) -> Option<String> {
+    let octets = uri.as_bytes();
+    let mut decode = Vec::with_capacity(octets.len());
+    let mut i = 0;
+    while i < octets.len() {
+        if octets[i] == b'%' {
+            let h = std::str::from_utf8(octets.get(i + 1..i + 3)?).ok()?;
+            decode.push(u8::from_str_radix(h, 16).ok()?);
+            i += 3;
+        } else {
+            decode.push(octets[i]);
+            i += 1;
         }
-        let de = source.join(r);
-        let meta = std::fs::symlink_metadata(&de).map_err(|e| format!("{} : {e}", de.display()))?;
-        if !meta.is_file() || meta.len() > MAX_OCTETS_PLANTE {
+    }
+    let uri = String::from_utf8(decode).ok()?;
+    if uri.contains("://") || uri.starts_with('/') {
+        return None;
+    }
+    let mut segments: Vec<&str> = modele.split('/').collect();
+    segments.pop();
+    for s in uri.split('/') {
+        match s {
+            "." => {}
+            ".." => {
+                segments.pop()?;
+            }
+            _ => segments.push(s),
+        }
+    }
+    let r = segments.join("/");
+    relatif_sur(&r).then_some(r)
+}
+
+/// Ajoute à `livraison` le fichier `rel` (de `source/rel` vers `cible/rel`) et, pour un `.glb`, ses fichiers externes
+/// (textures, tampons). Fichier absent, refusé ou illisible : une erreur dans `erreurs`.
+pub fn livrer(
+    source: &Path,
+    cible: &Path,
+    rel: &str,
+    livraison: &mut BTreeSet<Livre>,
+    erreurs: &mut Vec<String>,
+) {
+    if !relatif_sur(rel) {
+        erreurs.push(format!("chemin refusé : {rel}"));
+        return;
+    }
+    let de = source.join(rel);
+    let meta = match std::fs::symlink_metadata(&de) {
+        Ok(m) if m.is_file() && m.len() <= MAX_OCTETS_LIVRE => m,
+        Ok(_) => {
+            erreurs.push(format!(
+                "{} : fichier ordinaire de 256 Mo au plus attendu",
+                de.display()
+            ));
+            return;
+        }
+        Err(_) => {
+            erreurs.push(format!("fichier absent de l'éditeur : {}", de.display()));
+            return;
+        }
+    };
+    let nouveau = livraison.insert(Livre {
+        de: de.clone(),
+        vers: cible.join(rel),
+    });
+    if !nouveau || !rel.to_ascii_lowercase().ends_with(".glb") {
+        return;
+    }
+    let mut limites = mcf_monde::glb::LimitesGlb::default();
+    limites.taille_fichier = MAX_OCTETS_LIVRE;
+    let uris = std::fs::File::open(&de)
+        .map_err(|e| e.to_string())
+        .and_then(|mut f| mcf_monde::glb::uris_externes(&mut f, meta.len(), &limites));
+    match uris {
+        Ok(uris) => {
+            for u in uris {
+                match resoudre_uri(rel, &u) {
+                    Some(r) => livrer(source, cible, &r, livraison, erreurs),
+                    None => erreurs.push(format!("{} : fichier externe refusé « {u} »", de.display())),
+                }
+            }
+        }
+        Err(e) => erreurs.push(format!("{} : {e}", de.display())),
+    }
+}
+
+/// Copie la `livraison` (fichiers ordinaires de 256 Mo au plus ; liens refusés). Un fichier identique déjà présent
+/// n'est pas recopié ; sinon copie dans un fichier temporaire puis renommage. Renvoie (copiés, déjà à jour).
+pub fn copier_livraison(livraison: &[Livre]) -> Result<(usize, usize), String> {
+    let (mut copies, mut a_jour) = (0, 0);
+    for Livre { de, vers } in livraison {
+        let meta = std::fs::symlink_metadata(de).map_err(|e| format!("{} : {e}", de.display()))?;
+        if !meta.is_file() || meta.len() > MAX_OCTETS_LIVRE {
             return Err(format!(
-                "{} : fichier ordinaire de {} Mo au plus attendu",
-                de.display(),
-                MAX_OCTETS_PLANTE / (1024 * 1024)
+                "{} : fichier ordinaire de 256 Mo au plus attendu",
+                de.display()
             ));
         }
-        let vers = cible.join(r);
-        if let Ok(m) = std::fs::symlink_metadata(&vers) {
+        if let Ok(m) = std::fs::symlink_metadata(vers) {
             if !m.is_file() {
                 return Err(format!(
-                    "{} : lien ou dossier à la place d'une plante",
+                    "{} : lien ou dossier à la place d'un fichier livré",
                     vers.display()
                 ));
             }
             if m.len() == meta.len()
-                && std::fs::read(&vers).ok()
-                    == Some(std::fs::read(&de).map_err(|e| format!("{} : {e}", de.display()))?)
+                && std::fs::read(vers).ok()
+                    == Some(std::fs::read(de).map_err(|e| format!("{} : {e}", de.display()))?)
             {
                 a_jour += 1;
                 continue;
@@ -496,15 +611,118 @@ pub fn copier_plantes(source: &Path, cible: &Path, relatifs: &[String]) -> Resul
         if let Some(parent) = vers.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{} : {e}", parent.display()))?;
         }
-        let temporaire = vers.with_extension("glb.copie");
-        std::fs::copy(&de, &temporaire).map_err(|e| format!("{} : {e}", temporaire.display()))?;
-        std::fs::rename(&temporaire, &vers).map_err(|e| {
+        let mut nom = vers.file_name().unwrap_or_default().to_os_string();
+        nom.push(".copie");
+        let temporaire = vers.with_file_name(nom);
+        std::fs::copy(de, &temporaire).map_err(|e| format!("{} : {e}", temporaire.display()))?;
+        std::fs::rename(&temporaire, vers).map_err(|e| {
             let _ = std::fs::remove_file(&temporaire);
             format!("{} : {e}", vers.display())
         })?;
         copies += 1;
     }
     Ok((copies, a_jour))
+}
+
+/// Fichier de `carte/` que `main` du jeu a changé depuis la base du disque, et que le disque n'a pas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangementJeu {
+    /// Le disque a encore la version de la base : publier effacerait le changement du jeu (refus).
+    Perdu(String),
+    /// Le disque et le jeu ont changé le fichier chacun de leur côté (confirmation).
+    DesDeuxCotes(String),
+}
+
+/// Identifiant git d'un objet (`<rev>:<chemin>`), `None` s'il n'existe pas.
+fn objet_git(wt: &Path, rev: &str, chemin: &str) -> Option<String> {
+    lancer(
+        wt,
+        "git",
+        &["rev-parse", "--verify", "--quiet", &format!("{rev}:{chemin}")],
+    )
+    .ok()
+}
+
+/// Fichiers de `carte/` changés par `main` du jeu (`vers`) depuis `base` et différents sur le disque (`source`,
+/// dossier de la carte enregistrée), classés ([`ChangementJeu`]). `exports/` et `references/` (non publiés) sont
+/// ignorés. `wt` : dépôt où `base` et `vers` existent.
+pub fn changements_du_jeu(
+    wt: &Path,
+    base: &str,
+    vers: &str,
+    source: &Path,
+) -> Result<Vec<ChangementJeu>, String> {
+    let prefixe = format!("{DOSSIER_CARTE}/");
+    let liste = lancer(
+        wt,
+        "git",
+        &[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            base,
+            vers,
+            "--",
+            DOSSIER_CARTE,
+        ],
+    )?;
+    let mut v = Vec::new();
+    for chemin in liste.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let Some(rel) = chemin.strip_prefix(&prefixe) else {
+            continue;
+        };
+        if rel.starts_with("exports/") || rel.starts_with("references/") {
+            continue;
+        }
+        let disque = source.join(rel);
+        let h_disque = if disque.is_file() {
+            let d = disque.to_string_lossy().into_owned();
+            Some(lancer(
+                wt,
+                "git",
+                &["hash-object", &format!("--path={chemin}"), &d],
+            )?)
+        } else {
+            None
+        };
+        if h_disque == objet_git(wt, vers, chemin) {
+            continue;
+        }
+        v.push(if h_disque == objet_git(wt, base, chemin) {
+            ChangementJeu::Perdu(chemin.to_owned())
+        } else {
+            ChangementJeu::DesDeuxCotes(chemin.to_owned())
+        });
+    }
+    Ok(v)
+}
+
+/// Chemin du fichier qui garde le SHA de la dernière publication directe (dossier git commun du dépôt du jeu).
+fn fichier_derniere(depot: &Path) -> Result<PathBuf, String> {
+    lancer(
+        depot,
+        "git",
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .map(|d| PathBuf::from(d).join(FICHIER_DERNIERE))
+}
+
+/// Base du disque : dernière publication directe si elle est dans `origin/main` et après le point commun de la copie
+/// de travail ; sinon le point commun (`merge-base HEAD origin/main`) de la copie de travail du jeu.
+fn base_du_disque(depot: &Path) -> Result<String, String> {
+    let commun = lancer(depot, "git", &["merge-base", "HEAD", "origin/main"])?;
+    let derniere = fichier_derniere(depot)
+        .ok()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit()));
+    if let Some(d) = derniere {
+        let ancetre = |a: &str, b: &str| lancer(depot, "git", &["merge-base", "--is-ancestor", a, b]).is_ok();
+        if ancetre(&d, "origin/main") && ancetre(&commun, &d) {
+            return Ok(d);
+        }
+    }
+    Ok(commun)
 }
 
 /// Résultat de la préparation (worktree prêt, carte copiée, validée et comparée).
@@ -524,12 +742,14 @@ pub struct Rapport {
     pub empreinte: Option<(String, u64, u64)>,
     /// Plantes de la végétation : ajoutées au catalogue du jeu (dans le worktree), modèles utilisés.
     pub plantes: PlantesPubliees,
-    /// Fichiers de plantes à copier (modèles et LOD, relatifs à la bibliothèque), au moment de publier.
-    pub fichiers_plantes: Vec<String>,
-    /// Bibliothèque de l'éditeur (source des fichiers de plantes).
-    pub source_plantes: PathBuf,
-    /// Dossier `assets` du dépôt du jeu (cible des fichiers de plantes, hors git).
-    pub cible_plantes: PathBuf,
+    /// Fichiers que la carte utilise (plantes et leurs LOD, modèles des fiches de bâtiments et du décor avec leurs
+    /// fichiers externes, textures des blocs), copiés hors git dans `assets` du jeu au moment de publier.
+    pub livraison: Vec<Livre>,
+    /// Fichiers de `carte/` changés des deux côtés (disque et `main` du jeu) : la publication attend une
+    /// confirmation.
+    pub des_deux_cotes: Vec<String>,
+    /// Copie de travail du dépôt du jeu (pour noter la dernière publication directe).
+    pub depot: PathBuf,
 }
 
 impl Rapport {
@@ -559,14 +779,27 @@ impl Rapport {
         if !self.plantes.fichiers.is_empty() {
             t.push_str(&format!(
                 "Plantes de la végétation : {} modèle(s), {} ajouté(s) au catalogue (famille `{}`) ; \
-                 {} fichier(s) (modèles + LOD) copiés hors dépôt dans `assets/{DOSSIER_PLANTES}/`.\n",
+                 fichiers sous `assets/{DOSSIER_PLANTES}/`.\n",
                 self.plantes.fichiers.len(),
                 self.plantes.ajoutees.len(),
                 FAMILLE_PUBLIEE.0,
-                self.fichiers_plantes.len()
             ));
             for a in &self.plantes.ajoutees {
                 t.push_str(&format!("- {a}\n"));
+            }
+            t.push('\n');
+        }
+        if !self.livraison.is_empty() {
+            t.push_str(&format!(
+                "Fichiers livrés hors dépôt dans `assets/` (plantes, modèles des bâtiments et du décor, \
+                 textures des blocs) : {}.\n\n",
+                self.livraison.len()
+            ));
+        }
+        if !self.des_deux_cotes.is_empty() {
+            t.push_str("Fichiers de la carte changés aussi sur main du jeu (publiés après confirmation) :\n");
+            for f in &self.des_deux_cotes {
+                t.push_str(&format!("- {f}\n"));
             }
             t.push('\n');
         }
@@ -685,8 +918,20 @@ fn preparer(source: &Path, depot: &Path, etape: &dyn Fn(&str)) -> Result<Rapport
     let mut rapport = Rapport {
         worktree: wt.clone(),
         base: lancer(&wt, "git", &["rev-parse", "HEAD"])?,
+        depot: depot.to_path_buf(),
         ..Default::default()
     };
+    etape("Changements de la carte sur main du jeu…");
+    let base_disque = base_du_disque(depot)?;
+    for c in changements_du_jeu(&wt, &base_disque, "HEAD", source)? {
+        match c {
+            ChangementJeu::Perdu(f) => rapport.erreurs.push(format!(
+                "{f} : changé sur main du jeu, pas sur le disque (publier l'effacerait). Mettre la copie de travail \
+                 du jeu à jour (git pull), rouvrir la carte, puis recommencer."
+            )),
+            ChangementJeu::DesDeuxCotes(f) => rapport.des_deux_cotes.push(f),
+        }
+    }
     etape("Lecture de la carte publiée…");
     let ancienne = match Carte::ouvrir_pour_jeu(&cible) {
         Ok(c) => Inventaire::depuis(&c),
@@ -705,21 +950,36 @@ fn preparer(source: &Path, depot: &Path, etape: &dyn Fn(&str)) -> Result<Rapport
     }
     let mut options = mcf_monde::Options::default();
     options.racine_modeles = Some(racine);
-    match mcf_monde::Monde::ouvrir(&cible, &options) {
+    let monde = match mcf_monde::Monde::ouvrir(&cible, &options) {
         Ok(monde) => {
             rapport.empreinte = monde.empreinte_contenu().map(|e| (e.hex(), e.fichiers, e.octets));
+            Some(monde)
         }
-        Err(e) => rapport.erreurs.push(format!("carte refusée par le jeu : {e}")),
-    }
+        Err(e) => {
+            rapport.erreurs.push(format!("carte refusée par le jeu : {e}"));
+            None
+        }
+    };
     let nouvelle = match Carte::ouvrir_pour_jeu(&cible) {
         Ok(c) => {
             if let Some(e) = refus_fondations(&c, JEU_LIT_FONDATIONS) {
                 rapport.erreurs.push(e);
             }
             etape("Plantes de la végétation (catalogue du jeu)…");
-            if let Err(mut e) = preparer_plantes(&c, &assets, depot, &mut rapport) {
+            let mut livraison = BTreeSet::new();
+            if let Err(mut e) = preparer_plantes(&c, &assets, depot, &mut rapport, &mut livraison) {
                 rapport.erreurs.append(&mut e);
             }
+            etape("Fichiers utilisés par la carte (bâtiments, décor, textures)…");
+            preparer_livraison(
+                &c,
+                monde.as_ref(),
+                &assets,
+                depot,
+                &mut livraison,
+                &mut rapport.erreurs,
+            );
+            rapport.livraison = livraison.into_iter().collect();
             Inventaire::depuis(&c)
         }
         Err(e) => {
@@ -752,6 +1012,7 @@ fn preparer_plantes(
     assets: &Path,
     depot: &Path,
     rapport: &mut Rapport,
+    livraison: &mut BTreeSet<Livre>,
 ) -> Result<(), Vec<String>> {
     let modeles = modeles_plantes(&carte.vegetation);
     if modeles.is_empty() {
@@ -773,19 +1034,89 @@ fn preparer_plantes(
         std::fs::write(&chemin, jeu.vers_json()).map_err(|e| vec![format!("{} : {e}", chemin.display())])?;
     }
     let source = super::bibliotheque::racine_assets().join(super::bibliotheque::DOSSIER);
-    let mut absents = Vec::new();
+    let cible = depot.join("assets");
+    let mut erreurs = Vec::new();
     for f in &plantes.fichiers {
-        if !source.join(f).is_file() {
-            absents.push(format!(
-                "modèle de plante absent de la bibliothèque de l'éditeur : {f}"
-            ));
+        for rel in fichiers_plante(&source, f) {
+            livrer(&source, &cible, &rel, livraison, &mut erreurs);
         }
-        rapport.fichiers_plantes.extend(fichiers_plante(&source, f));
     }
     rapport.plantes = plantes;
-    rapport.source_plantes = source;
-    rapport.cible_plantes = depot.join("assets");
-    if absents.is_empty() { Ok(()) } else { Err(absents) }
+    if erreurs.is_empty() { Ok(()) } else { Err(erreurs) }
+}
+
+/// Fichiers des bâtiments et du décor de `carte`, et textures des blocs : de l'éditeur vers `<depot>/assets`.
+/// Modèle des bâtiments : `fichier` de la fiche du jeu (`monde`, racine des collisions du worktree), sous
+/// [`DOSSIER_BATIMENTS`]. Décor : `fichier` du catalogue du jeu (`<assets>/bibliotheque.json` du worktree), sous
+/// le dossier de la bibliothèque. Un fichier manquant dans l'éditeur ajoute une erreur : pas de publication
+/// partielle.
+fn preparer_livraison(
+    carte: &Carte,
+    monde: Option<&mcf_monde::Monde>,
+    assets: &Path,
+    depot: &Path,
+    livraison: &mut BTreeSet<Livre>,
+    erreurs: &mut Vec<String>,
+) {
+    let editeur = super::bibliotheque::racine_assets();
+    let cible = depot.join("assets");
+    let fiches: BTreeSet<&str> = carte
+        .batiments
+        .values()
+        .filter_map(|b| b.modele.as_ref().map(|m| m.fiche.as_str()))
+        .collect();
+    if let Some(monde) = monde {
+        for id in &fiches {
+            match monde.fiche(id) {
+                Some(f) => livrer(
+                    &editeur.join(DOSSIER_BATIMENTS),
+                    &cible.join(DOSSIER_BATIMENTS),
+                    &f.fichier,
+                    livraison,
+                    erreurs,
+                ),
+                None => erreurs.push(format!("fiche de bâtiment « {id} » absente du catalogue du jeu")),
+            }
+        }
+    }
+    let modeles: BTreeSet<&str> = carte.decor.values().map(|o| o.modele.as_str()).collect();
+    if !modeles.is_empty() {
+        let chemin = assets.join("bibliotheque.json");
+        match std::fs::read_to_string(&chemin)
+            .map_err(|e| e.to_string())
+            .and_then(|t| mcf_carte::bibliotheque::Bibliotheque::depuis_json(&t))
+        {
+            Ok(jeu) => {
+                let biblio = super::bibliotheque::DOSSIER;
+                for m in modeles {
+                    // Modèle absent du catalogue du jeu : déjà refusé par `modeles_absents`.
+                    if let Some(o) = jeu.chercher_id(m) {
+                        livrer(
+                            &editeur.join(biblio),
+                            &cible.join(biblio),
+                            &o.fichier,
+                            livraison,
+                            erreurs,
+                        );
+                    }
+                }
+            }
+            Err(e) => erreurs.push(format!("{} : {e}", chemin.display())),
+        }
+    }
+    if !carte.batiments.is_empty() {
+        for role in ROLES_BATI {
+            for c in CARTES_BATI {
+                livrer(
+                    &editeur.join(TEXTURES_EDITEUR),
+                    &cible.join(TEXTURES_JEU),
+                    &format!("{role}/{c}.png"),
+                    livraison,
+                    erreurs,
+                );
+            }
+        }
+    }
 }
 
 /// Fin de la publication.
@@ -886,13 +1217,12 @@ pub fn pousser_direct(wt: &Path, base: &str, message: &Path, etape: &dyn Fn(&str
 /// Étape 6 (fil de fond) : commit et push direct sur `main` (ou branche + PR avec [`VARIABLE_PR`]`=1`).
 fn publier(rapport: &Rapport, etape: &dyn Fn(&str)) -> Result<Issue, String> {
     let wt = &rapport.worktree;
-    if !rapport.fichiers_plantes.is_empty() {
-        etape("Copie des plantes (modèles + LOD) dans assets du jeu, hors git…");
-        copier_plantes(
-            &rapport.source_plantes,
-            &rapport.cible_plantes,
-            &rapport.fichiers_plantes,
-        )?;
+    if !rapport.livraison.is_empty() {
+        etape("Copie des fichiers de la carte (plantes, modèles, textures) dans assets du jeu, hors git…");
+        let (copies, a_jour) = copier_livraison(&rapport.livraison)?;
+        etape(&format!(
+            "Fichiers livrés : {copies} copié(s), {a_jour} déjà à jour."
+        ));
     }
     lancer(
         wt,
@@ -914,6 +1244,11 @@ fn publier(rapport: &Rapport, etape: &dyn Fn(&str)) -> Result<Issue, String> {
         etape("Commit sur main du jeu…");
         let r = pousser_direct(wt, &rapport.base, &message, etape);
         let _ = std::fs::remove_file(&message);
+        // Base du prochain contrôle des changements du jeu ([`base_du_disque`]) ; un échec ici ne défait pas
+        // l'envoi.
+        if let (Ok(sha), Ok(f)) = (&r, fichier_derniere(&rapport.depot)) {
+            let _ = std::fs::write(f, format!("{sha}\n"));
+        }
         return r.map(Issue::Direct);
     }
     let branche = format!("carte/publication-{quand}");
@@ -1049,10 +1384,11 @@ impl Publication {
                     projet.echec(format!("Publication refusée : {} erreur(s).", r.erreurs.len()));
                     self.etat = Etat::Refusee(r.erreurs);
                 }
-                Message::Prepare(Ok(r)) if r.retires() > SEUIL_RETRAITS => {
+                Message::Prepare(Ok(r)) if r.retires() > SEUIL_RETRAITS || !r.des_deux_cotes.is_empty() => {
                     projet.attention(format!(
-                        "{} objets retirés depuis la version publiée : confirmation demandée.",
-                        r.retires()
+                        "{} objets retirés, {} fichier(s) changés aussi sur main du jeu : confirmation demandée.",
+                        r.retires(),
+                        r.des_deux_cotes.len()
                     ));
                     self.etat = Etat::Confirmation(r);
                 }
@@ -1158,7 +1494,7 @@ pub fn panneau(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition) {
                 .resizable(true)
                 .show(ui.ctx(), |ui| {
                     ui.label(format!(
-                        "{} objets seront retirés de la carte du jeu (plus de {SEUIL_RETRAITS}).",
+                        "{} objets seront retirés de la carte du jeu (confirmation au-delà de {SEUIL_RETRAITS}).",
                         rapport.retires()
                     ));
                     ui.label(rapport.resume());
@@ -1167,6 +1503,22 @@ pub fn panneau(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition) {
                             ui.label(r);
                         }
                     });
+                    if !rapport.des_deux_cotes.is_empty() {
+                        ui.separator();
+                        ui.label(format!(
+                            "{} fichier(s) de la carte ont changé aussi sur main du jeu : la version du disque les \
+                             remplacera.",
+                            rapport.des_deux_cotes.len()
+                        ));
+                        egui::ScrollArea::vertical()
+                            .id_salt("des_deux_cotes")
+                            .max_height(160.0)
+                            .show(ui, |ui| {
+                                for f in &rapport.des_deux_cotes {
+                                    ui.label(f);
+                                }
+                            });
+                    }
                     ui.horizontal(|ui| {
                         if ui.button("Publier quand même").clicked() {
                             decision = Some(true);
@@ -1283,15 +1635,122 @@ mod tests {
         assert_eq!(jeu, avant, "catalogue modifié malgré le refus");
     }
 
+    /// `.glb` minimal (en-tête et JSON seulement) dont les images ont les `uris` données.
+    fn glb_minimal(uris: &[&str]) -> Vec<u8> {
+        let images: Vec<String> = uris.iter().map(|u| format!(r#"{{"uri":"{u}"}}"#)).collect();
+        let mut json = format!(
+            r#"{{"asset":{{"version":"2.0"}},"images":[{}]}}"#,
+            images.join(",")
+        )
+        .into_bytes();
+        while json.len() % 4 != 0 {
+            json.push(b' ');
+        }
+        let mut v = Vec::new();
+        v.extend_from_slice(&0x4654_6C67u32.to_le_bytes());
+        v.extend_from_slice(&2u32.to_le_bytes());
+        v.extend_from_slice(&(20 + json.len() as u32).to_le_bytes());
+        v.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        v.extend_from_slice(&0x4E4F_534Au32.to_le_bytes());
+        v.extend_from_slice(&json);
+        v
+    }
+
+    fn ecrire(chemin: &Path, octets: &[u8]) {
+        std::fs::create_dir_all(chemin.parent().expect("parent")).expect("dossier");
+        std::fs::write(chemin, octets).expect("fichier");
+    }
+
+    #[test]
+    fn uri_resolue_sous_la_racine() {
+        assert_eq!(
+            resoudre_uri("11_Batiments/Superette/Superette.glb", "tex/a.png").as_deref(),
+            Some("11_Batiments/Superette/tex/a.png")
+        );
+        assert_eq!(
+            resoudre_uri(
+                "11_Batiments/Superette/Superette.glb",
+                "../../_textures/brique%20rouge.jpg"
+            )
+            .as_deref(),
+            Some("_textures/brique rouge.jpg")
+        );
+        assert_eq!(resoudre_uri("a/m.glb", "../../x.png"), None, "hors de la racine");
+        assert_eq!(resoudre_uri("a/m.glb", "/etc/x.png"), None);
+        assert_eq!(resoudre_uri("a/m.glb", "https://exemple.invalid/x.png"), None);
+        assert_eq!(resoudre_uri("a/m.glb", "c:x.png"), None);
+        assert_eq!(resoudre_uri("a/m.glb", "x%2"), None, "encodage tronqué");
+    }
+
+    #[test]
+    fn livraison_des_fiches_et_refus_si_manquant() {
+        let d = dossier_temp("livraison");
+        let (source, cible) = (d.join("source"), d.join("cible"));
+        // Modèle de fiche avec une texture externe partagée (`../_textures`).
+        ecrire(
+            &source.join("11_Batiments/Superette/Superette.glb"),
+            &glb_minimal(&["../_textures/brique.jpg", "data:image/png;base64,AA=="]),
+        );
+        ecrire(&source.join("11_Batiments/_textures/brique.jpg"), b"jpg");
+        let mut livraison = BTreeSet::new();
+        let mut erreurs = Vec::new();
+        livrer(
+            &source,
+            &cible,
+            "11_Batiments/Superette/Superette.glb",
+            &mut livraison,
+            &mut erreurs,
+        );
+        assert!(erreurs.is_empty(), "{erreurs:?}");
+        let vers: Vec<PathBuf> = livraison.iter().map(|l| l.vers.clone()).collect();
+        assert_eq!(
+            vers,
+            vec![
+                cible.join("11_Batiments/Superette/Superette.glb"),
+                cible.join("11_Batiments/_textures/brique.jpg")
+            ]
+        );
+        // Modèle absent, texture externe absente : une erreur chacun (refus, pas de publication partielle).
+        ecrire(
+            &source.join("15_Garage/Garage.glb"),
+            &glb_minimal(&["Garage_diff.png"]),
+        );
+        livrer(
+            &source,
+            &cible,
+            "15_Garage/Garage.glb",
+            &mut livraison,
+            &mut erreurs,
+        );
+        livrer(
+            &source,
+            &cible,
+            "buildings/absent.glb",
+            &mut livraison,
+            &mut erreurs,
+        );
+        assert_eq!(erreurs.len(), 2, "{erreurs:?}");
+        assert!(
+            erreurs.iter().any(|e| e.contains("Garage_diff.png")),
+            "{erreurs:?}"
+        );
+        assert!(erreurs.iter().any(|e| e.contains("absent.glb")), "{erreurs:?}");
+        // Texture hors de la racine : refusée.
+        ecrire(&source.join("x/Sortie.glb"), &glb_minimal(&["../../dehors.png"]));
+        let mut e2 = Vec::new();
+        livrer(&source, &cible, "x/Sortie.glb", &mut livraison, &mut e2);
+        assert!(e2.iter().any(|e| e.contains("refusé")), "{e2:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn copie_des_plantes_et_lod() {
         let d = dossier_temp("plantes");
         let (source, cible) = (d.join("source"), d.join("cible"));
         let rel = "props/07_Campagne_Nature/Trees/rtl_chene.glb";
         let dossier = source.join("props/07_Campagne_Nature/Trees");
-        std::fs::create_dir_all(&dossier).expect("dossier");
-        std::fs::write(dossier.join("rtl_chene.glb"), b"modele").expect("fichier");
-        std::fs::write(dossier.join("rtl_chene_LOD1.glb"), b"lod1").expect("fichier");
+        ecrire(&dossier.join("rtl_chene.glb"), &glb_minimal(&[]));
+        ecrire(&dossier.join("rtl_chene_LOD1.glb"), &glb_minimal(&[]));
         let fichiers = fichiers_plante(&source, rel);
         assert_eq!(
             fichiers,
@@ -1301,21 +1760,66 @@ mod tests {
             ],
             "LOD2 absent : pas listé"
         );
-        assert_eq!(copier_plantes(&source, &cible, &fichiers), Ok((2, 0)));
-        assert_eq!(std::fs::read(cible.join(rel)).expect("copié"), b"modele");
+        let mut livraison = BTreeSet::new();
+        let mut erreurs = Vec::new();
+        for f in &fichiers {
+            livrer(&source, &cible, f, &mut livraison, &mut erreurs);
+        }
+        assert!(erreurs.is_empty(), "{erreurs:?}");
+        let livraison: Vec<Livre> = livraison.into_iter().collect();
+        assert_eq!(copier_livraison(&livraison), Ok((2, 0)));
+        assert_eq!(std::fs::read(cible.join(rel)).expect("copié"), glb_minimal(&[]));
+        assert_eq!(copier_livraison(&livraison), Ok((0, 2)), "déjà à jour");
+        ecrire(&dossier.join("rtl_chene.glb"), &glb_minimal(&["data:x"]));
         assert_eq!(
-            copier_plantes(&source, &cible, &fichiers),
-            Ok((0, 2)),
-            "déjà à jour"
-        );
-        std::fs::write(dossier.join("rtl_chene.glb"), b"modele v2").expect("fichier");
-        assert_eq!(
-            copier_plantes(&source, &cible, &fichiers),
+            copier_livraison(&livraison),
             Ok((1, 1)),
             "modèle changé : recopié"
         );
-        assert!(copier_plantes(&source, &cible, &["props/07_Campagne_Nature/../x.glb".to_owned()]).is_err());
-        assert!(copier_plantes(&source, &cible, &["vehicules/x.glb".to_owned()]).is_err());
+        assert!(
+            !cible.join(format!("{rel}.copie")).exists(),
+            "pas de fichier temporaire laissé"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Dépôt git temporaire : `carte/paysage.json` en v1 (base), puis v2 sur la tête (le jeu ajoute un marqueur),
+    /// `carte/relief.png` changé des deux côtés, `carte/routes.json` identique au disque.
+    #[test]
+    fn refus_si_la_carte_du_jeu_est_plus_recente() {
+        let d = dossier_temp("changements");
+        let depot = d.join("depot");
+        std::fs::create_dir_all(&depot).expect("dossier");
+        git(&depot, &["init", "-q", "-b", "main"]);
+        ecrire(&depot.join("carte/paysage.json"), b"{\"marqueurs\":[]}\n");
+        ecrire(&depot.join("carte/relief.png"), b"relief v1");
+        ecrire(&depot.join("carte/routes.json"), b"[1]\n");
+        ecrire(&depot.join("carte/exports/x.txt"), b"a");
+        git(&depot, &["add", "-A"]);
+        git(&depot, &["commit", "-q", "-m", "base"]);
+        let base = git(&depot, &["rev-parse", "HEAD"]);
+        ecrire(&depot.join("carte/paysage.json"), b"{\"marqueurs\":[\"H1\"]}\n");
+        ecrire(&depot.join("carte/relief.png"), b"relief jeu");
+        ecrire(&depot.join("carte/routes.json"), b"[2]\n");
+        ecrire(&depot.join("carte/exports/x.txt"), b"b");
+        git(&depot, &["add", "-A"]);
+        git(&depot, &["commit", "-q", "-m", "jeu"]);
+        // Disque de l'éditeur : paysage resté en base, relief changé à part, routes déjà à jour.
+        let disque = d.join("disque");
+        ecrire(&disque.join("paysage.json"), b"{\"marqueurs\":[]}\n");
+        ecrire(&disque.join("relief.png"), b"relief editeur");
+        ecrire(&disque.join("routes.json"), b"[2]\n");
+        let c = changements_du_jeu(&depot, &base, "HEAD", &disque).expect("changements");
+        assert_eq!(
+            c,
+            vec![
+                ChangementJeu::Perdu("carte/paysage.json".into()),
+                ChangementJeu::DesDeuxCotes("carte/relief.png".into()),
+            ]
+        );
+        // Aucun changement du jeu depuis la base : rien à signaler.
+        let tete = git(&depot, &["rev-parse", "HEAD"]);
+        assert_eq!(changements_du_jeu(&depot, &tete, "HEAD", &disque), Ok(Vec::new()));
         let _ = std::fs::remove_dir_all(&d);
     }
 
