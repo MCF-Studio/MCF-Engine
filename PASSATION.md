@@ -1,4 +1,26 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-15 21 h 15, E7 + E8 POUSSÉS, captures E7 à faire)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-16 midi, exe posé, E7 retiré, E8 plantes PRÉPARÉ)
+
+## 2026-12-16 (midi) — C-2026-12-16-E1 FAIT ; E7 retiré ; E8 plantes PRÉPARÉ sans compiler (À LIRE EN PREMIER)
+
+- Exe d'Aroun posé sur **74d2626fe** : `G:\MCF-Engine-exe\mcf\crates\mcf_editor\MCF Engine.exe`, SHA-256
+  `310BD2CF86976CD8FD4DA15B6335630FAB4820E6D0F272F2999E7E0291156B94`, sauvegarde « MCF Engine avant 74d2626fe E7 E8 N5
+  2026-12-16-110235.exe ».
+- **E7 : défaut d'origine NON REPRODUIT le 16/12.** Planches `I:\cargo-cibles\essai-e3\captures\planche-e7-2026-12-16.png`
+  et `planche-e7-partagee-2026-12-16.png` : ombres au sol présentes, `ShadowLodOrigin` retiré ou non (écart 0 /
+  0,12 %, arbres au vent), Plan actif compris. La capture AVANT date d'avant f8713c00e : elle ne mesure pas le patch.
+  Décision de Boss : patchs retirés (commit `ef68c3025`, `crates/bevy_render` = état d'avant 6c521234a). Issue Bevy
+  non publiée. Si Aroun revoit une ombre manquante : rouvrir avec sa capture. `ShadowLodOrigin` reste sur la caméra 3D.
+- `fdac2f409` : import `ChunkNature` inutilisé (avertissement du build) corrigé.
+- **E8 plantes** `012eea1ab` (publication.rs) : plantes des biomes ajoutées au catalogue du jeu si absentes, GLB +
+  LOD copiés dans `<dépôt du jeu>/assets/props/07_Campagne_Nature/` (hors git). 3 tests.
+- Les 3 commits (+ celui-ci) sont **LOCAUX** dans `G:\MCF-Engine-wt\main-direct` (HEAD détachée sur 74d2626fe),
+  **NON COMPILÉS, NON POUSSÉS**. Au signal cargo de Boss (cible `I:\cargo-cibles\moteur-dev`, -j 4) :
+  `cargo test -p mcf_editor --bins -j 4 publication`, `cargo test -p mcf_carte --lib -j 4 bibliotheque`,
+  `cargo clippy -p mcf_editor -p mcf_carte -j 4`, `cargo check -p bevy_render`, puis
+  `git push origin HEAD:main` et exe d'Aroun refait (§ 6 du skill chef).
+- Scripts de capture : `I:\cargo-cibles\essai-e3\essai-ombres-p.ps1` / `bat30p.sh` (disposition partagée) ;
+  `lancer-capture.ps1` pointe maintenant les assets sur `G:\MCF-Engine-exe`. Piège : `powershell -File` avec
+  `-Noms a,b` passe UN seul nom : un nom par appel.
 
 ## RÈGLE PERMANENTE (Boss, 2026-12-15) — plugins du moteur sans rendu ni glTF
 
