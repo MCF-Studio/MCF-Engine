@@ -67,7 +67,7 @@ use super::instances::{
     InstanceLointaine, LotInstances, MateriauLointain, McfInstancesPlugin, bande_de, bande_englobante,
     portee_lot, pose_et_boite,
 };
-use super::{feuillage, portees_bandes};
+use super::{feuillage, portees_bandes_croise_max};
 use crate::flux::{COTE_CHUNK_M, Chunk, Flux, Index};
 
 /// Part de la lumière diffuse qui traverse une feuille (`StandardMaterial::diffuse_transmission`). Une carte de
@@ -176,6 +176,18 @@ const VENT_HERBE_M: f32 = 0.4;
 /// Herbe dense : fin de vue d'une touffe tirée entre cette part et la totalité de la distance de vue de la plante.
 const PART_VUE_HERBE_MIN: f32 = 0.35;
 
+/// Demi-largeur du fondu croisé entre deux bandes d'une plante (m) : bande tramée de 3 m au plus. Avant : 10 % de la
+/// plus courte des deux bandes de part et d'autre (10 à 170 m de tramage visible, C-2026-12-16-R4).
+pub const DEMI_FONDU_CROISE_NATURE_M: f32 = 1.5;
+/// Fondu de sortie de l'herbe et des buissons (m) : 3 m (avant : 12 à 40 m de tramage).
+const FONDU_SORTIE_NATURE_M: f32 = 3.0;
+
+/// Portées de visibilité des bandes d'une plante : [`portees_bandes_croise_max`] avec
+/// [`DEMI_FONDU_CROISE_NATURE_M`].
+fn portees_nature(b: &[(f32, f32)], fondu: f32) -> Vec<VisibilityRange> {
+    portees_bandes_croise_max(b, fondu, DEMI_FONDU_CROISE_NATURE_M)
+}
+
 /// Bandes des arbres, 4e bande (imposteurs) comprise.
 const BANDES_ARBRES: &[(f32, f32)] = &[(0.0, 60.0), (60.0, 150.0), (150.0, 1_000.0), (1_000.0, 2_000.0)];
 
@@ -265,7 +277,7 @@ impl CoucheFlux {
                 portee_m: 300.0,
                 marge_m: 40.0,
                 bandes: &[(0.0, 50.0), (50.0, 120.0), (120.0, 300.0)],
-                fondu_m: 40.0,
+                fondu_m: FONDU_SORTIE_NATURE_M,
                 plafond: 8_000,
                 ombre: true,
                 lots_seulement: false,
@@ -276,7 +288,7 @@ impl CoucheFlux {
                 portee_m: 80.0,
                 marge_m: 8.0,
                 bandes: &[(0.0, 80.0)],
-                fondu_m: 12.0,
+                fondu_m: FONDU_SORTIE_NATURE_M,
                 plafond: 4_000,
                 ombre: false,
                 lots_seulement: true,
@@ -286,7 +298,7 @@ impl CoucheFlux {
                 portee_m: 80.0,
                 marge_m: 16.0,
                 bandes: &[(0.0, 80.0)],
-                fondu_m: 20.0,
+                fondu_m: FONDU_SORTIE_NATURE_M,
                 plafond: 8_000,
                 ombre: false,
                 lots_seulement: false,
@@ -672,13 +684,13 @@ const AVANCE_PRES_M: f64 = 64.0;
 
 impl Reglage {
     /// Portée du niveau proche (entités de Bevy), distance au centre du chunk : fin de la première bande avec son
-    /// fondu (celui de [`super::portees_bandes`]), plus la demi-diagonale du chunk et
+    /// fondu (celui de [`portees_nature`]), plus la demi-diagonale du chunk et
     /// [`AVANCE_PRES_M`].
     pub fn portee_pres(&self) -> f64 {
         if self.lots_seulement {
             return 0.0;
         }
-        let fin = portees_bandes(self.bandes, self.fondu_m)
+        let fin = portees_nature(self.bandes, self.fondu_m)
             .first()
             .map_or(0.0, |r| r.end_margin.end);
         f64::from(fin) + DEMI_DIAGONALE_M + AVANCE_PRES_M
@@ -1077,7 +1089,7 @@ fn planifier(
             p.distance_m,
         );
         let seules: Vec<(f32, f32)> = morceaux.iter().map(|m| m.bande).collect();
-        let portees = portees_bandes(&seules, reglage.fondu_m);
+        let portees = portees_nature(&seules, reglage.fondu_m);
         let pose = p.transform.compute_affine();
         let echelle = p.transform.scale.max_element();
         for (m, portee) in morceaux.iter().zip(portees) {
@@ -2122,6 +2134,16 @@ mod tests {
                 "{c:?} : fin dans la portée"
             );
             assert!(r.fondu_m < fin - r.bandes.last().expect("une bande").0, "{c:?}");
+            // Tramage visible : 3 m au plus entre deux bandes, et en sortie sauf les arbres (1 à 2 km, sous le pixel).
+            let portees = portees_nature(r.bandes, r.fondu_m);
+            for (k, p) in portees.iter().enumerate() {
+                let entree = p.start_margin.end - p.start_margin.start;
+                let sortie = p.end_margin.end - p.end_margin.start;
+                assert!(entree <= 3.0 + 1e-4, "{c:?} bande {k} : entrée {entree} m");
+                if k + 1 < portees.len() || c != CoucheFlux::Arbres {
+                    assert!(sortie <= 3.0 + 1e-4, "{c:?} bande {k} : sortie {sortie} m");
+                }
+            }
             assert_eq!(CoucheFlux::TOUTES[c.rang()], c);
         }
         assert_eq!(CoucheFlux::de(Couche::Foret), CoucheFlux::Arbres);
@@ -2191,7 +2213,7 @@ mod tests {
                 continue;
             }
             // Couvre la fin de la première bande et son fondu, pour toute plante du chunk.
-            let fin = portees_bandes(r.bandes, r.fondu_m)[0].end_margin.end;
+            let fin = portees_nature(r.bandes, r.fondu_m)[0].end_margin.end;
             assert!(fin >= r.bandes[0].1, "{c:?}");
             assert!(p >= f64::from(fin) + 90.0 + AVANCE_PRES_M, "{c:?} : {p}");
         }

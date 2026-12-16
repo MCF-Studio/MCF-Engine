@@ -28,6 +28,7 @@ use bevy::prelude::*;
 
 pub use bati::{
     BatiJeu, FiltreBati, McfBatiPlugin, ModeleBatiment, NoeudModele, ReglagesBati, portees_bandes,
+    portees_bandes_croise_max,
 };
 pub use fusion::{BilanFusion, McfFusionPlugin, ModeleAFusionner, ModeleSansScene, ReglagesFusion};
 pub use lod_auto::{LodAuto, McfLodAutoPlugin, ReglagesLod};

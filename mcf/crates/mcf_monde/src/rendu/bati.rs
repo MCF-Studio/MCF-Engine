@@ -250,6 +250,12 @@ pub fn bandes_lod(d: &Distances, max: u8) -> Vec<VisibilityRange> {
 /// `fondu` à la fin de la dernière. Partagé par les LOD faits main ([`bandes_lod`]) et automatiques
 /// ([`super::lod_auto`]).
 pub fn portees_bandes(b: &[(f32, f32)], fondu: f32) -> Vec<VisibilityRange> {
+    portees_bandes_croise_max(b, fondu, f32::INFINITY)
+}
+
+/// [`portees_bandes`], avec une demi-largeur du fondu croisé plafonnée à `demi_croise_max` (m). La végétation
+/// l'utilise : son tramage de Bayer 4 × 4 en pixels d'écran se voit sur une bande large (C-2026-12-16-R4).
+pub fn portees_bandes_croise_max(b: &[(f32, f32)], fondu: f32, demi_croise_max: f32) -> Vec<VisibilityRange> {
     if b.is_empty() {
         return Vec::new();
     }
@@ -259,7 +265,7 @@ pub fn portees_bandes(b: &[(f32, f32)], fondu: f32) -> Vec<VisibilityRange> {
             if k == 0 {
                 0.0
             } else {
-                0.1 * (b[k - 1].1 - b[k - 1].0).min(b[k].1 - b[k].0)
+                (0.1 * (b[k - 1].1 - b[k - 1].0).min(b[k].1 - b[k].0)).min(demi_croise_max)
             }
         })
         .collect();
