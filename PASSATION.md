@@ -1,5 +1,8 @@
 # Passation — session MCF Engine (dernière mise à jour : 2026-12-16 17 h, main 8b7e0838c poussé, 3 commits locaux)
 
+> **NE PAS UTILISER L'OUTIL LSP le 16/12 (ordre de Boss)** : il relance rust-analyzer (5 Go), qui a fait arrêter
+> l'essai du jeu de Game par manque de mémoire. Arrêté par PID (39440 + rustup 28612) le 16/12.
+
 ## 2026-12-16 (17 h) — brique et nuages RÉGLÉS (8b7e0838c) ; (a)(b)(c) préparés SANS cargo (À LIRE EN PREMIER)
 
 - Poussé : E5 (astre enfant signalé), MCF_DIAG_MIP, E6 A+B, **cause finale de la brique** (bfb5ac801) :
