@@ -1,4 +1,22 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-16 midi, exe posé, E7 retiré, E8 plantes PRÉPARÉ)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-16 14 h, E2 + E3 poussés 79d685f27, exe posé)
+
+## 2026-12-16 (14 h) — E2 + E3 POUSSÉS (main 79d685f27), exe d'Aroun posé ; E4 = côté jeu (À LIRE EN PREMIER)
+
+- **E2** (3977ac4e7) : « Publier sur le jeu » livre tous les fichiers de la carte (plantes + LOD, modèles des fiches
+  → `assets/batiments/`, décor → `assets/bibliotheque/`, textures des blocs → `assets/textures/bati/`, fichiers
+  externes des GLB) ; un absent = refus. Refus si `main` du jeu a un changement de `carte/` que le disque n'a pas ;
+  changé des deux côtés = confirmation. Base = `G:\MCF-Remember-this-life\.git\mcf-publication-derniere`
+  (f27d71be écrit le 16/12 sur ordre de Boss ; ensuite réécrit à chaque publication directe).
+- **E3** (79d685f27) : gigue des nuages attachée à la direction (`nuages_marche.wesl`, `gigue_direction`). Shader
+  vérifié à l'exécution (0 erreur, nuages visibles). Rotation sur place PAS mesurée : `mcf.camera` tourne en orbite.
+  Brique : pas de cause trouvée ; `MipmapsModeles::nb_sans_donnees` + avertissement ajoutés ; attendre les précisions
+  d'Aroun (maison, scintillement ou échelle).
+- **E4** : éditeur à 19 h 30, jour 172, latitude 43,6 : ÉCLAIRÉ (`I:\cargo-cibles\essai-e3\captures\planche-apres-1930.png`).
+  Le noir du jeu vient du jeu : remontée faite à Boss (GlobalAmbientLight::NONE, composants de caméra, nuages).
+- Exe d'Aroun : 79d685f27, SHA-256 `3FD2B00A1FB26FEA11C0FDDF6E45021028C50A11A1F93FAF151706EFD3DA4268`.
+- Tests : glb 10/10, publication 16/16 ; clippy 0 (mcf_editor 2 variantes, mcf_monde, mcf_meteo).
+- Pièges : captures en tâche de fond coupées par Claude Code (mémoire basse) → lancer l'éditeur au PREMIER PLAN ;
+  un lancement = une heure (`MCF_HEURE` lu au démarrage seulement) ; minicarte blanche sur les captures (non cherché).
 
 ## 2026-12-16 (midi) — C-2026-12-16-E1 FAIT ; E7 retiré ; E8 plantes PRÉPARÉ sans compiler (À LIRE EN PREMIER)
 
