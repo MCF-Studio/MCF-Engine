@@ -50,5 +50,10 @@ mcf_ambiance = { workspace = true, features = ["rendu"] }
 name = "voir_monde"
 required-features = ["rendu"]
 
+# Mesure du saut des sommets loin de l'origine (étape 0 de `docs/origine-rendu.md`).
+[[example]]
+name = "saut_pixels"
+required-features = ["rendu"]
+
 [lints]
 workspace = true
