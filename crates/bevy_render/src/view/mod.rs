@@ -1198,23 +1198,6 @@ pub fn prepare_view_uniforms(
     else {
         return;
     };
-    // [bevy-patch MCF] Directional shadow views refer to their camera by its
-    // *main world* entity (`RetainedViewEntity::auxiliary_entity`). Resolve it
-    // through the main entity of the camera views, not as a render world
-    // entity: the old lookup (`views.get(main_entity)`) always missed and fell
-    // back to `RenderShadowLodOrigin`, i.e. the window camera with the
-    // smallest entity id, which can be far away from the camera that owns the
-    // cascades.
-    let camera_lod_positions: HashMap<MainEntity, Vec3> = views
-        .iter()
-        .filter(|(_, extracted_camera, ..)| extracted_camera.is_some())
-        .map(|(_, _, extracted_view, ..)| {
-            (
-                extracted_view.retained_view_entity.main_entity,
-                extracted_view.world_from_view.translation(),
-            )
-        })
-        .collect();
     for (
         entity,
         extracted_camera,
@@ -1258,13 +1241,41 @@ pub fn prepare_view_uniforms(
 
         // Determine the position of the camera used for resolving visibility
         // ranges (LODs).
-        let lod_view_world_position = lod_view_world_position(
-            extracted_camera.is_some(),
-            extracted_view.world_from_view.translation(),
-            extracted_view.retained_view_entity.auxiliary_entity,
-            shadow_lod_origin.as_deref().map(|origin| origin.0),
-            &camera_lod_positions,
-        );
+        let lod_view_world_position = match (&extracted_camera, &shadow_lod_origin) {
+            (Some(_), _) | (None, None) => {
+                // If we're rendering a camera directly (i.e. we're not
+                // rendering a shadow map), we use this camera's position as the
+                // LOD view position.
+                extracted_view.world_from_view.translation()
+            }
+            (None, Some(shadow_lod_origin))
+                if extracted_view
+                    .retained_view_entity
+                    .auxiliary_entity
+                    .is_none() =>
+            {
+                // If this is a shadow map not associated with a camera (a point
+                // light or spot light shadow map), use the shadow LOD origin.
+                shadow_lod_origin.0
+            }
+            (None, Some(shadow_lod_origin)) => {
+                // Otherwise, if we're rendering a shadow map that is associated
+                // with a camera (i.e. a directional light shadow map, at
+                // present), we use the position of that camera as the LOD view
+                // position. This ensures that each rendered object has a shadow
+                // and that no invisible objects have shadows.
+                match extracted_view
+                    .retained_view_entity
+                    .auxiliary_entity
+                    .and_then(|entity| views.get(*entity).ok())
+                {
+                    Some((_, _, camera_view, _, _, _, _)) => {
+                        camera_view.world_from_view.translation()
+                    }
+                    None => shadow_lod_origin.0,
+                }
+            }
+        };
 
         let view_uniforms = ViewUniformOffset {
             offset: writer.write(&ViewUniform {
@@ -1290,116 +1301,6 @@ pub fn prepare_view_uniforms(
         };
 
         commands.entity(entity).insert(view_uniforms);
-    }
-}
-
-/// [bevy-patch MCF] Position used to resolve visibility ranges (LODs) for a
-/// view.
-///
-/// - A camera view uses its own position.
-/// - A shadow view associated with a camera (a directional light cascade:
-///   `auxiliary_entity` is the camera's main world entity) uses the position
-///   of that camera. This ensures that each rendered object has a shadow and
-///   that no invisible objects have shadows.
-/// - Other shadow views (point and spot lights), or a shadow view whose camera
-///   is not found, use the shadow LOD origin, or their own position if there
-///   is none.
-fn lod_view_world_position(
-    is_camera: bool,
-    view_position: Vec3,
-    auxiliary_entity: Option<MainEntity>,
-    shadow_lod_origin: Option<Vec3>,
-    camera_lod_positions: &HashMap<MainEntity, Vec3>,
-) -> Vec3 {
-    if is_camera {
-        return view_position;
-    }
-    auxiliary_entity
-        .and_then(|camera| camera_lod_positions.get(&camera).copied())
-        .or(shadow_lod_origin)
-        .unwrap_or(view_position)
-}
-
-#[cfg(test)]
-mod lod_view_world_position_tests {
-    use super::{lod_view_world_position, MainEntity};
-    use bevy_math::Vec3;
-    use bevy_platform::collections::HashMap;
-
-    /// Two window cameras: the map camera (5 000 m high, what
-    /// `RenderShadowLodOrigin` can pick) and the 3D camera near the
-    /// scene. The cascades of the 3D camera must use the 3D camera position.
-    #[test]
-    fn directional_cascade_uses_its_own_camera_not_the_shadow_origin() {
-        let mut world = bevy_ecs::world::World::new();
-        let map_camera = MainEntity::from(world.spawn_empty().id());
-        let camera_3d = MainEntity::from(world.spawn_empty().id());
-        // The order of the two ids does not matter here: the camera is found
-        // by its `MainEntity`, not by the smallest id.
-        assert_ne!(map_camera, camera_3d);
-        let map_position = Vec3::new(0.0, 5_000.0, 0.0);
-        let camera_3d_position = Vec3::new(10.0, 2.0, 30.0);
-        let cameras =
-            HashMap::from_iter([(map_camera, map_position), (camera_3d, camera_3d_position)]);
-        let cascade_position = Vec3::new(-400.0, 800.0, 200.0);
-
-        // Cascade of the 3D camera, with `RenderShadowLodOrigin` on the map camera.
-        assert_eq!(
-            lod_view_world_position(
-                false,
-                cascade_position,
-                Some(camera_3d),
-                Some(map_position),
-                &cameras
-            ),
-            camera_3d_position
-        );
-        // Same without any `RenderShadowLodOrigin`.
-        assert_eq!(
-            lod_view_world_position(false, cascade_position, Some(camera_3d), None, &cameras),
-            camera_3d_position
-        );
-        // Cascade of the map camera.
-        assert_eq!(
-            lod_view_world_position(
-                false,
-                cascade_position,
-                Some(map_camera),
-                Some(camera_3d_position),
-                &cameras
-            ),
-            map_position
-        );
-    }
-
-    #[test]
-    fn cameras_and_light_shadow_views_keep_their_previous_position() {
-        let mut world = bevy_ecs::world::World::new();
-        let camera = MainEntity::from(world.spawn_empty().id());
-        let unknown = MainEntity::from(world.spawn_empty().id());
-        let cameras = HashMap::from_iter([(camera, Vec3::X)]);
-        let view_position = Vec3::new(1.0, 2.0, 3.0);
-        let origin = Vec3::new(7.0, 8.0, 9.0);
-
-        // A camera view uses its own position.
-        assert_eq!(
-            lod_view_world_position(true, view_position, None, Some(origin), &cameras),
-            view_position
-        );
-        // Point / spot light shadow view: the shadow LOD origin, else its own position.
-        assert_eq!(
-            lod_view_world_position(false, view_position, None, Some(origin), &cameras),
-            origin
-        );
-        assert_eq!(
-            lod_view_world_position(false, view_position, None, None, &cameras),
-            view_position
-        );
-        // Camera not found: the shadow LOD origin (previous fallback).
-        assert_eq!(
-            lod_view_world_position(false, view_position, Some(unknown), Some(origin), &cameras),
-            origin
-        );
     }
 }
 
