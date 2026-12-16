@@ -15,6 +15,11 @@
   captures avant / après (plantes ; jeu ou éditeur à 19 h, 19 h 30, 20 h) ; puis étape 1 de l'origine de rendu
   (branche `renfort/origine-etape-1`, b44a4142d c8088caf8 f294385d4 : fmt, clippy, tests, test de référence des
   maillages de l'éditeur inchangé, écran : raccord de l'herbe, entrée de tunnel).
+- **R7 de Renfort** (reçu 16/12) : la branche `renfort/origine-etape-1` a 6 commits (c4dcd0c05 b44a4142d c8088caf8
+  f294385d4 e5302a109 cacf82ac6), non compilés. Test de garde `pas_de_nouvelle_coordonnee_de_carte_passee_en_f32`
+  (plafonds par fichier) : le relancer APRÈS `cargo fmt`. Échec ou erreur de compilation → sortie brute à Renfort.
+  Défaut pour l'étape 2 : `mcf_ambiance/src/lumieres.rs:312-314` et `416`, clé des lampadaires arrondie au mètre
+  → passer par `vers_monde`.
 - Pièges : la capture de `demo_ocean`/`saut_pixels` à l'image 90 est vide ; pas de fenêtre réduite pour les démos ;
   `$v` après `\\` dans bash est refusé (utiliser `/`) ; exe d'Aroun = build dans `G:\MCF-Engine-exe\mcf`.
 
