@@ -135,16 +135,19 @@ struct MateriauxUniques {
 #[derive(Component, Debug, Clone)]
 pub struct ModeleAFusionner {
     gltf: Handle<Gltf>,
-    scene: Handle<WorldAsset>,
 }
 
 impl ModeleAFusionner {
-    /// Charge le `.glb` `chemin` (son asset `Gltf` et sa scène 0).
+    /// Charge le `.glb` `chemin` (son asset `Gltf` seulement ; la scène 0 est prise dans `Gltf::scenes` quand il est
+    /// chargé).
+    ///
+    /// Un seul `load` par fichier (C-2026-12-16-E6) : charger aussi `chemin#Scene0` lançait une 2e tâche de
+    /// chargement du même `.glb` (Bevy #10549 : la 2e ne voit pas encore l'entrée de la 1re). Le fichier était lu et
+    /// décodé deux fois, et le 2e chargement remplaçait les textures incluses déjà munies de mipmaps (moiré des
+    /// maisons Panics).
     pub fn charger(assets: &AssetServer, chemin: impl Into<AssetPath<'static>>) -> Self {
-        let chemin: AssetPath<'static> = chemin.into();
         Self {
-            scene: assets.load(GltfAssetLabel::Scene(0).from_asset(chemin.clone())),
-            gltf: assets.load(chemin),
+            gltf: assets.load(chemin.into()),
         }
     }
 
@@ -176,11 +179,16 @@ impl Plugin for McfFusionPlugin {
     }
 }
 
+/// Modèle dont le `.glb` n'a pas pu être chargé ou n'a pas de scène : plus rien n'est tenté (l'erreur est dans le
+/// journal de Bevy, ou écrite ici une fois).
+#[derive(Component, Debug, Clone, Copy)]
+pub struct ModeleSansScene;
+
 /// Pose la scène (fusionnée si possible) sur chaque racine en attente dont le `.glb` est chargé.
 #[allow(clippy::too_many_arguments)]
 fn poser_scenes(
     mut commands: Commands,
-    attente: Query<(Entity, &ModeleAFusionner), Without<WorldAssetRoot>>,
+    attente: Query<(Entity, &ModeleAFusionner), (Without<WorldAssetRoot>, Without<ModeleSansScene>)>,
     serveur: Res<AssetServer>,
     reglages: Res<ReglagesFusion>,
     registre: Res<AppTypeRegistry>,
@@ -194,7 +202,25 @@ fn poser_scenes(
     mut bilan: ResMut<BilanFusion>,
 ) {
     for (e, m) in &attente {
-        let origine = m.scene.clone();
+        if serveur.recursive_dependency_load_state(&m.gltf).is_failed() {
+            // Erreur déjà écrite par Bevy (fichier absent ou invalide) : le modèle reste vide.
+            commands.entity(e).insert(ModeleSansScene);
+            continue;
+        }
+        if !serveur.is_loaded_with_dependencies(&m.gltf) {
+            continue;
+        }
+        let Some(gltf) = gltfs.get(&m.gltf) else {
+            continue;
+        };
+        let Some(origine) = gltf.scenes.first().cloned() else {
+            warn!(
+                "fusion : {:?} n'a pas de scène, modèle laissé vide",
+                serveur.get_path(&m.gltf)
+            );
+            commands.entity(e).insert(ModeleSansScene);
+            continue;
+        };
         if !reglages.derivee() {
             commands.entity(e).insert(WorldAssetRoot(origine));
             continue;
@@ -207,17 +233,6 @@ fn poser_scenes(
             commands.entity(e).insert(WorldAssetRoot(h));
             continue;
         }
-        if serveur.recursive_dependency_load_state(&m.gltf).is_failed() {
-            // Même échec et mêmes messages que sans fusion.
-            commands.entity(e).insert(WorldAssetRoot(origine));
-            continue;
-        }
-        if !serveur.is_loaded_with_dependencies(&m.gltf) {
-            continue;
-        }
-        let Some(gltf) = gltfs.get(&m.gltf) else {
-            continue;
-        };
         let derivee = if gltf.skins.is_empty() {
             let mut ctx = Derivation {
                 reglages: *reglages,
@@ -670,6 +685,46 @@ mod tests {
             TextureFormat::Rgba8UnormSrgb,
             RenderAssetUsages::default(),
         )
+    }
+
+    /// C-2026-12-16-E6 : un seul chargement par `.glb` (le `Gltf`), pas de 2e tâche pour `#Scene0`.
+    #[test]
+    fn un_seul_chargement_par_fichier() {
+        use bevy::asset::io::memory::{Dir, MemoryAssetReader};
+        use bevy::asset::io::{AssetSourceBuilder, AssetSourceId};
+
+        let dossier = Dir::default();
+        let mut app = App::new();
+        app.register_asset_source(
+            AssetSourceId::Default,
+            AssetSourceBuilder::new(move || {
+                Box::new(MemoryAssetReader {
+                    root: dossier.clone(),
+                })
+            }),
+        )
+        .add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            AssetPlugin {
+                watch_for_changes_override: Some(false),
+                use_asset_processor_override: Some(false),
+                ..default()
+            },
+        ))
+        .init_asset::<Gltf>()
+        .init_asset::<WorldAsset>();
+        let serveur = app.world().resource::<AssetServer>().clone();
+        let m = ModeleAFusionner::charger(&serveur, "batiments/maison.glb");
+        assert_eq!(
+            serveur.get_path(m.gltf()).map(|p| p.to_string()),
+            Some("batiments/maison.glb".into())
+        );
+        assert!(
+            serveur
+                .get_handle::<WorldAsset>(GltfAssetLabel::Scene(0).from_asset("batiments/maison.glb"))
+                .is_none(),
+            "la scène 0 ne doit pas être chargée à part"
+        );
     }
 
     #[test]

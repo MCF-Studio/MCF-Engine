@@ -29,7 +29,7 @@ use bevy::prelude::*;
 pub use bati::{
     BatiJeu, FiltreBati, McfBatiPlugin, ModeleBatiment, NoeudModele, ReglagesBati, portees_bandes,
 };
-pub use fusion::{BilanFusion, McfFusionPlugin, ModeleAFusionner, ReglagesFusion};
+pub use fusion::{BilanFusion, McfFusionPlugin, ModeleAFusionner, ModeleSansScene, ReglagesFusion};
 pub use lod_auto::{LodAuto, McfLodAutoPlugin, ReglagesLod};
 pub use maillage::{
     DecoupeMorceau, TUILE, echantillons, lin_f, maillage_morceau, maillage_morceau_3d, maillage_plan,

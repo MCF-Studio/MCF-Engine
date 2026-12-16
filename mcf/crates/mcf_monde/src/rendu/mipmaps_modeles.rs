@@ -74,6 +74,9 @@ pub struct MipmapsModeles {
     nb_decoupe: usize,
     nb_ignorees: usize,
     nb_sans_donnees: usize,
+    /// Images dont une chaîne a été posée (pour reconnaître un remplacement).
+    deja_faites: HashSet<AssetId<Image>>,
+    nb_refaites: usize,
 }
 
 impl MipmapsModeles {
@@ -104,6 +107,12 @@ impl MipmapsModeles {
         self.nb_sans_donnees
     }
 
+    /// Images déjà faites, remplacées ensuite par un nouveau chargement sans mipmaps, puis refaites
+    /// (C-2026-12-16-E6 : 2e chargement d'un même `.glb`). Preuve en jeu que le cas arrive.
+    pub fn nb_refaites(&self) -> usize {
+        self.nb_refaites
+    }
+
     /// Lance le calcul de la chaîne de `image` depuis son niveau 0 ; une tâche déjà en cours pour elle est abandonnée.
     fn lancer(&mut self, id: AssetId<Image>, image: &Image, decoupe: Option<f32>) {
         self.taches.retain(|t| t.id != id);
@@ -130,10 +139,18 @@ impl MipmapsModeles {
             );
             return;
         };
+        let diagnostic = diagnostic_niveaux();
         let calcul = AsyncComputeTaskPool::get().spawn(async move {
-            match decoupe {
+            let chaine = match decoupe {
                 Some(seuil) => mipmaps_decoupe(&niveau_0, l, h, srgb, seuil),
                 None => mipmaps(&niveau_0, l, h, srgb),
+            };
+            match (chaine, diagnostic) {
+                (Some((mut c, n)), true) => {
+                    colorier_niveaux(&mut c, l, h);
+                    Some((c, n))
+                }
+                (c, _) => c,
             }
         });
         if decoupe.is_some() {
@@ -148,6 +165,48 @@ impl MipmapsModeles {
             decoupe,
             calcul,
         });
+    }
+}
+
+/// Variable d'environnement du diagnostic des niveaux ([`colorier_niveaux`]).
+pub const VARIABLE_DIAGNOSTIC: &str = "MCF_DIAG_MIP";
+
+/// Diagnostic demandé : `MCF_DIAG_MIP=1` (lu à chaque image traitée ; essai seulement).
+fn diagnostic_niveaux() -> bool {
+    std::env::var(VARIABLE_DIAGNOSTIC).is_ok_and(|v| v == "1")
+}
+
+/// Couleur unie du niveau `k` en diagnostic (RGBA) : 0 rouge, 1 orange, 2 jaune, 3 vert, 4 cyan, 5 bleu, 6 violet,
+/// 7 et plus blanc. Une capture montre le niveau que le GPU lit vraiment (C-2026-12-16-E3, moiré de la brique).
+pub const COULEURS_NIVEAUX: [[u8; 4]; 8] = [
+    [255, 0, 0, 255],
+    [255, 128, 0, 255],
+    [255, 255, 0, 255],
+    [0, 255, 0, 255],
+    [0, 255, 255, 255],
+    [0, 0, 255, 255],
+    [160, 0, 255, 255],
+    [255, 255, 255, 255],
+];
+
+/// Remplace chaque niveau de la chaîne (`l × h` au niveau 0, niveaux concaténés) par sa couleur de
+/// [`COULEURS_NIVEAUX`] ; l'alpha d'origine est gardé (découpe).
+pub fn colorier_niveaux(chaine: &mut [u8], l: u32, h: u32) {
+    let (mut l, mut h) = (l as usize, h as usize);
+    let mut debut = 0;
+    let mut k = 0;
+    loop {
+        let fin = (debut + l * h * 4).min(chaine.len());
+        let c = COULEURS_NIVEAUX[k.min(COULEURS_NIVEAUX.len() - 1)];
+        for p in chaine[debut..fin].as_chunks_mut::<4>().0 {
+            p[..3].copy_from_slice(&c[..3]);
+        }
+        if fin >= chaine.len() || (l == 1 && h == 1) {
+            break;
+        }
+        debut = fin;
+        (l, h) = ((l / 2).max(1), (h / 2).max(1));
+        k += 1;
     }
 }
 
@@ -208,13 +267,28 @@ fn lancer(
     meteo: Option<Res<Assets<MateriauMeteo>>>,
     mut etat: ResMut<MipmapsModeles>,
 ) {
-    let nouvelles: Vec<AssetId<Image>> = ev_images
-        .read()
-        .filter_map(|ev| match ev {
-            AssetEvent::Added { id } => Some(*id),
-            _ => None,
-        })
-        .collect();
+    // `Modified` aussi : un 2e chargement du même `.glb` (ou un rechargement par le streaming) remplace l'image sous le
+    // même identifiant, sans mipmaps (Bevy #10549 ; C-2026-12-16-E6, moiré des maisons Panics). Filtrée ici avant tout
+    // calcul : une image déjà faite a plus d'un niveau (la pose de la chaîne par `appliquer` ne relance donc rien), et
+    // les `Modified` des autres images (carte des abris…) ne coûtent qu'une lecture.
+    let mut nouvelles: Vec<(AssetId<Image>, bool)> = Vec::new();
+    for ev in ev_images.read() {
+        let (id, remplacee) = match ev {
+            AssetEvent::Added { id } => (*id, false),
+            AssetEvent::Modified { id } => (*id, true),
+            _ => continue,
+        };
+        if images
+            .get(id)
+            .is_some_and(|i| i.texture_descriptor.mip_level_count == 1)
+            && assets
+                .get_path(id)
+                .is_some_and(|c| texture_de_modele(&c, &dossiers.0))
+            && !nouvelles.iter().any(|(n, _)| *n == id)
+        {
+            nouvelles.push((id, remplacee));
+        }
+    }
     let materiaux_changes = ev_materiaux
         .read()
         .any(|ev| matches!(ev, AssetEvent::Added { .. } | AssetEvent::Modified { .. }));
@@ -227,20 +301,24 @@ fn lancer(
             .map(|(_, m)| m)
             .chain(meteo.iter().flat_map(|a| a.iter().map(|(_, m)| &m.base))),
     );
-    for id in nouvelles {
-        let Some(chemin) = assets.get_path(id) else {
-            continue;
-        };
-        if !texture_de_modele(&chemin, &dossiers.0) {
-            continue;
-        }
+    let mut remplacees = 0;
+    for (id, modifiee) in nouvelles {
         let Some(image) = images.get(id) else {
             continue;
         };
-        if image.texture_descriptor.mip_level_count != 1 {
-            continue;
+        // Image déjà faite puis remplacée à 1 niveau : chaîne refaite.
+        if modifiee && etat.deja_faites.contains(&id) {
+            remplacees += 1;
         }
         etat.lancer(id, image, seuils.get(&id).copied());
+    }
+    if remplacees > 0 {
+        etat.nb_refaites += remplacees;
+        info!(
+            "mipmaps : {remplacees} texture(s) de modèles remplacée(s) sans mipmaps (2e chargement), refaite(s) \
+             ({} en tout)",
+            etat.nb_refaites
+        );
     }
     // Image faite sans seuil, prise ensuite par un matériau à découpe : chaîne refaite depuis le niveau 0.
     let a_refaire: Vec<(AssetId<Image>, f32)> = etat
@@ -279,6 +357,7 @@ fn appliquer(
         return;
     }
     let mut faites = HashSet::new();
+    let mut deja = Vec::new();
     let mut decoupees = 0;
     etat.taches.retain_mut(|t| {
         let Some(resultat) = check_ready(&mut t.calcul) else {
@@ -294,10 +373,12 @@ fn appliquer(
             image.texture_descriptor.mip_level_count = niveaux;
             image.sampler = trilineaire(&image.sampler);
             faites.insert(t.id);
+            deja.push(t.id);
             decoupees += usize::from(t.decoupe.is_some());
         }
         false
     });
+    etat.deja_faites.extend(deja);
     if faites.is_empty() {
         return;
     }
@@ -337,6 +418,118 @@ mod tests {
     use super::*;
     use bevy::asset::AssetPath;
     use bevy::image::ImageAddressMode;
+
+    /// Chargeur d'essai : tout fichier `.png` donne une image RGBA 8 bits 4 × 4 à un niveau (pas de décodeur PNG
+    /// requis).
+    #[derive(bevy::reflect::TypePath)]
+    struct ChargeurEssai;
+
+    impl bevy::asset::AssetLoader for ChargeurEssai {
+        type Asset = Image;
+        type Settings = ();
+        type Error = std::io::Error;
+
+        async fn load(
+            &self,
+            _reader: &mut dyn bevy::asset::io::Reader,
+            _settings: &(),
+            _contexte: &mut bevy::asset::LoadContext<'_>,
+        ) -> Result<Image, std::io::Error> {
+            Ok(Image::new_fill(
+                bevy::render::render_resource::Extent3d {
+                    width: 4,
+                    height: 4,
+                    depth_or_array_layers: 1,
+                },
+                bevy::render::render_resource::TextureDimension::D2,
+                &[120, 60, 30, 255],
+                TextureFormat::Rgba8UnormSrgb,
+                bevy::asset::RenderAssetUsages::default(),
+            ))
+        }
+
+        fn extensions(&self) -> &[&str] {
+            &["png"]
+        }
+    }
+
+    /// C-2026-12-16-E6 : un 2e chargement remplace l'image (même identifiant, `Modified`) à un seul niveau ; la chaîne
+    /// doit être refaite.
+    #[test]
+    fn image_remplacee_par_un_second_chargement_retrouve_ses_mipmaps() {
+        use bevy::asset::io::memory::{Dir, MemoryAssetReader};
+        use bevy::asset::io::{AssetSourceBuilder, AssetSourceId};
+
+        let dossier = Dir::default();
+        dossier.insert_asset(std::path::Path::new("batiments/_textures/x.png"), vec![0u8; 4]);
+        let racine = dossier.clone();
+        let mut app = App::new();
+        app.register_asset_source(
+            AssetSourceId::Default,
+            AssetSourceBuilder::new(move || Box::new(MemoryAssetReader { root: racine.clone() })),
+        )
+        .add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            AssetPlugin {
+                watch_for_changes_override: Some(false),
+                use_asset_processor_override: Some(false),
+                ..default()
+            },
+        ))
+        .init_asset::<Image>()
+        .init_asset::<StandardMaterial>()
+        .register_asset_loader(ChargeurEssai)
+        .insert_resource(DossiersModeles(vec!["batiments".to_owned()]))
+        .add_plugins(McfMipmapsModelesPlugin);
+        let image: Handle<Image> = app
+            .world()
+            .resource::<AssetServer>()
+            .load("batiments/_textures/x.png");
+        let niveaux = |app: &App| {
+            app.world()
+                .resource::<Assets<Image>>()
+                .get(&image)
+                .map_or(0, |i| i.texture_descriptor.mip_level_count)
+        };
+        let attendre = |app: &mut App, quoi: &str| {
+            for _ in 0..2_000 {
+                app.update();
+                if niveaux(app) > 1 {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            panic!("{quoi} : pas de mipmaps ({} niveau)", niveaux(app));
+        };
+        attendre(&mut app, "1er chargement");
+        assert_eq!(niveaux(&app), 3, "4×4, 2×2, 1×1");
+        app.world()
+            .resource::<AssetServer>()
+            .reload("batiments/_textures/x.png");
+        // Le rechargement remet l'image à un niveau (`Modified`), puis la chaîne est refaite (avant le correctif :
+        // l'image restait à un niveau, `nb_refaites` à 0).
+        let refaites = |app: &App| app.world().resource::<MipmapsModeles>().nb_refaites();
+        for _ in 0..2_000 {
+            app.update();
+            if refaites(&app) == 1 && niveaux(&app) > 1 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(refaites(&app), 1, "remplacement reconnu et chaîne refaite");
+        assert_eq!(niveaux(&app), 3, "chaîne refaite après le remplacement");
+    }
+
+    #[test]
+    fn diagnostic_une_couleur_par_niveau() {
+        // 4 × 2, 2 × 1, 1 × 1.
+        let (mut chaine, n) = mipmaps(&[10u8; 4 * 2 * 4], 4, 2, false).expect("4×2");
+        assert_eq!(n, 3);
+        colorier_niveaux(&mut chaine, 4, 2);
+        assert_eq!(&chaine[..4], &[255, 0, 0, 10]);
+        assert_eq!(&chaine[8 * 4..8 * 4 + 4], &[255, 128, 0, 10]);
+        assert_eq!(&chaine[10 * 4..], &[255, 255, 0, 10]);
+    }
 
     #[test]
     fn seules_les_textures_des_modeles_des_dossiers() {
