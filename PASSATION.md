@@ -1,14 +1,32 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-16 17 h, main 8b7e0838c poussé, 3 commits locaux)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-16 20 h, main 3a39d97d3, exe d'Aroun posé)
 
-> **NE PAS UTILISER L'OUTIL LSP le 16/12 (ordre de Boss)** : il relance rust-analyzer (5 Go), qui a fait arrêter
-> l'essai du jeu de Game par manque de mémoire. Arrêté par PID (39440 + rustup 28612) le 16/12.
+> **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
+> mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
+> par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-> **C-2026-12-16-E8 (Boss, gel du soir)** : compiler SEULEMENT (b) plantes + (c) 20 h (+ exemple saut_pixels, sans
-> effet sur l'exe). Patch 7dcbb945e : mesure si le temps le permet, PAS d'intégration. Étape 1 de Renfort : demain.
-> Puis recette de l'éditeur (un exe, premier plan) → `I:\Aa_MCF_Studio\orchestre\captures\recette-2026-12-16\editeur\` :
-> ouverture carte du jeu ; 12 h, 19 h, 19 h 30, 20 h, 0 h, 5 h à (−11 110 ; 8 349) ; brique à 70 m ; nuages ; plantes ;
-> « Publier sur le jeu » à blanc (ou liste des fichiers sans pousser) ; mémoire. Défaut = compte rendu, pas de
-> correctif sans Boss. Puis exe d'Aroun (SHA, sauvegarde datée), compte rendu. Créneau : après Game.
+## 2026-12-16 (20 h) — C-2026-12-16-E8 FAIT (À LIRE EN PREMIER)
+
+- main **3a39d97d3** : aae2e9040 (fondus des plantes), 570bef976 + 158fddd11 (`saut_pixels`, `MCF_DISTANCE`),
+  **3a39d97d3 = revert de 6327c18f2 (c)** : à 20 h la scène devenait presque noire, plus sombre qu'à 0 h
+  (`...\recette-2026-12-16\editeur\planche-heures.png`). 20 h rose délavé = CONNU. Décision de Boss : (c) refait
+  avec une courbe continue mesurée de 18 h à 21 h par pas de 15 min.
+- Exe d'Aroun : 3a39d97d3, SHA-256 `80EEC0EC44F41318F9844CB2A2056FCFC5075C2BA4D944613C65F5463E6F371C`, sauvegarde
+  « MCF Engine avant 3a39d97d3 plantes 2026-12-16-195314.exe ».
+- Recette (`I:\Aa_MCF_Studio\orchestre\captures\recette-2026-12-16\editeur\`, scripts
+  `I:\cargo-cibles\essai-e3\recette.ps1` + `vues-recette.sh`, copie de carte `carte-recette`) : 0 erreur, brique sans
+  moiré à 70 m, nuages OK, plantes 3 grilles de points au lieu de 6 (CONNU), publication non essayée (pas d'option à
+  blanc ; code inchangé depuis 79d685f27). Mémoire privée de l'éditeur 9,5 à 10,2 Go, comme l'ancien exe : À REGARDER.
+- **[bevy-patch] 7dcbb945e mesuré, NON intégré** : saut à 3 m 0,286 → 0,102 px (max 1,13 → 0,50), à 1 m 0,49 → 0,10
+  (max 2,03 → 0,50) ; critère < 0,05 px non atteint par cette mesure (reste = bord net sans MSAA ?) ; profondeur et
+  ombres OK ; coût dans le bruit (CPU). Chiffres, planche et diff envoyés à Boss (issue Bevy = décision de Boss).
+  Images : `I:\cargo-cibles\essai-e3\patch\{sans,avec}`, script `I:\cargo-cibles\essai-e3\saut2.py` (repère gris 196
+  après tonemapping : `saut.py` de Renfort, seuil 245, ne le trouve pas) et `mesure-patch.ps1`.
+- En attente (demain, ordre de Boss) : (c) courbe 18 h-21 h ; mémoire de l'éditeur ; étape 1 de Renfort
+  (`renfort/origine-etape-1`, 6 commits, compile + tests) ; R8 nuages en mouvement (`renfort/nuages-mouvement`,
+  worktree `G:\MCF-Engine-wt\renfort-nuages-mouvement`, 5 commits, outil `mesurer_nuages` + options une par une).
+- Pièges : `cargo` se lance depuis `mcf\` (espace séparé) ; PowerShell 5.1 lit un .ps1 sans BOM en ANSI (scripts en
+  ASCII) ; le PC peut se mettre en veille (build arrêté 2 h 40 le 16/12) ; l'ombre des vues « plantes » : viser
+  (−11186,6 ; 8403) à 30 m, lacet 0.
 
 ## 2026-12-16 (17 h) — brique et nuages RÉGLÉS (8b7e0838c) ; (a)(b)(c) préparés SANS cargo (À LIRE EN PREMIER)
 
