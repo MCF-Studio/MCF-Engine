@@ -3,6 +3,13 @@
 > **NE PAS UTILISER L'OUTIL LSP le 16/12 (ordre de Boss)** : il relance rust-analyzer (5 Go), qui a fait arrêter
 > l'essai du jeu de Game par manque de mémoire. Arrêté par PID (39440 + rustup 28612) le 16/12.
 
+> **C-2026-12-16-E8 (Boss, gel du soir)** : compiler SEULEMENT (b) plantes + (c) 20 h (+ exemple saut_pixels, sans
+> effet sur l'exe). Patch 7dcbb945e : mesure si le temps le permet, PAS d'intégration. Étape 1 de Renfort : demain.
+> Puis recette de l'éditeur (un exe, premier plan) → `I:\Aa_MCF_Studio\orchestre\captures\recette-2026-12-16\editeur\` :
+> ouverture carte du jeu ; 12 h, 19 h, 19 h 30, 20 h, 0 h, 5 h à (−11 110 ; 8 349) ; brique à 70 m ; nuages ; plantes ;
+> « Publier sur le jeu » à blanc (ou liste des fichiers sans pousser) ; mémoire. Défaut = compte rendu, pas de
+> correctif sans Boss. Puis exe d'Aroun (SHA, sauvegarde datée), compte rendu. Créneau : après Game.
+
 ## 2026-12-16 (17 h) — brique et nuages RÉGLÉS (8b7e0838c) ; (a)(b)(c) préparés SANS cargo (À LIRE EN PREMIER)
 
 - Poussé : E5 (astre enfant signalé), MCF_DIAG_MIP, E6 A+B, **cause finale de la brique** (bfb5ac801) :
