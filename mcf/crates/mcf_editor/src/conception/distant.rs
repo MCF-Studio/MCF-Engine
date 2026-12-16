@@ -477,7 +477,7 @@ fn rendu_json(diagnostics: &DiagnosticsStore) -> Value {
 /// Bilan du streaming de la végétation : par couche, plantes vivantes, chunks vivants, en attente de création et de
 /// retrait ; tâches en vol et résultats en attente du budget.
 fn nature_json(b: &super::nature_flux::BilanNature) -> Value {
-    let couche = |c: &super::nature_flux::BilanCouche| {
+    let couche = |c: &mcf_monde::rendu::nature::BilanCouche| {
         json!({
             "instances": c.instances,
             "chunks": c.chunks,

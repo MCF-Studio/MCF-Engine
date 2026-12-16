@@ -16,7 +16,7 @@ use mcf_monde::rendu::nature::{
     obstacles_de_carte,
 };
 
-pub use mcf_monde::rendu::nature::{BilanCouche, BilanNature};
+pub use mcf_monde::rendu::nature::BilanNature;
 
 use super::{
     COUCHE_3D, Edition, Projet,

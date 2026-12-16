@@ -972,7 +972,7 @@ enum Message {
     /// Étape en cours (texte affiché).
     Etape(String),
     /// Fin de la préparation (étapes 2 à 5).
-    Prepare(Result<Rapport, String>),
+    Prepare(Result<Box<Rapport>, String>),
     /// Fin de la publication (étape 6).
     Publie(Result<Issue, String>),
 }
@@ -986,7 +986,7 @@ enum Etat {
     /// Fil de fond en cours.
     EnCours,
     /// Trop d'objets retirés : la liste attend une confirmation.
-    Confirmation(Rapport),
+    Confirmation(Box<Rapport>),
     /// Validation refusée : erreurs.
     Refusee(Vec<String>),
     /// Publication finie : issue et dernière étape.
@@ -1019,7 +1019,7 @@ impl Publication {
             let etape = |s: &str| {
                 let _ = tx.send(Message::Etape(s.to_owned()));
             };
-            let _ = tx.send(Message::Prepare(preparer(&source, &depot, &etape)));
+            let _ = tx.send(Message::Prepare(preparer(&source, &depot, &etape).map(Box::new)));
         });
     }
 
@@ -1058,7 +1058,7 @@ impl Publication {
                 }
                 Message::Prepare(Ok(r)) => {
                     let resume = r.resume();
-                    self.continuer(r);
+                    self.continuer(*r);
                     self.etape = format!("Validation OK ({resume}).");
                 }
                 Message::Publie(Ok(issue)) => {
@@ -1177,7 +1177,7 @@ pub fn panneau(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition) {
                     });
                 });
             match decision {
-                Some(true) => p.continuer(rapport),
+                Some(true) => p.continuer(*rapport),
                 Some(false) => {
                     p.etat = Etat::Repos;
                     projet.info("Publication annulée.");
