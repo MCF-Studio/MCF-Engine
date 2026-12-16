@@ -22,6 +22,22 @@ struct VersFragment {
     @location(2) @interpolate(flat) px_par_m: f32,
 };
 
+// Position dans le repère de la vue d'un point donné RELATIVEMENT à la caméra (m).
+//
+// Jamais `view.clip_from_world * position monde` ici (C-2026-12-16-R4). Loin de l'origine du monde (carte du jeu : 8 à
+// 16 km), une position monde en `f32` n'a plus que 1 mm de précision, et les termes de `clip_from_world` valent des
+// dizaines de milliers : le point projeté saute de 0,5 px en moyenne à 3 m (1,4 px à 1 m) à chaque image quand la
+// caméra tourne (simulation `f32`). La différence « point − caméra » de deux `f32` voisins est exacte : on projette
+// donc cette différence, tournée par la rotation de la vue seule.
+fn vue_depuis_relatif(relatif: vec3<f32>) -> vec3<f32> {
+    let rotation = mat3x3<f32>(
+        view.view_from_world[0].xyz,
+        view.view_from_world[1].xyz,
+        view.view_from_world[2].xyz,
+    );
+    return rotation * relatif;
+}
+
 @vertex
 fn vertex(s: Sommet) -> VersFragment {
     var o: VersFragment;
@@ -34,11 +50,12 @@ fn vertex(s: Sommet) -> VersFragment {
     let vers = view.world_position - centre;
     let d = cross(haut, vers);
     let droite = select(m[0].xyz / max(largeur, 1e-4), normalize(d), dot(d, d) > 1e-8);
-    let monde = centre + droite * (s.position.x * largeur) + haut * (s.position.y * hauteur);
-    o.clip = view.clip_from_world * vec4<f32>(monde, 1.0);
+    // `vers` = caméra − centre : le coin relatif à la caméra part de `-vers` (différence exacte de deux `f32` voisins).
+    let relatif = droite * (s.position.x * largeur) + haut * (s.position.y * hauteur) - vers;
+    o.clip = view.clip_from_view * vec4<f32>(vue_depuis_relatif(relatif), 1.0);
     o.uv = s.uv;
     o.intensite = f32(get_tag(s.instance)) / 1000.0;
-    let centre_clip = view.clip_from_world * vec4<f32>(centre, 1.0);
+    let centre_clip = view.clip_from_view * vec4<f32>(vue_depuis_relatif(-vers), 1.0);
     o.px_par_m = view.clip_from_view[1][1] * 0.5 * view.viewport.w / max(centre_clip.w, 0.1);
     return o;
 }
