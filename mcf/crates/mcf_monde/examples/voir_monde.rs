@@ -526,10 +526,12 @@ fn completer_mipmaps(
         }
         false
     });
-    if fait && let Some(m) = &herbe.materiau {
-        if let Some(m) = materiaux.get_mut(m) {
-            m.into_inner();
-        }
+    if fait
+        && let Some(m) = &herbe.materiau
+        && let Some(m) = materiaux.get_mut(m)
+    {
+        // `AssetMut` n'émet `Modified` qu'à l'accès mutable.
+        m.into_inner();
     }
 }
 
