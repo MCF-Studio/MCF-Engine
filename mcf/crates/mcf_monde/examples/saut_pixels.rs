@@ -11,6 +11,7 @@
 //! `cargo run -p mcf_monde --features rendu --example saut_pixels`
 //! - `MCF_ORIGINE=x,z` : origine de la scène (m).
 //! - `MCF_DOSSIER=chemin` : dossier des captures (obligatoire pour capturer).
+//! - `MCF_DISTANCE=m` : distance du repère blanc devant la caméra (m), 3 par défaut.
 //! - `MCF_ATTENTE=n` : images d'attente avant la mesure (pipelines prêts), 600 par défaut.
 //! - `MCF_IMAGES=n` : images mesurées, 60 par défaut.
 //! - `MCF_CHARGE=n` : coût : n × n sphères fines (≈ 20 000 sommets chacune) devant la caméra, sans capture ; le temps
@@ -94,15 +95,17 @@ fn scene(
     charge: Res<Charge>,
 ) {
     let o = mesure.origine;
-    // Repère blanc, éteint (couleur exacte), 10 cm, à 3 m devant la caméra (la caméra est à 1,6 m de haut).
+    // Repère blanc, éteint (couleur exacte), à `MCF_DISTANCE` m devant la caméra (3 par défaut ; la caméra est à
+    // 1,6 m de haut). Côté = distance / 30 : même taille à l'écran quelle que soit la distance.
+    let distance: f32 = variable("MCF_DISTANCE", 3.0);
     commandes.spawn((
-        Mesh3d(maillages.add(Rectangle::new(0.1, 0.1))),
+        Mesh3d(maillages.add(Rectangle::new(distance / 30.0, distance / 30.0))),
         MeshMaterial3d(materiaux.add(StandardMaterial {
             base_color: Color::WHITE,
             unlit: true,
             ..default()
         })),
-        Transform::from_translation(o + Vec3::new(0.0, 1.6, -3.0)),
+        Transform::from_translation(o + Vec3::new(0.0, 1.6, -distance)),
     ));
     // Contrôles : sol, cube, colonne (ombres), éclairés en couleurs sombres (jamais blancs).
     let gris = materiaux.add(StandardMaterial {
