@@ -260,9 +260,12 @@ Fait :
 | Tunnels | `rendu/tunnel.rs` | `tranches` reçoit l'origine : plans des voûtes et sommets dans le même repère |
 | Bâti en blocs | `rendu/bati.rs` (`TamponBloc`, `construire`) | repère par case de 512 m ; toits : sommets et UV en `f64` |
 
-Règle nouvelle : **toute répétition de texture posée sur un maillage du monde divise 60 m.** Répétitions en service
-relues : 2,5, 3 et 4 m (`mcf_editor/src/conception/textures.rs:51-62`, `rendu/bati.rs:553-557`, jeu
-`modules/terrain/src/lib.rs:51`). Une répétition qui ne divise pas 60 m montre un raccord au bord de chaque morceau.
+Règle (**validée par Boss le 2026-12-16**) : **toute répétition de texture posée sur un maillage du monde divise
+60 m.** Répétitions en service relues : 2,5, 3 et 4 m (`mcf_editor/src/conception/textures.rs:51-62`,
+`rendu/bati.rs:553-557`, jeu `modules/terrain/src/lib.rs:51`). Une répétition qui ne divise pas 60 m montre un
+raccord au bord de chaque morceau. Contrôle : `mcf_monde::rendu::repetition_valide` (test des valeurs refusées,
+`debug_assert!` à la création des matériaux du bâti, test sur les rôles de l'éditeur). Le jeu fabrique son matériau
+du terrain lui-même (`modules/terrain/src/lib.rs:140`) : à lui d'appeler le même contrôle.
 
 Reste à faire dans l'étape 1 (non demandé par la consigne R6, à faire avant l'étape 2) :
 
@@ -276,9 +279,105 @@ Reste à faire dans l'étape 1 (non demandé par la consigne R6, à faire avant 
    `McfTerrainPlugin` et profite donc du correctif.
 3. Lectures directes d'un `Transform` comme position monde (œil du terrain `rendu/terrain.rs:81, 323-347`, flux du
    bâti, nature) : non touchées. Sans effet tant que l'origine est nulle.
-4. Garde par test sur les `as f32` de coordonnées de carte : non écrite.
+4. Garde par test sur les `as f32` de coordonnées de carte : écrite pour `mcf_monde` (§ 7.2).
 5. Les entités des morceaux reçoivent encore un `Transform` (translation = origine du repère, exacte), pas une
    `PositionMonde` : le passage se fait à l'étape 2, quand le greffon est ajouté.
+
+### 7.2 Préparation de l'étape 2 : inventaire (C-2026-12-16-R7)
+
+Relevé du 2026-12-16 par recherche de `.translation`, `translation()`, `GlobalTransform`, `from_translation`,
+`from_xyz` et `as f32`, puis lecture du contexte de chaque site listé. Moteur `7dedb6ae8` + étape 1, jeu `6ac17376`
+(`G:\cargo-cibles\wt-civil`, lecture seule). Les fichiers de tests sont exclus. **Non relus ligne à ligne** :
+`mcf_editor` (124 lignes de `Transform`, 267 `as f32`) et `mcf_navire` (24 et 48) ; l'éditeur peut rester à l'origine
+nulle pendant les étapes 2 à 4.
+
+Classes :
+
+| Classe | Sens | Ce qu'il faut faire |
+|---|---|---|
+| **E** | écrit la translation d'une racine ancrée dans le monde | porter `PositionMonde` ; ne plus écrire `Transform::translation` |
+| **L** | lit un `Transform` et s'en sert comme position monde (carte, collision, réseau, interface) | `vers_monde`, ou lire `PositionMonde` |
+| **G** | garde d'une image à l'autre une position de rendu | réagir à `OrigineRenduChangee` (décaler ou vider), ou garder une position monde |
+| **S** | donne à un shader une valeur ancrée au monde | règle du § 5 (étape 3) |
+| **R** | relatif : différence de deux positions de rendu, enfant d'une racine, direction | rien |
+| **M** | simulation ou serveur, en coordonnées monde `f32` | rien (hors chantier, § 7 « ce que les étapes ne changent pas ») |
+
+#### Moteur
+
+| Crate / module | Site | Classe | Détail |
+|---|---|---|---|
+| `mcf_monde` terrain | `rendu/terrain.rs:255, 385` | E | morceaux : `PositionMonde(repere.origine)` au lieu de `Transform::from_translation(repere.translation())` |
+| `mcf_monde` terrain | `rendu/terrain.rs:81-87` (`Oeil { sol: Vec3 }`), `:325-326, 348-349` | L | l'œil donné par l'hôte est une position monde : type `P2` / `f64`, calcul des distances en `f64` (4 `as f32` au plafond du test de garde) |
+| `mcf_monde` bâti en blocs | `rendu/bati.rs:852` | E | cases : `PositionMonde(repere.origine)` |
+| `mcf_monde` bâti modélisé | `rendu/bati.rs:99-111` (`placement_batiment_dalle`), `:121-128` (`placement_decor`) | E | rendent un `Transform` en `f32` absolu : rendre aussi la position monde `f64` (centre − décalage tourné), l'appelant pose `PositionMonde` |
+| `mcf_monde` flux | `rendu/bati.rs:963-967` | L | œil des flux du bâti et du décor, pris de `TerrainRendu::oeil` : suit le type de l'œil |
+| `mcf_monde` nature | `rendu/nature.rs:1729, 1753-1756` (`Query<&Transform, With<OeilNature>>`) | L | lecture directe du `Transform` de l'œil pour choisir tuiles et lots : `vers_monde` |
+| `mcf_monde` nature | `rendu/nature.rs:574-584` (`transform_instance`, centimètres `i32` → mètres `f32` absolus), `:1176` (lot), `:1203` (plante proche) | E | positions relatives au centre du lot calculées en entiers (cm), puis `PositionMonde` sur la racine |
+| `mcf_monde` nature | `rendu/nature.rs:119-126` | M | obstacles de la génération (routes, empreintes) en `f32` absolu : données de génération, pas de rendu |
+| `mcf_monde` instances | `rendu/instances.rs:224-232` | R | pose de l'instance relative à la racine du lot |
+| `mcf_monde` imposteurs | `rendu/imposteurs.rs:272, 354` | R | scène de cuisson à un endroit technique, hors du monde |
+| `mcf_monde` revêtement | `rendu/revetement.rs:111-114` (relatif à une origine, déjà bon), `:128-129, 492-493` (origines en `f32` absolu) | S | origines des grilles (routes peintes, peinture du sol) : étape 3 |
+| `mcf_monde` tunnels | `rendu/tunnel.rs:214-226` (`oeil_promenade`) | L | reçoit cible et œil en `Vec3` de rendu, les compare à l'axe des tunnels (monde) : passer l'origine, comme `tranches` |
+| `mcf_monde` véhicule, collisions | `vehicule.rs:60-61`, `collisions.rs` | M | contacts de la simulation |
+| `mcf_meteo` centre | `lib.rs:114-120` (`centre_meteo`) | R / L | position de rendu de la caméra. R pour la boîte de pluie. L pour ses usages ci-dessous |
+| `mcf_meteo` pluie | `precipitations.rs:311-312` | L | vent lu dans le champ météo à la position de la caméra : `vers_monde` |
+| `mcf_meteo` abris | `abris.rs:131, 190-196` | G, S | grille d'abris autour de la caméra, boîtes prises des `GlobalTransform` : refaire la grille au changement d'origine |
+| `mcf_meteo` rivage, océan | `ocean.rs:358` (centre du rivage), `:468-480` (coques) | L, S | la carte du rivage vient de la carte du monde : centre par `vers_monde`. Coques : R (distance à la caméra) |
+| `mcf_meteo` sillages | `sillages.rs:78-79, 116, 168-172` | G, S | grille de sillages calée sur un pas monde et gardée d'une image à l'autre |
+| `mcf_meteo` embruns | `embruns.rs:547-553` | G, L | bouffées gardées côté processeur ; semis lu dans l'océan et la carte du rivage |
+| `mcf_meteo` traces | `traces.rs:151-158` (`DernierPas.position`), `:188` (empreinte posée en racine) | G, E | dernier pas gardé ; chaque empreinte est une racine : `PositionMonde` |
+| `mcf_meteo` ombre des nuages | `ombre_nuages.rs:223-227` | R, S | le plan d'ombre suit la caméra (R) ; son contenu est ancré au monde (S) |
+| `mcf_meteo` son | `audio.rs:146-153` | R | abri au-dessus de l'auditeur, dans la même grille de rendu |
+| `mcf_ambiance` lumières | `lumieres.rs:414` (distance à la caméra : R), `:416` avec `:312-314` (clé de hasard = position arrondie au mètre) | L | l'heure d'allumage de chaque lampadaire dépend de sa position : avec une position de rendu elle change à chaque recentrage. `vers_monde` |
+| `mcf_ambiance` particules | `particules.rs:666-671` (émission), `:714` (caméra : R) | G | particules gardées côté processeur en coordonnées de rendu : décaler la réserve au changement d'origine |
+| `mcf_ambiance` sondes | `sondes.rs:340, 355-377` | E | 6 caméras de capture posées en racines au centre de la sonde : les rendre enfants de la sonde, ou `PositionMonde` |
+| `mcf_ambiance` soleil, cycle | `soleil.rs:179-349`, `cycle/rendu.rs` | R | directions seulement |
+| `mcf_vehicule`, `mcf_vol` | `mcf_vehicule/src/lib.rs:119`, `mcf_vol/src/lib.rs:92` (`transform.translation = v.0.origine()`) | E | la simulation reste en monde `f32` (M) ; l'écriture devient `PositionMonde(origine.as_dvec3())` |
+| `mcf_vehicule` rendu | `rendu.rs:152, 170, 338, 454, 505`, `surface.rs:158`, `effets.rs:353` | R | repère local de la caisse |
+| `mcf_core` vues | `vues.rs:265, 331-467` | R | caméras calculées depuis une pose cible de rendu ; `libre` (`:265`) garde une position : G pour la vue libre |
+| `mcf_core` ancien format | `coords.rs:10-27` | M | conversion `MapTransform` ; outil, pas le jeu |
+| `mcf_vegetation` | `generation.rs:60-62, 401, 609-610`, `zone.rs:41-42` | M | centimètres `i32` → mètres `f32` absolus. Source de `nature.rs:574` : offrir la position en `f64` ou en entiers |
+
+#### Jeu (`6ac17376`)
+
+| Module | Site | Classe | Détail |
+|---|---|---|---|
+| `noyau` collision | `noyau/src/collision.rs:117-132` (`Obb::depuis(&GlobalTransform)`) | L | boîtes de collision de la simulation construites depuis un `GlobalTransform` de rendu. **Site le plus sensible** : la collision doit rester en monde |
+| `modules/collision` | `src/lib.rs:67-76` (`lire_boites`), `:173` (`triangles`), `:196-204` (`lire_maillages`) | L | même sujet : triangles et boîtes lus sur les maillages affichés. Composer avec `vers_monde` avant d'entrer dans `MondeCollision` |
+| `modules/sol` | `src/lib.rs:241` (`percer_sols`), `:209` | L | trous (monde) comparés au `GlobalTransform` du sol |
+| `noyau` scène physique | `noyau/src/monde_physique.rs:183-358` | M | composition des transformations d'un fichier de scène, sans rendu |
+| `modules/personnage` | `src/lib.rs:276` (apparition), `:480` (`tr.translation = j.etat.pieds`) | E | `PositionMonde(pieds.as_dvec3())` ; `EtatMarche` ne change pas |
+| `modules/personnage` pas | `src/pas.rs:222-233` | R, G | son relatif à la caméra ; `derniere` gardée pour la foulée (un recentrage ressemble à une téléportation : déjà traité comme tel) |
+| `modules/reseau` | `src/lib.rs:921` (autres joueurs), `:1326` (joueur local, interpolation), `:1358` (pose reçue) | E | positions du protocole (monde `f32`) → `PositionMonde` |
+| `modules/vehicule` | `src/lib.rs:203, 246, 373`, `src/client.rs:420, 520, 908-916` | E | poses simulées ou reçues → `PositionMonde`. `:912` recompose un `GlobalTransform` du parent : le faire en rendu |
+| `modules/vehicule` roues | `src/client/roues.rs:101-105` | G | position précédente de la caisse ; le filtre de téléportation absorbe un recentrage (une image sans rotation des roues) |
+| `modules/vehicule` essai | `src/essai.rs:360` | L | pieds du joueur lus dans le `Transform` |
+| `modules/vendeur` | `src/lib.rs:210` | E | vendeur posé à `place.pieds` |
+| `modules/arme` | `src/lib.rs:206-211` | L | lancer de rayon dans `MondeCollision` depuis la caméra et le joueur : `vers_monde`. La direction envoyée au serveur en dépend |
+| `modules/arme` | `src/lib.rs:353` (arme en main, refaite à chaque image : R), `:405, 420, 431` (traceur, impacts posés en racines) | E | impacts et traceurs durent plusieurs images : `PositionMonde` |
+| `modules/arme` son | `src/son.rs:150-152` | R | oreille = caméra |
+| `modules/camera` | `src/lib.rs:519-522` (`cible_avant`), `:537-581` | G, R | la caméra suit la cible en rendu (R). `cible_avant` gardée : vitesse fausse pendant une image au recentrage. `:392` : altitude seule (Y n'est pas recentré) |
+| `modules/terrain` | `src/lib.rs:380-399` (`placer_oeil`, `oeil_de`) | L | œil du terrain fin, et hauteur du sol lue dans la carte : `vers_monde` |
+| `modules/hud`, `modules/player` | `hud/src/lib.rs:437, 458-475`, `player/src/carte.rs:337-342`, `player/src/lib.rs:650-686` | L | GPS, quartier, mini-carte : positions affichées et recherches dans la carte |
+| `modules/interaction`, `modules/commerce` | `interaction/src/lib.rs:99-102`, `commerce/src/lib.rs:1059` | L | torse du joueur comparé aux objets interactifs et à `MondeCollision::vue_degagee` (monde) |
+| `modules/porte` | `src/lib.rs:155-262` | R | pose de l'ouvrant relative à son parent. `:164-182` et `noyau/src/porte.rs:99` : `f64` → `f32` de données de porte (M, collision) |
+| `modules/banc` | `src/lib.rs:312-525` | E, L | outil de mesure : 6 écritures, 1 lecture. À traiter en dernier |
+| `modules/ambiance` | `src/lib.rs:273-385` | R | rotations du soleil |
+| `noyau` terrain | `noyau/src/terrain.rs:268, 369-370, 423, 531` | M | apparition et hauteurs converties en `f32` pour la simulation |
+| `serveur` | `serveur/src/voitures.rs:129`, `commandes.rs:536, 727-729`, `vital.rs:103, 733` | M | le serveur n'a pas d'origine de rendu (origine nulle par construction) |
+
+#### Ordre proposé pour l'étape 2
+
+1. Moteur : type de l'œil en `f64` (`Oeil`, flux, nature), `PositionMonde` sur les morceaux, les cases, les modèles
+   et le décor, `vers_monde` dans `oeil_promenade`. Aucun effet avec l'origine nulle.
+2. Jeu, lectures **L** de la collision (`noyau/collision`, `modules/collision`, `modules/sol`) : à faire avant toute
+   origine non nulle, sinon le marcheur du client ne voit plus le même monde que le serveur.
+3. Jeu, écritures **E** (personnage, réseau, véhicules, vendeur), puis les autres lectures **L**.
+4. États gardés **G** : aucun n'est touché avant l'étape 4 (l'origine ne bouge pas pendant l'étape 2).
+
+Garde déjà en place : test `pas_de_nouvelle_coordonnee_de_carte_passee_en_f32` (`mcf_monde/src/rendu/maillage.rs`),
+plafonds par fichier. Garde à écrire à l'étape 2 : l'invariant du § 6 (aucune racine de maillage sans
+`PositionMonde`).
 
 ## 8. Permissions, menaces, isolation
 
