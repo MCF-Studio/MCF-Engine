@@ -198,9 +198,11 @@ Comparaison avec le § 6 :
 - 100 véhicules : **2,40 ms** par pas (cible ≤ 2 ms) : **NON tenu**. Mais la physique sans collision coûte déjà
   ≈ 23 µs par véhicule, soit ≈ 2,3 ms pour 100 : les collisions ajoutent ≈ 0,1 ms. Le poste lourd est la
   physique existante (10 sous-pas, roues, transmission), pas les collisions.
-- Pistes, non faites : profiler la paire en contact (`points_entre_caisses` à chaque sous-pas, 4 passes) ; pour le
-  serveur, moins de sous-pas pour les véhicules loin des joueurs, ou plusieurs cœurs par îlots de véhicules qui ne
-  se touchent pas (l'ordre reste fixe dans un îlot). Décision de Boss.
+- Décision de Boss (17/12) : seulement (a) maintenant — profiler la paire en contact (24,6 µs → cible 5 µs) sans
+  changer le comportement (empreinte bit à bit inchangée, `0x681c4d39dcf556bc`).
+- Pistes ouvertes, pour plus tard (décision de Boss du 17/12) :
+  - (b) serveur : moins de sous-pas pour les véhicules loin des joueurs ;
+  - (c) serveur : plusieurs cœurs, par îlots de véhicules qui ne se touchent pas (l'ordre reste fixe dans un îlot).
 
 Pas mesuré : Linux (empreinte), décor réel du jeu (requête `plans_contre_boite` de GameFixe), plusieurs passages
 (un seul passage, écart-type inconnu), 100 véhicules avec décor dense.
