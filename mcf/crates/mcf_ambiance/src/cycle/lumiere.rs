@@ -279,7 +279,16 @@ pub fn eclairer(etat: &EtatCycle, reglages: &ReglagesLumiereCycle) -> LumiereCyc
     // Nuit lisible : 1 quand le soleil est sous −6°, 0 au-dessus de l'horizon.
     let nuit = 1.0 - lisse(-6.0, 0.0, etat.soleil.hauteur_deg);
     let plafond = finie_ou(reglages.ev100_nuit_lisible, ev100).clamp(EV100_MIN, EV100_MAX);
-    let ev100_nuit_lisible = ev100 - nuit * (ev100 - plafond).max(0.0);
+    // Avec l'atmosphère, retarder légèrement le gain d'exposition au crépuscule.
+    // Les deux extrémités et leur pente sont conservées. Au plus un demi EV
+    // de correction et aucun changement du spectre, des lux ou du ciel de nuit.
+    let gain = (ev100 - plafond).max(0.0);
+    let retard = if reglages.couleur_par_le_ciel {
+        nuit * (1.0 - nuit) * gain.min(2.0)
+    } else {
+        0.0
+    };
+    let ev100_nuit_lisible = ev100 - nuit * gain + retard;
     // Ciel éclairé par la lune : même fondu à l'horizon que les étoiles qu'elle efface.
     let lune_levee = lisse(-2.0, 5.0, etat.lune.hauteur_deg);
     let ciel = finie_ou(reglages.ciel_nuit_cd_m2, 0.0).clamp(0.0, 100.0)
@@ -733,6 +742,36 @@ mod tests {
                 [c.red, c.green, c.blue].iter().all(|x| (0.0..=1.0).contains(x)),
                 "{c:?}"
             );
+        }
+    }
+
+    #[test]
+    fn soiree_du_jour_172_par_quart_d_heure() {
+        let r = ReglagesLumiereCycle::default();
+        let mut avant = EV100_MAX;
+        println!("heure,hauteur_deg,ev_avant,ev_apres,ambiante_cd_m2,environnement");
+        for quart in 72..=84 {
+            let heure = quart as f32 / 4.0;
+            let etat = calculer(&HeureDuMonde { jour: 172, heure }, &ReglagesCycle::default());
+            let h = etat.soleil.hauteur_deg;
+            let l = eclairer(&etat, &r);
+            let ancien = eclairer(&etat, &sans_ciel()).ev100_nuit_lisible;
+            let ev = l.ev100_nuit_lisible;
+            let ciel = intensite_environnement(h, ev, &r);
+            println!(
+                "{heure:.2},{h:.4},{ancien:.4},{ev:.4},{:.4},{ciel:.6}",
+                l.ambiante_nuit_cd_m2
+            );
+            assert!(ev <= avant && ev >= ancien && ev - ancien <= 0.50001);
+            if !(-6.0..0.0).contains(&h) {
+                assert_eq!(ev, ancien);
+            }
+            if quart == 80 {
+                assert!(ev > ancien + 0.4 && l.ambiante_nuit_cd_m2 > 1.0 && ciel > 0.0);
+            }
+            assert_eq!(l.soleil.lux, r.soleil_lux);
+            assert_eq!(l.soleil.couleur, Color::srgb(1.0, 1.0, 1.0));
+            avant = ev;
         }
     }
 
