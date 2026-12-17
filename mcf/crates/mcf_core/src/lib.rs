@@ -6,6 +6,7 @@ use bevy::prelude::*;
 pub use mcf_map;
 
 pub mod coords;
+pub mod origine;
 #[cfg(feature = "son")]
 pub mod son_mobilite;
 pub mod utilisation;

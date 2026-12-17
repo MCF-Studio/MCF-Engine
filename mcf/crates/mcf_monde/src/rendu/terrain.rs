@@ -20,7 +20,7 @@ use bevy::{
 use mcf_carte::{paysage::GeoGrotte, relief::Relief};
 use mcf_geo::P2;
 
-use super::maillage::{TUILE, maillage_morceau_3d, morceaux_terrain, recentrer, rect_morceau, se_touchent};
+use super::maillage::{TUILE, maillage_morceau_3d_local, morceaux_terrain, rect_morceau, se_touchent};
 
 /// Distance de l'œil jusqu'à laquelle le terrain est en pleine résolution, par défaut (m).
 pub const PORTEE_FIN_M: f32 = 1500.0;
@@ -250,7 +250,9 @@ fn grossier<S: SourceTerrain>(
         if !a_refaire.touche(&rect_morceau(t, m.x0, m.z0), marge) {
             continue;
         }
-        let (mesh, transform) = recentrer(maillage_morceau_3d(t, &m.xs, &m.zs, vue.eau, &vue.grottes));
+        // Sommets calculés en `f64` dans le repère du morceau (`docs/origine-rendu.md`, étape 1).
+        let (mesh, repere) = maillage_morceau_3d_local(t, &m.xs, &m.zs, vue.eau, &vue.grottes);
+        let transform = Transform::from_translation(repere.translation());
         let e = commands
             .spawn((
                 MorceauGrossier,
@@ -378,7 +380,9 @@ fn fabriquer(
     let (x0, z0) = (i * TUILE, j * TUILE);
     let xs: Vec<usize> = (x0..=(x0 + TUILE).min(t.nx - 1)).collect();
     let zs: Vec<usize> = (z0..=(z0 + TUILE).min(t.nz - 1)).collect();
-    let (mesh, transform) = recentrer(maillage_morceau_3d(t, &xs, &zs, vue.eau, &vue.grottes));
+    // Sommets calculés en `f64` dans le repère de la tuile (`docs/origine-rendu.md`, étape 1).
+    let (mesh, repere) = maillage_morceau_3d_local(t, &xs, &zs, vue.eau, &vue.grottes);
+    let transform = Transform::from_translation(repere.translation());
     commands
         .spawn((
             TuileFine,
