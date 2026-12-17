@@ -395,9 +395,12 @@ fn reconstruire(
             if !sol.touche(&rect_morceau(&d.terrain, m)) {
                 continue;
             }
-            let plan = monde_rendu::maillage_plan(&d.terrain, &xs, &zs, |h, n| {
+            let mut plan = monde_rendu::maillage_plan(&d.terrain, &xs, &zs, |h, n| {
                 lin_f(relief::couleur_plan(h, n, eau))
             });
+            // Le Plan est régénéré depuis le relief à chaque modification.
+            // La sélection et les outils lisent le relief, jamais ce tampon après extraction.
+            plan.asset_usage = RenderAssetUsages::RENDER_WORLD;
             let e = ajouter(
                 &mut commands,
                 Partie::Terrain,

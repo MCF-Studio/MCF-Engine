@@ -584,7 +584,7 @@ pub fn echantillonneur_repete() -> ImageSampler {
 }
 
 /// Copie **propre au matériau** de l'image source chargée `source` : échantillonneur répété, envoyée au GPU
-/// (`RenderAssetUsages::default()`), mipmaps ajoutées si elle n'en a pas. `None` : pas de données, ou format autre
+/// (`RenderAssetUsages::RENDER_WORLD`, sans garder une deuxième copie CPU), mipmaps ajoutées si elle n'en a pas. `None` : pas de données, ou format autre
 /// que RGBA 8 bits.
 ///
 /// Pourquoi une copie : Bevy partage une image par chemin, avec les réglages du **premier** chargement. La peinture
@@ -601,7 +601,7 @@ pub fn image_de_materiau(source: &Image) -> Option<Image> {
     let data = source.data.as_ref()?;
     let mut copie = source.clone();
     copie.sampler = echantillonneur_repete();
-    copie.asset_usage = RenderAssetUsages::default();
+    copie.asset_usage = RenderAssetUsages::RENDER_WORLD;
     if copie.texture_descriptor.mip_level_count == 1
         && let Some((chaine, niveaux)) = mipmaps(data, source.width(), source.height(), srgb)
     {
@@ -1413,7 +1413,7 @@ mod tests {
         assert_eq!(m.occlusion_texture.as_ref().map(Handle::id), Some(copie.id()));
         assert_eq!(m.normal_map_texture.as_ref().map(Handle::id), Some(refusee.id()));
         let c = images.get(&copie).expect("copie");
-        assert!(c.asset_usage.contains(RenderAssetUsages::RENDER_WORLD));
+        assert_eq!(c.asset_usage, RenderAssetUsages::RENDER_WORLD);
         assert!(c.texture_descriptor.mip_level_count > 1);
         assert!(matches!(
             &c.sampler,
