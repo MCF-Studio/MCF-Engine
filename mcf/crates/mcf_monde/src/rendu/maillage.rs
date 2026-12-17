@@ -205,7 +205,7 @@ pub fn repetition_valide(repetition_m: f32) -> bool {
     }
     let tours = PERIODE_UV_M / f64::from(repetition_m);
     // Tolérance : une répétition comme 0,3 m n'est pas exacte en `f32`.
-    (tours - tours.round()).abs() < 1e-4
+    tours >= 0.5 && (tours - tours.round()).abs() < 1e-4
 }
 
 /// Repère local d'un maillage du monde (`docs/origine-rendu.md`, étape 1).
@@ -675,6 +675,7 @@ mod tests {
             8.0,
             61.0,
             120.0,
+            1.0e9,
             0.0,
             -3.0,
             f32::NAN,
@@ -707,8 +708,8 @@ mod tests {
             // Œil et coin des tuiles en `f32` absolu : à passer en `f64` à l'étape 2.
             ("rendu/terrain.rs", include_str!("terrain.rs"), 4),
             ("rendu/tunnel.rs", include_str!("tunnel.rs"), 0),
-            // Placement des modèles et du décor (étape 2), coins des murs (étape 1, reste).
-            ("rendu/bati.rs", include_str!("bati.rs"), 5),
+            // Placement des modèles et du décor (étape 2).
+            ("rendu/bati.rs", include_str!("bati.rs"), 4),
             // Obstacles et empreintes donnés à l'herbe.
             ("rendu/nature.rs", include_str!("nature.rs"), 3),
             // Origines des grilles données aux shaders (étape 3) et normales des bords.

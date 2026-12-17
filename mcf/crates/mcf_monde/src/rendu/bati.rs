@@ -172,6 +172,16 @@ pub fn geometrie_bloc_assise(
     assise: Option<&Assise>,
     terrain: &Relief,
 ) -> Option<GeometrieBloc> {
+    bloc_murs_locaux(b, assise, terrain, RepereMaillage::MONDE)
+}
+
+/// Seuls les murs sont déjà convertis en sommets locaux. Le toit reste en f64 jusqu'au tampon.
+fn bloc_murs_locaux(
+    b: &Batiment,
+    assise: Option<&Assise>,
+    terrain: &Relief,
+    repere: RepereMaillage,
+) -> Option<GeometrieBloc> {
     if b.empreinte.len() < 3 {
         return None;
     }
@@ -201,7 +211,7 @@ pub fn geometrie_bloc_assise(
         if normale.dot(milieu) < 0.0 {
             normale = -normale;
         }
-        let p = |q: P2, y: f64| Vec3::new(q[0] as f32, y as f32, q[1] as f32);
+        let p = |q: P2, y: f64| Vec3::from_array(repere.local([q[0], y, q[1]]));
         let coins = [p(a, bas), p(bb, bas), p(bb, haut), p(a, haut)];
         // Texture : u le long du mur (continu d'un mur au suivant), v vers le bas (haut de l'image en haut du mur).
         let (u0, u1) = (u_mur, u_mur + Vec2::new(dx, dz).length());
@@ -685,13 +695,6 @@ impl TamponBloc {
         }
     }
 
-    /// Sommet reçu en `f32` en coordonnées monde (murs, fondations) → sommet local. La différence est exacte, mais
-    /// le sommet reçu est déjà arrondi (1 mm à 14 km) : écart fixe, sans effet sur les raccords (deux murs qui
-    /// partagent un coin reçoivent la même valeur).
-    fn local(&self, p: [f32; 3]) -> [f32; 3] {
-        self.repere.local(p.map(f64::from))
-    }
-
     /// Toit : plaquage vu du dessus, comme l'éditeur.
     fn toit(&mut self, m: &Maillage, couleur: [f32; 4]) {
         let base = self.pos.len() as u32;
@@ -711,14 +714,14 @@ impl TamponBloc {
         self.idx.extend(m.indices.iter().map(|i| i + base));
     }
 
-    /// Mur : deux triangles orientés vers sa normale.
+    /// Mur déjà dans le repère du tampon, deux triangles orientés vers sa normale.
     fn mur(&mut self, mur: &MurBloc, couleur: [f32; 4]) {
         for k in [[0, 1, 2], [0, 2, 3]] {
             let p = k.map(|i| mur.coins[i]);
             let base = self.pos.len() as u32;
             let direct = (p[1] - p[0]).cross(p[2] - p[0]).dot(mur.normale) >= 0.0;
             for i in k {
-                self.pos.push(self.local(mur.coins[i].to_array()));
+                self.pos.push(mur.coins[i].to_array());
                 self.nor.push(mur.normale.to_array());
                 self.uv.push(mur.uv[i].to_array());
                 self.tan.push(mur.tangente);
@@ -866,7 +869,7 @@ fn construire(
         let mut jupes = tampon();
         for (id, b) in liste {
             let assise = m.assise(id);
-            let Some(g) = geometrie_bloc_assise(b, assise, relief) else {
+            let Some(g) = bloc_murs_locaux(b, assise, relief, repere) else {
                 continue;
             };
             // Même règle que l'index des collisions : sans bibliothèque, un bâtiment modélisé est un bloc plein
@@ -1967,6 +1970,37 @@ mod tests {
         assert!((centre_modele - Vec3::new(c[0] as f32, 11.5, c[1] as f32)).length() < 1e-3);
         b.modele = None;
         assert!(placement_batiment(&fiche, &b, 10.0).is_none());
+    }
+
+    #[test]
+    fn murs_au_bord_de_la_carte_sans_arrondi_du_coin() {
+        let terrain = Relief {
+            nx: 3,
+            nz: 3,
+            resolution: 10.0,
+            origine: [14000., -14000.],
+            h: vec![0.0; 9],
+        };
+        let mut b = mcf_carte::carte_de_test::construire()
+            .expect("carte")
+            .batiments
+            .into_values()
+            .next()
+            .expect("bloc");
+        b.empreinte = vec![
+            [14000.1234, -13999.8765],
+            [14010.1234, -13999.8765],
+            [14010.1234, -13989.8765],
+        ];
+        let r = RepereMaillage::autour([14000., 0., -14000.], [14020., 0., -13980.]);
+        let g = bloc_murs_locaux(&b, None, &terrain, r).expect("bloc");
+        let mut tampon = TamponBloc::dans(r);
+        for (i, mur) in g.murs.iter().enumerate() {
+            tampon.mur(mur, [1.0; 4]);
+            let p = tampon.pos[6 * i];
+            assert!((r.origine[0] + f64::from(p[0]) - b.empreinte[i][0]).abs() < 2e-6);
+            assert!((r.origine[2] + f64::from(p[2]) - b.empreinte[i][1]).abs() < 2e-6);
+        }
     }
 
     /// F2 c : un bâtiment avec fondation a son toit et sa dalle au `y0` de l'assise, murs jusque sous le terrain.
