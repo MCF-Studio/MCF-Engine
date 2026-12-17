@@ -1,8 +1,23 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-17 matin, main 68714f4a6)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-17 midi, main ea4fecf90)
 
 > **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
+
+## 2026-12-17 (midi) — collisions des véhicules : spec 26f0b3343 + ÉTAPE 1 ea4fecf90 (À LIRE EN PREMIER)
+
+- Spec `mcf/docs/vehicule-collisions.md` validée par Boss (le chef s'appelle maintenant « Boss »). § 9 = mesures.
+- **ea4fecf90** : `Sol::plans_contre_boite` (défaut vide), `Boite`, `PlanDecor`, `plan_boite_contre_boite` (SAT),
+  exemple `SolAvecBoites` ; `Vehicule::lire_decor` (1 fois par pas fixe, boîte gonflée) + `contacts_decor` (dans
+  `sous_pas`, entre vitesses et positions ; impulsions, frottement, contact anticipé, sortie bornée). Tests
+  `tests/collisions.rs` (5) OK, clippy propre. Compte rendu envoyé à Boss.
+- **SUIVANT = étape 2** : couper `sous_pas` en vitesses / positions, `avancer_monde(&mut [EntreeVehicule], sol)`
+  (tri par id réseau stable, même sous-pas pour tous), OBB contre OBB entre véhicules (réutiliser
+  `plan_boite_contre_boite` + coins, 2 corps dynamiques), plugin `lib.rs:118` passé à `avancer_monde` ; tests 4
+  (A pousse B, recouvrement ≤ 2 cm) et 5 (600 pas avec chocs ×2 = bit à bit, empreinte écrite dans le test).
+  Décision de Boss : si Linux ≠ Windows sans libm → feature `libm` de bevy_math pour tout le moteur, coût noté.
+- GameFixe implémente `plans_contre_boite` sur `MondeCollision` (forme envoyée) ; épinglage : Boss.
+- Créneau : avant chaque cargo, `Get-Process cargo,rustc` vide (Game et GameFixe compilent aussi).
 
 ## 2026-12-17 (matin) — IK livrée à Game (68714f4a6) ; SUIVANT : collisions des véhicules (À LIRE EN PREMIER)
 
