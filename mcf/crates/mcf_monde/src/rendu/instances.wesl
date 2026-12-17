@@ -84,15 +84,25 @@ const SEUILS_TRAMAGE: vec4<u32> = vec4(
     0x050d070fu
 );
 
-fn tramer(frag_coord: vec4<f32>, niveau: i32) {
+fn tramer(frag_coord: vec4<f32>, niveau: i32, sortie_seule: bool) {
     if (niveau == 0) {
         return;
     }
     if (niveau <= -16 || niveau >= 16) {
         discard;
     }
-    let coords = vec2<u32>(floor(frag_coord.xy)) % 4u;
-    let seuil = i32((SEUILS_TRAMAGE[coords.y] >> (coords.x * 8u)) & 0xffu);
+    let pixel = vec2<u32>(floor(frag_coord.xy));
+    let coords = pixel % 4u;
+    var rang = (SEUILS_TRAMAGE[coords.y] >> (coords.x * 8u)) & 0xffu;
+    // Dernière bande uniquement. Permuter les 16 rangs par carré de 4 × 4
+    // casse la grille périodique sans bruit temporel ni changement de couverture.
+    // Les fondus croisés gardent exactement les seuils complémentaires de Bevy.
+    if (sortie_seule && niveau > 0) {
+        let bloc = pixel / 4u;
+        let h = (bloc.x * 0x9e3779b9u) ^ (bloc.y * 0x85ebca6bu);
+        rang = rang ^ (((h ^ (h >> 16u)) * 0x7feb352du) >> 28u);
+    }
+    let seuil = i32(rang);
     if ((niveau >= 0 && niveau + seuil >= 16) || (niveau < 0 && 1 + niveau + seuil <= 0)) {
         discard;
     }
@@ -152,7 +162,7 @@ fn vertex(e: Entree) -> Sortie {
 @if(!IMPOSTEUR)
 @fragment
 fn fragment(s: Sortie, @builtin(front_facing) face_avant: bool) -> @location(0) vec4<f32> {
-    tramer(s.position, s.tramage);
+    tramer(s.position, s.tramage, materiau.params2.w > 0.0);
     let couleur = materiau.couleur * s.couleur * textureSample(texture_couleur, echantillonneur, s.uv);
     if (materiau.params.x > 0.0 && couleur.a < materiau.params.x) {
         discard;
@@ -262,7 +272,7 @@ fn lire_normale(uv: vec2<f32>, d: vec2<f32>) -> vec4<f32> {
 @if(IMPOSTEUR)
 @fragment
 fn fragment(s: Sortie) -> @location(0) vec4<f32> {
-    tramer(s.position, s.tramage);
+    tramer(s.position, s.tramage, true);
     let texels = vec2<f32>(textureDimensions(texture_couleur));
     let d = 0.5 / texels;
     let uv_a = dans_tuile(s.uv, s.tuiles.x, texels);
