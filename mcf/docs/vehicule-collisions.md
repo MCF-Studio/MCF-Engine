@@ -149,3 +149,23 @@ Tests `tests/collisions.rs` (profil dev de `mcf/`, optimisé, `-j 4`, berline de
 
 Pas mesuré : temps d'un pas SANS mur (base de comparaison), profil release, plusieurs véhicules (étape 3).
 Mur à 30° : après le choc, les pneus en dérive de 30° freinent la caisse (1,4 m/s au bout de 2 s) ; normal.
+
+**Étape 2 (17/12)** : `sous_pas` coupé en `vitesses` / `positions` ; `avancer_monde(dt, &mut [EntreeVehicule],
+sol)` (tri par `id`, même sous-pas pour tous) ; `Vehicule::avancer` = `avancer_monde` avec un seul véhicule (même
+code). Résolution commune : points du décor et points caisse contre caisse dans une seule liste, 4 passes, ordre
+fixe. Caisse contre caisse : paires proches une fois par pas fixe (sphères gonflées du trajet relatif) ; normale par
+`plan_boite_contre_boite` (boîte B gonflée du trajet du sous-pas : contact anticipé) ; points = coins de chaque boîte
+dans l'autre (marge 2 cm + trajet), 4 au plus, les plus enfoncés ; arête contre arête : un point entre les deux
+coins les plus avancés. Sortie de l'enfoncement partagée selon les masses. Plugin : composant `IdVehicule(u64)`
+(identifiant réseau), sinon bits de l'`Entity` ; les véhicules `PiloteExterne` restent hors du plugin.
+
+| Essai | Résultat brut |
+|---|---|
+| A pousse B (6 m/s + gaz 60 %, B sans maintien à l'arrêt), 4 s | recouvrement max **0,0000 m** ; B avance de 20,0 m ; A et B finissent ensemble à 8,72 m/s ; 38,3 µs par pas (2 véhicules, sur l'exécution du test) |
+| 3 véhicules + mur, 600 pas, deux fois (2e fois entrées en ordre inverse) | états **identiques bit à bit** ; empreinte `0x681c4d39dcf556bc` (Windows) ; B poussé de 8,20 m ; 37,6 µs par pas (3 véhicules) |
+| Tests 1 à 3 de l'étape 1 (même code par `avancer_monde`) | mêmes chiffres qu'à l'étape 1 (0,0 / 0,04 mm / 0,008 mm d'enfoncement) |
+
+Pas mesuré : Linux (empreinte à comparer à la CI de mise en prod ; si elle diffère → feature `libm` de
+`bevy_math`, décision de Boss), profil release, plus de 3 véhicules, coût par paire (étape 3). Les µs ci-dessus
+viennent d'un seul passage, profil dev optimisé, PC chargé par d'autres builds : ordre de grandeur seulement.
+

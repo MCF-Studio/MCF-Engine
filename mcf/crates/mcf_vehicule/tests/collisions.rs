@@ -1,4 +1,5 @@
-//! Collisions de la caisse avec le décor solide (spec : `mcf/docs/vehicule-collisions.md`, étape 1).
+//! Collisions de la caisse avec le décor solide et entre véhicules (spec : `mcf/docs/vehicule-collisions.md`,
+//! étapes 1 et 2).
 //! Le décor est l'exemple [`SolAvecBoites`] : un sol plan et des murs en boîtes (modèle pour le jeu).
 //!
 //! Mesure brute : `cargo test -p mcf_vehicule --test collisions -- --nocapture`.
@@ -9,7 +10,9 @@ use std::time::Instant;
 
 use bevy::prelude::*;
 use mcf_vehicule::fiche::BERLINE;
-use mcf_vehicule::{Boite, Commandes, Fiche, Preferences, SolAvecBoites, Vehicule};
+use mcf_vehicule::{
+    Aides, Boite, Commandes, EntreeVehicule, Fiche, Preferences, SolAvecBoites, Vehicule, avancer_monde,
+};
 
 const DT: f32 = 1.0 / 64.0;
 
@@ -182,4 +185,195 @@ fn sans_decor_rien_ne_change() {
         b.avancer(DT, gaz, &prefs, &decor);
     }
     assert_eq!(a.etat_dynamique(), b.etat_dynamique());
+}
+
+/// Recouvrement de deux boîtes (m) : la plus faible pénétration sur les 15 axes séparateurs ; 0 si séparées.
+fn recouvrement(a: &Boite, b: &Boite) -> f32 {
+    let ecart = b.centre - a.centre;
+    let (ax, bx) = (a.axes(), b.axes());
+    let mut axes: Vec<Vec3> = ax.iter().chain(bx.iter()).copied().collect();
+    for x in ax {
+        for y in bx {
+            let c = x.cross(y);
+            if c.length_squared() > 1e-6 {
+                axes.push(c.normalize());
+            }
+        }
+    }
+    axes.iter()
+        .map(|axe| a.rayon_sur(*axe) + b.rayon_sur(*axe) - ecart.dot(*axe).abs())
+        .fold(f32::MAX, f32::min)
+        .max(0.0)
+}
+
+#[test]
+fn a_pousse_b_a_l_arret_sans_s_enfoncer() {
+    // A roule (6 m/s, gaz à 60 %) vers B arrêté devant lui, boîte au point mort de fait (aucune pédale, sans
+    // maintien à l'arrêt) : A rattrape B, le pousse, les caisses ne s'enfoncent pas.
+    let f = fiche();
+    let longueur = f.dimensions_m[2];
+    let mut a = Vehicule::nouveau(f.clone(), Vec3::ZERO, Quat::IDENTITY);
+    a.vitesse = a.avant() * 6.0;
+    let depart_b = Vec3::new(0.0, 0.0, -(longueur + 4.0));
+    let mut b = Vehicule::nouveau(f, depart_b, Quat::IDENTITY);
+    let prefs_a = Preferences::default();
+    let prefs_b = Preferences {
+        aides: Aides {
+            maintien_arret: false,
+            ..default()
+        },
+        ..default()
+    };
+    let gaz = Commandes {
+        accelerateur: 0.6,
+        ..default()
+    };
+    let sol = SolAvecBoites::default();
+    let mut recouvrement_max = 0.0_f32;
+    let mut pas_en_contact = 0;
+    let mut vitesse_b_max = 0.0_f32;
+    let debut = Instant::now();
+    let pas = (4.0 / DT) as u32;
+    for _ in 0..pas {
+        let mut entrees = [
+            EntreeVehicule {
+                id: 1,
+                vehicule: &mut a,
+                commandes: gaz,
+                preferences: &prefs_a,
+            },
+            EntreeVehicule {
+                id: 2,
+                vehicule: &mut b,
+                commandes: Commandes::default(),
+                preferences: &prefs_b,
+            },
+        ];
+        avancer_monde(DT, &mut entrees, &sol);
+        let r = recouvrement(&a.boite_caisse(), &b.boite_caisse());
+        recouvrement_max = recouvrement_max.max(r);
+        if r > 0.0 || (a.boite_caisse().centre - b.boite_caisse().centre).length() < longueur + 0.05 {
+            pas_en_contact += 1;
+        }
+        vitesse_b_max = vitesse_b_max.max(b.vitesse.length());
+    }
+    let pas_us = debut.elapsed().as_secs_f64() * 1e6 / pas as f64;
+    let avance_b = depart_b.z - b.origine().z;
+    println!(
+        "A pousse B : recouvrement max {recouvrement_max:.4} m, pas en contact {pas_en_contact}, B avance de \
+         {avance_b:.2} m, vitesse de B max {vitesse_b_max:.2} m/s, A fin {:.2} m/s, B fin {:.2} m/s, \
+         {pas_us:.1} µs par pas (2 véhicules)",
+        a.vitesse.length(),
+        b.vitesse.length()
+    );
+    assert_eq!(a.incidents + b.incidents, 0);
+    assert!(pas_en_contact > 0, "A n'a pas rattrapé B");
+    assert!(recouvrement_max <= 0.02, "recouvrement {recouvrement_max}");
+    assert!(avance_b > 2.0, "B doit avancer : {avance_b}");
+    // A ne passe pas à travers B : il reste derrière.
+    assert!(a.origine().z > b.origine().z + longueur * 0.9);
+}
+
+/// Empreinte de l'état (positions, orientations, vitesses) : FNV-1a sur les bits des `f32`.
+fn empreinte(vehicules: &[&Vehicule]) -> u64 {
+    let mut e: u64 = 0xcbf2_9ce4_8422_2325;
+    for v in vehicules {
+        let valeurs = [
+            v.centre.to_array().as_slice(),
+            v.rotation.to_array().as_slice(),
+            v.vitesse.to_array().as_slice(),
+            v.vitesse_angulaire.to_array().as_slice(),
+        ]
+        .concat();
+        for x in valeurs {
+            for octet in x.to_bits().to_le_bytes() {
+                e ^= u64::from(octet);
+                e = e.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+    }
+    e
+}
+
+/// Trois véhicules et un mur, 600 pas : A pousse B contre le mur, C arrive de côté. `inverse` : entrées données
+/// dans l'ordre inverse (le tri par identifiant doit rendre le même résultat).
+fn scene_de_chocs(inverse: bool) -> [Vehicule; 3] {
+    let f = fiche();
+    let mut a = Vehicule::nouveau(f.clone(), Vec3::ZERO, Quat::IDENTITY);
+    a.vitesse = a.avant() * 12.0;
+    let mut b = Vehicule::nouveau(f.clone(), Vec3::new(0.3, 0.0, -10.0), Quat::from_rotation_y(0.1));
+    // C vient de la droite (avant = −X), vers le point où A rejoint B.
+    let mut c = Vehicule::nouveau(f, Vec3::new(14.0, 0.0, -11.0), Quat::from_rotation_y(PI / 2.0));
+    c.vitesse = c.avant() * 10.0;
+    let sol = SolAvecBoites {
+        boites: vec![mur(Vec3::new(0.0, 0.0, -22.0), 0.0, 30.0, 0.4)],
+        ..default()
+    };
+    let prefs = Preferences::default();
+    let ca = Commandes {
+        accelerateur: 1.0,
+        direction: 0.15,
+        ..default()
+    };
+    let cc = Commandes {
+        accelerateur: 0.5,
+        direction: -0.2,
+        ..default()
+    };
+    for _ in 0..600 {
+        let mut entrees = vec![
+            EntreeVehicule {
+                id: 7,
+                vehicule: &mut a,
+                commandes: ca,
+                preferences: &prefs,
+            },
+            EntreeVehicule {
+                id: 3,
+                vehicule: &mut b,
+                commandes: Commandes::default(),
+                preferences: &prefs,
+            },
+            EntreeVehicule {
+                id: 11,
+                vehicule: &mut c,
+                commandes: cc,
+                preferences: &prefs,
+            },
+        ];
+        if inverse {
+            entrees.reverse();
+        }
+        avancer_monde(DT, &mut entrees, &sol);
+    }
+    for v in [&a, &b, &c] {
+        assert_eq!(v.incidents, 0);
+        assert_eq!(v.plans_ignores, 0);
+    }
+    [a, b, c]
+}
+
+/// Empreinte attendue de [`scene_de_chocs`] (Windows, profil dev de `mcf/`). La CI de mise en prod (Linux) doit
+/// trouver la même valeur ; sinon : feature `libm` de `bevy_math` (décision de Boss, spec § 4).
+const EMPREINTE_SCENE: u64 = 0x681c_4d39_dcf5_56bc;
+
+#[test]
+fn six_cents_pas_avec_chocs_deux_fois_bit_a_bit() {
+    let debut = Instant::now();
+    let [a, b, c] = scene_de_chocs(false);
+    let duree = debut.elapsed();
+    let [a2, b2, c2] = scene_de_chocs(true);
+    assert_eq!(a.etat_dynamique(), a2.etat_dynamique());
+    assert_eq!(b.etat_dynamique(), b2.etat_dynamique());
+    assert_eq!(c.etat_dynamique(), c2.etat_dynamique());
+    let e = empreinte(&[&b, &a, &c]);
+    println!(
+        "scène de chocs : empreinte {e:#018x}, B déplacé de {:.2} m, C fin {:?}, {:.1} µs par pas (3 véhicules)",
+        (b.origine() - Vec3::new(0.3, 0.0, -10.0)).length(),
+        c.origine(),
+        duree.as_secs_f64() * 1e6 / 600.0
+    );
+    // Il y a bien eu des chocs : B, arrêté au départ, a été poussé.
+    assert!((b.origine() - Vec3::new(0.3, 0.0, -10.0)).length() > 1.0);
+    assert_eq!(e, EMPREINTE_SCENE, "empreinte {e:#018x}");
 }

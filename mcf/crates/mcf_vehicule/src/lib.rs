@@ -3,7 +3,8 @@
 //! Spec : `mcf/docs/vehicule.md`. Repère du véhicule : Y en haut, **avant = −Z**, droite = +X, mètres.
 //!
 //! - Réglages d'un modèle : [`Fiche`] (`<modele>.vehicule.json`, validation stricte).
-//! - Simulation sans ECS : [`Vehicule::avancer`] (sous-pas, implicite pour les roues et l'embrayage).
+//! - Simulation sans ECS : [`avancer_monde`] (tous les véhicules au même sous-pas, contacts entre caisses) ou
+//!   [`Vehicule::avancer`] (un seul) ; sous-pas, implicite pour les roues et l'embrayage.
 //! - ECS ([`McfVehiculePlugin`], sans rendu, aussi pour le serveur) : composants [`VehiculeSimule`],
 //!   [`Commandes`], [`Preferences`], [`Feux`], intégrés en `FixedUpdate`, `Transform` recopié.
 //! - Effets ([`effets`]) : fumée de burn, moteur chaud (air qui tremble au-dessus du capot), poussière et eau des
@@ -30,7 +31,10 @@ use bevy::prelude::*;
 
 pub use feux::{Clignotant, Feux, Phares, RoleFeu};
 pub use fiche::{ErreurFiche, Fiche, identifiants_des_sockets};
-pub use physique::{Aides, Commandes, EtatDynamique, EtatInvalide, EtatRoue, Preferences, Roue, Vehicule};
+pub use physique::{
+    Aides, Commandes, EntreeVehicule, EtatDynamique, EtatInvalide, EtatRoue, Preferences, Roue, Vehicule,
+    avancer_monde,
+};
 pub use sol::{Boite, Contact, PlanDecor, Sol, SolAvecBoites, SolHauteur, SolPlan, plan_boite_contre_boite};
 pub use surface::EtatSurface;
 pub use transmission::{ModeBoite, Transmission};
@@ -80,7 +84,7 @@ impl Default for SolVehicules {
     }
 }
 
-/// Véhicule avancé par le jeu lui-même, pas par le plugin : par exemple un pas de [`Vehicule::avancer`] par entrée
+/// Véhicule avancé par le jeu lui-même, pas par le plugin : par exemple un pas de [`avancer_monde`] par entrée
 /// réseau (serveur), ou le rejeu de la prédiction (client). Le plugin ne l'intègre pas et ne recopie pas son
 /// `Transform` (le jeu le fait), mais il tient toujours ses feux.
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -104,18 +108,43 @@ impl Plugin for McfVehiculePlugin {
     }
 }
 
-/// Avance chaque véhicule d'un pas fixe et recopie son `Transform` (sauf les véhicules [`PiloteExterne`]).
+/// Identifiant réseau stable d'un véhicule : ordre de la résolution des contacts dans [`avancer_monde`], le même
+/// sur le serveur et sur le client. À mettre sur tous les véhicules ou sur aucun : sans lui, le plugin prend les
+/// bits de l'`Entity` (ordre stable sur une seule machine seulement).
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdVehicule(pub u64);
+
+/// Avance tous les véhicules d'un pas fixe, ensemble ([`avancer_monde`] : contacts entre caisses), et recopie leur
+/// `Transform`. Les véhicules [`PiloteExterne`] n'y sont pas : le jeu les avance lui-même.
 fn simuler(
     temps: Res<Time>,
     sol: Res<SolVehicules>,
     mut vehicules: Query<
-        (&mut VehiculeSimule, &Commandes, &Preferences, &mut Transform),
+        (
+            Entity,
+            Option<&IdVehicule>,
+            &mut VehiculeSimule,
+            &Commandes,
+            &Preferences,
+            &mut Transform,
+        ),
         Without<PiloteExterne>,
     >,
 ) {
     let dt = temps.delta_secs();
-    for (mut v, commandes, preferences, mut transform) in &mut vehicules {
-        v.0.avancer(dt, *commandes, preferences, sol.0.as_ref());
+    let mut liste: Vec<_> = vehicules.iter_mut().collect();
+    let mut entrees: Vec<EntreeVehicule> = liste
+        .iter_mut()
+        .map(|(entite, id, v, commandes, preferences, _)| EntreeVehicule {
+            id: id.map_or(entite.to_bits(), |i| i.0),
+            vehicule: &mut v.0,
+            commandes: **commandes,
+            preferences,
+        })
+        .collect();
+    avancer_monde(dt, &mut entrees, sol.0.as_ref());
+    drop(entrees);
+    for (_, _, v, _, _, transform) in &mut liste {
         transform.translation = v.0.origine();
         transform.rotation = v.0.rotation;
     }
