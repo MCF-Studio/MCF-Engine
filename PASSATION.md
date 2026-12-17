@@ -4,6 +4,21 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
+## 2026-12-17 (après-midi) — collisions : ÉTAPE 2 c847ed592 (À LIRE EN PREMIER)
+
+- **c847ed592** : `sous_pas` coupé en `vitesses` / `positions` ; `avancer_monde(dt, &mut [EntreeVehicule], sol)`
+  (tri par id, même sous-pas) ; `Vehicule::avancer` = `avancer_monde` à un véhicule. Résolution commune
+  (`Corps`, `PointContact`, `resoudre`) : décor + caisse contre caisse (`points_entre_caisses`, paires proches une
+  fois par pas fixe). Plugin : `avancer_monde` + composant `IdVehicule` (sinon bits de l'`Entity`).
+- Tests `tests/collisions.rs` (7) OK, tous les tests de `mcf_vehicule` OK (73), clippy propre. Mesures : spec § 9
+  (A pousse B : recouvrement 0,0 m ; scène de chocs bit à bit, empreinte `0x681c4d39dcf556bc` Windows).
+- **SUIVANT = étape 3** (après accord de Boss) : événement `ChocVehicule { point, normale, impulsion_ns, autre }`
+  (impulsion la plus forte par pas fixe), mesure du coût (release, sans mur / mur / N véhicules), note dans
+  `vehicule.md`. Linux : empreinte à vérifier à la CI de mise en prod (si ≠ → feature `libm`, décision de Boss).
+- Piège vu : une fois, l'édition de liens de l'exemple `demo_vehicule` a échoué (rust-lld) pendant les builds de
+  Game ; relancé à `-j 2` PC libre : OK. Les véhicules `PiloteExterne` ne passent pas par le plugin : le jeu doit
+  appeler `avancer_monde` lui-même avec tous ses véhicules pour qu'ils se touchent.
+
 ## 2026-12-17 (midi) — collisions des véhicules : spec 26f0b3343 + ÉTAPE 1 ea4fecf90 (À LIRE EN PREMIER)
 
 - Spec `mcf/docs/vehicule-collisions.md` validée par Boss (le chef s'appelle maintenant « Boss »). § 9 = mesures.
