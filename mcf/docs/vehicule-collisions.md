@@ -129,3 +129,23 @@ Puis coût mesuré (§ 6) et essai à l'écran dans le jeu par Game (voiture con
    → GameFixe peut implémenter `plans_contre_boite` dès ce commit.
 2. `sous_pas` coupé en deux, `avancer_monde`, OBB contre OBB, plugin passé à `avancer_monde` ; tests 4 et 5.
 3. Événement `ChocVehicule`, mesure du coût, note dans `vehicule.md`.
+
+## 9. État et mesures brutes
+
+**Étape 1 (17/12)** : `Boite`, `PlanDecor`, `Sol::plans_contre_boite` (défaut vide), `plan_boite_contre_boite`
+(axes séparateurs, pour les boîtes du décor du jeu), exemple `SolAvecBoites` (sol plan + murs). Contacts de la
+caisse dans `Vehicule::avancer`. Ajout à la spec : **contact anticipé** — un coin encore devant le plan, qui
+l'atteint pendant le sous-pas, a sa vitesse d'approche bornée à « écart / h ». Effet : enfoncement quasi nul,
+mais la restitution 0,1 ne joue presque plus (le choc arrive à vitesse réduite) ; rebond mesuré ≤ 0,8 m/s.
+
+Tests `tests/collisions.rs` (profil dev de `mcf/`, optimisé, `-j 4`, berline de référence, pas de 1/64 s) :
+
+| Essai | Enfoncement max | Rebond max | Vitesse 0,1 s après choc | Traverse | Temps d'un pas (tout le véhicule) |
+|---|---|---|---|---|---|
+| Mur de face, 15 m/s | 0,0 m | 0,33 m/s | 0,19 m/s | non | 11,4 µs |
+| Mur à 30°, 15 m/s | 0,04 mm | 0,0 | 8,26 m/s (glisse, 2,4 m vers +X) | non | 14,0 µs |
+| Mur de 20 cm, 40 m/s | 0,008 mm | 0,78 m/s | 0,52 m/s | non | 11,8 µs |
+| Posé 30 cm dans un mur | 7,5 mm après 2 s | — | vitesse max 0,54 m/s | — | — |
+
+Pas mesuré : temps d'un pas SANS mur (base de comparaison), profil release, plusieurs véhicules (étape 3).
+Mur à 30° : après le choc, les pneus en dérive de 30° freinent la caisse (1,4 m/s au bout de 2 s) ; normal.

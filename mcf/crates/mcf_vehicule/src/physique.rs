@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fiche::Fiche;
 use crate::pneu::CourbePneu;
-use crate::sol::Sol;
+use crate::sol::{Boite, PlanDecor, Sol};
 use crate::transmission::{ModeBoite, TR_MIN, Transmission};
 
 /// Durée maximale d'un sous-pas (s).
@@ -40,6 +40,29 @@ const SONDE_COIN_M: f32 = 0.5;
 /// Vitesse maximale admise (m/s) et vitesse angulaire maximale (rad/s) : au-delà, quelque chose a divergé.
 const VITESSE_MAX: f32 = 150.0;
 const ROTATION_MAX: f32 = 40.0;
+
+// Contacts de la caisse avec le décor solide (spec : `mcf/docs/vehicule-collisions.md`).
+/// Marge ajoutée à la boîte de la caisse pour la requête du décor, en plus du trajet du pas (m).
+const MARGE_DECOR_M: f32 = 0.05;
+/// Plans du décor gardés par pas fixe ; au-delà : ignorés et comptés.
+const PLANS_MAX: usize = 16;
+/// Points de contact gardés par plan (les coins les plus enfoncés).
+const POINTS_PAR_PLAN: usize = 4;
+/// Un coin plus enfoncé que cette valeur derrière un plan est à côté de l'obstacle, pas dedans (m).
+const ENFONCEMENT_MAX_M: f32 = 1.0;
+/// Un plan dont le point est plus loin que cette valeur au-delà de la boîte est refusé (carte non fiable, m).
+const PLAN_LOIN_M: f32 = 10.0;
+/// Restitution d'un choc contre le décor ; nulle sous [`VITESSE_REBOND_MIN`].
+const RESTITUTION: f32 = 0.1;
+const VITESSE_REBOND_MIN: f32 = 1.0;
+/// Frottement de la caisse sur un obstacle, multiplié par l'adhérence du plan (même valeur que contre le sol).
+const FROTTEMENT_CAISSE: f32 = 0.6;
+/// Itérations de la résolution des impulsions, dans un ordre fixe.
+const ITERATIONS_CONTACT: usize = 4;
+/// Sortie de l'enfoncement : tolérance (m), part corrigée par sous-pas, vitesse maximale de sortie (m/s).
+const TOLERANCE_ENFONCEMENT_M: f32 = 0.01;
+const PART_SORTIE: f32 = 0.2;
+const SORTIE_MAX_M_S: f32 = 2.0;
 
 /// Entrées du conducteur, bornées par [`Commandes::bornees`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -266,6 +289,11 @@ pub struct Vehicule {
     reference_z: f32,
     /// Un incident (valeur non finie, divergence) a remis le véhicule au repos : compteur, pour le journal.
     pub incidents: u32,
+    /// Plans du décor refusés (valeur non finie, normale non unitaire, trop loin) ou au-delà de [`PLANS_MAX`] :
+    /// compteur, pour le journal.
+    pub plans_ignores: u32,
+    /// Plans du décor du pas fixe en cours (tampon réutilisé, pas un état du véhicule).
+    plans: Vec<PlanDecor>,
 }
 
 impl Vehicule {
@@ -317,6 +345,8 @@ impl Vehicule {
             antipatinage: 1.0,
             reference_z,
             incidents: 0,
+            plans_ignores: 0,
+            plans: Vec::new(),
         }
     }
 
@@ -429,10 +459,171 @@ impl Vehicule {
         }
         let n = (dt / SOUS_PAS_S).ceil().max(1.0) as usize;
         let h = dt / n as f32;
+        self.lire_decor(dt, sol);
         for _ in 0..n {
             self.sous_pas(h, &c, preferences, sol);
         }
         self.verifier();
+    }
+
+    /// Boîte de la caisse (monde) : largeur et longueur de la fiche, du bas de caisse (0,9 × le plus petit rayon de
+    /// roue au-dessus de l'origine) au toit.
+    pub fn boite_caisse(&self) -> Boite {
+        let [l, hauteur, longueur] = self.fiche.dimensions_m;
+        let bas = self.bas_de_caisse();
+        Boite {
+            centre: self.origine() + self.rotation * Vec3::new(0.0, 0.5 * (bas + hauteur), 0.0),
+            rotation: self.rotation,
+            demi: Vec3::new(0.5 * l, 0.5 * (hauteur - bas).max(0.05), 0.5 * longueur),
+        }
+    }
+
+    fn bas_de_caisse(&self) -> f32 {
+        self.fiche
+            .essieux
+            .iter()
+            .map(|e| e.rayon_roue_m)
+            .fold(f32::MAX, f32::min)
+            * 0.9
+    }
+
+    /// Lit les plans du décor solide autour de la caisse, une fois par pas fixe : boîte gonflée du trajet du pas
+    /// (translation et rotation) et de [`MARGE_DECOR_M`]. Plans non fiables refusés, ordre fixe (tri par `id`).
+    fn lire_decor(&mut self, dt: f32, sol: &dyn Sol) {
+        let mut plans = std::mem::take(&mut self.plans);
+        plans.clear();
+        let mut boite = self.boite_caisse();
+        let trajet = (self.vitesse.length() + self.vitesse_angulaire.length() * boite.demi.length()) * dt;
+        if trajet.is_finite() {
+            boite.demi += Vec3::splat(trajet.min(VITESSE_MAX * dt) + MARGE_DECOR_M);
+        }
+        sol.plans_contre_boite(&boite, &mut plans);
+        let portee = boite.demi.length() + PLAN_LOIN_M;
+        let avant = plans.len();
+        plans.retain_mut(|p| {
+            let n = p.normale.length();
+            let bon = p.point.is_finite()
+                && p.normale.is_finite()
+                && (0.99..=1.01).contains(&n)
+                && p.adherence.is_finite()
+                && p.point.distance(boite.centre) <= portee;
+            p.normale /= n;
+            p.adherence = p.adherence.clamp(0.0, 2.0);
+            bon
+        });
+        plans.sort_by_key(|p| p.id);
+        plans.truncate(PLANS_MAX);
+        self.plans_ignores += (avant - plans.len()) as u32;
+        self.plans = plans;
+    }
+
+    /// Contacts de la caisse avec les plans du décor, au niveau des vitesses (impulsions avec restitution et
+    /// frottement de Coulomb, [`ITERATIONS_CONTACT`] passes dans un ordre fixe), puis sortie de l'enfoncement
+    /// par une translation bornée qui n'ajoute pas de vitesse. Un coin encore devant le plan mais qui l'atteint
+    /// pendant ce sous-pas est un contact anticipé : sa vitesse d'approche est bornée à « écart / h », il touche
+    /// le plan sans y entrer.
+    fn contacts_decor(&mut self, h: f32) {
+        if self.plans.is_empty() {
+            return;
+        }
+        struct Point {
+            r: Vec3,
+            normale: Vec3,
+            k_normal: f32,
+            cible: f32,
+            mu: f32,
+            normal: f32,
+            tangent: Vec3,
+        }
+        let masse = self.fiche.masse_kg;
+        let rot = Mat3::from_quat(self.rotation);
+        let inverse = rot * Mat3::from_diagonal(self.inertie.recip()) * rot.transpose();
+        let boite = self.boite_caisse();
+        let coins = boite.coins();
+        let anticipe = (self.vitesse.length() + self.vitesse_angulaire.length() * boite.demi.length()) * h;
+        let mut points: Vec<Point> = Vec::new();
+        let mut sortie = Vec3::ZERO;
+        for plan in &self.plans {
+            // Coins enfoncés derrière le plan, les plus profonds d'abord (indice du coin à égalité : ordre fixe).
+            let mut enfonces: Vec<(f32, usize)> = coins
+                .iter()
+                .enumerate()
+                .map(|(i, c)| ((plan.point - *c).dot(plan.normale), i))
+                .filter(|(d, _)| *d > -anticipe && *d <= ENFONCEMENT_MAX_M)
+                .collect();
+            if enfonces.is_empty() {
+                continue;
+            }
+            enfonces.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+            enfonces.truncate(POINTS_PAR_PLAN);
+            let profond = enfonces[0].0.max(0.0);
+            if profond > TOLERANCE_ENFONCEMENT_M {
+                let pousse = (PART_SORTIE * (profond - TOLERANCE_ENFONCEMENT_M)).min(SORTIE_MAX_M_S * h);
+                // Plusieurs plans (coin de deux murs) : chacun pousse selon sa normale, sans s'additionner.
+                let deja = sortie.dot(plan.normale);
+                if pousse > deja {
+                    sortie += plan.normale * (pousse - deja);
+                }
+            }
+            for &(d, i) in &enfonces {
+                let r = coins[i] - self.centre;
+                let n = plan.normale;
+                let rn = r.cross(n);
+                let k_normal = 1.0 / masse + n.dot((inverse * rn).cross(r));
+                let vn = (self.vitesse + self.vitesse_angulaire.cross(r)).dot(n);
+                let cible = if d <= 0.0 {
+                    // Anticipé : approche permise jusqu'au plan, pas au-delà.
+                    if vn >= d / h {
+                        continue;
+                    }
+                    d / h
+                } else if vn < -VITESSE_REBOND_MIN {
+                    -RESTITUTION * vn
+                } else {
+                    0.0
+                };
+                points.push(Point {
+                    r,
+                    normale: n,
+                    k_normal,
+                    cible,
+                    mu: FROTTEMENT_CAISSE * plan.adherence,
+                    normal: 0.0,
+                    tangent: Vec3::ZERO,
+                });
+            }
+        }
+        for _ in 0..ITERATIONS_CONTACT {
+            for p in &mut points {
+                let v = self.vitesse + self.vitesse_angulaire.cross(p.r);
+                let vn = v.dot(p.normale);
+                let ancien = p.normal;
+                p.normal = (ancien + (p.cible - vn) / p.k_normal).max(0.0);
+                let j = p.normale * (p.normal - ancien);
+                self.vitesse += j / masse;
+                self.vitesse_angulaire += inverse * p.r.cross(j);
+
+                let v = self.vitesse + self.vitesse_angulaire.cross(p.r);
+                let vt = v - p.normale * v.dot(p.normale);
+                let lt = vt.length();
+                if lt < 1e-6 {
+                    continue;
+                }
+                let t = vt / lt;
+                let k_t = 1.0 / masse + t.dot((inverse * p.r.cross(t)).cross(p.r));
+                let ancien = p.tangent;
+                let mut total = ancien - t * (lt / k_t);
+                let max = p.mu * p.normal;
+                if total.length() > max {
+                    total = total.normalize_or_zero() * max;
+                }
+                p.tangent = total;
+                let j = total - ancien;
+                self.vitesse += j / masse;
+                self.vitesse_angulaire += inverse * p.r.cross(j);
+            }
+        }
+        self.centre += sortie;
     }
 
     /// Remet le véhicule au repos sur place si une valeur a divergé (voir « Menaces », `docs/vehicule.md`).
@@ -764,12 +955,7 @@ impl Vehicule {
 
         // Caisse : coins qui touchent le sol (retournement, talus), ressort raide et frottement.
         let [l, hauteur, longueur] = fiche.dimensions_m;
-        let bas = fiche
-            .essieux
-            .iter()
-            .map(|e| e.rayon_roue_m)
-            .fold(f32::MAX, f32::min)
-            * 0.9;
+        let bas = self.bas_de_caisse();
         for (x, y, z) in [
             (-0.5, bas, -0.5),
             (0.5, bas, -0.5),
@@ -811,6 +997,8 @@ impl Vehicule {
         let inverse = rot * Mat3::from_diagonal(self.inertie.recip()) * rot.transpose();
         let w = self.vitesse_angulaire;
         self.vitesse_angulaire += inverse * (couple - w.cross(inertie_monde * w)) * h;
+        // Décor solide : entre les vitesses et les positions.
+        self.contacts_decor(h);
         self.centre += self.vitesse * h;
         let w = self.vitesse_angulaire;
         let dq = Quat::from_xyzw(w.x, w.y, w.z, 0.0) * self.rotation;

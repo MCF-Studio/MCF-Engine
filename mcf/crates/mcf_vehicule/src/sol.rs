@@ -1,7 +1,8 @@
-//! Ce que touchent les roues et la caisse : un trait [`Sol`] (lancer de rayon), un plan, une fonction de hauteur.
-//! Les maillages de collision (`-col`) viendront avec `mcf_collision` (étape 2).
+//! Ce que touchent les roues et la caisse : un trait [`Sol`] (lancer de rayon pour le terrain, plans du décor
+//! solide contre une boîte), un plan, une fonction de hauteur, un exemple de décor en boîtes ([`SolAvecBoites`]).
+//! Spec des collisions : `mcf/docs/vehicule-collisions.md`.
 
-use bevy::math::Vec3;
+use bevy::math::{Mat3, Quat, Vec3};
 
 /// Point touché par un lancer.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -16,11 +17,155 @@ pub struct Contact {
     pub adherence: f32,
 }
 
+/// Boîte orientée (monde) : caisse d'un véhicule, obstacle du décor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Boite {
+    /// Centre (monde).
+    pub centre: Vec3,
+    /// Orientation.
+    pub rotation: Quat,
+    /// Demi-tailles (m), dans le repère de la boîte.
+    pub demi: Vec3,
+}
+
+/// Plan d'un obstacle du décor près d'une boîte : la boîte doit rester du côté de `normale`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlanDecor {
+    /// Point du plan, sur la surface de l'obstacle (monde).
+    pub point: Vec3,
+    /// Normale unitaire, de l'obstacle vers la boîte.
+    pub normale: Vec3,
+    /// Adhérence relative (1 = béton sec).
+    pub adherence: f32,
+    /// Identifiant stable de l'obstacle (élément, puis triangle) : ordre des contacts, sons.
+    pub id: u64,
+}
+
 /// Sol interrogé par la physique des véhicules.
 pub trait Sol {
     /// Premier point du sol le long du rayon `origine + t · direction` (direction unitaire), pour `t` dans
-    /// `[0, longueur]`.
+    /// `[0, longueur]`. Terrain et sol roulable : roues et coins de la caisse.
     fn lancer(&self, origine: Vec3, direction: Vec3, longueur: f32) -> Option<Contact>;
+
+    /// Ajoute à `sortie` les plans des obstacles **solides** du décor (bâtiments, murs, poteaux, maillages
+    /// `-col`) qui touchent `boite`, déjà gonflée par le moteur : ne pas la gonfler encore. Pas le terrain : il
+    /// reste à [`Sol::lancer`]. Même décor + même boîte = même liste dans le même ordre (tri par `id`) ; au plus
+    /// 16 plans, les plus enfoncés. Boîte du décor : [`plan_boite_contre_boite`]. Par défaut : aucun obstacle.
+    fn plans_contre_boite(&self, boite: &Boite, sortie: &mut Vec<PlanDecor>) {
+        let _ = (boite, sortie);
+    }
+}
+
+impl Boite {
+    /// Axes de la boîte (monde), unitaires.
+    pub fn axes(&self) -> [Vec3; 3] {
+        let m = Mat3::from_quat(self.rotation);
+        [m.x_axis, m.y_axis, m.z_axis]
+    }
+
+    /// Demi-épaisseur de la boîte le long de l'axe unitaire `axe`.
+    pub fn rayon_sur(&self, axe: Vec3) -> f32 {
+        let [a, b, c] = self.axes();
+        self.demi.x * a.dot(axe).abs() + self.demi.y * b.dot(axe).abs() + self.demi.z * c.dot(axe).abs()
+    }
+
+    /// Les 8 coins (monde), dans un ordre fixe.
+    pub fn coins(&self) -> [Vec3; 8] {
+        let [a, b, c] = self.axes();
+        let (a, b, c) = (a * self.demi.x, b * self.demi.y, c * self.demi.z);
+        let mut sortie = [Vec3::ZERO; 8];
+        for (i, coin) in sortie.iter_mut().enumerate() {
+            let s = |bit: usize| if i & bit == 0 { -1.0 } else { 1.0 };
+            *coin = self.centre + a * s(1) + b * s(2) + c * s(4);
+        }
+        sortie
+    }
+}
+
+/// Plan de séparation entre une boîte d'obstacle et `boite` (axes séparateurs : 3 + 3 faces, 9 arêtes) : l'axe
+/// de pénétration la plus faible, normale tournée de l'obstacle vers `boite`, point sur la face de l'obstacle.
+/// `None` si les boîtes ne se touchent pas. Sert à l'exemple [`SolAvecBoites`] et aux boîtes du décor du jeu.
+pub fn plan_boite_contre_boite(
+    obstacle: &Boite,
+    boite: &Boite,
+    adherence: f32,
+    id: u64,
+) -> Option<PlanDecor> {
+    let ecart = boite.centre - obstacle.centre;
+    let a = obstacle.axes();
+    let b = boite.axes();
+    let mut meilleur: Option<(f32, Vec3)> = None;
+    let mut essayer = |axe: Vec3| -> bool {
+        let n2 = axe.length_squared();
+        if n2 < 1e-6 {
+            return true; // arêtes parallèles : axe déjà couvert par une face
+        }
+        let axe = axe / bevy::math::ops::sqrt(n2);
+        let recouvrement = obstacle.rayon_sur(axe) + boite.rayon_sur(axe) - ecart.dot(axe).abs();
+        if recouvrement < 0.0 {
+            return false;
+        }
+        if meilleur.is_none_or(|(r, _)| recouvrement < r) {
+            meilleur = Some((recouvrement, axe));
+        }
+        true
+    };
+    for axe in a.iter().chain(b.iter()) {
+        if !essayer(*axe) {
+            return None;
+        }
+    }
+    for x in a {
+        for y in b {
+            if !essayer(x.cross(y)) {
+                return None;
+            }
+        }
+    }
+    let (_, axe) = meilleur?;
+    let normale = if ecart.dot(axe) < 0.0 { -axe } else { axe };
+    Some(PlanDecor {
+        point: obstacle.centre + normale * obstacle.rayon_sur(normale),
+        normale,
+        adherence,
+        id,
+    })
+}
+
+/// Exemple de décor : un sol plan (terrain) et des boîtes solides (murs, poteaux). Sert aux tests, aux démos, et de
+/// modèle pour `plans_contre_boite` côté jeu.
+#[derive(Debug, Clone)]
+pub struct SolAvecBoites {
+    /// Terrain.
+    pub sol: SolPlan,
+    /// Obstacles solides ; l'identifiant d'un plan est l'indice de la boîte.
+    pub boites: Vec<Boite>,
+    /// Adhérence des obstacles.
+    pub adherence: f32,
+}
+
+impl Default for SolAvecBoites {
+    fn default() -> Self {
+        Self {
+            sol: SolPlan::default(),
+            boites: Vec::new(),
+            adherence: 1.0,
+        }
+    }
+}
+
+impl Sol for SolAvecBoites {
+    fn lancer(&self, origine: Vec3, direction: Vec3, longueur: f32) -> Option<Contact> {
+        self.sol.lancer(origine, direction, longueur)
+    }
+
+    fn plans_contre_boite(&self, boite: &Boite, sortie: &mut Vec<PlanDecor>) {
+        for (i, obstacle) in self.boites.iter().enumerate() {
+            if let Some(p) = plan_boite_contre_boite(obstacle, boite, self.adherence, i as u64) {
+                sortie.push(p);
+            }
+        }
+    }
 }
 
 /// Sol plan horizontal.
@@ -112,6 +257,45 @@ impl<F: Fn(f32, f32) -> f32> Sol for SolHauteur<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn boite(centre: Vec3, demi: Vec3) -> Boite {
+        Boite {
+            centre,
+            rotation: Quat::IDENTITY,
+            demi,
+        }
+    }
+
+    #[test]
+    fn boites_separees_sans_plan() {
+        let mur = boite(Vec3::ZERO, Vec3::new(5.0, 1.0, 0.1));
+        let caisse = boite(Vec3::new(0.0, 0.0, 3.0), Vec3::new(1.0, 0.7, 2.4));
+        assert!(plan_boite_contre_boite(&mur, &caisse, 1.0, 0).is_none());
+    }
+
+    #[test]
+    fn plan_de_la_face_la_moins_enfoncee() {
+        // Caisse entrée de 10 cm dans la face +Z d'un mur épais de 20 cm.
+        let mur = boite(Vec3::ZERO, Vec3::new(5.0, 1.0, 0.1));
+        let caisse = boite(Vec3::new(0.3, 0.2, 2.4), Vec3::new(1.0, 0.7, 2.4));
+        let p = plan_boite_contre_boite(&mur, &caisse, 0.8, 7).expect("contact");
+        assert!((p.normale - Vec3::Z).length() < 1e-5, "{p:?}");
+        assert!((p.point.z - 0.1).abs() < 1e-5, "{p:?}");
+        assert_eq!((p.adherence, p.id), (0.8, 7));
+        // Même contact vu de l'autre côté : normale inversée.
+        let caisse = boite(Vec3::new(0.0, 0.0, -2.4), Vec3::new(1.0, 0.7, 2.4));
+        let p = plan_boite_contre_boite(&mur, &caisse, 1.0, 0).expect("contact");
+        assert!((p.normale + Vec3::Z).length() < 1e-5, "{p:?}");
+    }
+
+    #[test]
+    fn coins_dans_un_ordre_fixe() {
+        let b = boite(Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.0, 0.5, 2.0));
+        let c = b.coins();
+        assert_eq!(c[0], Vec3::new(0.0, 1.5, 1.0));
+        assert_eq!(c[7], Vec3::new(2.0, 2.5, 5.0));
+        assert!((b.rayon_sur(Vec3::Y) - 0.5).abs() < 1e-6);
+    }
 
     #[test]
     fn plan_touche_sous_l_origine() {

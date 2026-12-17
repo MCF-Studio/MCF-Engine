@@ -31,7 +31,7 @@ use bevy::prelude::*;
 pub use feux::{Clignotant, Feux, Phares, RoleFeu};
 pub use fiche::{ErreurFiche, Fiche, identifiants_des_sockets};
 pub use physique::{Aides, Commandes, EtatDynamique, EtatInvalide, EtatRoue, Preferences, Roue, Vehicule};
-pub use sol::{Contact, Sol, SolHauteur, SolPlan};
+pub use sol::{Boite, Contact, PlanDecor, Sol, SolAvecBoites, SolHauteur, SolPlan, plan_boite_contre_boite};
 pub use surface::EtatSurface;
 pub use transmission::{ModeBoite, Transmission};
 
