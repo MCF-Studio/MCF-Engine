@@ -146,6 +146,20 @@ pub struct Promenade {
     obstacles_decor: Option<ObstaclesDecor>,
 }
 
+impl Promenade {
+    /// Même ouverture que le rendu au moment où le conducteur prend le volant.
+    pub(super) fn ouverture_porte(&self, revision: u64, id: &str) -> f64 {
+        let Some(portes) = self.portes.as_ref().filter(|p| p.revision == revision) else {
+            return 0.0;
+        };
+        portes
+            .liste
+            .binary_search_by(|p| p.id.as_str().cmp(id))
+            .ok()
+            .map_or(0.0, |k| f64::from(portes.ouvertures[k].lissee()))
+    }
+}
+
 /// Parties d'un modèle de décor qui arrêtent le personnage : entre ces hauteurs au-dessus de son pied (m).
 pub const BANDE_DECOR_M: (f32, f32) = (0.2, 1.8);
 /// Rayon autour du personnage où le décor est lu et compté comme obstacle (m).
@@ -1006,6 +1020,7 @@ fn ouvrir_portes(
 /// Fait avancer les portes vers leur état voulu (environ 0,7 s pour une ouverture complète) et pose leurs nœuds
 /// visuels.
 fn animer_portes(
+    edition: Res<super::Edition>,
     temps: Res<Time>,
     mut promenade: ResMut<Promenade>,
     mut visuelles: Query<(&mut Transform, &PorteVisuelle)>,
@@ -1013,6 +1028,10 @@ fn animer_portes(
     let Some(portes) = promenade.portes.as_mut() else {
         return;
     };
+    // La conduite conserve la pose de chaque porte à son démarrage.
+    if edition.conduite {
+        return;
+    }
     let pas = temps.delta_secs() * 1.5;
     let mut bougent = HashSet::new();
     for (k, o) in portes.ouvertures.iter_mut().enumerate() {

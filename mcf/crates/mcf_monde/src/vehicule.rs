@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use bevy::math::Vec3;
-use mcf_vehicule::{Contact, Sol};
+use bevy::math::{Mat3, Quat, Vec3};
+use mcf_vehicule::{Boite, Contact, PlanDecor, Sol, plan_boite_contre_boite};
 
 use crate::{Monde, Roles, SourceSol};
 
@@ -32,7 +32,93 @@ impl SolMonde {
     }
 }
 
+impl crate::Obb {
+    /// Boîte du monde convertie en obstacle de véhicule. Le signe du troisième axe
+    /// ne change pas la boîte, même pour un modèle retourné par une échelle négative.
+    pub fn boite_vehicule(&self) -> Boite {
+        let v = |p: [f64; 3]| Vec3::from_array(p.map(|x| x as f32));
+        let x = v(self.axes[0]);
+        let y = v(self.axes[1]);
+        Boite {
+            centre: v(self.centre),
+            demi: v(self.demi),
+            rotation: Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))).normalize(),
+        }
+    }
+}
+
+/// Instantané des portes à l'entrée en conduite. Les angles et les boîtes sont calculés une seule fois.
+struct SolPortes {
+    sol: SolMonde,
+    portes: Vec<Boite>,
+}
+
+impl SolMonde {
+    /// Ajoute les obstacles des portes dans leur pose actuelle. Si une porte bouge,
+    /// renouveler l'instantané. Le rang dans `Monde::portes` donne un identifiant stable.
+    pub fn avec_portes(
+        self,
+        mut ouverture: impl FnMut(&crate::PorteCollision) -> f64,
+    ) -> impl Sol + Send + Sync + 'static {
+        let portes = self
+            .monde
+            .portes()
+            .iter()
+            .map(|p| p.boite_a(ouverture(p)).boite_vehicule())
+            .collect();
+        SolPortes { sol: self, portes }
+    }
+}
+
+fn plans_portes(portes: impl Iterator<Item = Boite>, caisse: &Boite, sortie: &mut Vec<PlanDecor>) {
+    let rayon2 = caisse.demi.length_squared();
+    const MAX: usize = 16;
+    let debut = sortie.len();
+    let profondeur = |p: &PlanDecor| (p.point - caisse.centre).dot(p.normale) + caisse.rayon_sur(p.normale);
+    let comparer =
+        |a: &PlanDecor, b: &PlanDecor| profondeur(b).total_cmp(&profondeur(a)).then(a.id.cmp(&b.id));
+    for (rang, porte) in portes.enumerate() {
+        // (a + b)² ≤ 2(a² + b²) : rejet large sans racine par porte.
+        if porte.centre.distance_squared(caisse.centre) > 2.0 * (rayon2 + porte.demi.length_squared()) {
+            continue;
+        }
+        let Some(mut plan) = plan_boite_contre_boite(&porte, caisse, 1.0, rang as u64) else {
+            continue;
+        };
+        // Projeter le centre de la caisse sur le plan, au lieu de prendre
+        // le centre parfois lointain d'une porte de hangar.
+        plan.point = caisse.centre + plan.normale * (plan.point - caisse.centre).dot(plan.normale);
+        if sortie.len() - debut < MAX {
+            sortie.push(plan);
+        } else if let Some(dernier) = sortie[debut..].iter_mut().max_by(|a, b| comparer(a, b))
+            && comparer(&plan, dernier).is_lt()
+        {
+            *dernier = plan;
+        }
+    }
+    sortie[debut..].sort_unstable_by_key(|p| p.id);
+}
+
+impl Sol for SolPortes {
+    fn lancer(&self, origine: Vec3, direction: Vec3, longueur: f32) -> Option<Contact> {
+        self.sol.lancer(origine, direction, longueur)
+    }
+
+    fn plans_contre_boite(&self, caisse: &Boite, sortie: &mut Vec<PlanDecor>) {
+        plans_portes(self.portes.iter().copied(), caisse, sortie);
+    }
+}
+
 impl Sol for SolMonde {
+    /// Sans état d'ouverture fourni, les portes du monde sont fermées.
+    fn plans_contre_boite(&self, caisse: &Boite, sortie: &mut Vec<PlanDecor>) {
+        if self.monde.portes().is_empty() {
+            return;
+        }
+        let portes = self.monde.portes().iter().map(|p| p.obb.boite_vehicule());
+        plans_portes(portes, caisse, sortie);
+    }
+
     /// Premier sol le long du rayon ([`Monde::rayon`] avec [`Roles::ROUES`]) : une roue sous un tablier, une dalle
     /// ou le terrain au-dessus d'un tunnel ne les touche pas, car le rayon part de la roue vers le bas. Adhérence :
     /// routes, peinture et herbe sur le terrain ([`Monde::adherence`]), nature du triangle ailleurs.
@@ -61,5 +147,80 @@ impl Sol for SolMonde {
             normale: Vec3::new(i.normale[0] as f32, i.normale[1] as f32, i.normale[2] as f32),
             adherence,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MouvementPorte, Obb, PorteCollision};
+    use mcf_vehicule::{Commandes, Fiche, Preferences, SolPlan, Vehicule, fiche::BERLINE};
+
+    struct Garage(Boite);
+    impl Sol for Garage {
+        fn lancer(&self, origine: Vec3, direction: Vec3, longueur: f32) -> Option<Contact> {
+            SolPlan::default().lancer(origine, direction, longueur)
+        }
+        fn plans_contre_boite(&self, caisse: &Boite, sortie: &mut Vec<PlanDecor>) {
+            plans_portes(std::iter::once(self.0), caisse, sortie);
+        }
+    }
+
+    fn porte() -> PorteCollision {
+        PorteCollision {
+            id: "garage".into(),
+            batiment: mcf_carte::Id(1),
+            noeud: "volet".into(),
+            indice_noeud: 0,
+            obb: Obb {
+                centre: [0., 1.5, -8.],
+                axes: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+                demi: [3., 1.5, 0.04],
+            },
+            mouvement: MouvementPorte::Enroulement {
+                origine: [0., 3., -8.],
+                axe: [0., -1., 0.],
+                echelle_ouverte: 0.01,
+            },
+        }
+    }
+
+    #[test]
+    fn berline_et_porte_de_garage() {
+        let fiche = Arc::new(Fiche::lire(BERLINE.as_bytes()).expect("berline"));
+        for fraction in [0., 0.1, 1.] {
+            let sol = Garage(porte().boite_a(fraction).boite_vehicule());
+            let mut v = Vehicule::nouveau(fiche.clone(), Vec3::ZERO, Quat::IDENTITY);
+            v.vitesse = Vec3::NEG_Z * 12.0;
+            let mut choc = false;
+            for _ in 0..80 {
+                v.avancer(1.0 / 64.0, Commandes::default(), &Preferences::default(), &sol);
+                choc |= v.choc.is_some();
+            }
+            println!("ouverture {fraction}, centre {:?}, choc {choc}", v.centre);
+            assert_eq!(choc, fraction < 1.);
+            assert!(if fraction < 1. {
+                v.centre.z > -8.
+            } else {
+                v.centre.z < -10.
+            });
+        }
+    }
+
+    #[test]
+    fn portes_limitees_par_profondeur_et_triees_par_identifiant() {
+        let caisse = Boite {
+            centre: Vec3::new(0., 1., -6.1),
+            demi: Vec3::new(1., 0.6, 2.),
+            rotation: Quat::IDENTITY,
+        };
+        let mut plans = Vec::new();
+        let portes = (0..40).map(|k| {
+            let mut b = porte().obb.boite_vehicule();
+            b.centre.z += k as f32 * 0.001;
+            b
+        });
+        plans_portes(portes, &caisse, &mut plans);
+        assert!(plans.iter().map(|p| p.id).eq(24..40));
     }
 }

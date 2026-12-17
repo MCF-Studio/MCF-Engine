@@ -16,8 +16,8 @@
 //! berline de référence ; une fiche invalide refuse la conduite avec l'erreur.
 //!
 //! Sol : un `mcf_monde::Monde` construit à l'entrée en conduite (terrain final partagé avec la carte, sans copie),
-//! hauteur du maillage affiché, adhérence selon la route et la peinture du sol. **Pas de collisions** avec le bâti, le
-//! décor ni l'eau dans cette version : on traverse les bâtiments et on roule sous la mer. Rien ici n'écrit dans la carte.
+//! hauteur du maillage affiché, adhérence selon la route et la peinture du sol. Les portes animées bloquent la
+//! caisse dans leur pose à la prise du volant. Les autres murs et le décor restent traversables dans cet aperçu.
 //!
 //! Effets (`mcf_vehicule::effets`, particules de `mcf_ambiance`) : fumée de burn, moteur chaud (fumée sous le capot,
 //! air qui tremble au-dessus), poussière couleur du sol derrière les roues selon la nature du sol de la carte
@@ -182,17 +182,19 @@ fn fiche(modele: &std::path::Path) -> Result<Fiche, String> {
 
 /// Construit le monde de la carte et le donne à la physique et aux effets.
 fn donner_sol(
+    promenade: &super::promenade::Promenade,
     conduite: &mut Conduite,
     projet: &mut Projet,
     sol: &mut SolVehicules,
     effets: &mut SolEffets,
 ) -> Result<(), String> {
-    let monde = Arc::new(
-        Monde::depuis_carte(&mut projet.carte, &mcf_monde::Options::default()).map_err(|e| e.to_string())?,
-    );
+    let mut options = mcf_monde::Options::default();
+    options.racine_modeles = Some(super::modeles::dossier());
+    let monde = Arc::new(Monde::depuis_carte(&mut projet.carte, &options).map_err(|e| e.to_string())?);
     let sol_monde = SolMonde::new(Arc::clone(&monde));
     let mouillage = sol_monde.mouillage;
-    sol.0 = Box::new(sol_monde);
+    let revision = projet.carte.revisions.batiments;
+    sol.0 = Box::new(sol_monde.avec_portes(|p| promenade.ouverture_porte(revision, &p.id)));
     let pour_effets = Arc::clone(&monde);
     effets.0 =
         Box::new(move |x, z| surface_effets(pour_effets.nature_sol([f64::from(x), f64::from(z)]), mouillage));
@@ -265,6 +267,7 @@ fn hauteur(monde: &Monde, x: f32, z: f32) -> f32 {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn basculer(
+    promenade: Res<super::promenade::Promenade>,
     mut commands: Commands,
     touches: Res<ButtonInput<KeyCode>>,
     zone: Res<ZoneVues>,
@@ -323,7 +326,7 @@ pub(super) fn basculer(
                 .echec("Conduite : visez un point de la carte (souris, ou clic droit → « Conduire d'ici »).");
             return;
         }
-        if let Err(e) = donner_sol(&mut conduite, &mut projet, &mut sol, &mut sol_effets) {
+        if let Err(e) = donner_sol(&promenade, &mut conduite, &mut projet, &mut sol, &mut sol_effets) {
             edition.conduite = false;
             projet.echec(format!("Conduite : {e}"));
             return;
