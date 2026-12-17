@@ -6,6 +6,12 @@
 > Une phase n'est terminée que lorsque son **critère de fin** est vérifié (test automatique ou démonstration
 > enregistrée). Les cases ✅ ne sont cochées qu'avec la preuve associée.
 
+## Essais moteur du 17 décembre 2026
+
+Sur `codex/correctifs-moteur-1712`, les six commits de Renfort sont compilés. Le repère à 3 m passe de 0,28621 à
+0,00000 px de saut moyen sur 60 paires de captures. Le recentrage dynamique reste à faire.
+[Mesures, correctifs Bevy, tests et limites des sept chantiers](mcf/docs/correctifs-2026-12-17.md).
+
 ## Cap (décisions d'Aroun, 2026-11-18)
 
 - **Objectif final : migrer le jeu RP** de Godot vers MCF Engine. **Sans précipitation** : on travaille le moteur

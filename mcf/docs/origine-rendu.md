@@ -1,8 +1,8 @@
 # Origine de rendu — spec du chantier (C-2026-12-16-R5)
 
 Statut : **validée par Boss le 2026-12-16** (option (b), grille de 512 m, recentrage à 768 m, ordre des étapes).
-Écrite par la session Renfort le 2026-12-16, par lecture du code et simulation `f32`. **Rien n'est compilé ni mesuré
-à l'écran.** Les inventaires « fichier:ligne » viennent d'une lecture large (moteur `7fea27b56`, jeu `93914ffc`).
+Écrite par la session Renfort le 2026-12-16, par lecture du code et simulation `f32`. Les [mesures GPU et tests du 17 décembre](correctifs-2026-12-17.md)
+complètent le relevé initial. Les inventaires « fichier:ligne » viennent d'une lecture large (moteur `7fea27b56`, jeu `93914ffc`).
 Ceux de l'étape 1 (terrain, bâti en blocs, tunnels) ont été relus ligne à ligne le 2026-12-16 (moteur `7dedb6ae8`,
 consigne C-2026-12-16-R6) : voir le § 7.1. Les autres restent à confirmer au début de leur étape.
 
@@ -248,7 +248,7 @@ seulement si une mesure le demande.
 
 ### 7.1 État de l'étape 1 (C-2026-12-16-R6, branche `renfort/origine-etape-1`)
 
-**Non compilé, non lancé** (consigne : pas de cargo). Les seuils des tests viennent d'une simulation `f32` hors dépôt.
+**Compilé et testé le 17 décembre** sur `codex/correctifs-moteur-1712`. Les seuils initiaux viennent d'une simulation `f32` hors dépôt.
 
 Fait :
 
@@ -269,12 +269,11 @@ du terrain lui-même (`modules/terrain/src/lib.rs:140`) : à lui d'appeler le m�
 
 Reste à faire dans l'étape 1 (non demandé par la consigne R6, à faire avant l'étape 2) :
 
-1. Murs et fondations du bâti en blocs : les sommets arrivent encore en `f32` monde (`rendu/bati.rs:204`,
-   `mcf_monde/src/fondations.rs:154, 419, 816`). Ils sont ramenés au repère de la case par une différence exacte :
-   écart fixe de 0,5 mm au plus, sans fissure, comme avant. Les UV à plat des escaliers et des rampes (`uv_sol`,
-   `fondations.rs:1017, 1255, 1437`) restent absolues : pas de 1 mm à 14 km. Correctif : passer le repère à
-   `geometrie_bloc_assise`, `socle`, `escaliers_ext`, `rampes_ext` (types publics `MurBloc` et `Jupe`, partagés
-   avec l'éditeur et les collisions).
+1. Les murs passent dans le repère du tampon en double précision depuis `577271491`. Les sommets des fondations
+   arrivent encore en `f32` monde (`mcf_monde/src/fondations.rs:154, 419, 816`). La soustraction du repère est
+   exacte mais l'arrondi préalable peut atteindre 0,5 mm. Les UV à plat des escaliers et des rampes (`uv_sol`,
+   `fondations.rs:1017, 1255, 1437`) restent absolues, avec un pas de 1 mm à 14 km. Passer le repère à
+   `socle`, `escaliers_ext`, `rampes_ext` (type public `Jupe`, partagé avec l'éditeur et les collisions).
 2. Éditeur : `recentrer` toujours appelée (`scene.rs:532, 560`, `references.rs:171`) ; son terrain 3D passe par
    `McfTerrainPlugin` et profite donc du correctif.
 3. Lectures directes d'un `Transform` comme position monde (œil du terrain `rendu/terrain.rs:81, 323-347`, flux du
