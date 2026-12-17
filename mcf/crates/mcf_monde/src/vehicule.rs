@@ -50,7 +50,8 @@ impl crate::Obb {
 /// Instantané des portes à l'entrée en conduite. Les angles et les boîtes sont calculés une seule fois.
 struct SolPortes {
     sol: SolMonde,
-    portes: Vec<Boite>,
+    portes: Vec<(usize, Boite)>,
+    rayon_max: f32,
 }
 
 impl SolMonde {
@@ -60,24 +61,45 @@ impl SolMonde {
         self,
         mut ouverture: impl FnMut(&crate::PorteCollision) -> f64,
     ) -> impl Sol + Send + Sync + 'static {
-        let portes = self
+        let mut portes: Vec<_> = self
             .monde
             .portes()
             .iter()
             .map(|p| p.boite_a(ouverture(p)).boite_vehicule())
+            .enumerate()
             .collect();
-        SolPortes { sol: self, portes }
+        let rayon_max = portes.iter().map(|(_, p)| p.demi.length()).fold(0.0, f32::max);
+        portes.sort_unstable_by(|a, b| a.1.centre.x.total_cmp(&b.1.centre.x));
+        SolPortes {
+            sol: self,
+            portes,
+            rayon_max,
+        }
     }
 }
 
-fn plans_portes(portes: impl Iterator<Item = Boite>, caisse: &Boite, sortie: &mut Vec<PlanDecor>) {
+// Deux recherches binaires dans le tableau trié une fois à la prise du volant.
+// Les indices restent ceux du monde, même si deux battants ont la même abscisse.
+fn portes_proches(
+    portes: &[(usize, Boite)],
+    caisse: &Boite,
+    rayon_max: f32,
+) -> impl Iterator<Item = (usize, Boite)> {
+    let marge = caisse.demi.length() + rayon_max;
+    let x = caisse.centre.x;
+    let debut = portes.partition_point(|(_, b)| b.centre.x < x - marge);
+    let fin = portes.partition_point(|(_, b)| b.centre.x <= x + marge);
+    portes[debut..fin].iter().copied()
+}
+
+fn plans_portes(portes: impl Iterator<Item = (usize, Boite)>, caisse: &Boite, sortie: &mut Vec<PlanDecor>) {
     let rayon2 = caisse.demi.length_squared();
     const MAX: usize = 16;
     let debut = sortie.len();
     let profondeur = |p: &PlanDecor| (p.point - caisse.centre).dot(p.normale) + caisse.rayon_sur(p.normale);
     let comparer =
         |a: &PlanDecor, b: &PlanDecor| profondeur(b).total_cmp(&profondeur(a)).then(a.id.cmp(&b.id));
-    for (rang, porte) in portes.enumerate() {
+    for (rang, porte) in portes {
         // (a + b)² ≤ 2(a² + b²) : rejet large sans racine par porte.
         if porte.centre.distance_squared(caisse.centre) > 2.0 * (rayon2 + porte.demi.length_squared()) {
             continue;
@@ -105,7 +127,11 @@ impl Sol for SolPortes {
     }
 
     fn plans_contre_boite(&self, caisse: &Boite, sortie: &mut Vec<PlanDecor>) {
-        plans_portes(self.portes.iter().copied(), caisse, sortie);
+        plans_portes(
+            portes_proches(&self.portes, caisse, self.rayon_max),
+            caisse,
+            sortie,
+        );
     }
 }
 
@@ -116,7 +142,7 @@ impl Sol for SolMonde {
             return;
         }
         let portes = self.monde.portes().iter().map(|p| p.obb.boite_vehicule());
-        plans_portes(portes, caisse, sortie);
+        plans_portes(portes.enumerate(), caisse, sortie);
     }
 
     /// Premier sol le long du rayon ([`Monde::rayon`] avec [`Roles::ROUES`]) : une roue sous un tablier, une dalle
@@ -162,7 +188,7 @@ mod tests {
             SolPlan::default().lancer(origine, direction, longueur)
         }
         fn plans_contre_boite(&self, caisse: &Boite, sortie: &mut Vec<PlanDecor>) {
-            plans_portes(std::iter::once(self.0), caisse, sortie);
+            plans_portes(std::iter::once((0, self.0)), caisse, sortie);
         }
     }
 
@@ -208,6 +234,29 @@ mod tests {
     }
 
     #[test]
+    fn recherche_des_portes_conserve_les_identifiants_du_monde() {
+        let b = porte().obb.boite_vehicule();
+        let mut battants: Vec<_> = (-1000..=1000)
+            .rev()
+            .enumerate()
+            .map(|(i, k)| {
+                (
+                    i,
+                    Boite {
+                        centre: b.centre + Vec3::X * (k as f32 * 6.0),
+                        ..b
+                    },
+                )
+            })
+            .collect();
+        battants.sort_unstable_by(|a, b| a.1.centre.x.total_cmp(&b.1.centre.x));
+        let voisins: Vec<_> = portes_proches(&battants, &b, b.demi.length())
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(voisins, [1001, 1000, 999]);
+    }
+
+    #[test]
     fn portes_limitees_par_profondeur_et_triees_par_identifiant() {
         let caisse = Boite {
             centre: Vec3::new(0., 1., -6.1),
@@ -220,7 +269,7 @@ mod tests {
             b.centre.z += k as f32 * 0.001;
             b
         });
-        plans_portes(portes, &caisse, &mut plans);
+        plans_portes(portes.enumerate(), &caisse, &mut plans);
         assert!(plans.iter().map(|p| p.id).eq(24..40));
     }
 }
