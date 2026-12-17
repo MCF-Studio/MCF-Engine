@@ -24,6 +24,7 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
+use bevy::tasks::{ComputeTaskPool, ParallelSliceMut, TaskPool};
 use lightyear::prelude::{PriorityMap, ReplicationSystems, VisibilityExt};
 
 /// Un palier de distance : jusqu'à `rayon` (m, plan XZ), l'entité est envoyée un tick sur `periode`.
@@ -153,7 +154,7 @@ impl GrilleSpatiale {
         (x / self.taille).floor() as i32
     }
 
-    /// Vide la grille (sans rendre la mémoire) et range les entités. Positions non finies ignorées.
+    /// Réutilise les cellules occupées et oublie celles que les joueurs ont quittées.
     pub fn remplir(&mut self, taille: f32, points: impl IntoIterator<Item = (Entity, Vec3)>) {
         self.taille = taille;
         for v in self.cellules.values_mut() {
@@ -167,30 +168,51 @@ impl GrilleSpatiale {
             let c = (self.cellule(q.x), self.cellule(q.y));
             self.cellules.entry(c).or_default().push((e, q));
         }
+        // Sans éviction, le travail de chaque tick grandit avec toute la carte déjà parcourue.
+        self.cellules.retain(|_, points| !points.is_empty());
     }
 
     /// Appelle `f(entité, distance²)` pour chaque entité à `rayon` ou moins de `centre` (plan XZ). Le
     /// test exact de distance suit le tri par cellule : une entité juste de l'autre côté d'un bord de
     /// cellule est trouvée.
     pub fn voisins(&self, centre: Vec3, rayon: f32, mut f: impl FnMut(Entity, f32)) {
-        if !centre.is_finite() || self.taille <= 0.0 {
+        if !centre.is_finite()
+            || !rayon.is_finite()
+            || rayon < 0.0
+            || !self.taille.is_finite()
+            || self.taille <= 0.0
+        {
             return;
         }
         let c = Vec2::new(centre.x, centre.z);
         let r2 = rayon * rayon;
         let (x0, x1) = (self.cellule(c.x - rayon), self.cellule(c.x + rayon));
         let (z0, z1) = (self.cellule(c.y - rayon), self.cellule(c.y + rayon));
+        // Une portée démesurée ou une très petite maille ne doit jamais provoquer
+        // des milliards de recherches de cellules vides (même après saturation en i32).
+        let visites = (u64::from(x0.abs_diff(x1)) + 1).saturating_mul(u64::from(z0.abs_diff(z1)) + 1);
+        let mut visiter = |v: &[(Entity, Vec2)]| {
+            for (e, q) in v {
+                let d2 = c.distance_squared(*q);
+                if d2 <= r2 {
+                    f(*e, d2);
+                }
+            }
+        };
+        if visites > (self.cellules.len() as u64).saturating_mul(4) {
+            for (&(x, z), v) in &self.cellules {
+                if (x0..=x1).contains(&x) && (z0..=z1).contains(&z) {
+                    visiter(v);
+                }
+            }
+            return;
+        }
         for cx in x0..=x1 {
             for cz in z0..=z1 {
                 let Some(v) = self.cellules.get(&(cx, cz)) else {
                     continue;
                 };
-                for (e, q) in v {
-                    let d2 = c.distance_squared(*q);
-                    if d2 <= r2 {
-                        f(*e, d2);
-                    }
-                }
+                visiter(v);
             }
         }
     }
@@ -274,8 +296,51 @@ struct Tampons {
     grille: GrilleSpatiale,
     points: Vec<(Entity, Vec3)>,
     nouveaux: Vec<Entity>,
+    vues: Vec<VueCalculee>,
+}
+
+#[derive(Default)]
+struct VueCalculee {
     vue: HashMap<Entity, u32>,
     changements: Vec<Changement>,
+    plein_debit: usize,
+}
+
+// Les tâches ne lisent que la grille et l'état précédent. Les mutations de visibilité
+// de Lightyear restent ordonnées sur le fil qui possède le monde.
+fn preparer_vues(
+    monde: &World,
+    grille: &GrilleSpatiale,
+    reglages: &ReglagesPertinence,
+    liens: &[(Entity, Entity)],
+    vues: &mut Vec<VueCalculee>,
+    pool: Option<&TaskPool>,
+) {
+    vues.resize_with(liens.len(), VueCalculee::default);
+    let calculer = |i: usize, resultat: &mut VueCalculee| {
+        let (lien, point) = liens[i];
+        match monde.get::<PointPertinence>(point) {
+            Some(c) => calculer_vue(grille, reglages, c.0, &mut resultat.vue),
+            None => resultat.vue.clear(),
+        }
+        resultat.changements.clear();
+        let vide = EtatPertinence::default();
+        let avant = monde.get::<EtatPertinence>(lien).unwrap_or(&vide);
+        differences(&avant.vue, &resultat.vue, &mut resultat.changements);
+        resultat.plein_debit = resultat.vue.values().filter(|p| **p == 1).count();
+    };
+    if let Some(pool) = pool.filter(|p| p.thread_num() > 1 && liens.len() >= 64) {
+        let taille = liens.len().div_ceil(pool.thread_num()).max(16);
+        vues.par_chunk_map_mut(pool, taille, |lot, tranche| {
+            for (i, resultat) in tranche.iter_mut().enumerate() {
+                calculer(lot * taille + i, resultat);
+            }
+        });
+    } else {
+        for (i, resultat) in vues.iter_mut().enumerate() {
+            calculer(i, resultat);
+        }
+    }
 }
 
 /// Visibilité (filtre manuel de lightyear) et période d'envoi (`PriorityMap` de replicon : priorité
@@ -295,7 +360,7 @@ fn appliquer_pertinence(
 
     t.nouveaux.clear();
     t.nouveaux.extend(nouveaux_q.iter(world));
-    let liens: Vec<(Entity, Entity)> = liens_q.iter(world).map(|(l, o)| (l, o.0)).collect();
+    let mut liens: Vec<(Entity, Entity)> = liens_q.iter(world).map(|(l, o)| (l, o.0)).collect();
     let calcul = tick.is_multiple_of(u64::from(reglages.intervalle.max(1)));
     // La grille sert aux ticks de calcul et aux observateurs nouveaux (vue initiale tout de suite).
     if calcul
@@ -313,36 +378,42 @@ fn appliquer_pertinence(
         ticks: tick + 1,
         ..default()
     };
-    for (lien, point) in liens {
-        let premier = world.get::<EtatPertinence>(lien).is_none();
-        if !calcul && !premier {
-            // Hors tick de calcul : seulement cacher les entités nouvelles.
-            for e in &t.nouveaux {
-                world.lose_visibility(*e, lien);
+    if !calcul {
+        // Aucun calcul hors échéance, sauf à l'arrivée d'un observateur.
+        liens.retain(|&(lien, _)| {
+            if world.get::<EtatPertinence>(lien).is_none() {
+                return true;
             }
-            continue;
-        }
-        let mut etat = world
-            .entity_mut(lien)
-            .take::<EtatPertinence>()
-            .unwrap_or_default();
+            for &e in &t.nouveaux {
+                world.lose_visibility(e, lien);
+            }
+            false
+        });
+    }
+    if !liens.is_empty() || calcul {
+        preparer_vues(
+            world,
+            &t.grille,
+            &reglages,
+            &liens,
+            &mut t.vues,
+            ComputeTaskPool::try_get().map(|p| &**p),
+        );
+    }
+    for ((lien, _), resultat) in liens.into_iter().zip(&mut t.vues) {
+        let premier = world.get::<EtatPertinence>(lien).is_none();
         // Nouvel observateur : tout ce qui existe lui est caché. Entité nouvelle : cachée à tous. Le
         // calcul ci-dessous montre ensuite ce qui est à portée (avant l'envoi de ce tick).
-        let a_cacher: Vec<Entity> = if premier {
-            t.points.iter().map(|(e, _)| *e).collect()
+        if premier {
+            for &(e, _) in &t.points {
+                world.lose_visibility(e, lien);
+            }
         } else {
-            t.nouveaux.clone()
-        };
-        for e in a_cacher {
-            world.lose_visibility(e, lien);
+            for &e in &t.nouveaux {
+                world.lose_visibility(e, lien);
+            }
         }
-        match world.get::<PointPertinence>(point).map(|p| p.0) {
-            Some(c) => calculer_vue(&t.grille, &reglages, c, &mut t.vue),
-            None => t.vue.clear(),
-        }
-        t.changements.clear();
-        differences(&etat.vue, &t.vue, &mut t.changements);
-        for ch in &t.changements {
+        for ch in &resultat.changements {
             match *ch {
                 Changement::Montrer(e, p) => {
                     world.gain_visibility(e, lien);
@@ -359,11 +430,16 @@ fn appliquer_pertinence(
             }
         }
         stats.observateurs += 1;
-        stats.changements += t.changements.len();
-        stats.paires += t.vue.len();
-        stats.paires_plein_debit += t.vue.values().filter(|p| **p == 1).count();
-        std::mem::swap(&mut etat.vue, &mut t.vue);
-        world.entity_mut(lien).insert(etat);
+        stats.changements += resultat.changements.len();
+        stats.paires += resultat.vue.len();
+        stats.paires_plein_debit += resultat.plein_debit;
+        if let Some(mut etat) = world.get_mut::<EtatPertinence>(lien) {
+            std::mem::swap(&mut etat.vue, &mut resultat.vue);
+        } else {
+            world.entity_mut(lien).insert(EtatPertinence {
+                vue: std::mem::take(&mut resultat.vue),
+            });
+        }
     }
     if !calcul {
         // Les compteurs décrivent le dernier calcul.
@@ -501,6 +577,70 @@ mod tests {
         let ailleurs = vue(&grille(&[(7, Vec3::new(-5000.0, 0.0, 3000.0))]), Vec3::ZERO);
         assert_eq!(diff(&ici, &ailleurs), vec![Changement::Cacher(e(7))]);
         assert_eq!(diff(&ailleurs, &ici), vec![Changement::Montrer(e(7), 1)]);
+    }
+
+    #[test]
+    fn memes_vues_sur_un_et_plusieurs_fils() {
+        let mut monde = World::new();
+        let mut grille = GrilleSpatiale::default();
+        let mut points = Vec::new();
+        let mut liens = Vec::new();
+        for i in 0..256 {
+            let position = Vec3::new((i % 16) as f32 * 4.0, 0.0, (i / 16) as f32 * 4.0);
+            let point = monde.spawn(PointPertinence(position)).id();
+            points.push((point, position));
+            let lien = monde
+                .spawn(EtatPertinence {
+                    vue: HashMap::from([(point, 3)]),
+                })
+                .id();
+            liens.push((lien, point));
+        }
+        grille.remplir(10.0, points);
+        let pool = bevy::tasks::TaskPoolBuilder::new().num_threads(3).build();
+        let (mut reference, mut essai) = (Vec::new(), Vec::new());
+        for n in [256, 200, 65, 1, 0] {
+            for (cible, fils) in [(&mut reference, None), (&mut essai, Some(&pool))] {
+                preparer_vues(&monde, &grille, &reglages(), &liens[..n], cible, fils);
+            }
+            if n >= 200 && std::env::var_os("MCF_MESURER_VUES").is_some() {
+                let r = reglages();
+                for (cible, fils) in [(&mut reference, None), (&mut essai, Some(&pool))] {
+                    let debut = std::time::Instant::now();
+                    for _ in 0..50 {
+                        preparer_vues(&monde, &grille, &r, &liens[..n], cible, fils);
+                        std::hint::black_box(&*cible);
+                    }
+                    println!(
+                        "{n} vues, {} fil(s), {:.3} ms/calcul",
+                        fils.map_or(1, TaskPool::thread_num),
+                        debut.elapsed().as_secs_f64() * 20.
+                    );
+                }
+            }
+            assert_eq!(essai.len(), n);
+            for (a, b) in reference.iter().zip(&essai) {
+                assert_eq!(a.vue, b.vue);
+                assert_eq!(a.plein_debit, b.plein_debit);
+                assert_eq!(a.changements.len(), b.changements.len());
+                assert!(a.changements.iter().all(|c| b.changements.contains(c)));
+            }
+        }
+    }
+
+    #[test]
+    fn trajet_et_portee_extreme_restent_bornes() {
+        let mut g = GrilleSpatiale::default();
+        for i in 0..1000 {
+            g.remplir(1.0, [(e(1), Vec3::X * i as f32), (e(2), Vec3::ZERO)]);
+            assert!(g.cellules.len() <= 2);
+        }
+        let mut vus = Vec::new();
+        g.voisins(Vec3::ZERO, 1.0e10, |e, _| vus.push(e));
+        assert_eq!(vus.len(), 2);
+        g.voisins(Vec3::ZERO, f32::INFINITY, |_, _| panic!("portée infinie"));
+        g.remplir(1.0, []);
+        assert!(g.cellules.is_empty());
     }
 
     #[test]
