@@ -1,0 +1,20 @@
+[package]
+name = "mcf_anim"
+description = "Couche « après l'animation » de MCF : IK à deux os, visée répartie sur la colonne, masques d'animation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# `bevy_animation` : masques (`AnimationGraph`, `AnimationTargetId`) et set `AnimationSystems`. Pas de rendu :
+# la crate tourne sous `MinimalPlugins` (serveur, tests).
+bevy = { workspace = true, features = ["std", "bevy_log", "bevy_animation"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# Tests : courbes d'animation et assets (masques testés avec `AnimationPlugin`).
+bevy = { workspace = true, features = ["std", "bevy_log", "bevy_animation", "bevy_curve", "bevy_asset"] }

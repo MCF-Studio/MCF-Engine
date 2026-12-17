@@ -469,6 +469,12 @@ lobby, jetons de connexion).
 
 - Personnages : skinning GPU, **LOD d'animation** (mise à jour moins fréquente au loin), vêtements en couches,
   morph targets du visage.
+- **Couche « après l'animation »** (crate `mcf_anim`, 2026-12-17, demande de Game pour tenir les armes) : solveur
+  IK à deux os analytique (`resoudre_deux_os`, pôle, poids, bout orienté ou non), composant `IkDeuxOs`, visée
+  répartie sur la colonne `ViseeColonne`, sets `McfApresAnimSet::{AvantIk, Ik, ApresIk}` entre `AnimationSystems`
+  et la propagation, masques depuis un os (`masque::masque_depuis_os`, `trouver_os`, `bit_masque`). Mesuré (profil
+  dev) : écart main / cible 0,09 mm au pire, solveur 195 ns, système ECS ~570 ns par chaîne. Masque vérifié sur
+  une hiérarchie nommée comme un glTF Mixamo (pas encore sur un vrai `.glb` chargé).
 - **Tissu des vêtements** : solveur commun avec MCF Character Studio, crate `mcf-tissu` (dépôt **local**
   `G:\MCF-Tissu`, pas de distant pour l'instant, décision d'Aroun du 2026-11-24 ; prendre au moins le tag `v0.1.1`, durci contre les données `tissu.v1` piégées). Intégration :
   `mcf-tissu = { git = "file:///G:/MCF-Tissu", tag = "…", features = ["glam"] }` (glam 0.33, comme Bevy 0.20.1),

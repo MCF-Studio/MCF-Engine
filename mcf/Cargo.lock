@@ -5695,6 +5695,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcf_anim"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+]
+
+[[package]]
 name = "mcf_bench"
 version = "0.1.0"
 dependencies = [
