@@ -11,7 +11,8 @@ use std::time::Instant;
 use bevy::prelude::*;
 use mcf_vehicule::fiche::BERLINE;
 use mcf_vehicule::{
-    Aides, Boite, Commandes, EntreeVehicule, Fiche, Preferences, SolAvecBoites, Vehicule, avancer_monde,
+    Aides, AutreChoc, Boite, Commandes, EntreeVehicule, Fiche, Preferences, SolAvecBoites, Vehicule,
+    avancer_monde,
 };
 
 const DT: f32 = 1.0 / 64.0;
@@ -232,6 +233,7 @@ fn a_pousse_b_a_l_arret_sans_s_enfoncer() {
     let mut recouvrement_max = 0.0_f32;
     let mut pas_en_contact = 0;
     let mut vitesse_b_max = 0.0_f32;
+    let (mut chocs_a, mut chocs_b) = (0, 0);
     let debut = Instant::now();
     let pas = (4.0 / DT) as u32;
     for _ in 0..pas {
@@ -256,7 +258,19 @@ fn a_pousse_b_a_l_arret_sans_s_enfoncer() {
             pas_en_contact += 1;
         }
         vitesse_b_max = vitesse_b_max.max(b.vitesse.length());
+        // A est derrière B (+Z) : A reçoit le choc de B vers +Z, B le reçoit vers −Z.
+        if let Some(c) = a.choc {
+            assert_eq!(c.autre, AutreChoc::Vehicule(2));
+            assert!(c.normale.z > 0.9 && c.impulsion_ns > 0.0, "{c:?}");
+            chocs_a += 1;
+        }
+        if let Some(c) = b.choc {
+            assert_eq!(c.autre, AutreChoc::Vehicule(1));
+            assert!(c.normale.z < -0.9 && c.impulsion_ns > 0.0, "{c:?}");
+            chocs_b += 1;
+        }
     }
+    assert!(chocs_a > 0 && chocs_a == chocs_b, "chocs {chocs_a} / {chocs_b}");
     let pas_us = debut.elapsed().as_secs_f64() * 1e6 / pas as f64;
     let avance_b = depart_b.z - b.origine().z;
     println!(
@@ -376,4 +390,46 @@ fn six_cents_pas_avec_chocs_deux_fois_bit_a_bit() {
     // Il y a bien eu des chocs : B, arrêté au départ, a été poussé.
     assert!((b.origine() - Vec3::new(0.3, 0.0, -10.0)).length() > 1.0);
     assert_eq!(e, EMPREINTE_SCENE, "empreinte {e:#018x}");
+}
+
+#[test]
+fn choc_contre_un_mur_de_face() {
+    // 15 m/s contre un mur : la somme des impulsions reçues vaut à peu près masse × vitesse (arrêt, petit rebond).
+    let f = fiche();
+    let masse = f.masse_kg;
+    let mut v = Vehicule::nouveau(f, Vec3::ZERO, Quat::IDENTITY);
+    v.vitesse = v.avant() * 15.0;
+    let decor = SolAvecBoites {
+        boites: vec![mur(Vec3::new(0.0, 0.0, -12.0), 0.0, 20.0, 0.4)],
+        ..default()
+    };
+    let prefs = Preferences::default();
+    let (mut somme, mut plus_fort, mut pas_avec_choc) = (0.0_f32, 0.0_f32, 0);
+    let mut premier = None;
+    for pas in 0..(2.0 / DT) as u32 {
+        v.avancer(DT, Commandes::default(), &prefs, &decor);
+        if let Some(c) = v.choc {
+            assert_eq!(c.autre, AutreChoc::Decor(0));
+            assert!(c.normale.z > 0.99, "{c:?}");
+            assert!(
+                (c.point.z - (-12.0 + 0.2)).abs() < 0.1,
+                "point sur la face du mur : {c:?}"
+            );
+            somme += c.impulsion_ns;
+            plus_fort = plus_fort.max(c.impulsion_ns);
+            pas_avec_choc += 1;
+            premier.get_or_insert(pas);
+        }
+    }
+    let rapport = somme / (masse * 15.0);
+    println!(
+        "choc mur de face : somme {somme:.0} N·s (masse × v = {:.0}, rapport {rapport:.3}), plus fort {plus_fort:.0} \
+         N·s, {pas_avec_choc} pas avec choc à partir du pas {premier:?}",
+        masse * 15.0
+    );
+    assert!((0.8..=1.3).contains(&rapport), "rapport {rapport}");
+    assert!(
+        plus_fort > 0.3 * masse * 15.0,
+        "le choc doit tenir en peu de pas : {plus_fort}"
+    );
 }

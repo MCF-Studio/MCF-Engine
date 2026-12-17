@@ -267,6 +267,31 @@ pub enum EtatInvalide {
     Transmission,
 }
 
+/// Ce que la caisse a heurté.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AutreChoc {
+    /// Obstacle du décor solide : [`PlanDecor::id`].
+    Decor(u64),
+    /// Autre véhicule : son [`EntreeVehicule::id`].
+    Vehicule(u64),
+}
+
+/// Choc le plus fort d'un pas fixe pour un véhicule (sons, dégâts, vibration de la manette). Les impulsions d'un
+/// même obstacle sont additionnées sur tout le pas fixe (tous les points, tous les sous-pas) ; le choc gardé est
+/// l'obstacle de plus grande somme. Un véhicule posé contre un mur donne aussi un choc, faible : au jeu de choisir
+/// son seuil (ordre de grandeur : masse × variation de vitesse, 1 500 kg à 15 m/s contre un mur ≈ 20 000 N·s).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ChocVehicule {
+    /// Point du choc (monde) : moyenne des points de contact, pondérée par leur impulsion.
+    pub point: Vec3,
+    /// Normale unitaire, de l'obstacle vers le véhicule.
+    pub normale: Vec3,
+    /// Somme des impulsions normales reçues de cet obstacle pendant le pas fixe (N·s).
+    pub impulsion_ns: f32,
+    /// Obstacle heurté.
+    pub autre: AutreChoc,
+}
+
 /// Un véhicule simulé.
 #[derive(Debug, Clone)]
 pub struct Vehicule {
@@ -295,6 +320,9 @@ pub struct Vehicule {
     /// Plans du décor refusés (valeur non finie, normale non unitaire, trop loin) ou au-delà de [`PLANS_MAX`] :
     /// compteur, pour le journal.
     pub plans_ignores: u32,
+    /// Choc le plus fort du dernier pas fixe ([`ChocVehicule`]), `None` sans contact. Sortie seulement : il ne
+    /// fait pas partie de [`EtatDynamique`].
+    pub choc: Option<ChocVehicule>,
     /// Plans du décor du pas fixe en cours (tampon réutilisé, pas un état du véhicule).
     plans: Vec<PlanDecor>,
 }
@@ -349,6 +377,7 @@ impl Vehicule {
             reference_z,
             incidents: 0,
             plans_ignores: 0,
+            choc: None,
             plans: Vec::new(),
         }
     }
@@ -469,6 +498,7 @@ impl Vehicule {
         sol: &dyn Sol,
     ) -> Commandes {
         let c = commandes.bornees();
+        self.choc = None;
         if preferences.boite == ModeBoite::Manuelle
             && let Some(r) = c.rapport
         {
@@ -483,6 +513,7 @@ impl Vehicule {
     fn corps(&self) -> Corps {
         let rot = Mat3::from_quat(self.rotation);
         Corps {
+            id: 0,
             masse: self.fiche.masse_kg,
             inverse: rot * Mat3::from_diagonal(self.inertie.recip()) * rot.transpose(),
             centre: self.centre,
@@ -586,6 +617,7 @@ impl Vehicule {
                 points.push(PointContact {
                     a,
                     b: None,
+                    autre: AutreChoc::Decor(plan.id),
                     ra: r,
                     rb: Vec3::ZERO,
                     normale: n,
@@ -1022,6 +1054,7 @@ pub fn avancer_monde(dt: f32, entrees: &mut [EntreeVehicule<'_>], sol: &dyn Sol)
     let h = dt / n as f32;
     let mut corps: Vec<Corps> = Vec::with_capacity(entrees.len());
     let mut points: Vec<PointContact> = Vec::new();
+    let mut chocs: Vec<CumulChoc> = Vec::new();
     for _ in 0..n {
         for (e, c) in entrees.iter_mut().zip(&commandes) {
             e.vehicule.vitesses(h, c, e.preferences, sol);
@@ -1030,6 +1063,7 @@ pub fn avancer_monde(dt: f32, entrees: &mut [EntreeVehicule<'_>], sol: &dyn Sol)
         points.clear();
         for (i, e) in entrees.iter().enumerate() {
             let mut k = e.vehicule.corps();
+            k.id = e.id;
             e.vehicule.points_decor(i, h, &mut k, &mut points);
             corps.push(k);
         }
@@ -1039,14 +1073,72 @@ pub fn avancer_monde(dt: f32, entrees: &mut [EntreeVehicule<'_>], sol: &dyn Sol)
             points_entre_caisses(i, j, &a, &b, &mut corps, h, &mut points);
         }
         resoudre(&mut corps, &mut points);
+        cumuler_chocs(&points, &corps, &mut chocs);
         for (e, k) in entrees.iter_mut().zip(&corps) {
             e.vehicule.vitesse = k.vitesse;
             e.vehicule.vitesse_angulaire = k.vitesse_angulaire;
             e.vehicule.positions(h, k.sortie);
         }
     }
+    for c in &chocs {
+        let choc = ChocVehicule {
+            point: c.point / c.impulsion,
+            normale: c.normale.try_normalize().unwrap_or(c.premiere),
+            impulsion_ns: c.impulsion,
+            autre: c.autre,
+        };
+        let v = &mut entrees[c.vehicule].vehicule;
+        if v.choc.is_none_or(|m| choc.impulsion_ns > m.impulsion_ns) {
+            v.choc = Some(choc);
+        }
+    }
     for e in entrees.iter_mut() {
         e.vehicule.verifier();
+    }
+}
+
+/// Impulsions reçues par un véhicule d'un même obstacle pendant le pas fixe.
+struct CumulChoc {
+    vehicule: usize,
+    autre: AutreChoc,
+    impulsion: f32,
+    /// Σ point × impulsion.
+    point: Vec3,
+    /// Σ normale × impulsion, et la première normale (si la somme s'annule).
+    normale: Vec3,
+    premiere: Vec3,
+}
+
+/// Ajoute les impulsions normales d'un sous-pas aux cumuls par (véhicule, obstacle), dans l'ordre des points.
+fn cumuler_chocs(points: &[PointContact], corps: &[Corps], chocs: &mut Vec<CumulChoc>) {
+    let mut ajouter = |vehicule: usize, autre: AutreChoc, j: f32, point: Vec3, normale: Vec3| {
+        if let Some(c) = chocs
+            .iter_mut()
+            .find(|c| c.vehicule == vehicule && c.autre == autre)
+        {
+            c.impulsion += j;
+            c.point += point * j;
+            c.normale += normale * j;
+        } else {
+            chocs.push(CumulChoc {
+                vehicule,
+                autre,
+                impulsion: j,
+                point: point * j,
+                normale: normale * j,
+                premiere: normale,
+            });
+        }
+    };
+    for p in points {
+        if !(p.normal > 0.0 && p.normal.is_finite()) {
+            continue;
+        }
+        let point = corps[p.a].centre + p.ra;
+        ajouter(p.a, p.autre, p.normal, point, p.normale);
+        if let Some(b) = p.b {
+            ajouter(b, AutreChoc::Vehicule(corps[p.a].id), p.normal, point, -p.normale);
+        }
     }
 }
 
@@ -1086,6 +1178,8 @@ fn paires_proches(entrees: &[EntreeVehicule<'_>], dt: f32) -> Vec<(usize, usize)
 
 /// Corps rigide d'une caisse pendant la résolution des contacts d'un sous-pas.
 struct Corps {
+    /// Identifiant réseau du véhicule ([`EntreeVehicule::id`]).
+    id: u64,
     masse: f32,
     /// Inverse du tenseur d'inertie (monde).
     inverse: Mat3,
@@ -1117,6 +1211,8 @@ impl Corps {
 struct PointContact {
     a: usize,
     b: Option<usize>,
+    /// Ce que heurte `a` (pour [`ChocVehicule`]).
+    autre: AutreChoc,
     ra: Vec3,
     rb: Vec3,
     normale: Vec3,
@@ -1253,6 +1349,7 @@ fn points_entre_caisses(
         let mut point = PointContact {
             a: ia,
             b: Some(ib),
+            autre: AutreChoc::Vehicule(corps[ib].id),
             ra: p - corps[ia].centre,
             rb: p - corps[ib].centre,
             normale: n,

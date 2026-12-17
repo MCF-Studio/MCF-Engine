@@ -54,12 +54,20 @@ raide, il diverge à 60 Hz.
 | `fiche` | Réglages d'un modèle (`<modele>.vehicule.json`), lecture et **validation stricte**. |
 | `pneu` | Efforts du pneu : courbes de glissement longitudinal / latéral (Pacejka simplifié), combinés (ellipse d'adhérence), longueur de relaxation, mode « arrêt » sans tremblement. |
 | `transmission` | Moteur (courbe de couple, inertie, ralenti, rupteur, pertes = frein moteur), embrayage, boîte à N rapports (point mort, marche arrière), boîte auto, différentiel (ouvert ou autobloquant). |
-| `physique` | Corps rigide 6 DDL, suspensions (ressort, amortisseur, butées), antiroulis, intégration par sous-pas. |
+| `physique` | Corps rigide 6 DDL, suspensions (ressort, amortisseur, butées), antiroulis, intégration par sous-pas ; collisions de la caisse (décor solide, autres véhicules) et chocs. |
 | `sol` | Ce que touchent les roues : trait `Sol` (lancer de rayon ou de sphère → point, normale, adhérence) ; plan, `hauteur(x, z)`, puis maillages. |
 | `commandes` | Entrées du conducteur (accélérateur, frein, direction, frein à main, embrayage, rapport voulu), bornées. |
 | `aides` | ABS, antipatinage, contrôle de stabilité, direction assistée selon la vitesse ; réglables d'arcade à simulation. |
 
 Préférences du **joueur** (pas du véhicule) : `PreferencesConduite { boite: Auto | Manuelle, embrayage_auto, aides }`.
+
+**Collisions** (spec : `vehicule-collisions.md`, mesures au § 9) : le terrain reste à `Sol::lancer` ; le décor
+solide passe par `Sol::plans_contre_boite` (le jeu le fournit). `avancer_monde` avance tous les véhicules au même
+sous-pas, dans l'ordre de leur identifiant réseau (`IdVehicule`) ; les contacts (décor, caisse contre caisse) sont
+résolus ensemble par impulsions, dans un ordre fixe : même état d'entrée = même résultat au bit près. Sortie :
+`Vehicule::choc` (le choc le plus fort du pas fixe : point, normale, impulsion en N·s, obstacle) et, dans le
+plugin, le message `ChocSimule` (sons, dégâts, vibration de la manette ; le seuil est au jeu). Les véhicules
+`PiloteExterne` ne passent pas par le plugin : le jeu appelle `avancer_monde` avec tous ses véhicules.
 
 ## Données (`<modele>.vehicule.json`)
 

@@ -169,3 +169,39 @@ Pas mesuré : Linux (empreinte à comparer à la CI de mise en prod ; si elle di
 `bevy_math`, décision de Boss), profil release, plus de 3 véhicules, coût par paire (étape 3). Les µs ci-dessus
 viennent d'un seul passage, profil dev optimisé, PC chargé par d'autres builds : ordre de grandeur seulement.
 
+**Étape 3 (17/12)** : `ChocVehicule { point, normale, impulsion_ns, autre: AutreChoc::{Decor(id), Vehicule(id)} }`
+dans `Vehicule::choc` (le plus fort du pas fixe : impulsions normales additionnées par obstacle sur tous les points
+et tous les sous-pas ; point et normale pondérés par l'impulsion). Plugin : message `ChocSimule { vehicule, choc }`.
+Le choc est une sortie : il n'entre pas dans `EtatDynamique`, l'empreinte de la scène de chocs ne change pas
+(`0x681c4d39dcf556bc`). Test `choc_contre_un_mur_de_face` : 15 m/s, somme 20 956 N·s pour masse × v = 21 750
+(rapport 0,963), tout le choc tient en 1 pas fixe (pas 42).
+
+Coût : exemple `cout_collisions` (`cargo run -p mcf_vehicule --example cout_collisions --release -j 4`), profil
+release, un cœur, 1 280 pas de 1/64 s après 64 pas de chauffe, berline de référence, un seul passage :
+
+| Scène | Véhicules | µs par pas fixe | µs par véhicule | Avec choc (dernier pas) | Incidents |
+|---|---|---|---|---|---|
+| 1 véhicule qui roule, sans décor | 1 | 23,6 | 23,6 | 0 | 0 |
+| 1 véhicule qui roule, décor sans obstacle proche | 1 | 22,9 | 22,9 | 0 | 0 |
+| 1 véhicule appuyé contre un mur (gaz 40 %) | 1 | 28,6 | 28,6 | 1 | 0 |
+| 2 véhicules arrêtés, à 50 m | 2 | 42,7 | 21,4 | 0 | 0 |
+| 2 véhicules arrêtés, côte à côte à 0,5 m (paire testée, sans contact) | 2 | 42,6 | 21,3 | 0 | 0 |
+| 2 véhicules en contact (A pousse B freiné) | 2 | 67,3 | 33,6 | 2 | 0 |
+| 100 véhicules qui roulent dans 200 × 200 m, sans décor | 100 | 2 403,8 | 24,0 | 31 | 0 |
+
+Comparaison avec le § 6 :
+- Contacts contre un mur : **5,0 µs** par véhicule et par pas (cible ≤ 10 µs) : **tenu**. Requête du décor côté
+  jeu : pas mesurée ici (`SolAvecBoites` est un exemple, pas le décor du jeu).
+- Paire proche sans contact : −0,10 µs (dans le bruit) (cible ≤ 0,2 µs) : **tenu**.
+- Paire en contact : **24,6 µs** par pas (cible ≤ 5 µs) : **NON tenu, ×5**. L'écart compte aussi la différence de
+  conduite (A en gaz, B freiné, contre 2 véhicules arrêtés) : le coût des seuls contacts n'est pas isolé.
+- 100 véhicules : **2,40 ms** par pas (cible ≤ 2 ms) : **NON tenu**. Mais la physique sans collision coûte déjà
+  ≈ 23 µs par véhicule, soit ≈ 2,3 ms pour 100 : les collisions ajoutent ≈ 0,1 ms. Le poste lourd est la
+  physique existante (10 sous-pas, roues, transmission), pas les collisions.
+- Pistes, non faites : profiler la paire en contact (`points_entre_caisses` à chaque sous-pas, 4 passes) ; pour le
+  serveur, moins de sous-pas pour les véhicules loin des joueurs, ou plusieurs cœurs par îlots de véhicules qui ne
+  se touchent pas (l'ordre reste fixe dans un îlot). Décision de Boss.
+
+Pas mesuré : Linux (empreinte), décor réel du jeu (requête `plans_contre_boite` de GameFixe), plusieurs passages
+(un seul passage, écart-type inconnu), 100 véhicules avec décor dense.
+

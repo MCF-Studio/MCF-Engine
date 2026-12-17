@@ -32,8 +32,8 @@ use bevy::prelude::*;
 pub use feux::{Clignotant, Feux, Phares, RoleFeu};
 pub use fiche::{ErreurFiche, Fiche, identifiants_des_sockets};
 pub use physique::{
-    Aides, Commandes, EntreeVehicule, EtatDynamique, EtatInvalide, EtatRoue, Preferences, Roue, Vehicule,
-    avancer_monde,
+    Aides, AutreChoc, ChocVehicule, Commandes, EntreeVehicule, EtatDynamique, EtatInvalide, EtatRoue,
+    Preferences, Roue, Vehicule, avancer_monde,
 };
 pub use sol::{Boite, Contact, PlanDecor, Sol, SolAvecBoites, SolHauteur, SolPlan, plan_boite_contre_boite};
 pub use surface::EtatSurface;
@@ -99,12 +99,14 @@ pub struct McfVehiculePlugin;
 
 impl Plugin for McfVehiculePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SolVehicules>().add_systems(
-            FixedUpdate,
-            (simuler, feux::mettre_a_jour_feux)
-                .chain()
-                .in_set(SimulationVehicules),
-        );
+        app.init_resource::<SolVehicules>()
+            .add_message::<ChocSimule>()
+            .add_systems(
+                FixedUpdate,
+                (simuler, feux::mettre_a_jour_feux)
+                    .chain()
+                    .in_set(SimulationVehicules),
+            );
     }
 }
 
@@ -114,11 +116,24 @@ impl Plugin for McfVehiculePlugin {
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IdVehicule(pub u64);
 
+/// Choc d'un véhicule du plugin pendant un pas fixe ([`ChocVehicule`] : le plus fort du pas). Sans
+/// [`IdVehicule`], `AutreChoc::Vehicule(id)` contient les bits de l'`Entity` de l'autre véhicule
+/// (`Entity::from_bits`).
+#[derive(Message, Debug, Clone, Copy)]
+pub struct ChocSimule {
+    /// Véhicule qui reçoit le choc.
+    pub vehicule: Entity,
+    /// Le choc.
+    pub choc: ChocVehicule,
+}
+
 /// Avance tous les véhicules d'un pas fixe, ensemble ([`avancer_monde`] : contacts entre caisses), et recopie leur
-/// `Transform`. Les véhicules [`PiloteExterne`] n'y sont pas : le jeu les avance lui-même.
+/// `Transform`, puis publie leurs chocs ([`ChocSimule`]). Les véhicules [`PiloteExterne`] n'y sont pas : le jeu
+/// les avance lui-même.
 fn simuler(
     temps: Res<Time>,
     sol: Res<SolVehicules>,
+    mut chocs: MessageWriter<ChocSimule>,
     mut vehicules: Query<
         (
             Entity,
@@ -144,8 +159,14 @@ fn simuler(
         .collect();
     avancer_monde(dt, &mut entrees, sol.0.as_ref());
     drop(entrees);
-    for (_, _, v, _, _, transform) in &mut liste {
+    for (entite, _, v, _, _, transform) in &mut liste {
         transform.translation = v.0.origine();
         transform.rotation = v.0.rotation;
+        if let Some(choc) = v.0.choc {
+            chocs.write(ChocSimule {
+                vehicule: *entite,
+                choc,
+            });
+        }
     }
 }

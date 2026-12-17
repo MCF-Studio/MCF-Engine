@@ -4,7 +4,16 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-## 2026-12-17 (après-midi) — collisions : ÉTAPE 2 c847ed592 (À LIRE EN PREMIER)
+## 2026-12-17 (soir) — collisions : ÉTAPE 3 faite (À LIRE EN PREMIER)
+
+- `ChocVehicule` / `AutreChoc` dans `Vehicule::choc`, message `ChocSimule` du plugin, test
+  `choc_contre_un_mur_de_face`, exemple `cout_collisions` (release : 13 min de compilation à -j 4).
+- 74 tests OK, clippy propre, empreinte inchangée. Mesures brutes : spec § 9. Cibles du § 6 : mur 5,0 µs tenu,
+  paire sans contact tenue ; paire en contact 24,6 µs (cible 5) et 100 véhicules 2,40 ms (cible 2) NON tenus
+  (physique existante ≈ 2,3 ms à elle seule). Suite = décision de Boss (profil de la paire, sous-pas réduits loin
+  des joueurs, îlots sur plusieurs cœurs). Essai à l'écran dans le jeu : Game (GameFixe).
+
+## 2026-12-17 (après-midi) — collisions : ÉTAPE 2 c847ed592
 
 - **c847ed592** : `sous_pas` coupé en `vitesses` / `positions` ; `avancer_monde(dt, &mut [EntreeVehicule], sol)`
   (tri par id, même sous-pas) ; `Vehicule::avancer` = `avancer_monde` à un véhicule. Résolution commune
