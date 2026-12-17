@@ -1,0 +1,131 @@
+# Collisions des véhicules (`mcf_vehicule`) — spec
+
+Demande : priorité 2 de Boss (17/12), remontée de GameFixe et retour d'Aroun : « la caisse traverse les bâtiments
+et les véhicules ». Spec écrite AVANT le code. Étape 5 de `vehicule.md` (chocs), partie physique seulement.
+
+## 1. Constat (main 68714f4a6)
+
+- `physique.rs` (fin de `sous_pas`) : seuls les 4 roues et les 8 coins de la caisse touchent le monde, par
+  `Sol::lancer` vers le bas. Un coin enfoncé de plus de `SONDE_COIN_M` (0,5 m) sous un obstacle = « mur » : le
+  lancer part sous le dessus de l'obstacle et ne trouve rien. La caisse traverse donc murs, poteaux, bâtiments.
+- Aucun contact entre deux véhicules : `avancer` traite chaque véhicule seul (`lib.rs:118`).
+- Contact actuel = ressort raide (400 kN/m). Il ne suffit pas pour un choc : une voiture de 1 500 kg à 20 m/s
+  s'enfonce de 20 · √(1 500 / 400 000) ≈ 1,2 m dans un mur.
+
+## 2. Décisions
+
+1. **Le terrain reste à `Sol::lancer`** (roues + coins de caisse, inchangé). **Le décor solide** (bâtiments,
+   murs, poteaux, glissières, maillages `-col`) passe par une nouvelle méthode du trait `Sol`, avec un corps par
+   défaut vide : aucun code existant ne casse.
+2. **Forme de la caisse** : une boîte orientée (OBB) tirée de `fiche.dimensions_m`, du bas de caisse (0,9 × rayon
+   de roue) au toit. Plus tard, une fiche pourra donner 2 boîtes (cabine + caisse d'un camion). Pas de maillage
+   convexe à cette étape.
+3. **Contacts par impulsions** (vitesse), pas par ressort : impulsion normale qui annule la vitesse d'approche,
+   restitution 0,1 (0 sous 1 m/s), frottement de Coulomb μ = 0,6 × adhérence (même valeur que la caisse
+   aujourd'hui), impulsions cumulées et bornées, 4 itérations dans un ordre fixe.
+4. **Sortie de l'enfoncement** par pseudo-vitesse séparée (n'ajoute pas d'énergie) : 20 % de l'enfoncement au-delà
+   de 1 cm par sous-pas, plafond 2 m/s. Un véhicule apparu dans un mur en sort doucement, sans être lancé
+   (rappel : « on rebondit dans tous les sens », 05/12).
+5. **Requête du décor une fois par pas fixe**, pas à chaque sous-pas (500 Hz) : la boîte est gonflée du trajet
+   du pas (|v| · dt) + 5 cm. Le moteur garde les plans reçus et teste les coins de la caisse contre eux à chaque
+   sous-pas (calcul local, peu coûteux). Un mur fin est vu même à 40 m/s (0,67 m par pas à 60 Hz).
+6. **Véhicule contre véhicule** : tout dans le moteur (OBB contre OBB, test des 15 axes séparateurs, jusqu'à
+   4 points de contact par paire). Le jeu ne fournit rien. Les deux véhicules sont dynamiques (masse et inertie).
+7. **Nouvelle entrée** `avancer_monde(&mut [EntreeVehicule], sol)` : `sous_pas` est coupé en deux (vitesses, puis
+   positions). Entre les deux : contacts décor et contacts entre véhicules, pour tous les véhicules au même
+   sous-pas. `Vehicule::avancer` reste (un véhicule seul, décor compris) pour les tests et les démos.
+8. **Sortie pour plus tard** (sons, dégâts, vibration de manette) : un événement `ChocVehicule { point, normale,
+   impulsion_ns, autre }` par pas fixe, l'impulsion la plus forte seulement. Pas de dégâts à cette étape.
+
+## 3. Forme du trait (à implémenter par le jeu sur `MondeCollision`, via `SolDecor`)
+
+```rust
+/// Boîte orientée (monde).
+pub struct Boite {
+    pub centre: Vec3,
+    pub rotation: Quat,
+    /// Demi-tailles (m), repère de la boîte.
+    pub demi: Vec3,
+}
+
+/// Plan du décor près d'une boîte : la boîte doit rester du côté de `normale`.
+pub struct PlanDecor {
+    /// Point de la surface de l'obstacle (monde).
+    pub point: Vec3,
+    /// Normale unitaire, de l'obstacle vers la boîte.
+    pub normale: Vec3,
+    /// Adhérence relative (1 = béton sec).
+    pub adherence: f32,
+    /// Identifiant stable de l'obstacle (élément, puis triangle) : sert au tri et aux sons.
+    pub id: u64,
+}
+
+pub trait Sol {
+    fn lancer(&self, origine: Vec3, direction: Vec3, longueur: f32) -> Option<Contact>;
+
+    /// Ajoute à `sortie` les plans des obstacles solides du décor qui touchent `boite` (déjà gonflée par le
+    /// moteur). Pas le terrain : il reste à `lancer`. Même décor + même boîte = même liste dans le même ordre
+    /// (tri par `id`). Par défaut : aucun obstacle.
+    fn plans_contre_boite(&self, boite: &Boite, sortie: &mut Vec<PlanDecor>) {
+        let _ = (boite, sortie);
+    }
+}
+```
+
+Règles pour le jeu :
+- OBB du décor : un plan par obstacle, la face de séparation la plus courte (axe séparateur de pénétration
+  minimale). Plan infini : lui-même. Maillage `-col` : un plan par triangle touché, normale tournée vers le
+  centre de la boîte.
+- Au plus **16 plans** par appel (les plus enfoncés) ; le moteur ignore le reste et compte le dépassement.
+- Aucune allocation exigée : `sortie` est vidée et réutilisée par le moteur.
+
+## 4. Déterminisme (le serveur juge, le client conducteur prédit avec le même code)
+
+- Même code, même ordre : véhicules triés par identifiant réseau stable, paires (id min, id max), plans triés par
+  `id`, itérations en nombre fixe. Aucune itération de `HashMap`, aucun parallélisme dans la résolution.
+- Opérations : seulement `+ − × ÷ sqrt` et `bevy::math::ops` (clippy l'impose déjà). Rust ne fusionne pas les
+  multiplications-additions de lui-même. Point à vérifier avant le code : serveur Linux et client Windows doivent
+  donner les mêmes bits pour `ops::sin/cos` (feature `libm` de Bevy, `Cargo.toml:734`) ; sinon l'activer pour le
+  serveur et le client.
+- Limite dite honnêtement : le client prédit son véhicule ; les autres véhicules viennent du serveur avec du
+  retard. Un choc entre deux véhicules est donc prédit à peu près, puis la réconciliation corrige. Le bit à bit
+  vaut pour un même état d'entrée (test ci-dessous), pas pour deux joueurs qui ne voient pas le même instant.
+
+## 5. Menaces et mesures
+
+| Menace | Mesure |
+|---|---|
+| Carte ou maillage `-col` non fiable : normale nulle, NaN, point lointain | Plan refusé si normale non finie ou ‖n‖ hors [0,99 ; 1,01], ou point à plus de 10 m de la boîte ; compteur d'incidents |
+| Trop d'obstacles (zone dense, carte piégée) | 16 plans par boîte, 4 points par plan, 8 voisins par véhicule ; au-delà : ignoré et compté |
+| Beaucoup de véhicules au même endroit (bouchon, abus) | Découpage en grille de 8 m, paires plafonnées ; coût mesuré à 100 véhicules (§ 6) |
+| Divergence (énergie créée, véhicule lancé) | Restitution ≤ 0,1, pseudo-vitesse séparée et plafonnée, garde existante `VITESSE_MAX` / `ROTATION_MAX` |
+| Client qui triche (position, choc inventé) | Le serveur seul applique les chocs ; le client envoie des `Commandes` (bornées), jamais un état |
+| Traversée à grande vitesse | Boîte gonflée du trajet du pas ; test à 40 m/s contre un mur de 20 cm |
+
+## 6. Coût visé (release, Ryzen 7 3700X, un cœur)
+
+- Décor : requête ≤ 10 µs par véhicule et par pas fixe (côté jeu), contacts ≤ 10 µs par véhicule et par pas
+  (10 sous-pas).
+- Paire de véhicules en contact : ≤ 5 µs par pas ; paire sans contact : ≤ 0,2 µs.
+- Serveur, 100 véhicules dans 200 × 200 m : ≤ 2 ms par pas fixe en tout (physique existante comprise à mesurer
+  à part). Mesure dans `mcf_bench`, chiffres bruts dans ce fichier.
+
+## 7. Critère de fin (code)
+
+Tests dans `mcf_vehicule` (profil dev, `cargo test -p mcf_vehicule --lib -j 4`) :
+1. Voiture à 15 m/s contre un mur (OBB) de face : elle ne passe jamais le plan du mur (enfoncement ≤ 5 cm),
+   vitesse après choc ≤ 1,5 m/s.
+2. Même mur à 30° : la voiture glisse le long, sans traverser.
+3. Mur de 20 cm à 40 m/s : pas de traversée.
+4. Voiture A pousse voiture B à l'arrêt : B avance, recouvrement ≤ 2 cm à chaque pas.
+5. Déterminisme : 600 pas avec chocs, deux fois → états identiques bit à bit ; empreinte de l'état final écrite
+   dans le test (même valeur attendue sous Linux à la CI de mise en prod).
+6. Tests existants de `mcf_vehicule` inchangés.
+Puis coût mesuré (§ 6) et essai à l'écran dans le jeu par Game (voiture contre bâtiment, contre voiture).
+
+## 8. Ordre des étapes (un commit chacune)
+
+1. `Boite`, `PlanDecor`, méthode par défaut du trait ; contact caisse / décor dans `Vehicule::avancer` ; tests 1 à 3.
+   → GameFixe peut implémenter `plans_contre_boite` dès ce commit.
+2. `sous_pas` coupé en deux, `avancer_monde`, OBB contre OBB, plugin passé à `avancer_monde` ; tests 4 et 5.
+3. Événement `ChocVehicule`, mesure du coût, note dans `vehicule.md`.
