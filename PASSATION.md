@@ -1,8 +1,25 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-16 20 h, main 3a39d97d3, exe d'Aroun posé)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-17 matin, main 68714f4a6)
 
 > **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
+
+## 2026-12-17 (matin) — IK livrée à Game (68714f4a6) ; SUIVANT : collisions des véhicules (À LIRE EN PREMIER)
+
+- Boss coordonne (session « Coordination équipe jeu et animations »). Priorités du 17/12 : 1) IK = FAIT ;
+  2) collisions des véhicules (retour d'Aroun : la caisse traverse bâtiments et véhicules).
+- **68714f4a6** : crate `mcf_anim` (IK deux os `resoudre_deux_os`, `IkDeuxOs`, `ViseeColonne`, sets
+  `McfApresAnimSet`, `masque::*`). 12 tests, clippy propre. Écart 0,09 mm, solveur 195 ns, ECS ~570 ns/chaîne
+  (dev). API envoyée à Game, état à Boss. Reste : masque pas vérifié sur un vrai `.glb` Mixamo (Game le verra).
+  Les anciennes tâches du 16/12 (courbe 18-21 h, mémoire éditeur, Renfort) attendent derrière les collisions.
+- **Collisions véhicules** (remontée de GameFixe) : `mcf_vehicule/src/physique.rs` ~l. 37 et 794 : seuls roues et
+  coins de caisse touchent le `Sol` ; un coin enfoncé au-delà du seuil = « mur » et ne fait rien. À faire : caisse
+  (boîte ou `-col`) contre décor statique et véhicule contre véhicule, impulsion + frottement, DÉTERMINISTE (serveur
+  juge, client conducteur prédit avec le même code, bit à bit). Côté jeu : `MondeCollision` (OBB, maillages `-col`,
+  plan) via `SolDecor` (rtl_vehicule) : il faut une requête « boîte contre décor » (trait `Sol` étendu ou trait à
+  part). Critère : voiture contre mur = arrêt ou glissement sans traverser ; deux voitures se poussent sans se
+  traverser ; test + coût mesuré. Aucun contournement côté jeu. Spec courte d'abord.
+- Worktree de travail sur main : `G:\MCF-Engine-wt\main-direct` (détaché, à jour). Cible `I:\cargo-cibles\moteur-dev`.
 
 ## 2026-12-16 (20 h) — C-2026-12-16-E8 FAIT (À LIRE EN PREMIER)
 
