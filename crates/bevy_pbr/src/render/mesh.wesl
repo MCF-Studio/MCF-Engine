@@ -4,7 +4,6 @@ import package::render::{
     skinning,
     morph::{morph_position, morph_normal, morph_tangent},
     forward_io::{Vertex, UncompressedVertex, VertexOutput, decompress_vertex},
-    view_transformations::position_world_to_clip,
 };
 
 @if(MORPH_TARGETS)
@@ -66,7 +65,7 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
 @if(VERTEX_POSITIONS)
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
 @if(VERTEX_POSITIONS)
-    out.position = position_world_to_clip(out.world_position.xyz);
+    out.position = mesh_functions::mesh_position_local_to_clip(world_from_local, vec4<f32>(vertex.position, 1.0));
 
 @if(VERTEX_UVS_A)
     out.uv = vertex.uv;

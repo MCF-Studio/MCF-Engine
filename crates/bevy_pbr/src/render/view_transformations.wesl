@@ -115,10 +115,24 @@ fn position_world_to_prev_ndc(world_pos: vec3<f32>) -> vec3<f32> {
 // TO CLIP ---------
 // -----------------
 
+// [bevy-patch] MCF : rotation seule après soustraction de la caméra.
+// À 11 km, projeter les coordonnées absolues perd jusqu'au millimètre.
+fn position_relative_to_clip(relative: vec3<f32>) -> vec4<f32> {
+    let rotation = mat3x3<f32>(
+        view_bindings::view.view_from_world[0].xyz,
+        view_bindings::view.view_from_world[1].xyz,
+        view_bindings::view.view_from_world[2].xyz,
+    );
+    return view_bindings::view.clip_from_view * vec4<f32>(rotation * relative, 1.0);
+}
+
 /// Convert a world space position to clip space
 fn position_world_to_clip(world_pos: vec3<f32>) -> vec4<f32> {
-    let clip_pos = view_bindings::view.clip_from_world * vec4(world_pos, 1.0);
-    return clip_pos;
+    // Conserver la projection stabilisée des cascades orthographiques.
+    if (view_bindings::view.clip_from_view[3].w == 1.0) {
+        return view_bindings::view.clip_from_world * vec4(world_pos, 1.0);
+    }
+    return position_relative_to_clip(world_pos - view_bindings::view.world_position);
 }
 
 /// Convert a view space position to clip space

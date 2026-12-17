@@ -10,7 +10,6 @@ import package::{
         morph,
         morph::{morph_position, morph_normal, morph_tangent},
         mesh_view_bindings::view,
-        view_transformations::position_world_to_clip,
     },
 };
 
@@ -90,7 +89,7 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     var world_from_local = mesh_world_from_local;
 
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
-    out.position = position_world_to_clip(out.world_position.xyz);
+    out.position = mesh_functions::mesh_position_local_to_clip(world_from_local, vec4<f32>(vertex.position, 1.0));
 @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) {
     out.unclipped_depth = out.position.z;
     out.position.z = min(out.position.z, 1.0); // Clamp depth to avoid clipping
