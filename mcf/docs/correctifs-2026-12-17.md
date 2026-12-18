@@ -66,6 +66,22 @@ de Bevy. Refaire la recette visuelle des trois grilles dans l’éditeur, y comp
 - Le plugin local `mcf-rust-lsp` désactive le préchargement du cache et limite Cargo à deux tâches.
   Aucun processus arrêté. Effet sur les 5,7 Go à contrôler à la prochaine relance avec ce plugin.
 
+Le 18 décembre à 7 h 12, deux sessions de `rust-analyzer` lancées avant les réglages
+engagent 5 777,4 et 5 777,0 Mio privés. Leurs ensembles résidents sont alors de 24,4 et
+53,2 Mio, pages partagées comprises. Windows indique 4 413 Mio de RAM disponible et
+12 427 Mio avant la limite d’engagement. Les 11,28 Gio privés cumulés ne permettent
+donc pas de conclure que les deux processus occupent 11,28 Gio de RAM.
+
+Depuis `mcf/`, sous PowerShell 7 sur Windows, le [relevé](../tools/mesure/memoire.ps1)
+suit aussi l’éditeur, le client, le serveur et les outils de compilation. Pour comparer
+deux ouvertures de la même carte, lancer la commande avant chacune avec des noms de sortie
+différents. Comparer les maxima par processus sur les mêmes phases de chargement, en gardant
+à l’esprit qu’un pic entre deux relevés peut échapper à la mesure.
+
+```powershell
+./tools/mesure/memoire.ps1 -Releves 120 -Intervalle 1 | Export-Csv -NoClobber -Path memoire.csv
+```
+
 ## Soir du jour 172
 
 Le test `soiree_du_jour_172_par_quart_d_heure` calcule le cycle par défaut avec atmosphère.
