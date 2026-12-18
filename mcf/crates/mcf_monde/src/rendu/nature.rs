@@ -1020,6 +1020,7 @@ fn preparer_materiau_feuillage(m: &mut StandardMaterial) {
 }
 
 /// Plante du niveau proche : pose, modèle, portée.
+#[derive(Clone)]
 struct PlanteProche {
     pose: Affine3A,
     modele: Arc<ModeleAplati>,
@@ -1291,6 +1292,89 @@ impl EtatCouche {
     }
 }
 
+/// Le point `(x, z)` est dans un des disques.
+fn dans_disques(disques: &[(P2, f64)], x: f64, z: f64) -> bool {
+    disques
+        .iter()
+        .any(|(c, r)| (x - c[0]).powi(2) + (z - c[1]).powi(2) <= r * r)
+}
+
+/// Un disque touche le carré `(centre, demi-côté)`.
+fn disque_touche_carre(disques: &[(P2, f64)], centre: P2, demi: f64) -> bool {
+    disques.iter().any(|(c, r)| {
+        let dx = ((c[0] - centre[0]).abs() - demi).max(0.0);
+        let dz = ((c[1] - centre[1]).abs() - demi).max(0.0);
+        dx * dx + dz * dz <= r * r
+    })
+}
+
+/// Gomme : retire des chunks vivants les plantes dont le pied est dans un des `disques`, à l'image en cours. Lots :
+/// copie sans ces instances (lot vide : entité retirée). Niveau proche : entités refaites sans ces plantes.
+fn effacer_vues(
+    etat: &mut NatureFlux,
+    reglages: &ReglagesNature,
+    disques: &[(P2, f64)],
+    commands: &mut Commands,
+    lots: &mut Query<&mut LotInstances>,
+    enfants: &Query<&Children>,
+) {
+    let retirer = |o: Vec3| dans_disques(disques, f64::from(o.x), f64::from(o.z));
+    for c in CoucheFlux::TOUTES {
+        let herbe_tuiles = c == CoucheFlux::Herbe && reglages.herbe_dense;
+        // Demi-côté de la clé, plus 1 m : un pied tiré au bord peut déborder un peu (pose arrondie).
+        let demi = if herbe_tuiles {
+            COTE_TUILE_HERBE_M
+        } else {
+            COTE_CHUNK_M
+        } / 2.0
+            + 1.0;
+        let ombre = reglages.couche(c).ombre;
+        let couche = &mut etat.couches[c.rang()];
+        for (&k, v) in &mut couche.chunks {
+            if !disque_touche_carre(disques, centre_cle(c, k, reglages.herbe_dense), demi) {
+                continue;
+            }
+            if let Some(parent) = v.lots
+                && let Ok(fils) = enfants.get(parent)
+            {
+                for e in fils.iter() {
+                    let Ok(mut lot) = lots.get_mut(e) else {
+                        continue;
+                    };
+                    let Some(reste) = lot.sans(retirer) else {
+                        continue;
+                    };
+                    v.instances_lots = v.instances_lots.saturating_sub(lot.nombre() - reste.nombre());
+                    if reste.nombre() == 0 {
+                        commands.entity(e).despawn();
+                    } else {
+                        *lot = reste;
+                    }
+                }
+            }
+            let gardees: Vec<PlanteProche> = v
+                .proches
+                .iter()
+                .filter(|p| !retirer(Vec3::from(p.pose.translation)))
+                .cloned()
+                .collect();
+            if gardees.len() != v.proches.len() {
+                v.plantes = v.plantes.saturating_sub(v.proches.len() - gardees.len());
+                v.proches = Arc::new(gardees);
+                if let Some((ancien, _)) = v.pres.take() {
+                    commands.entity(ancien).despawn();
+                    v.pres = Some(poser_proches(
+                        commands,
+                        &v.proches,
+                        ombre,
+                        &reglages.couches_rendu,
+                    ));
+                }
+            }
+        }
+    }
+}
+
 /// Bilan d'une couche.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BilanCouche {
@@ -1466,6 +1550,8 @@ enum Changement {
 pub struct SourceNature {
     instantane: Option<Arc<Instantane>>,
     changement: Option<Changement>,
+    /// Disques à vider de l'écran tout de suite (gomme), sans attendre la régénération des chunks.
+    effacements: Vec<(P2, f64)>,
 }
 
 impl SourceNature {
@@ -1488,6 +1574,15 @@ impl SourceNature {
             }
             (None, false) => Some(Changement::Zones(zones)),
         };
+    }
+
+    /// Gomme : retire de l'écran, à l'image en cours, les plantes vivantes dont le pied est dans le disque
+    /// `(centre, rayon)` (lots instanciés et niveau proche, toutes les couches). Les chunks touchés restent à refaire
+    /// par [`Self::retoucher`] : la régénération donne ensuite la densité exacte.
+    pub fn effacer_tout_de_suite(&mut self, centre: P2, rayon: f64) {
+        if rayon.is_finite() && rayon > 0.0 && centre.iter().all(|v| v.is_finite()) {
+            self.effacements.push((centre, rayon));
+        }
     }
 
     /// Dernier instantané donné.
@@ -1742,12 +1837,20 @@ fn suivre(
     mut source: ResMut<SourceNature>,
     mut aplatis: ResMut<Aplatis>,
     mut etat: ResMut<NatureFlux>,
+    mut lots: Query<&mut LotInstances>,
+    enfants: Query<&Children>,
 ) {
     let etat = &mut *etat;
     let reglages = &*reglages;
     // 0. Réglages changés (ou premier passage) : tout est refait.
     if etat.reglages.as_ref() != Some(reglages) {
         etat.reinitialiser(&mut commands, reglages);
+    }
+
+    // 0 bis. Gomme : plantes retirées de l'écran à cette image (la régénération suit, étape 1).
+    let effacements = std::mem::take(&mut source.effacements);
+    if !effacements.is_empty() && etat.rendu {
+        effacer_vues(etat, reglages, &effacements, &mut commands, &mut lots, &enfants);
     }
 
     // 1. Carte changée : instantané, index, chunks à refaire.
@@ -1974,6 +2077,23 @@ fn suivre(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Gomme : disques et clés de chunk touchées.
+    #[test]
+    fn disques_de_la_gomme() {
+        let d = [([2.0, 10.0], 5.0)];
+        assert!(dans_disques(&d, 5.0, 14.0));
+        assert!(!dans_disques(&d, 6.0, 14.0));
+        // Chunk de 128 m centré en 64, 64 : le disque mord dedans ; un chunk loin, non.
+        assert!(disque_touche_carre(&d, [64.0, 64.0], 64.0));
+        assert!(
+            disque_touche_carre(&d, [-64.0, 64.0], 64.0),
+            "disque à cheval sur la limite x = 0"
+        );
+        assert!(!disque_touche_carre(&d, [-200.0, 64.0], 64.0));
+        // Coin : distance au coin (0, 0) = 10,2 m > 5 m.
+        assert!(!disque_touche_carre(&d, [-64.0, -64.0], 64.0));
+    }
 
     /// Chaque couche avec chaque choix (imposteurs, herbe dense).
     fn tous_les_reglages() -> impl Iterator<Item = (CoucheFlux, bool, bool)> {

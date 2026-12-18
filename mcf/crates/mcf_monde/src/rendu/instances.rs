@@ -293,6 +293,29 @@ impl LotInstances {
     pub fn nombre(&self) -> usize {
         self.nombre as usize
     }
+
+    /// Le lot sans les instances dont l'origine vérifie `retirer` (nouvel identifiant : le monde de rendu refait son
+    /// tampon). `None` : aucune instance retirée. Les octets sont recopiés, sans nouveau calcul des poses.
+    pub fn sans(&self, retirer: impl Fn(Vec3) -> bool) -> Option<Self> {
+        let f = |i: &[u8], o: usize| f32::from_le_bytes([i[o], i[o + 1], i[o + 2], i[o + 3]]);
+        let mut gardees = Vec::with_capacity(self.donnees.len());
+        for i in self.donnees.as_chunks::<OCTETS_INSTANCE>().0 {
+            // Origine = 4e colonne des 3 lignes de la matrice (voir `InstanceLointaine::ecrire`).
+            if !retirer(Vec3::new(f(&i[..], 12), f(&i[..], 28), f(&i[..], 44))) {
+                gardees.extend_from_slice(i);
+            }
+        }
+        if gardees.len() == self.donnees.len() {
+            return None;
+        }
+        Some(Self {
+            id: PROCHAIN_LOT.fetch_add(1, Ordering::Relaxed),
+            maillage: self.maillage.clone(),
+            materiau: self.materiau.clone(),
+            nombre: u32::try_from(gardees.len() / OCTETS_INSTANCE).unwrap_or(u32::MAX),
+            donnees: gardees.into(),
+        })
+    }
 }
 
 /// Centre (moyenne des origines), boîte autour du centre (origines élargies de `rayon`, rayon du modèle à
@@ -705,6 +728,23 @@ mod tests {
         assert_eq!(lot.nombre(), 2);
         let premier = f32::from_le_bytes(lot.donnees[12..16].try_into().expect("4 octets"));
         assert_eq!(premier, 10.0, "translation x en fin de première ligne");
+    }
+
+    /// Gomme : les instances dont l'origine est dans la zone partent, les autres gardent leurs octets.
+    #[test]
+    fn lot_sans_les_instances_d_une_zone() {
+        let bande = portee(0.0, 0.0, 100.0, 110.0);
+        let pose = |x: f32| Affine3A::from_translation(Vec3::new(x, 1.0, -x));
+        let instances: Vec<_> = [0.0, 5.0, 20.0]
+            .map(|x| InstanceLointaine::new(&pose(x), &bande))
+            .into();
+        let lot = LotInstances::new(Handle::default(), materiau_test(), &instances);
+        assert!(lot.sans(|o| o.x > 100.0).is_none(), "rien retiré");
+        let reste = lot.sans(|o| o.x < 10.0).expect("deux retirées");
+        assert_eq!(reste.nombre(), 1);
+        assert_ne!(reste.id, lot.id, "nouveau tampon");
+        assert_eq!(&reste.donnees[..], &lot.donnees[2 * OCTETS_INSTANCE..]);
+        assert_eq!(lot.sans(|_| true).expect("toutes").nombre(), 0);
     }
 
     fn materiau_test() -> MateriauLointain {
