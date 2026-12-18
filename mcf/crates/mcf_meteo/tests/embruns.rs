@@ -120,10 +120,24 @@ fn maillage_de_taille_fixe() {
 #[test]
 fn luminance_plus_forte_par_beau_temps() {
     let r = ReglagesEmbruns::default();
-    let clair = luminance_embruns(&PresetMeteo::Clair.etat(), &r, Some(100_000.0));
-    let tempete = luminance_embruns(&PresetMeteo::Tempete.etat(), &r, Some(100_000.0));
+    let clair = luminance_embruns(&PresetMeteo::Clair.etat(), &r, Some(100_000.0), None);
+    let tempete = luminance_embruns(&PresetMeteo::Tempete.etat(), &r, Some(100_000.0), None);
     assert!(clair > tempete && tempete > 0.0);
-    assert!(luminance_embruns(&PresetMeteo::Tempete.etat(), &r, Some(f32::NAN)).is_finite());
+    assert!(luminance_embruns(&PresetMeteo::Tempete.etat(), &r, Some(f32::NAN), None).is_finite());
+}
+
+/// C-2026-12-18-E5 : la nuit (lune 5,6 lux, part du ciel de jour < 1e-4), les embruns ne gardent pas la lumière
+/// du jour : moins de 1 cd/m² (avant : ≈ 7 000 cd/m², blancs sous une exposition de nuit).
+#[test]
+fn embruns_sombres_la_nuit() {
+    let r = ReglagesEmbruns::default();
+    let nuit = luminance_embruns(&PresetMeteo::Clair.etat(), &r, Some(5.6), Some(5e-5));
+    assert!(nuit < 1.0, "{nuit}");
+    let jour = luminance_embruns(&PresetMeteo::Clair.etat(), &r, Some(100_000.0), Some(1.0));
+    assert_eq!(
+        jour,
+        luminance_embruns(&PresetMeteo::Clair.etat(), &r, Some(100_000.0), None)
+    );
 }
 
 #[test]

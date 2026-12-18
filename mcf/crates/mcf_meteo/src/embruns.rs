@@ -505,16 +505,24 @@ fn creer_embruns(
 
 /// Luminance (cd/m²) des gouttelettes : elles diffusent la lumière du ciel, plus une part du soleil direct quand
 /// les nuages le laissent passer (une bouffée est à moitié transparente). `eclairement` : éclairement (lux) de la
-/// lumière directionnelle la plus forte, s'il y en a une. Ordres de grandeur du ciel : 5 000 lux sous une
-/// couverture totale, 25 000 lux par ciel dégagé.
-pub fn luminance_embruns(meteo: &EtatMeteo, reglages: &ReglagesEmbruns, eclairement: Option<f32>) -> f32 {
+/// lumière directionnelle la plus forte, s'il y en a une, éteinte sous l'horizon
+/// ([`crate::lumiere_ciel::eclairement_astres`]). Ordres de grandeur du ciel de plein jour : 5 000 lux sous une
+/// couverture totale, 25 000 lux par ciel dégagé, × `part_ciel` ([`crate::lumiere_ciel::part_ciel_de_jour`], 1 si
+/// `None`) : la nuit, presque rien (C-2026-12-18-E5 : avant, les embruns gardaient la lumière du jour la nuit).
+pub fn luminance_embruns(
+    meteo: &EtatMeteo,
+    reglages: &ReglagesEmbruns,
+    eclairement: Option<f32>,
+    part_ciel: Option<f32>,
+) -> f32 {
     let soleil = meteo.intensite_soleil.clamp(0.0, 1.0);
     let degage = 1.0 - meteo.couverture_nuageuse.clamp(0.0, 1.0);
     let e = eclairement
         .filter(|e| e.is_finite())
         .unwrap_or(100_000.0)
         .max(0.0);
-    let ciel = 5_000.0 + 20_000.0 * degage;
+    let part = part_ciel.filter(|p| p.is_finite()).unwrap_or(1.0).clamp(0.0, 1.0);
+    let ciel = (5_000.0 + 20_000.0 * degage) * part;
     let direct = e * soleil * degage * ops::sqrt(degage);
     reglages.albedo.clamp(0.0, 1.0) * (ciel + 0.3 * direct) / std::f32::consts::PI
 }
@@ -532,7 +540,7 @@ fn mettre_a_jour_embruns(
         (&GlobalTransform, Has<EmbrunsVagues>),
         Or<(With<EmbrunsVagues>, With<crate::CameraMeteo>)>,
     >,
-    lumieres: Query<&DirectionalLight>,
+    lumieres: Query<(&DirectionalLight, &GlobalTransform)>,
     porteur: Option<Res<PorteurEmbruns>>,
     mut embruns: ResMut<Embruns>,
     mut maillages: ResMut<Assets<Mesh>>,
@@ -566,9 +574,10 @@ fn mettre_a_jour_embruns(
         maillage.insert_attribute(Mesh::ATTRIBUTE_UV_0, coins);
         maillage.insert_attribute(Mesh::ATTRIBUTE_COLOR, donnees);
     }
-    let eclairement = lumieres.iter().map(|l| l.illuminance).reduce(f32::max);
+    let eclairement = crate::lumiere_ciel::eclairement_astres(lumieres.iter());
+    let part_ciel = crate::lumiere_ciel::part_ciel_de_jour(lumieres.iter());
     let uniformes = UniformesEmbruns {
-        couleur: Vec3::splat(luminance_embruns(&meteo, &reglages, eclairement)),
+        couleur: Vec3::splat(luminance_embruns(&meteo, &reglages, eclairement, part_ciel)),
         opacite: reglages.opacite.clamp(0.0, 1.0),
     };
     if materiaux

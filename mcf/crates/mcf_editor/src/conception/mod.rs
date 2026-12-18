@@ -28,6 +28,7 @@ mod fichiers;
 mod fondations;
 mod gizmo;
 mod heure;
+mod lampes;
 mod marqueurs;
 mod mesure;
 #[cfg(feature = "mesures")]

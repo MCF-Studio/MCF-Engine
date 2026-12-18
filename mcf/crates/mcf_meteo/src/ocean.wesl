@@ -45,6 +45,7 @@ struct ExtensionOcean {
     bord: vec4<f32>,        // vagues de bord : amplitude, longueur d'onde, jet de rive, pulsation
     couleur_fond: vec4<f32>,
     amplitude_mer_du_vent: f32, // amplitude crête de la mer du vent (cascades FFT, m)
+    reflet_ambiant: f32, // part de la lumière ambiante reflétée : 1 le jour, faible la nuit (`ocean::reflet_ambiant`)
 };
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> ocean: ExtensionOcean;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var deplacement_fft: texture_2d_array<f32>;
@@ -595,6 +596,10 @@ fn fragment(
     n = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), saturate(distance / 12000.0)));
     pbr_input.N = n;
     pbr_input.world_normal = n;
+    // La nuit, l'eau ne reflète presque pas la lumière ambiante « nuit lisible » (sinon, en incidence rasante, une
+    // bande bleu-gris sous un ciel noir) : seulement la lune, lumière directe (C-2026-12-18-E5). Chez Bevy, cette
+    // occlusion règle l'ambiante (diffuse et spéculaire) et la part diffuse de la carte d'environnement.
+    pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * ocean.reflet_ambiant;
 
     // Rugosité : un peu plus forte au loin et par vent fort.
     // Sous la pluie, des milliers d'impacts dépolissent la surface : la mer devient plus mate.

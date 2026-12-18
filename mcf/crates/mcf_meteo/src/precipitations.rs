@@ -225,7 +225,8 @@ fn creer_precipitations(
 }
 
 /// Luminance (cd/m²) des gouttes et des flocons. `eclairement` : éclairement (lux) de la lumière directionnelle
-/// la plus forte de la scène, s'il y en a une.
+/// la plus forte de la scène, s'il y en a une, éteinte sous l'horizon
+/// ([`crate::lumiere_ciel::eclairement_astres`]).
 pub fn luminance_precipitations(
     meteo: &EtatMeteo,
     reglages: &ReglagesPrecipitations,
@@ -311,12 +312,13 @@ pub(crate) fn mettre_a_jour_precipitations(
     porteurs: Query<&MeshMaterial3d<MateriauPrecipitations>>,
     mut materiaux: ResMut<Assets<MateriauPrecipitations>>,
     carte: Option<Res<CarteAbris>>,
-    lumieres: Query<&DirectionalLight>,
+    lumieres: Query<(&DirectionalLight, &GlobalTransform)>,
 ) {
     // Vent mesuré à la caméra météo (la pluie l'entoure), voir `CameraMeteo`.
     let centre = crate::centre_meteo(&cameras);
     let vent_local = champ.echantillonner(&meteo, centre).vitesse;
-    let eclairement = lumieres.iter().map(|l| l.illuminance).reduce(f32::max);
+    // Éteint sous l'horizon : la nuit, la lune, pas le soleil couché (C-2026-12-18-E5).
+    let eclairement = crate::lumiere_ciel::eclairement_astres(lumieres.iter());
     let u0 = calculer_uniformes(&meteo, vent_local, &reglages, eclairement, Vec3::ZERO, 0.0);
     etat.avancer(vent_local, u0.boite, temps.delta_secs());
 

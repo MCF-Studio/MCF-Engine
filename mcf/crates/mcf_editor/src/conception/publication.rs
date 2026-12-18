@@ -377,28 +377,93 @@ pub fn completer_catalogue(
     editeur: &mcf_carte::bibliotheque::Bibliotheque,
     modeles: &BTreeSet<String>,
 ) -> Result<PlantesPubliees, Vec<String>> {
+    completer_catalogue_avec(jeu, editeur, modeles, &AJOUT_PLANTES)
+}
+
+/// Section « Décor publié » du catalogue du jeu : `(id, nom, icône)`.
+const SECTION_DECOR: (&str, &str, &str) = ("decor_publie", "Décor publié", "🪑");
+/// Famille où l'éditeur ajoute les modèles de décor publiés.
+const FAMILLE_DECOR_PUBLIEE: (&str, &str) = ("rtl_decor_publie", "Décor publié par l'éditeur");
+
+/// Genre de modèles ajoutés au catalogue du jeu par la publication.
+struct GenreAjout {
+    /// Nom dans les messages (« plante », « modèle de décor »).
+    nom: &'static str,
+    /// « absente » ou « absent », accordé à `nom`.
+    absent: &'static str,
+    /// Dossier obligatoire du fichier (relatif à la bibliothèque), `None` : tout chemin sûr de la bibliothèque.
+    dossier: Option<&'static str>,
+    /// Section du catalogue du jeu `(id, nom, icône)`.
+    section: (&'static str, &'static str, &'static str),
+    /// Famille du catalogue du jeu `(id, nom)`.
+    famille: (&'static str, &'static str),
+}
+
+const AJOUT_PLANTES: GenreAjout = GenreAjout {
+    nom: "plante",
+    absent: "absente",
+    dossier: Some(DOSSIER_PLANTES),
+    section: SECTION_NATURE,
+    famille: FAMILLE_PUBLIEE,
+};
+
+const AJOUT_DECOR: GenreAjout = GenreAjout {
+    nom: "modèle de décor",
+    absent: "absent",
+    dossier: None,
+    section: SECTION_DECOR,
+    famille: FAMILLE_DECOR_PUBLIEE,
+};
+
+/// Complète le catalogue du jeu avec les modèles de décor `modeles` de la carte pris dans le catalogue validé de
+/// l'éditeur (C-2026-12-18-E5 : l'export refusait « hospital_cross », la croix d'hôpital, présente dans
+/// l'éditeur mais pas dans le catalogue du jeu, 72 modèles contre 1 326). Mêmes refus que
+/// [`completer_catalogue`] : modèle absent de l'éditeur, chemin non sûr, même identifiant avec un autre fichier dans
+/// le jeu, catalogue final invalide. Le catalogue du jeu n'est modifié qu'en cas de succès.
+pub fn completer_catalogue_decor(
+    jeu: &mut mcf_carte::bibliotheque::Bibliotheque,
+    editeur: &mcf_carte::bibliotheque::Bibliotheque,
+    modeles: &BTreeSet<String>,
+) -> Result<PlantesPubliees, Vec<String>> {
+    completer_catalogue_avec(jeu, editeur, modeles, &AJOUT_DECOR)
+}
+
+fn completer_catalogue_avec(
+    jeu: &mut mcf_carte::bibliotheque::Bibliotheque,
+    editeur: &mcf_carte::bibliotheque::Bibliotheque,
+    modeles: &BTreeSet<String>,
+    genre: &GenreAjout,
+) -> Result<PlantesPubliees, Vec<String>> {
     use mcf_carte::bibliotheque::{FamilleObjets, Section, chemin_sur};
     let mut erreurs = Vec::new();
     let mut resultat = PlantesPubliees::default();
     let mut nouveaux = Vec::new();
-    let prefixe = format!("{DOSSIER_PLANTES}/");
+    let nom = genre.nom;
+    let prefixe = genre.dossier.map(|d| format!("{d}/"));
     for m in modeles {
         let Some(o) = editeur.chercher_id(m) else {
-            erreurs.push(format!("plante « {m} » absente de la bibliothèque de l'éditeur"));
+            erreurs.push(format!(
+                "{nom} « {m} » {} de la bibliothèque de l'éditeur",
+                genre.absent
+            ));
             continue;
         };
-        if !o.fichier.starts_with(&prefixe) || !chemin_sur(&o.fichier) {
-            erreurs.push(format!(
-                "plante « {m} » : fichier « {} » hors de {DOSSIER_PLANTES}/ ou chemin refusé",
-                o.fichier
-            ));
+        let dans_le_dossier = prefixe.as_ref().is_none_or(|p| o.fichier.starts_with(p.as_str()));
+        if !dans_le_dossier || !chemin_sur(&o.fichier) {
+            erreurs.push(match genre.dossier {
+                Some(d) => format!(
+                    "{nom} « {m} » : fichier « {} » hors de {d}/ ou chemin refusé",
+                    o.fichier
+                ),
+                None => format!("{nom} « {m} » : fichier « {} » : chemin refusé", o.fichier),
+            });
             continue;
         }
         match jeu.chercher_id(m) {
             Some(j) if j.fichier == o.fichier => {}
             Some(j) => {
                 erreurs.push(format!(
-                    "plante « {m} » : le jeu a déjà cet identifiant avec un autre fichier (« {} »)",
+                    "{nom} « {m} » : le jeu a déjà cet identifiant avec un autre fichier (« {} »)",
                     j.fichier
                 ));
                 continue;
@@ -414,7 +479,7 @@ pub fn completer_catalogue(
         return Ok(resultat);
     }
     let mut complete = jeu.clone();
-    let (sid, snom, sicone) = SECTION_NATURE;
+    let (sid, snom, sicone) = genre.section;
     let s = match complete.sections.iter().position(|s| s.id == sid) {
         Some(i) => i,
         None => {
@@ -428,7 +493,7 @@ pub fn completer_catalogue(
         }
     };
     let familles = &mut complete.sections[s].familles;
-    let (fid, fnom) = FAMILLE_PUBLIEE;
+    let (fid, fnom) = genre.famille;
     let f = match familles.iter().position(|f| f.id == fid) {
         Some(i) => i,
         None => {
@@ -742,6 +807,8 @@ pub struct Rapport {
     pub empreinte: Option<(String, u64, u64)>,
     /// Plantes de la végétation : ajoutées au catalogue du jeu (dans le worktree), modèles utilisés.
     pub plantes: PlantesPubliees,
+    /// Modèles de décor ajoutés au catalogue du jeu (dans le worktree), pris dans le catalogue de l'éditeur.
+    pub decor_ajoute: Vec<String>,
     /// Fichiers que la carte utilise (plantes et leurs LOD, modèles des fiches de bâtiments et du décor avec leurs
     /// fichiers externes, textures des blocs), copiés hors git dans `assets` du jeu au moment de publier.
     pub livraison: Vec<Livre>,
@@ -785,6 +852,17 @@ impl Rapport {
                 FAMILLE_PUBLIEE.0,
             ));
             for a in &self.plantes.ajoutees {
+                t.push_str(&format!("- {a}\n"));
+            }
+            t.push('\n');
+        }
+        if !self.decor_ajoute.is_empty() {
+            t.push_str(&format!(
+                "Décor : {} modèle(s) ajouté(s) au catalogue (famille `{}`), pris dans le catalogue de l'éditeur :\n",
+                self.decor_ajoute.len(),
+                FAMILLE_DECOR_PUBLIEE.0,
+            ));
+            for a in &self.decor_ajoute {
                 t.push_str(&format!("- {a}\n"));
             }
             t.push('\n');
@@ -970,6 +1048,11 @@ fn preparer(source: &Path, depot: &Path, etape: &dyn Fn(&str)) -> Result<Rapport
             if let Err(mut e) = preparer_plantes(&c, &assets, depot, &mut rapport, &mut livraison) {
                 rapport.erreurs.append(&mut e);
             }
+            etape("Décor (catalogue du jeu)…");
+            match preparer_decor(&c, &assets) {
+                Ok(ajoutes) => rapport.decor_ajoute = ajoutes,
+                Err(mut e) => rapport.erreurs.append(&mut e),
+            }
             etape("Fichiers utilisés par la carte (bâtiments, décor, textures)…");
             preparer_livraison(
                 &c,
@@ -1002,6 +1085,36 @@ fn preparer(source: &Path, depot: &Path, etape: &dyn Fn(&str)) -> Result<Rapport
     }
     rapport.ecarts = ecarts(&ancienne, &nouvelle);
     Ok(rapport)
+}
+
+/// Modèles de décor de `carte` absents du catalogue du jeu : ajoutés depuis le catalogue de l'éditeur
+/// ([`completer_catalogue_decor`]) dans `<assets>/bibliotheque.json` du worktree (écrit seulement si un modèle
+/// manque). Leurs fichiers sont livrés ensuite par [`preparer_livraison`]. Rend les identifiants ajoutés.
+fn preparer_decor(carte: &Carte, assets: &Path) -> Result<Vec<String>, Vec<String>> {
+    let modeles: BTreeSet<String> = carte.decor.values().map(|o| o.modele.clone()).collect();
+    if modeles.is_empty() {
+        return Ok(Vec::new());
+    }
+    let chemin = assets.join("bibliotheque.json");
+    let texte = std::fs::read_to_string(&chemin).map_err(|e| vec![format!("{} : {e}", chemin.display())])?;
+    let mut jeu = mcf_carte::bibliotheque::Bibliotheque::depuis_json(&texte)
+        .map_err(|e| vec![format!("catalogue du jeu : {e}")])?;
+    // Rien à ajouter : l'éditeur n'est pas lu.
+    if modeles.iter().all(|m| jeu.chercher_id(m).is_some()) {
+        return Ok(Vec::new());
+    }
+    let editeur = super::bibliotheque::charger(&super::bibliotheque::racine_assets());
+    let Some(editeur) = editeur.biblio else {
+        return Err(vec![format!(
+            "bibliothèque de l'éditeur illisible : {}",
+            editeur.erreur.unwrap_or_default()
+        )]);
+    };
+    let decor = completer_catalogue_decor(&mut jeu, &editeur, &modeles)?;
+    if !decor.ajoutees.is_empty() {
+        std::fs::write(&chemin, jeu.vers_json()).map_err(|e| vec![format!("{} : {e}", chemin.display())])?;
+    }
+    Ok(decor.ajoutees)
 }
 
 /// Plantes de la végétation de `carte` : complète `<assets>/bibliotheque.json` du worktree (écrit seulement si une
@@ -1567,6 +1680,53 @@ mod tests {
 
     fn ids(v: &[&str]) -> BTreeSet<String> {
         v.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// C-2026-12-18-E5 : un modèle de décor de la carte absent du catalogue du jeu (la croix d'hôpital
+    /// `hospital_cross` d'Aroun) est pris dans le catalogue de l'éditeur ; la validation reste entière.
+    #[test]
+    fn decor_ajoute_au_catalogue_du_jeu() {
+        let croix = "props/04_Terrasses_Commerces_Habitation/ShopSigns/HospitalCross.glb";
+        let banc = "props/03_Mobilier_Urbain/Banc.glb";
+        let editeur = catalogue(&[("hospital_cross", croix), ("banc", banc)]);
+        let mut jeu = catalogue(&[("banc", banc)]);
+        let avant = jeu.clone();
+        // Déjà présent : rien à ajouter.
+        let d = completer_catalogue_decor(&mut jeu, &editeur, &ids(&["banc"])).expect("décor");
+        assert!(d.ajoutees.is_empty());
+        assert_eq!(jeu, avant);
+        // Absent du jeu : ajouté dans la famille du décor publié, hors du dossier des plantes.
+        let d =
+            completer_catalogue_decor(&mut jeu, &editeur, &ids(&["banc", "hospital_cross"])).expect("décor");
+        assert_eq!(d.ajoutees, vec!["hospital_cross".to_owned()]);
+        assert_eq!(jeu.chercher_id("hospital_cross").expect("ajouté").fichier, croix);
+        let section = jeu
+            .sections
+            .iter()
+            .find(|s| s.id == SECTION_DECOR.0)
+            .expect("section");
+        assert!(
+            section
+                .familles
+                .iter()
+                .any(|f| f.id == FAMILLE_DECOR_PUBLIEE.0 && f.objets.len() == 1)
+        );
+        // Refus gardés : modèle inconnu de l'éditeur, même identifiant avec un autre fichier dans le jeu ; le
+        // catalogue du jeu ne change pas.
+        let mut jeu = catalogue(&[("banc", "props/autre/Banc.glb")]);
+        let avant = jeu.clone();
+        let e = completer_catalogue_decor(&mut jeu, &editeur, &ids(&["banc", "inconnu"])).expect_err("refus");
+        assert!(
+            e.iter()
+                .any(|m| m.contains("inconnu") && m.contains("absent de la bibliothèque")),
+            "{e:?}"
+        );
+        assert!(
+            e.iter()
+                .any(|m| m.contains("banc") && m.contains("autre fichier")),
+            "{e:?}"
+        );
+        assert_eq!(jeu, avant);
     }
 
     #[test]

@@ -305,7 +305,7 @@ fn mettre_a_jour_eclaboussures(
     reglages: Res<ReglagesEclaboussures>,
     reglages_pluie: Res<ReglagesPrecipitations>,
     etat: Res<EtatPrecipitations>,
-    lumieres: Query<&DirectionalLight>,
+    lumieres: Query<(&DirectionalLight, &GlobalTransform)>,
     porteur: Option<Res<PorteurEclaboussures>>,
     porteurs: Query<&MeshMaterial3d<MateriauEclaboussures>>,
     mut materiaux: ResMut<Assets<MateriauEclaboussures>>,
@@ -322,7 +322,8 @@ fn mettre_a_jour_eclaboussures(
     let Some(porteur) = porteur.and_then(|p| porteurs.get(p.0).ok()) else {
         return;
     };
-    let eclairement = lumieres.iter().map(|l| l.illuminance).reduce(f32::max);
+    // Éteint sous l'horizon : la nuit, la lune, pas le soleil couché (C-2026-12-18-E5).
+    let eclairement = crate::lumiere_ciel::eclairement_astres(lumieres.iter());
     let uniformes = UniformesEclaboussures {
         couleur: Vec3::splat(luminance_precipitations(&meteo, &reglages_pluie, eclairement)),
         luminosite: reglages.luminosite.max(0.0),

@@ -38,8 +38,12 @@ use crate::rivage::{
 pub type MateriauOcean = ExtendedMaterial<StandardMaterial, ExtensionOcean>;
 
 /// Luminance minimale de l'écume (cd/m²) : un blanc d'albédo 0,9 éclairé par le ciel seul, de 5 000 lux sous
-/// couverture totale à 25 000 lux par ciel dégagé (mêmes valeurs que les embruns).
-pub fn lueur_ecume(etat: &EtatMeteo) -> f32 {
+/// couverture totale à 25 000 lux par ciel dégagé (mêmes valeurs que les embruns), × `part_ciel`, la part de la
+/// lumière d'un ciel de plein jour ([`crate::lumiere_ciel::part_ciel_de_jour`], 1 si `None`). C-2026-12-18-E5 :
+/// sans ce facteur, la nuit, l'écume gardait sa luminance de jour (≈ 10 700 cd/m²) multipliée par l'exposition de
+/// nuit : un champ de points blancs sur toute la mer.
+pub fn lueur_ecume(etat: &EtatMeteo, part_ciel: Option<f32>) -> f32 {
+    let part = part_ciel.filter(|p| p.is_finite()).unwrap_or(1.0).clamp(0.0, 1.0);
     let couverture = etat.couverture_nuageuse;
     let degage = if couverture.is_finite() {
         1.0 - couverture.clamp(0.0, 1.0)
@@ -47,8 +51,23 @@ pub fn lueur_ecume(etat: &EtatMeteo) -> f32 {
         0.0
     };
     // × 1,5, réglé à l'œil : à 1,0 l'écume restait gris-lilas sous la pluie (l'horizon clair éclaire aussi).
-    1.5 * 0.9 * (5_000.0 + 20_000.0 * degage) / std::f32::consts::PI
+    1.5 * 0.9 * (5_000.0 + 20_000.0 * degage) / std::f32::consts::PI * part
 }
+
+/// Part de la lumière ambiante que l'eau reflète, dans [[`REFLET_AMBIANT_NUIT`], 1] : 1 le jour, la nuit
+/// [`REFLET_AMBIANT_NUIT`]. C-2026-12-18-E5 : la lumière ambiante « nuit lisible » (2,5 cd/m², bleutée) éclaire
+/// toutes les directions ; en incidence rasante, l'eau la reflète presque entière, alors que le ciel dessiné est
+/// noir : au large, une bande bleu-gris, avec une ligne dure contre le ciel. La nuit, l'eau reflète la lune
+/// (lumière directe) et presque rien d'autre.
+pub fn reflet_ambiant(part_ciel: Option<f32>) -> f32 {
+    let part = part_ciel.filter(|p| p.is_finite()).unwrap_or(1.0).clamp(0.0, 1.0);
+    // Pleine valeur dès que le soleil passe ≈ 1° (part 0,03), éteinte au coucher (part 0,02 à 0°).
+    let t = ((part - 0.002) / (0.03 - 0.002)).clamp(0.0, 1.0);
+    REFLET_AMBIANT_NUIT + (1.0 - REFLET_AMBIANT_NUIT) * t * t * (3.0 - 2.0 * t)
+}
+
+/// Part de la lumière ambiante reflétée par l'eau la nuit (voir [`reflet_ambiant`]).
+pub const REFLET_AMBIANT_NUIT: f32 = 0.08;
 
 /// Réglages du maillage et de l'aspect.
 #[derive(Resource, Reflect, Debug, Clone, PartialEq)]
@@ -114,6 +133,8 @@ pub struct UniformesOcean {
     couleur_fond: Vec4,
     /// Amplitude crête de la mer du vent (cascades FFT, m), pour la limiter en eau peu profonde.
     amplitude_mer_du_vent: f32,
+    /// Part de la lumière ambiante reflétée par l'eau, voir [`reflet_ambiant`].
+    reflet_ambiant: f32,
 }
 
 /// Extension océan du `StandardMaterial`.
@@ -410,6 +431,7 @@ pub fn calculer_uniformes(
     fft: &ReglagesFft,
     carte: &CarteRivage,
     rivage: &ParametresRivage,
+    part_ciel: Option<f32>,
 ) -> UniformesOcean {
     let grille = carte
         .grille()
@@ -433,11 +455,12 @@ pub fn calculer_uniformes(
         lod_proche: reglages.lod_proche,
         lod_loin: reglages.lod_loin,
         pluie: etat.pluie().clamp(0.0, 1.0),
-        lueur_ecume: lueur_ecume(etat),
+        lueur_ecume: lueur_ecume(etat, part_ciel),
         rivage: grille,
         bord: Vec4::new(b.amplitude, b.longueur, b.jet, b.omega),
         couleur_fond: Vec4::new(fond.red, fond.green, fond.blue, 1.0),
         amplitude_mer_du_vent: amplitude_mer_du_vent(ocean),
+        reflet_ambiant: reflet_ambiant(part_ciel),
     }
 }
 
@@ -451,8 +474,10 @@ fn mettre_a_jour_ocean(
     surfaces: Query<&MeshMaterial3d<MateriauOcean>, With<SurfaceOcean>>,
     mut materiaux: ResMut<Assets<MateriauOcean>>,
     sillages: Res<crate::sillages::SillagesEau>,
+    lumieres: Query<(&DirectionalLight, &GlobalTransform)>,
 ) {
-    let u = calculer_uniformes(&ocean, &etat, &reglages, &fft, &carte, &rivage);
+    let part_ciel = crate::lumiere_ciel::part_ciel_de_jour(lumieres.iter());
+    let u = calculer_uniformes(&ocean, &etat, &reglages, &fft, &carte, &rivage, part_ciel);
     for m in &surfaces {
         if let Some(mut mat) = materiaux.get_mut(&m.0) {
             mat.extension.uniformes = u;
@@ -522,6 +547,35 @@ fn envoyer_coques(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// C-2026-12-18-E5 : la nuit (soleil à −44,6°, capture d'Aroun), l'écume n'a plus sa luminance de jour et
+    /// l'eau ne reflète presque plus la lumière ambiante ; le jour et sans lumière, rien ne change.
+    #[test]
+    fn la_nuit_ecume_sombre_et_reflet_ambiant_faible() {
+        let clair = crate::etat::PresetMeteo::Clair.etat();
+        let jour = lueur_ecume(&clair, None);
+        assert!(jour > 5_000.0, "{jour}");
+        assert_eq!(lueur_ecume(&clair, Some(1.0)), jour);
+        assert_eq!(lueur_ecume(&clair, Some(f32::NAN)), jour);
+        // Nuit : la lune seule (5,6 lux, part du ciel < 1e-4) ; sous une exposition de nuit (EV 3), l'écume ne
+        // dépasse pas 0,1 en valeur linéaire avant le tonemapping (avant : ≈ 1 100).
+        let nuit = lueur_ecume(&clair, Some(5e-5));
+        let exposition_ev3 = 1.0 / (1.2 * 8.0);
+        assert!(nuit * exposition_ev3 < 0.1, "{nuit}");
+        assert_eq!(reflet_ambiant(Some(0.0)), REFLET_AMBIANT_NUIT);
+        assert_eq!(reflet_ambiant(Some(5e-5)), REFLET_AMBIANT_NUIT);
+        assert_eq!(reflet_ambiant(Some(0.5)), 1.0);
+        assert_eq!(reflet_ambiant(None), 1.0);
+        let mut avant = 0.0;
+        for k in 0..=100 {
+            let r = reflet_ambiant(Some(k as f32 * 0.001));
+            assert!(
+                r >= avant && (REFLET_AMBIANT_NUIT..=1.0).contains(&r),
+                "{k} : {r}"
+            );
+            avant = r;
+        }
+    }
 
     /// La grille est dans la dernière ligne de l'image, pas dans les uniformes du matériau météo (E3).
     #[test]

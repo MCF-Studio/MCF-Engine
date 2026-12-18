@@ -2418,6 +2418,63 @@ mod tests {
         assert!(attendre(&mut app, &|b| b.couches.iter().all(|c| c.chunks == 0)));
     }
 
+    /// C-2026-12-18-E5 : un coup de gomme dans des chunks déjà affichés, l'œil immobile, se voit sans regarder
+    /// ailleurs : après le coup, les plantes vivantes sont celles d'une carte chargée d'un coup avec la gomme.
+    #[test]
+    fn gomme_visible_sans_bouger_l_oeil() {
+        let monter = |inst: Instantane| {
+            let mut app = App::new();
+            app.add_plugins((
+                MinimalPlugins,
+                bevy::asset::AssetPlugin::default(),
+                McfNaturePlugin,
+            ));
+            app.finish();
+            app.cleanup();
+            app.world_mut()
+                .resource_mut::<SourceNature>()
+                .remplacer(Some(inst));
+            app.world_mut().spawn((Transform::default(), OeilNature));
+            app
+        };
+        let calme = |b: &BilanNature| b.taches == 0 && b.prets == 0 && b.couches.iter().all(|c| c.file == 0);
+        let attendre_calme = |app: &mut App| -> [usize; 3] {
+            // Deux images calmes de suite : un rafraîchissement peut relancer des tâches.
+            let mut calmes = 0;
+            for _ in 0..3_000 {
+                app.update();
+                let b = app.world().resource::<NatureFlux>().bilan();
+                calmes = if calme(&b) { calmes + 1 } else { 0 };
+                if calmes >= 3 {
+                    return b.couches.map(|c| c.instances);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            panic!("streaming jamais calme");
+        };
+        let gommee = || {
+            let mut inst = instantane_essai();
+            for b in inst.vegetation.biomes.values_mut() {
+                let _ = b.densite.peindre([0.0, 0.0], 30.0, 1.0, true);
+            }
+            inst.vegetation.biomes.retain(|_, b| !b.densite.is_empty());
+            inst
+        };
+        let mut app = monter(instantane_essai());
+        let avant = attendre_calme(&mut app);
+        assert!(avant.iter().sum::<usize>() > 0, "{avant:?}");
+        app.world_mut()
+            .resource_mut::<SourceNature>()
+            .retoucher(Some(gommee()), vec![([0.0, 0.0], 30.0)]);
+        let apres = attendre_calme(&mut app);
+        let attendu = attendre_calme(&mut monter(gommee()));
+        assert!(
+            apres.iter().sum::<usize>() < avant.iter().sum::<usize>(),
+            "{avant:?} → {apres:?}"
+        );
+        assert_eq!(apres, attendu, "la gomme ne se voit pas sans bouger l'œil");
+    }
+
     #[test]
     fn retouches_cumulees() {
         let mut s = SourceNature::default();

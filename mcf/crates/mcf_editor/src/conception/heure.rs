@@ -20,7 +20,7 @@
 use bevy::{camera::Exposure, camera::visibility::RenderLayers, light::CascadeShadowConfig, prelude::*};
 use bevy_egui::egui;
 use mcf_ambiance::cycle::{
-    EtatCycle, HeureDuMonde, ReglagesCycle,
+    EtatCycle, HeureDuMonde, ReglagesCycle, calculer,
     etoiles::EtoilesDuCycle,
     lever_coucher,
     lumiere::{PointEtalonnage, ReglagesEtalonnage, ReglagesLumiereCycle},
@@ -347,6 +347,53 @@ fn libelle_phase(phase: f32) -> &'static str {
     }
 }
 
+/// Part éclairée du disque sous laquelle la lune ne se voit pas à l'œil dans le ciel du jeu (fin croissant).
+const LUNE_ECLAIREE_MIN: f32 = 0.05;
+
+/// Ligne « Lune visible » du panneau (C-2026-12-18-E5) : la lune suit le vrai ciel. Le curseur « Jour » change la
+/// date mais pas l'année : une date a donc toujours la même phase (le 21 juin, nuit de nouvelle lune), et la lune
+/// est souvent sous l'horizon la nuit. La ligne dit pourquoi elle ne se voit pas, et quand elle se lève.
+pub fn libelle_lune_visible(h: HeureDuMonde, reglages: &ReglagesCycle, e: &EtatCycle) -> String {
+    if e.eclairement_lune < LUNE_ECLAIREE_MIN {
+        return format!(
+            "non : nouvelle lune ({:.0} % éclairée)",
+            e.eclairement_lune * 100.0
+        );
+    }
+    if e.lune.hauteur_deg < 0.0 {
+        return match prochain_lever_lune(h, reglages) {
+            Some(lever) if lever.jour == h.normalisee().jour => {
+                format!("non : sous l'horizon, lever à {}", libelle_heure(lever.heure))
+            }
+            Some(lever) => format!(
+                "non : sous l'horizon, lever demain à {}",
+                libelle_heure(lever.heure)
+            ),
+            None => "non : sous l'horizon".into(),
+        };
+    }
+    if e.soleil.hauteur_deg > 0.0 {
+        return "levée, mais cachée par le ciel de jour".into();
+    }
+    "oui".into()
+}
+
+/// Heure du prochain lever de la lune dans les 26 h qui suivent `h` (pas de 5 min). `None` : pas de lever.
+pub fn prochain_lever_lune(h: HeureDuMonde, reglages: &ReglagesCycle) -> Option<HeureDuMonde> {
+    const PAS_H: f64 = 5.0 / 60.0;
+    let mut t = h.normalisee();
+    let mut levee = calculer(&t, reglages).lune.hauteur_deg >= 0.0;
+    for _ in 0..(26 * 12) {
+        t.avancer(PAS_H);
+        let maintenant = calculer(&t, reglages).lune.hauteur_deg >= 0.0;
+        if maintenant && !levee {
+            return Some(t);
+        }
+        levee = maintenant;
+    }
+    None
+}
+
 /// Section « Heure du jour » de la fenêtre Météo.
 pub fn section(
     ui: &mut egui::Ui,
@@ -452,9 +499,10 @@ pub fn section(
             "Lune",
             format!("{:+.1}° · {}", e.lune.hauteur_deg, libelle_phase(e.phase_lune)),
         ));
+        lignes.push(("Lune visible", libelle_lune_visible(h, reglages, e)));
     }
     lignes.push((
-        "Lever, coucher",
+        "Soleil : lever, coucher",
         match lever_coucher(h.jour, reglages) {
             Some((lever, coucher)) => format!("{} · {}", libelle_heure(lever), libelle_heure(coucher)),
             None => "soleil toujours levé ou toujours couché".into(),
@@ -475,6 +523,61 @@ pub fn section(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// C-2026-12-18-E5 : la ligne « Lune visible » dit pourquoi la lune ne se voit pas. Réglages par défaut
+    /// (Toulouse, phase 0 au jour 0).
+    #[test]
+    fn lune_visible_dit_pourquoi() {
+        let r = ReglagesCycle::default();
+        let ligne = |jour: u32, heure: f32| {
+            let h = HeureDuMonde { jour, heure };
+            libelle_lune_visible(h, &r, &calculer(&h, &r))
+        };
+        // Pleine lune vers le jour 162 (14,77 + 5 × 29,53) : haute à minuit, même en juin.
+        assert_eq!(ligne(162, 0.0), "oui");
+        // Nouvelle lune vers le jour 148 (5 × 29,53) : invisible.
+        assert!(
+            ligne(147, 23.0).starts_with("non : nouvelle lune"),
+            "{}",
+            ligne(147, 23.0)
+        );
+        // 21 juin, 23 h : dernier croissant, levé vers la fin de la nuit.
+        let juin = ligne(171, 23.0);
+        assert!(juin.starts_with("non : sous l'horizon, lever"), "{juin}");
+        // Midi, lune levée : cachée par le ciel de jour.
+        let h = (0..24 * 4)
+            .map(|k| HeureDuMonde {
+                jour: 162,
+                heure: k as f32 * 0.25,
+            })
+            .find(|h| {
+                let e = calculer(h, &r);
+                e.lune.hauteur_deg > 5.0 && e.soleil.hauteur_deg > 5.0
+            });
+        if let Some(h) = h {
+            assert_eq!(
+                libelle_lune_visible(h, &r, &calculer(&h, &r)),
+                "levée, mais cachée par le ciel de jour"
+            );
+        }
+    }
+
+    /// Le lever trouvé est bien un passage de l'horizon (sous l'horizon 5 min avant, levée à l'heure dite).
+    #[test]
+    fn prochain_lever_de_la_lune() {
+        let r = ReglagesCycle::default();
+        let h = HeureDuMonde {
+            jour: 171,
+            heure: 23.0,
+        };
+        let lever = prochain_lever_lune(h, &r).expect("lever dans les 26 h");
+        assert!(calculer(&lever, &r).lune.hauteur_deg >= 0.0);
+        let mut avant = lever;
+        avant.avancer(-5.0 / 60.0);
+        assert!(calculer(&avant, &r).lune.hauteur_deg < 0.0);
+        let ecart = (f64::from(lever.jour) * 24.0 + f64::from(lever.heure)) - (171.0 * 24.0 + 23.0);
+        assert!((0.0..=26.0).contains(&ecart), "{ecart}");
+    }
 
     #[test]
     fn etalonnage_lu_depuis_la_variable() {

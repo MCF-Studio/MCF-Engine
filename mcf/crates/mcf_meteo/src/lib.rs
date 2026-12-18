@@ -45,6 +45,8 @@ pub mod etat;
 pub mod gouttes;
 pub mod houle;
 #[cfg(feature = "rendu")]
+pub mod lumiere_ciel;
+#[cfg(feature = "rendu")]
 pub mod materiau_meteo;
 pub mod mer_du_vent;
 #[cfg(feature = "rendu")]

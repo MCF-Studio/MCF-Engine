@@ -276,6 +276,8 @@ fn synchroniser(
                     ))
                     .observe(preparer)
                     .id();
+                // Lampadaires : leurs lampes, en enfants (C-2026-12-18-E5).
+                super::lampes::poser(&mut commands, e, &o.modele, COUCHE_3D);
                 instances.0.insert(id, (e, o.modele.clone()));
             }
         }
