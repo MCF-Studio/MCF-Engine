@@ -4,7 +4,19 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-## 2026-12-18 (17 h 45) — E5 FAITE, exe d'Aroun = 88905abdd, E4 : captures à faire (À LIRE EN PREMIER)
+## 2026-12-18 (soir) — C-2026-12-18-E6 reçue ; E4 captures toujours en attente (À LIRE EN PREMIER)
+
+- **Consigne en cours : C-2026-12-18-E6** (Boss) : texte complet dans
+  `I:\Aa_MCF_Studio\orchestre\chef\consignes\C-2026-12-18-E6.md`. Commencer par le point 1 (crashs de l'éditeur :
+  gomme de la nature ou recherche dans la bibliothèque). Puis : gomme à affichage immédiat, déplacer un arbre posé
+  au pinceau, dessus de fondation non dessiné (`texture_manquante.png`), renommer la carte, Discord Rich Presence.
+- Aroun utilise l'éditeur : ne pas le fermer, ne pas remplacer l'exe sans signal de Boss.
+- **E4 (captures banque)** : pas faites. Créneau PC refusé pour le moment (Aroun, puis Game G3, puis Engine).
+  Décision de Boss : **pas de `--release`**, profil dev, `-j 4`, chiffres indicatifs. Commande :
+  `cargo run -p mcf_ambiance --example essai_banque -- --vue hall|coffres --mode avant|apres [--mesure --duree 20]`
+  (cible `I:\cargo-cibles\moteur-dev`, `--position -4000,0`, `MCF_CAPTURE=<png>`). Rien compilé dans cette session.
+
+## 2026-12-18 (17 h 45) — E5 FAITE, exe d'Aroun = 88905abdd, E4 : captures à faire
 
 - **E4 (code)** : commit **1f1bb8ab9** (exposition adaptative bornée par volumes, ombres des N lampes proches,
   exemple `mcf_ambiance/examples/essai_banque.rs`, profil dev `line-tables-only`, `tools/menage-cible.ps1`).
