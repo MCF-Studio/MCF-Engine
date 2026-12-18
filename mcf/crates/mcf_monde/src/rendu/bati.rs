@@ -34,15 +34,22 @@ use bevy::{
     render::render_resource::TextureFormat,
     world_serialization::WorldInstanceReady,
 };
+use mcf_carte::fondations::Assise;
 use mcf_carte::relief::Relief;
 use mcf_carte::{Batiment, Famille, Fiche, Id, ModelePose, ObjetDecor};
 use mcf_geo::{Maillage, P2, polygone};
 
 use crate::distances::{Categorie, Distances, FIN_DECOR_MAX_M, PIXELS_FIN_DEFAUT, bandes, fin_a_l_ecran};
+use crate::flux::{Flux, Index};
+use crate::fondations::{Jupe, escaliers_ext, passages, rampes_ext, socle};
 
+use super::fusion::{McfFusionPlugin, ModeleAFusionner};
 use super::lod_auto::{DemandeLod, McfLodAutoPlugin, ReglagesLod};
 use super::mipmaps_modeles::{DossiersModeles, McfMipmapsModelesPlugin};
-use super::{MondeCharge, TerrainRendu, TerrainSet, lin_f, mipmaps, recentrer, tangente, tangente_sol};
+use super::{
+    MondeCharge, TerrainRendu, TerrainSet, lin_f, mipmaps, recentrer, tangente, tangente_sol,
+    tangentes_par_uv,
+};
 
 /// Distance au-delà de laquelle un bâtiment modélisé laisse place à son bloc (m).
 pub const PORTEE_MODELE_M: f32 = Categorie::Batiment.distances().fin;
@@ -57,7 +64,8 @@ pub const PORTEE_BLOC_M: f32 = 4500.0;
 pub const FONDU_BLOC_M: f32 = 400.0;
 /// Côté des cases du bâti en blocs (m) : un maillage de toits et un de murs par case.
 pub const MORCEAU_BATI_M: f64 = 512.0;
-/// Case du chargement des modèles de bâtiments (m) : la liste est refaite quand l'œil en change.
+/// Case du chargement des modèles de bâtiments (m), ancien mécanisme : le jeu suit [`crate::flux`] depuis E3 (chunk
+/// de 128 m) ; gardée pour les hôtes qui la lisent.
 pub const PAS_ZONE_BATI_M: f32 = 200.0;
 /// Case du chargement des modèles du décor (m).
 pub const PAS_ZONE_DECOR_M: f32 = 100.0;
@@ -89,11 +97,23 @@ pub fn rotation_decor(o: &ObjetDecor) -> Quat {
 /// l'encombrement du modèle tombe sur le centre de l'empreinte, au sol plus le décalage vertical. `None` : bâtiment
 /// sans modèle.
 pub fn placement_batiment(fiche: &Fiche, b: &Batiment, sol: f64) -> Option<Transform> {
+    placement_batiment_dalle(fiche, b, sol + b.decalage_y_m)
+}
+
+/// Comme [`placement_batiment`], la dalle (sol du modèle, décalage vertical compris) étant à `dalle` : le `y0` de
+/// l'assise d'un bâtiment avec fondation ([`dalle_modele`]).
+pub fn placement_batiment_dalle(fiche: &Fiche, b: &Batiment, dalle: f64) -> Option<Transform> {
     let rot = rotation_modele(b.modele.as_ref()?);
     let c = b.centre();
     let decal = rot * Vec3::new(fiche.centre_m[0] as f32, 0.0, fiche.centre_m[1] as f32);
-    let ancre = Vec3::new(c[0] as f32, (sol + b.decalage_y_m) as f32, c[1] as f32);
+    let ancre = Vec3::new(c[0] as f32, dalle as f32, c[1] as f32);
     Some(Transform::from_translation(ancre - decal).with_rotation(rot))
+}
+
+/// Dalle d'un bâtiment modélisé (décalage vertical compris) : le `y0` de son assise s'il a une fondation, sinon le
+/// terrain sous le centre de l'empreinte. Même règle que les collisions (`collisions::Pose::de`).
+pub fn dalle_modele(b: &Batiment, assise: Option<&Assise>, terrain: &Relief) -> f64 {
+    assise.map_or_else(|| terrain.hauteur(b.centre()) + b.decalage_y_m, |a| a.y0)
 }
 
 /// `Transform` d'un objet du décor : posé au sol `sol` sous sa position, plus son décalage ; tourné et incliné autour
@@ -142,13 +162,27 @@ pub struct GeometrieBloc {
 /// Bloc d'un bâtiment (toit à plat et murs) posé sur `terrain` : pieds enterrés jusqu'au point le plus bas de
 /// l'empreinte, décalage vertical compris. `None` : empreinte de moins de 3 points.
 pub fn geometrie_bloc(b: &Batiment, terrain: &Relief) -> Option<GeometrieBloc> {
+    geometrie_bloc_assise(b, None, terrain)
+}
+
+/// Comme [`geometrie_bloc`] ; bâtiment avec fondation (`assise`) : sol au `y0` de l'assise, murs prolongés jusque
+/// sous le terrain final (même règle que les collisions, `collisions::triangles_bati`).
+pub fn geometrie_bloc_assise(
+    b: &Batiment,
+    assise: Option<&Assise>,
+    terrain: &Relief,
+) -> Option<GeometrieBloc> {
     if b.empreinte.len() < 3 {
         return None;
     }
     let hs: Vec<f64> = b.empreinte.iter().map(|p| terrain.hauteur(*p)).collect();
     // Décalage vertical : socle (vers le haut) ou bâtiment enfoncé (vers le bas, murs prolongés d'autant).
     let bas = hs.iter().copied().fold(f64::INFINITY, f64::min) - 0.3 + b.decalage_y_m.min(0.0);
-    let sol = terrain.hauteur(b.centre()).max(bas + 0.3) + b.decalage_y_m;
+    let sol = match assise {
+        Some(a) => a.y0,
+        None => terrain.hauteur(b.centre()).max(bas + 0.3) + b.decalage_y_m,
+    };
+    let bas = bas.min(sol - 0.3);
     let haut = sol + b.hauteur();
     let toit = mcf_geo::maillage_polygone(&b.empreinte, |_| haut);
     let c = polygone::centroide(&b.empreinte);
@@ -215,7 +249,13 @@ pub fn bandes_lod(d: &Distances, max: u8) -> Vec<VisibilityRange> {
 /// passage d'une bande à la suivante (10 % de la plus courte des deux, de part et d'autre du seuil), fondu de sortie
 /// `fondu` à la fin de la dernière. Partagé par les LOD faits main ([`bandes_lod`]) et automatiques
 /// ([`super::lod_auto`]).
-pub(crate) fn portees_bandes(b: &[(f32, f32)], fondu: f32) -> Vec<VisibilityRange> {
+pub fn portees_bandes(b: &[(f32, f32)], fondu: f32) -> Vec<VisibilityRange> {
+    portees_bandes_croise_max(b, fondu, f32::INFINITY)
+}
+
+/// [`portees_bandes`], avec une demi-largeur du fondu croisé plafonnée à `demi_croise_max` (m). La végétation
+/// l'utilise : son tramage de Bayer 4 × 4 en pixels d'écran se voit sur une bande large (C-2026-12-16-R4).
+pub fn portees_bandes_croise_max(b: &[(f32, f32)], fondu: f32, demi_croise_max: f32) -> Vec<VisibilityRange> {
     if b.is_empty() {
         return Vec::new();
     }
@@ -225,7 +265,7 @@ pub(crate) fn portees_bandes(b: &[(f32, f32)], fondu: f32) -> Vec<VisibilityRang
             if k == 0 {
                 0.0
             } else {
-                0.1 * (b[k - 1].1 - b[k - 1].0).min(b[k].1 - b[k].0)
+                (0.1 * (b[k - 1].1 - b[k - 1].0).min(b[k].1 - b[k].0)).min(demi_croise_max)
             }
         })
         .collect();
@@ -326,8 +366,12 @@ pub struct BatiJeu {
     materiaux: Option<MateriauxBati>,
     /// Images en attente de mipmaps, avec le matériau à rafraîchir ensuite.
     images: Vec<(Handle<Image>, Handle<StandardMaterial>)>,
-    zone_bati: Option<(i64, i64)>,
-    zone_decor: Option<(i64, i64)>,
+    /// Streaming (E3, `crate::flux`) : bâtiments modélisés et objets du décor, rangés par chunk à chaque
+    /// révision ; les flux disent quoi créer et retirer autour de l'œil, dans le budget de l'image.
+    index_bati: Index<Id>,
+    flux_bati: Option<Flux<Id>>,
+    index_decor: Index<Id>,
+    flux_decor: Option<Flux<Id>>,
     modeles: HashMap<Id, Entity>,
     decor: HashMap<Id, Entity>,
     /// Modèles créés dont la scène n'est pas encore prête.
@@ -374,9 +418,22 @@ impl BatiJeu {
         n
     }
 
-    /// Blocs faits et scènes de tous les modèles créés prêtes.
+    /// Blocs faits, aucune création ni retrait en attente, et scènes de tous les modèles créés prêtes.
     pub fn pret(&self) -> bool {
-        self.revision.is_some() && self.en_attente.is_empty()
+        let vide = |f: &Option<Flux<Id>>| f.as_ref().is_none_or(|f| f.en_attente() == (0, 0));
+        self.revision.is_some()
+            && self.en_attente.is_empty()
+            && vide(&self.flux_bati)
+            && vide(&self.flux_decor)
+    }
+
+    /// Créations et retraits de modèles en attente (bâti + décor), pour le diagnostic et les mesures.
+    pub fn en_file(&self) -> (usize, usize) {
+        [&self.flux_bati, &self.flux_decor]
+            .into_iter()
+            .flatten()
+            .map(Flux::en_attente)
+            .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
     }
 }
 
@@ -384,6 +441,8 @@ impl BatiJeu {
 struct MateriauxBati {
     toit: Handle<StandardMaterial>,
     facade: Handle<StandardMaterial>,
+    /// Jupe des fondations (F2 c).
+    beton: Handle<StandardMaterial>,
 }
 
 /// Entité du bâti ou du décor du jeu (retirée quand le monde ou les réglages changent).
@@ -426,6 +485,9 @@ impl Plugin for McfBatiPlugin {
         }
         if !app.is_plugin_added::<McfLodAutoPlugin>() {
             app.add_plugins(McfLodAutoPlugin);
+        }
+        if !app.is_plugin_added::<McfFusionPlugin>() {
+            app.add_plugins(McfFusionPlugin);
         }
         app.init_resource::<ReglagesBati>()
             .init_resource::<BatiJeu>()
@@ -472,15 +534,7 @@ fn materiaux(
                 .load_builder()
                 .with_settings(move |s: &mut ImageLoaderSettings| {
                     s.is_srgb = srgb;
-                    s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                        address_mode_u: ImageAddressMode::Repeat,
-                        address_mode_v: ImageAddressMode::Repeat,
-                        mag_filter: ImageFilterMode::Linear,
-                        min_filter: ImageFilterMode::Linear,
-                        mipmap_filter: ImageFilterMode::Linear,
-                        anisotropy_clamp: 8,
-                        ..default()
-                    });
+                    s.sampler = echantillonneur_repete();
                 })
                 .load(format!("{}/{role}/{carte}.png", reglages.dossier_textures))
         };
@@ -504,11 +558,94 @@ fn materiaux(
     };
     let facade = faire("facade", 3.0);
     let toit = faire("toit", 4.0);
+    // Béton coulé des fondations (`<dossier_textures>/fondation`, Concrete Wall 009), répété tous les 3 m comme la
+    // façade.
+    let beton = faire("fondation", 3.0);
     etat.images = attente;
-    etat.materiaux = Some(MateriauxBati { toit, facade });
+    etat.materiaux = Some(MateriauxBati { toit, facade, beton });
 }
 
-/// Ajoute les mipmaps aux images chargées (les PNG n'en ont pas), puis marque leur matériau modifié.
+/// Échantillonneur des textures des matériaux du bâti et du béton : répété, linéaire, anisotrope.
+pub fn echantillonneur_repete() -> ImageSampler {
+    ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 8,
+        ..default()
+    })
+}
+
+/// Copie **propre au matériau** de l'image source chargée `source` : échantillonneur répété, envoyée au GPU
+/// (`RenderAssetUsages::default()`), mipmaps ajoutées si elle n'en a pas. `None` : pas de données, ou format autre
+/// que RGBA 8 bits.
+///
+/// Pourquoi une copie : Bevy partage une image par chemin, avec les réglages du **premier** chargement. La peinture
+/// du sol charge les mêmes fichiers (`textures/sol/beton`…) en `MAIN_WORLD` seulement, pour ses tableaux de
+/// textures. Si elle passe la première, le béton recevait une image jamais envoyée au GPU : matériau jamais prêt,
+/// jupes, talus et escaliers jamais dessinés, sans aucun message (défaut vu à l'écran le 2026-12-13). La copie
+/// rend aussi la source intacte (pas de mipmaps ajoutées en place sous les tableaux de la peinture).
+pub fn image_de_materiau(source: &Image) -> Option<Image> {
+    let srgb = match source.texture_descriptor.format {
+        TextureFormat::Rgba8UnormSrgb => true,
+        TextureFormat::Rgba8Unorm => false,
+        _ => return None,
+    };
+    let data = source.data.as_ref()?;
+    let mut copie = source.clone();
+    copie.sampler = echantillonneur_repete();
+    copie.asset_usage = RenderAssetUsages::default();
+    if copie.texture_descriptor.mip_level_count == 1
+        && let Some((chaine, niveaux)) = mipmaps(data, source.width(), source.height(), srgb)
+    {
+        copie.data = Some(chaine);
+        copie.texture_descriptor.mip_level_count = niveaux;
+    }
+    Some(copie)
+}
+
+/// Relie les images en attente (source chargée, matériau) : chaque matériau reçoit sa copie ([`image_de_materiau`])
+/// à la place de la source, dans tous ses emplacements de texture. Garde les paires dont la source n'est pas encore
+/// chargée. Format refusé : avertissement (préfixe `contexte`), le matériau garde la source.
+pub fn relier_images_materiaux(
+    attente: &mut Vec<(Handle<Image>, Handle<StandardMaterial>)>,
+    images: &mut Assets<Image>,
+    materials: &mut Assets<StandardMaterial>,
+    contexte: &str,
+) {
+    attente.retain(|(h, mat)| {
+        let Some(source) = images.get(h) else {
+            return true;
+        };
+        let Some(copie) = image_de_materiau(source) else {
+            warn!(
+                "{contexte} : texture {:?} au format {:?}, gardée telle quelle",
+                h.path(),
+                source.texture_descriptor.format
+            );
+            return false;
+        };
+        let nouvelle = images.add(copie);
+        if let Some(mut m) = materials.get_mut(mat) {
+            let m = &mut *m;
+            for t in [
+                &mut m.base_color_texture,
+                &mut m.normal_map_texture,
+                &mut m.metallic_roughness_texture,
+                &mut m.occlusion_texture,
+            ] {
+                if t.as_ref().is_some_and(|x| x.id() == h.id()) {
+                    *t = Some(nouvelle.clone());
+                }
+            }
+        }
+        false
+    });
+}
+
+/// Donne à chaque matériau du bâti sa copie des images chargées ([`relier_images_materiaux`]).
 fn completer_mipmaps(
     mut etat: ResMut<BatiJeu>,
     mut images: ResMut<Assets<Image>>,
@@ -517,37 +654,7 @@ fn completer_mipmaps(
     if etat.images.is_empty() {
         return;
     }
-    let mut a_rafraichir = Vec::new();
-    etat.images.retain(|(h, mat)| {
-        let Some(mut image) = images.get_mut(h) else {
-            return true;
-        };
-        let srgb = match image.texture_descriptor.format {
-            TextureFormat::Rgba8UnormSrgb => true,
-            TextureFormat::Rgba8Unorm => false,
-            autre => {
-                warn!(
-                    "bâti : texture {:?} au format {autre:?}, pas de mipmaps",
-                    h.path()
-                );
-                return false;
-            }
-        };
-        let (l, hp) = (image.width(), image.height());
-        if image.texture_descriptor.mip_level_count == 1
-            && let Some(data) = image.data.as_ref()
-            && let Some((chaine, niveaux)) = mipmaps(data, l, hp, srgb)
-        {
-            image.data = Some(chaine);
-            image.texture_descriptor.mip_level_count = niveaux;
-            a_rafraichir.push(mat.clone());
-        }
-        false
-    });
-    for mat in a_rafraichir {
-        // Accès mutable = événement « modifié » : le groupe de liaison du matériau est refait.
-        let _ = materials.get_mut(&mat);
-    }
+    relier_images_materiaux(&mut etat.images, &mut images, &mut materials, "bâti");
 }
 
 /// Tampon de maillage à couleurs par sommet (toits ou murs d'une case).
@@ -602,6 +709,19 @@ impl TamponBloc {
         }
     }
 
+    /// Jupe, talus (entaillé), escaliers ou rampes d'une fondation : triangles quelconques (pas seulement des
+    /// quadrilatères depuis F5 b), une tangente par sommet tirée des coordonnées de texture ([`tangentes_par_uv`]).
+    fn jupe(&mut self, j: &Jupe) {
+        let base = self.pos.len() as u32;
+        self.tan
+            .extend(tangentes_par_uv(&j.positions, &j.normales, &j.uv, &j.indices));
+        self.pos.extend_from_slice(&j.positions);
+        self.nor.extend_from_slice(&j.normales);
+        self.uv.extend_from_slice(&j.uv);
+        self.col.extend(std::iter::repeat_n([1.0; 4], j.positions.len()));
+        self.idx.extend(j.indices.iter().map(|i| i + base));
+    }
+
     fn vide(&self) -> bool {
         self.idx.is_empty()
     }
@@ -651,10 +771,29 @@ fn construire(
     etat.decor.clear();
     etat.en_attente.clear();
     etat.categories.clear();
-    etat.zone_bati = None;
-    etat.zone_decor = None;
     etat.generation += 1;
     etat.revision = Some(m.revision());
+    // Index du streaming : candidats seulement (filtre, modèle, fiche `-col`, fichier connu), un parcours par
+    // révision au lieu d'un à chaque changement de case de l'œil.
+    etat.index_bati = Index::construire(
+        m.batiments()
+            .iter()
+            .filter(|(_, b)| reglages.filtre.batiment(b) && m.en_modele(b))
+            .filter(|(_, b)| b.modele.as_ref().is_some_and(|p| m.fiche(&p.fiche).is_some()))
+            .map(|(id, b)| (*id, b.centre())),
+    );
+    etat.index_decor = if reglages.filtre.decor() {
+        Index::construire(
+            m.decor()
+                .iter()
+                .filter(|(_, o)| m.fichier_decor(&o.modele).is_some())
+                .map(|(id, o)| (*id, o.position)),
+        )
+    } else {
+        Index::default()
+    };
+    etat.flux_bati = Some(Flux::nouveau(f64::from(PORTEE_MODELE_M)));
+    etat.flux_decor = Some(Flux::nouveau(f64::from(PORTEE_DECOR_M)));
     // E-42 : un avertissement par fiche sans `-col` fixe, à chaque monde chargé.
     for fiche in m.fiches_en_bloc() {
         warn!(
@@ -662,9 +801,9 @@ fn construire(
         );
     }
     let relief = m.terrain();
-    let mut cases: BTreeMap<(i64, i64), Vec<&Batiment>> = BTreeMap::new();
-    for b in m.batiments().values().filter(|b| reglages.filtre.batiment(b)) {
-        cases.entry(case_de(b.centre())).or_default().push(b);
+    let mut cases: BTreeMap<(i64, i64), Vec<(Id, &Batiment)>> = BTreeMap::new();
+    for (id, b) in m.batiments().iter().filter(|(_, b)| reglages.filtre.batiment(b)) {
+        cases.entry(case_de(b.centre())).or_default().push((*id, b));
     }
     // Bâtiment modélisé : de près le modèle, de loin son bloc (fondu entre les deux), comme l'éditeur.
     let portee = VisibilityRange {
@@ -676,16 +815,60 @@ fn construire(
         start_margin: (PORTEE_MODELE_M - FONDU_MODELE_M)..PORTEE_MODELE_M,
         ..portee.clone()
     };
+    // Jupe des fondations (F2 c) : avec le modèle, jusqu'à sa portée (au-delà, le bloc la couvre).
+    let portee_jupe = VisibilityRange {
+        start_margin: 0.0..0.0,
+        end_margin: (PORTEE_MODELE_M - FONDU_MODELE_M)..PORTEE_MODELE_M,
+        use_aabb: true,
+    };
+    // Portes de chaque bâtiment (coordonnées du monde) : escaliers (F3) et rampes (F4) des fondations.
+    let mut portes_par_batiment: BTreeMap<Id, Vec<&crate::PorteCollision>> = BTreeMap::new();
+    for p in m.portes() {
+        portes_par_batiment.entry(p.batiment).or_default().push(p);
+    }
     let (mut nb_blocs, nb_cases) = (0usize, cases.len());
     for liste in cases.into_values() {
         let mut lots: [(TamponBloc, TamponBloc); 2] = Default::default();
-        for b in liste {
-            let Some(g) = geometrie_bloc(b, relief) else {
+        let mut jupes = TamponBloc::default();
+        for (id, b) in liste {
+            let assise = m.assise(id);
+            let Some(g) = geometrie_bloc_assise(b, assise, relief) else {
                 continue;
             };
             // Même règle que l'index des collisions : sans bibliothèque, un bâtiment modélisé est un bloc plein
             // (dessiné sans fondu, avec sa collision de bloc).
             let modele = m.en_modele(b);
+            // Bâtiment modélisé avec fondation : jupe ou talus du terrain final à la dalle, escaliers et rampes aux
+            // portes (même géométrie que sa collision).
+            if modele && let Some(a) = assise {
+                let portes = || portes_par_batiment.get(&id).into_iter().flatten().copied();
+                let terrain = |p: P2| relief.hauteur(p);
+                // Portes extérieures de la fiche (porte en retrait de plus de 2 m), comme la collision.
+                let ext = b
+                    .modele
+                    .as_ref()
+                    .and_then(|mp| m.fiche(&mp.fiche))
+                    .map_or(&[][..], |f| f.portes_exterieures.as_slice());
+                let e = if b.fondation.is_some_and(|f| f.escaliers) {
+                    escaliers_ext(&a.empreinte, a.y0, portes(), ext, terrain)
+                } else {
+                    None
+                };
+                // Rampes aux portes de garage (F4) : montantes et amont creusées (F4 b), comme la collision.
+                let r = if b.fondation.is_some_and(|f| f.rampes) {
+                    rampes_ext(&a.empreinte, a.y0, portes(), ext, terrain, m.couloirs(id))
+                } else {
+                    None
+                };
+                // Talus entaillé sous les escaliers et les rampes (F5 b).
+                let entailles = passages(e.as_ref(), r.as_ref());
+                if let Some(j) = socle(&a.empreinte, a.y0, b.fondation.as_ref(), terrain, &entailles) {
+                    jupes.jupe(&j);
+                }
+                for maillage in e.iter().map(|e| &e.maillage).chain(r.iter().map(|r| &r.maillage)) {
+                    jupes.jupe(maillage);
+                }
+            }
             let (toits, murs) = &mut lots[usize::from(modele)];
             toits.toit(&g.toit, lin_f([200.0 / 255.0, 198.0 / 255.0, 194.0 / 255.0]));
             let teinte = teinte_facade(b.famille);
@@ -714,17 +897,31 @@ fn construire(
                 ));
             }
         }
+        if !jupes.vide() {
+            let (mesh, transform) = recentrer(jupes.maillage());
+            commands.spawn((
+                PartieBati,
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(mats.beton.clone()),
+                transform,
+                portee_jupe.clone(),
+            ));
+        }
     }
     etat.nb_blocs = nb_blocs;
     etat.nb_cases = nb_cases;
 }
 
-/// Case de chargement de l'œil (`None` : œil plus haut que la portée, aucun modèle).
-fn zone(sol: Vec3, hauteur: f32, pas: f32, portee: f32) -> Option<(i64, i64)> {
-    (hauteur < portee).then(|| ((sol.x / pas).floor() as i64, (sol.z / pas).floor() as i64))
-}
+/// Créations de modèles au plus par image (bâti et décor ensemble) : départ de la spec `streaming-bati.md`.
+pub const CREATIONS_PAR_IMAGE: usize = 32;
+/// Temps du fil principal au plus par image pour créer et retirer des modèles (ms).
+pub const BUDGET_IMAGE_MS: f64 = 1.0;
+/// Retraits au plus par image (un retrait coûte peu, mais 10 000 d'un coup gèlent une image).
+pub const RETRAITS_PAR_IMAGE: usize = 256;
 
-/// Crée et retire les modèles autour de l'œil du terrain, quand il change de case de chargement.
+/// Crée et retire les modèles autour de l'œil du terrain avec [`Flux`] : le plus proche d'abord, dans le budget
+/// de l'image ([`CREATIONS_PAR_IMAGE`], [`BUDGET_IMAGE_MS`], [`RETRAITS_PAR_IMAGE`]) ; le reste attend l'image
+/// suivante. Un œil plus haut que la portée d'une catégorie retire tous ses modèles.
 fn synchroniser(
     mut commands: Commands,
     assets: Res<AssetServer>,
@@ -744,93 +941,69 @@ fn synchroniser(
         .oeil
         .as_ref()
         .map_or((Vec3::ZERO, f32::INFINITY), |o| (o.sol, o.hauteur));
+    let oeil = |portee: f32| (hauteur < portee).then_some([f64::from(sol.x), f64::from(sol.z)]);
     let relief = m.terrain();
     let etat = &mut *etat;
+    let (Some(flux_bati), Some(flux_decor)) = (etat.flux_bati.as_mut(), etat.flux_decor.as_mut()) else {
+        return;
+    };
+    flux_bati.mettre_a_jour(&etat.index_bati, oeil(PORTEE_MODELE_M));
+    flux_decor.mettre_a_jour(&etat.index_decor, oeil(PORTEE_DECOR_M));
 
-    let zb = zone(sol, hauteur, PAS_ZONE_BATI_M, PORTEE_MODELE_M);
-    if zb != etat.zone_bati {
-        etat.zone_bati = zb;
-        let rayon = PORTEE_MODELE_M + PAS_ZONE_BATI_M * 1.5;
-        let mut gardes = HashSet::new();
-        for (id, b) in m.batiments() {
-            if zb.is_none() || !reglages.filtre.batiment(b) {
-                continue;
+    for (flux, modeles) in [
+        (&mut *flux_bati, &mut etat.modeles),
+        (&mut *flux_decor, &mut etat.decor),
+    ] {
+        for _ in 0..RETRAITS_PAR_IMAGE {
+            let Some(id) = flux.prochain_retrait() else { break };
+            if let Some(e) = modeles.remove(&id) {
+                etat.en_attente.remove(&e);
+                etat.categories.remove(&e);
+                commands.entity(e).despawn();
             }
-            let Some(pose) = &b.modele else { continue };
-            // Fiche sans `-col` fixe (E-42) : bloc plein seulement, pas de modèle.
-            if !m.en_modele(b) {
-                continue;
-            }
-            let Some(fiche) = m.fiche(&pose.fiche) else {
-                continue;
-            };
-            let c = b.centre();
-            if Vec2::new(c[0] as f32 - sol.x, c[1] as f32 - sol.z).length() >= rayon {
-                continue;
-            }
-            let Some(t) = placement_batiment(fiche, b, relief.hauteur(c)) else {
-                continue;
-            };
-            gardes.insert(*id);
-            if etat.modeles.contains_key(id) {
-                continue;
-            }
-            let chemin = chemin_modele(&reglages.dossier_batiments, &fiche.fichier);
+        }
+    }
+
+    let debut = std::time::Instant::now();
+    let mut crees = 0;
+    while crees < CREATIONS_PAR_IMAGE && debut.elapsed().as_secs_f64() * 1000.0 < BUDGET_IMAGE_MS {
+        // Bâtiments d'abord (plus gros à l'écran), puis le décor.
+        if let Some(id) = flux_bati.prochain() {
+            let pose = m.batiments().get(&id).and_then(|b| {
+                let fiche = m.fiche(&b.modele.as_ref()?.fiche)?;
+                let dalle = dalle_modele(b, m.assise(id), relief);
+                Some((placement_batiment_dalle(fiche, b, dalle)?, &fiche.fichier))
+            });
+            // Bâtiment sans pose possible (fiche invalide) : marqué vivant sans entité, il ne revient pas en file.
+            let Some((t, fichier)) = pose else { continue };
+            let chemin = chemin_modele(&reglages.dossier_batiments, fichier);
             let e = poser(
                 &mut commands,
                 &assets,
                 chemin,
                 t,
                 ModeleMonde(Some(Categorie::Batiment)),
-                Some(*id),
+                Some(id),
             );
-            etat.modeles.insert(*id, e);
+            etat.modeles.insert(id, e);
             etat.en_attente.insert(e);
+        } else if let Some(id) = flux_decor.prochain() {
+            let Some((o, fichier)) = m
+                .decor()
+                .get(&id)
+                .and_then(|o| Some((o, m.fichier_decor(&o.modele)?)))
+            else {
+                continue;
+            };
+            let t = placement_decor(o, relief.hauteur(o.position));
+            let chemin = chemin_modele(&reglages.dossier_decor, fichier);
+            let e = poser(&mut commands, &assets, chemin, t, ModeleMonde(None), None);
+            etat.decor.insert(id, e);
+            etat.en_attente.insert(e);
+        } else {
+            break;
         }
-        retirer(
-            &mut commands,
-            &mut etat.modeles,
-            &mut etat.en_attente,
-            &mut etat.categories,
-            &gardes,
-        );
-    }
-
-    let zd = if reglages.filtre.decor() {
-        zone(sol, hauteur, PAS_ZONE_DECOR_M, PORTEE_DECOR_M)
-    } else {
-        None
-    };
-    if zd != etat.zone_decor {
-        etat.zone_decor = zd;
-        let rayon = PORTEE_DECOR_M + PAS_ZONE_DECOR_M * 1.5;
-        let mut gardes = HashSet::new();
-        if zd.is_some() {
-            for (id, o) in m.decor() {
-                if Vec2::new(o.position[0] as f32 - sol.x, o.position[1] as f32 - sol.z).length() >= rayon {
-                    continue;
-                }
-                let Some(fichier) = m.fichier_decor(&o.modele) else {
-                    continue;
-                };
-                gardes.insert(*id);
-                if etat.decor.contains_key(id) {
-                    continue;
-                }
-                let t = placement_decor(o, relief.hauteur(o.position));
-                let chemin = chemin_modele(&reglages.dossier_decor, fichier);
-                let e = poser(&mut commands, &assets, chemin, t, ModeleMonde(None), None);
-                etat.decor.insert(*id, e);
-                etat.en_attente.insert(e);
-            }
-        }
-        retirer(
-            &mut commands,
-            &mut etat.decor,
-            &mut etat.en_attente,
-            &mut etat.categories,
-            &gardes,
-        );
+        crees += 1;
     }
 }
 
@@ -852,12 +1025,13 @@ fn poser(
     modele: ModeleMonde,
     batiment: Option<Id>,
 ) -> Entity {
-    let scene = assets.load(GltfAssetLabel::Scene(0).from_asset(chemin.clone()));
+    // Scène posée par `McfFusionPlugin` quand le `.glb` est chargé (sous-maillages fusionnés par matériau, E3).
+    let a_fusionner = ModeleAFusionner::charger(assets, chemin);
     let mut e = commands.spawn((
         PartieBati,
         modele,
-        WorldAssetRoot(scene),
-        SourceGltf(assets.load(chemin)),
+        SourceGltf(a_fusionner.gltf().clone()),
+        a_fusionner,
         // Mouillé, neige sur le dessus, givre : matériaux du modèle convertis par mcf_meteo.
         mcf_meteo::ObjetMeteo,
         t,
@@ -995,25 +1169,6 @@ fn numeroter(
     for (e, k) in paires {
         commands.entity(e).insert(NoeudModele(k));
     }
-}
-
-/// Retire les modèles qui ne sont pas dans `gardes`.
-fn retirer(
-    commands: &mut Commands,
-    modeles: &mut HashMap<Id, Entity>,
-    en_attente: &mut HashSet<Entity>,
-    categories: &mut HashMap<Entity, Categorie>,
-    gardes: &HashSet<Id>,
-) {
-    modeles.retain(|id, e| {
-        let garder = gardes.contains(id);
-        if !garder {
-            en_attente.remove(e);
-            categories.remove(e);
-            commands.entity(*e).despawn();
-        }
-        garder
-    });
 }
 
 /// Pose de l'entité `e` dans le repère de la racine : produit des poses locales, de `e` jusqu'à la racine (exclue).
@@ -1180,6 +1335,107 @@ fn preparer(
 mod tests {
     use super::*;
 
+    /// Source chargée comme la peinture du sol (mémoire principale seulement, échantillonneur par défaut, sans
+    /// mipmaps) : le matériau reçoit sa copie, envoyée au GPU, répétée, avec mipmaps, dans tous ses emplacements ;
+    /// la source reste intacte (les tableaux de la peinture la lisent). Source pas encore chargée : gardée en attente.
+    /// Format refusé : retirée de l'attente, matériau inchangé.
+    #[test]
+    fn materiau_recoit_sa_copie_de_l_image_partagee() {
+        use bevy::render::render_resource::{Extent3d, TextureDimension};
+        let image = |format, pixel: &[u8]| {
+            Image::new_fill(
+                Extent3d {
+                    width: 8,
+                    height: 8,
+                    depth_or_array_layers: 1,
+                },
+                TextureDimension::D2,
+                pixel,
+                format,
+                RenderAssetUsages::MAIN_WORLD,
+            )
+        };
+        let mut images = Assets::<Image>::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let source = images.add(image(TextureFormat::Rgba8UnormSrgb, &[200, 150, 100, 255]));
+        let refusee = images.add(image(TextureFormat::Rgba16Unorm, &[0; 8]));
+        let absente: Handle<Image> = Handle::default();
+        let mat = materials.add(StandardMaterial {
+            base_color_texture: Some(source.clone()),
+            occlusion_texture: Some(source.clone()),
+            normal_map_texture: Some(refusee.clone()),
+            ..default()
+        });
+        let mut attente = vec![
+            (source.clone(), mat.clone()),
+            (refusee.clone(), mat.clone()),
+            (absente.clone(), mat.clone()),
+        ];
+        relier_images_materiaux(&mut attente, &mut images, &mut materials, "essai");
+        assert_eq!(attente.len(), 1, "seule la source absente attend");
+        let m = materials.get(&mat).expect("matériau");
+        let copie = m.base_color_texture.clone().expect("couleur");
+        assert_ne!(copie.id(), source.id());
+        assert_eq!(m.occlusion_texture.as_ref().map(Handle::id), Some(copie.id()));
+        assert_eq!(m.normal_map_texture.as_ref().map(Handle::id), Some(refusee.id()));
+        let c = images.get(&copie).expect("copie");
+        assert!(c.asset_usage.contains(RenderAssetUsages::RENDER_WORLD));
+        assert!(c.texture_descriptor.mip_level_count > 1);
+        assert!(matches!(
+            &c.sampler,
+            ImageSampler::Descriptor(d) if d.address_mode_u == ImageAddressMode::Repeat
+        ));
+        let s = images.get(&source).expect("source");
+        assert_eq!(s.texture_descriptor.mip_level_count, 1);
+        assert_eq!(s.asset_usage, RenderAssetUsages::MAIN_WORLD);
+        assert_eq!(s.data.as_ref().map(Vec::len), Some(8 * 8 * 4));
+    }
+
+    /// Talus entaillé sous un escalier (triangles, joues) et un triangle seul : le nombre de sommets n'est pas un
+    /// multiple de 4. Le maillage du lot de fondations a autant de tangentes que de sommets (sinon Bevy le tronque
+    /// et tout le béton de la case disparaît), et chaque tangente est unitaire, perpendiculaire à sa normale.
+    #[test]
+    fn fondations_entaillees_toutes_les_tangentes() {
+        let r = vec![[0.0, 0.0], [20.0, 0.0], [20.0, 12.0], [0.0, 12.0]];
+        let passage = crate::fondations::Passage {
+            depart: [20.0, 6.0],
+            n: [1.0, 0.0],
+            t: [0.0, 1.0],
+            demi_largeur: 0.7,
+            dessus: vec![[0.0, 1.2, 97.7, 97.7], [1.2, 3.0, 97.4, 96.5]],
+        };
+        let talus = crate::fondations::talus_entaille(&r, 98.5, 45.0, |_| 96.5, &[passage]).expect("talus");
+        let seul = Jupe {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            normales: vec![[0.0, 0.0, 1.0]; 3],
+            uv: vec![[0.0, 0.0], [1.0, 0.0], [0.0, -1.0]],
+            indices: vec![0, 1, 2],
+            coupee: false,
+        };
+        let mut t = TamponBloc::default();
+        t.jupe(&talus);
+        t.jupe(&seul);
+        let n = talus.positions.len() + 3;
+        assert_ne!(n % 4, 0, "le cas doit sortir des quadrilatères");
+        let (nor, tan) = (t.nor.clone(), t.tan.clone());
+        let m = t.maillage();
+        for a in [
+            Mesh::ATTRIBUTE_POSITION,
+            Mesh::ATTRIBUTE_NORMAL,
+            Mesh::ATTRIBUTE_COLOR,
+            Mesh::ATTRIBUTE_UV_0,
+            Mesh::ATTRIBUTE_TANGENT,
+        ] {
+            assert_eq!(m.attribute(a).map_or(0, |v| v.len()), n, "{}", a.name);
+        }
+        for (no, ta) in nor.iter().zip(&tan) {
+            let (no, ta3) = (Vec3::from_array(*no), Vec3::new(ta[0], ta[1], ta[2]));
+            assert!((ta3.length() - 1.0).abs() < 1e-4, "{ta:?}");
+            assert!(no.dot(ta3).abs() < 1e-4, "{no:?} {ta:?}");
+            assert!((ta[3].abs() - 1.0).abs() < 1e-6, "{ta:?}");
+        }
+    }
+
     /// Deux arbres : glTF (racines 0 et 3 ; 0 a les enfants 1 et 2, de même nom « Door ») et entités (numéros), avec
     /// une primitive « Door » écartée par `fils` et une entité sans nœud. Chaque nœud trouve son entité dans l'ordre.
     #[test]
@@ -1296,6 +1552,8 @@ mod tests {
         app.init_resource::<ReglagesBati>()
             .init_resource::<ReglagesLod>()
             .init_resource::<BatiJeu>();
+        // Scène posée par la fusion (E3), comme dans `McfBatiPlugin`.
+        app.add_plugins(McfFusionPlugin);
         app.finish();
         app.cleanup();
         let racine = app
@@ -1312,6 +1570,56 @@ mod tests {
             })
             .expect("pose");
         (app, racine)
+    }
+
+    /// Vrai modèle (E3) : la scène posée passe par la fusion (un fichier), et la porte `Superette_Door_01_R` garde un
+    /// maillage sous elle (elle bouge toujours d'un bloc). La supérette est déjà exportée avec un maillage par
+    /// matériau : la fusion n'y crée rien (bilan 0, vu le 2026-12-15) ; le bilan est affiché, pas exigé.
+    /// `MCF_MODELES_JEU=<racine du catalogue des bâtiments> cargo test -p mcf_monde --lib -- --ignored fusion_reelle`.
+    #[test]
+    #[ignore = "besoin du modèle Superette.glb (MCF_MODELES_JEU)"]
+    fn fusion_reelle_de_la_superette() {
+        use super::super::fusion::BilanFusion;
+        let (mut app, racine) = app_superette();
+        let mut porte = None;
+        for _ in 0..3000 {
+            app.update();
+            let mut q = app.world_mut().query::<(Entity, &Name, &NoeudModele)>();
+            porte = q
+                .iter(app.world())
+                .find(|(_, n, _)| n.as_str() == "Superette_Door_01_R")
+                .map(|(e, ..)| e);
+            if porte.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let porte = porte.expect("porte numérotée");
+        let bilan = *app.world().resource::<BilanFusion>();
+        assert_eq!(bilan.fichiers, 1, "{bilan:?}");
+        let mut enfants = app.world_mut().query::<&Children>();
+        let mut maillages = app.world_mut().query_filtered::<(), With<Mesh3d>>();
+        let descendants = |e: Entity, app: &App, enfants: &mut QueryState<&Children>| -> Vec<Entity> {
+            let mut pile = vec![e];
+            let mut tous = Vec::new();
+            while let Some(x) = pile.pop() {
+                if let Ok(c) = enfants.get(app.world(), x) {
+                    pile.extend(c.iter());
+                    tous.extend(c.iter());
+                }
+            }
+            tous
+        };
+        let sous_porte = descendants(porte, &app, &mut enfants)
+            .into_iter()
+            .filter(|e| maillages.get(app.world(), *e).is_ok())
+            .count();
+        assert!(sous_porte >= 1, "porte sans maillage après fusion");
+        let total = descendants(racine, &app, &mut enfants)
+            .into_iter()
+            .filter(|e| maillages.get(app.world(), *e).is_ok())
+            .count();
+        eprintln!("supérette : {bilan:?}, {total} entités maillées après fusion, {sous_porte} sous la porte");
     }
 
     /// Vrai modèle, vrai chargeur glTF de Bevy (sans GPU) : la supérette posée reçoit ses [`NoeudModele`], et la
@@ -1586,5 +1894,113 @@ mod tests {
         assert!((centre_modele - Vec3::new(c[0] as f32, 11.5, c[1] as f32)).length() < 1e-3);
         b.modele = None;
         assert!(placement_batiment(&fiche, &b, 10.0).is_none());
+    }
+
+    /// F2 c : un bâtiment avec fondation a son toit et sa dalle au `y0` de l'assise, murs jusque sous le terrain.
+    #[test]
+    fn fondation_bloc_et_dalle_au_y0() {
+        // Pente de 0,1 vers +X : 0, 1, 2 m aux colonnes x = 0, 10, 20.
+        let t = Relief {
+            nx: 3,
+            nz: 3,
+            resolution: 10.0,
+            origine: [0.0, 0.0],
+            h: vec![0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0],
+        };
+        let mut b = mcf_carte::carte_de_test::construire()
+            .expect("carte")
+            .batiments
+            .into_values()
+            .next()
+            .expect("bâtiment");
+        b.empreinte = vec![[5.0, 5.0], [15.0, 5.0], [15.0, 15.0], [5.0, 15.0]];
+        b.decalage_y_m = 0.0;
+        b.modele = None;
+        let a = Assise {
+            y0: 4.0,
+            empreinte: b.empreinte.clone(),
+        };
+        let g = geometrie_bloc_assise(&b, Some(&a), &t).expect("bloc");
+        let haut = 4.0 + b.hauteur();
+        assert!(g.toit.positions.iter().all(|p| (p[1] - haut).abs() < 1e-9));
+        // Pied des murs : sous le point le plus bas de l'empreinte (0,5 m) moins 0,3 m.
+        assert!(g.murs.iter().all(|m| m.coins[0].y <= 0.2 + 1e-5));
+        // Sans assise : la règle actuelle, inchangée.
+        let sans = geometrie_bloc_assise(&b, None, &t).expect("bloc");
+        assert_eq!(
+            sans.toit.positions,
+            geometrie_bloc(&b, &t).expect("bloc").toit.positions
+        );
+        assert_eq!(dalle_modele(&b, Some(&a), &t), 4.0);
+        assert_eq!(dalle_modele(&b, None, &t), t.hauteur(b.centre()));
+    }
+
+    /// Règle du moteur (2026-12-15) : un plugin du moteur tourne sans panique dans une appli sans rendu ni glTF
+    /// (`MinimalPlugins` + `AssetPlugin`), comme les tests du jeu et un serveur. Même appli que le test du jeu
+    /// `bati_en_bloc_dessine_et_visible_sans_textures` : sans caméra ni bibliothèque de modèles, les deux
+    /// bâtiments sont des blocs, et le bâti est prêt.
+    #[test]
+    fn appli_minimale_sans_rendu_ni_gltf() {
+        use std::sync::Arc;
+
+        use mcf_carte::{Carte, Manifeste, Origine};
+
+        use crate::{Monde, Options};
+
+        let mut c = Carte::nouvelle(Manifeste::nouveau("bati", 512.0)).expect("carte");
+        let modele = ModelePose {
+            enseigne: None,
+            fiche: "boite_test".into(),
+            cap_deg: 0.0,
+            tangage_deg: 0.0,
+            roulis_deg: 0.0,
+        };
+        for (x, modele) in [(100.0, None), (140.0, Some(modele))] {
+            let b = Batiment {
+                empreinte: vec![[x, 100.0], [x + 10.0, 100.0], [x + 10.0, 110.0], [x, 110.0]],
+                niveaux: 2,
+                hauteur_niveau_m: 3.0,
+                famille: Famille::Residentiel,
+                origine: Origine::Manuel,
+                verrou: false,
+                affectation: None,
+                modele,
+                decalage_y_m: 0.0,
+                fondation: None,
+            };
+            c.modifier("Poser un bâtiment", |tx| {
+                tx.poser_batiment(Id::nouveau(), b);
+                Ok(())
+            })
+            .expect("bâtiment");
+        }
+        let monde = Monde::depuis_carte(&mut c, &Options::default()).expect("monde");
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Image>()
+            .insert_resource(MondeCharge(Arc::new(monde)))
+            .add_plugins((
+                super::super::McfTerrainPlugin::<MondeCharge>::default(),
+                McfBatiPlugin,
+            ));
+        for _ in 0..10 {
+            app.update();
+            let bati = app.world().resource::<BatiJeu>();
+            if bati.pret() {
+                assert_eq!(bati.nb_blocs(), 2, "les deux bâtiments, modélisé compris");
+                assert_eq!(bati.nb_modeles_bati(), 0, "aucun modèle sans bibliothèque");
+                let parties = app
+                    .world_mut()
+                    .query_filtered::<(), (With<PartieBati>, With<MeshMaterial3d<StandardMaterial>>)>()
+                    .iter(app.world())
+                    .count();
+                assert!(parties > 0, "blocs dessinés");
+                return;
+            }
+        }
+        panic!("bâti pas prêt après 10 images");
     }
 }

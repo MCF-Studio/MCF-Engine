@@ -21,6 +21,8 @@ mod commun;
 mod decor;
 pub mod distances;
 mod eau;
+pub mod flux;
+pub mod fondations;
 pub mod glb;
 mod marqueurs;
 mod modeles;
@@ -42,7 +44,7 @@ pub use circulation::{
 };
 pub use collisions::{
     CELLULE_COLLISION_M, COS_PENTE_SOL_MAX, CollisionsBloc, ContactSol, Impact, Limites, MARGE_PERCAGE_M,
-    MAX_BLOCS_PAR_TRIANGLE, PROFONDEUR_CAVITE_M, Role, Roles, SourceSol, TriangleCollision,
+    MAX_BLOCS_PAR_TRIANGLE, PROFONDEUR_CAVITE_M, Role, Roles, SourceSol, TriangleCollision, portes_posees,
 };
 pub use decor::{DOSSIER_BIBLIOTHEQUE, FICHIER_BIBLIOTHEQUE};
 pub use eau::{Eau, GenreEau};
@@ -50,7 +52,7 @@ pub use glb::LimitesGlb;
 pub use marqueurs::MarqueurMonde;
 pub use mcf_carte::EmpreinteContenu;
 pub use mcf_carte::{Densite, Famille};
-pub use modeles::FICHIER_CATALOGUE;
+pub use modeles::{FICHIER_CATALOGUE, lire_portes_modele};
 pub use monde::{
     BlocId, COUVERTURE_DOMINANTE, Correspondance, ErreurMonde, GenreId, Monde, Options,
     PROFONDEUR_PEU_PROFONDE_M,

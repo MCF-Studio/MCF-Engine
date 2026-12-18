@@ -14,6 +14,8 @@
 //! - Les matériaux texturés de la 3D (`textures::Surfaces`) sont remplacés par leur version météo
 //!   (`MateriauMeteo` : mouillé, flaques, neige) au moment où une entité les reçoit.
 //! - L'océan suit le niveau d'eau de la carte (`Manifeste::niveau_eau_m`) ; pas de niveau, pas d'océan.
+//! - Neige d'altitude : le réglage `neige` de `vegetation.json` est recopié dans `NeigeAltitudeRendu` ; le shader
+//!   du terrain prend le plus fort de cette neige et de la neige météo.
 //! - Vagues de bord, écume et sable mouillé du rivage : le fond est le terrain de la carte, copié par fenêtres de
 //!   2 km autour de la caméra 3D (`SourceFond`), recopiées quand la caméra s'éloigne ou que le terrain change.
 //!
@@ -30,7 +32,8 @@ use mcf_ambiance::cycle::{
 };
 use mcf_meteo::{
     ChangerMeteo, EtatMeteo, McfMateriauMeteoPlugin, McfMeteoPlugin, McfNuagesPlugin, McfOceanPlugin,
-    McfPrecipitationsPlugin, Ocean, PresetMeteo, SurfacesMeteo, TransitionMeteo,
+    McfPrecipitationsPlugin, NeigeAltitudeRendu, Ocean, PresetMeteo, ReglageNeigeAltitude, SurfacesMeteo,
+    TransitionMeteo,
     abris::CarteAbris,
     etat::FORCE_TEMPETE_DEFAUT,
     houle::{periode_pic, pic_jonswap},
@@ -96,6 +99,7 @@ impl Plugin for MeteoPlugin {
         ))
         .init_resource::<PanneauMeteo>()
         .init_resource::<MateriauxMeteo>()
+        .init_resource::<NeigeAltitudeRendu>()
         .add_systems(
             OnEnter(crate::moteur::Module::Carte),
             (preparer_materiaux, meteo_de_depart).in_set(crate::moteur::Preparation::Principale),
@@ -106,6 +110,7 @@ impl Plugin for MeteoPlugin {
                 touches,
                 couche_3d,
                 synchroniser_ocean,
+                synchroniser_neige_altitude,
                 soleil,
                 brancher_materiaux,
                 rafraichir_materiaux,
@@ -260,6 +265,16 @@ fn synchroniser_ocean(
     }
 }
 
+/// Neige d'altitude de la carte (`vegetation.json`, champ `neige`) recopiée pour le shader du terrain.
+fn synchroniser_neige_altitude(projet: Res<Projet>, mut rendu: ResMut<NeigeAltitudeRendu>) {
+    let voulue = NeigeAltitudeRendu(projet.carte.vegetation.neige.map(|n| ReglageNeigeAltitude {
+        altitude_debut_m: n.altitude_debut_m,
+        fondu_m: n.fondu_m,
+        pente_max: n.pente_max,
+    }));
+    rendu.set_if_neq(voulue);
+}
+
 /// Le soleil faiblit sous les nuages (l'exposition de la caméra ne suit pas la météo : la scène s'assombrit).
 /// Les forces du soleil et de la lune du cycle jour / nuit (`ReglagesLumiereCycle`) suivent aussi : le cycle les
 /// applique quand il est actif. Les lumières du cycle (`SoleilDuCycle`, `LuneDuCycle`) ne sont jamais écrites ici.
@@ -408,23 +423,28 @@ pub fn fenetre(
                     }
                 }
             });
-            let curseur = ui
-                .add(
-                    egui::Slider::new(&mut panneau.force_tempete, 0.0..=1.0)
-                        .text("force de la tempête")
-                        .fixed_decimals(2),
-                )
-                .on_hover_text(
-                    "0 : petite tempête (Beaufort 8, 19 m/s, Hs ≈ 5 m) ; 1 : très grosse tempête (Beaufort 11, 29 m/s, Hs ≈ 11,5 m, creux de plus de 10 m). Règle le vent et le fetch : la mer suit le vent. Lâcher le curseur applique la tempête.",
-                );
+            let curseur = crate::theme::curseur_options(
+                ui,
+                "Tempête",
+                &mut panneau.force_tempete,
+                0.0..=1.0,
+                "",
+                crate::theme::OptionsCurseur { decimales: Some(2), valider_a_la_fin: true, ..Default::default() },
+            )
+            .on_hover_text(
+                "Force de la tempête. 0 : petite tempête (Beaufort 8, 19 m/s, Hs ≈ 5 m) ; 1 : très grosse tempête (Beaufort 11, 29 m/s, Hs ≈ 11,5 m, creux de plus de 10 m). Règle le vent et le fetch : la mer suit le vent. Lâcher le curseur applique la tempête.",
+            );
             // Appliquée au lâcher (ou au clavier) : pas une transition par image pendant le glissement.
             if curseur.drag_stopped() || (curseur.changed() && !curseur.dragged()) {
                 changer(PresetMeteo::Tempete, &mut panneau, &mut demandes, &mut notifications);
             }
-            ui.add(
-                egui::Slider::new(&mut panneau.duree_s, 0.0..=60.0)
-                    .text("transition (s)")
-                    .fixed_decimals(0),
+            crate::theme::curseur_options(
+                ui,
+                "Transition",
+                &mut panneau.duree_s,
+                0.0..=60.0,
+                "s",
+                crate::theme::OptionsCurseur { decimales: Some(0), ..Default::default() },
             );
             if transition.en_cours() {
                 ui.add(

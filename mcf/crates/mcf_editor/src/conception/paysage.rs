@@ -49,6 +49,7 @@ struct Materiaux {
     plan: Handle<StandardMaterial>,
     roche: Handle<StandardMaterial>,
     beton: Handle<StandardMaterial>,
+    peinture: Handle<StandardMaterial>,
 }
 
 #[derive(Resource, Default)]
@@ -71,6 +72,11 @@ fn materiaux(materials: &mut Assets<StandardMaterial>, surfaces: &Surfaces) -> M
     beton.cull_mode = None;
     beton.base_color = Color::srgb(0.72, 0.72, 0.70);
     Materiaux {
+        peinture: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.86, 0.85, 0.77),
+            perceptual_roughness: 0.64,
+            ..default()
+        }),
         eau: materials.add(StandardMaterial {
             base_color: Color::srgba(0.20, 0.42, 0.50, 0.72),
             alpha_mode: AlphaMode::Blend,
@@ -233,6 +239,86 @@ fn bosses(p: Vec3) -> f32 {
         + ops::sin(p.z * 0.8 + p.y * 0.4) * 0.6)
 }
 
+/// Portails ouverts, parement minéral à soubassement sombre et chaussée en enrobé.
+/// Les UV suivent les distances réelles le long de la voûte et de la pente.
+fn tunnel(g: &GeoGrotte, mur: &mut Tampon, route: &mut Tampon, rives: &mut Tampon) {
+    const ARC: usize = 14;
+    let (w, h) = (g.demi_largeur as f32, g.hauteur as f32);
+    let mut v = 0.;
+    let mut precedent = None;
+    for (i, &p) in g.axe.iter().enumerate() {
+        let c = v3(p, g.sols[i]);
+        let l = gauche(&g.axe, i).extend(0.).xzy();
+        if i > 0 {
+            v += c.distance(v3(g.axe[i - 1], g.sols[i - 1]));
+        }
+        let avant = v3(
+            g.axe[(i + 1).min(g.axe.len() - 1)],
+            g.sols[(i + 1).min(g.axe.len() - 1)],
+        ) - v3(g.axe[i.saturating_sub(1)], g.sols[i.saturating_sub(1)]);
+        let haut = avant.cross(l).normalize_or_zero();
+        let mut u = 0.;
+        let mut dernier = c - l * w;
+        let arc = mur.pos.len() as u32;
+        for k in 0..=ARC {
+            let (s, cos) = ops::sin_cos(k as f32 * std::f32::consts::PI / ARC as f32);
+            let q = c - l * (w * cos) + Vec3::Y * (h * s);
+            u += dernier.distance(q);
+            dernier = q;
+            let n = (l * (cos / w) - haut * (s / h)).normalize_or_zero();
+            let teinte = match k.min(ARC - k) {
+                0 | 1 => [0.19, 0.22, 0.25, 1.],
+                2 => [0.94, 0.87, 0.72, 1.],
+                _ => [0.75, 0.79, 0.82, 1.],
+            };
+            let uv = Vec2::new(u, v);
+            mur.sommet(q, n, uv, teinte);
+            // Coque extérieure et épaisseur visible aux deux portails.
+            mur.sommet(q - l * (0.32 * cos) + Vec3::Y * (0.32 * s), -n, uv, BLANC);
+        }
+        if i == 0 || i + 1 == g.axe.len() {
+            let face = mur.pos.len() as u32;
+            let normale = l.cross(Vec3::Y) * if i == 0 { -1. } else { 1. };
+            for j in arc..face {
+                let p = Vec3::from_array(mur.pos[j as usize]);
+                mur.sommet(p, normale, Vec2::new((p - c).dot(l), p.y - c.y), BLANC);
+            }
+            for k in 0..ARC as u32 {
+                let j = face + 2 * k;
+                if i == 0 {
+                    mur.quad(j, j + 1, j + 3, j + 2);
+                } else {
+                    mur.quad(j, j + 2, j + 3, j + 1);
+                }
+            }
+        }
+        let ligne = rives.pos.len() as u32;
+        if w >= 3. {
+            for x in [-w + 0.65, -w + 0.77, w - 0.77, w - 0.65] {
+                rives.sommet(c + l * x + Vec3::Y * 0.02, haut, Vec2::new(x, v), BLANC);
+            }
+        }
+        let sol = route.pos.len() as u32;
+        for x in [-w, w] {
+            route.sommet(c + l * x + Vec3::Y * 0.012, haut, Vec2::new(x + w, v), BLANC);
+        }
+        if let Some((a, b)) = precedent {
+            for k in 0..ARC as u32 {
+                let (p, q) = (a + 2 * k, arc + 2 * k);
+                mur.quad(p, p + 2, q + 2, q);
+                mur.quad(p + 1, q + 1, q + 3, p + 3);
+            }
+            if w >= 3. {
+                for j in [ligne, ligne + 2] {
+                    rives.quad(j - 4, j, j + 1, j - 3);
+                }
+            }
+            route.quad(b, sol, sol + 1, b + 1);
+        }
+        precedent = Some((arc, sol));
+    }
+}
+
 /// Parois d'une grotte : sol plat et voûte en demi-ellipse, faces vers l'intérieur, fond fermé. Le premier anneau
 /// est avancé de 1,5 m hors de l'entrée pour cacher le bord du trou percé dans le terrain.
 fn grotte(g: &GeoGrotte, t: &mut Tampon) {
@@ -332,7 +418,12 @@ fn reconstruire(
     for (_, p) in d.rivieres.values() {
         riviere(p, mer, &mut eau, &mut rideau, &mut ecume, &mut plan);
     }
+    let (mut mur, mut route, mut rives) = Default::default();
     for g in d.grottes.values() {
+        if g.genre == mcf_carte::paysage::GenreSouterrain::Tunnel {
+            tunnel(g, &mut mur, &mut route, &mut rives);
+            continue;
+        }
         grotte(g, if g.genre.rocheux() { &mut roche } else { &mut beton });
     }
     let mut poser =
@@ -344,6 +435,7 @@ fn reconstruire(
                 MeshMaterial3d(mat.clone()),
                 transform,
                 RenderLayers::layer(couche),
+                super::calques::Calque::new(super::calques::Categorie::Rivieres, couche),
             ));
             if !ombre {
                 e.insert(NotShadowCaster);
@@ -353,6 +445,9 @@ fn reconstruire(
     poser(rideau, &mats.rideau, COUCHE_3D, Transform::IDENTITY, false);
     poser(ecume, &mats.ecume, COUCHE_3D, Transform::IDENTITY, false);
     poser(roche, &mats.roche, COUCHE_3D, Transform::IDENTITY, true);
+    poser(rives, &mats.peinture, COUCHE_3D, Transform::IDENTITY, false);
+    poser(mur, &surfaces.beton, COUCHE_3D, Transform::IDENTITY, true);
+    poser(route, &surfaces.asphalte, COUCHE_3D, Transform::IDENTITY, true);
     poser(beton, &mats.beton, COUCHE_3D, Transform::IDENTITY, true);
     // Plan : sous les routes (+30 m) et au-dessus du voile des quartiers (+20 m), écrasé comme le reste du Plan.
     poser(
@@ -376,7 +471,9 @@ pub fn noms(
     zone: Res<ZoneVues>,
     cameras: Query<(&Vue, &Camera, &GlobalTransform)>,
     pack: Res<super::marqueurs::CatalogueMarqueurs>,
+    calques: Res<super::calques::Calques>,
 ) -> Result {
+    use super::calques::Categorie;
     use bevy_egui::egui;
     let ctx = contexts.ctx_mut()?;
     if projet.carte.paysage.marqueurs.is_empty() && projet.carte.paysage.grottes.is_empty() {
@@ -465,11 +562,16 @@ pub fn noms(
             }
             peintre.text(pos, egui::Align2::CENTER_BOTTOM, texte, police, c);
         };
-        for (id, m) in &marqueurs {
+        // Calques : noms des marqueurs et des grottes seulement dans les vues où leur catégorie est visible.
+        let (noms_marqueurs, noms_grottes) = (
+            calques.visible(Categorie::Marqueurs, *vue),
+            calques.visible(Categorie::Rivieres, *vue),
+        );
+        for (id, m) in marqueurs.iter().filter(|_| noms_marqueurs) {
             let choisi = selection == Selection::Marqueur(*id);
             ecrire(m.position, Some(m.icone.as_str()), &m.nom, m.couleur, choisi);
         }
-        for (id, nom, p) in &grottes {
+        for (id, nom, p) in grottes.iter().filter(|_| noms_grottes) {
             ecrire(
                 *p,
                 None,
@@ -480,4 +582,41 @@ pub fn noms(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests_tunnel {
+    use super::*;
+
+    #[test]
+    fn portails_ouverts_et_normales_orientees_sur_une_pente() {
+        let g = GeoGrotte {
+            genre: mcf_carte::paysage::GenreSouterrain::Tunnel,
+            axe: vec![[0., 0.], [8., 0.], [16., 0.]],
+            sols: vec![0., 0.5, 1.],
+            demi_largeur: 5.,
+            hauteur: 6.,
+        };
+        let (mut mur, mut route, mut rives) = Default::default();
+        tunnel(&g, &mut mur, &mut route, &mut rives);
+        for tampon in [&mur, &route, &rives] {
+            for triangle in tampon.idx.as_chunks::<3>().0 {
+                let [a, b, c] = triangle.map(|i| Vec3::from_array(tampon.pos[i as usize]));
+                let n = Vec3::from_array(tampon.nor[triangle[0] as usize]);
+                assert!((b - a).cross(c - a).dot(n) > 0., "face retournée {triangle:?}");
+                if a.x == b.x && b.x == c.x {
+                    let p = (a + b + c) / 3.;
+                    let hauteur = p.y - p.x / 16.;
+                    assert!(
+                        (p.z / 5.) * (p.z / 5.) + (hauteur / 6.) * (hauteur / 6.) > 0.96,
+                        "portail fermé à {p:?}"
+                    );
+                }
+            }
+        }
+        for tampon in [mur, route, rives] {
+            let mesh = tampon.maillage().expect("maillage");
+            assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_TANGENT));
+        }
+    }
 }

@@ -77,6 +77,11 @@ Le banc `cargo run -p mcf_carte --example mesurer_routes_peintes` compare l'anci
 intersections réelles d'une diagonale de 32 km ; un dossier neuf facultatif génère une carte de 8 km avec 300
 points de forme pour les contrôles visuels.
 
+En 3D, les routes **Bitume** utilisent un enrobé fin sans fissures. Le grain suit les coordonnées du
+monde et reste continu dans les virages et aux carrefours. Les cartes existantes en bénéficient dès
+le chargement. Le bitume appliqué avec le pinceau **Sol** conserve sa texture et recouvre les routes
+aux endroits retouchés.
+
 Dans l’inspecteur d’une route, **+ Point final** et **− Point final** modifient le tracé (au minimum deux points), régénèrent les rubans 2D/3D, puis sont sauvegardés dans le `.mcfmap` lors de l’enregistrement explicite.
 | `cargo editor -- --scenes [dossier]` | Ouvre le moteur sur l'onglet Scènes. Gestionnaire de scènes (projet `mcf/jeu` par défaut) : liste, hiérarchie (glisser pour reparenter), inspecteur, `➕ Ajouter` (modèles de la bibliothèque, lumières, caméra, apparition, zone, prefab), `Ctrl+S`, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+D`, `Suppr`, `Ctrl+P` aperçu. Spec : `docs/SPEC_GESTIONNAIRE_SCENES.md` |
 | `cargo editor -- --interfaces [dossier]` | Ouvre le moteur sur l'onglet Interfaces. Éditeur d'interfaces du jeu (projet `mcf/jeu` par défaut) : panneaux, textes, boutons, images, barres, saisies, cases, curseurs, listes de choix, onglets, listes défilantes ; canevas à la résolution de référence rendu par le vrai `bevy_ui`, glisser pour déplacer, poignées pour redimensionner, magnétisme (grille, bords et centre du parent et des voisins), ancres, hiérarchie, inspecteur, `Ctrl+C` / `Ctrl+V`, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+S`, `Ctrl+P` aperçu interactif. Côté jeu : `mcf_ui::rendu` (`McfUiPlugin`, `instancier`, messages `ActionUi` et `ValeurUi`). Spec : `docs/SPEC_EDITEUR_INTERFACES.md` |
@@ -88,6 +93,19 @@ Dans l’inspecteur d’une route, **+ Point final** et **− Point final** modi
 | `cargo test --workspace` | Tous les tests |
 | `cargo editor-profil -- <dossier>` | Éditeur profilé en direct dans **Tracy** (voir « Profiler ») |
 | `cargo editor-trace -- <dossier>` | Éditeur qui écrit une trace `trace-<horodatage>.json`, à ouvrir dans https://ui.perfetto.dev |
+
+### Retrouver un élément dans Scènes ou Interfaces
+
+Ouvrir un document, puis **Ctrl+F** dans l’éditeur. Les mots se combinent dans n’importe quel ordre,
+sans tenir compte des majuscules ni des accents français. La recherche porte sur le document ouvert.
+
+- **Scènes** — saisir `lumiere spot`, un nom de modèle, un prefab, un groupe d’apparition ou un comportement.
+- **Interfaces** — saisir `bouton creer`, un nom d’action, un texte affiché, une image ou un titre d’onglet.
+
+Les résultats sont en couleur et leurs parents restent affichés. **Entrée** et **Maj+Entrée** passent
+au résultat suivant ou précédent. Dans le champ, **Échap** efface le filtre et retrouve les branches
+repliées. Le bouton **cible** efface le filtre et ouvre uniquement le chemin de la sélection, y compris
+après un clic dans le canevas ou la vue 3D. Ces actions ne modifient pas le document.
 
 ### Profiler
 
@@ -120,6 +138,28 @@ inverse le côté du mur. Les éléments gardent leur taille : le reste en fin d
 Le choix **Jointifs** colle les boîtes ; **Espacés** permet de saisir l'espace libre entre deux boîtes en mètres
 (de 0 à 1 000 m). L'aperçu et le nombre d'éléments se recalculent immédiatement.
 Au plus 500 objets par ligne ; **Ctrl+Z** annule toute la ligne, **Échap** abandonne le trait puis quitte l'outil.
+
+### Regrouper et verrouiller les routes
+
+Dans **Réseau**, ouvrir **Tracer** ou **Éditer / sélectionner**. Sous **Tracés de route**, sélectionner
+un tronçon déverrouillé puis choisir **Fusionner la chaîne sélectionnée** pour réunir les sections
+des deux côtés. **Fusionner les tronçons compatibles** applique cette opération à toute la carte.
+Les jonctions deviennent des points de forme modifiables. La fusion respecte les verrous, les carrefours,
+les ronds-points, les priorités, le sens de circulation et les différences de nom ou de réglages.
+
+Après les retouches, **Tout verrouiller** protège tous les tracés. **Tout déverrouiller** retire aussi
+les verrous posés individuellement. **Ctrl+Z** annule chaque opération en une fois.
+
+### Traverser une montagne
+
+Dans **Souterrains**, choisir **Tunnel** et **Entrée et sortie**. Placer les deux extrémités au pied des
+versants, sur les raccords de chaussée. Le sol relie leurs altitudes à pente constante. Le mode **Enterré**
+garde le tracé sous terre. Sur une ancienne carte, le chargement reconnaît le profil automatique des grottes
+à la précision du relief. Si le profil a été réglé à la main, utiliser **Sortie au dernier point** dans
+l’inspecteur pour ramener ce point à la surface.
+
+En conduite, **L** passe des phares éteints aux codes puis aux feux de route. **R** remet le véhicule sur
+ses roues au niveau de la chaussée du tunnel.
 
 ### Enseignes et paysage
 

@@ -24,6 +24,20 @@ struct ParamsReprojection {
 @group(0) @binding(5) var echantillonneur: sampler;
 @group(0) @binding(6) var sortie: texture_storage_2d<rgba16float, write>;
 
+// Direction monde du rayon d'une position NDC, calculée dans le repère de la vue puis tournée par la rotation de la
+// caméra seule : la précision ne dépend pas de la distance à l'origine du monde (voir `vue_depuis_ndc` dans
+// `nuages_marche.wesl`, C-2026-12-16-R3). Doit rester identique à `direction_monde` de la marche : la reprojection
+// part du même rayon.
+fn direction_monde(ndc: vec2<f32>) -> vec3<f32> {
+    let v = view.view_from_clip * vec4(ndc, 1.0, 1.0);
+    let rotation = mat3x3<f32>(
+        view.world_from_view[0].xyz,
+        view.world_from_view[1].xyz,
+        view.world_from_view[2].xyz,
+    );
+    return normalize(rotation * normalize(v.xyz / v.w));
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn reconstruire(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= r.taille_cible) {
@@ -50,8 +64,7 @@ fn reconstruire(@builtin(global_invocation_id) id: vec3<u32>) {
 
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(r.taille_cible);
     let ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    let loin = view.world_from_clip * vec4(ndc, 1.0, 1.0);
-    let dir = normalize(loin.xyz / loin.w - view.world_position);
+    let dir = direction_monde(ndc);
     let distance = textureLoad(distance_frais, bloc, 0).r;
     let monde = view.world_position + dir * distance;
     let clip = r.precedente * vec4(monde, 1.0);

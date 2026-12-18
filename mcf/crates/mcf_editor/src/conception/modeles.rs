@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use bevy::{
     camera::visibility::{RenderLayers, VisibilityRange},
@@ -16,6 +17,7 @@ use bevy::{
     world_serialization::WorldInstanceReady,
 };
 use mcf_carte::{Batiment, CatalogueBatiments, Fiche, Id, ModelePose, Revisions, catalogue::MAX_OCTETS};
+use mcf_monde::glb::PorteGlb;
 
 use super::{COUCHE_3D, Edition, Projet};
 
@@ -37,6 +39,10 @@ pub struct Catalogue {
     pub disponibles: HashSet<String>,
     /// Erreur de lecture, pour la liste.
     pub erreur: Option<String>,
+    /// Dossier du catalogue (racine des modèles).
+    racine: PathBuf,
+    /// Portes de chaque modèle déjà lu ([`Catalogue::portes`]).
+    portes: Mutex<HashMap<String, Arc<Vec<PorteGlb>>>>,
 }
 
 impl Catalogue {
@@ -51,21 +57,114 @@ impl Catalogue {
             .as_ref()
             .is_some_and(|m| self.disponibles.contains(&m.fiche))
     }
+
+    /// Portes du modèle de la fiche `id` (repère du modèle), lues au premier appel avec les contrôles du jeu
+    /// ([`mcf_monde::lire_portes_modele`]) puis gardées : escaliers des fondations dans la vue 3D et l'inspecteur
+    /// (F3 b), sans construire de monde. Fiche absente ou indisponible, modèle illisible ou sans `-col` fixe :
+    /// aucune porte (un modèle illisible est signalé une fois dans le journal).
+    pub fn portes(&self, id: &str) -> Arc<Vec<PorteGlb>> {
+        let mut cache = self.portes.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(p) = cache.get(id) {
+            return Arc::clone(p);
+        }
+        let portes = match self.fiche(id).filter(|_| self.disponibles.contains(id)) {
+            Some(f) => {
+                let limites = mcf_monde::Options::default().limites.glb;
+                mcf_monde::lire_portes_modele(&self.racine, f, &limites).unwrap_or_else(|e| {
+                    warn!("Portes du modèle {id:?} illisibles, pas d'escalier : {e}");
+                    Vec::new()
+                })
+            }
+            None => Vec::new(),
+        };
+        let portes = Arc::new(portes);
+        cache.insert(id.to_owned(), Arc::clone(&portes));
+        portes
+    }
+
+    /// Portes du modèle `id` données sans lire de fichier (tests).
+    #[cfg(test)]
+    pub fn avec_portes(mut self, id: &str, portes: Vec<PorteGlb>) -> Self {
+        self.portes
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.to_owned(), Arc::new(portes));
+        self
+    }
 }
 
 pub struct ModelesPlugin;
 
 impl Plugin for ModelesPlugin {
     fn build(&self, app: &mut App) {
+        installer_fusion(app);
         app.insert_resource(charger(&dossier()))
             .init_resource::<Instances>()
             .add_systems(
                 Update,
-                synchroniser
+                (synchroniser, avertir_manquants)
                     .after(super::outils::SystemesOutils)
                     .in_set(crate::moteur::CARTE),
             );
     }
+}
+
+/// Bâtiments de la carte dont le modèle manque dans le dossier des assets : mise en garde (barre d'état,
+/// notification, journal) à chaque changement de leur nombre. Une carte ne reste jamais sans ses modèles sans le
+/// dire (E3 : mesures faites sans modèles depuis un worktree sans les assets hors git).
+fn avertir_manquants(mut projet: ResMut<Projet>, catalogue: Res<Catalogue>, mut vu: Local<usize>) {
+    if !projet.is_changed() && !catalogue.is_changed() {
+        return;
+    }
+    let mut fichiers = std::collections::BTreeSet::new();
+    let mut n = 0;
+    for b in projet.carte.batiments.values() {
+        let Some(m) = &b.modele else { continue };
+        if catalogue.disponibles.contains(&m.fiche) {
+            continue;
+        }
+        n += 1;
+        fichiers.insert(match catalogue.fiche(&m.fiche) {
+            Some(f) => f.fichier.clone(),
+            None => format!("fiche « {} » absente du catalogue", m.fiche),
+        });
+    }
+    if n == *vu {
+        return;
+    }
+    *vu = n;
+    if n == 0 {
+        return;
+    }
+    let exemples: Vec<&str> = fichiers.iter().take(3).map(String::as_str).collect();
+    let m = format!(
+        "{n} bâtiment(s) sans modèle (affichés en blocs) : {} fichier(s) introuvable(s) dans {} (ex. : {}).",
+        fichiers.len(),
+        catalogue.racine.display(),
+        exemples.join(", ")
+    );
+    warn!("{m}");
+    projet.attention(m);
+}
+
+/// Scènes dérivées des modèles du bâti et du décor (E3, `mcf_monde::rendu::fusion`) : matériaux dédoublonnés et
+/// sous-maillages fusionnés par matériau. Mesure de chaque piste : `MCF_SANS_FUSION=1`, `MCF_SANS_DEDOUBLONNAGE=1`.
+pub(super) fn installer_fusion(app: &mut App) {
+    if app.is_plugin_added::<mcf_monde::rendu::McfFusionPlugin>() {
+        return;
+    }
+    app.add_plugins(mcf_monde::rendu::McfFusionPlugin);
+    let sans = |nom: &str| std::env::var_os(nom).is_some_and(|v| v == "1");
+    let reglages = mcf_monde::rendu::ReglagesFusion {
+        fusion: !sans("MCF_SANS_FUSION"),
+        dedoublonnage: !sans("MCF_SANS_DEDOUBLONNAGE"),
+    };
+    info!(
+        "modèles : fusion des sous-maillages {}, dédoublonnage des matériaux {}",
+        if reglages.fusion { "oui" } else { "non" },
+        if reglages.dedoublonnage { "oui" } else { "non" }
+    );
+    app.insert_resource(reglages);
 }
 
 pub(super) fn dossier() -> PathBuf {
@@ -106,6 +205,8 @@ pub(super) fn charger(dossier: &Path) -> Catalogue {
                 fiches: c.fiches,
                 disponibles,
                 erreur: None,
+                racine: dossier.to_path_buf(),
+                ..default()
             }
         }
         Err(e) => {
@@ -135,7 +236,7 @@ pub(super) struct Instances(pub(super) HashMap<Id, (Entity, String)>);
 
 /// Racine d'un modèle de bâtiment.
 #[derive(Component)]
-struct ModeleBatiment;
+pub(super) struct ModeleBatiment;
 
 /// Orientation d'un modèle posé : cap autour de +Y, puis tangage autour de son axe X, puis roulis autour de son axe
 /// Z (`Ry · Rx · Rz`) ; tourner autour de l'axe X du modèle ajoute donc exactement au tangage, et de même pour le
@@ -150,6 +251,19 @@ pub fn rotation(m: &ModelePose) -> Quat {
 /// partagé avec le jeu : `mcf_monde::rendu::bati::placement_batiment`.
 pub fn placement(fiche: &Fiche, b: &Batiment, sol: f64) -> Option<Transform> {
     mcf_monde::rendu::bati::placement_batiment(fiche, b, sol)
+}
+
+/// Comme [`placement`], la dalle (décalage vertical compris) étant à `dalle` ([`dalle`]).
+pub fn placement_dalle(fiche: &Fiche, b: &Batiment, dalle: f64) -> Option<Transform> {
+    mcf_monde::rendu::bati::placement_batiment_dalle(fiche, b, dalle)
+}
+
+/// Dalle du bâtiment modélisé `b` (décalage vertical compris) : le `y0` de son assise sur le relief source
+/// `source` s'il a une fondation (F2 c), sinon le terrain final `terrain` sous son centre. Même règle que le jeu
+/// (`mcf_monde::rendu::bati::dalle_modele`) ; l'assise est recalculée sur `b` (aperçu d'un geste compris).
+pub fn dalle(b: &Batiment, source: &mcf_carte::relief::Relief, terrain: &mcf_carte::relief::Relief) -> f64 {
+    let a = mcf_carte::fondations::Assise::de(b, source);
+    mcf_monde::rendu::bati::dalle_modele(b, a.as_ref(), terrain)
 }
 
 /// Garde les modèles en accord avec la carte (pose, retrait, déplacement) et montre l'aperçu d'un geste en cours.
@@ -203,7 +317,9 @@ fn synchroniser(
         })
         .map(|(i, b)| (*i, b.clone()))
         .collect();
-    let terrain = &projet.carte.derive().terrain;
+    let terrain = std::sync::Arc::clone(&projet.carte.derive().terrain);
+    // Fondation : dalle au y0 du relief source, recalculé sur la pose vue (aperçu d'un geste compris).
+    let source = &projet.carte.relief;
     let mut gardes = HashSet::new();
     for (id, b) in poses {
         let Some(m) = &b.modele else { continue };
@@ -217,7 +333,7 @@ fn synchroniser(
         {
             vu_ici.transformer(t);
         }
-        let Some(t) = placement(fiche, &vu_ici, terrain.hauteur(vu_ici.centre())) else {
+        let Some(t) = placement_dalle(fiche, &vu_ici, dalle(&vu_ici, source, &terrain)) else {
             continue;
         };
         gardes.insert(id);
@@ -235,8 +351,11 @@ fn synchroniser(
                 if let Some((e, _)) = autre {
                     commands.entity(*e).despawn();
                 }
-                let scene =
-                    assets.load(GltfAssetLabel::Scene(0).from_asset(format!("{DOSSIER}/{}", fiche.fichier)));
+                // Scène posée par la fusion (E3) quand le `.glb` est chargé.
+                let modele = mcf_monde::rendu::ModeleAFusionner::charger(
+                    &assets,
+                    format!("{DOSSIER}/{}", fiche.fichier),
+                );
                 let e = commands
                     .spawn((
                         ModeleBatiment,
@@ -244,11 +363,12 @@ fn synchroniser(
                             materiaux: fiche.materiaux_enseigne.clone(),
                             choix: m.enseigne.clone(),
                         },
-                        WorldAssetRoot(scene),
+                        modele,
                         // Mouillé, neige sur le dessus, givre : matériaux du modèle convertis par mcf_meteo.
                         mcf_meteo::ObjetMeteo,
                         t,
                         RenderLayers::layer(COUCHE_3D),
+                        super::calques::Calque::new(super::calques::Categorie::Bati, COUCHE_3D),
                     ))
                     .observe(preparer)
                     .id();
@@ -281,7 +401,11 @@ fn preparer(
     };
     for e in enfants.iter_descendants(racine) {
         let mut ec = commands.entity(e);
-        ec.insert((RenderLayers::layer(COUCHE_3D), portee.clone()));
+        ec.insert((
+            RenderLayers::layer(COUCHE_3D),
+            super::calques::Calque::new(super::calques::Categorie::Bati, COUCHE_3D),
+            portee.clone(),
+        ));
         if noms.get(e).is_ok_and(|n| n.as_str().contains("-col")) {
             ec.insert(Visibility::Hidden);
         }

@@ -82,7 +82,13 @@ valeurs indisponibles sont notées `N/D`, jamais remplacées par zéro.
   palier `stress` = 307 800 éléments, 272 fichiers, 110,2 Mio, 3,8 s. Plus gros fichier : 1,78 Mio (limite
   du format : 8 Mio).
 - ⬜ Terrain (heightmap 4097², 8 matériaux) : toutes les hauteurs valent 0 pour l'instant.
-- ⬜ Routes en `.mcfmap` (les rues existent dans la disposition, pas encore comme `roads`).
+- ✅ Routes en `.mcfmap` (2026-12-13). Avec les cellules de 500 m, le générateur écrit 104 polylignes
+  pour 31,2 km de rues au départ et 300 pour 120 km en stress. Chaque axe est coupé aux frontières,
+  avec un sommet à chaque croisement. Pas de carrefours explicites (`junctions`). Le premier fichier
+  de la cellule porte ses rues, même si la cellule ne contient aucun objet.
+  Le manifeste v2 compte les `routes` à part des `elements`, globalement et par fichier. Les véhicules,
+  personnages et lampes suivent le profil `rue` de `mcf_geo`. Régénérer les deux cartes de comparaison
+  dans des dossiers neufs, les placements diffèrent de la v1.
 - ⬜ Modèles mid poly derrière les identifiants `bench_*` (catalogue du banc) et chargeur Bevy.
 - ⬜ Même carte chargée sous Godot 4.7 (le format `.mcfmap` est commun : seul le catalogue est à brancher).
 

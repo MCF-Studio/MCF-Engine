@@ -52,7 +52,12 @@ pub struct Aimant {
     pub pas_y_m: f64,
     /// Pas des rotations : cap, tangage, roulis (degrés).
     pub pas_deg: f64,
+    /// Aimant géométrique (S2) : tolérance à l'écran (pixels), bornée à [`TOLERANCE_PX_MAX`] ; 0 : coupé.
+    pub tolerance_px: f32,
 }
+
+/// Tolérance maximale de l'aimant géométrique (pixels).
+pub const TOLERANCE_PX_MAX: f32 = 40.0;
 
 impl Default for Aimant {
     fn default() -> Self {
@@ -61,11 +66,21 @@ impl Default for Aimant {
             pas_m: CRAN_M,
             pas_y_m: CRAN_Y_M,
             pas_deg: CRAN_DEG,
+            tolerance_px: super::accroche::TOLERANCE_PX,
         }
     }
 }
 
 impl Aimant {
+    /// Tolérance de l'aimant géométrique (pixels), bornée ; 0 si coupé, Alt tenu ou valeur invalide.
+    pub fn tolerance_geo_px(&self, alt: bool) -> f32 {
+        if self.libre(alt) || !self.tolerance_px.is_finite() {
+            0.0
+        } else {
+            self.tolerance_px.clamp(0.0, TOLERANCE_PX_MAX)
+        }
+    }
+
     /// Aimant sans effet (coupé, ou Alt tenu).
     fn libre(&self, alt: bool) -> bool {
         alt || !self.actif
@@ -172,6 +187,15 @@ pub fn apercu(edition: &Edition, alt: bool) -> Option<Transformation> {
     transformation(&edition.glisse?, &edition.aimant, alt)
 }
 
+/// Déplacement au sol d'un geste : l'accroche géométrique (S2 b, `Glisse::accroche`) passe avant les crans ; jamais
+/// avec Alt ni aimant coupé.
+pub fn deplacement_glisse(g: &Glisse, aimant: &Aimant, alt: bool) -> P2 {
+    match g.accroche {
+        Some(a) if !aimant.libre(alt) => a,
+        _ => aimant.deplacement([g.actuel[0] - g.depart[0], g.actuel[1] - g.depart[1]], alt),
+    }
+}
+
 /// Transformation décrite par un geste sur des bâtiments ou le gizmo, accrochée par `aimant` (Alt : sans crans).
 /// Tant que le curseur n'a pas quitté le seuil de départ (`Glisse::bouge`), le geste est un clic : transformation
 /// nulle, à l'aperçu comme au relâchement.
@@ -186,7 +210,7 @@ pub fn transformation(g: &Glisse, aimant: &Aimant, alt: bool) -> Option<Transfor
             _ => None,
         };
     }
-    let d = aimant.deplacement([g.actuel[0] - g.depart[0], g.actuel[1] - g.depart[1]], alt);
+    let d = deplacement_glisse(g, aimant, alt);
     let s = match g.cible {
         CibleGlisse::Batiments => return Some(Transformation::deplacement(d)),
         CibleGlisse::Gizmo(s) => s,
@@ -620,6 +644,7 @@ mod tests {
             ecran: [Vec2::ZERO; 2],
             cible: CibleGlisse::Gizmo(saisie(Poignee::Cap)),
             bouge: true,
+            accroche: None,
         }
     }
 
@@ -662,6 +687,7 @@ mod tests {
                 ..saisie(Poignee::AxeY)
             }),
             bouge: true,
+            accroche: None,
         };
         let aimant = Aimant::default();
         let libre = transformation(&g, &aimant, true).expect("geste").dy_m;
@@ -697,6 +723,7 @@ mod tests {
             ecran: [Vec2::ZERO; 2],
             cible: CibleGlisse::Batiments,
             bouge: true,
+            accroche: None,
         };
         let d = |a: Aimant, alt: bool| transformation(&g, &a, alt).expect("geste").delta;
         let par_defaut = d(Aimant::default(), false);
@@ -738,5 +765,29 @@ mod tests {
         assert_eq!(a.hauteur(0.6, false), 0.5);
         assert_eq!(a.angle(30.0, false), 45.0);
         assert_eq!(coupe.angle(30.0, false), 30.0);
+    }
+
+    #[test]
+    fn tolerance_geometrique_bornee_et_coupee() {
+        let a = Aimant::default();
+        assert_eq!(a.tolerance_geo_px(false), super::super::accroche::TOLERANCE_PX);
+        assert_eq!(a.tolerance_geo_px(true), 0.0, "Alt : libre");
+        let coupe = Aimant {
+            actif: false,
+            ..Aimant::default()
+        };
+        assert_eq!(coupe.tolerance_geo_px(false), 0.0);
+        for (px, attendu) in [
+            (500.0, TOLERANCE_PX_MAX),
+            (-3.0, 0.0),
+            (f32::NAN, 0.0),
+            (0.0, 0.0),
+        ] {
+            let b = Aimant {
+                tolerance_px: px,
+                ..Aimant::default()
+            };
+            assert_eq!(b.tolerance_geo_px(false), attendu);
+        }
     }
 }

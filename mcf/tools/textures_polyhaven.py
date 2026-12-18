@@ -7,7 +7,8 @@ Les revêtements de sol sans motif (`SANS_MOTIF`) sont égalisés : leurs taches
 l'image sont retirées de la couleur et des normales. Répétée tous les 2 ou 3 m, une texture tachée dessine sinon une
 grille bien visible (bandes sombres) ; les détails fins restent intacts.
 
-Usage : python -I tools/textures_polyhaven.py [dossier_bibliotheque]
+Usage : python -I tools/textures_polyhaven.py [dossier_bibliotheque] [rôle ...]
+Avec des rôles (ex. `fondation`, `sol/beton`), seules leurs images sont refaites ; SOURCES.md est toujours complet.
 """
 
 import json
@@ -17,6 +18,7 @@ from pathlib import Path
 from PIL import Image, ImageFilter, ImageMath, ImageStat
 
 BIBLIO = Path(sys.argv[1] if len(sys.argv) > 1 else "I:/game_dev/assets/MCF-Rp/materials/polyhaven")
+SEULEMENT = set(sys.argv[2:])
 CIBLE = Path(__file__).resolve().parent.parent / "crates" / "mcf_editor" / "assets" / "textures"
 
 # Rôle dans l'éditeur → slug Poly Haven. Garder en accord avec `conception/textures.rs`.
@@ -28,6 +30,8 @@ CHOIX = {
     "facade": "plastered_wall",
     "toit": "bitumen",
     "roche": "rock_face",
+    # Béton coulé des fondations (jupe, talus, escaliers, rampes), F5 c : lisse, gris neutre proche des soubassements.
+    "fondation": "concrete_wall_009",
 }
 # Peinture du sol (`mcf_carte::peinture::Surface::cle` → slug), dans `textures/sol/<clé>/`. Toutes les couches d'une
 # carte ont la même taille : elles forment un tableau de textures. Garder en accord avec `conception/sol_peint.rs`.
@@ -96,6 +100,9 @@ def main() -> None:
     roles += [(f"sol/{cle}", slug, CIBLE / "sol" / cle) for cle, slug in SOL.items()]
     for role, slug, dossier in roles:
         m = par_slug[slug]
+        credits.append(f"| {role} | {m.get('name', slug)} | {m['page']} |")
+        if SEULEMENT and role not in SEULEMENT:
+            continue
         dossier.mkdir(parents=True, exist_ok=True)
         for carte, taille in TAILLES.items():
             image = Image.open(BIBLIO / m["files"][carte]).convert("RGB")
@@ -103,7 +110,6 @@ def main() -> None:
             if role.removeprefix("sol/") in SANS_MOTIF and role.startswith("sol/") and carte != "arm":
                 image = egaliser(image, normales=carte == "nor_gl")
             image.save(dossier / f"{carte}.png", optimize=True)
-        credits.append(f"| {role} | {m.get('name', slug)} | {m['page']} |")
     (CIBLE / "SOURCES.md").write_text(
         "# Textures de l'éditeur\n\nPoly Haven, licence CC0 (domaine public). Générées par "
         "`tools/textures_polyhaven.py` : ne pas modifier à la main.\n\n| Rôle | Matériau | Page |\n|---|---|---|\n"

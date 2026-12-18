@@ -28,6 +28,71 @@ pub fn tangente(n: Vec3, u: Vec3, v: Vec3) -> [f32; 4] {
     [t.x, t.y, t.z, w]
 }
 
+/// Tangentes par sommet d'un maillage en triangles quelconques (`indices`), tirées des coordonnées de texture
+/// (dérivées de la position selon `u` et `v`, cumulées sur les triangles du sommet), puis projetées sur la normale
+/// ([`tangente`]). Toujours **un** résultat par sommet : un maillage dont les tangentes manquent est tronqué par Bevy
+/// (« Vertex_Tangent has a different vertex count »), et tout le lot devient invisible. Sommet sans triangle utile
+/// (indice hors bornes, texture dégénérée) : tangente selon +X, `v` vers le bas.
+pub fn tangentes_par_uv(
+    positions: &[[f32; 3]],
+    normales: &[[f32; 3]],
+    uv: &[[f32; 2]],
+    indices: &[u32],
+) -> Vec<[f32; 4]> {
+    let n = positions.len();
+    let mut du = vec![Vec3::ZERO; n];
+    let mut dv = vec![Vec3::ZERO; n];
+    if normales.len() == n && uv.len() == n {
+        for t in indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| i as usize);
+            if a >= n || b >= n || c >= n {
+                continue;
+            }
+            let (p0, p1, p2) = (
+                Vec3::from_array(positions[a]),
+                Vec3::from_array(positions[b]),
+                Vec3::from_array(positions[c]),
+            );
+            let (t0, t1, t2) = (
+                Vec2::from_array(uv[a]),
+                Vec2::from_array(uv[b]),
+                Vec2::from_array(uv[c]),
+            );
+            let (e1, e2) = (p1 - p0, p2 - p0);
+            let (s1, s2) = (t1 - t0, t2 - t0);
+            let det = s1.x * s2.y - s2.x * s1.y;
+            if !det.is_finite() || det.abs() <= 1e-12 {
+                continue;
+            }
+            let su = (e1 * s2.y - e2 * s1.y) / det;
+            let sv = (e2 * s1.x - e1 * s2.x) / det;
+            if !(su.is_finite() && sv.is_finite()) {
+                continue;
+            }
+            for i in [a, b, c] {
+                du[i] += su;
+                dv[i] += sv;
+            }
+        }
+    }
+    (0..n)
+        .map(|i| {
+            let normale = normales
+                .get(i)
+                .map(|v| Vec3::from_array(*v))
+                .filter(|v| v.is_finite() && *v != Vec3::ZERO)
+                .unwrap_or(Vec3::Y)
+                .normalize();
+            let (u, v) = if du[i] != Vec3::ZERO {
+                (du[i], dv[i])
+            } else {
+                (Vec3::X, Vec3::NEG_Y)
+            };
+            tangente(normale, u, v)
+        })
+        .collect()
+}
+
 /// Tangente d'une surface plaquée vue du dessus (u = +X, v = +Z).
 pub fn tangente_sol(n: Vec3) -> [f32; 4] {
     tangente(n, Vec3::X, Vec3::Z)
@@ -144,8 +209,8 @@ pub fn recentrer(mut mesh: Mesh) -> (Mesh, Transform) {
 }
 
 /// Maillages (Plan, 3D) d'un morceau en une seule passe : échantillons `xs` × `zs` du relief, couleur de sommet du
-/// Plan donnée par `couleur_plan(h, normale)`. Les triangles de la 3D dont le centre est dans le volume d'une grotte
-/// de `grottes` sont retirés (entrée percée) ; le Plan garde tout.
+/// Plan donnée par `couleur_plan(h, normale)`. La 3D découpe les tunnels selon leur voûte et
+/// retire les triangles centrés dans les autres souterrains. Le Plan garde tout.
 pub fn maillage_morceau(
     t: &Relief,
     xs: &[usize],
@@ -259,28 +324,57 @@ fn construire<const PLAN: bool, const TROIS_D: bool>(
                 .is_some_and(|r| se_touchent(&r, &rect))
         })
         .collect();
-    let idx_3d: Vec<u32> = if proches.is_empty() {
-        idx
-    } else {
-        idx.as_chunks::<3>()
-            .0
-            .iter()
-            .filter(|tri| {
-                let c = tri.iter().fold([0.0f64; 3], |s, &k| {
-                    let p = pos[k as usize];
-                    [
-                        s[0] + f64::from(p[0]),
-                        s[1] + f64::from(p[1]),
-                        s[2] + f64::from(p[2]),
-                    ]
-                });
-                let (p, h) = ([c[0] / 3.0, c[2] / 3.0], c[1] / 3.0);
-                !proches.iter().any(|g| g.perce(p, h, 0.3))
-            })
-            .flatten()
-            .copied()
-            .collect()
-    };
+    let mut idx_3d = idx;
+    if !proches.is_empty() {
+        let coin = |p: P2, y| Vec3::new(p[0] as f32, y, p[1] as f32);
+        let tunnels = super::tunnel::tranches(
+            proches.iter().copied(),
+            coin(rect[0], f32::MIN),
+            coin(rect[1], f32::MAX),
+        );
+        let autres: Vec<_> = proches
+            .into_iter()
+            .filter(|g| g.genre != mcf_carte::paysage::GenreSouterrain::Tunnel)
+            .collect();
+        let indices = std::mem::take(&mut idx_3d);
+        idx_3d.reserve(indices.len());
+        for tri in indices.as_chunks::<3>().0 {
+            let points = tri.map(|k| Vec3::from_array(pos[k as usize]));
+            if !autres.is_empty() {
+                let c = points
+                    .map(|p| p.as_dvec3())
+                    .into_iter()
+                    .sum::<bevy::math::DVec3>()
+                    / 3.0;
+                if autres.iter().any(|g| g.perce([c.x, c.z], c.y, 0.3)) {
+                    continue;
+                }
+            }
+            let Some(polys) = super::tunnel::decouper(points, &tunnels) else {
+                idx_3d.extend(tri);
+                continue;
+            };
+            for poly in polys {
+                let mut sommets = Vec::with_capacity(poly.len());
+                for p in poly {
+                    if let Some(i) = points.iter().position(|&q| q == p) {
+                        sommets.push(tri[i]);
+                        continue;
+                    }
+                    sommets.push(pos.len() as u32);
+                    let n = t.normale([f64::from(p.x), f64::from(p.z)]);
+                    pos.push(p.to_array());
+                    nor.push(n.map(|v| v as f32));
+                    col_3d.push(lin_f(teinte_terrain(f64::from(p.y), n, eau)));
+                    uv.push([p.x, p.z]);
+                    tan.push(tangente_sol(Vec3::from_array(n.map(|v| v as f32))));
+                }
+                for paire in sommets[1..].windows(2) {
+                    idx_3d.extend([sommets[0], paire[0], paire[1]]);
+                }
+            }
+        }
+    }
     // Le Plan n'a pas de texture : UV et tangentes seulement pour la 3D.
     let trois_d = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
@@ -296,6 +390,31 @@ fn construire<const PLAN: bool, const TROIS_D: bool>(
 mod tests {
     use super::*;
 
+    /// Quadrilatère vertical (u le long de +X, v vers le bas) : même tangente que l'ancienne règle « selon
+    /// p[0] → p[1], v vers le bas ». Sommets sans triangle ou indices hors bornes : une tangente quand même.
+    #[test]
+    fn tangentes_par_uv_quad_et_cas_limites() {
+        let pos = [
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [5.0, 5.0, 5.0],
+        ];
+        let nor = [[0.0, 0.0, 1.0]; 5];
+        let uv = [[0.0, 1.0], [2.0, 1.0], [2.0, 0.0], [0.0, 0.0], [0.0, 0.0]];
+        let t = tangentes_par_uv(&pos, &nor, &uv, &[0, 1, 2, 0, 2, 3, 0, 1, 99]);
+        assert_eq!(t.len(), 5);
+        let attendu = tangente(Vec3::Z, Vec3::X, Vec3::NEG_Y);
+        for v in &t[..4] {
+            for k in 0..4 {
+                assert!((v[k] - attendu[k]).abs() < 1e-5, "{v:?} {attendu:?}");
+            }
+        }
+        assert!(t[4].iter().all(|c| c.is_finite()));
+        assert_eq!(tangentes_par_uv(&pos, &nor[..2], &uv, &[0, 1, 2]).len(), 5);
+    }
+
     fn relief_test() -> Relief {
         Relief {
             nx: 7,
@@ -305,6 +424,43 @@ mod tests {
             h: (0..42)
                 .map(|i| (i % 7) as f32 * 0.4 + (i / 7) as f32 * 0.2)
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn decoupe_du_tunnel_dans_une_grande_maille_sans_trou_aux_portails() {
+        let mut t = relief_test();
+        t.h.fill(0.);
+        let g = GeoGrotte {
+            genre: mcf_carte::paysage::GenreSouterrain::Tunnel,
+            axe: (0..=16).map(|i| [1004. + f64::from(i), -990.]).collect(),
+            sols: vec![0.; 17],
+            demi_largeur: 3.,
+            hauteur: 5.,
+        };
+        for (xs, zs) in [(vec![0, 6], vec![0, 5]), ((0..7).collect(), (0..6).collect())] {
+            let couleur = |_, _| [1.; 4];
+            let (plan, mesh) = maillage_morceau(&t, &xs, &zs, None, &[&g], couleur);
+            assert!(plan == maillage_plan(&t, &xs, &zs, couleur));
+            assert!(mesh == maillage_morceau_3d(&t, &xs, &zs, None, &[&g]));
+            let positions = mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .expect("positions")
+                .as_float3()
+                .expect("xyz");
+            let indices: Vec<_> = mesh.indices().expect("indices").iter().collect();
+            let mut aire = 0.;
+            for tri in indices.as_chunks::<3>().0 {
+                let [a, b, c] = tri.map(|i| Vec3::from_array(positions[i]));
+                let centre = (a + b + c) / 3.;
+                assert!(
+                    !(1004.01..1019.99).contains(&centre.x) || (centre.z + 990.).abs() > 2.95,
+                    "{a:?} {b:?} {c:?}"
+                );
+                aire += (b - a).cross(c - a).y * 0.5;
+            }
+            // La route recouvre le terrain de 2 cm de chaque côté.
+            assert!((aire - (24. * 20. - 16. * 5.96)).abs() < 0.15, "aire {aire}");
         }
     }
 

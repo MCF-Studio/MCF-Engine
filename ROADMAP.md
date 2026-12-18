@@ -29,6 +29,16 @@
 | 9 | Production : pipeline d'assets, packaging, launcher | ⬜ |
 | 10 | **Transition du jeu** Godot → MCF Engine | ⬜ |
 
+**Édition des routes (2026-12-14)** — Verrouillage global et fusion à la demande sur une chaîne ou
+sur la carte. Tests dans `mcf_carte` pour les courbes, les sens uniques, les carrefours, les réglages,
+l’annulation, le rétablissement et la sauvegarde. Commandes dans [le guide de l’éditeur](mcf/README.md).
+
+**Tunnels routiers (2026-12-14)** — Portails ouverts, terrain découpé selon la voûte, collisions,
+suivi caméra, béton et chaussée en asphalte. Les phares utilisent les optiques du modèle si les points
+d’attache manquent. Contrôle hors écran sur une colline d’essai avec l’Aurex, comparaison à position
+identique feux éteints et feux de route. Tests de traversée dans les deux sens, de conservation du terrain
+sur la montagne et de relecture des profils. Procédure dans [le guide de l’éditeur](mcf/README.md).
+
 Documents de référence :
 - **Banque centrale de Tolosa (2026-12-06, Codex, intégrée par Engine)** : bâtiment original 64 × 44 m, quatre
   niveaux à −12 / −6 / 0 / +7 m, trois escaliers en U, collisions séparées, 83 658 triangles visuels. Fiche au
@@ -164,6 +174,10 @@ Protocole complet, scènes, paliers et seuils : [`mcf/docs/bancs-essai.md`](mcf/
 - **Test B — réseau** : serveur dédié headless + 32 → 256 bots, réseau dégradé simulé ; `lightyear` contre
   `bevy_replicon` + `renet` ; comparaison avec le réseau actuel du jeu Godot.
 
+**2026-12-13 — Test A** : rues exportées en `roads` par cellule, manifeste v2. Les deux paliers ont été
+générés en `bench-release`. Raccords vérifiés pour quatre tailles de cellule, 11 tests du générateur réussis.
+Le chargement et la comparaison graphique restent à faire.
+
 **État (2026-11-18)** : générateur déterministe de la grosse carte (`cargo big-map`) fait et testé, détail dans
 `bancs-essai.md`. Suivant : terrain, chargeur Bevy des calques + modèles mid poly, parcours caméra du test A.
 À fixer par Aroun : la machine de référence (et une config « joueur moyen » si disponible).
@@ -253,6 +267,13 @@ hiérarchie, magnétisme aux voisins. Polices personnalisées : plus tard (§ 1)
 messages Windows simulés, pas encore essayée au vrai clavier). Limites : une liste de choix ne se ferme pas par un clic à
 côté ; pas de saisie masquée.
 
+**Scènes et Interfaces (2026-12-13)** — Recherche commune dans la hiérarchie du document ouvert.
+Ctrl+F filtre les noms, composants de scène et contenus des contrôles. Les parents restent visibles.
+Entrée et Maj+Entrée parcourent les résultats. Le bouton cible retrouve la sélection dans l’arbre.
+Le filtre et les branches repliées restent locaux à chaque onglet et sont réinitialisés au changement
+de document. Aucun changement de format. Les 133 tests éditeur passent, dont la navigation au clavier
+dans egui, le panneau de 196 px et le filtrage de 20 000 entités. Voir le [guide de navigation](mcf/README.md#retrouver-un-élément-dans-scènes-ou-interfaces).
+
 **MCF Engine unifié (2026-12-02)** : `cargo editor` ouvre une seule fenêtre avec une barre d'onglets Carte / Scènes /
 Interfaces (`mcf_editor/src/moteur.rs`). Un module n'est préparé qu'à sa première ouverture ; en changeant d'onglet,
 ses systèmes s'arrêtent, ses entités sont masquées et ses caméras éteintes, puis rétablies à l'identique (document,
@@ -340,6 +361,14 @@ le terrain** en repeignant un revêtement par-dessus un autre (bascule texel par
 terrain selon la couverture). Coût mesuré (RTX 3070, écran plein de peinture) : 7,3 ms par image contre 7,1 ms sur
 l'herbe (médianes). Reste : brancher `Peinture::adherence` dans le sol réel des véhicules (étape 2 de
 `mcf_vehicule`) et les sons de pas.
+
+**Voirie (2026-12-13)** — Enrobé fin sans fissures sur les chaussées en bitume, en coordonnées monde.
+Le pinceau conserve son ancien bitume. Les bords communs de même surface sont soudés sur les coudes et
+aux carrefours, trottoirs compris. Les limites de chaque triangle bornent le fondu des lignes blanches
+avec une marge liée au pixel. Tests sur les coupes d’un coude, d’un angle droit et d’un T.
+Contrôle GPU isolé sur RTX 3060 Ti, Vulkan, avec les triangles d’un T oblique et les fonctions du shader
+`lire_routes` et `enrobe_fin` : couverture complète sur les échantillons de l’axe principal aux neuf
+orientations testées, de 0 à 180°. Rendu complet sous la météo du jeu et coût GPU à vérifier.
 
 **Routes peintes (2026-12-04)** : tracés et courbes conservés, chaussées / carrefours / lignes dessinés dans le
 matériau du terrain, suppression des maillages routiers et du terrassement automatique. Revêtement par tronçon,
@@ -440,6 +469,12 @@ lobby, jetons de connexion).
 
 - Personnages : skinning GPU, **LOD d'animation** (mise à jour moins fréquente au loin), vêtements en couches,
   morph targets du visage.
+- **Couche « après l'animation »** (crate `mcf_anim`, 2026-12-17, demande de Game pour tenir les armes) : solveur
+  IK à deux os analytique (`resoudre_deux_os`, pôle, poids, bout orienté ou non), composant `IkDeuxOs`, visée
+  répartie sur la colonne `ViseeColonne`, sets `McfApresAnimSet::{AvantIk, Ik, ApresIk}` entre `AnimationSystems`
+  et la propagation, masques depuis un os (`masque::masque_depuis_os`, `trouver_os`, `bit_masque`). Mesuré (profil
+  dev) : écart main / cible 0,09 mm au pire, solveur 195 ns, système ECS ~570 ns par chaîne. Masque vérifié sur
+  une hiérarchie nommée comme un glTF Mixamo (pas encore sur un vrai `.glb` chargé).
 - **Tissu des vêtements** : solveur commun avec MCF Character Studio, crate `mcf-tissu` (dépôt **local**
   `G:\MCF-Tissu`, pas de distant pour l'instant, décision d'Aroun du 2026-11-24 ; prendre au moins le tag `v0.1.1`, durci contre les données `tissu.v1` piégées). Intégration :
   `mcf-tissu = { git = "file:///G:/MCF-Tissu", tag = "…", features = ["glam"] }` (glam 0.33, comme Bevy 0.20.1),

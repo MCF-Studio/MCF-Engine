@@ -23,8 +23,8 @@ fn main() -> Result<(), String> {
     let catalogue =
         CatalogueBatiments::lire(include_str!("../../mcf_editor/assets/batiments/catalogue.json"))?;
     let fiche = catalogue.fiche("superette").ok_or("Supérette absente")?;
-    c.poser_modele(fiche, [80.0, -90.0], 0.0)?;
-    let commerce = c.poser_modele(fiche, [110.0, -90.0], 0.0)?;
+    c.poser_modele(fiche, [80.0, -90.0], 0.0, None)?;
+    let commerce = c.poser_modele(fiche, [110.0, -90.0], 0.0, None)?;
     c.modifier("Enseigne", |tx| {
         tx.batiment(commerce)
             .and_then(|b| b.modele.as_mut())

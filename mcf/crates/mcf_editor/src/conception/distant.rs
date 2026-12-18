@@ -34,7 +34,10 @@ use std::{
 use bevy::{
     diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured},
+    render::{
+        diagnostic::RenderDiagnosticsPlugin,
+        view::screenshot::{Screenshot, ScreenshotCaptured},
+    },
     window::PrimaryWindow,
 };
 use mcf_carte::Id;
@@ -117,6 +120,11 @@ pub fn installer(app: &mut App, options: OptionsDistant) {
             );
             if !app.is_plugin_added::<FrameTimeDiagnosticsPlugin>() {
                 app.add_plugins(FrameTimeDiagnosticsPlugin::default());
+            }
+            // Temps CPU / GPU de chaque passe de rendu (`render/<passe>/elapsed_*`), lus par `mcf.etat` : `image_ms`
+            // seul ne dit rien du coût quand l'image attend la synchro de l'écran (plafond vers 60 Hz).
+            if !app.is_plugin_added::<RenderDiagnosticsPlugin>() {
+                app.add_plugins(RenderDiagnosticsPlugin);
             }
             app.insert_resource(boite)
                 .insert_resource(fichier)
@@ -253,12 +261,21 @@ fn repondre(
     lecture_seule: Res<LectureSeule>,
     catalogue: Res<super::modeles::Catalogue>,
     biblio: Res<super::bibliotheque::Catalogue>,
+    maillees: Query<&ViewVisibility, With<Mesh3d>>,
 ) {
     let Ok(rx) = boite.0.lock() else { return };
     for _ in 0..8 {
         let Ok(r) = rx.try_recv() else { break };
         let resultat = match r.methode.as_str() {
-            "mcf.etat" => Ok(etat(&mut projet, &edition, &orbite, &plan, &zone, &diagnostics)),
+            "mcf.etat" => {
+                let mut v = etat(&mut projet, &edition, &orbite, &plan, &zone, &diagnostics);
+                // Entités maillées du monde principal (toutes / visibles à l'image précédente) : coût de
+                // l'extraction de rendu, mesure demandée par Boss pour la végétation (N3).
+                let visibles = maillees.iter().filter(|x| x.get()).count();
+                v["mesures"]["entites_maillees"] = json!(maillees.iter().len());
+                v["mesures"]["entites_maillees_visibles"] = json!(visibles);
+                Ok(v)
+            }
             "mcf.camera" => camera(&r.params, &mut projet, &mut edition, &mut orbite, &mut plan),
             "mcf.capture" => match preparer_capture(&r.params, &zone, &edition, window.scale_factor()) {
                 Ok((rect, cote, vue)) => {
@@ -319,7 +336,9 @@ fn selection_json(s: &Selection) -> Value {
         }),
         Selection::Troncon(id) => json!({ "type": "troncon", "id": id.to_string() }),
         Selection::Quartier(id) => json!({ "type": "quartier", "id": id.to_string() }),
-        Selection::LigneElectrique(id) => json!({ "type": "ligne_electrique", "id": id.to_string() }),
+        Selection::LigneElectrique(id) => {
+            json!({ "type": "ligne_electrique", "id": id.to_string() })
+        }
         Selection::Marqueur(id) => json!({ "type": "marqueur", "id": id.to_string() }),
         Selection::Riviere(id) => json!({ "type": "riviere", "id": id.to_string() }),
         Selection::Grotte(id) => json!({ "type": "souterrain", "id": id.to_string() }),
@@ -405,8 +424,79 @@ fn etat(
         },
         "mesures": {
             "image_ms": image_ms.map(arrondi),
+            // Pire image de l'historique du diagnostic (quelques dizaines d'images) : à-coups (cuisson d'imposteur).
+            "image_ms_pire": diagnostics
+                .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
+                .and_then(|d| d.values().copied().reduce(f64::max))
+                .map(arrondi),
             "scene_ms": arrondi(edition.duree_scene_ms),
+            "rendu": rendu_json(diagnostics),
         },
+        "nature": nature_json(&edition.nature_flux),
+    })
+}
+
+/// Une mesure de rendu est « fraîche » si elle date de moins de ce délai avant la plus récente : une passe qui ne
+/// tourne plus (cuisson unique d'un imposteur) laisse sa dernière valeur dans le `DiagnosticsStore`.
+const FRAICHEUR_RENDU: Duration = Duration::from_secs(1);
+
+/// Passes GPU renvoyées par `mcf.etat` (les plus coûteuses).
+const PASSES_GPU_MAX: usize = 12;
+
+/// Temps de rendu lissés (`RenderDiagnosticsPlugin`) : totaux CPU / GPU des passes de premier niveau et passes GPU
+/// les plus coûteuses. `null` : mesure indisponible (temps GPU : Vulkan / DX12 seulement, requêtes d'horodatage).
+fn rendu_json(diagnostics: &DiagnosticsStore) -> Value {
+    let rendu: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.path().as_str().starts_with("render/"))
+        .filter_map(|d| Some((d.path().as_str(), d.measurement()?.time, d.smoothed()?)))
+        .collect();
+    let Some(recente) = rendu.iter().map(|(_, t, _)| *t).max() else {
+        return Value::Null;
+    };
+    let frais: Vec<(&str, f64)> = rendu
+        .into_iter()
+        .filter(|(_, t, _)| recente.saturating_duration_since(*t) <= FRAICHEUR_RENDU)
+        .map(|(p, _, v)| (p, v))
+        .collect();
+    let totaux = mcf_bench::aggregate_render(frais.iter().copied());
+    let mut passes = mcf_bench::gpu_par_passe(frais.iter().copied());
+    passes.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    passes.truncate(PASSES_GPU_MAX);
+    json!({
+        "cpu_ms": totaux.cpu_ms.map(arrondi),
+        "gpu_ms": totaux.gpu_ms.map(arrondi),
+        "triangles": totaux.triangles.map(f64::round),
+        "passes_gpu_ms": passes
+            .into_iter()
+            .map(|(p, v)| json!([p, arrondi(v)]))
+            .collect::<Vec<_>>(),
+    })
+}
+
+/// Bilan du streaming de la végétation : par couche, plantes vivantes, chunks vivants, en attente de création et de
+/// retrait ; tâches en vol et résultats en attente du budget.
+fn nature_json(b: &super::nature_flux::BilanNature) -> Value {
+    let couche = |c: &mcf_monde::rendu::nature::BilanCouche| {
+        json!({
+            "instances": c.instances,
+            "chunks": c.chunks,
+            "file": c.file,
+            "retraits": c.retraits,
+            "lots": c.lots,
+            "instances_lots": c.instances_lots,
+            "entites_proches": c.entites_proches,
+        })
+    };
+    json!({
+        "arbres": couche(&b.couches[0]),
+        "buissons": couche(&b.couches[1]),
+        "herbe": couche(&b.couches[2]),
+        "taches": b.taches,
+        "prets": b.prets,
+        "modeles": b.modeles,
+        "imposteurs": b.imposteurs,
+        "cuissons": b.cuissons,
     })
 }
 
@@ -880,6 +970,7 @@ fn preparer_pose(
     let cap = nombre(v, "cap_deg")?.unwrap_or(0.0);
     if let Some(f) = super::bibliotheque::fiche_de(o, catalogue).and_then(|i| catalogue.fiches.get(i)) {
         let mut bat = f.batiment(position, cap);
+        bat.fondation = super::fondations::DEFAUT;
         bat.decalage_y_m = nombre(v, "dy_m")?.unwrap_or(0.0);
         bat.valider(m)?;
         return Ok(Pose::Batiment(bat));
@@ -910,6 +1001,11 @@ fn preparer_pose(
 ///   objet tourne sur lui-même ; `echelle` est absolue, le reste s'ajoute ;
 /// - `supprimer` {batiments?, objets?} (les éléments verrouillés restent) ;
 /// - `verrouiller_route` {troncon, verrou} ; `selectionner_route` {troncon} ;
+/// - `selectionner_batiments` {batiments} : sélection de l'éditeur (inspecteur), carte non modifiée ; `LISTE_MAX`
+///   identifiants au plus, ceux qui n'existent pas sont écartés, liste vide = rien de sélectionné ;
+/// - `nature` {biome, centre, rayon_m, force?} : un coup de pinceau de l'onglet Nature (biome des palettes de
+///   l'éditeur, ou `gomme` : tous les biomes) ; `neige` {altitude_debut_m?, fondu_m?, pente_max?, retirer?} : neige
+///   d'altitude de la carte ; `etape` {nom} : étape affichée (rien n'est écrit dans la carte) ;
 /// - `nommer` {troncon, nom} ; `annuler` ; `refaire` ; `enregistrer` (dossier du projet déjà ouvert seulement) ;
 /// - `piloter` {position?, cap_deg?} : hélicoptère de test (comme Maj + V), rien n'est écrit dans la carte ;
 ///   `quitter_conduite` : fin de la conduite ou du pilotage.
@@ -954,6 +1050,33 @@ fn commande(
                 edition.selection = Selection::Troncon(id);
             }
             Ok(json!({"message": "Route mise à jour", "troncon": id.to_string()}))
+        }
+        "selectionner_batiments" => {
+            let mut vus = std::collections::BTreeSet::new();
+            let choisis: Vec<Id> = tableau(params, "batiments")
+                .ok_or("« batiments » : liste d'identifiants")?
+                .iter()
+                .take(LISTE_MAX)
+                .map(|v| {
+                    v.as_str()
+                        .map(str::to_owned)
+                        .and_then(|s| Id::try_from(s).ok())
+                        .ok_or_else(|| format!("identifiant invalide {v}"))
+                })
+                .collect::<Result<Vec<Id>, String>>()?
+                .into_iter()
+                .filter(|id| projet.carte.batiments.contains_key(id) && vus.insert(*id))
+                .collect();
+            let n = choisis.len();
+            edition.selection = if choisis.is_empty() {
+                Selection::Rien
+            } else {
+                Selection::Batiments(choisis.clone())
+            };
+            Ok(json!({
+                "message": format!("{n} bâtiment(s) sélectionné(s)"),
+                "batiments": ids(&choisis),
+            }))
         }
         "tracer_route" => {
             let classe: ClasseRoute = enumeration(params, "classe", &ClasseRoute::TOUTES)?;
@@ -1013,7 +1136,9 @@ fn commande(
             })?;
             let centre = point(params, "centre")?;
             let cap = nombre(params, "cap_deg")?.unwrap_or(0.0);
-            let id = projet.carte.poser_modele(fiche, centre, cap)?;
+            let id = projet
+                .carte
+                .poser_modele(fiche, centre, cap, super::fondations::DEFAUT)?;
             Ok(json!({ "message": format!("« {} » posé", fiche.nom), "id": id.to_string() }))
         }
         "poser_objet" | "poser_objets" => {
@@ -1224,6 +1349,69 @@ fn commande(
                 ));
             }
             Ok(json!({ "message": format!("sol peint : {nom}") }))
+        }
+        "nature" => {
+            // Biome des palettes de l'éditeur (relues ici : commande rare) ou gomme de tous les biomes.
+            let cle = params
+                .get("biome")
+                .and_then(Value::as_str)
+                .ok_or("« biome » manquant")?;
+            let palettes = mcf_carte::io::lire_palettes(
+                &super::bibliotheque::racine_assets()
+                    .join("nature")
+                    .join("biomes.json"),
+            )?;
+            let biome = match cle {
+                "gomme" => None,
+                c => Some((
+                    c,
+                    palettes.biomes.get(c).ok_or_else(|| {
+                        let tous: Vec<&str> = palettes.biomes.keys().map(String::as_str).collect();
+                        format!("« biome » : {} ou gomme", tous.join(", "))
+                    })?,
+                )),
+            };
+            let centre = point(params, "centre")?;
+            if !projet.carte.manifeste.contient(centre) {
+                return Err("« centre » hors de la carte".into());
+            }
+            let rayon = nombre(params, "rayon_m")?.ok_or("« rayon_m » manquant")?;
+            let force = nombre(params, "force")?.unwrap_or(1.0);
+            let r = projet.carte.peindre_nature(biome, centre, rayon, force);
+            // Un appel = un trait = une annulation.
+            projet.carte.fin_trait();
+            r?;
+            Ok(json!({ "message": format!("nature peinte : {cle}") }))
+        }
+        "neige" => {
+            let mut v = projet.carte.vegetation.clone();
+            v.neige = if params.get("retirer").and_then(Value::as_bool) == Some(true) {
+                None
+            } else {
+                let d = mcf_vegetation::NeigeAltitude::default();
+                let n = mcf_vegetation::NeigeAltitude {
+                    altitude_debut_m: nombre(params, "altitude_debut_m")?
+                        .map_or(d.altitude_debut_m, |x| x as f32),
+                    fondu_m: nombre(params, "fondu_m")?.map_or(d.fondu_m, |x| x as f32),
+                    pente_max: nombre(params, "pente_max")?.map_or(d.pente_max, |x| x as f32),
+                };
+                n.valider().map_err(|e| format!("neige : {e}"))?;
+                Some(n)
+            };
+            projet.carte.remplacer_vegetation(v)?;
+            Ok(json!({ "message": "neige d'altitude réglée" }))
+        }
+        "etape" => {
+            let nom = params
+                .get("nom")
+                .and_then(Value::as_str)
+                .ok_or("« nom » manquant")?;
+            let e = super::Etape::TOUTES
+                .into_iter()
+                .find(|e| e.nom().eq_ignore_ascii_case(nom))
+                .ok_or("« nom » : nom d'une étape (Cadre, Relief, Eau, Réseau, Sol, Nature, Quartiers, Bâti, Exporter)")?;
+            edition.aller_a(e);
+            Ok(json!({ "message": format!("étape : {}", e.nom()) }))
         }
         "nommer" => {
             let id: Id = params
@@ -1539,6 +1727,59 @@ mod tests {
             p.carte.quartiers.affectations.len(),
             p.carte.batiments.len(),
         )
+    }
+
+    /// `selectionner_batiments` : sélection de l'inspecteur sans souris (essai à l'écran du choix « Forme »).
+    /// Ids inconnus et doublons écartés, liste vide = rien, carte non modifiée (aucune étape d'historique),
+    /// identifiant mal formé refusé.
+    #[test]
+    fn selectionner_batiments_par_id_sans_toucher_la_carte() {
+        let catalogue = super::super::modeles::Catalogue::default();
+        let biblio = super::super::bibliotheque::Catalogue::default();
+        let base = mcf_carte::Carte::nouvelle(mcf_carte::Manifeste::nouveau("t", 512.0)).expect("carte");
+        let mut ia = projet(&base);
+        let mut edition = Edition::default();
+        let b = mcf_carte::Batiment {
+            empreinte: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]],
+            niveaux: 2,
+            hauteur_niveau_m: 3.0,
+            famille: mcf_carte::Famille::Residentiel,
+            origine: mcf_carte::Origine::Manuel,
+            verrou: false,
+            affectation: None,
+            modele: None,
+            decalage_y_m: 0.0,
+            fondation: None,
+        };
+        let (a, c) = (Id(7), Id(9));
+        ia.carte
+            .modifier("Deux bâtiments", |tx| {
+                tx.poser_batiment(a, b.clone());
+                tx.poser_batiment(c, b.clone());
+                Ok(())
+            })
+            .expect("poser");
+        let revision = ia.carte.revisions;
+        let (avant, _) = ia.carte.historique();
+        let avant = avant.len();
+        let v = json!({ "action": "selectionner_batiments", "batiments": [c.to_string(), "00000000000000ff", c.to_string(), a.to_string()] });
+        let r = commande(&v, &mut ia, &mut edition, &catalogue, &biblio).expect("sélection");
+        assert_eq!(edition.selection, Selection::Batiments(vec![c, a]));
+        assert_eq!(r["batiments"], json!([c.to_string(), a.to_string()]));
+        assert_eq!(ia.carte.revisions, revision, "carte non modifiée");
+        assert_eq!(ia.carte.historique().0.len(), avant, "aucune étape");
+        let v = json!({ "action": "selectionner_batiments", "batiments": ["00000000000000ff"] });
+        commande(&v, &mut ia, &mut edition, &catalogue, &biblio).expect("vide");
+        assert_eq!(edition.selection, Selection::Rien);
+        for v in [
+            json!({ "action": "selectionner_batiments", "batiments": ["pas un id"] }),
+            json!({ "action": "selectionner_batiments" }),
+        ] {
+            assert!(
+                commande(&v, &mut ia, &mut edition, &catalogue, &biblio).is_err(),
+                "{v}"
+            );
+        }
     }
 
     #[test]

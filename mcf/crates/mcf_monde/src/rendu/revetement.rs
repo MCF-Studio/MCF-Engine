@@ -103,8 +103,20 @@ pub fn tampon_routes(
         r[j].w = t.surface as f32;
         r[j + 1].w = t.priorite as f32;
         r[j + 2].w = t.contours as f32;
-        let c = Color::srgb_u8(t.couleur_plan[0], t.couleur_plan[1], t.couleur_plan[2]).to_linear();
-        r[j + 3] = Vec4::new(c.red, c.green, c.blue, 0.0);
+        // Les traits blancs ont une couleur fixe. Le dernier vecteur borne alors le
+        // lissage aux extrémités, dans le même repère local que les distances.
+        r[j + 3] = if t.surface == mcf_carte::routes_peintes::BLANC {
+            let [a, b] = t.bornes();
+            Vec4::new(
+                (a[0] - origine[0]) as f32,
+                (a[1] - origine[1]) as f32,
+                (b[0] - origine[0]) as f32,
+                (b[1] - origine[1]) as f32,
+            )
+        } else {
+            let c = Color::srgb_u8(t.couleur_plan[0], t.couleur_plan[1], t.couleur_plan[2]).to_linear();
+            Vec4::new(c.red, c.green, c.blue, 0.0)
+        };
     }
     Ok(r)
 }
@@ -189,6 +201,90 @@ pub fn uniformes_sol(placement: Vec4) -> UniformesSol {
 /// Chaîne de mipmaps d'une image RGBA 8 bits `largeur × hauteur` (niveau 0 compris, niveaux concaténés), moyenne
 /// 2 × 2 (en lumière linéaire si `srgb`). `None` si les données ne correspondent pas à la taille.
 pub fn mipmaps(rgba: &[u8], largeur: u32, hauteur: u32, srgb: bool) -> Option<(Vec<u8>, u32)> {
+    chaine_mipmaps(rgba, largeur, hauteur, srgb, None)
+}
+
+/// Comme [`mipmaps`], pour une texture à découpe alpha (`AlphaMode::Mask(seuil)` : feuillage, grillage). Une moyenne
+/// simple fait deux défauts au loin (N3-1) :
+/// - l'alpha moyen passe sous le seuil : les feuilles disparaissent, la couronne devient creuse ;
+/// - la couleur des texels transparents (souvent noire) entre dans la moyenne : la couronne devient sombre.
+///
+/// Ici la couleur est moyennée avec l'alpha pour poids, et l'alpha de chaque niveau est multiplié par le facteur qui
+/// garde la part de texels au-dessus du seuil égale à celle du niveau 0 (« alpha coverage », I. Castaño).
+pub fn mipmaps_decoupe(
+    rgba: &[u8],
+    largeur: u32,
+    hauteur: u32,
+    srgb: bool,
+    seuil: f32,
+) -> Option<(Vec<u8>, u32)> {
+    chaine_mipmaps(rgba, largeur, hauteur, srgb, Some(seuil))
+}
+
+/// Part des texels (RGBA 8 bits) dont l'alpha passe le seuil de découpe (`alpha >= seuil`, comme le shader de Bevy).
+fn couverture(rgba: &[u8], seuil: f32) -> f32 {
+    let n = rgba.len() / 4;
+    if n == 0 {
+        return 0.0;
+    }
+    let gardes = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| f32::from(p[3]) / 255.0 >= seuil)
+        .count();
+    gardes as f32 / n as f32
+}
+
+/// Multiplie l'alpha du niveau (RGBA 8 bits) par le facteur qui donne la part `cible` de texels au-dessus du `seuil`
+/// (recherche par dichotomie sur l'histogramme de l'alpha). Seuil hors de ]0, 1] : niveau laissé tel quel.
+fn conserver_couverture(niveau: &mut [u8], seuil: f32, cible: f32) {
+    let n = niveau.len() / 4;
+    if n == 0 || seuil.is_nan() || seuil <= 0.0 || seuil > 1.0 {
+        return;
+    }
+    let mut histo = [0u32; 256];
+    for p in niveau.as_chunks::<4>().0 {
+        histo[usize::from(p[3])] += 1;
+    }
+    let echelle = |a: usize, s: f32| -> u8 { (a as f32 * s).round().min(255.0) as u8 };
+    let part = |s: f32| -> f32 {
+        let gardes: u32 = histo
+            .iter()
+            .enumerate()
+            .filter(|&(a, _)| f32::from(echelle(a, s)) / 255.0 >= seuil)
+            .map(|(_, &k)| k)
+            .sum();
+        gardes as f32 / n as f32
+    };
+    // `part` croît avec le facteur ; à 255, tout alpha non nul passe le seuil.
+    let (mut bas, mut haut) = (0.0_f32, 255.0_f32);
+    for _ in 0..24 {
+        let milieu = 0.5 * (bas + haut);
+        if part(milieu) < cible {
+            bas = milieu;
+        } else {
+            haut = milieu;
+        }
+    }
+    let s = if (part(bas) - cible).abs() < (part(haut) - cible).abs() {
+        bas
+    } else {
+        haut
+    };
+    for p in niveau.as_chunks_mut::<4>().0 {
+        p[3] = echelle(usize::from(p[3]), s);
+    }
+}
+
+/// Chaîne de mipmaps ; `decoupe` = seuil d'une texture à découpe alpha (voir [`mipmaps_decoupe`]).
+fn chaine_mipmaps(
+    rgba: &[u8],
+    largeur: u32,
+    hauteur: u32,
+    srgb: bool,
+    decoupe: Option<f32>,
+) -> Option<(Vec<u8>, u32)> {
     let (mut l, mut h) = (largeur as usize, hauteur as usize);
     if l == 0 || h == 0 || rgba.len() != l * h * 4 {
         return None;
@@ -211,6 +307,7 @@ pub fn mipmaps(rgba: &[u8], largeur: u32, hauteur: u32, srgb: bool) -> Option<(V
         };
         (c.clamp(0.0, 1.0) * 255.0).round() as u8
     };
+    let cible = decoupe.map(|s| couverture(rgba, s));
     let mut sortie = rgba.to_vec();
     let mut debut = 0;
     let mut niveaux = 1;
@@ -221,19 +318,30 @@ pub fn mipmaps(rgba: &[u8], largeur: u32, hauteur: u32, srgb: bool) -> Option<(V
             for x in 0..nl {
                 let (x0, y0) = ((2 * x).min(l - 1), (2 * y).min(h - 1));
                 let (x1, y1) = ((2 * x + 1).min(l - 1), (2 * y + 1).min(h - 1));
-                for c in 0..4 {
-                    let px = |xx: usize, yy: usize| sortie[debut + (yy * l + xx) * 4 + c];
-                    let v = [px(x0, y0), px(x1, y0), px(x0, y1), px(x1, y1)];
-                    // L'alpha n'est jamais en sRGB.
-                    let m = if c == 3 {
-                        let s: u32 = v.iter().map(|&b| u32::from(b)).sum();
-                        ((s + 2) / 4) as u8
+                let coins = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)];
+                let px = |(xx, yy): (usize, usize), c: usize| sortie[debut + (yy * l + xx) * 4 + c];
+                let alphas = coins.map(|p| px(p, 3));
+                let somme_alpha: u32 = alphas.iter().map(|&a| u32::from(a)).sum();
+                for c in 0..3 {
+                    let lin = coins.map(|p| vers_lin[usize::from(px(p, c))]);
+                    // Découpe alpha : un texel transparent ne donne pas sa couleur (souvent noire) au niveau.
+                    let v = if decoupe.is_some() && somme_alpha > 0 {
+                        lin.iter()
+                            .zip(alphas)
+                            .map(|(&v, a)| v * f32::from(a))
+                            .sum::<f32>()
+                            / somme_alpha as f32
                     } else {
-                        depuis_lin(v.iter().map(|&b| vers_lin[usize::from(b)]).sum::<f32>() / 4.0)
+                        lin.iter().sum::<f32>() / 4.0
                     };
-                    niveau.push(m);
+                    niveau.push(depuis_lin(v));
                 }
+                // L'alpha n'est jamais en sRGB.
+                niveau.push(((somme_alpha + 2) / 4) as u8);
             }
+        }
+        if let (Some(seuil), Some(cible)) = (decoupe, cible) {
+            conserver_couverture(&mut niveau, seuil, cible);
         }
         debut = sortie.len();
         sortie.extend_from_slice(&niveau);
@@ -796,6 +904,21 @@ mod tests {
     use mcf_carte::routes_peintes::TriangleRoute;
 
     #[test]
+    fn bornes_des_marquages_locales_a_la_tuile() {
+        let d = DessinRoutes {
+            triangles: vec![TriangleRoute {
+                points: [[5001.0, -3000.0], [5010.0, -2994.0], [5001.0, -2999.0]],
+                surface: mcf_carte::routes_peintes::BLANC,
+                priorite: 100,
+                contours: 7,
+                couleur_plan: [235; 3],
+            }],
+        };
+        let data = tampon_routes(&d, &[0], [5000.0, -3001.0], 512.0).expect("index");
+        assert_eq!(data[data[0].y as usize + 3], Vec4::new(1.0, 1.0, 10.0, 7.0));
+    }
+
+    #[test]
     fn index_et_plans_precis_loin_de_l_origine() {
         let t = TriangleRoute {
             points: [
@@ -855,6 +978,71 @@ mod tests {
     #[test]
     fn taille_incoherente_refusee() {
         assert!(mipmaps(&[0; 12], 2, 2, false).is_none());
+    }
+
+    /// 4 × 4, quatre blocs 2 × 2 : 4, 2, 1 et 0 texels opaques (7 / 16 au-dessus du seuil).
+    fn feuillage_4x4() -> Vec<u8> {
+        let opaque = |x: usize, y: usize| match (x / 2, y / 2) {
+            (0, 0) => true,
+            (1, 0) => y.is_multiple_of(2),
+            (0, 1) => x.is_multiple_of(2) && y.is_multiple_of(2),
+            _ => false,
+        };
+        let mut data = Vec::new();
+        for y in 0..4 {
+            for x in 0..4 {
+                if opaque(x, y) {
+                    data.extend_from_slice(&[40, 160, 20, 255]);
+                } else {
+                    data.extend_from_slice(&[0, 0, 0, 0]);
+                }
+            }
+        }
+        data
+    }
+
+    #[test]
+    fn decoupe_garde_la_couverture_du_niveau_0() {
+        let data = feuillage_4x4();
+        assert_eq!(couverture(&data, 0.6), 7.0 / 16.0);
+        // Niveau 1 = 2 × 2 texels, après les 16 du niveau 0. Alphas moyens : 255, 128, 64, 0.
+        let niveau_1 = |chaine: &[u8]| chaine[16 * 4..20 * 4].to_vec();
+        let (simple, _) = mipmaps(&data, 4, 4, true).expect("4×4");
+        assert_eq!(
+            couverture(&niveau_1(&simple), 0.6),
+            0.25,
+            "moyenne simple : la couronne se creuse"
+        );
+        let (decoupe, niveaux) = mipmaps_decoupe(&data, 4, 4, true, 0.6).expect("4×4");
+        assert_eq!(niveaux, 3);
+        assert_eq!(&decoupe[..16 * 4], &data[..], "niveau 0 inchangé");
+        // Cible 0,4375 : 0,5 est la part atteignable la plus proche (0,25 plus loin).
+        assert_eq!(couverture(&niveau_1(&decoupe), 0.6), 0.5);
+    }
+
+    #[test]
+    fn decoupe_ne_noircit_pas_la_couleur() {
+        // Un texel vert opaque, trois texels transparents noirs.
+        let mut data = vec![0u8; 16];
+        data[..4].copy_from_slice(&[40, 160, 20, 255]);
+        let (decoupe, _) = mipmaps_decoupe(&data, 2, 2, true, 0.5).expect("2×2");
+        assert_eq!(&decoupe[16..19], &[40, 160, 20], "couleur du seul texel visible");
+        let (simple, _) = mipmaps(&data, 2, 2, true).expect("2×2");
+        assert!(
+            simple[17] < 100,
+            "moyenne simple : vert assombri ({})",
+            simple[17]
+        );
+    }
+
+    #[test]
+    fn decoupe_seuil_invalide_sans_panique() {
+        let data = feuillage_4x4();
+        for seuil in [0.0, -1.0, 2.0, f32::NAN] {
+            let (chaine, niveaux) = mipmaps_decoupe(&data, 4, 4, true, seuil).expect("4×4");
+            assert_eq!(niveaux, 3);
+            assert_eq!(chaine.len(), (16 + 4 + 1) * 4);
+        }
     }
 
     #[test]

@@ -8,7 +8,7 @@
 //! Commandes : celles de `mcf_vehicule::entree`, clavier ou manette (Z / S gaz et frein, Q / D direction, Espace frein
 //! à main, B boîte auto / manuelle, A / E rapports, 1 2 3 clignotants et détresse, L phares) ; propres à l'éditeur :
 //! R remet le véhicule sur ses roues, H aides (ABS, antipatinage) oui / non, J air chaud au-dessus du capot oui / non. Pendant la conduite, les raccourcis de
-//! l'éditeur sont coupés (1 à 8 changeraient d'étape, R tournerait les bâtiments sélectionnés).
+//! l'éditeur sont coupés (1 à 9 changeraient d'étape, R tournerait les bâtiments sélectionnés).
 //!
 //! Modèle : `MCF_MODELE=chemin/vers/modele.glb`, sinon l'Aurex S9-R de Remember This Life (véhicule de test, décision
 //! D-021 du jeu) ; lu par la source d'assets `vehicule://` (lecture seule, dossier du modèle), déclarée avant
@@ -86,10 +86,57 @@ impl Plugin for ConduitePlugin {
         super::vues_conduite::configurer(app);
         app.add_systems(
             Update,
-            (basculer, reglages, vent, transmission)
+            (
+                basculer,
+                reglages,
+                vent,
+                transmission,
+                couches_phares,
+                adapter_phares,
+            )
                 .chain()
                 .in_set(crate::moteur::CARTE),
         );
+    }
+}
+
+/// Compenser localement l’exposition plein jour sans surexposer le paysage à la sortie.
+fn adapter_phares(
+    conduite: Res<Conduite>,
+    cameras: Query<(&super::camera::Vue, &bevy::camera::Exposure)>,
+    mut voitures: Query<(&VehiculeSimule, &mut mcf_vehicule::rendu::GainPhares)>,
+) {
+    let Some(monde) = conduite.monde() else { return };
+    let Some((_, exposition)) = cameras
+        .iter()
+        .find(|(vue, _)| **vue == super::camera::Vue::Perspective)
+    else {
+        return;
+    };
+    for (v, mut gain) in &mut voitures {
+        let o = v.0.origine().as_dvec3();
+        let profondeur = monde.hauteur([o.x, o.z]) - o.y;
+        let facteur = if profondeur > 0.
+            && monde
+                .sol_sous([o.x, o.y + 1., o.z], 3.)
+                .is_some_and(|sol| matches!(sol.source, mcf_monde::SourceSol::Grotte(_)))
+        {
+            (profondeur as f32 / 6.).clamp(0., 1.)
+        } else {
+            0.
+        };
+        gain.0 = bevy::math::ops::exp2((exposition.ev100 - 7.).clamp(0., 8.) * facteur);
+    }
+}
+
+fn couches_phares(mut commandes: Commands, phares: Query<Entity, Added<mcf_vehicule::rendu::PhareLumiere>>) {
+    for e in &phares {
+        commandes
+            .entity(e)
+            .insert(bevy::camera::visibility::RenderLayers::from_layers(&[
+                0,
+                super::COUCHE_3D,
+            ]));
     }
 }
 
@@ -297,6 +344,7 @@ pub(super) fn basculer(
             .spawn((
                 Name::new(nom.clone()),
                 VoitureEssai,
+                mcf_vehicule::rendu::GainPhares(1.),
                 VehiculeSimule::nouveau(fiche, origine, rotation),
                 PiloteLocal,
                 VehiculeAuto,
@@ -372,13 +420,17 @@ fn reglages(
     }
     if touches.just_pressed(KeyCode::KeyR) {
         let o = v.0.origine();
+        let sol = monde
+            .sol_sous([o.x as f64, o.y as f64 + 1., o.z as f64], 5.)
+            .filter(|s| matches!(s.source, mcf_monde::SourceSol::Grotte(_)))
+            .map_or_else(|| hauteur(monde, o.x, o.z), |s| s.y as f32);
         let cap = v.0.avant();
         let lacet = ops::atan2(-cap.x, -cap.z);
         let fiche = Arc::clone(&v.0.fiche);
         let ancien = v.0.transmission.clone();
         v.0 = Vehicule::nouveau(
             fiche,
-            Vec3::new(o.x, hauteur(monde, o.x, o.z) + POSE_M, o.z),
+            Vec3::new(o.x, sol + POSE_M, o.z),
             Quat::from_rotation_y(lacet),
         );
         v.0.transmission.rapport = ancien.rapport.max(1);
@@ -452,14 +504,22 @@ fn choisir_entrainement(ui: &mut egui::Ui, fiche: &Fiche) -> Option<[f32; 2]> {
     });
     if let Entrainement::QuatreRoues(avant) = actuel {
         let mut pourcent = (avant * 100.0).round();
-        let curseur = ui.add(
-            egui::Slider::new(&mut pourcent, 10.0..=90.0)
-                .step_by(5.0)
-                .suffix(" % à l'avant")
-                .text("Répartition"),
-        );
+        let curseur = crate::theme::curseur_options(
+            ui,
+            "Répartition",
+            &mut pourcent,
+            10.0..=90.0,
+            "% avant",
+            crate::theme::OptionsCurseur {
+                pas: Some(5.0),
+                decimales: Some(0),
+                ..Default::default()
+            },
+        )
+        .on_hover_text("Part du couple envoyée à l'avant.");
         if curseur.changed() {
-            voulu = Entrainement::QuatreRoues(pourcent / 100.0);
+            // La saisie au clavier n'a pas le pas de la glissière : arrondi à 5 %.
+            voulu = Entrainement::QuatreRoues((pourcent / 5.0).round() * 5.0 / 100.0);
         }
     }
     (voulu != actuel).then(|| voulu.parts())
@@ -502,12 +562,13 @@ pub fn tableau(
         .collapsible(true)
         .show(ctx, |ui| {
             ui.strong(&v.0.fiche.nom);
-            ui.add(egui::Slider::new(&mut volume.0, 0.0..=1.0).text("Volume du véhicule"));
+            crate::theme::curseur(ui, "Volume", &mut volume.0, 0.0..=1.0, "", false)
+                .on_hover_text("Volume du véhicule.");
             // État de surface (E-15) : essai local, jamais envoyé à un serveur. N'écrit que si la valeur change
             // (sinon `Changed<EtatSurface>` serait vrai à chaque image).
             let (mut salete, mut usure) = (surface.salete, surface.usure);
-            ui.add(egui::Slider::new(&mut salete, 0.0..=1.0).text("Saleté"));
-            ui.add(egui::Slider::new(&mut usure, 0.0..=1.0).text("Usure"));
+            crate::theme::curseur(ui, "Saleté", &mut salete, 0.0..=1.0, "", false);
+            crate::theme::curseur(ui, "Usure", &mut usure, 0.0..=1.0, "", false);
             if salete != surface.salete || usure != surface.usure {
                 *surface = mcf_vehicule::EtatSurface { salete, usure }.bornee();
             }

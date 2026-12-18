@@ -344,7 +344,18 @@ pub fn reglage<R>(ui: &mut Ui, libelle: &str, controle: impl FnOnce(&mut Ui) -> 
     .inner
 }
 
+/// Largeur fixe du champ de valeur d'un [`curseur`] (px).
+pub const LARGEUR_VALEUR: f32 = 72.0;
+
 /// Curseur aligné (libellé à gauche, valeur et unité à droite). `log` : échelle logarithmique.
+///
+/// Le champ de valeur a une largeur **fixe** ([`LARGEUR_VALEUR`]) et ne déborde jamais de la ligne (E6-2,
+/// 2026-12-15) : avant, le champ en saisie était plus large que sa place, la ligne débordait, egui élargissait le
+/// panneau, le curseur prenait la nouvelle largeur à l'image suivante, et le panneau s'ouvrait tout seul jusqu'au
+/// bord de la fenêtre. Un texte trop long est coupé à l'affichage ; la valeur reste bornée à `plage`.
+///
+/// Seul curseur de l'éditeur : un `egui::Slider` brut ailleurs refait ce défaut (test
+/// `aucun_curseur_brut_hors_du_theme`). Options supplémentaires : [`curseur_options`].
 pub fn curseur<N: egui::emath::Numeric>(
     ui: &mut Ui,
     libelle: &str,
@@ -353,14 +364,90 @@ pub fn curseur<N: egui::emath::Numeric>(
     unite: &str,
     log: bool,
 ) -> Response {
+    curseur_options(
+        ui,
+        libelle,
+        valeur,
+        plage,
+        unite,
+        OptionsCurseur {
+            log,
+            ..Default::default()
+        },
+    )
+}
+
+/// Options facultatives d'un [`curseur_options`]. Défaut : échelle linéaire, sans pas, format d'egui.
+#[derive(Default)]
+pub struct OptionsCurseur<'a> {
+    /// Échelle logarithmique.
+    pub log: bool,
+    /// Pas de la glissière (la saisie au clavier n'est pas arrondie : à l'appelant de le faire s'il le faut).
+    pub pas: Option<f64>,
+    /// Nombre fixe de décimales affichées.
+    pub decimales: Option<usize>,
+    /// Plus petite valeur positive d'une échelle logarithmique qui part de 0.
+    pub plus_petit_positif: Option<f64>,
+    /// Texte affiché pour une valeur (remplace le nombre et l'unité).
+    pub format: Option<&'a dyn Fn(f64) -> String>,
+    /// Lecture d'un texte saisi (avec `format`).
+    pub lecture: Option<&'a dyn Fn(&str) -> Option<f64>>,
+    /// Largeur du champ de valeur, si [`LARGEUR_VALEUR`] est trop étroit pour `format` (px).
+    pub largeur_valeur: Option<f32>,
+    /// La saisie au clavier n'est appliquée qu'à Entrée ou à la perte du focus (pas à chaque touche) : pour un
+    /// réglage coûteux, avec `drag_stopped() || (changed() && !dragged())` côté appelant.
+    pub valider_a_la_fin: bool,
+}
+
+/// [`curseur`] avec des options (pas, décimales, format…). Même garantie : la ligne ne déborde jamais.
+pub fn curseur_options<N: egui::emath::Numeric>(
+    ui: &mut Ui,
+    libelle: &str,
+    valeur: &mut N,
+    plage: std::ops::RangeInclusive<N>,
+    unite: &str,
+    options: OptionsCurseur<'_>,
+) -> Response {
+    let largeur_valeur = options.largeur_valeur.unwrap_or(LARGEUR_VALEUR);
     reglage(ui, libelle, |ui| {
-        // Place du champ de valeur (≈ 64 px) gardée à droite.
-        ui.spacing_mut().slider_width = (ui.available_width() - 72.0).max(60.0);
-        let mut s = egui::Slider::new(valeur, plage).logarithmic(log);
-        if !unite.is_empty() {
-            s = s.suffix(format!(" {unite}"));
+        let espace = ui.spacing().item_spacing.x;
+        ui.spacing_mut().slider_width = (ui.available_width() - largeur_valeur - espace).max(60.0);
+        let mut glissiere = egui::Slider::new(&mut *valeur, plage.clone())
+            .logarithmic(options.log)
+            .show_value(false);
+        if let Some(pas) = options.pas {
+            glissiere = glissiere.step_by(pas);
         }
-        ui.add(s)
+        if let Some(p) = options.plus_petit_positif {
+            glissiere = glissiere.smallest_positive(p);
+        }
+        let glissiere = ui.add(glissiere);
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(largeur_valeur, ui.spacing().interact_size.y), Sense::hover());
+        // Sous-zone hors de la mise en page de la ligne : ce qu'elle contient n'agrandit ni la ligne ni le panneau.
+        let mut champ = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        champ.set_clip_rect(rect.intersect(ui.clip_rect()));
+        let (min, max) = (plage.start().to_f64(), plage.end().to_f64());
+        let mut saisie = egui::DragValue::new(valeur)
+            .range(plage)
+            .speed(((max - min).abs() / 200.0).max(1e-6))
+            .update_while_editing(!options.valider_a_la_fin);
+        if let Some(d) = options.decimales {
+            saisie = saisie.fixed_decimals(d);
+        }
+        if let Some(format) = options.format {
+            saisie = saisie.custom_formatter(move |v, _| format(v));
+        } else if !unite.is_empty() {
+            saisie = saisie.suffix(format!(" {unite}"));
+        }
+        if let Some(lecture) = options.lecture {
+            saisie = saisie.custom_parser(lecture);
+        }
+        glissiere | champ.add(saisie)
     })
 }
 
@@ -808,5 +895,98 @@ mod tests {
         assert_eq!(ctx.global_style().visuals.selection.bg_fill, couleur::SELECTION);
         // Les textures créées pendant la passe (atlas des polices) ne sont envoyées à aucun rendu : on les jette.
         ctx.end_pass().textures_delta.clear();
+    }
+
+    /// Un `egui::Slider` brut place sa valeur dans la ligne : en saisie, elle déborde et le panneau s'élargit tout
+    /// seul (E6-2). Seul `theme::curseur_options` en crée un, avec un champ de valeur de largeur fixe.
+    #[test]
+    fn aucun_curseur_brut_hors_du_theme() {
+        fn parcourir(dossier: &std::path::Path, trouves: &mut Vec<String>) {
+            for entree in std::fs::read_dir(dossier).expect("dossier des sources lisible") {
+                let chemin = entree.expect("entrée du dossier lisible").path();
+                if chemin.is_dir() {
+                    parcourir(&chemin, trouves);
+                } else if chemin.extension().is_some_and(|e| e == "rs") && !chemin.ends_with("theme.rs") {
+                    let texte = std::fs::read_to_string(&chemin).expect("fichier source lisible");
+                    for (n, ligne) in texte.lines().enumerate() {
+                        if ligne.contains("Slider::new") {
+                            trouves.push(format!("{}:{}", chemin.display(), n + 1));
+                        }
+                    }
+                }
+            }
+        }
+        let mut trouves = Vec::new();
+        parcourir(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut trouves,
+        );
+        assert!(
+            trouves.is_empty(),
+            "curseurs bruts (utiliser theme::curseur) : {trouves:#?}"
+        );
+    }
+
+    /// Une valeur au texte très long (format, unité) est coupée : la ligne ne dépasse jamais la largeur du panneau.
+    #[test]
+    fn curseur_ne_deborde_jamais_de_sa_ligne() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::polices::definitions());
+        appliquer(&ctx);
+        let entree = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+        let long = |_: f64| "valeur très longue ".repeat(8);
+        for _ in 0..3 {
+            // Les textures (atlas des polices) ne sont envoyées à aucun rendu : on les jette.
+            ctx.run_ui(entree(), |ui| {
+                ui.set_max_width(260.0);
+                let (mut a, mut b, mut c) = (0.5_f32, 7_u32, 12.0_f64);
+                curseur(
+                    ui,
+                    "Simple",
+                    &mut a,
+                    0.0..=1.0,
+                    "unité très longue pour déborder",
+                    false,
+                );
+                curseur_options(
+                    ui,
+                    "Format",
+                    &mut b,
+                    0..=364,
+                    "",
+                    OptionsCurseur {
+                        format: Some(&long),
+                        largeur_valeur: Some(110.0),
+                        ..Default::default()
+                    },
+                );
+                curseur_options(
+                    ui,
+                    "Options",
+                    &mut c,
+                    0.0..=500.0,
+                    "× jeu",
+                    OptionsCurseur {
+                        log: true,
+                        plus_petit_positif: Some(0.1),
+                        pas: Some(0.5),
+                        decimales: Some(6),
+                        valider_a_la_fin: true,
+                        ..Default::default()
+                    },
+                );
+                assert!(
+                    ui.min_rect().width() <= ui.max_rect().width() + 0.5,
+                    "ligne de {} px dans {} px",
+                    ui.min_rect().width(),
+                    ui.max_rect().width()
+                );
+            })
+            .textures_delta
+            .clear();
+        }
     }
 }

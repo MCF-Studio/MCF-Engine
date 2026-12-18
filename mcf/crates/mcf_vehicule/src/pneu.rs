@@ -15,6 +15,23 @@ use crate::fiche::Pneu;
 /// presque arrêté aurait des glissements infinis (et tremblerait).
 pub const VITESSE_PLANCHER: f32 = 0.5;
 
+/// Adhérence latérale en plus à vitesse de ville (part du pic) : +20 % jusqu'à [`VILLE_PLEIN_M_S`], puis rien à
+/// [`VILLE_FIN_M_S`]. Avant le 2026-12-15 : aucun bonus ; retour d'Aroun : la voiture décroche trop en ville.
+pub const BONUS_LATERAL_VILLE: f32 = 0.2;
+/// Vitesse jusqu'à laquelle le bonus latéral est plein : 50 km/h (m/s).
+pub const VILLE_PLEIN_M_S: f32 = 50.0 / 3.6;
+/// Vitesse à laquelle le bonus latéral est nul : 90 km/h (m/s).
+pub const VILLE_FIN_M_S: f32 = 90.0 / 3.6;
+
+/// Facteur de l'effort latéral selon la vitesse du contact `v` (m/s) : 1 + bonus de ville, décroissant linéaire.
+pub fn facteur_lateral_ville(v: f32) -> f32 {
+    if !v.is_finite() {
+        return 1.0;
+    }
+    let part = ((VILLE_FIN_M_S - v.abs()) / (VILLE_FIN_M_S - VILLE_PLEIN_M_S)).clamp(0.0, 1.0);
+    1.0 + BONUS_LATERAL_VILLE * part
+}
+
 /// Courbe de glissement d'un pneu, précalculée depuis la fiche.
 #[derive(Debug, Clone, Copy)]
 pub struct CourbePneu {
@@ -85,7 +102,7 @@ impl CourbePneu {
         let (g, pente) = self.forme(s);
         let rapport = if s > 1e-6 { g / s } else { self.b * self.c };
         let x = max * rapport * sx;
-        let y = -max * rapport * sy;
+        let y = -max * rapport * sy * facteur_lateral_ville(vx);
         // ∂Fx/∂(ω r) : à glissement purement longitudinal, max · g'(s) / (κ_pic v) ; la pente devient négative
         // après le pic, on garde un minimum (la roue reste couplée au sol, sans instabilité).
         let raideur_x = max * pente.max(0.05 * self.b * self.c) / (self.kappa_pic * v);
@@ -131,11 +148,12 @@ mod tests {
     fn l_ellipse_d_adherence_limite_l_effort_combine() {
         let c = courbe();
         let fz = 4000.0;
-        let f = c.efforts(fz, 20.0, 20.0 * c.tan_alpha_pic, 20.0 * (1.0 + c.kappa_pic), 1.0);
+        // 30 m/s : hors du bonus latéral de ville.
+        let f = c.efforts(fz, 30.0, 30.0 * c.tan_alpha_pic, 30.0 * (1.0 + c.kappa_pic), 1.0);
         let total = (f.x * f.x + f.y * f.y).sqrt();
         assert!(total <= c.mu * fz + 1.0, "effort combiné {total} > μ Fz");
         // Freiner fort fait perdre du latéral.
-        let seul = c.efforts(fz, 20.0, 20.0 * c.tan_alpha_pic, 20.0, 1.0).y.abs();
+        let seul = c.efforts(fz, 30.0, 30.0 * c.tan_alpha_pic, 30.0, 1.0).y.abs();
         assert!(f.y.abs() < seul);
     }
 
@@ -145,6 +163,22 @@ mod tests {
         let f = c.efforts(4000.0, 20.0, 1.0, 20.0, 1.0);
         assert!(f.y < 0.0, "glisse vers la droite → effort vers la gauche");
         assert!(f.x.abs() < 1e-3);
+    }
+
+    #[test]
+    fn bonus_lateral_en_ville_seulement() {
+        let c = courbe();
+        let fz = 4000.0;
+        let lateral = |v: f32| c.efforts(fz, v, v * c.tan_alpha_pic, v, 1.0).y.abs();
+        // Au pic de dérive, sans effort longitudinal : μ Fz × facteur.
+        assert!(
+            (lateral(10.0) - 1.2 * c.mu * fz).abs() < 2.0,
+            "ville {}",
+            lateral(10.0)
+        );
+        assert!((lateral(30.0) - c.mu * fz).abs() < 2.0, "route {}", lateral(30.0));
+        assert!((facteur_lateral_ville(70.0 / 3.6) - 1.1).abs() < 1e-4);
+        assert_eq!(facteur_lateral_ville(f32::NAN), 1.0);
     }
 
     #[test]

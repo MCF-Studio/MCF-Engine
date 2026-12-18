@@ -23,8 +23,10 @@ use mcf_ambiance::cycle::{
     EtatCycle, HeureDuMonde, ReglagesCycle,
     etoiles::EtoilesDuCycle,
     lever_coucher,
-    lumiere::ReglagesLumiereCycle,
-    rendu::{DISQUE_LUNE, ExpositionDuCycle, LuneDuCycle, NuitLisibleDuCycle, SoleilDuCycle},
+    lumiere::{PointEtalonnage, ReglagesEtalonnage, ReglagesLumiereCycle},
+    rendu::{
+        DISQUE_LUNE, EtalonnageDuCycle, ExpositionDuCycle, LuneDuCycle, NuitLisibleDuCycle, SoleilDuCycle,
+    },
 };
 
 use super::{COUCHE_3D, camera::Vue};
@@ -124,8 +126,43 @@ fn lire_nombre(texte: &str) -> Option<f32> {
         .filter(|v| v.is_finite())
 }
 
-/// `MCF_HEURE` et `MCF_JOUR` : cycle actif dès le lancement, en pause.
-fn heure_de_depart(mut panneau: ResMut<PanneauHeure>, reglages: Res<ReglagesCycle>) {
+/// `MCF_ETALONNAGE` (essai à l'écran, sans recompiler) : courbe d'étalonnage `h,ev,temp,teinte,sat,contraste;…`
+/// (points triés par hauteur du soleil, au plus 32). Texte invalide : `None` (la courbe par défaut reste).
+fn lire_etalonnage(texte: &str) -> Option<ReglagesEtalonnage> {
+    let mut courbe = Vec::new();
+    for point in texte.split(';').filter(|p| !p.trim().is_empty()) {
+        let v: Vec<f32> = point.split(',').map(lire_nombre).collect::<Option<_>>()?;
+        let [h, ev, t, n, s, c] = v[..] else {
+            return None;
+        };
+        if courbe
+            .last()
+            .is_some_and(|p: &PointEtalonnage| p.hauteur_soleil_deg >= h)
+            || courbe.len() >= 32
+        {
+            return None;
+        }
+        courbe.push(PointEtalonnage {
+            hauteur_soleil_deg: h,
+            exposition_ev: ev,
+            temperature: t,
+            teinte: n,
+            saturation: s,
+            contraste: c,
+        });
+    }
+    (!courbe.is_empty()).then_some(ReglagesEtalonnage { courbe })
+}
+
+/// `MCF_HEURE` et `MCF_JOUR` : cycle actif dès le lancement, en pause. `MCF_ETALONNAGE` : [`lire_etalonnage`].
+fn heure_de_depart(mut commandes: Commands, mut panneau: ResMut<PanneauHeure>, reglages: Res<ReglagesCycle>) {
+    if let Some(e) = std::env::var("MCF_ETALONNAGE")
+        .ok()
+        .as_deref()
+        .and_then(lire_etalonnage)
+    {
+        commandes.insert_resource(e);
+    }
     let Some(h) = std::env::var("MCF_HEURE").ok().as_deref().and_then(lire_nombre) else {
         return;
     };
@@ -174,7 +211,13 @@ fn synchroniser(
     mut soleils: Soleils,
     lunes: Query<Entity, With<LuneDuCycle>>,
     etoiles: Query<Entity, With<EtoilesDuCycle>>,
-    mut cameras: Query<(Entity, &Vue, Has<NuitLisibleDuCycle>, &mut Exposure)>,
+    mut cameras: Query<(
+        Entity,
+        &Vue,
+        Has<NuitLisibleDuCycle>,
+        &mut Exposure,
+        Option<&mut bevy::light::AtmosphereEnvironmentMapLight>,
+    )>,
 ) {
     if panneau.actif {
         match heure {
@@ -209,9 +252,11 @@ fn synchroniser(
             // Vue 3D seulement : le Plan est orthographique, des quads « à l'infini » n'y ont pas de sens.
             commandes.spawn((EtoilesDuCycle, RenderLayers::layer(COUCHE_3D)));
         }
-        for (entite, vue, marque, _) in &mut cameras {
+        for (entite, vue, marque, _, _) in &mut cameras {
             if *vue == Vue::Perspective && !marque {
-                commandes.entity(entite).insert(NuitLisibleDuCycle);
+                commandes
+                    .entity(entite)
+                    .insert((NuitLisibleDuCycle, EtalonnageDuCycle));
             }
         }
         return;
@@ -233,12 +278,22 @@ fn synchroniser(
     for e in lunes.iter().chain(etoiles.iter()) {
         commandes.entity(e).despawn();
     }
-    for (entite, _, marque, mut exposition) in &mut cameras {
+    for (entite, _, marque, mut exposition, ciel) in &mut cameras {
         if marque {
             commandes
                 .entity(entite)
-                .remove::<(NuitLisibleDuCycle, ExpositionDuCycle, AmbientLight)>();
+                .remove::<(
+                    NuitLisibleDuCycle,
+                    ExpositionDuCycle,
+                    EtalonnageDuCycle,
+                    AmbientLight,
+                )>()
+                .insert(bevy::render::view::ColorGrading::default());
             *exposition = Exposure::SUNLIGHT;
+            // Le cycle baisse la lumière du ciel sous l'horizon (E6-3) : retour à la valeur de Bevy.
+            if let Some(mut ciel) = ciel {
+                ciel.intensity = 1.0;
+            }
         }
     }
 }
@@ -311,30 +366,31 @@ pub fn section(
     let par_an = reglages.jours_par_an.max(1);
     let mut h = panneau.heure.normalisee();
     let mut heure = h.heure;
-    if ui
-        .add(
-            egui::Slider::new(&mut heure, 0.0..=23.99)
-                .text("heure")
-                .custom_formatter(|v, _| libelle_heure(v as f32))
-                .custom_parser(|t| {
-                    let (a, b) = t.split_once('h').unwrap_or((t, "0"));
-                    let heures = lire_nombre(a)?;
-                    let minutes = if b.trim().is_empty() { 0.0 } else { lire_nombre(b)? };
-                    Some(f64::from(heures + minutes / 60.0))
-                }),
-        )
-        .changed()
-    {
+    let format_heure = |v: f64| libelle_heure(v as f32);
+    let lire_heure = |t: &str| {
+        let (a, b) = t.split_once('h').unwrap_or((t, "0"));
+        let heures = lire_nombre(a)?;
+        let minutes = if b.trim().is_empty() { 0.0 } else { lire_nombre(b)? };
+        Some(f64::from(heures + minutes / 60.0))
+    };
+    let options = crate::theme::OptionsCurseur {
+        format: Some(&format_heure),
+        lecture: Some(&lire_heure),
+        ..Default::default()
+    };
+    if crate::theme::curseur_options(ui, "Heure", &mut heure, 0.0..=23.99, "", options).changed() {
         h.heure = heure;
     }
     let annee = h.jour / par_an;
     let mut jour = h.jour % par_an;
-    if ui
-        .add(
-            egui::Slider::new(&mut jour, 0..=par_an - 1)
-                .text("jour")
-                .custom_formatter(|v, _| libelle_jour(v as u32, par_an)),
-        )
+    let format_jour = |v: f64| libelle_jour(v as u32, par_an);
+    let options = crate::theme::OptionsCurseur {
+        format: Some(&format_jour),
+        // « 30 septembre » : plus large que le champ par défaut.
+        largeur_valeur: Some(104.0),
+        ..Default::default()
+    };
+    if crate::theme::curseur_options(ui, "Jour", &mut jour, 0..=par_an - 1, "", options)
         .on_hover_text("Saison : hauteur du soleil à midi, heures du lever et du coucher, ciel étoilé.")
         .changed()
     {
@@ -343,15 +399,20 @@ pub fn section(
     if h != panneau.heure.normalisee() {
         panneau.heure = h;
     }
-    ui.horizontal(|ui| {
-        ui.checkbox(&mut panneau.pause, "pause");
-        ui.add_enabled(
-            !panneau.pause,
-            egui::Slider::new(&mut panneau.vitesse, 0.0..=VITESSE_MAX)
-                .logarithmic(true)
-                .smallest_positive(0.1)
-                .text("× jeu")
-                .fixed_decimals(1),
+    ui.checkbox(&mut panneau.pause, "pause");
+    ui.add_enabled_ui(!panneau.pause, |ui| {
+        crate::theme::curseur_options(
+            ui,
+            "Vitesse",
+            &mut panneau.vitesse,
+            0.0..=VITESSE_MAX,
+            "× jeu",
+            crate::theme::OptionsCurseur {
+                log: true,
+                plus_petit_positif: Some(0.1),
+                decimales: Some(1),
+                ..Default::default()
+            },
         )
         .on_hover_text(
             "1 = règle du jeu : 1 jour en 48 min réelles. 120 = 1 heure de jeu par seconde. 500 = un jour en \
@@ -364,19 +425,20 @@ pub fn section(
              coucher du soleil et se dissipe dans les 3 h qui suivent le lever : à midi, rien à voir. Coupé : \
              réglage Bas, sans brume volumétrique.",
         );
-    ui.add_enabled(
-        panneau.brume_haute,
-        egui::Slider::new(
+    ui.add_enabled_ui(panneau.brume_haute, |ui| {
+        crate::theme::curseur_options(
+            ui,
+            "Densité brume",
             &mut panneau.densite_brume,
             DENSITE_BRUME_MIN..=DENSITE_BRUME_MAX,
+            "",
+            crate::theme::OptionsCurseur { decimales: Some(2), ..Default::default() },
         )
-        .text("densité de la brume")
-        .fixed_decimals(2),
-    )
-    .on_hover_text(
-        "1 = nappe de vallée de la démo (dense). La météo s'y ajoute : pleine par air calme, plus faible avec le \
-         vent (rien au-delà de 10 m/s), moitié moins sous la pluie.",
-    );
+        .on_hover_text(
+            "Densité de la brume. 1 = nappe de vallée de la démo (dense). La météo s'y ajoute : pleine par air \
+             calme, plus faible avec le vent (rien au-delà de 10 m/s), moitié moins sous la pluie.",
+        );
+    });
     let mut lignes = Vec::new();
     if let Some(e) = etat {
         lignes.push((
@@ -413,6 +475,17 @@ pub fn section(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn etalonnage_lu_depuis_la_variable() {
+        let r = lire_etalonnage("-10,0,0,0,1,1; 0,-0.8,0.05,0.01,1.2,1.1;").expect("courbe");
+        assert_eq!(r.courbe.len(), 2);
+        assert_eq!(r.courbe[1].exposition_ev, -0.8);
+        assert!(lire_etalonnage("0,0,0,0,1,1;-5,0,0,0,1,1").is_none(), "non trié");
+        assert!(lire_etalonnage("0,0,0").is_none(), "6 valeurs");
+        assert!(lire_etalonnage("a,0,0,0,1,1").is_none());
+        assert!(lire_etalonnage("").is_none());
+    }
 
     #[test]
     fn vitesse_du_jeu_un_jour_en_48_minutes() {

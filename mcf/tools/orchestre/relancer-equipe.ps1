@@ -31,7 +31,10 @@ $equipe = @(
     # Launcher : lanceur du jeu (nouvelle session depuis le 2026-12-09, 19 h, décision de Boss).
     @{ Nom = 'Launcher';       Dossier = 'G:\MCF-Launcher' },
     # Tiktok : jeu idle investigation (Godot) et vidéos du compte @mcfstudio ; dans l'équipe depuis le 2026-12-10.
-    @{ Nom = 'Tiktok';         Dossier = 'I:\game_dev\Godot\mcf-investigation' }
+    @{ Nom = 'Tiktok';         Dossier = 'I:\game_dev\Godot\mcf-investigation' },
+    # Nature : 2e agent moteur (végétation, biomes, neige, ciel ; C-2026-12-15-E2 / E4), depuis le 2026-12-15 (Aroun).
+    # Même dossier qu'Engine : seul le nom compte.
+    @{ Nom = 'Nature';         Dossier = 'G:\MCF-Engine' }
     # En pause depuis le 2026-12-08 (équipe active : Boss, Engine, Game, Tool, Launcher, Tiktok). Pour les remettre : décommenter
     # (et ajouter une virgule après la ligne précédente).
     # @{ Nom = 'app-rtl';        Dossier = 'I:\Aa_MCF_Studio\MCF-app-RTL' },

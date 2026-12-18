@@ -100,6 +100,7 @@ fn barre_outils(
     projet: &mut Projet,
     edition: &mut Edition,
     affichage_ouvert: bool,
+    calques_restreints: bool,
     meteo_ouvert: bool,
     meteo_actuel: mcf_meteo::PresetMeteo,
     etat_biblio: &mut super::bibliotheque::Etat,
@@ -157,14 +158,35 @@ fn barre_outils(
     {
         actions.recentrer = true;
     }
-    if theme::bouton_outil(ui, ic::AFFICHAGE, l("Affichage"), affichage_ouvert)
-        .on_hover_text("Options d'affichage : distances de vue, détail, calques visibles")
+    // Point sur le bouton : une catégorie est cachée ou verrouillée (calques, S1).
+    let libelle_affichage = match (compact, calques_restreints) {
+        (true, false) => "",
+        (true, true) => "•",
+        (false, false) => "Affichage",
+        (false, true) => "Affichage •",
+    };
+    let bulle_affichage = if calques_restreints {
+        "Options d'affichage : distances de vue, détail, calques. • : une catégorie est cachée ou verrouillée."
+    } else {
+        "Options d'affichage : distances de vue, détail, calques visibles"
+    };
+    if theme::bouton_outil(ui, ic::AFFICHAGE, libelle_affichage, affichage_ouvert)
+        .on_hover_text(bulle_affichage)
         .clicked()
     {
         actions.affichage = true;
     }
     theme::separateur_vertical(ui);
     aimant(ui, &mut edition.aimant, compact);
+    let mesurer = edition.outil == Outil::Mesurer;
+    if theme::bouton_outil(ui, ic::REGLE, if compact { "" } else { "Mesurer" }, mesurer)
+        .on_hover_text("Mesurer : distance, dénivelé, pente, surface (clics ; double-clic ou Entrée pour figer, Échap pour effacer)")
+        .clicked()
+    {
+        edition.points.clear();
+        edition.mesure_figee = false;
+        edition.outil = if mesurer { Outil::Selection } else { Outil::Mesurer };
+    }
     theme::separateur_vertical(ui);
 
     let promenade = if edition.navigation {
@@ -283,6 +305,20 @@ fn aimant(ui: &mut egui::Ui, a: &mut super::gizmo::Aimant, compact: bool) {
                     .suffix("°"),
             )
         });
+        theme::titre_section(
+            ui,
+            "Aimant géométrique",
+            Some("Sommet, croisement ou bord le plus proche (zones, rivières, lignes, bâti déplacé). 0 : coupé."),
+        );
+        theme::reglage(ui, "Tolérance", |ui| {
+            ui.add(
+                egui::DragValue::new(&mut a.tolerance_px)
+                    .range(0.0..=super::gizmo::TOLERANCE_PX_MAX)
+                    .speed(0.2)
+                    .max_decimals(0)
+                    .suffix(" px"),
+            )
+        });
     });
 }
 
@@ -326,6 +362,7 @@ fn remplacer(
 pub fn interface(
     mut contexts: EguiContexts,
     mut affichage: ResMut<super::affichage::Affichage>,
+    mut calques: ResMut<super::calques::Calques>,
     mut projet: ResMut<Projet>,
     mut edition: ResMut<Edition>,
     mut zone: ResMut<ZoneVues>,
@@ -337,7 +374,11 @@ pub fn interface(
     biblio: Res<super::bibliotheque::Catalogue>,
     mut etat_biblio: ResMut<super::bibliotheque::Etat>,
     mut meteo: ResMut<super::meteo::PanneauMeteo>,
-    pack: Res<super::marqueurs::CatalogueMarqueurs>,
+    (pack, nature): (
+        Res<super::marqueurs::CatalogueMarqueurs>,
+        Res<super::nature::PalettesNature>,
+    ),
+    mut controle: ResMut<super::controle::PanneauControle>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     let mut racine = egui::Ui::new(
@@ -350,7 +391,13 @@ pub fn interface(
     let (projet, edition) = (&mut *projet, &mut *edition);
     recevoir_fichiers(projet, edition, &dialogue, &mut deposes);
     let anciennes_portees = (affichage.distance_m, affichage.detail_m, affichage.routes_m);
-    affichage.bypass_change_detection().panneau(ctx);
+    let anciens_calques = *calques;
+    affichage
+        .bypass_change_detection()
+        .panneau(ctx, calques.bypass_change_detection());
+    if anciens_calques != *calques {
+        calques.set_changed();
+    }
     if anciennes_portees != (affichage.distance_m, affichage.detail_m, affichage.routes_m) {
         affichage.set_changed();
     }
@@ -366,6 +413,7 @@ pub fn interface(
                     projet,
                     edition,
                     affichage.ouvert,
+                    calques.restreint(),
                     meteo.ouvert,
                     meteo.actuel,
                     &mut etat_biblio,
@@ -467,8 +515,9 @@ pub fn interface(
                     Etape::Cadre => cadre(ui, projet, edition, &mut plan, &mut orbite, &dialogue),
                     Etape::Relief => etape_relief(ui, edition),
                     Etape::Eau => etape_eau(ui, edition),
-                    Etape::Reseau => etape_reseau(ui, projet, edition),
+                    Etape::Reseau => etape_reseau(ui, projet, edition, &calques),
                     Etape::Sol => sol_outils(ui, edition),
+                    Etape::Nature => super::nature::panneau(ui, projet, edition, &nature),
                     Etape::Quartiers => etape_quartiers(ui, edition),
                     Etape::Bati => {
                         etape_bati(ui, projet, edition, &catalogue, &biblio, &mut etat_biblio);
@@ -492,6 +541,27 @@ pub fn interface(
                 .show(ui, |ui| {
                     inspecteur(ui, projet, edition, &catalogue, &biblio, &pack);
                     ui.add_space(theme::espace::S);
+                    egui::CollapsingHeader::new(
+                        egui::RichText::new("CONTRÔLE")
+                            .font(theme::police_titre(11.0))
+                            .extra_letter_spacing(0.8)
+                            .color(theme::couleur::TEXTE_FAIBLE),
+                    )
+                    .id_salt("controle")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        super::controle::panneau(
+                            ui,
+                            &mut controle,
+                            projet,
+                            edition,
+                            &mut plan,
+                            &mut orbite,
+                            &zone,
+                            &catalogue,
+                            &biblio,
+                        )
+                    });
                     egui::CollapsingHeader::new(
                         egui::RichText::new("STATISTIQUES")
                             .font(theme::police_titre(11.0))
@@ -715,9 +785,18 @@ fn cadre(
         .checkbox(&mut avec_eau, "Mer / lac (niveau d'eau global)")
         .changed();
     if avec_eau {
-        change |= ui
-            .add(egui::Slider::new(&mut niveau, m.altitude_min_m..=50.0).text("niveau (m)"))
-            .drag_stopped();
+        let r = theme::curseur_options(
+            ui,
+            "Niveau",
+            &mut niveau,
+            m.altitude_min_m..=50.0,
+            "m",
+            crate::theme::OptionsCurseur {
+                valider_a_la_fin: true,
+                ..Default::default()
+            },
+        );
+        change |= r.drag_stopped() || (r.changed() && !r.dragged());
     }
     if change {
         let cible = avec_eau.then_some(niveau);
@@ -1043,20 +1122,37 @@ fn souterrain_reglages(ui: &mut egui::Ui, edition: &mut Edition) {
         (edition.largeur_grotte, edition.hauteur_grotte) = edition.genre_souterrain.section_defaut();
     }
     ui.horizontal(|ui| {
-        ui.radio_value(&mut edition.souterrain_enterre, false, "Entrée au 1er point")
-            .on_hover_text("Le premier clic perce le terrain (pied de pente, trémie de tunnel).");
+        let tunnel = edition.genre_souterrain == mcf_carte::paysage::GenreSouterrain::Tunnel;
+        ui.radio_value(
+            &mut edition.souterrain_enterre,
+            false,
+            if tunnel {
+                "Entrée et sortie"
+            } else {
+                "Entrée au 1er point"
+            },
+        )
+        .on_hover_text(if tunnel {
+            "Placez le premier et le dernier point au pied de chaque versant."
+        } else {
+            "Le premier clic perce le terrain."
+        });
         ui.radio_value(&mut edition.souterrain_enterre, true, "Enterré")
             .on_hover_text("Aucune ouverture : la voûte suit le terrain à la profondeur choisie.");
     });
     if edition.souterrain_enterre {
-        ui.add(
-            egui::Slider::new(&mut edition.profondeur_souterrain, 1.0..=200.0)
-                .logarithmic(true)
-                .text("sous le terrain (m)"),
-        );
+        theme::curseur(
+            ui,
+            "Profondeur",
+            &mut edition.profondeur_souterrain,
+            1.0..=200.0,
+            "m",
+            true,
+        )
+        .on_hover_text("Profondeur sous le terrain.");
     }
-    ui.add(egui::Slider::new(&mut edition.largeur_grotte, 2.0..=60.0).text("largeur (m)"));
-    ui.add(egui::Slider::new(&mut edition.hauteur_grotte, 2.0..=40.0).text("hauteur (m)"));
+    theme::curseur(ui, "Largeur", &mut edition.largeur_grotte, 2.0..=60.0, "m", false);
+    theme::curseur(ui, "Hauteur", &mut edition.hauteur_grotte, 2.0..=40.0, "m", false);
     if !edition.points.is_empty() {
         ui.label(format!("{} point(s) posé(s).", edition.points.len()));
     }
@@ -1676,7 +1772,87 @@ fn inspecteur_paysage(
     }
 }
 
-fn etape_reseau(ui: &mut egui::Ui, projet: &Projet, edition: &mut Edition) {
+fn gestion_routes(
+    ui: &mut egui::Ui,
+    projet: &mut Projet,
+    edition: &mut Edition,
+    calques: &super::calques::Calques,
+) {
+    let routes = &projet.carte.reseau.troncons;
+    let total = routes.len();
+    if total == 0 {
+        return;
+    }
+    let verrouilles = routes.values().filter(|t| t.verrou).count();
+    let selection = match edition.selection {
+        Selection::Troncon(id) if routes.get(&id).is_some_and(|t| !t.verrou) => Some(id),
+        _ => None,
+    };
+    theme::titre_section(ui, "Tracés de route", None);
+    ui.weak(format!("{verrouilles} / {total} tronçons verrouillés"));
+    if !calques.selectionnable(super::calques::Categorie::Routes, None) {
+        ui.weak("Affichez et déverrouillez le calque Routes pour agir sur les tracés.");
+        return;
+    }
+    ui.add_enabled_ui(edition.glisse.is_none() && edition.points.is_empty(), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for (verrou, libelle, n) in [
+                (true, "Tout verrouiller", total - verrouilles),
+                (false, "Tout déverrouiller", verrouilles),
+            ] {
+                if ui
+                    .add_enabled(n > 0, egui::Button::new(libelle))
+                    .on_hover_text("Toutes les routes de la carte. Ctrl+Z annule l’ensemble.")
+                    .clicked()
+                {
+                    let r = projet.carte.verrouiller_routes(verrou);
+                    projet.resultat(r, |n| format!("{libelle} · {n} tronçon(s) modifié(s)."));
+                }
+            }
+        });
+        let mut demande = None;
+        if let Some(id) = selection
+            && ui
+                .button("Fusionner la chaîne sélectionnée")
+                .on_hover_text("Fusionne des deux côtés, jusqu’au carrefour ou changement de réglage.")
+                .clicked()
+        {
+            demande = Some(Some(id));
+        }
+        if ui
+            .add_enabled(
+                total - verrouilles >= 2,
+                egui::Button::new("Fusionner les tronçons compatibles"),
+            )
+            .on_hover_text("Toute la carte, hors verrous, carrefours et priorités. Ctrl+Z annule.")
+            .clicked()
+        {
+            demande = Some(None);
+        }
+        if let Some(depart) = demande {
+            match projet.carte.fusionner_troncons(depart) {
+                Ok((0, _)) => projet.info("Aucune jonction compatible sur les routes déverrouillées."),
+                Ok((n, garde)) => {
+                    if let Some(id) = garde {
+                        edition.selection = Selection::Troncon(id);
+                    }
+                    outils::nettoyer_selection(projet, edition);
+                    projet.info(format!(
+                        "Jonctions converties en points de tracé · {n}. Ctrl+Z pour annuler."
+                    ));
+                }
+                Err(e) => projet.echec(e),
+            }
+        }
+    });
+}
+
+fn etape_reseau(
+    ui: &mut egui::Ui,
+    projet: &mut Projet,
+    edition: &mut Edition,
+    calques: &super::calques::Calques,
+) {
     ui.horizontal_wrapped(|ui| {
         if ui
             .selectable_label(edition.outil == Outil::Tracer, "✏ Tracer")
@@ -1723,6 +1899,9 @@ fn etape_reseau(ui: &mut egui::Ui, projet: &Projet, edition: &mut Edition) {
             "Ligne électrique : {} point(s) posé(s).",
             edition.points.len()
         ));
+    }
+    if matches!(edition.outil, Outil::Tracer | Outil::Selection) {
+        gestion_routes(ui, projet, edition, calques);
     }
     theme::titre_section(ui, "Classe de route", None);
     let profils = projet.carte.manifeste.profils;
@@ -1939,6 +2118,9 @@ fn pose(
 }
 
 fn etape_export(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Edition) {
+    theme::titre_section(ui, "Publier sur le jeu", None);
+    super::publication::panneau(ui, projet, edition);
+    ui.separator();
     theme::titre_section(ui, "Aperçu (PNG, ≤ 2048 px)", None);
     ui.horizontal_wrapped(|ui| {
         for (s, nom) in [(StylePlan::Complet, "Plan stylisé"), (StylePlan::Jeu, "Minimap")] {
@@ -2079,6 +2261,7 @@ fn inspecteur(
                     if verrou { "Verrouillé." } else { "Déverrouillé." }.into()
                 });
             }
+            super::fondations::inspecteur(ui, projet, &[id], catalogue);
             if ui.button("Supprimer").clicked() {
                 outils::supprimer(projet, edition);
             }
@@ -2100,6 +2283,7 @@ fn inspecteur(
                     }
                 }
             });
+            super::fondations::inspecteur(ui, projet, &ids, catalogue);
             if ui.button("Supprimer").clicked() {
                 outils::supprimer(projet, edition);
             }
@@ -2992,10 +3176,8 @@ fn calques_reference(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Editi
         return;
     };
     let (min, max) = mcf_carte::references::ECHELLE_M_PAR_PX;
+    theme::curseur(ui, "Opacité", &mut saisie.opacite, 0.05..=1.0, "", false);
     egui::Grid::new("reference").num_columns(2).show(ui, |ui| {
-        ui.label("Opacité");
-        ui.add(egui::Slider::new(&mut saisie.opacite, 0.05..=1.0));
-        ui.end_row();
         ui.label("Échelle");
         let vitesse = saisie.m_par_px * 0.002;
         ui.add(
@@ -3178,24 +3360,32 @@ fn relief_depuis_calque(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Ed
         )
         .on_hover_text("Adoucit les marches des 256 niveaux de gris (0 = aucun).");
         ui.end_row();
-        // Niveaux : équilibrer clair et foncé sans retoucher l'image.
-        let n = &mut edition.relief_niveaux;
-        ui.label("Gris du noir");
-        ui.add(egui::Slider::new(&mut n.gris_noir, 0.0..=0.99).fixed_decimals(2))
-            .on_hover_text("Tout gris plus sombre que celui-ci prend l'altitude du noir.");
-        ui.end_row();
-        ui.label("Gris du blanc");
-        ui.add(egui::Slider::new(&mut n.gris_blanc, 0.01..=1.0).fixed_decimals(2))
-            .on_hover_text("Tout gris plus clair que celui-ci prend l'altitude du blanc : baissez-le pour monter les reliefs.");
-        ui.end_row();
-        if n.gris_blanc <= n.gris_noir + 0.01 {
-            n.gris_blanc = (n.gris_noir + 0.01).min(1.0);
-        }
-        ui.label("Courbe");
-        ui.add(egui::Slider::new(&mut n.courbe, 0.2..=5.0).logarithmic(true).fixed_decimals(2))
-            .on_hover_text("1 = linéaire. Plus de 1 : plaines plus basses, sommets gardés. Moins de 1 : plaines relevées.");
-        ui.end_row();
     });
+    // Niveaux : équilibrer clair et foncé sans retoucher l'image.
+    let n = &mut edition.relief_niveaux;
+    let deux = || theme::OptionsCurseur {
+        decimales: Some(2),
+        ..Default::default()
+    };
+    theme::curseur_options(ui, "Gris du noir", &mut n.gris_noir, 0.0..=0.99, "", deux())
+        .on_hover_text("Tout gris plus sombre que celui-ci prend l'altitude du noir.");
+    theme::curseur_options(ui, "Gris du blanc", &mut n.gris_blanc, 0.01..=1.0, "", deux()).on_hover_text(
+        "Tout gris plus clair que celui-ci prend l'altitude du blanc : baissez-le pour monter les reliefs.",
+    );
+    if n.gris_blanc <= n.gris_noir + 0.01 {
+        n.gris_blanc = (n.gris_noir + 0.01).min(1.0);
+    }
+    theme::curseur_options(
+        ui,
+        "Courbe",
+        &mut n.courbe,
+        0.2..=5.0,
+        "",
+        theme::OptionsCurseur { log: true, ..deux() },
+    )
+    .on_hover_text(
+        "1 = linéaire. Plus de 1 : plaines plus basses, sommets gardés. Moins de 1 : plaines relevées.",
+    );
     ui.label(egui::RichText::new("Peindre le calque (Ctrl+clic : prendre le gris)").small());
     ui.horizontal_wrapped(|ui| {
         for m in mcf_carte::relief_image::PinceauCalque::TOUS {
@@ -3205,13 +3395,10 @@ fn relief_depuis_calque(ui: &mut egui::Ui, projet: &mut Projet, edition: &mut Ed
             }
         }
     });
-    ui.add(
-        egui::Slider::new(&mut edition.calque_rayon_m, 5.0..=5000.0)
-            .logarithmic(true)
-            .text("rayon (m)"),
-    );
-    ui.add(egui::Slider::new(&mut edition.calque_force, 0.05..=1.0).text("force / s"));
-    ui.add(egui::Slider::new(&mut edition.calque_gris, 0.0..=1.0).text("gris visé (Niveau)"));
+    theme::curseur(ui, "Rayon", &mut edition.calque_rayon_m, 5.0..=5000.0, "m", true);
+    theme::curseur(ui, "Force", &mut edition.calque_force, 0.05..=1.0, "/ s", false);
+    theme::curseur(ui, "Gris visé", &mut edition.calque_gris, 0.0..=1.0, "", false)
+        .on_hover_text("Gris visé par le pinceau Niveau.");
     if ui.small_button("Niveaux par défaut").clicked() {
         edition.relief_niveaux = mcf_carte::relief_image::Niveaux::default();
     }

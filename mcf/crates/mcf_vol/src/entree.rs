@@ -33,6 +33,7 @@ pub struct McfVolEntreesPlugin;
 
 impl Plugin for McfVolEntreesPlugin {
     fn build(&self, app: &mut App) {
+        mcf_vehicule::manette::installer(app);
         app.add_systems(Update, lire_entrees.in_set(EntreesVol));
     }
 }
@@ -63,7 +64,7 @@ pub fn collectif(actuel: f32, monte: f32, niveau: NiveauAide, dt: f32) -> f32 {
 #[allow(clippy::type_complexity)]
 fn lire_entrees(
     clavier: Res<ButtonInput<KeyCode>>,
-    manettes: Query<&Gamepad>,
+    manettes: Query<&Gamepad, With<mcf_vehicule::ManetteActive>>,
     temps: Res<Time>,
     mut pilotes: Query<(&mut CommandesVol, &mut NiveauAide, &mut FeuxVol), With<PiloteLocalVol>>,
 ) {

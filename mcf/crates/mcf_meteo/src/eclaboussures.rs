@@ -314,12 +314,7 @@ fn mettre_a_jour_eclaboussures(
 ) {
     let mut nouveaux = calculer_params(&meteo, &reglages, etat.temps());
     if let Some(c) = abris {
-        nouveaux.abris = Vec4::new(
-            c.grille.origine.x,
-            c.grille.origine.y,
-            c.grille.texel,
-            c.grille.taille as f32,
-        );
+        nouveaux.abris = c.grille.uniforme();
     }
     if *params != nouveaux {
         *params = nouveaux;

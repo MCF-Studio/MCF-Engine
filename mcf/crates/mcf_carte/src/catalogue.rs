@@ -22,6 +22,11 @@ pub const MAX_FICHES: usize = 2_000;
 pub const MAX_OCTETS: u64 = 1024 * 1024;
 /// Bornes d'une dimension (m).
 pub const DIMENSION_M: (f64, f64) = (0.5, 200.0);
+/// Portes extérieures au plus par fiche ([`Fiche::portes_exterieures`]) : le nombre de portes qui reçoivent un
+/// escalier ou une rampe (`mcf_monde::fondations::PORTES_ESCALIER_MAX`).
+pub const MAX_PORTES_EXTERIEURES: usize = 8;
+/// Longueur maximale d'un nom de nœud de porte (caractères) : celle des nœuds animables lus par `mcf_monde::portes`.
+const MAX_NOM_NOEUD: usize = 128;
 /// Hauteur visée d'un niveau (m) pour déduire les niveaux d'un modèle.
 const NIVEAU_M: f64 = 3.0;
 
@@ -48,6 +53,11 @@ pub struct Fiche {
     pub hauteur_m: f64,
     /// Centre de l'encombrement au sol, dans le repère du modèle (`x`, `z`, m).
     pub centre_m: P2,
+    /// Noms des nœuds de portes du modèle toujours traitées comme des portes extérieures par les fondations
+    /// (escalier ou rampe), même en retrait de plus de 2 m de l'arête de l'empreinte (porte sous un auvent large,
+    /// ex. `GasStation_Door_02` à 2,12 m). Vide : règle de façade seule. Au plus [`MAX_PORTES_EXTERIEURES`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub portes_exterieures: Vec<String>,
 }
 
 impl Fiche {
@@ -60,6 +70,13 @@ impl Fiche {
                 .any(|n| n.trim().is_empty() || n.len() > 100 || n.chars().any(char::is_control))
         {
             return Err("Noms de matériaux d'enseigne invalides.".into());
+        }
+        if self.portes_exterieures.len() > MAX_PORTES_EXTERIEURES
+            || self.portes_exterieures.iter().any(|n| {
+                n.trim().is_empty() || n.chars().count() > MAX_NOM_NOEUD || n.chars().any(char::is_control)
+            })
+        {
+            return Err("Noms des portes extérieures invalides.".into());
         }
         if !nom_sur(&self.id) {
             return Err(format!("identifiant non sûr : {:?}", self.id));
@@ -121,6 +138,7 @@ impl Fiche {
                 roulis_deg: 0.0,
             }),
             decalage_y_m: 0.0,
+            fondation: None,
         }
     }
 }
@@ -203,6 +221,7 @@ mod tests {
             profondeur_m: 9.5,
             hauteur_m: 6.22,
             centre_m: [1.65, 0.25],
+            portes_exterieures: Vec::new(),
         }
     }
 
@@ -261,6 +280,36 @@ mod tests {
         // Champ inconnu.
         let texte = catalogue(vec![maison()]).replace("\"nom\"", "\"script\":\"x\",\"nom\"");
         assert!(CatalogueBatiments::lire(&texte).is_err());
+    }
+
+    #[test]
+    fn portes_exterieures_bornees() {
+        // Absent : liste vide, et rien d'écrit (catalogues existants inchangés).
+        assert!(!catalogue(vec![maison()]).contains("portes_exterieures"));
+        let mut m = maison();
+        m.portes_exterieures = vec!["GasStation_Door_02".into()];
+        let c = CatalogueBatiments::lire(&catalogue(vec![m.clone()])).expect("valide");
+        assert_eq!(c.fiches[0].portes_exterieures, ["GasStation_Door_02"]);
+        m.portes_exterieures = vec!["Porte".into(); MAX_PORTES_EXTERIEURES];
+        assert!(CatalogueBatiments::lire(&catalogue(vec![m.clone()])).is_ok());
+        for liste in [
+            vec!["Porte".to_string(); MAX_PORTES_EXTERIEURES + 1],
+            vec![String::new()],
+            vec!["  ".into()],
+            vec!["a\nb".into()],
+            vec!["x".repeat(MAX_NOM_NOEUD + 1)],
+        ] {
+            m.portes_exterieures = liste.clone();
+            assert!(
+                CatalogueBatiments::lire(&catalogue(vec![m.clone()])).is_err(),
+                "{liste:?} accepté"
+            );
+        }
+        m.portes_exterieures = vec!["é".repeat(MAX_NOM_NOEUD)];
+        assert!(
+            CatalogueBatiments::lire(&catalogue(vec![m])).is_ok(),
+            "borne en caractères"
+        );
     }
 
     #[test]

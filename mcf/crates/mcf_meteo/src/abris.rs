@@ -86,12 +86,22 @@ impl GrilleAbris {
         self.hauteurs[(c.y * n + c.x) as usize]
     }
 
-    /// Image R32Float pour le GPU.
+    /// Uniforme des shaders : `(0, 0, côté d'une case, cases par côté)`. L'origine n'y est pas (voir
+    /// [`Self::image`]) : elle change dès que la caméra passe une case, et la recopier dans chaque matériau météo
+    /// refaisait la préparation de tous les matériaux à chaque image en mouvement (110 ms sur 1 527 matériaux,
+    /// C-2026-12-15-E3).
+    pub fn uniforme(&self) -> Vec4 {
+        Vec4::new(0.0, 0.0, self.texel, self.taille as f32)
+    }
+
+    /// Image R32Float pour le GPU : `taille` lignes de hauteurs, puis une ligne dont les 2 premières cases portent
+    /// l'origine (x, z) de la grille. Même taille à chaque mise à jour : Bevy récrit la même texture, les groupes de
+    /// liaison des matériaux restent valides.
     pub fn image(&self) -> Image {
         let mut img = Image::new(
             Extent3d {
                 width: self.taille,
-                height: self.taille,
+                height: self.taille + 1,
                 depth_or_array_layers: 1,
             },
             TextureDimension::D2,
@@ -104,7 +114,16 @@ impl GrilleAbris {
     }
 
     fn octets(&self) -> Vec<u8> {
-        self.hauteurs.iter().flat_map(|h| h.to_le_bytes()).collect()
+        let mut ligne = vec![0.0_f32; self.taille as usize];
+        ligne[0] = self.origine.x;
+        if let Some(z) = ligne.get_mut(1) {
+            *z = self.origine.y;
+        }
+        self.hauteurs
+            .iter()
+            .chain(&ligne)
+            .flat_map(|h| h.to_le_bytes())
+            .collect()
     }
 }
 

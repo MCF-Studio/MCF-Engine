@@ -15,6 +15,7 @@ use bevy::{
 };
 use mcf_carte::{
     Revisions,
+    fondations::Assise,
     relief::{self, Relief},
 };
 use mcf_geo::{Maillage, P2};
@@ -122,6 +123,25 @@ impl Tampon {
         self.idx.extend(m.indices.iter().map(|i| i + base));
     }
 
+    /// Jupe, talus (entaillé), escaliers ou rampes d'une fondation (`mcf_monde::fondations::Jupe`) : triangles
+    /// quelconques, une tangente par sommet tirée des coordonnées de texture (même règle que le jeu). Avant :
+    /// une tangente par groupe de 4 sommets ; les escaliers, rampes et talus entaillés n'en ont pas un multiple,
+    /// Bevy tronquait le maillage et tout le béton de la case disparaissait.
+    fn jupe(&mut self, j: &mcf_monde::fondations::Jupe) {
+        let base = self.pos.len() as u32;
+        self.tan.extend(monde_rendu::tangentes_par_uv(
+            &j.positions,
+            &j.normales,
+            &j.uv,
+            &j.indices,
+        ));
+        self.pos.extend_from_slice(&j.positions);
+        self.nor.extend_from_slice(&j.normales);
+        self.uv.extend_from_slice(&j.uv);
+        self.col.extend(std::iter::repeat_n([1.0; 4], j.positions.len()));
+        self.idx.extend(j.indices.iter().map(|i| i + base));
+    }
+
     /// Triangle orienté pour que sa face avant regarde vers `n`, coordonnées de texture `uv` (m) et tangente `tan`.
     fn triangle(&mut self, p: [Vec3; 3], uv: [Vec2; 3], n: Vec3, tan: [f32; 4], couleur: [f32; 4]) {
         let base = self.pos.len() as u32;
@@ -227,6 +247,7 @@ fn reconstruire(
     surfaces: Res<Surfaces>,
     catalogue: Res<super::modeles::Catalogue>,
     parties: Query<(Entity, &Partie, Option<&Case>, Option<&Morceau>)>,
+    mut couloirs_vus: Local<Option<(u64, u64, u64)>>,
 ) {
     let r = projet.carte.revisions;
     if affiche.vu == Some(r) {
@@ -249,6 +270,13 @@ fn reconstruire(
             .is_some_and(|t| t.elapsed().as_millis() < 80)
     {
         return;
+    }
+    // Couloirs des rampes côté amont (F4 b) : recalculés quand le bâti, le relief source ou le manifeste change,
+    // après la pause du pinceau, avant les dérivés de cette image (terrain creusé et rampes dessinées ensemble).
+    let cle = (r.batiments, r.relief, r.manifeste);
+    if *couloirs_vus != Some(cle) {
+        super::fondations::fixer_couloirs(&mut projet.carte, &catalogue);
+        *couloirs_vus = Some(cle);
     }
     let debut = Instant::now();
     let eau = projet.carte.manifeste.niveau_eau_m;
@@ -280,10 +308,20 @@ fn reconstruire(
     };
     // Bâti : cases dont le terrain ou les bâtiments ont changé (la liste affichée de chaque case est gardée).
     let mut cases_bati: HashMap<Case, Vec<mcf_carte::Batiment>> = HashMap::new();
+    // Assise de chaque bâtiment de `cases_bati` (même ordre) : fondation posée au `y0` du relief source (F2 c).
+    let mut assises_bati: HashMap<Case, Vec<Option<Assise>>> = HashMap::new();
+    // Identifiant de chaque bâtiment de `cases_bati` (même ordre) : portes posées des escaliers (F3 b).
+    let mut ids_bati: HashMap<Case, Vec<mcf_carte::Id>> = HashMap::new();
     let bati_change = change(|x| x.batiments);
     if bati_change || !sol.rien() {
-        for b in projet.carte.batiments.values() {
-            cases_bati.entry(case_de(b.centre())).or_default().push(b.clone());
+        for (id, b) in &projet.carte.batiments {
+            let c = case_de(b.centre());
+            cases_bati.entry(c).or_default().push(b.clone());
+            ids_bati.entry(c).or_default().push(*id);
+            assises_bati
+                .entry(c)
+                .or_default()
+                .push(Assise::de(b, &projet.carte.relief));
         }
     }
     let mut bati_a_refaire: std::collections::HashSet<Case> = std::collections::HashSet::new();
@@ -328,15 +366,23 @@ fn reconstruire(
             (COUCHE_PLAN, Partie::Bati) => plan_au_dessus(alt_max + 34.0),
             _ => Transform::IDENTITY,
         };
-        commands
-            .spawn((
-                partie,
-                Mesh3d(meshes.add(mesh)),
-                MeshMaterial3d(mat),
-                transform,
-                RenderLayers::layer(couche),
-            ))
-            .id()
+        let mut e = commands.spawn((
+            partie,
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(mat),
+            transform,
+            RenderLayers::layer(couche),
+        ));
+        // Calques : le bâti et le voile des quartiers suivent l'œil de leur catégorie (terrain et fond : toujours).
+        let categorie = match partie {
+            Partie::Bati => Some(super::calques::Categorie::Bati),
+            Partie::Quartiers => Some(super::calques::Categorie::Quartiers),
+            Partie::Terrain | Partie::Fond => None,
+        };
+        if let Some(c) = categorie {
+            e.insert(super::calques::Calque::new(c, couche));
+        }
+        e.id()
     };
 
     if !sol.rien() {
@@ -444,10 +490,59 @@ fn reconstruire(
                 continue;
             };
             let mut lots: [(Tampon, Tampon, Tampon); 2] = Default::default();
-            for b in liste {
+            let mut jupes = Tampon::default();
+            let assises = assises_bati.get(case);
+            let ids = ids_bati.get(case);
+            for (k, b) in liste.iter().enumerate() {
+                let assise = assises.and_then(|a| a.get(k)).and_then(Option::as_ref);
                 let modele = catalogue.modele_affiche(b);
                 let (plan, toits, murs) = &mut lots[usize::from(modele)];
-                bloc(plan, toits, murs, b, &d.terrain, true);
+                bloc(plan, toits, murs, b, assise, &d.terrain, true);
+                // Escaliers aux portes (F3 b) et rampes (F4) : même géométrie que le jeu et que la promenade (collisions).
+                let (e, r) = match ids.and_then(|v| v.get(k)) {
+                    Some(id) => {
+                        // Rampes aux portes de garage (F4) : montantes et amont creusées (F4 b), comme le jeu.
+                        let couloirs = d.couloirs.get(id).map_or(&[][..], Vec::as_slice);
+                        (
+                            super::fondations::escaliers(*id, b, assise, &d.terrain, &catalogue),
+                            super::fondations::rampes(*id, b, assise, &d.terrain, couloirs, &catalogue),
+                        )
+                    }
+                    None => (None, None),
+                };
+                // Bâtiment modélisé avec fondation : jupe ou talus du terrain final à la dalle (géométrie du jeu),
+                // talus entaillé sous les escaliers et les rampes (F5 b).
+                if modele && let Some(a) = assise {
+                    let entailles = mcf_monde::fondations::passages(e.as_ref(), r.as_ref());
+                    if let Some(j) = mcf_monde::fondations::socle(
+                        &a.empreinte,
+                        a.y0,
+                        b.fondation.as_ref(),
+                        |p| d.terrain.hauteur(p),
+                        &entailles,
+                    ) {
+                        jupes.jupe(&j);
+                    }
+                }
+                for maillage in e.iter().map(|e| &e.maillage).chain(r.iter().map(|r| &r.maillage)) {
+                    jupes.jupe(maillage);
+                }
+            }
+            if !jupes.vide() {
+                let (mesh, transform) = recentrer(jupes.maillage());
+                let e = ajouter(
+                    &mut commands,
+                    Partie::Bati,
+                    mesh,
+                    surfaces.beton.clone(),
+                    COUCHE_3D,
+                );
+                let portee = VisibilityRange {
+                    start_margin: 0.0..0.0,
+                    end_margin: (super::modeles::PORTEE_MODELE_M - 200.0)..super::modeles::PORTEE_MODELE_M,
+                    use_aabb: true,
+                };
+                commands.entity(e).insert((*case, transform, portee));
             }
             for (modele, (plan, toits, murs)) in lots.into_iter().enumerate() {
                 if !plan.vide() {
@@ -556,10 +651,11 @@ fn bloc(
     toits: &mut Tampon,
     murs: &mut Tampon,
     b: &mcf_carte::Batiment,
+    assise: Option<&Assise>,
     terrain: &Relief,
     en_3d: bool,
 ) {
-    let Some(g) = monde_rendu::bati::geometrie_bloc(b, terrain) else {
+    let Some(g) = monde_rendu::bati::geometrie_bloc_assise(b, assise, terrain) else {
         return;
     };
     plan.ajouter(&g.toit, lin([150, 140, 132], 1.0));
@@ -585,6 +681,60 @@ fn bloc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Chemin réel de la vue 3D (défaut vu à l'écran le 2026-12-13 : aucune jupe, aucun talus, aucun escalier) :
+    /// `Tampon::jupe` reçoit un talus entaillé sous un escalier, puis le maillage de l'escalier lui-même. Le
+    /// maillage du lot garde autant de tangentes, couleurs et UV que de sommets : Bevy ne le tronque plus.
+    #[test]
+    fn lot_des_fondations_complet_talus_entaille_et_escalier() {
+        let r = vec![[0.0, 0.0], [20.0, 0.0], [20.0, 12.0], [0.0, 12.0]];
+        let passage = mcf_monde::fondations::Passage {
+            depart: [20.0, 6.0],
+            n: [1.0, 0.0],
+            t: [0.0, 1.0],
+            demi_largeur: 0.7,
+            dessus: vec![[0.0, 1.2, 97.7, 97.7], [1.2, 3.0, 97.4, 96.5]],
+        };
+        let socle = mcf_monde::fondations::socle(
+            &r,
+            98.5,
+            Some(&mcf_carte::batiments::Fondation {
+                genre: mcf_carte::batiments::GenreFondation::Talus,
+                pente_deg: None,
+                escaliers: true,
+                rampes: true,
+            }),
+            |_| 96.5,
+            std::slice::from_ref(&passage),
+        )
+        .expect("talus");
+        let triangle = mcf_monde::fondations::Jupe {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            normales: vec![[0.0, 0.0, 1.0]; 3],
+            uv: vec![[0.0, 0.0], [1.0, 0.0], [0.0, -1.0]],
+            indices: vec![0, 1, 2],
+            coupee: false,
+        };
+        let mut jupes = Tampon::default();
+        jupes.jupe(&socle);
+        jupes.jupe(&triangle);
+        let n = socle.positions.len() + 3;
+        assert_ne!(n % 4, 0);
+        let m = jupes.maillage();
+        for a in [
+            Mesh::ATTRIBUTE_POSITION,
+            Mesh::ATTRIBUTE_NORMAL,
+            Mesh::ATTRIBUTE_COLOR,
+            Mesh::ATTRIBUTE_UV_0,
+            Mesh::ATTRIBUTE_TANGENT,
+        ] {
+            assert_eq!(m.attribute(a).map_or(0, |v| v.len()), n, "{}", a.name);
+        }
+        let Some(Indices::U32(idx)) = m.indices() else {
+            panic!("indices");
+        };
+        assert!(idx.iter().all(|&i| (i as usize) < n));
+    }
 
     #[test]
     fn terrain_optimise_identique_a_la_reference_avec_eau_bords_et_grotte() {

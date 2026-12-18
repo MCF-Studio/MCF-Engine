@@ -175,6 +175,7 @@ fn commit_drag(drag: &mut DragState, history: &mut TransformHistory, document: &
 }
 
 mod conception;
+mod hierarchie;
 mod icone;
 // Catalogue d'icônes : toutes ne servent pas encore.
 #[allow(dead_code)]

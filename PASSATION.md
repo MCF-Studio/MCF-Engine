@@ -1,4 +1,795 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-12, ≈ 12 h 25, heure du PC)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-17 midi, main ea4fecf90)
+
+> **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
+> mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
+> par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
+
+## 2026-12-17 (soir) — collisions : ÉTAPE 3 faite (À LIRE EN PREMIER)
+
+- `ChocVehicule` / `AutreChoc` dans `Vehicule::choc`, message `ChocSimule` du plugin, test
+  `choc_contre_un_mur_de_face`, exemple `cout_collisions` (release : 13 min de compilation à -j 4).
+- 74 tests OK, clippy propre, empreinte inchangée. Mesures brutes : spec § 9. Cibles du § 6 : mur 5,0 µs tenu,
+  paire sans contact tenue ; paire en contact 24,6 µs (cible 5) et 100 véhicules 2,40 ms (cible 2) NON tenus
+  (physique existante ≈ 2,3 ms à elle seule). Suite = décision de Boss (profil de la paire, sous-pas réduits loin
+  des joueurs, îlots sur plusieurs cœurs). Essai à l'écran dans le jeu : Game (GameFixe).
+
+## 2026-12-17 (après-midi) — collisions : ÉTAPE 2 c847ed592
+
+- **c847ed592** : `sous_pas` coupé en `vitesses` / `positions` ; `avancer_monde(dt, &mut [EntreeVehicule], sol)`
+  (tri par id, même sous-pas) ; `Vehicule::avancer` = `avancer_monde` à un véhicule. Résolution commune
+  (`Corps`, `PointContact`, `resoudre`) : décor + caisse contre caisse (`points_entre_caisses`, paires proches une
+  fois par pas fixe). Plugin : `avancer_monde` + composant `IdVehicule` (sinon bits de l'`Entity`).
+- Tests `tests/collisions.rs` (7) OK, tous les tests de `mcf_vehicule` OK (73), clippy propre. Mesures : spec § 9
+  (A pousse B : recouvrement 0,0 m ; scène de chocs bit à bit, empreinte `0x681c4d39dcf556bc` Windows).
+- **SUIVANT = étape 3** (après accord de Boss) : événement `ChocVehicule { point, normale, impulsion_ns, autre }`
+  (impulsion la plus forte par pas fixe), mesure du coût (release, sans mur / mur / N véhicules), note dans
+  `vehicule.md`. Linux : empreinte à vérifier à la CI de mise en prod (si ≠ → feature `libm`, décision de Boss).
+- Piège vu : une fois, l'édition de liens de l'exemple `demo_vehicule` a échoué (rust-lld) pendant les builds de
+  Game ; relancé à `-j 2` PC libre : OK. Les véhicules `PiloteExterne` ne passent pas par le plugin : le jeu doit
+  appeler `avancer_monde` lui-même avec tous ses véhicules pour qu'ils se touchent.
+
+## 2026-12-17 (midi) — collisions des véhicules : spec 26f0b3343 + ÉTAPE 1 ea4fecf90 (À LIRE EN PREMIER)
+
+- Spec `mcf/docs/vehicule-collisions.md` validée par Boss (le chef s'appelle maintenant « Boss »). § 9 = mesures.
+- **ea4fecf90** : `Sol::plans_contre_boite` (défaut vide), `Boite`, `PlanDecor`, `plan_boite_contre_boite` (SAT),
+  exemple `SolAvecBoites` ; `Vehicule::lire_decor` (1 fois par pas fixe, boîte gonflée) + `contacts_decor` (dans
+  `sous_pas`, entre vitesses et positions ; impulsions, frottement, contact anticipé, sortie bornée). Tests
+  `tests/collisions.rs` (5) OK, clippy propre. Compte rendu envoyé à Boss.
+- **SUIVANT = étape 2** : couper `sous_pas` en vitesses / positions, `avancer_monde(&mut [EntreeVehicule], sol)`
+  (tri par id réseau stable, même sous-pas pour tous), OBB contre OBB entre véhicules (réutiliser
+  `plan_boite_contre_boite` + coins, 2 corps dynamiques), plugin `lib.rs:118` passé à `avancer_monde` ; tests 4
+  (A pousse B, recouvrement ≤ 2 cm) et 5 (600 pas avec chocs ×2 = bit à bit, empreinte écrite dans le test).
+  Décision de Boss : si Linux ≠ Windows sans libm → feature `libm` de bevy_math pour tout le moteur, coût noté.
+- GameFixe implémente `plans_contre_boite` sur `MondeCollision` (forme envoyée) ; épinglage : Boss.
+- Créneau : avant chaque cargo, `Get-Process cargo,rustc` vide (Game et GameFixe compilent aussi).
+
+## 2026-12-17 (matin) — IK livrée à Game (68714f4a6) ; SUIVANT : collisions des véhicules (À LIRE EN PREMIER)
+
+- Boss coordonne (session « Coordination équipe jeu et animations »). Priorités du 17/12 : 1) IK = FAIT ;
+  2) collisions des véhicules (retour d'Aroun : la caisse traverse bâtiments et véhicules).
+- **68714f4a6** : crate `mcf_anim` (IK deux os `resoudre_deux_os`, `IkDeuxOs`, `ViseeColonne`, sets
+  `McfApresAnimSet`, `masque::*`). 12 tests, clippy propre. Écart 0,09 mm, solveur 195 ns, ECS ~570 ns/chaîne
+  (dev). API envoyée à Game, état à Boss. Reste : masque pas vérifié sur un vrai `.glb` Mixamo (Game le verra).
+  Les anciennes tâches du 16/12 (courbe 18-21 h, mémoire éditeur, Renfort) attendent derrière les collisions.
+- **Collisions véhicules** (remontée de GameFixe) : `mcf_vehicule/src/physique.rs` ~l. 37 et 794 : seuls roues et
+  coins de caisse touchent le `Sol` ; un coin enfoncé au-delà du seuil = « mur » et ne fait rien. À faire : caisse
+  (boîte ou `-col`) contre décor statique et véhicule contre véhicule, impulsion + frottement, DÉTERMINISTE (serveur
+  juge, client conducteur prédit avec le même code, bit à bit). Côté jeu : `MondeCollision` (OBB, maillages `-col`,
+  plan) via `SolDecor` (rtl_vehicule) : il faut une requête « boîte contre décor » (trait `Sol` étendu ou trait à
+  part). Critère : voiture contre mur = arrêt ou glissement sans traverser ; deux voitures se poussent sans se
+  traverser ; test + coût mesuré. Aucun contournement côté jeu. Spec courte d'abord.
+- Worktree de travail sur main : `G:\MCF-Engine-wt\main-direct` (détaché, à jour). Cible `I:\cargo-cibles\moteur-dev`.
+
+## 2026-12-16 (20 h) — C-2026-12-16-E8 FAIT (À LIRE EN PREMIER)
+
+- main **3a39d97d3** : aae2e9040 (fondus des plantes), 570bef976 + 158fddd11 (`saut_pixels`, `MCF_DISTANCE`),
+  **3a39d97d3 = revert de 6327c18f2 (c)** : à 20 h la scène devenait presque noire, plus sombre qu'à 0 h
+  (`...\recette-2026-12-16\editeur\planche-heures.png`). 20 h rose délavé = CONNU. Décision de Boss : (c) refait
+  avec une courbe continue mesurée de 18 h à 21 h par pas de 15 min.
+- Exe d'Aroun : 3a39d97d3, SHA-256 `80EEC0EC44F41318F9844CB2A2056FCFC5075C2BA4D944613C65F5463E6F371C`, sauvegarde
+  « MCF Engine avant 3a39d97d3 plantes 2026-12-16-195314.exe ».
+- Recette (`I:\Aa_MCF_Studio\orchestre\captures\recette-2026-12-16\editeur\`, scripts
+  `I:\cargo-cibles\essai-e3\recette.ps1` + `vues-recette.sh`, copie de carte `carte-recette`) : 0 erreur, brique sans
+  moiré à 70 m, nuages OK, plantes 3 grilles de points au lieu de 6 (CONNU), publication non essayée (pas d'option à
+  blanc ; code inchangé depuis 79d685f27). Mémoire privée de l'éditeur 9,5 à 10,2 Go, comme l'ancien exe : À REGARDER.
+- **[bevy-patch] 7dcbb945e mesuré, NON intégré** : saut à 3 m 0,286 → 0,102 px (max 1,13 → 0,50), à 1 m 0,49 → 0,10
+  (max 2,03 → 0,50) ; critère < 0,05 px non atteint par cette mesure (reste = bord net sans MSAA ?) ; profondeur et
+  ombres OK ; coût dans le bruit (CPU). Chiffres, planche et diff envoyés à Boss (issue Bevy = décision de Boss).
+  Images : `I:\cargo-cibles\essai-e3\patch\{sans,avec}`, script `I:\cargo-cibles\essai-e3\saut2.py` (repère gris 196
+  après tonemapping : `saut.py` de Renfort, seuil 245, ne le trouve pas) et `mesure-patch.ps1`.
+- **Retour d'Aroun sur l'exe 3a39d97d3** : « les nuages ne bougent plus » quand la caméra tourne, « les couleurs sont
+  cool ». Ciel et couleurs actuels = RÉFÉRENCE à ne pas dégrader ; témoin pour (c) : `planche-heures-final.png`.
+  R8 passe APRÈS le lot 1 des reprises Bevy.
+- En attente (demain, ordre de Boss) : (c) courbe 18 h-21 h ; mémoire de l'éditeur ; étape 1 de Renfort
+  (`renfort/origine-etape-1`, 6 commits, compile + tests) ; R8 nuages en mouvement (`renfort/nuages-mouvement`,
+  worktree `G:\MCF-Engine-wt\renfort-nuages-mouvement`, 5 commits, outil `mesurer_nuages` + options une par une).
+- Pièges : `cargo` se lance depuis `mcf\` (espace séparé) ; PowerShell 5.1 lit un .ps1 sans BOM en ANSI (scripts en
+  ASCII) ; le PC peut se mettre en veille (build arrêté 2 h 40 le 16/12) ; l'ombre des vues « plantes » : viser
+  (−11186,6 ; 8403) à 30 m, lacet 0.
+
+## 2026-12-16 (17 h) — brique et nuages RÉGLÉS (8b7e0838c) ; (a)(b)(c) préparés SANS cargo (À LIRE EN PREMIER)
+
+- Poussé : E5 (astre enfant signalé), MCF_DIAG_MIP, E6 A+B, **cause finale de la brique** (bfb5ac801) :
+  `let _ = assets.get_mut(id)` n'émet PAS `Modified` (`AssetMut`, `crates/bevy_asset/src/assets.rs:665-686`) ; il
+  faut `into_inner()`. Nuages R3 et particules R4 de Renfort intégrés ; `demo_ocean` : `MCF_CAPTURE_IMAGE=1500`
+  (à l'image 90 les shaders ne sont pas prêts sur ce PC). Mesure nuages : origine contre 90 km, écart 2,68 → 0,30.
+- Exe d'Aroun : 8b7e0838c, SHA-256 `96227FBE4845313B25653B87B638D9D41230AF72AE6938E34D3107168BB9B5F7`.
+- Commits LOCAUX (worktree `G:\MCF-Engine-wt\main-direct`), non compilés : aae2e9040 fondus des plantes ≤ 3 m ;
+  6327c18f2 E7 (soleil sous l'horizon suit `intensite_environnement` si `couleur_par_le_ciel`, environnement à 1) ;
+  570bef976 exemple `saut_pixels` (mesure du [bevy-patch] 7dcbb945e, script `I:\cargo-cibles\essai-e3\saut.py`).
+- Ordre de Boss au prochain créneau : (a) mesure du patch (origine puis −11110,8349, sans puis avec patch ;
+  critère < 0,05 px à 3 m, pas de trou de profondeur, ombres ponctuelle et spot, coût) ; (b) + (c) compilés,
+  captures avant / après (plantes ; jeu ou éditeur à 19 h, 19 h 30, 20 h) ; puis étape 1 de l'origine de rendu
+  (branche `renfort/origine-etape-1`, b44a4142d c8088caf8 f294385d4 : fmt, clippy, tests, test de référence des
+  maillages de l'éditeur inchangé, écran : raccord de l'herbe, entrée de tunnel).
+- **R7 de Renfort** (reçu 16/12) : la branche `renfort/origine-etape-1` a 6 commits (c4dcd0c05 b44a4142d c8088caf8
+  f294385d4 e5302a109 cacf82ac6), non compilés. Test de garde `pas_de_nouvelle_coordonnee_de_carte_passee_en_f32`
+  (plafonds par fichier) : le relancer APRÈS `cargo fmt`. Échec ou erreur de compilation → sortie brute à Renfort.
+  Défaut pour l'étape 2 : `mcf_ambiance/src/lumieres.rs:312-314` et `416`, clé des lampadaires arrondie au mètre
+  → passer par `vers_monde`.
+- Pièges : la capture de `demo_ocean`/`saut_pixels` à l'image 90 est vide ; pas de fenêtre réduite pour les démos ;
+  `$v` après `\\` dans bash est refusé (utiliser `/`) ; exe d'Aroun = build dans `G:\MCF-Engine-exe\mcf`.
+
+## 2026-12-16 (14 h) — E2 + E3 POUSSÉS (main 79d685f27), exe d'Aroun posé ; E4 = côté jeu (À LIRE EN PREMIER)
+
+- **E2** (3977ac4e7) : « Publier sur le jeu » livre tous les fichiers de la carte (plantes + LOD, modèles des fiches
+  → `assets/batiments/`, décor → `assets/bibliotheque/`, textures des blocs → `assets/textures/bati/`, fichiers
+  externes des GLB) ; un absent = refus. Refus si `main` du jeu a un changement de `carte/` que le disque n'a pas ;
+  changé des deux côtés = confirmation. Base = `G:\MCF-Remember-this-life\.git\mcf-publication-derniere`
+  (f27d71be écrit le 16/12 sur ordre de Boss ; ensuite réécrit à chaque publication directe).
+- **E3** (79d685f27) : gigue des nuages attachée à la direction (`nuages_marche.wesl`, `gigue_direction`). Shader
+  vérifié à l'exécution (0 erreur, nuages visibles). Rotation sur place PAS mesurée : `mcf.camera` tourne en orbite.
+  Brique : pas de cause trouvée ; `MipmapsModeles::nb_sans_donnees` + avertissement ajoutés ; attendre les précisions
+  d'Aroun (maison, scintillement ou échelle).
+- **E4** : éditeur à 19 h 30, jour 172, latitude 43,6 : ÉCLAIRÉ (`I:\cargo-cibles\essai-e3\captures\planche-apres-1930.png`).
+  Le noir du jeu vient du jeu : remontée faite à Boss (GlobalAmbientLight::NONE, composants de caméra, nuages).
+- Exe d'Aroun : 79d685f27, SHA-256 `3FD2B00A1FB26FEA11C0FDDF6E45021028C50A11A1F93FAF151706EFD3DA4268`.
+- Tests : glb 10/10, publication 16/16 ; clippy 0 (mcf_editor 2 variantes, mcf_monde, mcf_meteo).
+- Pièges : captures en tâche de fond coupées par Claude Code (mémoire basse) → lancer l'éditeur au PREMIER PLAN ;
+  un lancement = une heure (`MCF_HEURE` lu au démarrage seulement) ; minicarte blanche sur les captures (non cherché).
+
+## 2026-12-16 (midi) — C-2026-12-16-E1 FAIT ; E7 retiré ; E8 plantes PRÉPARÉ sans compiler (À LIRE EN PREMIER)
+
+- Exe d'Aroun posé sur **74d2626fe** : `G:\MCF-Engine-exe\mcf\crates\mcf_editor\MCF Engine.exe`, SHA-256
+  `310BD2CF86976CD8FD4DA15B6335630FAB4820E6D0F272F2999E7E0291156B94`, sauvegarde « MCF Engine avant 74d2626fe E7 E8 N5
+  2026-12-16-110235.exe ».
+- **E7 : défaut d'origine NON REPRODUIT le 16/12.** Planches `I:\cargo-cibles\essai-e3\captures\planche-e7-2026-12-16.png`
+  et `planche-e7-partagee-2026-12-16.png` : ombres au sol présentes, `ShadowLodOrigin` retiré ou non (écart 0 /
+  0,12 %, arbres au vent), Plan actif compris. La capture AVANT date d'avant f8713c00e : elle ne mesure pas le patch.
+  Décision de Boss : patchs retirés (commit `ef68c3025`, `crates/bevy_render` = état d'avant 6c521234a). Issue Bevy
+  non publiée. Si Aroun revoit une ombre manquante : rouvrir avec sa capture. `ShadowLodOrigin` reste sur la caméra 3D.
+- `fdac2f409` : import `ChunkNature` inutilisé (avertissement du build) corrigé.
+- **E8 plantes** `012eea1ab` (publication.rs) : plantes des biomes ajoutées au catalogue du jeu si absentes, GLB +
+  LOD copiés dans `<dépôt du jeu>/assets/props/07_Campagne_Nature/` (hors git). 3 tests.
+- Les 3 commits (+ celui-ci) sont **LOCAUX** dans `G:\MCF-Engine-wt\main-direct` (HEAD détachée sur 74d2626fe),
+  **NON COMPILÉS, NON POUSSÉS**. Au signal cargo de Boss (cible `I:\cargo-cibles\moteur-dev`, -j 4) :
+  `cargo test -p mcf_editor --bins -j 4 publication`, `cargo test -p mcf_carte --lib -j 4 bibliotheque`,
+  `cargo clippy -p mcf_editor -p mcf_carte -j 4`, `cargo check -p bevy_render`, puis
+  `git push origin HEAD:main` et exe d'Aroun refait (§ 6 du skill chef).
+- Scripts de capture : `I:\cargo-cibles\essai-e3\essai-ombres-p.ps1` / `bat30p.sh` (disposition partagée) ;
+  `lancer-capture.ps1` pointe maintenant les assets sur `G:\MCF-Engine-exe`. Piège : `powershell -File` avec
+  `-Noms a,b` passe UN seul nom : un nom par appel.
+
+## RÈGLE PERMANENTE (Boss, 2026-12-15) — plugins du moteur sans rendu ni glTF
+
+- Tout plugin du moteur doit tourner **sans panique** dans une appli sans rendu ni glTF (`MinimalPlugins` +
+  `AssetPlugin`, comme les tests du jeu et un serveur). **Un test minimal de ce type est obligatoire** pour chaque
+  plugin. Un système qui lit une ressource d'un plugin facultatif (`Assets<Gltf>`, `Assets<WorldAsset>`, rendu…)
+  prend `Option<Res<…>>` ou `run_if(resource_exists::<…>)` : Bevy 0.20 panique sur un `Res` absent.
+- Cause : 2 pannes le même jour (feux, puis fusion d0f6c2ce7 : `McfBatiPlugin` → `McfFusionPlugin` →
+  `Res<Assets<Gltf>>` ; CI prod du jeu rouge, prod-2026-12-15-7). Exemple : `bati.rs`,
+  test `appli_minimale_sans_rendu_ni_gltf`.
+
+## 2026-12-15 (21 h 15) — C-2026-12-15-E7 + E8 POUSSÉS sur main `488a6aaf4` ; captures E7 À FAIRE (À LIRE EN PREMIER)
+
+- Poussé sur ordre de Boss (choix a) : `6c521234a` [bevy-patch], `f446b6901`, `6eb2c3fdb` (E8), `488a6aaf4`
+  [bevy-patch] (test sans hypothèse sur l'ordre des numéros d'entité : l'assertion `map_camera < camera_3d`
+  échouait, l'ordre des bits d'`Entity` ne suit pas l'ordre de création ; le patch ne dépend pas de cet ordre).
+- Preuves : `cargo test -p bevy_render --lib lod_view_world_position` 2/2 ; `cargo test -p mcf_editor --bins
+  publication` 10/10 (dans `mcf/`, cible `I:\cargo-cibles\moteur-dev`) ; clippy `-p bevy_render` et
+  `-p mcf_editor` sans avertissement dans notre code (2 avertissements amont dans `bevy_ecs`, pas touché).
+  Aucun push réel sur le jeu.
+- Build release des captures (`I:\cargo-cibles\essai-e3\build-profil.sh`, -j 4) ARRÊTÉ par le manque de mémoire
+  à 20 h 52 (1er arrêt). Cargo orphelin arrêté par PID.
+- Exe d'Aroun : PAS par Engine. Le script de Boss `I:\Aa_MCF_Studio\orchestre\publier-maj\` le refait sur
+  origin/main.
+- RESTE (créneau de Boss, après Nature N5 et Game G5) : build release `build-profil.sh` en -j 2 ; captures
+  `essai-ombres-2.ps1` avec une variante `MCF_ESSAI_OMBRES=sans-lod-origine` (à ajouter au tableau
+  `$variantes`), lacet 220 ; avant = `captures\AVANT-bat30-l220.png` (exe sans correctif) ; si bon : issue Bevy
+  (`mcf/docs/amont/bevy-issue-ombres-lod.md`), puis passation.
+- Erreur du jour : test lancé à la fin d'un PID de Nature, sans signal : sa release a été tuée. Attendre le mot
+  « CRÉNEAU » de Boss.
+
+## 2026-12-15 (21 h) — C-2026-12-15-E8 : « Publier sur le jeu » en commit direct, PRÉPARÉ sans compiler (À LIRE EN PREMIER)
+
+- Consigne de Boss : Aroun veut au retour « l'engine prêt à bosser » et « un export pour le jeu directement ».
+- `90e0df3d5` sur la même branche LOCALE `moteur/e7-ombres-lod` (après E7) : `publication.rs` pousse sur `main`
+  du jeu (`pousser_direct`) ; validation inchangée ; si `main` a bougé : fetch, refus si `carte/`,
+  `assets/batiments_col` ou `assets/bibliotheque.json` ont changé depuis la base validée, sinon rebase (3 envois
+  au plus), rien de forcé. Message : SHA + « la mise à jour du serveur se fait avec publier-maj (Boss) ».
+  Voie PR seulement avec `MCF_PUBLICATION_PR=1`.
+- Tests (à lancer au créneau, binaire) : `cargo test -p mcf_editor --bins -j 2 publication` (cible moteur-dev) :
+  `voie_directe_par_defaut`, `message_de_fin_et_refus`, `voie_directe_sur_depot_nu_temporaire` (dépôt nu
+  temporaire, 3 cas : envoi, rebase, refus). AUCUN push réel sur le dépôt du jeu pendant les essais.
+- Ordre au créneau : tests E7 + E8, clippy `-p bevy_render -p mcf_editor`, captures E7, fusion sur main, push,
+  exe d'Aroun (E7 + curseurs + Nature + E8), passation.
+
+## 2026-12-15 (20 h 30) — C-2026-12-15-E7 : patch Bevy des ombres PRÉPARÉ sans compiler (À LIRE EN PREMIER)
+
+- Consigne de Boss (décision avec Aroun) : corriger dans le fork la recherche de la caméra d'une vue d'ombre
+  directionnelle (`prepare_view_uniforms`), garder `ShadowLodOrigin` sur la caméra 3D.
+- Branche LOCALE `moteur/e7-ombres-lod` (worktree main-direct), NON poussée, NON compilée :
+  `566556ab1` `[bevy-patch]` (`bevy_render/src/view/mod.rs` : table `MainEntity` → position des vues caméra,
+  fonction `lod_view_world_position`, 2 tests `lod_view_world_position_tests`) ;
+  `1b81267db` option `MCF_ESSAI_OMBRES=sans-lod-origine` (trajet.rs), `mcf/docs/amont/patchs-bevy.md`
+  (liste des 6 patchs), issue mise à jour (« fix applied in our fork »).
+- Au créneau de Boss : `cargo test -p bevy_render --lib lod_view_world_position -j 2` (cible moteur-dev, racine
+  du dépôt) ; clippy `-p bevy_render` ; `cargo test --bins` filtré de mcf_editor si trajet.rs le demande ;
+  puis essai à l'écran (feature `trajet`, `MCF_ESSAI_OMBRES=sans-lod-origine`, avant = main sans patch /
+  après = branche) avec captures ; puis fusion rapide sur main, push, exe d'Aroun (patch + curseurs + Nature).
+- Le test unitaire prouve le choix de la position, pas l'ombre à l'écran : la preuve d'ombre = captures.
+- Décision d'Aroun (via Boss, 20 h 40) : correctif dans le fork d'abord ; l'issue Bevy (avec la solution) est
+  publiée SEULEMENT si les captures sans-lod-origine avant / après sont bonnes. Boss envoie le signal après Nature.
+
+## 2026-12-15 (19 h 50) — curseurs egui sur le thème POUSSÉS, exe d'Aroun refait (À LIRE EN PREMIER)
+
+- Consigne de Boss : les 27 `egui::Slider` bruts passent par `theme::curseur` / `theme::curseur_options`
+  (pas, décimales, format, lecture, largeur du champ, `valider_a_la_fin`). Commit `29eb71579`, poussé sur main.
+  Tests `theme::` 4 verts (dont `aucun_curseur_brut_hors_du_theme` et `curseur_ne_deborde_jamais_de_sa_ligne`),
+  clippy `-p mcf_editor --all-targets` propre, `-j 2`. mcf_editor = binaire : `cargo test --bins`, pas `--lib`.
+  egui 0.36 : `Context::run_ui`, les panneaux prennent un `&mut Ui`. Non vérifié : que le test de débordement
+  échoue avec un `Slider` brut ; rendu à l'écran des panneaux modifiés.
+- Exe d'Aroun refait depuis `7b2e9d746` (étalonnage, nuages dorés, herbe dense ; SANS les curseurs), release
+  `-j 2` en 5,3 min, SHA 44298A87…7907EB36B, ancien « MCF Engine avant etalonnage nuages herbe dense
+  2026-12-15-193158.exe ». Les curseurs iront dans l'exe suivant.
+- 1er essai de test arrêté pour mémoire (rust-analyzer 23040 d'une autre session, ≈ 3 Go) ; relance `-j 2`
+  accordée par Boss, passée. Ménage : `moteur-dev\debug\incremental` (3,2 Go).
+- E3 étape 2 : toujours EN ATTENTE de Boss (mesure avec modèles impossible tant que la mémoire est juste).
+
+## 2026-12-15 (18 h 40) — E3 étapes 0 et 1 FAITES, exe d'Aroun refait, ménage fait (À LIRE EN PREMIER)
+
+- Étape 0 mesurée sur la carte d'Aroun **sans modèles** (décision de Boss après 2 arrêts pour mémoire), survol
+  seul : mini-carte = scène Plan 35,3 i/s ; Plan inactif 60,0 i/s. Script `I:\cargo-cibles\essai-e3\mesure-leger.ps1`
+  (retire les modèles du worktree pendant la mesure, puis les remet dans un `finally` ; si le shell est tué,
+  vérifier `assets\batiments` (7 dossiers + catalogue) et la jonction `bibliotheque`, garage `assets\..\hors-e0`).
+- Étape 1 : `99d080171` (`minicarte.rs`), poussé. Mesure e1 : **60,0 i/s** avec la vignette affichée (critère de
+  Boss ≥ 59). Tableau dans `mcf/docs/e3-terrain-lointain.md`. Capture : `I:\cargo-cibles\essai-e3\captures\
+  e1b-minicarte.png`. Piège vu : 2 images actives au 1er refait = image vide (pipelines en compilation) → caméra
+  en HDR + 60 images au 1er refait. Non vérifié à l'écran : refait après un geste d'édition.
+- Exe d'Aroun refait sur `99d080171`, SHA D329ACB7…8E7B22, ancien « MCF Engine avant minicarte image … ».
+- Ménage : `G:\cargo-cibles\rtl-lot2` (21 Go), `I:\cargo-cibles\wt-s4`, `moteur-dev\debug\incremental`
+  supprimés. Pas touché : `nature-dev` (27 Go, Nature), `jeu-dev` (Game), `G:\cargo-cibles\wt-*` (worktrees
+  avec sources et assets, pas des caches).
+- Étape 2 (macro-morceaux) : EN ATTENTE, décision de Boss après une mesure avec modèles (serveur ou PC libéré).
+
+## 2026-12-15 (18 h 20) — exe d'Aroun REFAIT, mesure E3 arrêtée une 2e fois (mémoire) (À LIRE EN PREMIER)
+
+- Exe d'Aroun posé sur main `e265b61b7` (crépuscule, slider, perso, Nature N4), SHA 791B8C1C…D70EE6817, ancien
+  « MCF Engine avant crepuscule slider perso nature 2026-12-15-*.exe ». Pas d'essai à l'écran.
+- Build `trajet` (`build-profil.sh`) fait sur `e265b61b7`. Mesure `e0-avec` arrêtée par le manque de mémoire,
+  6 s après le lancement du 1er trajet (2e arrêt). Pas de relance sans accord de Boss. Cible `G:\cargo-cibles\mcf-exe`
+  gardée pour la mesure ; ménage après la mesure.
+
+## 2026-12-15 (17 h 35) — C-2026-12-15-E6 FAITE, mesures E3 étape 0 ARRÊTÉES (mémoire) (À LIRE EN PREMIER)
+
+- Correctif CI prod : `6b231c919` (fusion : deux `run_if`), poussé, clippy + test `appli_minimale` verts.
+- E6-1 perso : `perso_joueur_std.glb` du jeu (empreinte 28f525d9…, source `G:\cargo-cibles\wt-civil\assets\
+  personnages\perso_joueur_std`) copié dans le worktree ET dans `G:\MCF-Engine-exe` (ancien gardé :
+  `perso_joueur_std.avant_2026-12-15.glb`). Commit `bdea296b5` (`.sha256`). **Piège** : dans `G:\MCF-Engine-exe`,
+  le `.sha256` est modifié localement : faire `git checkout -- <fichier>` avant de mettre ce worktree à jour.
+  Pas de capture en marche : la marche demande le focus clavier (interdit). À faire : déclencheur d'essai, ou
+  contrôle visuel d'Aroun.
+- E6-3 crépuscule : `f4203baa8`. Cause : `AtmosphereEnvironmentMapLight` claire sous l'horizon + EV qui descend à 3 ;
+  nuages éclairés par le soleil couché. `intensite_environnement` (mcf_ambiance), `facteur_horizon` (mcf_meteo
+  nuages.rs). Planches : `I:\cargo-cibles\essai-e3\captures\planche-crep-*.png`, script `essai-crepuscule.sh`.
+  Reste à Nature : 18 h 30 un peu pâle, couleur des nuages au coucher, étalonnage par heure.
+- E6-2 slider : `63a72b303` (`theme::curseur`, champ de largeur fixe). Reproduit et corrigé à l'écran
+  (`fenetre.ps1` : capture PrintWindow, clic, saisie au pavé numérique). Les 27 curseurs egui bruts : non traités.
+- E3 étape 0 : `ebb7711d0` compilé (release + clippy `remote,trajet` verts), poussé. Mesure `e0-avec` arrêtée par
+  le manque de mémoire au 1er trajet (17 h 24). Pas de relance sans accord. Prochaine action, avec l'accord de
+  Boss : `mesure.ps1 -Phase e0-avec -Essai "repartition"` puis `-Phase e0-sans -Essai "repartition,sans-minicarte"`.
+- Exe d'Aroun (`G:\MCF-Engine-exe`) : PAS refait (seul le perso y est copié).
+- **Décision de Boss (17 h 45)** : PC rendu à Nature. Ordre ensuite : (1) attendre le message de fin de Nature ;
+  (2) rebuild release (`build-profil.sh`, main à jour avec le travail de Nature), les 2 mesures E3, lignes
+  REPARTITION, tableau ; (3) exe d'Aroun refait UNE fois avec tout (crépuscule, slider, Nature) ; (4) ménage des
+  cibles. Plus tard, pas urgent : passer les 27 curseurs egui bruts sur `theme::curseur`. Perso : contrôle visuel
+  demandé à Aroun par Boss.
+
+## 2026-12-15 (16 h 45) — CI prod du jeu rouge : correctif de la fusion POUSSÉ sans compiler
+
+- `810c25501` sur main : `poser_scenes` (fusion.rs) seulement avec `Assets<Gltf>` et `Assets<WorldAsset>` ;
+  test `appli_minimale_sans_rendu_ni_gltf` (bati.rs). Poussé SANS test local, décision de Boss (mémoire prise par
+  l'éditeur d'Aroun). **À faire au prochain créneau** : `cargo test -p mcf_monde --lib appli_minimale` (dans
+  `mcf/`, cible `I:\cargo-cibles\moteur-dev`). Sha envoyé à Boss et à Game (MOTEUR.rev, tag prod-8).
+- Règle dans `CLAUDE.md` du moteur : en attente de l'accord direct d'Aroun (pas sur demande d'une session).
+- Info de Nature (pour E3, plus tard) : ombres d'arbres nettes à 60 m, aucune à 200 m de biais (fin de cascade
+  ou `PorteeOmbres` ?).
+- Worktree `G:\MCF-Engine-wt\fix-fusion` : poussé, supprimable.
+
+## 2026-12-15 (16 h) — C-2026-12-15-E3 : étape 0 PRÉPARÉE sans compiler, attente du créneau (À LIRE EN PREMIER)
+
+- Commit LOCAL `a1daa2b91` (worktree `main-direct`, HEAD détachée, 1 commit devant origin/main, NON poussé :
+  pas encore compilé). `trajet.rs` (feature `trajet`) : `MCF_ESSAI_OMBRES=repartition` = journal
+  `REPARTITION camera <e> vue=… actif=… ordre=… total=… grossier=<entités>/<matériaux> …` toutes les 120 images
+  (catégories : grossier, fin, plan_terrain, plan_courbes, plan_autre, bati, modeles, decor, nature, autre ; classées
+  par marqueur sur l'entité ou un ancêtre, 12 au plus) ; `sans-minicarte` = caméra Plan inactive hors disposition
+  « plan ». Marqueurs `ModeleDecor`, `ChunkNature`, `modeles::ModeleBatiment` passés en `pub(super)`.
+- `I:\cargo-cibles\essai-e3\mesure.ps1` : nouveau paramètre `-Essai "repartition"` (copie d'origine :
+  `mesure.ps1.avant-repartition`). Comparer `repartition` et `repartition,sans-minicarte` (mêmes journaux des deux
+  côtés), phases distinctes (`-Phase e0-avec`, `-Phase e0-sans`).
+- Au créneau : build par `build-profil.sh` (vérifier qu'il active `trajet`), clippy
+  `-p mcf_editor --features remote,trajet -D warnings`, puis les deux mesures, puis push `HEAD:main`.
+
+## 2026-12-15 (15 h 30) — C-2026-12-15-E3 : spec du terrain lointain ACCORDÉE, attente du créneau (À LIRE EN PREMIER)
+
+- Spec : `mcf/docs/e3-terrain-lointain.md` (`89ecbbcf0`). Constat : 3 969 morceaux de terrain × 3 (3D, Plan,
+  courbes du Plan) ; en vue « perspective » le Plan reste actif (mini-carte) et voit toute la carte. Ordre proposé :
+  0) mesure de répartition (journal par catégorie et par vue, + mesure sans mini-carte) ; 1) mini-carte en image ;
+  2) macro-morceaux 3D au-delà de 3 km.
+- **Boss a ACCORDÉ 0 → 1 → 2**, avec des conditions pour l'étape 1 (écrites dans la spec) : éléments mobiles en
+  UI par-dessus l'image ; image refaite après un geste (avec un délai) et au clic ; scène Plan et courbes actives
+  seulement en vue Plan en grand. Étape 2 désactivée par défaut dans le jeu. Prochain créneau : après Game (G2)
+  et Nature (imposteurs), sur signal de Boss. Rien de compilé depuis le rendu du PC.
+- Les fichiers `trajet.rs` et `camera.rs` sont commités. Worktree `main-direct` propre (sauf copies hors git des
+  modèles et jonction `bibliotheque` : ne pas supprimer avant la fin d'E3).
+
+## 2026-12-15 (15 h) — C-2026-12-15-E3 : OMBRES CORRIGÉES, exe d'Aroun refait (À LIRE EN PREMIER)
+
+- Cause (défaut de Bevy amont) : position de LOD des `VisibilityRange` d'une vue d'ombre du soleil cherchée avec
+  une entité du monde principal dans une requête du monde de rendu (`prepare_view_uniforms`, `auxiliary_entity`) :
+  échec, repli sur `ShadowLodOrigin` = caméra de fenêtre au plus petit numéro = le Plan, très haut. Tous les
+  modèles à portée sortaient des cartes d'ombre. Preuves : avec / sans ombres 0,06 % de pixels changés ; dalle
+  témoin sans portée = ombre nette. Variantes standard, sans-ciel, sans-brume, biais0, une-camera : sans effet.
+- Correctif `f8713c00e` : `ShadowLodOrigin` sur la caméra 3D (`conception/camera.rs`). Outil d'essai `8369492bc`
+  (`trajet.rs`, feature `trajet` : `MCF_ESSAI_OMBRES` = sans-ciel, sans-brume, biais0, standard, une-camera,
+  sans-ombres, temoin ; `MCF_ESSAI_SOLEIL_DEG` ; journal `OMBRES`). Scripts : `I:\cargo-cibles\essai-e3\
+  essai-ombres-2.ps1 -Noms … -Lacets "220"` + `bat30.sh`. Captures : `captures\AVANT-bat30-l220.png`,
+  `o-base-bat30-l220.png` (midi), `o-soleil15-bat30-l220.png` (soleil bas). Le soleil est à 220° : une vue au
+  lacet 40 ou 250 a le soleil dans le dos (ombres cachées derrière les objets).
+- Exe d'Aroun refait depuis main `8369492bc` (`G:\MCF-Engine-exe`, SHA vérifié, ancien = « avant ombres E3 »).
+  Le worktree `G:\MCF-Engine-exe` est passé sur origin/main ; l'ancien commit temporaire reste dans la branche
+  `essai/s2-rejeu`.
+- Contrôles : clippy `-p mcf_editor --features remote,trajet -D warnings` vert ; tests `trajet` 2/2.
+- Ménage : `I:\cargo-cibles\mcf-exe` supprimé. PC rendu à Boss (Game : ShadowLodOrigin dans le jeu ; Nature :
+  arbres à 200 m avec ombres).
+- À faire : issue Bevy prête en texte, NON publiée : `mcf/docs/amont/bevy-issue-ombres-lod.md` (accord d'Aroun
+  avant publication). Puis spec courte du terrain lointain regroupé (sans compiler), puis code au créneau.
+
+## 2026-12-15 (soir) — C-2026-12-15-E3 : ORDRE DE BOSS (À LIRE EN PREMIER)
+
+Décisions de Boss (déjà prises, ne pas redemander), dans l'ordre :
+1. **Priorité n° 1 : ombres portées absentes au sol.** Outil prêt, NON commité, NON compilé :
+   `mcf/crates/mcf_editor/src/conception/trajet.rs` (`EssaiOmbres`, feature `trajet`) : `MCF_ESSAI_OMBRES` =
+   `sans-ciel`, `sans-brume`, `biais0`, `standard` (terrain en `StandardMaterial` gris), combinables ;
+   `MCF_ESSAI_SOLEIL_DEG` = hauteur du soleil. Plan : 7 variantes × 4 vues. Au créneau : compiler, faire l'essai,
+   trouver la cause, corriger, captures AVANT / APRÈS (bâtiment à midi et au soleil bas, lisière de forêt).
+2. Exe d'Aroun refait juste après la correction des ombres, puis ménage des cibles (I: presque plein).
+3. Performance ensuite : (1) **terrain lointain regroupé d'abord** (les entités pèsent plus que les lots ; le
+   dédoublonnage de 160 matériaux a donné seulement +7 %) ; (2) `MateriauMeteo` « bindless » seulement si (1) ne
+   suffit pas.
+Créneau PC : Nature l'a (N3-3). Engine passe juste après, sur signal de Boss. Ne rien compiler avant.
+Règles de VITESSE (Boss, Aroun trouve trop long) : un seul build à la fois, -j 4 ; pas de suite complète de
+l'éditeur (clippy + tests filtrés des modules touchés + essai à l'écran) ; essai des ombres d'abord « standard » et
+« sans-ciel », 1 vue (bâtiment à 30 m), les 7 × 4 seulement si besoin ; correction + exe d'Aroun dans le MÊME build
+release. Objectif : 45 min après le début du créneau. `debug\incremental` de moteur-dev supprimé par Nature :
+1er build dev plus long.
+
+## 2026-12-15 (après-midi) — C-2026-12-15-E3 : pistes mesurées AVEC les modèles (À LIRE EN PREMIER)
+
+Poussé sur main : `8f0e73672` (fusion compilée, tests corrigés, clippy), `f5e4f6ae5` (3 cascades par défaut, mise
+en garde des modèles manquants, compteurs du dédoublonnage), puis ce commit (doc). Détail et tableaux : section
+« Créneau du 15/12 après-midi » de `mcf/docs/mesures/2026-12-15-e3-apres.md`.
+- **Biais trouvé** : toutes les mesures E3 d'avant tournaient SANS modèles (worktree sans assets hors git ; dossier
+  des modèles = `CARGO_MANIFEST_DIR`). Corrigé dans le worktree : copies des dossiers `batiments\*` hors git (une
+  jonction est refusée par `modele_present`) + jonction `bibliotheque`. Ne pas les supprimer avant la fin d'E3.
+- Fusion des sous-maillages : 0 gain (catalogue déjà en un maillage par matériau). Dédoublonnage : +7 %.
+  3 cascades : +20 %, adoptées (captures sans perte visible ; mais aucune ombre portée visible au sol dans
+  aucune version, AVANT compris : défaut à part, signalé à Boss).
+- AVANT / APRÈS avec modèles : carte d'Aroun 8,0–8,4 → 31,6–31,9 i/s ; dense 2,0–2,2 → 6,9–7,2. **< 60 i/s.**
+Reste E3 : décision de Boss sur la piste suivante (terrain lointain regroupé, ≈ 10 800 entités ; ou
+`MateriauMeteo` « bindless », spec courte d'abord) ; exe d'Aroun refait ; ménage des cibles.
+Outils hors git (`I:\cargo-cibles\essai-e3\`) : `pistes.ps1`, `mesure.ps1 -Phase x -Exe y`, `tableau.py`,
+`lancer-capture.ps1` + `pont.py` + `captures.sh <étiquette>` (pont en lecture seule, profil isolé : l'outil MCP
+mcf-engine ne voit pas ce profil, passer par `pont.py`).
+
+## 2026-12-15 (midi) — C-2026-12-15-E3 : pistes a, b, c PRÉPARÉES sans compiler (À LIRE EN PREMIER)
+
+Commits LOCAUX (2), **non poussés, non compilés** (worktree `G:\MCF-Engine-wt\main-direct`, HEAD détachée) : voir
+`git log -2`. Détail et analyse : section « Pistes préparées sans compiler »
+de `mcf/docs/mesures/2026-12-15-e3-apres.md`.
+- (a) `mcf_monde/src/rendu/fusion.rs` (`McfFusionPlugin`, `ModeleAFusionner`, `ReglagesFusion`, `BilanFusion`) :
+  scène fusionnée une fois par `.glb`, branchée dans `bati.rs::poser`, éditeur `modeles.rs` / `decor.rs`.
+  `MCF_SANS_FUSION=1` = sans fusion (mesure A/B).
+- (b) Lu dans Bevy : 2 bind groups par lot × vue × phase refaits à chaque image ; un lot par matériau, car
+  `MateriauMeteo` n'est pas « bindless ». (a) ne réduit pas ce coût. Pistes plus fortes à proposer à Boss.
+- (c) `MCF_CASCADES=1..4` (éditeur, `portee_ombres`) ; défaut toujours 4.
+- (b1) Décision de Boss : dédoublonnage des matériaux identiques, codé dans `fusion.rs` (`dedoublonner_monde`,
+  `cle_materiau`, `cle_image`), mesuré à part : `MCF_SANS_DEDOUBLONNAGE=1`. `ReglagesFusion { fusion, dedoublonnage }`.
+  Ensuite, si < 60 i/s : `MateriauMeteo` « bindless » (accordé, spec courte d'abord). `[bevy-patch]` : avec accord.
+Au créneau, dans l'ordre : `cargo check -p mcf_monde --features rendu` puis éditeur (cible `I:\cargo-cibles\moteur-dev`,
+-j 4) ; corriger ; tests `-p mcf_monde --features rendu --lib fusion` + `--ignored fusion_reelle` (MCF_MODELES_JEU) ; tests `materiaux_identiques_meme_cle` ;
+fmt, clippy ciblé ; push `HEAD:main` (rebase avant) ; captures des ombres AVANT / APRÈS (obligatoires) ; une mesure
+par piste (`profil.ps1`, sans `profil-fichier`).
+
+## 2026-12-15 (fin de matinée) — C-2026-12-15-E3 EN COURS : causes A et B corrigées
+
+Partage (Boss, décision d'Aroun) : Engine = E3 seulement ; E2/E4 = Nature. Créneau PC donné par Boss (attendre
+son signal, même pour un `cargo check`). Règle de Boss : arrêt pour mémoire = 1 relance à -j 2 sans demander,
+message seulement au 2e arrêt. Ne pas lancer tous les binaires de test de mcf_meteo (mémoire) : `--lib --test abris`.
+
+Poussé sur main (worktree `G:\MCF-Engine-wt\main-direct`, HEAD détachée, push `HEAD:main`) :
+`050ba38bf` bâti sur `flux` + `Flux::avec_marge` ; `6e1ff1bd5` retrait de `retirer` ; `e6f692cc9` abris (B1) ;
+`bcc5a6c5a` `PorteeOmbres` (A) ; `ccc3a82a0` diagnostic `trajet` ; `25e4c0e5d` rivage (B2) ;
+`be08b6ceb` `MCF_TRAJET_SANS_VSYNC=1`.
+Mesures et causes : `mcf/docs/mesures/2026-12-15-e3-apres.md` (à lire). Carte d'Aroun survol 12,3 → 29,0 i/s,
+dense 2,3 → 6,0 i/s. **Cible ≥ 60 i/s NON atteinte.**
+
+**Ordre de Boss (après le compte rendu)** : pendant le créneau de Nature, SANS compiler, préparer dans l'ordre :
+(a) fusion des sous-maillages par matériau au chargement des bâtiments et du décor (racine du reste), en gardant
+hors fusion les nœuds nommés que le jeu utilise (portes, `-col`, PHARE_*, etc. : relire `NoeudModele`,
+`pose_dans_racine` dans `mcf_monde/src/rendu/bati.rs`) ; (b) lire dans Bevy pourquoi `prepare_preprocess_bind_groups`
+coûte 8 ms ; (c) 3 cascades au lieu de 4, à mesurer. Au créneau : captures des ombres avant / après
+(OBLIGATOIRES avant publication par Boss), puis une mesure par piste.
+
+Reste à faire pour E3 :
+1. Captures des ombres avant / après (même vue, hauteur d'homme ET 150 m ; condition de Boss : aucune perte de
+   près ; pas de bâtiment qui flotte au-delà de 1 200 m). Exe AVANT : `I:\cargo-cibles\essai-e3\exe-avant\
+   mcf_editor.exe` (remote, trajet) ; skill `mcf-essai-ecran`.
+2. Coût restant (profil `profil-apres`, 34,5 ms) : `write_binned_instance_buffers<Shadow>` 8,3 ms,
+   `prepare_preprocess_bind_groups` 8,1, `queue_submit` 6,4, encodage des passes ≈ 11. Croît avec les entités
+   maillées (10 809 pour 73 bâtiments + 483 objets : sous-maillages des glTF). Pistes, à mesurer une par une :
+   3 cascades au lieu de 4 ; moins d'entités (fusion des sous-maillages par matériau au chargement des modèles) ;
+   pourquoi `prepare_preprocess_bind_groups` coûte 8 ms (lire `bevy_pbr/src/render/gpu_preprocess.rs`).
+3. Trajet voiture après B2 : non mesuré. Puis exe d'Aroun refait (critère de fin), ménage des cibles.
+Jeu : B1/B2 corrigés aussi pour lui (mêmes plugins mcf_meteo) ; A ne change rien au jeu sans la ressource
+`PorteeOmbres` (suite pour Game, notée par Boss). Test du jeu sur le flux : fait par Boss (worktree I:\boss-build).
+Outils (hors git, `I:\cargo-cibles\essai-e3\`) : `build-profil.sh` (cible `G:\cargo-cibles\mcf-exe`, sans LTO,
+features dans le script : en ce moment `remote,trajet,profil-fichier` → retirer `profil-fichier` pour une mesure),
+`profil.ps1 -Phase <x> -Cartes aroun,dense -Trajet survol|voiture [-SansVsync]`, `lire_trace.py <trace> <s> <images>`
+(trace Chrome de 1 à 2 Go : la supprimer après lecture, disque I: presque plein), `mesure.ps1`.
+Après E3 : neige d'altitude dans le jeu (`rendu/revetement.rs` → `NeigeAltitudeRendu`), noté par Boss.
+
+## 2026-12-15 — C-2026-12-15-E1 reprise et FAITE (À LIRE EN PREMIER)
+
+Commits directs sur main (worktree `G:\MCF-Engine-wt\main-direct`, HEAD détachée, push `HEAD:main`) :
+- `d52d06524` manette active (`mcf_vehicule::ManetteActive`, `manette::installer`) : conduite, vibrations, vol,
+  éditeur (promenade, navires), démo. Pas essayé avec les 2 manettes d'Aroun : à valider par lui.
+- `4e4aad0fa` bruit d'air coupé en voiture ; crissement (1,6-3 × pic, 2,5-6 m/s) et fumée (1,6-3 × pic, 4-14 m/s)
+  moins sensibles ; adhérence latérale ×1,2 jusqu'à 50 km/h, ×1 à 90 km/h (`pneu::facteur_lateral_ville`).
+  Valeurs avant dans le message de commit. Pas essayé en conduite.
+- `02ebd6984` `ModeleFeux { vehicule }` + `McfVehiculeFeuxPlugin` (demande de Game : modèle sur un nœud de scène à
+  part). Game câble les touches et la réplication (G1).
+Contrôle : check éditeur + vol + démo, tests `mcf_vehicule --lib` 44/44, `mcf_core --features son son_mobilite`
+11/11, clippy `-D warnings` sur mcf_vehicule, mcf_core, mcf_vol, rustfmt des fichiers. Pas de build release.
+Pendant le créneau : builds du Studio lancés par Codex hors équipe (Boss : ne rien arrêter).
+
+## 2026-12-15 — C-2026-12-15-E1 suspendue par Aroun (À LIRE EN PREMIER)
+
+Consigne de Boss (retours d'Aroun sur la conduite, moteur `34af3cf47`), un commit direct sur `main` par point :
+1. manette qui ne marche plus (éditeur et jeu) ; 2. retirer le souffle (vent) du son en voiture ; 3. crissement et
+fumée des pneus seulement sur gros dérapage ou burn (valeur avant / après) ; 4. plus d'adhérence latérale à vitesse
+ville (valeur avant / après) ; 5. clignotants (existent déjà : `mcf_vehicule::feux`, `Clignotant`, touches 1/2/3 et
+croix) et phares du pickup à vérifier ; Game câble les touches (G1). Cible `I:\cargo-cibles\moteur-dev`, créneau PC
+à demander à Boss, pas de PR ni de CI.
+
+Point faits : aucun. Aucun build lancé.
+
+Point 1 en cours (worktree `G:\MCF-Engine-wt\main-direct`, HEAD détachée = `origin/main` `34af3cf47`) :
+- Cause probable : Windows voit 2 manettes chez Aroun (« Manette Xbox One » `VID_045E&PID_02EA` et
+  « Contrôleur XBOX 360 pour Windows » `VID_16D0&PID_12F7`). Le code prend `manettes.iter().next()` : il peut lire
+  la manette qui ne bouge pas. Ni le code manette (dernier changement 06/12) ni gilrs (0.11.2) n'ont changé.
+- Fichier NON commité, NON compilé : `mcf/crates/mcf_vehicule/src/manette.rs` (marqueur `ManetteActive` sur la
+  dernière manette qui a servi, `ManetteActivePlugin`, `installer(app)`, 3 tests de `elue`).
+- Prochaine action : `#[cfg(feature = "rendu")] pub mod manette;` dans `lib.rs` ; appeler `manette::installer` dans
+  `McfVehiculeEntreesPlugin` ; filtrer `With<ManetteActive>` dans `entree.rs` (l. 136, 260), `mcf_vol/src/entree.rs`
+  (l. 66 ; ajouter `mcf_vehicule/rendu` à la feature `rendu` de mcf_vol, appeler `installer`), éditeur
+  `conception/promenade.rs` (l. 1060, 1260) et `conception/navires.rs` (l. 186, 319) ; démo `demo_vehicule.rs` l. 576.
+  Puis check + test `-p mcf_vehicule --lib`, fmt, clippy ciblé, commit, push `HEAD:main`. Prévenir Game : son jeu
+  doit filtrer avec `ManetteActive` s'il lit la manette lui-même.
+
+## 2026-12-15, 2 h — Reprise à froid dans un nouvel environnement (À LIRE EN PREMIER)
+
+L'ancien environnement refusait aux agents `git fetch/merge`, `cargo fmt`, `cargo clippy` et `gh` : ces étapes restent à faire.
+
+### État des branches (vérifié avec git le 2026-12-15 vers 2 h, SANS fetch)
+
+- `editeur/tunnels-routes` (worktree `G:\MCF-Engine-wt\brume-viewport`) : poussée, suit `origin/editeur/tunnels-routes`.
+  Sur origin : `a26194e8f` (passation, faits seulement) > `586e99036` (Codex : verrouillage global des routes, fusion des
+  tronçons compatibles) > `9537405c9` (tunnels routiers : portails, relief, vues, phares) > `9cbb78cec` (#242).
+  Le commit de cette passation est local, NON poussé. Base = `codex/tunnels-editeur` (`586e99036`, worktree Codex
+  `C:\Users\mcfam\.codex\worktrees\tunnels\MCF-Engine`) : en avance de 2, en retard de 15 sur la ref locale
+  `origin/main` (`3e70b02a4`, pas de fetch depuis : refaire `git fetch`).
+- `editeur/routes-verrou-fusion` (worktree `G:\MCF-Engine-wt\routes-fusion`) : brouillon `89fd457a8` (non compilé) sur
+  origin, REMPLACÉ par `586e99036`. Commit local `6d4503a9f` (`REMPLACEE.md`) NON poussé. Ne pas réappliquer, ne pas
+  supprimer.
+- `G:\MCF-Engine` : sur `codex/banque-centrale` (`6efea449f`). Ne jamais changer sa branche.
+- Tâche `t-ux9w48` (registre de l'équipe, en cours, Engine Dev), intitulée « carte/conception-2d-3d » : la carte est
+  dans main (registre) ; la tâche porte maintenant sur l'intégration de `editeur/tunnels-routes`. La branche locale
+  `carte/conception-2d-3d` (`fb46cc8fe`) a 1 commit non poussé : ne rien en faire sans décision.
+
+### Reste à faire, dans l'ordre (worktree brume-viewport, branche `editeur/tunnels-routes`)
+
+1. `git fetch origin` puis `git merge origin/main`. Conflit attendu sur l'en-tête de ce fichier (section E10 de
+   `a51256d3e`) : garder les deux contenus, sections les plus récentes en haut.
+2. Dans `mcf/` : `cargo fmt --all -- --check`.
+3. Dans `mcf/` : clippy avec `-D warnings` (commande exacte : `CLAUDE.md` d'origin/main, règle E10).
+4. `mcf:check` et `mcf:test` (cargo check / cargo test dans `mcf/`) sur le résultat de la fusion. Référence avant
+   fusion, `586e99036` seul : check OK (4 min 08 s), test OK (1197 s, 0 échec).
+5. Pousser sans force, puis PR vers main (`gh pr create --base main --head editeur/tunnels-routes` ; lien :
+   https://github.com/MCF-Studio/MCF-Engine/pull/new/editeur/tunnels-routes), ou fusion sur main selon E10 (commit
+   direct sur main, CI manuelle) si Boss / Aroun le décident.
+6. Fermer `t-ux9w48` avec les preuves (sorties des commandes, hashes, lien de la PR).
+
+### Décisions en attente d'Aroun
+
+- Pousser ou non `6d4503a9f` (marqueur « remplacée » de `editeur/routes-verrou-fusion`).
+- PR ou fusion directe sur main (E10).
+
+### Standards à respecter (compatibilité entre outils MCF)
+
+- Repère commun : Y vers le haut, main droite, avant = −Z, mètres ; identique à Godot et à `.mcfmap`, aucune conversion.
+- `.mcfmap`, `.mcf`, `.uimcf` : non fiables, validation stricte, jamais d'exécution de code venant d'eux. Formats
+  versionnés : relire les anciennes versions (ex. `mcfbatiments` v3, v2 écrite s'il n'y a pas de fondation).
+- Notre code dans `mcf/` ; Bevy amont seulement en commit `[bevy-patch]` mesuré (chiffre avant / après).
+- Avant chaque commit : `fmt --check` + clippy `-D warnings` dans `mcf/` (E10). Nouvelle crate : licence + `cargo deny`.
+- Changement d'API qui touche le jeu (`G:\MCF-Remember-this-life`) : prévenir Jess / Game ; ne pas modifier le dépôt du jeu.
+- Interdits : push forcé, tag `prod-*`, build release sans accord, changer la branche de `G:\MCF-Engine`, commiter
+  `todo.md` ou `cartes_sauvegarde_*`. Français partout (code, docs, commits).
+
+## 2026-12-14 — Routes et tunnels (Codex, branche editeur/tunnels-routes)
+
+- Brouillon `89fd457a8` (`editeur/routes-verrou-fusion`, non compilé) repris et remplacé par `586e99036` :
+  verrouillage global des routes et fusion des tronçons compatibles, indexée, testée, accessible dans Réseau.
+  Ne pas réappliquer le brouillon.
+- Correctif des tunnels routiers (portails, relief, vues, phares) : `9537405c9`.
+- Reste : fusionner origin/main dans la branche (conflit attendu sur l'en-tête de ce fichier) avant intégration.
+
+## 2026-12-14 — E10 en place, S3 + S4 a fusionnées (À LIRE EN PREMIER)
+
+- **Règle E10 (accord d'Aroun, 2026-12-14)** : commit direct sur `main`, sans PR ni CI. `mcf-ci.yml` part seulement à la
+  main ou sur un tag `prod-*` (Boss le pose) ; `mcf-fuzz.yml` à la main seulement (a16024bdd). Avant chaque commit :
+  `cargo fmt --check` + `cargo clippy -p <crate> --all-targets -j 4 -- -D warnings`, dans `mcf/`, **après avoir
+  demandé le créneau PC à Boss** (même pour un clippy). Interdits : push forcé, tag `prod-*`, build release local.
+  Règle aussi écrite dans `CLAUDE.md` (87e60e5d7).
+- Fusionnées sur preuves locales : S3 a/b/c (#243, 1d3cde6b5 : outil Mesurer, cotes, longueur tapée) et S4 a
+  (#244, 34f8e55ea : `mcf_carte::controle`). Clippy `mcf_editor` propre (5 min 09 s). Aucun essai à l'écran de S3 :
+  il se fera sur l'exe unique.
+- Piège : `cargo clippy -p mcf_editor` se lance dans `mcf/` (espace de travail à part), pas à la racine.
+- Écran noir « morph + skin » (GLB v17, Game) : fausse alerte (mémoire basse chez Game), rien dans le moteur.
+- **Suite, dans l'ordre** : S4 b (panneau Contrôle), S4 c, S4 d → routes (verrou de toutes les routes + fusion des
+  tronçons : brouillon 89fd457a8 sur `editeur/routes-verrou-fusion`, non compilé) → **un seul exe** de l'éditeur
+  pour Aroun (essai S3 + S4 + routes, capture) → streaming des bâtiments (brouillon de spec e1db3d860 sur
+  `docs/streaming-batiments`, non poussé).
+
+## 2026-12-13 soir — E8 (Codex) fusionné, spec S1 calques (À LIRE EN PREMIER)
+
+- **C-2026-12-13-E8 fait** : #236 (rues du test A, Codex ; d50de4260) et #235 (recherche dans les hiérarchies,
+  Codex ; a42974e4f = main) fusionnées, CI verte, `--match-head-commit`. Mes correctifs : 494492d7a (chargeur
+  `mcf_test_a` : manifeste v2, routes comptées, pas affichées) et b2271e69f (`#[allow(dead_code)]` remis sur
+  `mod icones`). Dossiers du test A en v1 : à régénérer.
+- **Exe d'Aroun : PAS encore refait.** Décision de Boss (vitesse avant tests) : un build de l'éditeur depuis main
+  (a42974e4f ou plus récent) puis pose (staging, SHA, sauvegarde datée ; pas si Aroun l'utilise). Seulement après
+  le message « PC libre » de Boss (Game compilait jusqu'à 00 h 20 au plus tard). Pas d'essai ni de capture :
+  Aroun essaie lui-même l'escalier de la station et les ajouts de Codex.
+- **S1 calques** : spec `mcf/docs/calques-editeur.md` (branche `editeur/s1-calques`, worktree
+  `G:\MCF-Engine-wt\s1-calques`). Prochaine action : S1 a (ressource `Calques`, panneau, cadenas dans la
+  sélection, œil des entités et des gizmos). D'abord confirmer le point « enfants glTF » de `decor.rs` / `modeles.rs`.
+- Pièges : mémoire du PC basse pendant les builds de Game (Claude Code tue les tâches de fond) ; pas de cargo
+  local sans créneau de Boss ; ne jamais changer la branche de `G:\MCF-Engine`.
+
+## 2026-12-13 — E7 lot 1 (portes extérieures par la fiche) fusionnée (#233, bf7022963)
+
+- Consigne **C-2026-12-13-E7, lot 1**. **#233 fusionnée** (merge commit **bf7022963 = main**), CI verte (Linux
+  + cargo deny). Une CI rouge avant : clippy (`contains`), corrigée au 2e commit.
+- Champ borné `portes_exterieures` dans `Fiche` (au plus 8 noms) ; `fondations::escaliers_ext`, `rampes_ext`,
+  `couloirs_rampes_ext` ; `PorteCollision` ne change pas. Catalogue : `station_service` → `GasStation_Door_02`.
+  Détail : spec, section « Portes extérieures par la fiche ».
+- Pas encore vu à l'écran (écrit sans cargo local). Prochaine action : créneau de Boss (heure de début), essai court
+  sur la copie `I:\cargo-cibles\essai-f5b-2026-12-13\carte`, station `e5e5e5e500000001` : capture de l'escalier à
+  la porte arrière. Puis **S1 calques** (consigne E7).
+- Pièges : ne jamais changer la branche de `G:\MCF-Engine` (codex/banque-centrale) ; cargo et éditeur seulement avec
+  un créneau de Boss, arrêt par PID, `editeur.json` remis ; attendre 60 s après `camera` avant `capture`.
+
+## 2026-12-13 — F5 b (choix jupe / talus, talus entaillé) en PR
+
+- Branche **`bati/fondations-f5b`** (worktree `G:\MCF-Engine-wt\fondations-f2`). Détail : spec, section « F5 b — Fait ».
+- (a) `Carte::changer_genre_fondation` + ligne « Forme : Jupe | Talus » dans l'inspecteur (une étape d'historique).
+- (b) `Passage`, `talus_entaille`, `socle(.., passages)` : talus découpé sous les escaliers et les rampes, joues
+  verticales si la face dépasse le passage. Rendu, collisions, vue 3D, bilan : escaliers/rampes d'abord, puis socle.
+- Écrit sans cargo local : la CI est la preuve. Prochaine action : CI verte, fusion, CR à Boss, puis demander à Boss
+  le créneau de l'exe d'Aroun (pas avant).
+
+## 2026-12-13 — F4 b (rampes côté amont creusées) fusionnée (#227, 8c10ba094)
+
+- **#227 F4 b fusionnée** (merge commit **8c10ba094 = main**), CI verte (11 tests nouveaux vus dans le journal).
+  Une CI rouge avant : test « mêmes couloirs » qui lisait `maj_terrain` (pas recalculé quand rien ne change).
+- Point vérifié : le jeu et le serveur recalculent le terrain final depuis la carte. `Monde::depuis_carte` lit
+  donc les modèles avant, calcule les couloirs (relief source), `Carte::fixer_couloirs`, puis `derive`.
+- Écarts au plan (Engine, détail dans la spec, section « F4 b — Fait ») : rendu et collisions lisent
+  `Derive::couloirs` (pas le relief source : +268 Mo sur 32 km) ; marge creusée `résolution × √2` ; pas de murs de
+  soutènement (talus de 45°).
+- Branche locale **`bati/fondations-f5b`** (depuis 8c10ba094), même worktree. Prochaine action : **F5 b** = (a)
+  choix « jupe / talus » dans l'inspecteur, une étape d'historique (comme `Carte::fonder_batiments`, F6) ; (b)
+  escalier et rampe sur un talus : ils partent du pied du talus ou coupent la face proprement (aucune marche ni
+  rampe sous la face inclinée ; tests + bornes). Après F5 b : demander à Boss le créneau de l'exe d'Aroun.
+- Exe d'Aroun toujours sur 64e5c9b1a. #204 (brouillon) : pas d'action (décision de Boss).
+
+## 2026-12-13 — F5 (talus) fusionnée (#226, df4b5e7e3)
+
+- **#226 F5 fusionnée** (merge commit **df4b5e7e3 = main**), CI verte (12 tests talus vus dans le journal). Trois CI
+  rouges avant : clippy `unnecessary_lazy_evaluations` (`then_some`), import `jupe` manquant dans les tests des
+  collisions, clippy `manual_range_contains` dans un test.
+- Branche locale **`bati/fondations-f4b`** (depuis df4b5e7e3), même worktree. Prochaine action : F4 b (spec, section
+  « F4 b ») ; d'abord le point « À vérifier avant le code » (jeu et serveur : recalculent-ils `Derive::terrain` ?).
+- **Décision de Boss (13/12, après #226)** : pas d'exe maintenant (rien de visible sans bouton). Ordre : F4 b, puis
+  **F5 b** = (a) choix « jupe / talus » dans l'inspecteur, une étape d'historique (comme F6) ; (b) escalier et rampe
+  sur un talus : ils partent du pied du talus ou coupent la face proprement (une marche qui sort d'une face inclinée
+  = défaut visible). Tests : aucune marche ni rampe sous la face du talus, bornes. Après F5 b : demander à Boss le
+  créneau de l'exe d'Aroun. #204 : pas d'action.
+
+## 2026-12-13 — F5 (talus) en PR
+
+- **Exe d'Aroun posé sur 64e5c9b1a** au créneau de Boss : SHA-256 `40898972…1F4E7D`, ancien
+  « MCF Engine avant fondations F4 2026-12-13-075820.exe ». Créneau rendu, CR envoyé.
+- **F5** (branche `bati/fondations-f5`, worktree `G:\MCF-Engine-wt\fondations-f2`) : `mcf_monde::fondations::talus`
+  et `socle` (talus si genre talus, sinon jupe), branché dans le rendu du jeu, les collisions, la vue 3D et le bilan
+  de l'éditeur. Détail : spec, section F5. Écrit sans cargo local : la CI est la preuve.
+- Prochaine action : CI verte, fusion, CR à Boss ; puis F4 b (spec écrite).
+
+## 2026-12-13 — F4 (rampes aux portes de garage) fusionnée (#225, 64e5c9b1a)
+
+- **#224 F3 b fusionnée** (merge commit **5978c42ea**), CI verte. Exe d'Aroun posé sur 5978c42ea au créneau de
+  Boss : SHA-256 `2F37DD37…0EAC7D`, ancien « MCF Engine avant fondations F3 b 2026-12-13-042241.exe ». Créneau rendu,
+  CR envoyé.
+- **Décision de Boss (13/12)** : continuer sans attendre son signal, F4 puis F5, une PR par étape, CI verte, CR à
+  Boss après chaque fusion.
+- **F4** (branche `bati/fondations-f4`, worktree `G:\MCF-Engine-wt\fondations-f2`) : `mcf_monde::fondations::rampes`,
+  rendu du jeu, collisions, vue 3D et inspecteur de l'éditeur. Écrit sans cargo local : la CI est la preuve.
+- **Reste F4 b** : la rampe descendante côté amont est calculée mais pas dessinée (le terrain final de `mcf_carte`
+  ne connaît pas les portes). Détail : spec, section F4.
+- **Décision de Boss (13/12, après #225)** : exe d'Aroun sur 64e5c9b1a ; spec F4 b écrite (section « F4 b ») ;
+  ordre : F5 (talus), puis F4 b, une PR par étape.
+- Prochaine action : F5 (talus), puis F4 b.
+
+## 2026-12-13, 5 h — F3 fusionnée (#223, de4d2e103) ; F3 b fusionnée ensuite (#224, 5978c42ea)
+
+- **#223 F3 fusionnée** (merge commit **de4d2e103**), CI verte.
+- **Décision de Boss (13/12, après #223)** : continuer sans attendre son signal, F3 b puis F4 puis F5, une PR par
+  étape, CI verte. Après la fusion de F3 b : demander à Boss le créneau de l'exe d'Aroun (pas avant).
+- **F3 b** (branche `bati/fondations-f3b`, worktree `G:\MCF-Engine-wt\fondations-f2`) : escaliers dans la vue 3D
+  de l'éditeur, avertissement « escalier coupé ». Détail : spec, section F3. Écrit sans cargo local.
+- Prochaine action : CI verte, fusion, CR à Boss ; puis F4 (rampes aux portes de garage).
+
+## 2026-12-13, 4 h — F3 (escaliers aux portes) en PR
+
+- **Exe d'Aroun posé sur 8a77020c2** (créneau de Boss) : SHA-256 `8EEA778D…E68A7F`, ancien
+  « MCF Engine avant fondations F6 2026-12-13-033033.exe ». Pas d'essai à l'écran.
+- **F3** sur la branche `bati/fondations-f3` (worktree `G:\MCF-Engine-wt\fondations-f2`) : `mcf_monde::fondations::
+  escaliers`, rendu du jeu, collisions. Détail et restes (F3 b : vue 3D de l'éditeur, avertissement) dans
+  `mcf/docs/fondations-batiments.md`, section F3. Écrit sans cargo local : la CI est la preuve.
+- Prochaine action : CI verte, fusion, CR à Boss ; puis F3 b, F4 (rampes), F5 (talus).
+
+## 2026-12-13, matin — #221 fusionnée : journal de santé daté + F6
+
+- **#221 fusionnée** (merge commit **8a77020c2 = main**), CI verte du 1er coup (écrit sans cargo local) :
+  - journal de santé : `sante-editeur-AAAA-MM-JJ-HHMMSS.csv` (UTC du lancement) dans `%LOCALAPPDATA%\MCF-Engine`,
+    10 fichiers de session gardés ; l'ancien `sante-editeur.csv` n'est pas touché ;
+  - **F6** : `conception::fondations` (éditeur). Jupe par défaut (`fondations::DEFAUT`) sur tout nouveau bâtiment posé
+    (catalogue, bibliothèque, pont distant, collé, dupliqué) ; `Carte::poser_modele(.., fondation)` (paramètre
+    nouveau) ; `Carte::fonder_batiments` (ajout / retrait, une étape d'historique) ; inspecteur : état, boutons,
+    avertissement `Jupe::coupee`. Lotissement et bâtiments déjà posés inchangés.
+  - Tests vus dans le journal de la CI : `fondation_ajoutee_et_retiree_en_une_etape`,
+    `bilan_compte_et_signale_la_jupe_coupee`, `un_batiment_colle_devient_manuel`, 4 tests `sante`.
+- **Effet à dire à Aroun** : un nouveau bâtiment posé a une fondation, donc « Publier sur le jeu » refuse la carte
+  tant que `JEU_LIT_FONDATIONS = false`. Parade : « Retirer la fondation » avant de publier.
+- Non vérifié : aucun essai à l'écran des boutons et de l'avertissement (exe pas refait).
+- Prochaine action : exe d'Aroun sur 8a77020c2 **au créneau de Boss** ; puis F3 (escaliers aux portes), F4, F5 dans
+  l'ordre de la spec (`mcf/docs/fondations-batiments.md`).
+- Interdits : inchangés.
+
+## 2026-12-13, 3 h 05 — F2 c (#219) fusionnée, exe d'Aroun refait
+
+- **#219 F2 c fusionnée** (merge commit **e4d47face = main**) : bâtiment avec fondation posé au `y0` de son assise
+  (`Derive::assises`, relief source) dans les collisions, le rendu du jeu et l'éditeur ; jupe en béton
+  (`textures/sol/beton`) des bâtiments modélisés, dessinée et rangée dans les collisions. API : `Monde::assise`,
+  `rendu::bati::{geometrie_bloc_assise, dalle_modele, placement_batiment_dalle}`, `modeles::dalle` (éditeur,
+  assise recalculée sur la pose vue). `Collisions::construire` reçoit les assises.
+- CI : 1re rouge (clippy : `chunks_exact` avec une taille constante refusé → `as_chunks::<N>().0`).
+  Le build local a été arrêté : la CI (`clippy --workspace`, `test --workspace`) couvre `mcf_editor`.
+- **Exe d'Aroun posé** sur e4d47face (créneau de Boss) : build release PC 2 min 04 s (-j 4), SHA-256
+  `5966FF03…21C61F`, ancien « MCF Engine avant fondations F2 c 2026-12-13-030147.exe ». **Pas d'essai à l'écran**
+  (focus pris quand Aroun est absent).
+- **Contrat des rails d'armes** (Asset, PR #75 de MCF-Asset-generator) : mes 3 réponses + ajouts validés par Boss
+  (profil `mcf-<mm>`, `fixation` enfant de la racine, OBB en jeu sans `voisins`, échelle 1, bornes). Lecteur
+  `RailGlb` / `FixationGlb` dans `mcf_monde::glb` : **plus tard** (lot armes, après la bascule d'Asset).
+- Restes de F2 : `JEU_LIT_FONDATIONS = false` (publication refusée tant que Game n'a pas pris cette version de
+  `mcf_monde`) ; la promenade ne bloque pas le joueur contre la jupe ; captures 4 côtés du critère de fin.
+- **Décision de Boss (13/12, 3 h)** :
+  1. **Correctif d'abord** (même PR que F6 possible) : `sante-editeur.csv` (`mcf_editor/src/conception/sante.rs`)
+     n'est plus écrasé au lancement. Un fichier par session `sante-editeur-AAAA-MM-JJ-HHMMSS.csv` dans
+     `%LOCALAPPDATA%\MCF-Engine`, garder les 10 derniers. Aroun ne copie rien à la main.
+  2. **F6** : fondation `Fondation::JUPE` par défaut sur tout nouveau bâtiment posé (modélisé ou bloc, collé ou
+     dupliqué compris) ; « Ajouter une fondation » / « Retirer la fondation » sur la sélection, une seule étape
+     d'historique (Ctrl+Z annule tout) ; inspecteur ; avertissement « bâtiment trop haut sur ce relief »
+     (`Jupe::coupee`). Puis F3 à F5 dans l'ordre de la spec.
+  3. Exe suivant : après la fusion de F6, au créneau de Boss. Essai à l'écran : quand Aroun est au PC.
+- Interdits : inchangés (voir ci-dessous).
+
+## 2026-12-12, 22 h 10 — #215, #216, #217 fusionnées ; prochaine étape F2 c
+
+- **Fusionnées** (merge commit, CR à Boss) : #217 (passation), #215 F2 a (84c8ebf4c), #216 F2 b (**6460f25eb =
+  main**). Consigne C-2026-12-12-E4 : critère de fin atteint.
+- #216 : 1re CI rouge (clippy `unnecessary_lazy_evaluations`, `fondations.rs:101`, `then` → `then_some`).
+  **Piège** : `gh pr edit --base main` ne relance pas la CI (l'exécution garde l'ancienne base). Fusionner main
+  dans la branche et pousser, puis annuler l'ancienne exécution.
+- **Atlas externe validé par Boss** : règle écrite dans `mcf/docs/rendu-lod-objets.md` (section des règles de
+  rendu) et dans le skill `mcf-livraison-asset` § 3 (par Boss).
+- Créneau cargo pour F2 c **accordé par Boss, au signal « SIGNAL créneau Engine »** (mémoire ≥ 4 Go). Au signal
+  seulement : `cargo check` + `cargo test -p mcf_monde -p mcf_carte --lib`, profil dev, **-j 4**, cible
+  `G:/cargo-cibles`. Pas de rust-analyzer. Avant le signal : écrire F2 c sans cargo.
+- Prochaine action : **F2 c** = maillage de béton de la jupe par bâtiment (`mcf_monde::fondations::jupe`, rendu
+  `mcf_monde/src/rendu/bati.rs:151`), collisions de la jupe (`collisions.rs:621`), lecture de `Derive::assises`
+  par le rendu, les collisions et l'éditeur (`outils.rs:1860`, `modeles.rs:220`, `promenade.rs:590`). Worktree :
+  `G:\MCF-Engine-wt\fondations-f2` (branche `bati/fondations-f2b`, fusionnée : créer `bati/fondations-f2c` depuis
+  origin/main).
+- Interdits : inchangés (voir ci-dessous).
+
+## 2026-12-12, 21 h 40 — #207, #211, #212, #214 fusionnées ; F2 a (#215) et F2 b (#216) en CI
+
+- **Fusionnées** (merge commit, CR à Boss après chaque) : #207 (f3ea37da2), #211 (6dc309636), #214, #212.
+  **main = 46fe20951**. Avant chaque fusion : `git merge-tree --write-tree` avec main + `rustfmt --check` des
+  fichiers fusionnés (aucun conflit). Ouverte en brouillon : #204 seulement.
+- **#215** `bati/fondations-f2` → main (F2 a). 1re CI rouge : borne fausse du test de la jupe (78 triangles, le
+  test voulait ≥ 80 ; calcul : 76 à 78). Corrigé (e1d282677). Spec réparée : la branche avait une copie partielle
+  de `fondations-batiments.md` (conflit add/add) ; main fusionné dedans, section « Découpage de F2 » ajoutée.
+- **#216** `bati/fondations-f2b` → base `bati/fondations-f2` (empilée, F2 b) : `mcf_carte::fondations`
+  (`sol_batiment` déplacé, réexporté par `mcf_monde`), `Assise`, `Derive::assises` (y0 sur le **relief source**),
+  déblai `min(h, y0 − 0,05 + d)` à 45°, portée 12 m, après les rivières ; `Carte::derive` contrôle aussi
+  `revisions.batiments` et passe par `derive_deblais` si seul le bâti change ; `derive_a_jour` ne contrôle pas le
+  bâti. Tests : 7 unitaires + `deblais_incrementaux_identiques`. **Écrit sans aucun cargo** : la CI est la seule
+  preuve, une erreur de compilation est possible.
+- Worktree des deux branches : `G:\MCF-Engine-wt\fondations-f2` (actuellement sur `bati/fondations-f2b`).
+- Prochaine action : CI de #215 verte → fusion (merge commit) → `gh pr edit 216 --base main` → CI verte → fusion.
+  CI rouge : lire `gh run view <id> --log-failed`, réparer sur la branche, pousser. Puis F2 c : rendu (maillage
+  de béton par bâtiment) et collisions de la jupe ; le rendu (`mcf_monde/src/rendu/bati.rs:151`), les collisions
+  (`collisions.rs:621`) et l'éditeur (`outils.rs:1860`, `modeles.rs:220`, `promenade.rs:590`) lisent
+  `Derive::assises` pour un bâtiment avec fondation.
+- Interdits : pas de cargo sans signal de Boss ; ne pas changer la branche de `G:\MCF-Engine`
+  (`codex/banque-centrale`) ; ne pas commiter `todo.md` ni `cartes_sauvegarde_*`.
+
+## 2026-12-12, 17 h 45 — exe d'Aroun posé (#206 + #208), F2 a commité
+
+- **Fusionnées** : #206 (perso v11, e3eef6c0b), #208 (points de route, ff7a22f03). CR envoyés à Boss.
+- **Restent ouvertes** (CI Linux en file, un runner ; Boss : merge commit dès CI verte, CR après chaque fusion) :
+  #207 `editeur/lag-mesure`, #211 `bati/fondations-f1`, #212 `ensembles/e1-conversion`.
+- **Exe d'Aroun posé** (créneau de Boss, rendu) : `G:\MCF-Engine-exe` détaché sur ff7a22f03, SHA-256 `4698AE35…36D7`,
+  ancien gardé « MCF Engine avant perso v11 et points de route 2026-12-12-171750.exe ». Builds 2,2 min puis 1,0 min,
+  mémoire libre min 2,86 Go. Capture : perso v11 debout dans la promenade (OK). **Non vérifié** : la marche (touches
+  postées sans effet sans le vrai focus) et les points de route : à voir par Aroun.
+- **Recette de l'exe (nouvelle cible, décision de Boss : I: plein)** :
+  `cd G:/MCF-Engine-exe/mcf; $env:CARGO_TARGET_DIR='G:/cargo-cibles/mcf-exe'; $env:CARGO_PROFILE_RELEASE_LTO='false';
+  $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS='16'; cargo build --release -j 6 -p mcf_editor --features remote`,
+  puis pose : staging, SHA, ancien renommé daté, exe d'Aroun non ouvert (contrôle par chemin).
+- **Essai à l'écran de l'éditeur** : copie de la carte dans le scratchpad, `MCF_HORS_ECRAN=1`, `BEVY_ASSET_ROOT`,
+  `LOCALAPPDATA` isolé, `--remote-lecture-seule <copie>` ; copier `…\profil\MCF-Engine\remote\editeur.json` vers
+  `%LOCALAPPDATA%\MCF-Engine\remote\` pour l'outil MCP (garder et remettre l'ancien). Promenade : clic PostMessage
+  sur le bouton de la barre d'outils (≈ 532, 60 en coordonnées client 1600 × 900). Bâtiment repère : `186d968a72439aa2`.
+- **F2 a** (branche locale `bati/fondations-f2`, worktree `G:\MCF-Engine-wt\fondations-f2`, basée sur #211, PAS
+  poussée) : `mcf_monde::fondations` (`sol_batiment`, `jupe`, 8 tests) + découpage F2 a / b / c écrit dans la spec.
+  Pousser et ouvrir la PR (base `bati/fondations-f1`, ou `main` après #211) quand le runner est libre.
+- Prochaine action : fusionner #207, #211, #212 dès CI verte ; pousser F2 a (PR) ; coder F2 b (déblai, voir la spec).
+- Interdits : pas de cargo sans signal de Boss ; ne pas changer la branche de `G:\MCF-Engine`
+  (`codex/banque-centrale`) ; ne pas commiter `todo.md` ni `cartes_sauvegarde_*`.
+
+## 2026-12-12, 17 h 15 — C-2026-12-12-E4 : #205 fusionnée, 5 PR en CI, 2 specs validées et fusionnées (À LIRE EN PREMIER)
+
+- **#205 fusionnée** (merge commit 8c193704b). #204 reste en brouillon (créneau plus tard).
+- **Specs validées par Boss et fusionnées** : #209 `mcf/docs/fondations-batiments.md`, #210
+  `mcf/docs/ensembles-carte.md` (main = dbd6c7f51). Décisions de Boss écrites dans les specs.
+- **PR ouvertes, CI en attente** (un seul runner Linux, ≈ 20 min par PR ; Boss : fusionner en merge commit dès CI
+  verte, accord donné) :
+  - **#206** `editeur/perso-v11` (point 2) : promenade + `scene_test.rs` → `perso_joueur_std` v11, clips
+    idle/walk/running, 1,4 / 4,5 m/s, découpe alpha des yeux/cheveux. GLB copié (hors git, SHA OK) dans
+    `G:\MCF-Engine\...\mcf_editor\assets\personnages\perso_joueur_std\` et dans `G:\MCF-Engine-exe\...` ;
+    `.gitignore` : `personnages/**/*.glb`. Critère restant : capture de la promenade dans l'exe (créneau).
+  - **#207** `editeur/lag-mesure` (point 3) : journal de santé `%LOCALAPPDATA%\MCF-Engine\sante-editeur.csv`
+    (1 ligne/min : temps d'image, entités, assets, mémoire sysinfo, historiques) + historique de la carte borné à
+    1 Gio (`HISTORIQUE_OCTETS_MAX`, `empiler`) + historique de l'onglet Scènes borné à 512 Mio. Critère restant :
+    **mesure longue 1 h 30 au créneau**, cause nommée avec les chiffres bruts.
+  - **#208** `editeur/points-route` (point 4) : prise = cercle dessiné à l'écran, au moins 14 px, point le plus
+    proche, survol cyan (`Edition::poignee_survolee`). Critère : essai à l'écran.
+  - **#211** `bati/fondations-f1` (F1) : `Fondation` (format `mcfbatiments` v3, v2 écrit sans fondation),
+    `JEU_LIT_FONDATIONS = false` → « Publier sur le jeu » refuse. Note Game : 6 littéraux `Batiment` du jeu à
+    compléter (`fondation: None`) à la montée du moteur.
+  - **#212** `ensembles/e1-conversion` (E1) : `conception/ensembles.rs`, conversion pure prefab ↔ décor.
+- Écrit sans aucun cargo local (créneau PC à Game) : seuls `rustfmt --check` et la CI font la preuve. Si une CI
+  échoue (clippy, test), réparer sur la branche, pousser, attendre.
+- Prochaine action : fusionner #206 → #207 → #208 → #211 → #212 dès CI verte (compte rendu à Boss après chaque
+  fusion), puis F2 des fondations (jupe + déblai dérivé, `mcf_monde::fondations`), puis E2 des ensembles.
+  Ordre de la consigne ensuite : point 7 (chunks + streaming du bâti, orienté par la mesure du lag), point 8.
+- Interdits : pas de cargo sans signal de Boss ; ne pas changer la branche de `G:\MCF-Engine`
+  (`codex/banque-centrale`) ; ne pas commiter `todo.md` ni `cartes_sauvegarde_*` ; rien dans
+  `G:\MCF-Remember-this-life\carte`.
 
 ## 2026-12-12, 12 h 25 — C-2026-12-12-E1 FAIT : PILE #193-#199 FUSIONNÉE, #200 À #202 CI VERTE (À LIRE EN PREMIER)
 

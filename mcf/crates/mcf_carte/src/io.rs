@@ -57,6 +57,12 @@ pub const MAX_PAYSAGE: u64 = 16 * 1024 * 1024;
 pub const FICHIER_VEGETATION: &str = "vegetation.json";
 /// Taille maximale de `vegetation.json`.
 pub const MAX_VEGETATION: u64 = 16 * 1024 * 1024;
+/// Dossier des images de densité des biomes peints (`nature/<biome>.densite`, une par biome, facultatif).
+pub const DOSSIER_NATURE: &str = "nature";
+/// Extension d'une image de densité.
+const EXT_DENSITE: &str = "densite";
+/// Taille maximale du fichier de palettes de biomes de l'éditeur (`assets/nature/biomes.json`).
+pub const MAX_PALETTES: u64 = 4 * 1024 * 1024;
 /// Poids maximal de `references.json` (octets).
 pub const MAX_REFERENCES_JSON: u64 = 1024 * 1024;
 /// Une cellule de bâti.
@@ -97,6 +103,14 @@ pub(crate) fn lire_json<T: DeserializeOwned>(chemin: &Path, max: u64) -> Result<
     serde_json::from_slice::<SansCleEnDouble>(&octets)
         .map_err(|e| erreur(chemin, format!("JSON refusé : {e}")))?;
     serde_json::from_slice(&octets).map_err(|e| erreur(chemin, format!("JSON refusé : {e}")))
+}
+
+/// Palettes de biomes de l'éditeur (onglet Nature) : taille bornée, clés en double refusées, champs connus seulement,
+/// puis toutes les bornes de `mcf_vegetation` vérifiées.
+pub fn lire_palettes(chemin: &Path) -> Result<mcf_vegetation::Palettes, String> {
+    let p: mcf_vegetation::Palettes = lire_json(chemin, MAX_PALETTES)?;
+    p.valider().map_err(|e| erreur(chemin, e))?;
+    Ok(p)
 }
 
 /// Parcours d'un document JSON qui refuse un objet où une clé apparaît deux fois. La profondeur reste bornée par
@@ -172,6 +186,77 @@ pub fn lire_correspondances(dossier: &Path) -> Result<crate::correspondances::Co
     let c: crate::correspondances::Correspondances = lire_json(&chemin, crate::correspondances::MAX_OCTETS)?;
     c.valider().map_err(|e| erreur(&chemin, e))?;
     Ok(c)
+}
+
+/// Images de densité des biomes de `vegetation.json` (`nature/<biome>.densite`). Une image absente = biome non
+/// peint. Fichiers bornés, liens refusés ; un fichier sans biome connu n'est pas lu.
+fn lire_densites(dossier: &Path, v: &mut mcf_vegetation::VegetationCarte) -> Result<(), String> {
+    if v.biomes.is_empty() {
+        return Ok(());
+    }
+    let d = dossier.join(DOSSIER_NATURE);
+    match fs::symlink_metadata(&d) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(erreur(&d, e)),
+        Ok(_) => verifier_pas_lien(&d)?,
+    }
+    for (id, b) in &mut v.biomes {
+        if !mcf_vegetation::fichier::id_prereglage_valide(id) {
+            return Err(erreur(&d, format!("identifiant de biome invalide : {id:?}")));
+        }
+        let chemin = d.join(format!("{id}.{EXT_DENSITE}"));
+        match fs::symlink_metadata(&chemin) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(erreur(&chemin, e)),
+            Ok(_) => verifier_pas_lien(&chemin)?,
+        }
+        let octets = lire_borne(&chemin, mcf_vegetation::densite::MAX_OCTETS as u64)?;
+        b.densite = mcf_vegetation::CoucheDensite::decoder(&octets).map_err(|e| erreur(&chemin, e))?;
+    }
+    Ok(())
+}
+
+/// Écrit les images de densité des biomes peints et retire celles des biomes qui n'existent plus (ou plus peints).
+fn ecrire_densites(cible: &Path, v: &mcf_vegetation::VegetationCarte) -> Result<(), String> {
+    let d = cible.join(DOSSIER_NATURE);
+    let mut gardes = std::collections::BTreeSet::new();
+    for (id, b) in &v.biomes {
+        if b.densite.is_empty() {
+            continue;
+        }
+        if !mcf_vegetation::fichier::id_prereglage_valide(id) {
+            return Err(erreur(&d, format!("identifiant de biome invalide : {id:?}")));
+        }
+        if gardes.is_empty() {
+            fs::create_dir_all(&d).map_err(|e| erreur(&d, e))?;
+            verifier_pas_lien(&d)?;
+        }
+        let nom = format!("{id}.{EXT_DENSITE}");
+        let chemin = d.join(&nom);
+        mcf_map::write_atomic(&chemin, &b.densite.encoder()).map_err(|e| erreur(&chemin, e))?;
+        gardes.insert(nom);
+    }
+    if fs::symlink_metadata(&d).is_err() {
+        return Ok(());
+    }
+    verifier_pas_lien(&d)?;
+    for entree in fs::read_dir(&d).map_err(|e| erreur(&d, e))? {
+        let chemin = entree.map_err(|e| erreur(&d, e))?.path();
+        let nom = chemin
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_owned();
+        let est_densite = chemin.extension().and_then(|e| e.to_str()) == Some(EXT_DENSITE);
+        if est_densite && !gardes.contains(&nom) {
+            verifier_pas_lien(&chemin)?;
+            fs::remove_file(&chemin).map_err(|e| erreur(&chemin, e))?;
+        }
+    }
+    if gardes.is_empty() && fs::read_dir(&d).map_err(|e| erreur(&d, e))?.next().is_none() {
+        fs::remove_dir(&d).map_err(|e| erreur(&d, e))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn ecrire_json<T: Serialize>(chemin: &Path, v: &T) -> Result<(), String> {
@@ -403,6 +488,8 @@ impl Carte {
             Err(e) => return Err(erreur(&chemin_vegetation, e)),
             Ok(_) => lire_json(&chemin_vegetation, MAX_VEGETATION)?,
         };
+        let mut vegetation = vegetation;
+        lire_densites(dossier, &mut vegetation)?;
         let (refs, images_refs, references_absentes) =
             lire_references(dossier, &manifeste, images_references)?;
         let references = (refs, images_refs);
@@ -499,6 +586,21 @@ impl Carte {
         carte.vegetation = vegetation;
         carte.peinture = peinture;
         carte.valider()?;
+        // Le relief est quantifié sur 16 bits, les sols JSON ne le sont pas. Reconnaître
+        // l'ancien profil automatique à un demi-pas près, après validation du tracé.
+        let tolerance =
+            (carte.manifeste.altitude_max_m - carte.manifeste.altitude_min_m) / (2. * 65535.) + 1e-5;
+        for g in carte.paysage.grottes.values_mut() {
+            if g.genre == crate::paysage::GenreSouterrain::Tunnel
+                && (g.sols[0] - carte.relief.hauteur(g.points[0])).abs() <= tolerance
+                && crate::paysage::proposer_sols(&g.points, &carte.relief, g.hauteur_m, &carte.manifeste)
+                    .iter()
+                    .zip(&g.sols)
+                    .all(|(a, b)| (a - b).abs() <= tolerance)
+            {
+                g.sols = crate::paysage::sols_tunnel(&g.points, &carte.relief);
+            }
+        }
         Ok(carte)
     }
 
@@ -571,6 +673,7 @@ impl Carte {
                 verifier_pas_lien(&chemin)?;
                 fs::remove_file(&chemin).map_err(|e| erreur(&chemin, e))?;
             }
+            ecrire_densites(&cible, &self.vegetation)?;
         }
         if self.sale.batiments {
             let d = cible.join("batiments");
@@ -583,7 +686,7 @@ impl Carte {
                     &d.join(&nom),
                     &FichierBatiments {
                         format: batiments::FORMAT.into(),
-                        version: batiments::VERSION,
+                        version: batiments::version_requise(contenu.values()),
                         batiments: contenu,
                     },
                 )?;
@@ -672,6 +775,33 @@ mod tests {
     use mcf_geo::ClasseRoute;
 
     #[test]
+    fn ancien_tunnel_ouvert_sans_modifier_les_sols_regles_ou_enterres() {
+        use crate::paysage::{GenreSouterrain::Tunnel, proposer_sols};
+        let d = dossier_test("tunnels");
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 256.)).expect("carte");
+        let axe = [[-40., 0.], [40., 0.]];
+        let ancien = c.creuser_grotte(&axe, Tunnel, (10., 6.), None).expect("ancien");
+        let regle = c.creuser_grotte(&axe, Tunnel, (10., 6.), None).expect("manuel");
+        let enterre = c
+            .creuser_grotte(&axe, Tunnel, (10., 6.), Some(4.))
+            .expect("enterré");
+        let profil = proposer_sols(&axe, &c.relief, 6., &c.manifeste);
+        assert!(profil[1] < profil[0]);
+        c.paysage.grottes.get_mut(&ancien).expect("ancien").sols = profil;
+        c.paysage.grottes.get_mut(&regle).expect("manuel").sols[1] = -2.;
+        c.enregistrer(Some(&d)).expect("enregistrer");
+        let r = Carte::ouvrir(&d).expect("ouvrir");
+        assert_eq!(
+            r.paysage.grottes[&ancien].sols,
+            crate::paysage::sols_tunnel(&axe, &r.relief)
+        );
+        for id in [regle, enterre] {
+            assert_eq!(r.paysage.grottes[&id], c.paysage.grottes[&id]);
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn paysage_aller_retour_et_piege() {
         let d = dossier_test("paysage");
         let mut c = Carte::nouvelle(Manifeste::nouveau("t", 512.0)).expect("carte");
@@ -699,6 +829,21 @@ mod tests {
         )
         .expect("écrire");
         assert!(Carte::ouvrir(&d).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Palettes livrées avec l'éditeur : lues et valides ; un fichier piégé (clé en double) est refusé.
+    #[test]
+    fn palettes_de_l_editeur_lues() {
+        let livrees = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcf_editor/assets/nature/biomes.json");
+        let p = lire_palettes(&livrees).expect("palettes");
+        assert!(p.biomes.len() >= 5);
+        let d = dossier_test("palettes");
+        fs::create_dir_all(&d).expect("dossier");
+        let texte = fs::read_to_string(&livrees).expect("lire");
+        let piege = texte.replacen("\"version\"", "\"version\": 1, \"version\"", 1);
+        fs::write(d.join("biomes.json"), piege).expect("écrire");
+        assert!(lire_palettes(&d.join("biomes.json")).is_err());
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -748,6 +893,78 @@ mod tests {
 
     /// Végétation (E-23 V2) : carte sans végétation inchangée sur le disque, aller-retour sans perte, annulation,
     /// fichiers piégés refusés à l'ouverture.
+    #[test]
+    fn biomes_peints_aller_retour_et_fichiers_retires() {
+        use mcf_vegetation::*;
+        let d = dossier_test("biomes");
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 512.0)).expect("carte");
+        c.enregistrer(Some(&d)).expect("enregistrer");
+        let plante = Plante {
+            modele: "rtl_chene".into(),
+            sorte: Sorte::Arbre,
+            poids: 1.0,
+            echelle: [0.9, 1.1],
+            pente_max: 0.9,
+            altitude_m: [-10.0, 900.0],
+            espacement_m: 6.0,
+            collision: Collision::Tronc { rayon_m: 0.4 },
+            distance_m: 1_500.0,
+        };
+        let biome = Biome {
+            nom: "Forêt".into(),
+            vignette: "rtl_chene".into(),
+            arret_neige: true,
+            strates: vec![Strate {
+                couche: Couche::Foret,
+                densite_ha: 150.0,
+                bosquets: Bosquets {
+                    echelle_m: 80.0,
+                    clairieres: 0.2,
+                    densite_clairiere: 0.2,
+                },
+                plantes: vec![plante],
+            }],
+        };
+        let mut densite = CoucheDensite::default();
+        densite.peindre([10.0, -20.0], 40.0, 1.0, false).expect("peindre");
+        let mut v = VegetationCarte::default();
+        v.biomes.insert(
+            "foret".into(),
+            BiomeCarte {
+                biome,
+                graine: 3,
+                densite,
+            },
+        );
+        v.neige = Some(NeigeAltitude::default());
+        c.remplacer_vegetation(v.clone()).expect("végétation");
+        c.enregistrer(None).expect("enregistrer");
+        let fichier = d.join(DOSSIER_NATURE).join("foret.densite");
+        assert!(fichier.exists());
+        assert_eq!(Carte::ouvrir(&d).expect("ouvrir").vegetation, v);
+
+        // Fichier piégé : refusé à l'ouverture.
+        let bon = fs::read(&fichier).expect("lire");
+        fs::write(&fichier, &bon[..bon.len() - 3]).expect("tronquer");
+        assert!(Carte::ouvrir(&d).is_err());
+        fs::write(&fichier, &bon).expect("remettre");
+
+        // Peint hors de la carte (512 m) : refusé.
+        let mut hors = v.clone();
+        let b = hors.biomes.get_mut("foret").expect("biome");
+        b.densite
+            .peindre([2_000.0, 0.0], 30.0, 1.0, false)
+            .expect("peindre");
+        assert!(c.remplacer_vegetation(hors).is_err());
+
+        // Biome retiré : son image disparaît, puis le dossier vide.
+        c.remplacer_vegetation(VegetationCarte::default()).expect("vider");
+        c.enregistrer(None).expect("enregistrer");
+        assert!(!fichier.exists());
+        assert!(!d.join(DOSSIER_NATURE).exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn vegetation_aller_retour_absente_et_pieges() {
         let d = dossier_test("vegetation");
@@ -1006,9 +1223,10 @@ mod tests {
             profondeur_m: 12.7,
             hauteur_m: 5.22,
             centre_m: [0.0, 0.35],
+            portes_exterieures: Vec::new(),
         };
         let mut c = Carte::nouvelle(Manifeste::nouveau("modeles", 512.0)).expect("carte");
-        let id = c.poser_modele(&fiche, [40.0, -30.0], 30.0).expect("poser");
+        let id = c.poser_modele(&fiche, [40.0, -30.0], 30.0, None).expect("poser");
         c.transformer_batiments(
             &[id],
             &batiments::Transformation {

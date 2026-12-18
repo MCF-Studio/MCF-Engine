@@ -42,9 +42,10 @@ struct ExtensionMeteo {
     reception_givre: f32, // 1 = objet (reçoit le givre), 0 = sol, routes
     eau_locale: f32,     // 1 = la carte d'eau locale (eau embarquée sur un pont) est active
     _r1: f32,
-    abris: vec4<f32>,    // carte des abris : origine x, origine z, côté d'une case, cases par côté
-    rivage: vec4<f32>,   // grille du rivage : origine x, origine z, côté (m), 1 si active
+    abris: vec4<f32>,    // carte des abris : inutilisé (0), inutilisé (0), côté d'une case, cases par côté
+    rivage: vec4<f32>,   // grille du rivage : 0, 0, 0, 1 si active (origine et côté : dans carte_rivage)
     grille_eau: vec4<f32>, // carte d'eau locale (UV_1, m) : origine u, origine v, 1 / largeur, 1 / profondeur
+    neige_altitude: vec4<f32>, // altitude de début (m), fondu (m), pente max (tangente), 1 si active
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(113) var<uniform> distance_routes: f32;
@@ -57,7 +58,10 @@ struct ExtensionMeteo {
 
 struct UniformesSol {
     peinture: vec4<f32>, // coin x, z du premier texel de `carte_peinture` (m), texels par mètre, 1 si active
-    couches: array<vec4<f32>, 16>, // par couche : x = 1 / répétition (m⁻¹), y = porosité, z = relief, w = sans motif
+    couches: array<vec4<f32>, 20>, // par couche : x = 1 / répétition (m⁻¹), y = porosité, z = relief, w = sans motif
+    biomes: vec4<f32>, // coin x, z du premier texel de `carte_biomes` (m), texels par mètre, 1 si active
+    sols_biome: array<vec4<f32>, 8>, // par code : couche A, couche B, part de B, 1 si défini
+    neige: vec4<f32>, // couches de neige (trois rangs), 1 si les tableaux portent la neige (terrain)
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var carte_peinture: texture_2d<f32>;
@@ -66,6 +70,7 @@ struct UniformesSol {
 @group(constants::MATERIAL_BIND_GROUP) @binding(108) var sol_normale: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(109) var sol_arm: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(110) var<uniform> sol: UniformesSol;
+@group(constants::MATERIAL_BIND_GROUP) @binding(115) var carte_biomes: texture_2d<f32>;
 
 fn hachage(x_in: u32) -> u32 {
     var x = x_in;
@@ -106,8 +111,14 @@ fn plan_local(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
 
 fn sous_abri(p: vec3<f32>) -> bool {
     let n = i32(meteo.abris.w);
-    let c = vec2<i32>(floor((p.xz - meteo.abris.xy) / meteo.abris.z));
-    if (n <= 0 || any(c < vec2<i32>(0)) || any(c >= vec2<i32>(n))) {
+    if (n <= 0) {
+        return false;
+    }
+    // Origine (x, z) de la grille : 2 premières cases de la ligne n de la texture, pas un uniforme. Le matériau ne
+    // change donc pas quand la caméra bouge (C-2026-12-15-E3, voir `GrilleAbris::image`).
+    let o = vec2<f32>(textureLoad(carte_abris, vec2<i32>(0, n), 0).r, textureLoad(carte_abris, vec2<i32>(1, n), 0).r);
+    let c = vec2<i32>(floor((p.xz - o) / meteo.abris.z));
+    if (any(c < vec2<i32>(0)) || any(c >= vec2<i32>(n))) {
         return false;
     }
     // Petite marge : une surface juste sous le toit est abritée, le toit lui-même ne l'est pas.
@@ -120,9 +131,15 @@ fn rive_mouillee(p: vec3<f32>) -> f32 {
     if (meteo.rivage.w <= 0.0) {
         return 0.0;
     }
-    // La carte fait 2n × n texels : la moitié gauche porte le fond et la distance.
-    let n = vec2<i32>(i32(textureDimensions(carte_rivage).y));
-    let c = vec2<i32>(floor((p.xz - meteo.rivage.xy) / meteo.rivage.z * vec2<f32>(n)));
+    // La carte fait 2n × (n + 1) texels : la moitié gauche porte le fond et la distance ; la ligne n porte la
+    // grille (origine x, origine z, côté, 1 si active), pas un uniforme : le matériau ne change pas quand la grille
+    // suit la caméra (C-2026-12-15-E3).
+    let n = vec2<i32>(i32(textureDimensions(carte_rivage).x) / 2);
+    let g = textureLoad(carte_rivage, vec2<i32>(0, n.y), 0);
+    if (g.w <= 0.0 || g.z <= 0.0) {
+        return 0.0;
+    }
+    let c = vec2<i32>(floor((p.xz - g.xy) / g.z * vec2<f32>(n)));
     if (any(c < vec2<i32>(0)) || any(c >= n)) {
         return 0.0;
     }
@@ -205,6 +222,38 @@ struct EchantillonSol {
     normale: vec3<f32>,
     arm: vec3<f32>,
 };
+
+// Enrobé fin des chaussées uniquement. Coordonnées monde continues entre les bras,
+// le centre du carrefour et les tuiles. Les granulats s'effacent avant de scintiller.
+fn enrobe_fin(xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, ng: vec3<f32>) -> EchantillonSol {
+    let pixel = max(length(dx), length(dy));
+    let q = vec2<f32>(0.8 * xz.x - 0.6 * xz.y, 0.6 * xz.x + 0.8 * xz.y);
+    let nuances = (bruit_valeur(q * 0.43) - 0.5) * (1.0 - smoothstep(0.6, 2.3, pixel));
+    var grain = 0.0;
+    var pente = vec2<f32>(0.0);
+    if (pixel < 0.08) {
+        let moyen = (bruit_valeur(xz * 12.5) - 0.5) * (1.0 - smoothstep(0.02, 0.08, pixel));
+        grain = moyen * 0.18;
+        if (pixel < 0.009) {
+            let fin = 1.0 - smoothstep(0.002, 0.009, pixel);
+            let uv = q * 112.0;
+            let i = vec2<i32>(floor(uv));
+            let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), fract(uv));
+            let a = hachage33(vec3<i32>(i, 31));
+            let b = hachage33(vec3<i32>(i + vec2<i32>(1, 0), 31));
+            let c = hachage33(vec3<i32>(i + vec2<i32>(0, 1), 31));
+            let d = hachage33(vec3<i32>(i + vec2<i32>(1, 1), 31));
+            let grains = mix(mix(a, b, f.x), mix(c, d, f.x), f.y) - 0.5;
+            grain += grains.x * (0.50 * fin);
+            pente = grains.yz * (0.14 * fin);
+        }
+    }
+    var e: EchantillonSol;
+    e.couleur = vec3<f32>(0.075, 0.079, 0.084) * (1.0 + nuances * 0.17 + grain);
+    e.normale = normalize(ng + vec3<f32>(pente.x, 0.0, pente.y));
+    e.arm = vec3<f32>(0.98, 0.82 - grain * 0.18, 0.0);
+    return e;
+}
 
 // Normale d'une carte (convention OpenGL, déjà ramenée à [-1, 1]) dans le repère de la surface `ng`, la texture étant
 // projetée avec `u_axe` (sens où u croît) et `v_axe` (sens où v croît).
@@ -392,6 +441,106 @@ fn sol_peint(p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, ng: vec3<f32>) -> SolPe
     return r;
 }
 
+// Sol d'un biome peint (onglet Nature) : couche A, et couche B par plaques de bruit basse fréquence.
+fn lire_sol_biome(code: u32, p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, ng: vec3<f32>) -> EchantillonSol {
+    let s = sol.sols_biome[code - 1u];
+    let a = couche_sol(i32(s.x), p, dx, dy, ng);
+    // Plaques de 15 à 40 m, bord fondu sur quelques mètres : aucun motif au pixel.
+    let plaques = bruit_valeur(p.xz * 0.035 + f32(code) * 13.0) * 0.7 + bruit_valeur(p.xz * 0.11) * 0.3;
+    let m = smoothstep(1.0 - s.z - 0.12, 1.0 - s.z + 0.12, plaques);
+    if (m <= 0.0) {
+        return a;
+    }
+    let b = couche_sol(i32(s.y), p, dx, dy, ng);
+    var e: EchantillonSol;
+    e.couleur = mix(a.couleur, b.couleur, m);
+    e.normale = normalize(mix(a.normale, b.normale, m));
+    e.arm = mix(a.arm, b.arm, m);
+    return e;
+}
+
+// Sols des biomes sous `p` (image de 4 m par texel) : les quatre texels voisins, regroupés par code, position lue
+// déformée par un bruit basse fréquence (bords sans escalier de 4 m). Part : densité peinte, bord doux.
+fn sol_biome(p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, ng: vec3<f32>) -> SolPeint {
+    var r: SolPeint;
+    r.couleur = vec3<f32>(0.0);
+    r.normale = vec3<f32>(0.0);
+    r.arm = vec3<f32>(0.0);
+    r.porosite = 0.0;
+    r.part = 0.0;
+    let bruit = bruit_valeur(p.xz * 0.21) * 0.7 + bruit_valeur(p.xz * 0.9 + 3.0) * 0.3;
+    let bruit2 = bruit_valeur(p.zx * 0.21 + 41.0);
+    let f = (p.xz - sol.biomes.xy) * sol.biomes.z - 0.5 + (vec2<f32>(bruit, bruit2) - 0.5) * 1.2;
+    let i0 = vec2<i32>(floor(f));
+    let t = fract(f);
+    let dims = vec2<i32>(textureDimensions(carte_biomes));
+    var codes = array<u32, 4>(0u, 0u, 0u, 0u);
+    var poids = array<f32, 4>(0.0, 0.0, 0.0, 0.0);
+    var n = 0u;
+    for (var k = 0; k < 4; k++) {
+        let o = vec2<i32>(k & 1, k >> 1u);
+        let c = clamp(i0 + o, vec2<i32>(0), dims - vec2<i32>(1));
+        let v = textureLoad(carte_biomes, c, 0).rg;
+        let code = u32(round(v.r * 255.0));
+        let wb = select(1.0 - t.x, t.x, o.x == 1) * select(1.0 - t.y, t.y, o.y == 1);
+        let w = wb * v.g;
+        if (code == 0u || code > 8u || w <= 0.0 || sol.sols_biome[min(code, 8u) - 1u].w < 0.5) {
+            continue;
+        }
+        var trouve = false;
+        for (var j = 0u; j < n; j++) {
+            if (codes[j] == code) {
+                poids[j] += w;
+                trouve = true;
+            }
+        }
+        if (!trouve) {
+            codes[n] = code;
+            poids[n] = w;
+            n += 1u;
+        }
+    }
+    let total = poids[0] + poids[1] + poids[2] + poids[3];
+    if (total < 1e-3) {
+        return r;
+    }
+    for (var j = 0u; j < n; j++) {
+        let w = poids[j] / total;
+        // Un biome à moins de 5 % du mélange n'est pas lu (coût : deux couches de plus par biome).
+        if (w < 0.05) {
+            continue;
+        }
+        let e = lire_sol_biome(codes[j], p, dx, dy, ng);
+        let s = sol.sols_biome[codes[j] - 1u];
+        r.couleur += e.couleur * w;
+        r.normale += e.normale * w;
+        r.arm += e.arm * w;
+        r.porosite += mix(sol.couches[i32(s.x)].y, sol.couches[i32(s.y)].y, 0.5) * w;
+    }
+    r.normale = normalize(r.normale);
+    // Densité 0,15 → bord du biome, 0,5 et plus → sol plein ; bruit large pour un bord irrégulier.
+    r.part = smoothstep(0.1, 0.5, total + (bruit - 0.5) * 0.3);
+    return r;
+}
+
+// Neige PBR du terrain (`sol.neige`) : couche A partout, B par plaques, C sur les pentes fortes (neige tassée par
+// le vent). Projection du dessus et de côté (`couche_sol`) : pas d'étirement sur les talus.
+fn neige_pbr(p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, ng: vec3<f32>, raide: f32) -> EchantillonSol {
+    let a = couche_sol(i32(sol.neige.x), p, dx, dy, ng);
+    let plaques = bruit_valeur(p.xz * 0.045 + 7.0) * 0.7 + bruit_valeur(p.xz * 0.13) * 0.3;
+    let vers_b = smoothstep(0.5, 0.7, plaques);
+    let m = max(vers_b, raide);
+    if (m <= 0.0) {
+        return a;
+    }
+    let b = couche_sol(i32(select(sol.neige.y, sol.neige.z, raide > vers_b)), p, dx, dy, ng);
+    var e: EchantillonSol;
+    e.couleur = mix(a.couleur, b.couleur, m);
+    e.normale = normalize(mix(a.normale, b.normale, m));
+    e.arm = mix(a.arm, b.arm, m);
+    return e;
+}
+
 @fragment
 fn fragment(
     in: VertexOutput,
@@ -404,10 +553,32 @@ fn fragment(
     // 0. Peinture du sol (dérivées prises ici, hors de toute branche).
     let dx_sol = dpdx(p);
     let dy_sol = dpdy(p);
+    // 0 bis. Sol des biomes peints (onglet Nature), sous les routes et la peinture manuelle.
+    if (sol.biomes.w > 0.5) {
+        let b = sol_biome(p, dx_sol, dy_sol, normalize(pbr_input.world_normal));
+        if (b.part > 0.0) {
+            let a = b.part;
+            pbr_input.material.base_color = vec4<f32>(
+                mix(pbr_input.material.base_color.rgb, b.couleur, a),
+                pbr_input.material.base_color.a,
+            );
+            pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, b.arm.g, a);
+            pbr_input.material.metallic = mix(pbr_input.material.metallic, b.arm.b, a);
+            pbr_input.diffuse_occlusion = mix(pbr_input.diffuse_occlusion, vec3<f32>(b.arm.r), a);
+            pbr_input.N = normalize(mix(pbr_input.N, b.normale, a));
+            porosite = mix(porosite, b.porosite, a);
+        }
+    }
     let route = lire_routes(p.xz, dx_sol.xz, dy_sol.xz, distance(p,view.world_position), distance_routes);
     if (route.part > 0.0 && route.surface > 0u && route.surface <= 8u) {
         let couche = i32(route.surface) - 1;
-        let revetement = couche_sol(couche,p,dx_sol,dy_sol,normalize(pbr_input.world_normal));
+        let ng_route = normalize(pbr_input.world_normal);
+        var revetement: EchantillonSol;
+        if (route.surface == 1u) { // Surface::Bitume
+            revetement = enrobe_fin(p.xz, dx_sol.xz, dy_sol.xz, ng_route);
+        } else {
+            revetement = couche_sol(couche, p, dx_sol, dy_sol, ng_route);
+        }
         let a = route.part;
         pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb,revetement.couleur,a),pbr_input.material.base_color.a);
         pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness,revetement.arm.g,a);
@@ -577,19 +748,63 @@ fn fragment(
 
     // 4. Neige : comme les flaques, elle vient par plaques qui grandissent avec la couche (bruit à trois
     // échelles), d'abord en pellicule claire, puis couvre tout. Seulement les faces tournées vers le ciel.
-    let couche = meteo.neige * expose * smoothstep(0.35, 0.8, vers_ciel);
-    let relief_neige = bruit_valeur(p.xz * 0.45) * 0.55 + bruit_valeur(p.xz * 1.7) * 0.3 + bruit_valeur(p.xz * 6.3) * 0.15;
+    // Neige d'altitude de la carte (`NeigeAltitude` de `mcf_vegetation`, même formule que `couverture`) : le plus
+    // fort des deux. Le bruit de plaques donne un bord naturel dans le fondu.
+    let couche_meteo = meteo.neige * expose * smoothstep(0.35, 0.8, vers_ciel);
+    var couche_altitude = 0.0;
+    if (meteo.neige_altitude.w > 0.5) {
+        // Pente du relief (normale géométrique), pas `n` : la carte de normales du sol faisait passer le seuil de
+        // pente d'un texel à l'autre (bord de neige en hachures, essai N2 du 15/12).
+        let ny = max(normalize(pbr_input.world_normal).y, 0.001);
+        let pente = sqrt(max(1.0 - ny * ny, 0.0)) / ny; // tangente de la pente
+        let a = meteo.neige_altitude;
+        couche_altitude = smoothstep(a.x, a.x + a.y, p.y) * (1.0 - smoothstep(a.z * 0.75, a.z, pente)) * expose;
+    }
+    let couche = max(couche_meteo, couche_altitude);
+    // Neige météo : plaques fines (elle tombe partout). Neige d'altitude : plaques larges, seuil lissé, aucun motif
+    // au pixel (les échelles de moins de 5 m faisaient des points au bord du fondu).
+    let relief_fin = bruit_valeur(p.xz * 0.45) * 0.55 + bruit_valeur(p.xz * 1.7) * 0.3 + bruit_valeur(p.xz * 6.3) * 0.15;
+    let relief_large = bruit_valeur(p.xz * 0.018) * 0.6 + bruit_valeur(p.xz * 0.06 + 5.0) * 0.3
+        + bruit_valeur(p.xz * 0.2 + 9.0) * 0.1;
+    let altitude_domine = couche_altitude >= couche_meteo;
+    let relief_neige = select(relief_fin, relief_large, altitude_domine);
+    let douceur = select(0.08, 0.22, altitude_domine);
     let seuil_neige = 1.0 - couche * 1.2;
-    let plaque = smoothstep(seuil_neige - 0.08, seuil_neige + 0.08, relief_neige);
+    let plaque = smoothstep(seuil_neige - douceur, seuil_neige + douceur, relief_neige);
     let neige = plaque * mix(0.5, 1.0, saturate(couche * 1.6)) * step(0.001, couche);
-    if (neige > 0.0) {
+    // Bord de la neige : sol mouillé par la fonte (plus sombre, plus lisse), sur le terrain seulement.
+    let bord_fonte = smoothstep(0.0, 0.25, couche) * (1.0 - smoothstep(0.35, 0.9, neige)) * meteo.reception_flaques;
+    if (bord_fonte > 0.0) {
         pbr_input.material.base_color = vec4<f32>(
-            mix(pbr_input.material.base_color.rgb, vec3<f32>(0.9, 0.92, 0.95), neige),
+            pbr_input.material.base_color.rgb * mix(1.0, 0.62, bord_fonte),
             pbr_input.material.base_color.a,
         );
-        pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.75, neige);
-        pbr_input.material.metallic = mix(pbr_input.material.metallic, 0.0, neige);
-        pbr_input.N = normalize(mix(pbr_input.N, vec3<f32>(0.0, 1.0, 0.0), neige * 0.5));
+        pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.35, bord_fonte);
+    }
+    if (neige > 0.0) {
+        if (sol.neige.w > 0.5) {
+            // Terrain : vraie neige (couleur, relief, ORM), moins sur les pentes raides où la roche reste visible.
+            let ng = normalize(pbr_input.world_normal);
+            let raide = 1.0 - smoothstep(0.6, 0.8, abs(ng.y));
+            let e = neige_pbr(p, dx_sol, dy_sol, ng, raide);
+            let a = neige * (1.0 - raide * 0.6);
+            pbr_input.material.base_color = vec4<f32>(
+                mix(pbr_input.material.base_color.rgb, e.couleur, a),
+                pbr_input.material.base_color.a,
+            );
+            pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, e.arm.g, a);
+            pbr_input.material.metallic = mix(pbr_input.material.metallic, 0.0, a);
+            pbr_input.diffuse_occlusion = mix(pbr_input.diffuse_occlusion, vec3<f32>(e.arm.r), a);
+            pbr_input.N = normalize(mix(pbr_input.N, e.normale, a));
+        } else {
+            pbr_input.material.base_color = vec4<f32>(
+                mix(pbr_input.material.base_color.rgb, vec3<f32>(0.9, 0.92, 0.95), neige),
+                pbr_input.material.base_color.a,
+            );
+            pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.75, neige);
+            pbr_input.material.metallic = mix(pbr_input.material.metallic, 0.0, neige);
+            pbr_input.N = normalize(mix(pbr_input.N, vec3<f32>(0.0, 1.0, 0.0), neige * 0.5));
+        }
     }
 
     // 5. Givre : seulement sur les objets, lent à venir (voir `SurfacesMeteo::givre`), toujours discret.

@@ -10,6 +10,25 @@ use mcf_scene::{Entite, IdEntite, Projet, Scene};
 
 /// Instantanés gardés au plus.
 const MAX_HISTORIQUE: usize = 200;
+/// Mémoire des instantanés gardés au plus (octets, estimation de [`octets_scene`]) : 200 instantanés d'une scène
+/// de 20 000 entités pèseraient plusieurs Gio. Au-delà, les plus anciens partent ; le dernier reste toujours.
+const MAX_OCTETS_HISTORIQUE: usize = 512 << 20;
+
+/// Mémoire d'une scène (octets), estimation basse : entités (capacité réservée) et textes. Les paramètres des
+/// comportements comptent pour leur taille fixe seulement.
+pub fn octets_scene(s: &Scene) -> usize {
+    let textes: usize = s
+        .entites
+        .iter()
+        .map(|e| {
+            e.nom.len()
+                + e.modele.as_ref().map_or(0, String::len)
+                + e.instance.as_ref().map_or(0, String::len)
+                + e.comportements.capacity() * size_of::<mcf_scene::Comportement>()
+        })
+        .sum();
+    size_of::<Scene>() + s.nom.len() + s.entites.capacity() * size_of::<Entite>() + textes
+}
 
 /// Projet et scène ouverts.
 pub struct Document {
@@ -118,10 +137,8 @@ impl Document {
         }
         let avant = std::mem::replace(&mut self.reference, self.scene.clone());
         self.passe.push((avant, self.selection));
-        if self.passe.len() > MAX_HISTORIQUE {
-            self.passe.remove(0);
-        }
         self.futur.clear();
+        self.borner(MAX_OCTETS_HISTORIQUE);
         self.modifie = true;
         // Un prefab ajouté, retiré ou changé : relire les dépendances.
         if self
@@ -131,6 +148,30 @@ impl Document {
         {
             self.recharger_dependances();
         }
+    }
+
+    /// Oublie les instantanés les plus anciens au-delà de [`MAX_HISTORIQUE`] ou de `octets_max` (le dernier reste).
+    fn borner(&mut self, octets_max: usize) {
+        let mut octets: usize = self.passe.iter().map(|(s, _)| octets_scene(s)).sum();
+        let mut retires = 0;
+        while self.passe.len() - retires > 1
+            && (self.passe.len() - retires > MAX_HISTORIQUE || octets > octets_max)
+        {
+            octets -= octets_scene(&self.passe[retires].0);
+            retires += 1;
+        }
+        self.passe.drain(..retires);
+    }
+
+    /// Poids de l'historique pour le journal de santé : (instantanés passés, futurs, octets estimés).
+    pub fn bilan_historique(&self) -> (usize, usize, usize) {
+        let octets = self
+            .passe
+            .iter()
+            .chain(&self.futur)
+            .map(|(s, _)| octets_scene(s))
+            .sum();
+        (self.passe.len(), self.futur.len(), octets)
     }
 
     /// Annuler possible.
@@ -453,6 +494,23 @@ mod tests {
 
     fn doc() -> Document {
         Document::nouveau(Err("pas de projet (test)".into()))
+    }
+
+    #[test]
+    fn historique_borne_en_octets_garde_le_dernier() {
+        let mut d = doc();
+        for k in 0..6 {
+            let mut s = Scene::nouvelle("t");
+            s.entites = (0..100).map(|_| Entite::nouvelle(format!("e{k}"))).collect();
+            d.passe.push((s, None));
+        }
+        let une = octets_scene(&d.passe[0].0);
+        assert!(une >= 100 * size_of::<Entite>(), "{une}");
+        d.borner(3 * une);
+        assert_eq!(d.bilan_historique(), (3, 0, 3 * une));
+        assert_eq!(d.passe[0].0.entites[0].nom, "e3", "les plus anciens partent");
+        d.borner(0);
+        assert_eq!(d.passe.len(), 1, "le dernier reste");
     }
 
     #[test]

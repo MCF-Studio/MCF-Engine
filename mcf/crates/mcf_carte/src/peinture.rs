@@ -194,6 +194,11 @@ impl Bloc {
         }
     }
 
+    /// Taille des texels en mémoire (octets).
+    pub fn octets(&self) -> usize {
+        self.texels.len() * size_of::<[u8; 2]>()
+    }
+
     /// Texel `(x, z)` du bloc : `[code, couverture]`.
     pub fn texel(&self, x: usize, z: usize) -> [u8; 2] {
         self.texels[z * COTE_BLOC + x]

@@ -1,8 +1,6 @@
 //! Interface egui de l'éditeur d'interfaces : barre du haut (ajout d'éléments, vue), liste des interfaces,
 //! hiérarchie (glisser pour reparenter), canevas (sélection, déplacement, poignées, magnétisme, zoom), inspecteur.
 
-use std::collections::{HashMap, HashSet};
-
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 use mcf_scene::format::MAX_NOM;
@@ -16,6 +14,7 @@ use mcf_ui::{
 use super::document::Document;
 use super::vue::Canevas;
 use super::{Editeur, Saisie};
+use crate::hierarchie::{Hierarchie, Ligne};
 use crate::{icones, theme};
 
 const ACCENT: egui::Color32 = theme::couleur::ACCENT;
@@ -85,7 +84,7 @@ pub struct EtatUi {
     nouvel_id: String,
     autre_id: String,
     confirmation: Option<Confirmation>,
-    replies: HashSet<IdEntite>,
+    arbre: Hierarchie,
     /// Largeur de la boîte des commandes du canevas à l'image précédente (son fond bloque les gestes du canevas).
     largeur_commandes: f32,
 }
@@ -105,7 +104,7 @@ impl Default for EtatUi {
             nouvel_id: String::new(),
             autre_id: String::new(),
             confirmation: None,
-            replies: HashSet::new(),
+            arbre: Hierarchie::default(),
             largeur_commandes: 0.0,
         }
     }
@@ -580,21 +579,29 @@ fn icone(e: &Element) -> &'static str {
 fn hierarchie(ui: &mut egui::Ui, ed: &mut Editeur) {
     theme::titre_section(ui, "Hiérarchie", None);
     ui.small("Glisser une ligne sur un panneau pour l'y ranger ; le dernier est dessiné devant.");
+    let arbre = &mut ed.ui.arbre;
+    arbre.preparer(
+        ui,
+        ed.doc.ouverte.as_deref(),
+        ed.doc.generation,
+        &ed.doc.interface.elements,
+        &mut ed.doc.selection,
+    );
     let doc = &ed.doc;
-    let mut enfants: HashMap<Option<IdEntite>, Vec<usize>> = HashMap::new();
-    for (i, e) in doc.interface.elements.iter().enumerate() {
-        enfants.entry(e.parent).or_default().push(i);
-    }
     let mut actions = Vec::new();
     egui::ScrollArea::vertical()
-        .id_salt("hierarchie")
+        .id_salt(("interfaces_hierarchie", arbre.filtree()))
         .auto_shrink([false, false])
         .show(ui, |ui| {
             if doc.interface.elements.is_empty() {
                 ui.weak("Interface vide : ajoutez un panneau, un texte ou un bouton (barre du haut).");
             }
-            for &i in enfants.get(&None).map(Vec::as_slice).unwrap_or(&[]) {
-                ligne(ui, doc, &enfants, i, 0, &ed.ui.replies, &mut actions);
+            for l in &arbre.lignes {
+                let id = doc.interface.elements[l.indice].id;
+                let rangee = ui.push_id(id.0, |ui| ligne(ui, doc, l, &mut actions));
+                if arbre.centrer == Some(id) {
+                    rangee.response.scroll_to_me(Some(egui::Align::Center));
+                }
             }
             let reste = ui.allocate_response(
                 egui::vec2(ui.available_width(), ui.available_height().max(40.0)),
@@ -636,11 +643,7 @@ fn hierarchie(ui: &mut egui::Ui, ed: &mut Editeur) {
                 ed.doc.selection = Some(id);
                 ed.doc.dupliquer_selection();
             }
-            Action::Replier(id) => {
-                if !ed.ui.replies.remove(&id) {
-                    ed.ui.replies.insert(id);
-                }
-            }
+            Action::Replier(id) => arbre.basculer(id),
             Action::Visible(id) => {
                 if let Some(e) = ed.doc.interface.element_mut(id) {
                     e.visible = !e.visible;
@@ -651,21 +654,13 @@ fn hierarchie(ui: &mut egui::Ui, ed: &mut Editeur) {
     }
 }
 
-fn ligne(
-    ui: &mut egui::Ui,
-    doc: &Document,
-    enfants: &HashMap<Option<IdEntite>, Vec<usize>>,
-    i: usize,
-    profondeur: usize,
-    replies: &HashSet<IdEntite>,
-    actions: &mut Vec<Action>,
-) {
-    let e = &doc.interface.elements[i];
-    let sous = enfants.get(&Some(e.id)).map(Vec::as_slice).unwrap_or(&[]);
-    let replie = replies.contains(&e.id);
+fn ligne(ui: &mut egui::Ui, doc: &Document, l: &Ligne, actions: &mut Vec<Action>) {
+    let e = &doc.interface.elements[l.indice];
+    let profondeur = l.profondeur;
+    let replie = l.replie;
     ui.horizontal(|ui| {
         ui.add_space(profondeur as f32 * 14.0);
-        if sous.is_empty() {
+        if !l.repliable {
             ui.add_space(18.0);
         } else if ui.small_button(if replie { "+" } else { "−" }).clicked() {
             actions.push(Action::Replier(e.id));
@@ -677,7 +672,8 @@ fn ligne(
         {
             actions.push(Action::Visible(e.id));
         }
-        let texte = format!("{} {}", icone(e), e.nom);
+        let texte = egui::RichText::new(format!("{} {}", icone(e), e.nom));
+        let texte = if l.resultat { texte.color(SURVOL) } else { texte };
         let r = ui.add(
             egui::Button::selectable(doc.selection == Some(e.id), texte).sense(egui::Sense::click_and_drag()),
         );
@@ -724,11 +720,6 @@ fn ligne(
             }
         });
     });
-    if !replie {
-        for &j in sous {
-            ligne(ui, doc, enfants, j, profondeur + 1, replies, actions);
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

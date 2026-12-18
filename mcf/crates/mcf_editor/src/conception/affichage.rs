@@ -84,16 +84,18 @@ impl Affichage {
         std::fs::rename(&temporaire, &p).map_err(|e| e.to_string())
     }
 
-    pub fn panneau(&mut self, ctx: &egui::Context) {
+    pub fn panneau(&mut self, ctx: &egui::Context, calques: &mut super::calques::Calques) {
         if !self.ouvert {
             return;
         }
         let mut ouvert = self.ouvert;
         egui::Window::new("Options d’affichage").open(&mut ouvert).resizable(false).show(ctx, |ui| {
             ui.label("Portées depuis la caméra 3D, en mètres. Le Plan reste complet.");
-            ui.add(egui::Slider::new(&mut self.distance_m, 300.0..=40_000.0).logarithmic(true).text("Distance d’affichage 3D"));
-            ui.add(egui::Slider::new(&mut self.detail_m, 100.0..=1500.0).text("Terrain détaillé"));
-            ui.add(egui::Slider::new(&mut self.routes_m, 100.0..=8000.0).logarithmic(true).text("Routes et marquages"));
+            crate::theme::curseur(ui, "Affichage 3D", &mut self.distance_m, 300.0..=40_000.0, "m", true)
+                .on_hover_text("Distance d’affichage 3D.");
+            crate::theme::curseur(ui, "Terrain détaillé", &mut self.detail_m, 100.0..=1500.0, "m", false);
+            crate::theme::curseur(ui, "Routes", &mut self.routes_m, 100.0..=8000.0, "m", true)
+                .on_hover_text("Routes et marquages.");
             ui.label("Au-delà de leur portée, les routes s’effacent progressivement et leur dessin n’est plus évalué.");
             ui.checkbox(&mut self.vie_marine, "Vie marine : herbiers et poissons");
             if ui.button("Enregistrer ces options").clicked() {
@@ -101,6 +103,7 @@ impl Affichage {
                 self.message = r.map_or_else(|e| e, |()| "Options enregistrées pour les prochains lancements.".into());
             }
             ui.label(&self.message);
+            calques.lignes(ui);
         });
         self.ouvert = ouvert;
     }

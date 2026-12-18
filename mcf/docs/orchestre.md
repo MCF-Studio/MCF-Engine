@@ -4,6 +4,16 @@
 Règles d'équipe : skill `mcf-equipe`. Méthode du chef : skill `mcf-chef-orchestre`.
 Règle d'exclusion : un seul agent par zone.
 
+**CI et PR (décision d'Aroun, 2026-12-14)** : CI seulement pour une mise en production (tag `prod-*` ou lancement
+manuel, posé par Boss). Les sessions commitent directement sur `main` ; contrôle léger local avant (fmt, clippy de la
+crate touchée). PR seulement pour Codex, un collaborateur ou Dependabot. Créneau PC : demander à Boss avant toute
+compilation, même légère.
+
+**Ordre de 2026-12-14** : Engine = QGIS S4 b à S4 d, puis routes (verrou + fusion des tronçons), puis un seul exe de
+l'éditeur, puis streaming des bâtiments (chunks, LOD, instanciation). Game = demande d'Aroun (HUD, M4 + tir, carte
+Tab, boîte manuelle / auto, motricité, retourner le véhicule, pick-up A), puis nouvelle CI (tag `prod-*`), puis
+première mise en production.
+
 Dernière mise à jour : 2026-12-09 (Boss : demandes d'Aroun du 09/12 : carte dans le jeu avec PNJ et circulation, ponts, scripts Lua et éditeur du joueur ; fusions moteur #143 à #145, jeu #78 en brouillon, #79, #80 ; kit de test du jeu). Avant : 2026-12-08, ≈ 9 h 30 (Boss).
 
 Relais des passations : `mcf/tools/orchestre/relais.ps1` (processus caché, journal `I:\Aa_MCF_Studio\orchestre\relais\relais.log`). Une session écrit son prompt de reprise dans `I:\Aa_MCF_Studio\orchestre\relais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
@@ -116,6 +126,9 @@ Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les s
 | R-6 | app-rtl | M0 : push FCM, plugin maison, jeton gardé par le cœur Rust (C-2026-12-05-R6) | `m0/push-fcm` | en cours | notification reçue sur le S24 en arrière-plan et appli fermée, confirmée par Aroun | message test envoyé par Aroun (console Firebase) |
 | R-7 | app-rtl | M1 : finitions (bande du haut, bande du bas sous la barre de navigation Android) | `m1/finitions` | en cours : bande du haut ✅ (capture S24), correctif du bas 8634845, APK compilé (127 s, -j 2) ; puis capture du bas, push et PR M1 (accord direct d'Aroun) | captures S24 haut et bas | — |
 | R-4 | app-rtl | A-14 : dépôt `MCF-Studio/MCF-app-RTL` + CI ; Firebase (fichier fourni par Aroun) | PR #1 | **fait** ; push FCM : étape à part après A-17 | — | — |
+| E-3-1215 | Engine | C-2026-12-15-E3 : QGIS S4 b à d (panneau Contrôle), puis streaming des bâtiments (`mcf_monde::flux`, chunks 128 m, LOD, instanciation) | commits directs sur main | **en cours** ; zone : contrôle de l'éditeur, streaming du bâti | captures du panneau ; tableau avant / après (pire image, p99, mémoire, appels de dessin) sur la carte d'Aroun et l'ancienne carte dense ; exe d'Aroun refait | mémoire du PC (test éditeur à -j 2) |
+| N-1 | Nature | C-2026-12-15-N1 (ex E2) : végétation visible (biomes campagne, prairie, bord de route, désert, montagne ; densité peinte ; onglet Nature ; neige d'altitude), puis E4 ciel (étoiles, lune, réglage de l'atmosphère) | commits directs sur main (données : 415873908) | **en cours** ; zone : `mcf_vegetation`, onglet Nature, neige du terrain, `mcf_ambiance` | forêt de 1 km² peinte en < 1 min dans l'exe d'Aroun ; captures ; ms GPU (30 000 arbres, herbe 1080p) | V4 / V5 attendent l'interface de streaming d'Engine ; nuages : livraison de GPT |
+| E-5-1215 | Engine | C-2026-12-15-E5 : feux des véhicules sans rendu (CI prod du jeu rouge) | baa457d7c | **fait** ; jeu b0ef75ed, prod-2026-12-15-6 verte, MAJ launcher en ligne | — | — |
 
 ## Demandes d'Aroun non attribuées
 

@@ -18,7 +18,8 @@ use mcf_carte::{Id, ObjetDecor, Revisions};
 use super::{
     COUCHE_3D, CibleGlisse, Edition, Outil, Projet, Selection,
     bibliotheque::{self, Catalogue as Bibliotheque},
-    camera::{Orbite, VuePlan},
+    calques::{Calque, Calques, Categorie},
+    camera::{Orbite, Vue, VuePlan},
     outils::{GizmosDessus, GizmosPlan, GizmosPlanDessus, REPERES_PLAN_M, Reperes},
 };
 
@@ -33,11 +34,12 @@ pub struct DecorPlugin;
 
 impl Plugin for DecorPlugin {
     fn build(&self, app: &mut App) {
+        super::modeles::installer_fusion(app);
         app.init_resource::<Instances>()
             .init_resource::<Modeles>()
             .add_systems(
                 Update,
-                (synchroniser, dessiner)
+                (synchroniser, dessiner, avertir_manquants)
                     .after(super::outils::SystemesOutils)
                     .in_set(crate::moteur::CARTE),
             );
@@ -69,6 +71,29 @@ impl Modeles {
         self.0.insert(id.to_owned(), chemin.clone());
         chemin
     }
+
+    /// Pourquoi le modèle `id` n'a pas de chemin, pour l'utilisateur : chemin attendu sur disque, ou raison.
+    pub(super) fn attendu(biblio: &Bibliotheque, id: &str) -> String {
+        let racine = bibliotheque::racine_assets();
+        let Some(b) = &biblio.biblio else {
+            let raison = biblio.erreur.as_deref().unwrap_or("catalogue absent");
+            return format!("catalogue de la bibliothèque illisible ({raison})");
+        };
+        let objet = b
+            .sections
+            .iter()
+            .flat_map(|s| &s.familles)
+            .flat_map(|f| &f.objets)
+            .find(|o| o.id == id);
+        match objet {
+            None => "absent du catalogue de la bibliothèque (bibliotheque.json)".to_owned(),
+            Some(o) if o.fichier.contains('#') => format!("nom de fichier refusé (« # ») : {}", o.fichier),
+            Some(o) => format!(
+                "fichier absent : {}",
+                racine.join(bibliotheque::DOSSIER).join(&o.fichier).display()
+            ),
+        }
+    }
 }
 
 /// Le modèle existe, est un fichier ordinaire (pas un lien) et reste dans le dossier une fois résolu.
@@ -87,7 +112,7 @@ struct Instances(HashMap<Id, (Entity, String)>);
 
 /// Racine d'un modèle de décor.
 #[derive(Component)]
-struct ModeleDecor;
+pub(super) struct ModeleDecor;
 
 /// Rotation d'un objet : cap, puis tangage (axe X de l'objet), puis roulis (axe Z), comme les bâtiments modélisés.
 /// Code partagé avec le jeu : `mcf_monde::rendu::bati::rotation_decor`.
@@ -123,9 +148,7 @@ fn vu(edition: &Edition, alt: bool, id: Id, o: &ObjetDecor) -> ObjetDecor {
         match g.cible {
             // Aperçu avec les crans de l'aimant, comme au relâchement.
             CibleGlisse::Objets => {
-                let d = edition
-                    .aimant
-                    .deplacement([g.actuel[0] - g.depart[0], g.actuel[1] - g.depart[1]], alt);
+                let d = super::gizmo::deplacement_glisse(g, &edition.aimant, alt);
                 v.position = [o.position[0] + d[0], o.position[1] + d[1]];
             }
             CibleGlisse::Gizmo(_) => {
@@ -137,6 +160,41 @@ fn vu(edition: &Edition, alt: bool, id: Id, o: &ObjetDecor) -> ObjetDecor {
         }
     }
     v
+}
+
+/// Objets du décor dont le modèle manque (bibliothèque ou fichier) : mise en garde (barre d'état, notification,
+/// journal) à chaque changement de leur nombre, avec le chemin attendu du premier ([`Modeles::attendu`]).
+fn avertir_manquants(
+    mut projet: ResMut<Projet>,
+    biblio: Res<Bibliotheque>,
+    mut modeles: ResMut<Modeles>,
+    mut vu: Local<usize>,
+) {
+    if !projet.is_changed() && !biblio.is_changed() {
+        return;
+    }
+    let mut manquants = std::collections::BTreeSet::new();
+    let mut n = 0;
+    for o in projet.carte.decor.values() {
+        if modeles.chemin(&biblio, &o.modele).is_none() {
+            n += 1;
+            manquants.insert(o.modele.clone());
+        }
+    }
+    if n == *vu {
+        return;
+    }
+    *vu = n;
+    let Some(premier) = manquants.first() else {
+        return;
+    };
+    let m = format!(
+        "{n} objet(s) du décor sans modèle ({} modèle(s) manquant(s)) : {}.",
+        manquants.len(),
+        Modeles::attendu(&biblio, premier)
+    );
+    warn!("{m}");
+    projet.attention(m);
 }
 
 /// Garde les modèles en accord avec la carte, autour de l'œil de la caméra. Ne travaille que si la carte, le geste
@@ -205,14 +263,16 @@ fn synchroniser(
                 if let Some((e, _)) = autre {
                     commands.entity(*e).despawn();
                 }
-                let scene = assets.load(GltfAssetLabel::Scene(0).from_asset(chemin));
+                // Scène posée par la fusion (E3) quand le `.glb` est chargé.
+                let modele = mcf_monde::rendu::ModeleAFusionner::charger(&assets, chemin);
                 let e = commands
                     .spawn((
                         ModeleDecor,
-                        WorldAssetRoot(scene),
+                        modele,
                         mcf_meteo::ObjetMeteo,
                         t,
                         RenderLayers::layer(COUCHE_3D),
+                        Calque::new(Categorie::Decor, COUCHE_3D),
                     ))
                     .observe(preparer)
                     .id();
@@ -230,7 +290,7 @@ fn synchroniser(
 }
 
 /// Modèle instancié : couche 3D sur toute la hiérarchie, portée de visibilité, maillages de collision `-col` cachés.
-fn preparer(
+pub(super) fn preparer(
     pret: On<WorldInstanceReady>,
     mut commands: Commands,
     enfants: Query<&Children>,
@@ -244,7 +304,11 @@ fn preparer(
     };
     for e in enfants.iter_descendants(racine) {
         let mut ec = commands.entity(e);
-        ec.insert((RenderLayers::layer(COUCHE_3D), portee.clone()));
+        ec.insert((
+            RenderLayers::layer(COUCHE_3D),
+            Calque::new(Categorie::Decor, COUCHE_3D),
+            portee.clone(),
+        ));
         if noms.get(e).is_ok_and(|n| n.as_str().contains("-col")) {
             ec.insert(Visibility::Hidden);
         }
@@ -269,9 +333,12 @@ fn dessiner(
     touches: Res<ButtonInput<KeyCode>>,
     vue_plan: Res<VuePlan>,
     window: Option<Single<&Window, With<bevy::window::PrimaryWindow>>>,
+    calques: Res<Calques>,
     mut projet: ResMut<Projet>,
 ) {
     let alt = touches.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    // Calques : les marques du Plan suivent l'œil Plan du décor.
+    let marques_plan = calques.visible(Categorie::Decor, Vue::Plan);
     let carte = &mut projet.carte;
     let y_plan = (carte.manifeste.altitude_max_m + REPERES_PLAN_M) as f32;
     let y_marques = y_plan - 2.0;
@@ -281,7 +348,7 @@ fn dessiner(
     let c = vue_plan.centre;
     let rayon = (vue_plan.m_par_px * 4.0).max(0.5);
     let brun = Color::srgb(0.45, 0.3, 0.15);
-    if !carte.decor.is_empty() && vue_plan.m_par_px < 8.0 {
+    if marques_plan && !carte.decor.is_empty() && vue_plan.m_par_px < 8.0 {
         let mut dans: Vec<(f32, Id)> = carte
             .decor
             .iter()
@@ -359,5 +426,27 @@ mod tests {
         let racine = bibliotheque::racine_assets().join(bibliotheque::DOSSIER);
         assert!(!present(&racine, "../bibliotheque.json"));
         assert!(!present(&racine, "rien/absent.glb"));
+    }
+
+    #[test]
+    fn modele_manquant_dit_le_chemin_attendu() {
+        let vide = Bibliotheque::default();
+        assert!(Modeles::attendu(&vide, "tree_oak").contains("catalogue de la bibliothèque illisible"));
+        let biblio = Bibliotheque {
+            biblio: Some(
+                mcf_carte::bibliotheque::Bibliotheque::depuis_json(
+                    r#"{"format":"mcfbibliotheque","version":1,"sections":[
+                      {"id":"nature","nom":"Nature","familles":[{"id":"n0","nom":"Arbres","objets":[
+                        {"id":"tree_absent","nom":"Absent","fichier":"rien/TreeAbsent.glb"}]}]}]}"#,
+                )
+                .expect("catalogue valide"),
+            ),
+            erreur: None,
+        };
+        assert!(Modeles::attendu(&biblio, "inconnu").contains("absent du catalogue"));
+        let a = Modeles::attendu(&biblio, "tree_absent");
+        assert!(a.starts_with("fichier absent : "), "{a}");
+        assert!(a.contains("TreeAbsent.glb"), "{a}");
+        assert!(Modeles::default().chemin(&biblio, "tree_absent").is_none());
     }
 }

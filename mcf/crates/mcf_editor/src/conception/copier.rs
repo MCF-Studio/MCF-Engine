@@ -147,6 +147,10 @@ fn copies(projet: &Projet, contenu: &PressePapiers, delta: P2) -> (PressePapiers
                     b.verrou = false;
                     b.origine = Origine::Manuel;
                     b.affectation = None;
+                    // Nouveau bâtiment posé : jupe par défaut (F6) ; une fondation copiée (talus) est gardée.
+                    if b.fondation.is_none() {
+                        b.fondation = super::fondations::DEFAUT;
+                    }
                     b
                 })
                 .filter(|b| b.valider(m).is_ok())
@@ -288,6 +292,7 @@ mod tests {
             affectation: Some(Id::nouveau()),
             modele: None,
             decalage_y_m: 0.0,
+            fondation: None,
         };
         let id = Id::nouveau();
         p.carte
@@ -308,5 +313,8 @@ mod tests {
         );
         // Décalé de sa largeur (10 m) plus un mètre.
         assert!((c.centre()[0] - 11.0).abs() < 1e-9, "{:?}", c.centre());
+        // Nouveau bâtiment posé : jupe par défaut (F6) ; l'original garde son état.
+        assert_eq!(c.fondation, super::super::fondations::DEFAUT);
+        assert_eq!(p.carte.batiments[&id].fondation, None);
     }
 }

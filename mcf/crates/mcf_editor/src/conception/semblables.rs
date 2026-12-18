@@ -110,6 +110,11 @@ fn ajouter(selection: &Selection, ajout: impl IntoIterator<Item = Id>) -> Select
     }
 }
 
+/// « Sélectionner les mêmes » permis : la catégorie de la sélection n'est ni verrouillée ni cachée (calques).
+pub fn permis(selection: &Selection, filtre: super::calques::Filtre) -> bool {
+    super::calques::Categorie::de(selection).is_some_and(|c| filtre.ok(c))
+}
+
 /// Étend la sélection aux semblables qui passent `garder` (position au sol). Renvoie le nombre d'ajouts.
 pub fn etendre(carte: &Carte, selection: &mut Selection, garder: impl Fn(P2) -> bool) -> usize {
     let ajout: Vec<Id> = candidats(carte, selection)
@@ -129,12 +134,21 @@ fn traiter(
     mut projet: ResMut<Projet>,
     mut edition: ResMut<Edition>,
     cameras: Query<(&Vue, &Camera, &GlobalTransform)>,
+    calques: Res<super::calques::Calques>,
 ) {
     let Some(portee) = demande.0.take() else {
         return;
     };
     if !possible(&edition.selection) {
         projet.attention("Sélectionnez d'abord un bâtiment ou un objet de décor.");
+        return;
+    }
+    let vue = match portee {
+        Portee::Ecran(vue) => Some(vue),
+        Portee::Rayon { .. } => None,
+    };
+    if !permis(&edition.selection, calques.filtre(vue)) {
+        projet.attention("Catégorie verrouillée ou cachée (calques, panneau Affichage) : rien n'est ajouté.");
         return;
     }
     let mut selection = edition.selection.clone();
@@ -200,6 +214,25 @@ mod tests {
         .map(|(m, p)| c.poser_objet(m, *p, 0.0).expect("poser"))
         .collect();
         (c, ids)
+    }
+
+    #[test]
+    fn rien_ajoute_dans_une_categorie_verrouillee_ou_cachee() {
+        use super::super::calques::{Calques, Categorie};
+        let (_, ids) = carte();
+        let s = Selection::Objets(vec![ids[0]]);
+        let mut calques = Calques::default();
+        assert!(permis(&s, calques.filtre(None)));
+        calques.cacher(Categorie::Decor, Vue::Plan);
+        assert!(!permis(&s, calques.filtre(Some(Vue::Plan))), "caché dans le Plan");
+        assert!(permis(&s, calques.filtre(Some(Vue::Perspective))));
+        calques.verrouiller(Categorie::Decor);
+        for vue in [None, Some(Vue::Plan), Some(Vue::Perspective)] {
+            assert!(!permis(&s, calques.filtre(vue)), "verrouillé : {vue:?}");
+        }
+        // Un bâti sélectionné ne dépend pas du cadenas du décor.
+        assert!(permis(&Selection::Batiments(vec![ids[0]]), calques.filtre(None)));
+        assert!(!permis(&Selection::Rien, calques.filtre(None)));
     }
 
     #[test]

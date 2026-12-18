@@ -94,9 +94,11 @@ pub enum SurfaceEffets {
 }
 
 /// Débit de fumée de burn d'une roue (particules/s) : pneu au-delà du pic qui glisse vite sur le sol
-/// (`vitesse_glissement`, m/s). Rien sous 2,5 m/s de glissement : un pneu qui crisse en virage ne fume pas.
+/// (`vitesse_glissement`, m/s). Rien sous 4 m/s de glissement : un pneu qui crisse en virage ne fume pas.
+/// Seuils avant le 2026-12-15 : 2,5 à 12 m/s et 1,2 à 2,5 fois le pic ; retour d'Aroun : fumée trop sensible,
+/// maintenant gros dérapage ou burn seulement (4 à 14 m/s, 1,6 à 3 fois le pic).
 pub fn debit_burn(vitesse_glissement: f32, glissement: f32) -> f32 {
-    120.0 * lisse(2.5, 12.0, vitesse_glissement) * lisse(1.2, 2.5, glissement)
+    120.0 * lisse(4.0, 14.0, vitesse_glissement) * lisse(1.6, 3.0, glissement)
 }
 
 /// Débit de poussière d'une roue (particules/s) : rien sous [`VITESSE_POUSSIERE_M_S`], nuage croissant avec la
@@ -493,7 +495,8 @@ mod tests {
     #[test]
     fn debits_bornes_et_nuls_hors_conditions() {
         assert_eq!(debit_burn(0.0, 0.0), 0.0);
-        assert_eq!(debit_burn(2.0, 5.0), 0.0, "crissement en virage : pas de fumée");
+        assert_eq!(debit_burn(3.5, 5.0), 0.0, "crissement en virage : pas de fumée");
+        assert_eq!(debit_burn(10.0, 1.5), 0.0, "juste au-delà du pic : pas de fumée");
         assert!((debit_burn(20.0, 5.0) - 120.0).abs() < 1e-3);
         assert_eq!(debit_poussiere(0.0, 0.0, 1.0), 0.0);
         assert_eq!(debit_poussiere(9.0 / 3.6, 0.0, 1.0), 0.0, "rien sous 10 km/h");

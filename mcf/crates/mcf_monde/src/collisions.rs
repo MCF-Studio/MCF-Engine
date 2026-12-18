@@ -15,11 +15,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use mcf_carte::fondations::Assise;
 use mcf_carte::paysage::{GenreSouterrain, GeoGrotte};
 use mcf_carte::relief::Relief;
-use mcf_carte::{Batiment, Fiche, Id, ModelePose};
+use mcf_carte::{Batiment, Fiche, Fondation, Id, ModelePose};
 use mcf_geo::P2;
 
+use crate::fondations::{
+    CouloirRampe, Jupe, couloirs_rampes_ext, escaliers_ext, passages, rampes_ext, socle,
+};
 use crate::glb::{LimitesGlb, MaillageCol, MouvementGlb, PorteGlb};
 use crate::modeles::Modeles;
 use crate::monde::BlocId;
@@ -44,7 +48,7 @@ const AVANCEE_ENTREE_M: f64 = 1.5;
 
 /// Voûte : cosinus et sinus de `π·k/14`, k = 0..=14 (14 facettes, comme le rendu). Littéraux symétriques : aucune
 /// fonction trigonométrique à l'exécution.
-const ARC: usize = 14;
+pub(crate) const ARC: usize = 14;
 const COS_ARC: [f64; ARC + 1] = [
     1.0,
     0.974_927_912_181_823_6,
@@ -271,6 +275,9 @@ pub(crate) struct Collisions {
     blocs: BTreeMap<BlocId, CollisionsBloc>,
     grands: Vec<TriangleCollision>,
     perces: BTreeSet<CleTerrain>,
+    // Les portails traversent parfois une seule grande maille. Tester le point de contact
+    // exact évite les trous de collision à côté et les marches invisibles dans la chaussée.
+    tunnels: Vec<([P2; 2], GeoGrotte)>,
     nb_triangles: usize,
     /// Triées par identifiant.
     portes: Vec<PorteCollision>,
@@ -526,7 +533,7 @@ impl Ajout<'_> {
     }
 }
 
-/// Grotte : sol plat sur la largeur, voûte en demi-ellipse (14 facettes), fond fermé, entrée ouverte et avancée de
+/// Tunnel ouvert aux deux bouts. Autres souterrains : fond fermé, entrée ouverte et avancée de
 /// 1,5 m (comme le rendu de l'éditeur, sans le bruit des parois rocheuses, ± 0,18 m).
 fn triangles_grotte(id: Id, g: &GeoGrotte, aj: &mut Ajout<'_>) -> Result<(), String> {
     let n = g.axe.len();
@@ -549,16 +556,18 @@ fn triangles_grotte(id: Id, g: &GeoGrotte, aj: &mut Ajout<'_>) -> Result<(), Str
     };
     // Anneaux : centre au sol et gauche.
     let mut anneaux: Vec<([f64; 3], P2)> = Vec::with_capacity(n + 1);
-    let g0 = gauche(0);
-    let avant = [-g0[1], g0[0]];
-    anneaux.push((
-        [
-            g.axe[0][0] - avant[0] * AVANCEE_ENTREE_M,
-            g.sols[0],
-            g.axe[0][1] - avant[1] * AVANCEE_ENTREE_M,
-        ],
-        g0,
-    ));
+    if g.genre != GenreSouterrain::Tunnel {
+        let g0 = gauche(0);
+        let avant = [-g0[1], g0[0]];
+        anneaux.push((
+            [
+                g.axe[0][0] - avant[0] * AVANCEE_ENTREE_M,
+                g.sols[0],
+                g.axe[0][1] - avant[1] * AVANCEE_ENTREE_M,
+            ],
+            g0,
+        ));
+    }
     for (i, (p, s)) in g.axe.iter().zip(&g.sols).enumerate() {
         anneaux.push(([p[0], *s, p[1]], gauche(i)));
     }
@@ -597,6 +606,9 @@ fn triangles_grotte(id: Id, g: &GeoGrotte, aj: &mut Ajout<'_>) -> Result<(), Str
             nature,
         )?;
     }
+    if g.genre == GenreSouterrain::Tunnel {
+        return Ok(());
+    }
     // Fond : éventail depuis le milieu de la dernière section, normale vers l'avant-dernier anneau.
     let (c, l) = anneaux[anneaux.len() - 1];
     let (cp, _) = anneaux[anneaux.len() - 2];
@@ -610,7 +622,14 @@ fn triangles_grotte(id: Id, g: &GeoGrotte, aj: &mut Ajout<'_>) -> Result<(), Str
 
 /// Bâtiment en bloc : toit plat (sol) et murs (parois), posés comme le rendu de l'éditeur (pieds enterrés jusqu'au
 /// point le plus bas de l'empreinte, décalage vertical compris). Pas de dalle dessous : le bloc est plein.
-fn triangles_bati(id: Id, b: &Batiment, t: &Relief, aj: &mut Ajout<'_>) -> Result<(), String> {
+/// Bâtiment avec fondation (`assise`) : sol = `y0` de l'assise (relief source), les murs couvrent déjà la jupe.
+fn triangles_bati(
+    id: Id,
+    b: &Batiment,
+    assise: Option<&Assise>,
+    t: &Relief,
+    aj: &mut Ajout<'_>,
+) -> Result<(), String> {
     let e = &b.empreinte;
     if e.len() < 3 {
         return Ok(());
@@ -618,7 +637,11 @@ fn triangles_bati(id: Id, b: &Batiment, t: &Relief, aj: &mut Ajout<'_>) -> Resul
     let source = SourceSol::Batiment(id);
     let nature = NatureSol::Beton;
     let bas = e.iter().map(|p| t.hauteur(*p)).fold(f64::INFINITY, f64::min) - 0.3 + b.decalage_y_m.min(0.0);
-    let sol = t.hauteur(b.centre()).max(bas + 0.3) + b.decalage_y_m;
+    let sol = match assise {
+        Some(a) => a.y0,
+        None => t.hauteur(b.centre()).max(bas + 0.3) + b.decalage_y_m,
+    };
+    let bas = bas.min(sol - 0.3);
     let haut = sol + b.hauteur();
     let haut3 = |p: P2| [p[0], haut, p[1]];
     for k in mcf_geo::polygone::trianguler(e) {
@@ -656,6 +679,92 @@ fn triangles_bati(id: Id, b: &Batiment, t: &Relief, aj: &mut Ajout<'_>) -> Resul
     Ok(())
 }
 
+/// Béton des fondations d'un bâtiment modélisé avec la fondation `f` : la géométrie du rendu, dans le même ordre.
+/// - Socle ([`socle`]) : jupe (F2 c) ou talus (F5), talus entaillé sous les escaliers et les rampes (F5 b) ;
+///   `None` : jupe.
+/// - Escaliers aux portes (F3, [`escaliers`]) si `f.escaliers`.
+/// - Rampes aux portes de garage (F4, [`rampes`]) si `f.rampes` : montantes et côté amont creusées (`couloirs` :
+///   couloirs creusés du bâtiment, F4 b).
+///
+/// `portes` : portes du bâtiment (coordonnées du monde) ; `exterieurs` : portes extérieures de sa fiche
+/// (`Fiche::portes_exterieures`). Assise refusée (nombre non fini, aire nulle, pente hors
+/// bornes) : aucun béton, comme le rendu.
+fn triangles_fondation(
+    a: &Assise,
+    f: Option<&Fondation>,
+    portes: &[PorteCollision],
+    exterieurs: &[String],
+    couloirs: &[CouloirRampe],
+    t: &Relief,
+    source: SourceSol,
+    aj: &mut Ajout<'_>,
+) -> Result<(), String> {
+    let terrain = |p: P2| t.hauteur(p);
+    let e = if f.is_some_and(|f| f.escaliers) {
+        escaliers_ext(&a.empreinte, a.y0, portes, exterieurs, terrain)
+    } else {
+        None
+    };
+    let r = if f.is_some_and(|f| f.rampes) {
+        rampes_ext(&a.empreinte, a.y0, portes, exterieurs, terrain, couloirs)
+    } else {
+        None
+    };
+    let entailles = passages(e.as_ref(), r.as_ref());
+    if let Some(j) = socle(&a.empreinte, a.y0, f, terrain, &entailles) {
+        triangles_beton(&j, source, aj)?;
+    }
+    for m in e.iter().map(|e| &e.maillage).chain(r.iter().map(|r| &r.maillage)) {
+        triangles_beton(m, source, aj)?;
+    }
+    Ok(())
+}
+
+/// Couloirs des rampes côté amont de chaque bâtiment modélisé avec fondation et rampes (F4 b), sur le relief source
+/// `source` : mêmes portes que les collisions (même pose, mêmes identifiants), même fonction que l'éditeur
+/// ([`crate::fondations::couloirs_rampes`]). Résultat pour `Carte::fixer_couloirs`. Un bâtiment sans modèle chargé, sans `-col` fixe
+/// (bloc plein, sans portes) ou sans assise n'a aucun couloir.
+pub(crate) fn couloirs_batiments(
+    batiments: &BTreeMap<Id, Batiment>,
+    assises: &BTreeMap<Id, Assise>,
+    modeles: &Modeles,
+    source: &Relief,
+) -> BTreeMap<Id, Vec<CouloirRampe>> {
+    let mut r = BTreeMap::new();
+    for (id, b) in batiments {
+        if !b.fondation.is_some_and(|f| f.rampes) {
+            continue;
+        }
+        let (Some(a), Some(m)) = (assises.get(id), &b.modele) else {
+            continue;
+        };
+        let Some((fiche, modele)) = modeles.fiche(&m.fiche) else {
+            continue;
+        };
+        if !a_col_fixe(&modele.cols) || modele.portes.is_empty() {
+            continue;
+        }
+        let portes = poser_portes(&Pose::de(m, fiche, b, Some(a), source), &modele.portes, *id);
+        let ext = &fiche.portes_exterieures;
+        if let Some(c) = couloirs_rampes_ext(&a.empreinte, a.y0, &portes, ext, |p| source.hauteur(p))
+            && !c.is_empty()
+        {
+            r.insert(*id, c);
+        }
+    }
+    r
+}
+
+/// Triangles d'un maillage de béton des fondations, normales du maillage.
+fn triangles_beton(j: &Jupe, source: SourceSol, aj: &mut Ajout<'_>) -> Result<(), String> {
+    for tri in j.indices.as_chunks::<3>().0 {
+        let s = [0, 1, 2].map(|k| j.positions[tri[k] as usize].map(f64::from));
+        let n = j.normales[tri[0] as usize].map(f64::from);
+        aj.triangle(s, Vers::Direction(n), source, NatureSol::Beton)?;
+    }
+    Ok(())
+}
+
 /// Pose d'un bâtiment modélisé : rotation `Ry(cap) · Rx(tangage) · Rz(roulis)` puis translation, comme l'éditeur
 /// (`mcf_editor::conception::modeles::placement`) : le centre d'encombrement de la fiche tombe sur le centre de
 /// l'empreinte, au sol sous ce centre plus le décalage vertical. Sinus et cosinus de `libm` (mêmes bits partout).
@@ -683,7 +792,8 @@ fn tourner(r: &[[f64; 3]; 3], p: [f64; 3]) -> [f64; 3] {
 }
 
 impl Pose {
-    fn de(m: &ModelePose, fiche: &Fiche, b: &Batiment, terrain: &Relief) -> Pose {
+    /// `assise` : bâtiment avec fondation, posé au `y0` de son assise (décalage compris), pas sur le terrain final.
+    fn de(m: &ModelePose, fiche: &Fiche, b: &Batiment, assise: Option<&Assise>, terrain: &Relief) -> Pose {
         let sc = |deg: f64| {
             let a = deg * (std::f64::consts::PI / 180.0);
             (libm::sin(a), libm::cos(a))
@@ -695,7 +805,8 @@ impl Pose {
         let r = produit(&produit(&ry, &rx), &rz);
         let c = b.centre();
         let d = tourner(&r, [fiche.centre_m[0], 0.0, fiche.centre_m[1]]);
-        let ancre = [c[0], terrain.hauteur(c) + b.decalage_y_m, c[1]];
+        let sol = assise.map_or_else(|| terrain.hauteur(c) + b.decalage_y_m, |a| a.y0);
+        let ancre = [c[0], sol, c[1]];
         Pose {
             r,
             t: [ancre[0] - d[0], ancre[1] - d[1], ancre[2] - d[2]],
@@ -765,6 +876,42 @@ impl Pose {
             mouvement,
         }
     }
+}
+
+/// Portes `portes` d'un modèle posées dans le monde pour le bâtiment `id`. Identifiant `<bâtiment>/<nœud>`,
+/// `#<indice>` en plus pour un nom déjà pris dans ce modèle.
+fn poser_portes(pose: &Pose, portes: &[PorteGlb], id: Id) -> Vec<PorteCollision> {
+    let mut noms = BTreeSet::new();
+    portes
+        .iter()
+        .map(|p| {
+            let cle = if noms.insert(p.noeud.as_str()) {
+                format!("{id}/{}", p.noeud)
+            } else {
+                format!("{id}/{}#{}", p.noeud, p.indice)
+            };
+            pose.porte(p, id, cle)
+        })
+        .collect()
+}
+
+/// Portes du bâtiment modélisé `id` en coordonnées du monde, sans construire de monde : même pose et mêmes
+/// identifiants que l'index des collisions ([`crate::Monde::portes`]). `portes` : portes du modèle de la fiche
+/// `fiche` ([`crate::lire_portes_modele`]) ; `assise` : bâtiment avec fondation ; `terrain` : terrain final. Sert
+/// à l'éditeur pour dessiner les escaliers des fondations ([`crate::fondations::escaliers`]). Bâtiment sans
+/// modèle : aucune porte.
+pub fn portes_posees(
+    id: Id,
+    b: &Batiment,
+    fiche: &Fiche,
+    portes: &[PorteGlb],
+    assise: Option<&Assise>,
+    terrain: &Relief,
+) -> Vec<PorteCollision> {
+    let Some(m) = &b.modele else {
+        return Vec::new();
+    };
+    poser_portes(&Pose::de(m, fiche, b, assise, terrain), portes, id)
 }
 
 /// Le maillage descend-il de plus de [`PROFONDEUR_CAVITE_M`] sous le sol de son modèle (repère du modèle) ?
@@ -971,13 +1118,44 @@ pub(crate) fn a_col_fixe(cols: &[MaillageCol]) -> bool {
 }
 
 impl Collisions {
-    /// Construit l'index. `cote_bloc` : côté d'un bloc (m) ; `nb_blocs` : blocs de la grille (x, z).
+    /// Construit l'index sans couloirs de rampe ([`Collisions::construire_avec_couloirs`]).
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn construire(
         terrain: &Relief,
         cote_bloc: f64,
         nb_blocs: (u32, u32),
         grottes: &BTreeMap<Id, GeoGrotte>,
         batiments: &BTreeMap<Id, Batiment>,
+        assises: &BTreeMap<Id, Assise>,
+        modeles: Option<&Modeles>,
+        limites: &Limites,
+    ) -> Result<Collisions, String> {
+        Self::construire_avec_couloirs(
+            terrain,
+            cote_bloc,
+            nb_blocs,
+            grottes,
+            batiments,
+            assises,
+            &BTreeMap::new(),
+            modeles,
+            limites,
+        )
+    }
+
+    /// Construit l'index. `cote_bloc` : côté d'un bloc (m) ; `nb_blocs` : blocs de la grille (x, z) ; `assises` :
+    /// bâtiments avec fondation (`Derive::assises`), posés à leur `y0`, jupe comprise pour un bâtiment modélisé ;
+    /// `couloirs` : couloirs creusés des rampes côté amont (`Derive::couloirs`, F4 b).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn construire_avec_couloirs(
+        terrain: &Relief,
+        cote_bloc: f64,
+        nb_blocs: (u32, u32),
+        grottes: &BTreeMap<Id, GeoGrotte>,
+        batiments: &BTreeMap<Id, Batiment>,
+        assises: &BTreeMap<Id, Assise>,
+        couloirs: &BTreeMap<Id, Vec<CouloirRampe>>,
         modeles: Option<&Modeles>,
         limites: &Limites,
     ) -> Result<Collisions, String> {
@@ -998,27 +1176,34 @@ impl Collisions {
         let mut examines = 0;
         for (id, g) in grottes {
             triangles_grotte(*id, g, &mut aj).map_err(|e| format!("grotte {id} : {e}"))?;
+            if g.genre == GenreSouterrain::Tunnel {
+                if let Some(rect) = g.englobant(g.demi_largeur) {
+                    c.tunnels.push((rect, g.clone()));
+                }
+                continue;
+            }
             perces_grotte(g, terrain, &mut c.perces, &mut examines, limites)
                 .map_err(|e| format!("grotte {id} : {e}"))?;
         }
         for (id, b) in batiments {
             let err = |e: String| format!("bâtiment {id} : {e}");
+            let assise = assises.get(id);
             let (pose, fiche) = match (&b.modele, modeles) {
                 (Some(m), Some(mods)) => (m, mods.fiche(&m.fiche)),
                 // Bloc : bâtiment sans modèle, ou modèle dans un monde sans bibliothèque (le rendu dessine alors son
                 // bloc). Mêmes cas que `en_modele`, que le test `dessine_si_et_seulement_si_collision` vérifie.
                 _ => {
-                    triangles_bati(*id, b, terrain, &mut aj).map_err(err)?;
+                    triangles_bati(*id, b, assise, terrain, &mut aj).map_err(err)?;
                     continue;
                 }
             };
             let (fiche, modele) = fiche.ok_or_else(|| err(format!("fiche {:?} non chargée", pose.fiche)))?;
-            let pose = Pose::de(pose, fiche, b, terrain);
+            let pose = Pose::de(pose, fiche, b, assise, terrain);
             let source = SourceSol::Batiment(*id);
             if !a_col_fixe(&modele.cols) {
                 // Modèle sans `-col` fixe : le bloc plutôt que rien (on ne traverse pas les murs) ; le rendu dessine
                 // aussi ce bloc, pas le modèle (E-42, `en_modele`). Pas de portes : le bloc est plein.
-                triangles_bati(*id, b, terrain, &mut aj).map_err(err)?;
+                triangles_bati(*id, b, assise, terrain, &mut aj).map_err(err)?;
                 c.modeles_en_bloc.push(*id);
                 continue;
             }
@@ -1027,15 +1212,8 @@ impl Collisions {
             if c.portes.len() + modele.portes.len() > limites.portes {
                 return Err(err(format!("plus de {} portes", limites.portes)));
             }
-            let mut noms = BTreeSet::new();
-            for p in &modele.portes {
-                let cle = if noms.insert(p.noeud.as_str()) {
-                    format!("{id}/{}", p.noeud)
-                } else {
-                    format!("{id}/{}#{}", p.noeud, p.indice)
-                };
-                c.portes.push(pose.porte(p, *id, cle));
-            }
+            let portes_du_batiment = c.portes.len();
+            c.portes.extend(poser_portes(&pose, &modele.portes, *id));
             for col in modele.cols.iter() {
                 // Ouvrants (portes animables ou nommées) : jamais des murs. Les animables ont leur boîte ; les autres
                 // restent traversables (aucun geste ne les ouvre).
@@ -1057,6 +1235,21 @@ impl Collisions {
                     )
                     .map_err(err)?;
                 }
+            }
+            if let Some(a) = assise {
+                let portes = &c.portes[portes_du_batiment..];
+                let couloirs = couloirs.get(id).map_or(&[][..], Vec::as_slice);
+                triangles_fondation(
+                    a,
+                    b.fondation.as_ref(),
+                    portes,
+                    &fiche.portes_exterieures,
+                    couloirs,
+                    terrain,
+                    source,
+                    &mut aj,
+                )
+                .map_err(err)?;
             }
         }
         c.nb_triangles = triangles.len();
@@ -1224,7 +1417,14 @@ impl Collisions {
 
     /// Le terrain est-il percé par une grotte sous `p` ?
     pub(crate) fn troue(&self, terrain: &Relief, p: P2) -> bool {
-        !self.perces.is_empty() && self.perces.contains(&cle_terrain(terrain, p))
+        (!self.perces.is_empty() && self.perces.contains(&cle_terrain(terrain, p)))
+            || (!self.tunnels.is_empty() && self.dans_tunnel(p, terrain.hauteur_maillage(p)))
+    }
+
+    fn dans_tunnel(&self, p: P2, h: f64) -> bool {
+        self.tunnels.iter().any(|([min, max], g)| {
+            p[0] >= min[0] && p[0] <= max[0] && p[1] >= min[1] && p[1] <= max[1] && g.perce(p, h, 0.0)
+        })
     }
 
     /// Premier sol sous `p`, entre `p.y − descente_max` et `p.y` : `(y, normale, source, nature)` ; nature `None`
@@ -1338,6 +1538,9 @@ impl Collisions {
                             continue;
                         }
                         if let Some(t) = intersection(o, d, &s).filter(|t| *t <= t_max) {
+                            if self.dans_tunnel([o[0] + d[0] * t, o[2] + d[2] * t], o[1] + d[1] * t) {
+                                continue;
+                            }
                             meilleur_impact(&mut meilleur, t, u32::MAX, || Impact {
                                 t,
                                 point: [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t],
@@ -1360,6 +1563,7 @@ impl Collisions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fondations::{escaliers, jupe, rampes};
     use mcf_carte::paysage::Grotte;
     use mcf_carte::{Famille, Origine};
 
@@ -1408,6 +1612,7 @@ mod tests {
             affectation: None,
             modele: None,
             decalage_y_m: decalage,
+            fondation: None,
         }
     }
 
@@ -1449,8 +1654,17 @@ mod tests {
             ),
         );
         // Blocs de 32 m (8 échantillons × 4 m) : 4 × 4 blocs, deux cellules de 16 m par côté.
-        let c = Collisions::construire(&t, 32.0, (4, 4), &grottes, &batiments, None, &Limites::default())
-            .expect("index");
+        let c = Collisions::construire(
+            &t,
+            32.0,
+            (4, 4),
+            &grottes,
+            &batiments,
+            &BTreeMap::new(),
+            None,
+            &Limites::default(),
+        )
+        .expect("index");
         (t, c)
     }
 
@@ -1572,14 +1786,35 @@ mod tests {
             triangles_total: 3,
             ..Limites::default()
         };
-        let e = Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, None, &l)
-            .expect_err("plafond");
+        let e = Collisions::construire(
+            &t,
+            32.0,
+            (4, 4),
+            &BTreeMap::new(),
+            &batiments,
+            &BTreeMap::new(),
+            None,
+            &l,
+        )
+        .expect_err("plafond");
         assert!(e.contains("plus de 3 triangles"), "{e}");
         let l = Limites {
             triangles_par_bloc: 2,
             ..Limites::default()
         };
-        assert!(Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, None, &l).is_err());
+        assert!(
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                &batiments,
+                &BTreeMap::new(),
+                None,
+                &l
+            )
+            .is_err()
+        );
     }
 
     /// FNV-1a 64 bits : suffit pour comparer deux plateformes (pas de sécurité ici).
@@ -1711,6 +1946,7 @@ mod tests {
             profondeur_m: 10.0,
             hauteur_m: 3.0,
             centre_m: centre,
+            portes_exterieures: Vec::new(),
         }
     }
 
@@ -1772,6 +2008,7 @@ mod tests {
             (4, 4),
             &BTreeMap::new(),
             &batiments_modeles(),
+            &BTreeMap::new(),
             Some(&modeles_test()),
             &Limites::default(),
         )
@@ -1872,6 +2109,7 @@ mod tests {
                 (4, 4),
                 &BTreeMap::new(),
                 &batiments,
+                &BTreeMap::new(),
                 modeles,
                 &Limites::default(),
             )
@@ -1919,6 +2157,380 @@ mod tests {
         assert!((i.t - 3.0).abs() < 1e-9, "{i:?}");
     }
 
+    /// F2 c : un bâtiment avec fondation est posé au `y0` de son assise, pas sur le terrain final ; un bâtiment
+    /// modélisé reçoit en plus la jupe du rendu ([`jupe`]), parois vers l'extérieur.
+    #[test]
+    fn fondation_y0_de_l_assise_et_jupe() {
+        let t = terrain();
+        let batiments = batiments_modeles();
+        let modeles = modeles_test();
+        let b = &batiments[&Id(20)];
+        // Dalle 2 m au-dessus de la pose sans fondation : la jupe descend partout jusque sous le terrain.
+        let y0 = t.hauteur(b.centre()) + b.decalage_y_m + 2.0;
+        let assise = Assise {
+            y0,
+            empreinte: b.empreinte.clone(),
+        };
+        let attendue = jupe(&assise.empreinte, y0, |p| t.hauteur(p)).expect("jupe");
+        assert!(attendue.triangles() > 0);
+        let assises = BTreeMap::from([(Id(20), assise)]);
+        let construire = |m: Option<&Modeles>, a: &BTreeMap<Id, Assise>| {
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                &batiments,
+                a,
+                m,
+                &Limites::default(),
+            )
+            .expect("index")
+        };
+        let (sans, avec) = (
+            construire(Some(&modeles), &BTreeMap::new()),
+            construire(Some(&modeles), &assises),
+        );
+        assert_eq!(avec.nb_triangles(), sans.nb_triangles() + attendue.triangles());
+        // Paroi de la jupe trouvée de côté, 1 m sous la dalle, à 5 cm hors de l'empreinte (x = 23 − 0,05 = 22,95).
+        let i = avec
+            .rayon(&t, [20.0, y0 - 1.0, -32.0], [1.0, 0.0, 0.0], 10.0, Roles::PAROI)
+            .expect("jupe");
+        assert_eq!(i.source, SourceSol::Batiment(Id(20)));
+        assert!((i.t - 2.95).abs() < 1e-4, "{i:?}");
+        // Sans bibliothèque : bloc plein, toit à y0 + hauteur (pas sur le terrain), sans jupe.
+        let bloc = construire(None, &assises);
+        let (y, _, s, _) = bloc.sol_sous(&t, [28.0, 100.0, -32.0], 200.0).expect("toit");
+        assert_eq!(s, SourceSol::Batiment(Id(20)));
+        assert!((y - (y0 + b.hauteur())).abs() < 1e-9, "{y}");
+        assert_eq!(
+            bloc.nb_triangles(),
+            construire(None, &BTreeMap::new()).nb_triangles()
+        );
+    }
+
+    /// F5 : un bâtiment modélisé avec un talus reçoit le talus du rendu ([`socle`]) à la place de la jupe, triangles
+    /// tournés vers l'extérieur (le rayon horizontal touche la face inclinée avant l'endroit de la jupe).
+    #[test]
+    fn fondation_talus_comme_le_rendu() {
+        let t = terrain();
+        let mut batiments = batiments_modeles();
+        let modeles = modeles_test();
+        let b = batiments.get_mut(&Id(20)).expect("bâtiment");
+        let talus = mcf_carte::Fondation {
+            genre: mcf_carte::GenreFondation::Talus,
+            pente_deg: Some(45.0),
+            escaliers: false,
+            rampes: false,
+        };
+        b.fondation = Some(talus);
+        let y0 = t.hauteur(b.centre()) + b.decalage_y_m + 2.0;
+        let assise = Assise {
+            y0,
+            empreinte: b.empreinte.clone(),
+        };
+        let attendu = socle(&assise.empreinte, y0, Some(&talus), |p| t.hauteur(p), &[]).expect("talus");
+        assert!(attendu.triangles() > 0);
+        assert_ne!(
+            Some(attendu.clone()),
+            jupe(&assise.empreinte, y0, |p| t.hauteur(p))
+        );
+        let assises = BTreeMap::from([(Id(20), assise)]);
+        let construire = |a: &BTreeMap<Id, Assise>| {
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                &batiments,
+                a,
+                Some(&modeles),
+                &Limites::default(),
+            )
+            .expect("index")
+        };
+        let (sans, avec) = (construire(&BTreeMap::new()), construire(&assises));
+        assert_eq!(avec.nb_triangles(), sans.nb_triangles() + attendu.triangles());
+        // 0,5 m sous la dalle, la face inclinée à 45° (rôle sol : pente sous 50°) est à 0,5 m hors du contour :
+        // x = 23 − 0,05 − 0,5 = 22,45.
+        let i = avec
+            .rayon(&t, [20.0, y0 - 0.5, -32.0], [1.0, 0.0, 0.0], 10.0, Roles::TOUS)
+            .expect("talus");
+        assert_eq!(i.source, SourceSol::Batiment(Id(20)));
+        assert!((i.t - 2.45).abs() < 1e-3, "{i:?}");
+    }
+
+    /// F3 : un bâtiment modélisé avec fondation (escaliers demandés) reçoit l'escalier du rendu ([`escaliers`])
+    /// devant sa porte en façade ; `escaliers: false` le retire.
+    #[test]
+    fn fondation_escalier_devant_la_porte() {
+        let t = terrain();
+        let mut batiments = batiments_modeles();
+        let modeles = modeles_test();
+        let b = batiments.get_mut(&Id(20)).expect("bâtiment");
+        b.fondation = Some(mcf_carte::Fondation::JUPE);
+        // Dalle 2 m au-dessus de la pose sans fondation : le seuil de la porte est 2 m au-dessus du terrain.
+        let y0 = t.hauteur(b.centre()) + b.decalage_y_m + 2.0;
+        let assise = Assise {
+            y0,
+            empreinte: b.empreinte.clone(),
+        };
+        let jupe_seule = jupe(&assise.empreinte, y0, |p| t.hauteur(p)).expect("jupe");
+        let assises = BTreeMap::from([(Id(20), assise.clone())]);
+        let construire = |batiments: &BTreeMap<Id, Batiment>, a: &BTreeMap<Id, Assise>| {
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                batiments,
+                a,
+                Some(&modeles),
+                &Limites::default(),
+            )
+            .expect("index")
+        };
+        let sans = construire(&batiments, &BTreeMap::new());
+        let avec = construire(&batiments, &assises);
+        let portes: Vec<&PorteCollision> = avec.portes().iter().filter(|p| p.batiment == Id(20)).collect();
+        assert_eq!(portes.len(), 1);
+        // L'éditeur obtient les mêmes portes sans construire de monde (F3 b).
+        let b = &batiments[&Id(20)];
+        let (fiche, modele) = modeles
+            .fiche(&b.modele.as_ref().expect("modèle").fiche)
+            .expect("fiche");
+        let posees = portes_posees(Id(20), b, fiche, &modele.portes, Some(&assise), &t);
+        assert_eq!(posees.iter().collect::<Vec<_>>(), portes);
+        let e = escaliers(&assise.empreinte, y0, portes, |p| t.hauteur(p)).expect("escaliers");
+        assert_eq!(e.marches.len(), 1, "un escalier devant la porte");
+        assert!(
+            (2..=crate::fondations::MARCHES_MAX).contains(&e.marches[0]),
+            "{:?}",
+            e.marches
+        );
+        assert_eq!(
+            avec.nb_triangles(),
+            sans.nb_triangles() + jupe_seule.triangles() + e.maillage.triangles()
+        );
+        // Escaliers refusés dans la fondation : la jupe seule.
+        let b = batiments.get_mut(&Id(20)).expect("bâtiment");
+        b.fondation = Some(mcf_carte::Fondation {
+            escaliers: false,
+            ..mcf_carte::Fondation::JUPE
+        });
+        let sans_escalier = construire(&batiments, &assises);
+        assert_eq!(
+            sans_escalier.nb_triangles(),
+            sans.nb_triangles() + jupe_seule.triangles()
+        );
+    }
+
+    /// F5 b : un bâtiment modélisé avec un talus et des escaliers reçoit le talus du rendu entaillé sous l'escalier
+    /// ([`socle`] avec les passages de [`escaliers`]), puis l'escalier : mêmes triangles que le rendu.
+    #[test]
+    fn fondation_talus_entaille_sous_l_escalier() {
+        let t = terrain();
+        let mut batiments = batiments_modeles();
+        let modeles = modeles_test();
+        let b = batiments.get_mut(&Id(20)).expect("bâtiment");
+        let talus = mcf_carte::Fondation {
+            genre: mcf_carte::GenreFondation::Talus,
+            pente_deg: Some(45.0),
+            escaliers: true,
+            rampes: false,
+        };
+        b.fondation = Some(talus);
+        let y0 = t.hauteur(b.centre()) + b.decalage_y_m + 2.0;
+        let assise = Assise {
+            y0,
+            empreinte: b.empreinte.clone(),
+        };
+        let assises = BTreeMap::from([(Id(20), assise.clone())]);
+        let construire = |a: &BTreeMap<Id, Assise>| {
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                &batiments,
+                a,
+                Some(&modeles),
+                &Limites::default(),
+            )
+            .expect("index")
+        };
+        let sans = construire(&BTreeMap::new());
+        let avec = construire(&assises);
+        let portes: Vec<&PorteCollision> = avec.portes().iter().filter(|p| p.batiment == Id(20)).collect();
+        assert_eq!(portes.len(), 1);
+        let e =
+            escaliers(&assise.empreinte, y0, portes.iter().copied(), |p| t.hauteur(p)).expect("escaliers");
+        assert_eq!(e.passages.len(), 1, "un passage par escalier");
+        let entier = socle(&assise.empreinte, y0, Some(&talus), |p| t.hauteur(p), &[]).expect("talus");
+        let entaille =
+            socle(&assise.empreinte, y0, Some(&talus), |p| t.hauteur(p), &e.passages).expect("talus");
+        assert_ne!(entaille, entier, "talus entaillé sous l'escalier");
+        assert_eq!(
+            avec.nb_triangles(),
+            sans.nb_triangles() + entaille.triangles() + e.maillage.triangles()
+        );
+    }
+
+    /// F4 : la porte de « piece » devenue volet roulant reçoit la rampe du rendu ([`rampes`]), pas d'escalier ;
+    /// `rampes: false` la retire.
+    #[test]
+    fn fondation_rampe_devant_le_garage() {
+        let t = terrain();
+        let mut batiments = batiments_modeles();
+        let (f, m) = modeles_test().fiche("piece").expect("fiche").clone();
+        let mut m = (*m).clone();
+        m.portes[0].mouvement = MouvementGlb::Enroulement {
+            axe: [1.0, 0.0, 0.0],
+            echelle: 0.1,
+        };
+        let modeles = Modeles::depuis(BTreeMap::from([("piece".to_string(), (f, Arc::new(m)))]));
+        batiments.retain(|id, _| *id == Id(20));
+        let b = batiments.get_mut(&Id(20)).expect("bâtiment");
+        b.fondation = Some(mcf_carte::Fondation::JUPE);
+        // Dalle 2 m au-dessus de la pose sans fondation : seuil du garage au-dessus du terrain (côté aval).
+        let y0 = t.hauteur(b.centre()) + b.decalage_y_m + 2.0;
+        let assise = Assise {
+            y0,
+            empreinte: b.empreinte.clone(),
+        };
+        let jupe_seule = jupe(&assise.empreinte, y0, |p| t.hauteur(p)).expect("jupe");
+        let assises = BTreeMap::from([(Id(20), assise.clone())]);
+        let construire = |batiments: &BTreeMap<Id, Batiment>, a: &BTreeMap<Id, Assise>| {
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                batiments,
+                a,
+                Some(&modeles),
+                &Limites::default(),
+            )
+            .expect("index")
+        };
+        let sans = construire(&batiments, &BTreeMap::new());
+        let avec = construire(&batiments, &assises);
+        let portes: Vec<&PorteCollision> = avec.portes().iter().filter(|p| p.batiment == Id(20)).collect();
+        assert_eq!(portes.len(), 1);
+        assert!(crate::fondations::porte_de_garage(portes[0]));
+        let e =
+            escaliers(&assise.empreinte, y0, portes.iter().copied(), |p| t.hauteur(p)).expect("escaliers");
+        assert!(e.marches.is_empty(), "un garage n'a pas d'escalier");
+        let r = rampes(
+            &assise.empreinte,
+            y0,
+            portes.iter().copied(),
+            |p| t.hauteur(p),
+            &[],
+        )
+        .expect("rampes");
+        assert_eq!(r.rampes.len(), 1, "une rampe devant le garage");
+        assert!(!r.rampes[0].amont && r.maillage.triangles() > 0, "{:?}", r.rampes);
+        assert_eq!(
+            avec.nb_triangles(),
+            sans.nb_triangles() + jupe_seule.triangles() + r.maillage.triangles()
+        );
+        // Rampes refusées dans la fondation : la jupe seule.
+        let b = batiments.get_mut(&Id(20)).expect("bâtiment");
+        b.fondation = Some(mcf_carte::Fondation {
+            rampes: false,
+            ..mcf_carte::Fondation::JUPE
+        });
+        let sans_rampe = construire(&batiments, &assises);
+        assert_eq!(
+            sans_rampe.nb_triangles(),
+            sans.nb_triangles() + jupe_seule.triangles()
+        );
+    }
+
+    /// F4 b : garage côté amont. Les couloirs viennent du relief source (même pose que les collisions) ; le terrain
+    /// final creusé, la rampe amont est rangée dans l'index comme le rendu la dessine (même géométrie). Sans couloir :
+    /// rien ; `rampes: false` : aucun couloir.
+    #[test]
+    fn fondation_rampe_amont_creusee() {
+        let t = terrain();
+        let mut batiments = batiments_modeles();
+        let (f, m) = modeles_test().fiche("piece").expect("fiche").clone();
+        let mut m = (*m).clone();
+        m.portes[0].mouvement = MouvementGlb::Enroulement {
+            axe: [1.0, 0.0, 0.0],
+            echelle: 0.1,
+        };
+        let modeles = Modeles::depuis(BTreeMap::from([("piece".to_string(), (f, Arc::new(m)))]));
+        batiments.retain(|id, _| *id == Id(20));
+        let b = batiments.get_mut(&Id(20)).expect("bâtiment");
+        b.fondation = Some(mcf_carte::Fondation::JUPE);
+        // Dalle 2,5 m sous la pose sans fondation : seuil du garage sous le terrain (côté amont), bosses comprises.
+        let y0 = t.hauteur(b.centre()) + b.decalage_y_m - 2.5;
+        let assise = Assise {
+            y0,
+            empreinte: b.empreinte.clone(),
+        };
+        let assises = BTreeMap::from([(Id(20), assise.clone())]);
+        let couloirs = couloirs_batiments(&batiments, &assises, &modeles, &t);
+        assert_eq!(couloirs.len(), 1, "un couloir pour le garage");
+        assert_eq!(couloirs[&Id(20)].len(), 1);
+        // Terrain final : relief source creusé par le couloir (comme `Carte::derive`).
+        let mut tf = t.clone();
+        mcf_carte::fondations::creuser_deblais(&mut tf, &BTreeMap::new(), &couloirs, None);
+        assert!(tf.h.iter().zip(&t.h).any(|(a, b)| a < b), "couloir creusé");
+        let construire = |couloirs: &BTreeMap<Id, Vec<CouloirRampe>>| {
+            Collisions::construire_avec_couloirs(
+                &tf,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                &batiments,
+                &assises,
+                couloirs,
+                Some(&modeles),
+                &Limites::default(),
+            )
+            .expect("index")
+        };
+        let sans = construire(&BTreeMap::new());
+        let avec = construire(&couloirs);
+        let portes: Vec<&PorteCollision> = avec.portes().iter().filter(|p| p.batiment == Id(20)).collect();
+        let r = rampes(
+            &assise.empreinte,
+            y0,
+            portes.iter().copied(),
+            |p| tf.hauteur(p),
+            &couloirs[&Id(20)],
+        )
+        .expect("rampes");
+        assert_eq!(r.rampes.len(), 1);
+        assert!(r.rampes[0].amont && r.rampes[0].creusee, "{:?}", r.rampes);
+        assert!(r.maillage.triangles() > 0);
+        let r_sans = rampes(
+            &assise.empreinte,
+            y0,
+            portes.iter().copied(),
+            |p| tf.hauteur(p),
+            &[],
+        )
+        .expect("rampes");
+        assert_eq!(
+            avec.nb_triangles(),
+            sans.nb_triangles() - r_sans.maillage.triangles() + r.maillage.triangles(),
+            "collisions = rendu"
+        );
+        // Rampes refusées dans la fondation : aucun couloir.
+        let mut sans_rampes = batiments.clone();
+        sans_rampes.get_mut(&Id(20)).expect("bâtiment").fondation = Some(mcf_carte::Fondation {
+            rampes: false,
+            ..mcf_carte::Fondation::JUPE
+        });
+        assert!(couloirs_batiments(&sans_rampes, &assises, &modeles, &t).is_empty());
+        // Sans assise : aucun couloir.
+        assert!(couloirs_batiments(&batiments, &BTreeMap::new(), &modeles, &t).is_empty());
+    }
+
     /// E-42 : une fiche dont le modèle n'a aucun `-col` est un bloc plein (dessiné et rangé dans l'index) ; une fiche
     /// avec un `-col` fixe garde son modèle.
     #[test]
@@ -1956,6 +2568,7 @@ mod tests {
             (4, 4),
             &BTreeMap::new(),
             &batiments,
+            &BTreeMap::new(),
             Some(&modeles),
             &Limites::default(),
         )
@@ -2074,7 +2687,16 @@ mod tests {
         let mut batiments = BTreeMap::new();
         batiments.insert(Id(1), modelise(carre(5.0, 5.0), "p", 0.0));
         let construire = |l: &Limites| {
-            Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, Some(&modeles), l)
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                &batiments,
+                &BTreeMap::new(),
+                Some(&modeles),
+                l,
+            )
         };
         let l = Limites {
             triangles_total: 10,
@@ -2098,7 +2720,17 @@ mod tests {
         let vide = Modeles::default();
         let l = Limites::default();
         assert!(
-            Collisions::construire(&t, 32.0, (4, 4), &BTreeMap::new(), &batiments, Some(&vide), &l).is_err()
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                &batiments,
+                &BTreeMap::new(),
+                Some(&vide),
+                &l
+            )
+            .is_err()
         );
     }
 

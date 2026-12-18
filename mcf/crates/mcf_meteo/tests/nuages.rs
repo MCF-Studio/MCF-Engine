@@ -1,11 +1,13 @@
 //! Tests de la partie CPU des nuages volumétriques : dérive bouclée, paramètres envoyés au GPU, soleil, taille de
 //! la marche. Le rendu lui-même est vérifié par captures (voir `mcf/docs/meteo.md`).
+// `perspective_infinite_reverse_rh` (glam, déprécié) : même matrice que la caméra de Bevy, gardée pour la référence f64.
+#![allow(deprecated)]
 #![cfg(feature = "rendu")]
 
 use bevy::prelude::*;
 use mcf_meteo::nuages::{
     BOUCLE_DECALAGE_M, BOUCLE_TEMPS_S, DeriveNuages, PERIODE_CARTE_M, SoleilNuages, calculer_params,
-    decalage_reprojection, taille_marche,
+    decalage_reprojection, facteur_horizon, taille_marche, teinte_soleil_bas,
 };
 use mcf_meteo::{EtatMeteo, PresetMeteo, ReglagesNuages};
 
@@ -98,6 +100,63 @@ fn soleil_depuis_une_lumiere_directionnelle() {
         s.direction
     );
     assert_eq!(s.eclairement, 1234.0);
+}
+
+/// E6-3 : un soleil couché n'éclaire plus les nuages (avant : nuages blancs sur un ciel de nuit noir).
+#[test]
+fn soleil_couche_n_eclaire_plus_les_nuages() {
+    let vers = |deg: f32| {
+        let r = deg.to_radians();
+        Vec3::new(bevy::math::ops::cos(r), bevy::math::ops::sin(r), 0.0)
+    };
+    assert_eq!(facteur_horizon(vers(1.0)), 1.0);
+    assert_eq!(facteur_horizon(vers(45.0)), 1.0);
+    assert_eq!(facteur_horizon(vers(-6.0)), 0.0);
+    assert_eq!(facteur_horizon(vers(-30.0)), 0.0);
+    // Décroissant et sans saut entre +1° et −6°.
+    let mut avant = 1.0;
+    for k in 0..=70 {
+        let f = facteur_horizon(vers(1.0 - k as f32 * 0.1));
+        assert!(f <= avant + 1e-6 && avant - f < 0.05, "{k} : {avant} → {f}");
+        avant = f;
+    }
+    assert_eq!(facteur_horizon(Vec3::ZERO), 0.0);
+    assert_eq!(facteur_horizon(Vec3::NAN), 0.0);
+    // Par la lumière : soleil de 130 000 lux à −20°, éteint.
+    let t = GlobalTransform::from(Transform::IDENTITY.looking_to(-vers(-20.0), Vec3::Y));
+    let l = DirectionalLight {
+        illuminance: 130_000.0,
+        ..default()
+    };
+    assert_eq!(SoleilNuages::depuis_lumiere(&l, &t).eclairement, 0.0);
+}
+
+/// N4 : nuages orangés au coucher (le ciel de Bevy ne filtre pas leur lumière), blancs en plein jour.
+#[test]
+fn nuages_dores_au_coucher() {
+    let vers = |deg: f32| {
+        let r = deg.to_radians();
+        Vec3::new(bevy::math::ops::cos(r), bevy::math::ops::sin(r), 0.0)
+    };
+    assert!(teinte_soleil_bas(vers(45.0)).abs_diff_eq(Vec3::ONE, 1e-5));
+    let bas = teinte_soleil_bas(vers(1.0));
+    assert!(bas.x > 0.99 && bas.y < 0.3 && bas.z < bas.y, "{bas}");
+    // Sans saut, de plus en plus blanc en montant.
+    let mut avant = teinte_soleil_bas(vers(-5.0));
+    for k in 0..=400 {
+        let t = teinte_soleil_bas(vers(-5.0 + k as f32 * 0.1));
+        assert!(
+            t.y >= avant.y - 1e-6 && t.y - avant.y < 0.02,
+            "{k} : {avant} → {t}"
+        );
+        avant = t;
+    }
+    assert_eq!(teinte_soleil_bas(Vec3::ZERO), Vec3::ONE);
+    assert_eq!(teinte_soleil_bas(Vec3::NAN), Vec3::ONE);
+    // Par la lumière : soleil blanc à 2°, couleur filtrée.
+    let t = GlobalTransform::from(Transform::IDENTITY.looking_to(-vers(2.0), Vec3::Y));
+    let s = SoleilNuages::depuis_lumiere(&DirectionalLight::default(), &t);
+    assert!(s.couleur.z < 0.2 * s.couleur.x, "{}", s.couleur);
 }
 
 #[test]
@@ -236,4 +295,80 @@ fn msaa_garde_sur_la_camera_des_nuages() {
             .depth_texture_usages,
     );
     assert!(usages.contains(bevy::render::render_resource::TextureUsages::TEXTURE_BINDING));
+}
+
+/// C-2026-12-16-R3 : la direction d'un rayon des nuages se calcule dans le repère de la vue, jamais par
+/// `world_from_clip` moins la position de la caméra. Le point du plan proche est à 0,1 m de la caméra : à 11 km de
+/// l'origine du monde, un `f32` n'a plus la précision pour cette différence (nuages en pavés qui tremblaient dès que
+/// la caméra bougeait). Mêmes formules que `direction_monde` de `nuages_marche.wesl` et de
+/// `nuages_reconstruction.wesl`, comparées à une référence en `f64`.
+#[test]
+fn direction_des_rayons_precise_loin_de_l_origine() {
+    use bevy::math::{DMat4, DQuat, DVec4};
+    use std::f64::consts::FRAC_PI_4;
+
+    // Garde sur les shaders eux-mêmes : plus aucun passage par la matrice monde ← clip.
+    for (nom, source) in [
+        ("nuages_marche.wesl", include_str!("../src/nuages_marche.wesl")),
+        (
+            "nuages_reconstruction.wesl",
+            include_str!("../src/nuages_reconstruction.wesl"),
+        ),
+    ] {
+        assert!(
+            !source.contains("view.world_from_clip"),
+            "{nom} : direction à calculer dans le repère de la vue (`direction_monde`)"
+        );
+        assert!(source.contains("fn direction_monde"), "{nom}");
+    }
+
+    // Caméra du jeu à l'endroit des captures : 11 km de l'origine, plan proche 0,1 m, focale par défaut, cible des
+    // nuages en demi résolution.
+    let position = Vec3::new(-11_110.0, 30.0, 8_349.0);
+    let (lacet, tangage) = (20.0_f32.to_radians(), 12.0_f32.to_radians());
+    let (largeur, hauteur) = (808.0_f32, 470.0_f32);
+    let rotation = Quat::from_euler(EulerRot::YXZ, lacet, tangage, 0.0);
+    let clip_from_view =
+        Mat4::perspective_infinite_reverse_rh(std::f32::consts::FRAC_PI_4, largeur / hauteur, 0.1);
+    let world_from_view = Mat4::from_rotation_translation(rotation, position);
+    let view_from_clip = clip_from_view.inverse();
+    let world_from_clip = world_from_view * view_from_clip;
+
+    let rotation_f64 = DQuat::from_euler(EulerRot::YXZ, f64::from(lacet), f64::from(tangage), 0.0);
+    let view_from_clip_f64 =
+        DMat4::perspective_infinite_reverse_rh(FRAC_PI_4, f64::from(largeur) / f64::from(hauteur), 0.1)
+            .inverse();
+    let angle_pixel = FRAC_PI_4 / f64::from(hauteur);
+
+    let (mut pire_ancien, mut pire_nouveau) = (0.0_f64, 0.0_f64);
+    for x in (0..808).step_by(7) {
+        for y in (0..470).step_by(11) {
+            let ndc = Vec2::new(
+                (x as f32 + 0.5) / largeur * 2.0 - 1.0,
+                1.0 - (y as f32 + 0.5) / hauteur * 2.0,
+            );
+            let clip = Vec4::new(ndc.x, ndc.y, 1.0, 1.0);
+            // Ancien calcul : point du plan proche dans le monde, moins la position de la caméra.
+            let monde = world_from_clip * clip;
+            let ancien = (monde.truncate() / monde.w - position).normalize();
+            // Calcul des shaders : direction dans la vue, tournée par la rotation seule.
+            let vue = view_from_clip * clip;
+            let nouveau =
+                (Mat3::from_mat4(world_from_view) * (vue.truncate() / vue.w).normalize()).normalize();
+
+            let vue_f64 = view_from_clip_f64 * DVec4::new(f64::from(ndc.x), f64::from(ndc.y), 1.0, 1.0);
+            let reference = (rotation_f64 * (vue_f64.truncate() / vue_f64.w)).normalize();
+            pire_ancien = pire_ancien.max(reference.angle_between(ancien.as_dvec3()) / angle_pixel);
+            pire_nouveau = pire_nouveau.max(reference.angle_between(nouveau.as_dvec3()) / angle_pixel);
+        }
+    }
+    assert!(
+        pire_nouveau < 0.01,
+        "direction dans le repère de la vue : {pire_nouveau} pixel d'écart au pire"
+    );
+    // Le défaut corrigé, pour mémoire : plus d'un pixel d'écart avec l'ancien calcul à cet endroit de la carte.
+    assert!(
+        pire_ancien > 1.0,
+        "ancien calcul : {pire_ancien} pixel d'écart au pire (attendu : plusieurs pixels)"
+    );
 }

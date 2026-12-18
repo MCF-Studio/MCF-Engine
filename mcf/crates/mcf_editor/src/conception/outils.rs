@@ -17,6 +17,7 @@ use mcf_geo::{P2, polygone};
 use super::{
     COUCHE_3D, COUCHE_PLAN, CibleGlisse, Disposition, Edition, Etape, FACTEUR_FIN, Glisse, Outil, Projet,
     SEUIL_GLISSER_PX, Selection, ZoneVues,
+    calques::{Calques, Categorie, Filtre},
     camera::{Vue, vue_sous},
 };
 
@@ -490,6 +491,11 @@ pub fn terminer(projet: &mut Projet, edition: &mut Edition, sans_accroche: bool)
             edition.points = points;
             projet.echec("Il manque des points (route, ligne, rivière, grotte : 2, zone : 3).");
         }
+        // Mesure : rien n'est écrit ; les points restent affichés, figés.
+        Outil::Mesurer => {
+            edition.mesure_figee = points.len() >= 2;
+            edition.points = points;
+        }
         _ => {}
     }
 }
@@ -507,10 +513,12 @@ fn souris(
     mut orbite: ResMut<super::camera::Orbite>,
     catalogue: Res<super::modeles::Catalogue>,
     biblio: Res<super::bibliotheque::Catalogue>,
+    calques: Res<Calques>,
     // Vue où le glisser en cours a commencé (`Some(None)` : hors des vues).
     mut vue_glisse: Local<Option<Option<Vue>>>,
     // Glisser en cours : curseur à l'écran et point visé au sol à l'image précédente, tels quels (mouvement fin).
     mut brut: Local<(Option<Vec2>, Option<P2>)>,
+    mut index: ResMut<super::accroche::IndexAccroche>,
 ) {
     // À bord, les clics règlent la promenade, pas le document de carte sous la mer.
     if edition.promenade && edition.navigation {
@@ -532,6 +540,44 @@ fn souris(
         _ => None,
     };
     edition.vue_curseur = edition.curseur.and(vue);
+    // Aimant géométrique (S2 a) : point visé sous le curseur, pour les outils de tracé et le glisser d'un point.
+    edition.aimant_vise = None;
+    let px_aimant = edition.aimant.tolerance_geo_px(alt);
+    if aimante(&edition)
+        && px_aimant > 0.0
+        && let (Some((p, _)), Some((_, cam, gt)), Some(c)) = (edition.curseur, camera, curseur)
+    {
+        let debut = std::time::Instant::now();
+        index.suivre(&projet.carte);
+        let tolerance = marge_px_m(&mut projet, p, Some((cam, gt, c)), px_aimant);
+        let mut segments =
+            index.segments_autour(p, tolerance, |cat| vue.is_none_or(|v| calques.visible(cat, v)));
+        // Un point glissé n'est pas attiré par sa propre place de départ (ni par les bords qui le touchent).
+        if let Some(g) = edition.glisse {
+            segments.retain(|s| s[0] != g.depart && s[1] != g.depart);
+        }
+        edition.aimant_vise = super::accroche::accrocher(p, &segments, tolerance).map(|a| (a, tolerance));
+        index.noter(debut.elapsed(), segments.len());
+    }
+    // Point du tronçon sélectionné sous le curseur : surligné par `dessiner`, pris au clic par `selectionner`.
+    let troncon = match edition.selection {
+        Selection::Troncon(id) => Some(id),
+        _ => None,
+    };
+    edition.poignee_survolee = match (troncon, camera, curseur) {
+        (Some(id), Some((_, cam, gt)), Some(c)) => {
+            let carte = &mut projet.carte;
+            let controle = carte
+                .reseau
+                .troncons
+                .get(&id)
+                .filter(|t| !t.verrou)
+                .and_then(|t| carte.reseau.controle(t))
+                .map(|(pts, _)| pts);
+            controle.and_then(|pts| poignee_sous_curseur(&pts, &carte.derive().terrain, cam, gt, c))
+        }
+        _ => None,
+    };
     // Coup de pinceau en 3D : on vise le plan horizontal pris au début du geste.
     let pinceau = matches!(edition.outil, Outil::Pinceau(_)) && boutons.pressed(MouseButton::Left);
     match (pinceau, edition.plan_pinceau, curseur, camera) {
@@ -570,7 +616,15 @@ fn souris(
                 let cam = origine
                     .and_then(|v| cameras.iter().find(|(x, ..)| **x == v))
                     .map(|(_, cam, gt)| (cam, gt));
-                fin_rectangle(&mut projet, &mut edition, g, ajouter, cam);
+                let filtre = calques.filtre(origine);
+                let geste = if g.ecran[0].distance(g.ecran[1]) >= SEUIL_RECTANGLE_PX {
+                    "rectangle"
+                } else {
+                    "clic au sol"
+                };
+                let debut = std::time::Instant::now();
+                fin_rectangle(&mut projet, &mut edition, g, ajouter, cam, filtre);
+                journal_selection(geste, debut, &projet, &edition);
                 return;
             }
             appliquer_glisse(&mut projet, &edition, g, alt);
@@ -582,8 +636,42 @@ fn souris(
         // position d'écran vise un autre point (et la caméra 3D qui bouge le déplacerait tout seul).
         let origine = *vue_glisse.get_or_insert(vue);
         if vue.is_some() && vue == origine {
-            let point = edition.curseur.map(|(p, _)| p);
+            let point = edition
+                .aimant_vise
+                .map(|(a, _)| a.point)
+                .or(edition.curseur.map(|(p, _)| p));
             suivre_curseur(&mut g, &mut brut, curseur, point, maj);
+            // Aimant géométrique du déplacement (S2 b) : un sommet de l'empreinte (ou la position d'un objet) va sur
+            // une cible proche ; sinon les crans habituels.
+            g.accroche = None;
+            let px_aimant = edition.aimant.tolerance_geo_px(alt);
+            if let (Some(axe), true, Some((_, cam, gt)), Some(c)) =
+                (axe_accroche(&g), g.bouge && px_aimant > 0.0, camera, curseur)
+            {
+                let points = points_deplaces(&projet.carte, &edition.selection);
+                if !points.is_empty() && points.len() <= MAX_POINTS_ACCROCHE {
+                    let debut = std::time::Instant::now();
+                    index.suivre(&projet.carte);
+                    let tolerance = marge_px_m(&mut projet, g.actuel, Some((cam, gt, c)), px_aimant);
+                    let brut_m = [g.actuel[0] - g.depart[0], g.actuel[1] - g.depart[1]];
+                    let mut segments = Vec::new();
+                    for v in &points {
+                        segments.extend(index.segments_autour(
+                            [v[0] + brut_m[0], v[1] + brut_m[1]],
+                            tolerance,
+                            |cat| origine.is_none_or(|o| calques.visible(cat, o)),
+                        ));
+                    }
+                    // Les bords de la sélection elle-même n'attirent pas (ils bougent avec elle).
+                    let propres: std::collections::HashSet<[u64; 2]> =
+                        points.iter().map(|q| [q[0].to_bits(), q[1].to_bits()]).collect();
+                    let a_soi = |q: &P2| propres.contains(&[q[0].to_bits(), q[1].to_bits()]);
+                    segments.retain(|s| !a_soi(&s[0]) && !a_soi(&s[1]));
+                    g.accroche =
+                        super::accroche::deplacement_accroche(&points, brut_m, &segments, tolerance, axe);
+                    index.noter(debut.elapsed(), segments.len());
+                }
+            }
             edition.glisse = Some(g);
         }
         return;
@@ -606,6 +694,8 @@ fn souris(
         projet.info(format!("Caméra 3D sur ({:.0} ; {:.0}).", p[0], p[1]));
     }
     let appui = boutons.just_pressed(MouseButton::Left);
+    // Mesure S1 c : le temps du clic compte le rayon vers le bâti et `selectionner`.
+    let debut = std::time::Instant::now();
     // Bâtiment visé au clic : en 3D, le rayon touche d'abord les murs et les toits, pas le sol derrière.
     let bat = if appui {
         batiment_sous_curseur(&mut projet.carte, p, h, vue, camera, curseur)
@@ -617,9 +707,13 @@ fn souris(
         edition.disposition = Disposition::Partagee;
         return;
     }
-    // Gizmo de la sélection (bâtiments, objets) : il passe avant tout autre clic.
+    // Calques : seules les catégories visibles dans la vue du clic et sans cadenas se sélectionnent.
+    let filtre = calques.filtre(vue);
+    // Gizmo de la sélection (bâtiments, objets) : il passe avant tout autre clic. Pas sur une catégorie verrouillée ou
+    // cachée dans cette vue (on ne déplace pas ce qu'on ne voit pas).
     if appui
         && super::gizmo::actif(&edition)
+        && Categorie::de(&edition.selection).is_none_or(|c| filtre.ok(c))
         && let (Some((v, cam, gt)), Some(c)) = (camera, curseur)
         && let Some(saisie) =
             super::gizmo::poignee_sous(*v, cam, gt, c, &mut projet, &edition.selection.clone())
@@ -630,13 +724,15 @@ fn souris(
     // Maj+clic : sélectionner depuis n'importe quel outil.
     let viseur = camera.zip(curseur).map(|((_, cam, gt), c)| (cam, gt, c));
     if appui && maj && edition.outil != Outil::Selection {
-        selectionner(&mut projet, &mut edition, p, bat, viseur, false);
+        selectionner(&mut projet, &mut edition, p, bat, viseur, false, filtre);
+        journal_selection("clic", debut, &projet, &edition);
         return;
     }
     match edition.outil {
         Outil::Selection => {
             if appui {
-                selectionner(&mut projet, &mut edition, p, bat, viseur, ctrl);
+                selectionner(&mut projet, &mut edition, p, bat, viseur, ctrl, filtre);
+                journal_selection("clic", debut, &projet, &edition);
             }
         }
         Outil::Marqueur => {
@@ -673,15 +769,40 @@ fn souris(
         | Outil::Riviere
         | Outil::Grotte => {
             if appui {
-                // Double-clic (même point) : termine.
+                // Double-clic (même point) : termine. Comparé au point brut, pas au point accroché (une accroche sur le
+                // point précédent ne termine pas le tracé par surprise).
+                let q = edition.aimant_vise.map_or(p, |(a, _)| a.point);
                 if edition
                     .points
                     .last()
-                    .is_some_and(|q| mcf_geo::distance(*q, p) < 0.75)
+                    .is_some_and(|d| mcf_geo::distance(*d, p) < 0.75)
                 {
                     terminer(&mut projet, &mut edition, alt);
+                } else if edition.points.last() == Some(&q) {
+                    projet
+                        .echec("Point refusé : l'aimant le pose sur le point précédent (Alt : sans aimant).");
                 } else {
-                    edition.points.push(p);
+                    edition.points.push(q);
+                }
+            }
+        }
+        Outil::Mesurer => {
+            if appui {
+                let q = edition.aimant_vise.map_or(p, |(a, _)| a.point);
+                if edition.mesure_figee {
+                    // Mesure figée : le clic en commence une autre.
+                    edition.points.clear();
+                    edition.mesure_figee = false;
+                    edition.points.push(q);
+                } else if edition.points.len() >= 2
+                    && edition
+                        .points
+                        .last()
+                        .is_some_and(|d| mcf_geo::distance(*d, p) < 0.75)
+                {
+                    edition.mesure_figee = true;
+                } else if edition.points.last() != Some(&q) {
+                    edition.points.push(q);
                 }
             }
         }
@@ -726,6 +847,12 @@ fn souris(
                         mcf_carte::peinture::MAX_BLOCS
                     ));
                 }
+            }
+        }
+        Outil::PeindreNature(_) => {
+            // Le coup est appliqué par `nature::appliquer_coup` (palettes de l'onglet), dans la même image.
+            if boutons.pressed(MouseButton::Left) && !ctrl {
+                edition.coup_nature = Some(p);
             }
         }
         Outil::Affecter => {
@@ -810,7 +937,9 @@ fn souris(
             if appui {
                 match catalogue.fiches.get(i) {
                     Some(f) => {
-                        let r = projet.carte.poser_modele(f, p, edition.cap_pose);
+                        let r = projet
+                            .carte
+                            .poser_modele(f, p, edition.cap_pose, super::fondations::DEFAUT);
                         let nom = f.nom.clone();
                         projet.resultat(r, |_| {
                             format!(
@@ -844,7 +973,7 @@ fn souris(
             if appui {
                 // Un clic sur un bâtiment le sélectionne (pour le déplacer) au lieu de tout relotir.
                 if bat.is_some() {
-                    selectionner(&mut projet, &mut edition, p, bat, viseur, ctrl);
+                    selectionner(&mut projet, &mut edition, p, bat, viseur, ctrl, filtre);
                     return;
                 }
                 match quartier_en(&mut projet.carte, p) {
@@ -863,8 +992,29 @@ fn souris(
     }
 }
 
+/// Mesure S1 c (`mcf/docs/calques-editeur.md`) : temps brut d'un geste de sélection, en ms, avec la taille de la
+/// carte et le genre du résultat. Une ligne par geste (pas par image) : coût nul hors des clics.
+fn journal_selection(geste: &str, debut: std::time::Instant, projet: &Projet, edition: &Edition) {
+    let ms = debut.elapsed().as_secs_f64() * 1000.0;
+    let resultat = match &edition.selection {
+        Selection::Rien => "rien".to_owned(),
+        Selection::Batiments(v) => format!("{} bâtiment(s)", v.len()),
+        Selection::Objets(v) => format!("{} objet(s)", v.len()),
+        autre => format!("{autre:?}"),
+    };
+    let carte = &projet.carte;
+    info!(
+        target: "mcf_editor::mesure_selection",
+        "sélection {geste} : {ms:.3} ms → {resultat} (carte : {} bâtiments, {} objets, {} tronçons)",
+        carte.batiments.len(),
+        carte.decor.len(),
+        carte.reseau.troncons.len(),
+    );
+}
+
 /// Clic de sélection. `viseur` (caméra, transformée, curseur) permet d'attraper les poignées du tronçon
-/// sélectionné ; `ctrl` : ajoute / retire (bâtiments), insère / supprime un point (tronçon sélectionné).
+/// sélectionné ; `ctrl` : ajoute / retire (bâtiments), insère / supprime un point (tronçon sélectionné). `filtre` :
+/// catégories sélectionnables (calques) ; les poignées et les points suivent la catégorie de leur objet.
 fn selectionner(
     projet: &mut Projet,
     edition: &mut Edition,
@@ -872,11 +1022,13 @@ fn selectionner(
     bat: Option<Id>,
     viseur: Option<(&Camera, &GlobalTransform, Vec2)>,
     ctrl: bool,
+    filtre: Filtre,
 ) {
     // Curseur à l'écran au départ d'un glisser (seuil de mouvement, `Glisse::bouge`).
     let px = viseur.map_or(Vec2::ZERO, |(.., c)| c);
     // 0. Sommets et bords de la zone libre sélectionnée.
     if let Selection::Quartier(id) = edition.selection
+        && filtre.ok(Categorie::Quartiers)
         && let Some(z) = projet.carte.quartiers.zones.get(&id)
         && let Some((cam, gt, c)) = viseur
     {
@@ -933,6 +1085,7 @@ fn selectionner(
     }
     // 1. Poignées et tracé du tronçon sélectionné.
     if let Selection::Troncon(id) = edition.selection
+        && filtre.ok(Categorie::Routes)
         && projet.carte.reseau.troncons.get(&id).is_some_and(|t| !t.verrou)
     {
         let controle = projet
@@ -944,12 +1097,9 @@ fn selectionner(
             .map(|(pts, _)| pts)
             .unwrap_or_default();
         let terrain = &projet.carte.derive().terrain;
-        let proche = viseur.and_then(|(cam, gt, c)| {
-            controle.iter().enumerate().find(|(_, q)| {
-                let w = Vec3::new(q[0] as f32, terrain.hauteur(**q) as f32, q[1] as f32);
-                cam.world_to_viewport(gt, w).is_ok_and(|s| s.distance(c) <= 10.0)
-            })
-        });
+        let proche = viseur
+            .and_then(|(cam, gt, c)| poignee_sous_curseur(&controle, terrain, cam, gt, c))
+            .map(|i| (i, &controle[i]));
         match (proche, ctrl) {
             (Some((index, _)), true) => {
                 supprimer_point(projet, id, index, controle.len());
@@ -980,6 +1130,7 @@ fn selectionner(
     }
     // 1 bis. Points de la rivière ou de la grotte sélectionnée : poignées à glisser.
     let points_sel = match edition.selection {
+        _ if !filtre.ok(Categorie::Rivieres) => None,
         Selection::Riviere(id) => projet
             .carte
             .paysage
@@ -1011,7 +1162,12 @@ fn selectionner(
     }
     // 1 ter. Marqueur (un piquet fin : il passe avant tout le reste). Se glisse aussitôt.
     let marge_marqueur = marge_ecran_m(projet, p, viseur).max(0.8) * 1.6;
-    if let Some(id) = projet.carte.paysage.marqueur_en(p, marge_marqueur) {
+    if let Some(id) = projet
+        .carte
+        .paysage
+        .marqueur_en(p, marge_marqueur)
+        .filter(|_| filtre.ok(Categorie::Marqueurs))
+    {
         edition.selection = Selection::Marqueur(id);
         edition.glisse = Some(Glisse::nouveau(p, px, CibleGlisse::Marqueur(id)));
         suivre_selection(edition);
@@ -1020,7 +1176,7 @@ fn selectionner(
     // 2. Objet de décor (petit : il passe avant le bâtiment ou la route sur lesquels il est posé). Ctrl : ajoute /
     // retire de la sélection.
     let marge_objet = marge_ecran_m(projet, p, viseur).max(0.8) * 1.5;
-    if let Some(id) = objet_en(&projet.carte, p, marge_objet) {
+    if let Some(id) = objet_en(&projet.carte, p, marge_objet).filter(|_| filtre.ok(Categorie::Decor)) {
         let mut ids = match &edition.selection {
             Selection::Objets(v) => v.clone(),
             _ => Vec::new(),
@@ -1047,7 +1203,10 @@ fn selectionner(
         return;
     }
     // 3. Bâtiment (Ctrl : ajoute / retire de la sélection).
-    if let Some(id) = bat.or_else(|| batiment_en(&projet.carte, p)) {
+    if let Some(id) = bat
+        .or_else(|| batiment_en(&projet.carte, p))
+        .filter(|_| filtre.ok(Categorie::Bati))
+    {
         let mut ids = match &edition.selection {
             Selection::Batiments(v) => v.clone(),
             _ => Vec::new(),
@@ -1079,7 +1238,7 @@ fn selectionner(
         edition.glisse = Some(Glisse::nouveau(p, c, CibleGlisse::Rectangle { ajouter: ctrl }));
         return;
     }
-    selectionner_au_sol(projet, edition, p, viseur);
+    selectionner_au_sol(projet, edition, p, viseur, filtre);
 }
 
 /// Clic sur ce qui reste quand ni objet ni bâtiment n'est visé : 4. ligne électrique (un trait fin, cliqué à
@@ -1089,13 +1248,24 @@ fn selectionner_au_sol(
     edition: &mut Edition,
     p: P2,
     viseur: Option<(&Camera, &GlobalTransform, Vec2)>,
+    filtre: Filtre,
 ) {
     let profils = projet.carte.manifeste.profils;
     let marge = marge_ecran_m(projet, p, viseur);
-    let ligne = projet.carte.reseau.ligne_electrique_proche(p, marge);
-    let troncon = projet.carte.derive().geo.troncon_proche(p, &profils, marge);
-    let riviere = projet.carte.paysage.riviere_en(p, marge);
-    let grotte = projet.carte.paysage.grotte_en(p, marge);
+    let ok = |c| filtre.ok(c);
+    let ligne = ok(Categorie::ReseauElectrique)
+        .then(|| projet.carte.reseau.ligne_electrique_proche(p, marge))
+        .flatten();
+    let troncon = ok(Categorie::Routes)
+        .then(|| projet.carte.derive().geo.troncon_proche(p, &profils, marge))
+        .flatten();
+    let riviere = ok(Categorie::Rivieres)
+        .then(|| projet.carte.paysage.riviere_en(p, marge))
+        .flatten();
+    let grotte = ok(Categorie::Rivieres)
+        .then(|| projet.carte.paysage.grotte_en(p, marge))
+        .flatten();
+    let quartiers = ok(Categorie::Quartiers);
     edition.selection = if let Some(id) = ligne {
         Selection::LigneElectrique(id)
     } else if let Some(id) = troncon {
@@ -1104,12 +1274,28 @@ fn selectionner_au_sol(
         Selection::Riviere(id)
     } else if let Some(id) = grotte {
         Selection::Grotte(id)
-    } else if let Some(id) = quartier_en(&mut projet.carte, p) {
+    } else if let Some(id) = quartiers.then(|| quartier_en(&mut projet.carte, p)).flatten() {
         Selection::Quartier(id)
     } else {
         Selection::Rien
     };
     suivre_selection(edition);
+}
+
+/// Candidats du rectangle (identifiant, point au sol) : bâtiments puis objets de décor, sans les catégories
+/// verrouillées ou cachées dans la vue (un bâti verrouillé laisse passer le décor).
+fn candidats_rectangle(carte: &Carte, filtre: Filtre) -> (Vec<(Id, P2)>, Vec<(Id, P2)>) {
+    let bats = if filtre.ok(Categorie::Bati) {
+        carte.batiments.iter().map(|(id, b)| (*id, b.centre())).collect()
+    } else {
+        Vec::new()
+    };
+    let objets = if filtre.ok(Categorie::Decor) {
+        carte.decor.iter().map(|(id, o)| (*id, o.position)).collect()
+    } else {
+        Vec::new()
+    };
+    (bats, objets)
 }
 
 /// En deçà (pixels), un rectangle de sélection relâché est un simple clic.
@@ -1123,16 +1309,16 @@ fn fin_rectangle(
     g: Glisse,
     ajouter: bool,
     viseur: Option<(&Camera, &GlobalTransform)>,
+    filtre: Filtre,
 ) {
     let [a, b] = g.ecran;
     let Some((cam, gt)) = viseur.filter(|_| a.distance(b) >= SEUIL_RECTANGLE_PX) else {
-        selectionner_au_sol(projet, edition, g.depart, viseur.map(|(c, t)| (c, t, a)));
+        selectionner_au_sol(projet, edition, g.depart, viseur.map(|(c, t)| (c, t, a)), filtre);
         return;
     };
     let (min, max) = (a.min(b), a.max(b));
     let carte = &mut projet.carte;
-    let bats: Vec<(Id, P2)> = carte.batiments.iter().map(|(id, b)| (*id, b.centre())).collect();
-    let objets: Vec<(Id, P2)> = carte.decor.iter().map(|(id, o)| (*id, o.position)).collect();
+    let (bats, objets) = candidats_rectangle(carte, filtre);
     let terrain = &carte.derive().terrain;
     let dedans = |v: Vec<(Id, P2)>| -> Vec<Id> {
         v.into_iter()
@@ -1178,6 +1364,7 @@ pub fn dessiner_pentes(
     mut dessus_3d: Gizmos<GizmosDessus>,
     mut dessus_plan: Gizmos<GizmosPlanDessus>,
     mut projet: ResMut<Projet>,
+    calques: Res<Calques>,
     mut cache: Local<Option<(mcf_carte::Revisions, Vec<Vec<Vec3>>)>>,
 ) {
     let revisions = projet.carte.revisions;
@@ -1215,14 +1402,18 @@ pub fn dessiner_pentes(
     let Some((_, traits)) = cache.as_ref() else {
         return;
     };
-    let mut dessus = Reperes {
-        d3: &mut dessus_3d,
-        plan: &mut dessus_plan,
-        y_plan: (projet.carte.manifeste.altitude_max_m + REPERES_PLAN_M - 1.0) as f32,
-    };
+    // Calques : les pentes sont des repères des routes (œil des routes de chaque vue).
+    let vu_plan = calques.visible(Categorie::Routes, Vue::Plan);
+    let vu_3d = calques.visible(Categorie::Routes, Vue::Perspective);
+    let y_plan = (projet.carte.manifeste.altitude_max_m + REPERES_PLAN_M - 1.0) as f32;
     let rouge = Color::srgb(0.95, 0.12, 0.1);
     for t in traits {
-        dessus.linestrip(t.iter().copied(), rouge);
+        if vu_plan {
+            dessus_plan.linestrip(t.iter().map(|p| p.with_y(y_plan)), rouge);
+        }
+        if vu_3d {
+            dessus_3d.linestrip(t.iter().copied(), rouge);
+        }
     }
 }
 
@@ -1256,10 +1447,112 @@ pub fn dessiner_rectangle(mut contexts: bevy_egui::EguiContexts, edition: Res<Ed
     Ok(())
 }
 
+/// Rayon minimal (px) où le clic prend un point de route, quel que soit le zoom : plus large que le cercle dessiné
+/// quand celui-ci est petit à l'écran (vue éloignée).
+const PRISE_POIGNEE_PX: f32 = 14.0;
+/// Rayon (m) du cercle dessiné autour d'un point de route, et sa hauteur au-dessus du terrain (m).
+const RAYON_POIGNEE_M: f32 = 2.0;
+const DESSUS_POIGNEE_M: f64 = 0.6;
+
+/// Point du tracé `controle` sous le curseur `c` (pixels de la fenêtre) : le plus proche du curseur à l'écran parmi
+/// ceux dont le cercle dessiné, ou au moins un disque de [`PRISE_POIGNEE_PX`], contient le curseur. Deux points
+/// voisins se départagent ainsi par la distance, pas par leur ordre dans le tracé.
+fn poignee_sous_curseur(
+    controle: &[P2],
+    terrain: &mcf_carte::relief::Relief,
+    cam: &Camera,
+    gt: &GlobalTransform,
+    c: Vec2,
+) -> Option<usize> {
+    plus_proche_dans_rayon(controle.iter().enumerate().filter_map(|(i, q)| {
+        let w = Vec3::new(
+            q[0] as f32,
+            (terrain.hauteur(*q) + DESSUS_POIGNEE_M) as f32,
+            q[1] as f32,
+        );
+        let s = cam.world_to_viewport(gt, w).ok()?;
+        let cercle = cam
+            .world_to_viewport(gt, w + Vec3::X * RAYON_POIGNEE_M)
+            .map_or(0.0, |b| b.distance(s));
+        Some((i, s.distance(c), cercle.max(PRISE_POIGNEE_PX)))
+    }))
+}
+
+/// Parmi des candidats `(indice, distance au curseur, rayon de prise)` (px) : l'indice le plus proche dans son rayon.
+fn plus_proche_dans_rayon(candidats: impl Iterator<Item = (usize, f32, f32)>) -> Option<usize> {
+    candidats
+        .filter(|(_, d, rayon)| d <= rayon)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, ..)| i)
+}
+
 /// Distance (m) qui fait `TOLERANCE_PX` pixels à l'écran autour de `p` : une route se clique à quelques pixels
 /// près, quel que soit le zoom du Plan ou la distance de la caméra 3D.
 fn marge_ecran_m(projet: &mut Projet, p: P2, viseur: Option<(&Camera, &GlobalTransform, Vec2)>) -> f64 {
-    const TOLERANCE_PX: f32 = 8.0;
+    marge_px_m(projet, p, viseur, 8.0)
+}
+
+/// Geste qui prend l'aimant géométrique (S2 a) : outils de tracé (sauf les routes, qui ont leur accroche) et glisser
+/// d'un sommet de zone ou d'un point de rivière ou de grotte.
+fn aimante(edition: &Edition) -> bool {
+    match edition.glisse {
+        Some(g) => matches!(
+            g.cible,
+            CibleGlisse::SommetZone { .. } | CibleGlisse::PointPaysage { .. }
+        ),
+        None => matches!(
+            edition.outil,
+            Outil::ZoneLibre
+                | Outil::ZoneSol(_)
+                | Outil::LigneElectrique
+                | Outil::Riviere
+                | Outil::Grotte
+                | Outil::Mesurer
+        ),
+    }
+}
+
+/// Au-delà, une sélection trop grande ne prend pas l'aimant géométrique (coût par image borné).
+const MAX_POINTS_ACCROCHE: usize = 2000;
+
+/// Axe d'un geste de déplacement qui prend l'aimant géométrique (S2 b) : bâtiments ou objets glissés, flèches X et Z
+/// et carré libre du gizmo. `None` pour les autres gestes (hauteur, rotations, points, rectangle).
+fn axe_accroche(g: &Glisse) -> Option<super::accroche::Axe> {
+    use super::{accroche::Axe, gizmo::Poignee};
+    match g.cible {
+        CibleGlisse::Batiments | CibleGlisse::Objets => Some(Axe::Libre),
+        CibleGlisse::Gizmo(s) => match s.poignee {
+            Poignee::Libre => Some(Axe::Libre),
+            Poignee::AxeX => Some(Axe::X),
+            Poignee::AxeZ => Some(Axe::Z),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Points qui suivent un déplacement de la sélection : sommets des empreintes (bâtiments non verrouillés), positions
+/// des objets de décor non verrouillés. Ordre fixe (sélection, puis sommets).
+fn points_deplaces(carte: &Carte, selection: &Selection) -> Vec<P2> {
+    match selection {
+        Selection::Batiments(ids) => ids
+            .iter()
+            .filter_map(|id| carte.batiments.get(id))
+            .filter(|b| !b.verrou)
+            .flat_map(|b| b.empreinte.iter().copied())
+            .collect(),
+        Selection::Objets(ids) => ids
+            .iter()
+            .filter_map(|id| carte.decor.get(id))
+            .filter(|o| !o.verrou)
+            .map(|o| o.position)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `px` pixels à l'écran, en mètres au sol au point `p` (0 sans caméra).
+fn marge_px_m(projet: &mut Projet, p: P2, viseur: Option<(&Camera, &GlobalTransform, Vec2)>, px: f32) -> f64 {
     let Some((cam, gt, _)) = viseur else {
         return 0.0;
     };
@@ -1269,7 +1562,7 @@ fn marge_ecran_m(projet: &mut Projet, p: P2, viseur: Option<(&Camera, &GlobalTra
         cam.world_to_viewport(gt, a),
         cam.world_to_viewport(gt, a + Vec3::X),
     ) {
-        (Ok(sa), Ok(sb)) if sa.distance(sb) > 1e-4 => f64::from(TOLERANCE_PX / sa.distance(sb)).min(500.0),
+        (Ok(sa), Ok(sb)) if sa.distance(sb) > 1e-4 => f64::from(px / sa.distance(sb)).min(500.0),
         _ => 0.0,
     }
 }
@@ -1459,7 +1752,7 @@ fn appliquer_glisse(projet: &mut Projet, edition: &Edition, g: Glisse, alt: bool
             let Selection::Objets(ids) = &edition.selection else {
                 return;
             };
-            let delta = edition.aimant.deplacement(delta, alt);
+            let delta = super::gizmo::deplacement_glisse(&g, &edition.aimant, alt);
             if delta == [0.0, 0.0] {
                 return;
             }
@@ -1562,6 +1855,7 @@ fn clavier(
     zone: Res<ZoneVues>,
     mut projet: ResMut<Projet>,
     mut edition: ResMut<Edition>,
+    mut frappes: MessageReader<bevy::input::keyboard::KeyboardInput>,
 ) {
     // En conduite, le clavier est au véhicule (1 à 3 clignotants, R remettre sur les roues…), pas aux outils.
     if zone.clavier_ui || edition.conduite || (edition.promenade && edition.navigation) {
@@ -1607,6 +1901,37 @@ fn clavier(
         let sens = if maj { -90.0 } else { 90.0 };
         tourner_90(&mut projet, &mut edition, sens);
     }
+    // S3 c : longueur tapée pendant un tracé (chiffres, virgule ; Entrée pose, Retour arrière corrige, Échap efface).
+    let saisie = super::mesure::saisie_ouverte(&edition);
+    if saisie {
+        for e in frappes.read() {
+            if e.state == bevy::input::ButtonState::Pressed
+                && let Some(texte) = &e.text
+            {
+                for c in texte.chars() {
+                    super::mesure::taper(&mut edition.saisie_longueur, c);
+                }
+            }
+        }
+    } else {
+        frappes.clear();
+        if !edition.saisie_longueur.is_empty() {
+            edition.saisie_longueur.clear();
+        }
+    }
+    let tape = saisie && !edition.saisie_longueur.is_empty();
+    if tape && touches.just_pressed(KeyCode::Escape) {
+        edition.saisie_longueur.clear();
+        return;
+    }
+    if tape && (touches.just_pressed(KeyCode::Enter) || touches.just_pressed(KeyCode::NumpadEnter)) {
+        poser_saisie(&mut projet, &mut edition);
+        return;
+    }
+    if tape && touches.just_pressed(KeyCode::Backspace) {
+        edition.saisie_longueur.pop();
+        return;
+    }
     if touches.just_pressed(KeyCode::Escape)
         && matches!(edition.outil, Outil::Poser(_) | Outil::PoserObjet(_))
     {
@@ -1618,6 +1943,7 @@ fn clavier(
             edition.selection = Selection::Rien;
         }
         edition.points.clear();
+        edition.mesure_figee = false;
         edition.glisse = None;
     }
     if touches.just_pressed(KeyCode::Enter) || touches.just_pressed(KeyCode::NumpadEnter) {
@@ -1637,6 +1963,10 @@ fn clavier(
             projet.info("Pas d'outil de sélection dans cette étape.");
         }
     }
+    // Pendant un tracé, les chiffres vont à la saisie de la longueur, pas au changement d'étape.
+    if saisie {
+        return;
+    }
     for (k, e) in [
         KeyCode::Digit1,
         KeyCode::Digit2,
@@ -1646,6 +1976,7 @@ fn clavier(
         KeyCode::Digit6,
         KeyCode::Digit7,
         KeyCode::Digit8,
+        KeyCode::Digit9,
     ]
     .into_iter()
     .zip(Etape::TOUTES)
@@ -1654,6 +1985,35 @@ fn clavier(
             edition.aller_a(e);
         }
     }
+}
+
+/// S3 c : pose le point suivant du tracé à la longueur tapée, dans la direction du curseur.
+fn poser_saisie(projet: &mut Projet, edition: &mut Edition) {
+    let s = std::mem::take(&mut edition.saisie_longueur);
+    let l = match super::mesure::lire_longueur(&s) {
+        Ok(l) => l,
+        Err(e) => {
+            projet.echec(e);
+            return;
+        }
+    };
+    let Some(&dernier) = edition.points.last() else {
+        return;
+    };
+    let Some((vise, _)) = edition.curseur else {
+        projet.echec("Longueur tapée : placez le curseur sur la carte pour donner la direction.");
+        return;
+    };
+    let Some(q) = super::mesure::point_a_distance(dernier, vise, l) else {
+        projet.echec("Longueur tapée : éloignez le curseur du dernier point pour donner la direction.");
+        return;
+    };
+    if !projet.carte.manifeste.contient(q) {
+        projet.echec("Point refusé : hors des limites de la carte.");
+        return;
+    }
+    edition.points.push(q);
+    projet.info(format!("Point posé à {}.", super::mesure::format_longueur(l)));
 }
 
 /// R : tourne de `deg` le bâtiment en cours de pose, sinon les bâtiments sélectionnés (autour de leur centre).
@@ -1800,9 +2160,11 @@ fn contour_batiment(
     g: &mut Reperes,
     terrain: &mcf_carte::relief::Relief,
     b: &mcf_carte::Batiment,
+    assise: Option<&mcf_carte::fondations::Assise>,
     couleur: Color,
 ) {
-    let base = terrain.hauteur(b.centre()) + b.decalage_y_m;
+    // Fondation (F2 c) : contour à la dalle (`y0` de l'assise), comme le modèle posé.
+    let base = mcf_monde::rendu::bati::dalle_modele(b, assise, terrain);
     let pts: Vec<Vec3> = b
         .empreinte
         .iter()
@@ -1841,9 +2203,17 @@ fn dessiner(
     orbite: Res<super::camera::Orbite>,
     touches: Res<ButtonInput<KeyCode>>,
     catalogue: Res<super::modeles::Catalogue>,
+    calques: Res<Calques>,
     mut projet: ResMut<Projet>,
 ) {
     let alt = touches.pressed(KeyCode::AltLeft) || touches.pressed(KeyCode::AltRight);
+    // Calques : chaque repère n'est dessiné que dans les vues où sa catégorie est visible.
+    let vu = |c: Categorie| {
+        (
+            calques.visible(c, Vue::Plan),
+            calques.visible(c, Vue::Perspective),
+        )
+    };
     // Où regarde la caméra 3D (repère dans le Plan et la mini-carte).
     if edition.disposition != Disposition::Plan {
         let y = projet.carte.manifeste.altitude_max_m as f32 + 30.0;
@@ -1902,6 +2272,29 @@ fn dessiner(
         plan: &mut dessus_plan,
         y_plan: (carte.manifeste.altitude_max_m + REPERES_PLAN_M) as f32,
     };
+    // Aimant géométrique : carré (sommet), croix (intersection), triangle (segment), de la taille de la tolérance.
+    if let Some((a, tolerance)) = edition.aimant_vise {
+        let h = carte.derive().terrain.hauteur(a.point) as f32 + 0.3;
+        let c = Vec3::new(a.point[0] as f32, h, a.point[1] as f32);
+        let r = (tolerance as f32 * 0.6).max(0.2);
+        let cyan = Color::srgb(0.1, 0.9, 1.0);
+        let pt = |dx: f32, dz: f32| c + Vec3::new(dx * r, 0.0, dz * r);
+        match a.genre {
+            super::accroche::Genre::Sommet => {
+                dessus.linestrip(
+                    [pt(-1., -1.), pt(1., -1.), pt(1., 1.), pt(-1., 1.), pt(-1., -1.)],
+                    cyan,
+                );
+            }
+            super::accroche::Genre::Intersection => {
+                dessus.linestrip([pt(-1., -1.), pt(1., 1.)], cyan);
+                dessus.linestrip([pt(-1., 1.), pt(1., -1.)], cyan);
+            }
+            super::accroche::Genre::Segment => {
+                dessus.linestrip([pt(0., -1.), pt(1., 0.8), pt(-1., 0.8), pt(0., -1.)], cyan);
+            }
+        }
+    }
     if let Some(r) = edition.reference_active.and_then(|id| {
         super::references::references_affichees(carte, &edition)
             .into_iter()
@@ -1912,6 +2305,28 @@ fn dessiner(
                 .map(|q| Vec3::new(q[0] as f32, alt_dessus, q[1] as f32));
         plan.linestrip([c[0], c[1], c[2], c[3], c[0]], Color::srgb(0.95, 0.45, 0.1));
     }
+    // Bâtiments sélectionnés (aperçu d'un geste compris) et leur assise sur le relief source (F2 c) : calculés avant
+    // l'emprunt des dérivés de la carte.
+    let selection_bati: Vec<(mcf_carte::Batiment, Option<mcf_carte::fondations::Assise>)> =
+        match &edition.selection {
+            Selection::Batiments(ids) => {
+                let apercu = super::gizmo::apercu(&edition, alt);
+                ids.iter()
+                    .filter_map(|id| batiments.get(id))
+                    .map(|b| {
+                        let mut b = b.clone();
+                        if let Some(t) = &apercu
+                            && !b.verrou
+                        {
+                            b.transformer(t);
+                        }
+                        let a = mcf_carte::fondations::Assise::de(&b, &carte.relief);
+                        (b, a)
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
     let d = carte.derive();
     let terrain = &d.terrain;
     // Limites de la carte.
@@ -1927,14 +2342,15 @@ fn dessiner(
         Color::srgb(0.2, 0.2, 0.2),
     );
     // Quartiers en 3D : contours posés au sol.
-    for a in affectations.values() {
+    let quartiers_3d = vu(Categorie::Quartiers).1;
+    for a in affectations.values().filter(|_| quartiers_3d) {
         if let Some(i) = mcf_carte::ilots::ilot_en(&d.ilots, a.repere) {
             let poly = i.interieur.as_ref().unwrap_or(&i.contour);
             let c = a.famille.couleur_plan();
             trois_d.linestrip(drape(terrain, poly, true, 0.4), Color::srgb_u8(c[0], c[1], c[2]));
         }
     }
-    for z in zones.values() {
+    for z in zones.values().filter(|_| quartiers_3d) {
         let c = z.famille.couleur_plan();
         trois_d.linestrip(
             drape(terrain, &z.polygone, true, 0.4),
@@ -1944,22 +2360,30 @@ fn dessiner(
     // Réseau électrique : dans le Plan au-dessus des routes, en 3D posé sur le sol (un trait, rien de généré).
     let [r, v, b] = mcf_carte::reseau::COULEUR_ELECTRIQUE;
     let orange = Color::srgb_u8(r, v, b);
-    for (_, pts) in &lignes {
+    let (elec_plan, elec_3d) = vu(Categorie::ReseauElectrique);
+    for (_, pts) in lignes.iter().filter(|_| elec_plan || elec_3d) {
         let sol = drape(terrain, pts, false, 1.0);
         let y = dessus.y_plan - 2.0;
-        dessus.plan.linestrip(sol.iter().map(|p| p.with_y(y)), orange);
-        trois_d.linestrip(sol, orange);
+        if elec_plan {
+            dessus.plan.linestrip(sol.iter().map(|p| p.with_y(y)), orange);
+        }
+        if elec_3d {
+            trois_d.linestrip(sol, orange);
+        }
     }
     // Marqueurs : un piquet coloré surmonté d'un losange (3D), une pastille (Plan).
-    for (id, m) in &paysage.marqueurs {
+    let (marq_plan, marq_3d) = vu(Categorie::Marqueurs);
+    for (id, m) in paysage.marqueurs.iter().filter(|_| marq_plan || marq_3d) {
         let [r, v, b] = m.couleur;
         let choisi = edition.selection == Selection::Marqueur(*id);
         let c = if choisi { jaune } else { Color::srgb_u8(r, v, b) };
         let sol = terrain.hauteur(m.position) as f32;
         let base = Vec3::new(m.position[0] as f32, sol, m.position[1] as f32);
         let haut = base + Vec3::Y * 5.0;
-        trois_d.line(base, haut, c);
-        for k in 0..4 {
+        if marq_3d {
+            trois_d.line(base, haut, c);
+        }
+        for k in (0..4).filter(|_| marq_3d) {
             let a = k as f32 * std::f32::consts::FRAC_PI_2;
             let (s1, c1) = bevy::math::ops::sin_cos(a);
             let (s2, c2) = bevy::math::ops::sin_cos(a + std::f32::consts::FRAC_PI_2);
@@ -1971,15 +2395,17 @@ fn dessiner(
             trois_d.line(p1, haut + Vec3::Y * 1.2, c);
             trois_d.line(p1, haut - Vec3::Y * 1.2, c);
         }
-        let y = dessus.y_plan;
-        let centre = base.with_y(y);
-        dessus
-            .plan
-            .circle(horizontal(centre), if choisi { 4.0 } else { 3.0 }, c);
-        dessus.plan.circle(horizontal(centre), 1.0, c);
+        if marq_plan {
+            let centre = base.with_y(dessus.y_plan);
+            dessus
+                .plan
+                .circle(horizontal(centre), if choisi { 4.0 } else { 3.0 }, c);
+            dessus.plan.circle(horizontal(centre), 1.0, c);
+        }
     }
     // Grottes : dans le Plan, l'axe et les deux parois en brun (souterrain) ; en 3D, l'axe au sol de la grotte.
-    for (id, gr) in &paysage.grottes {
+    let (eau_plan, eau_3d) = vu(Categorie::Rivieres);
+    for (id, gr) in paysage.grottes.iter().filter(|_| eau_plan || eau_3d) {
         let [r, v, b] = gr.genre.couleur();
         let couleur = if edition.selection == Selection::Grotte(*id) {
             jaune
@@ -1993,19 +2419,26 @@ fn dessiner(
                 .map(move |q| Vec3::new(q[0] as f32, y, q[1] as f32))
                 .collect::<Vec<_>>()
         };
-        dessus.plan.linestrip(a_plat(&geo.axe), couleur);
-        for cote in [geo.demi_largeur, -geo.demi_largeur] {
+        if eau_plan {
+            dessus.plan.linestrip(a_plat(&geo.axe), couleur);
+        }
+        for cote in [geo.demi_largeur, -geo.demi_largeur]
+            .into_iter()
+            .filter(|_| eau_plan)
+        {
             dessus
                 .plan
                 .linestrip(a_plat(&mcf_geo::decaler(&geo.axe, cote)), couleur.with_alpha(0.6));
         }
-        trois_d.linestrip(
-            geo.axe
-                .iter()
-                .zip(&geo.sols)
-                .map(|(q, s)| Vec3::new(q[0] as f32, *s as f32 + 0.2, q[1] as f32)),
-            couleur,
-        );
+        if eau_3d {
+            trois_d.linestrip(
+                geo.axe
+                    .iter()
+                    .zip(&geo.sols)
+                    .map(|(q, s)| Vec3::new(q[0] as f32, *s as f32 + 0.2, q[1] as f32)),
+                couleur,
+            );
+        }
     }
     // Rivière sélectionnée : son axe et ses points (poignées).
     let points_paysage: Option<Vec<P2>> = match &edition.selection {
@@ -2059,18 +2492,9 @@ fn dessiner(
     }
     // Sélection.
     match &edition.selection {
-        Selection::Batiments(ids) => {
-            let apercu = super::gizmo::apercu(&edition, alt);
-            for id in ids {
-                if let Some(b) = batiments.get(id) {
-                    let mut b = b.clone();
-                    if let Some(t) = &apercu
-                        && !b.verrou
-                    {
-                        b.transformer(t);
-                    }
-                    contour_batiment(&mut dessus, terrain, &b, jaune);
-                }
+        Selection::Batiments(_) => {
+            for (b, a) in &selection_bati {
+                contour_batiment(&mut dessus, terrain, b, a.as_ref(), jaune);
             }
         }
         Selection::Troncon(id) => {
@@ -2090,10 +2514,22 @@ fn dessiner(
                     *q = actuel;
                     dessus.linestrip(drape(terrain, &pts, false, 0.6), Color::WHITE);
                 }
+                let survol = edition.poignee_survolee.filter(|_| edition.glisse.is_none());
                 for (i, q) in pts.iter().enumerate() {
-                    let c = Vec3::new(q[0] as f32, (terrain.hauteur(*q) + 0.6) as f32, q[1] as f32);
+                    let c = Vec3::new(
+                        q[0] as f32,
+                        (terrain.hauteur(*q) + DESSUS_POIGNEE_M) as f32,
+                        q[1] as f32,
+                    );
                     let extremite = i == 0 || i + 1 == pts.len();
-                    dessus.circle(horizontal(c), 2.0, if extremite { Color::WHITE } else { jaune });
+                    let couleur = if extremite { Color::WHITE } else { jaune };
+                    dessus.circle(horizontal(c), RAYON_POIGNEE_M, couleur);
+                    // Point survolé : celui que le clic prendra (double cercle cyan).
+                    if survol == Some(i) {
+                        let cyan = Color::srgb(0.2, 0.9, 1.0);
+                        dessus.circle(horizontal(c), RAYON_POIGNEE_M * 1.5, cyan);
+                        dessus.circle(horizontal(c), RAYON_POIGNEE_M * 0.5, cyan);
+                    }
                 }
             }
         }
@@ -2144,10 +2580,21 @@ fn dessiner(
     let mut pts = edition.points.clone();
     if let Some((p, _)) = edition.curseur
         && !pts.is_empty()
+        && !(edition.outil == Outil::Mesurer && edition.mesure_figee)
     {
-        pts.push(p);
+        // Avec l'aimant, l'aperçu suit le point accroché (le point qui sera posé).
+        pts.push(edition.aimant_vise.map_or(p, |(a, _)| a.point));
     }
     match edition.outil {
+        Outil::Mesurer if pts.len() >= 2 => {
+            let cyan = Color::srgb(0.2, 0.95, 1.0);
+            dessus.linestrip(drape(terrain, &pts, false, 0.8), cyan);
+            if pts.len() >= 3 {
+                // Bord de fermeture de la surface, plus pâle.
+                let fermeture = [pts[pts.len() - 1], pts[0]];
+                dessus.linestrip(drape(terrain, &fermeture, false, 0.8), cyan.with_alpha(0.35));
+            }
+        }
         Outil::Tracer if pts.len() >= 2 => {
             // Aperçu exact : mêmes fonctions que le noyau (arrondis par défaut de la classe, profil en travers).
             let rayons: Vec<f64> = (0..pts.len())
@@ -2224,6 +2671,7 @@ fn dessiner(
                     &mut dessus,
                     terrain,
                     &f.batiment(p, edition.cap_pose),
+                    None,
                     Color::WHITE,
                 );
             }
@@ -2233,6 +2681,28 @@ fn dessiner(
                 let c = Vec3::new(p[0] as f32, h as f32 + 0.5, p[1] as f32);
                 dessus.circle(horizontal(c), edition.rayon as f32, jaune);
                 dessus.circle(horizontal(c), (edition.rayon * 0.5) as f32, jaune.with_alpha(0.4));
+            }
+        }
+        Outil::PeindreNature(b) => {
+            if let Some((p, _)) = edition.curseur {
+                let cercle = |r: f64| -> Vec<P2> {
+                    (0..=48)
+                        .map(|i| {
+                            let a = i as f64 / 48.0 * std::f64::consts::TAU;
+                            [p[0] + r * a.cos(), p[1] + r * a.sin()]
+                        })
+                        .collect()
+                };
+                // Plein sur la moitié intérieure (voir `CoucheDensite::peindre`), fondu ensuite.
+                let couleur = match b {
+                    Some(_) => Color::srgb(0.35, 0.85, 0.35),
+                    None => Color::srgb(0.9, 0.4, 0.3),
+                };
+                dessus.linestrip(drape(terrain, &cercle(edition.nature_rayon), false, 0.3), couleur);
+                dessus.linestrip(
+                    drape(terrain, &cercle(edition.nature_rayon * 0.5), false, 0.3),
+                    couleur.with_alpha(0.5),
+                );
             }
         }
         Outil::PeindreSol(s) => {
@@ -2269,6 +2739,50 @@ fn dessiner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rectangle_sans_les_categories_verrouillees_ou_cachees() {
+        let mut c = Carte::nouvelle(mcf_carte::Manifeste::nouveau("t", 512.0)).expect("carte");
+        let objet = c.poser_objet("floor_4x4", [10.0, 10.0], 0.0).expect("poser");
+        let (_, objets) = candidats_rectangle(&c, Filtre::TOUT);
+        assert_eq!(objets.iter().map(|(id, _)| *id).collect::<Vec<_>>(), vec![objet]);
+        // Bâti verrouillé : le décor passe toujours.
+        let mut calques = Calques::default();
+        calques.verrouiller(Categorie::Bati);
+        let (bats, objets) = candidats_rectangle(&c, calques.filtre(Some(Vue::Plan)));
+        assert!(bats.is_empty());
+        assert_eq!(objets.len(), 1);
+        // Décor caché en 3D : rien en 3D, toujours là dans le Plan.
+        let mut calques = Calques::default();
+        calques.cacher(Categorie::Decor, Vue::Perspective);
+        assert!(
+            candidats_rectangle(&c, calques.filtre(Some(Vue::Perspective)))
+                .1
+                .is_empty()
+        );
+        assert_eq!(
+            candidats_rectangle(&c, calques.filtre(Some(Vue::Plan))).1.len(),
+            1
+        );
+    }
+
+    #[test]
+    fn point_de_route_le_plus_proche_dans_son_rayon() {
+        // (indice, distance au curseur, rayon de prise) en pixels.
+        let c = [(0, 9.0, 14.0), (1, 4.0, 14.0), (2, 30.0, 40.0), (3, 15.0, 14.0)];
+        assert_eq!(
+            plus_proche_dans_rayon(c.into_iter()),
+            Some(1),
+            "le plus proche, pas le premier"
+        );
+        // Cercle dessiné grand à l'écran (vue rapprochée) : un clic sur son bord le prend.
+        assert_eq!(
+            plus_proche_dans_rayon([(3, 15.0, 14.0), (2, 30.0, 40.0)].into_iter()),
+            Some(2)
+        );
+        assert_eq!(plus_proche_dans_rayon([(3, 15.0, 14.0)].into_iter()), None);
+        assert_eq!(plus_proche_dans_rayon(std::iter::empty()), None);
+    }
     use crate::conception::gizmo::{Aimant, Poignee, Saisie};
     use bevy::math::DVec2;
 

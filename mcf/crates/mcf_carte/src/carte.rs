@@ -11,6 +11,7 @@ use mcf_geo::{ClasseRoute, P2, polygone};
 use crate::batiments::{Batiment, Origine, Transformation};
 use crate::contours::{Contour, Contours, UsageContour};
 use crate::decor::ObjetDecor;
+use crate::fondations::{self, Assise, CouloirRampe};
 use crate::gabarits::{Densite, Famille};
 use crate::geometrie::{self, GeoReseau};
 use crate::ids::Id;
@@ -30,6 +31,30 @@ use mcf_vegetation::VegetationCarte;
 const BLOC: usize = 32;
 /// Étapes d'historique conservées.
 pub const HISTORIQUE_MAX: usize = 300;
+/// Budget de mémoire de l'historique (passé et futur) pour les données dont la taille est connue exactement : blocs
+/// de relief, blocs de peinture du sol, pixels des calques de référence. Au-delà, les étapes les plus anciennes sont
+/// oubliées (la dernière reste toujours annulable). Sans ce budget, 300 gestes de pinceau sur de grandes zones
+/// gardaient plusieurs Gio en mémoire.
+pub const HISTORIQUE_OCTETS_MAX: usize = 1 << 30;
+
+/// Poids de l'historique d'annulation, pour le journal de l'éditeur.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BilanHistorique {
+    /// Étapes annulables.
+    pub passe: usize,
+    /// Étapes à refaire.
+    pub futur: usize,
+    /// Octets mesurés (relief, peinture du sol, pixels des calques ; voir [`HISTORIQUE_OCTETS_MAX`]).
+    pub octets: usize,
+    /// Étapes qui gardent une copie entière du réseau routier.
+    pub copies_reseau: usize,
+    /// Étapes qui gardent une copie entière de la végétation.
+    pub copies_vegetation: usize,
+    /// Étapes qui gardent une copie entière du manifeste.
+    pub copies_manifeste: usize,
+    /// Calques d'objets copiés, toutes étapes confondues.
+    pub copies_calques: usize,
+}
 
 /// Image « avant » d'une étape : ce qu'il faut remettre pour l'annuler.
 #[derive(Debug, Clone, Default)]
@@ -53,6 +78,15 @@ struct Etape {
 }
 
 impl Etape {
+    /// Octets des données dont la taille est connue exactement (voir [`HISTORIQUE_OCTETS_MAX`]). Les pixels d'un
+    /// calque sont comptés même s'ils sont partagés avec la carte : borne haute.
+    fn octets(&self) -> usize {
+        let relief: usize = self.relief.values().map(|v| v.len() * size_of::<f32>()).sum();
+        let peinture: usize = self.peinture.values().flatten().map(|b| b.octets()).sum();
+        let images: usize = self.images.values().map(|i| i.rgba.len()).sum();
+        relief + peinture + images
+    }
+
     fn vide(&self) -> bool {
         self.peinture.is_empty() && self.vide_hors_peinture()
     }
@@ -156,6 +190,14 @@ pub struct Derive {
     pub rivieres: BTreeMap<Id, (Riviere, ProfilRiviere)>,
     /// Géométrie des grottes.
     pub grottes: BTreeMap<Id, GeoGrotte>,
+    /// Assises des bâtiments avec fondation (altitude de la dalle sur le relief source). Leur déblai est creusé
+    /// dans `terrain` ; le rendu et les collisions de ces bâtiments lisent `y0` ici, pas le terrain.
+    pub assises: BTreeMap<Id, Assise>,
+    /// Couloirs des rampes côté amont creusés dans `terrain` (F4 b) : ceux donnés par [`Carte::fixer_couloirs`] et
+    /// retenus par [`fondations::couloirs_retenus`]. Le rendu et les collisions des rampes amont les lisent ici.
+    pub couloirs: BTreeMap<Id, Vec<CouloirRampe>>,
+    /// Version des couloirs donnés ayant servi ([`Carte::fixer_couloirs`]).
+    pub version_couloirs: u64,
     /// Révisions des sources ayant servi.
     pub revisions: Revisions,
     /// Dernière mise à jour du terrain final (ce que l'affichage doit refaire).
@@ -227,6 +269,11 @@ pub struct Carte {
     version_terrain: u64,
     /// Mises à jour récentes du terrain final, des plus anciennes aux plus récentes.
     historique_terrain: std::collections::VecDeque<MajTerrain>,
+    /// Couloirs des rampes côté amont donnés par l'appelant ([`Carte::fixer_couloirs`]). Dérivés : jamais
+    /// enregistrés, hors de l'historique.
+    couloirs: BTreeMap<Id, Vec<CouloirRampe>>,
+    /// Croît à chaque changement de `couloirs`.
+    version_couloirs: u64,
 }
 
 /// Mises à jour du terrain gardées pour un affichage qui en a sauté (pinceau ralenti, image lente).
@@ -428,6 +475,8 @@ impl Carte {
             relief_touche: None,
             version_terrain: 0,
             historique_terrain: std::collections::VecDeque::new(),
+            couloirs: BTreeMap::new(),
+            version_couloirs: 0,
         })
     }
 
@@ -468,6 +517,8 @@ impl Carte {
             relief_touche: None,
             version_terrain: 0,
             historique_terrain: std::collections::VecDeque::new(),
+            couloirs: BTreeMap::new(),
+            version_couloirs: 0,
         }
     }
 
@@ -579,11 +630,7 @@ impl Carte {
             Ok(r) => {
                 if !etape.vide() {
                     self.marquer(&etape);
-                    self.passe.push(etape);
-                    if self.passe.len() > HISTORIQUE_MAX {
-                        self.passe.remove(0);
-                    }
-                    self.futur.clear();
+                    self.empiler(etape);
                 }
                 Ok(r)
             }
@@ -764,6 +811,44 @@ impl Carte {
         Some(libelle)
     }
 
+    /// Ajoute une étape annulable (le futur est oublié), puis oublie les plus anciennes au-delà de
+    /// [`HISTORIQUE_MAX`] étapes ou de [`HISTORIQUE_OCTETS_MAX`] octets mesurés. La dernière étape reste toujours.
+    fn empiler(&mut self, etape: Etape) {
+        self.empiler_borne(etape, HISTORIQUE_OCTETS_MAX);
+    }
+
+    /// [`Self::empiler`] avec un budget d'octets donné (tests).
+    fn empiler_borne(&mut self, etape: Etape, octets_max: usize) {
+        self.passe.push(etape);
+        self.futur.clear();
+        let mut octets: usize = self.passe.iter().map(Etape::octets).sum();
+        let mut retirees = 0;
+        while self.passe.len() - retirees > 1
+            && (self.passe.len() - retirees > HISTORIQUE_MAX || octets > octets_max)
+        {
+            octets -= self.passe[retirees].octets();
+            retirees += 1;
+        }
+        self.passe.drain(..retirees);
+    }
+
+    /// Poids de l'historique (journal de l'éditeur).
+    pub fn bilan_historique(&self) -> BilanHistorique {
+        let mut b = BilanHistorique {
+            passe: self.passe.len(),
+            futur: self.futur.len(),
+            ..Default::default()
+        };
+        for e in self.passe.iter().chain(&self.futur) {
+            b.octets += e.octets();
+            b.copies_reseau += usize::from(e.reseau.is_some());
+            b.copies_vegetation += usize::from(e.vegetation.is_some());
+            b.copies_manifeste += usize::from(e.manifeste.is_some());
+            b.copies_calques += e.calques.values().flatten().count();
+        }
+        b
+    }
+
     /// Libellés de l'historique (passé, futur).
     pub fn historique(&self) -> (Vec<&str>, Vec<&str>) {
         (
@@ -848,6 +933,107 @@ impl Carte {
         complet
     }
 
+    /// Peint l'image de densité du biome `(id, palette)`, ou gomme tous les biomes (`None`) : un coup du geste en
+    /// cours, fermé par [`Carte::fin_trait`] (une étape d'historique par geste). Au premier coup, le biome absent est
+    /// copié dans la carte avec sa palette (la carte ne dépend pas des palettes de l'éditeur) ; un biome gommé en
+    /// entier quitte la carte. Paramètres non fiables : identifiant, palette, centre, rayon et force sont vérifiés.
+    pub fn peindre_nature(
+        &mut self,
+        biome: Option<(&str, &mcf_vegetation::Biome)>,
+        centre: P2,
+        rayon_m: f64,
+        force: f64,
+    ) -> Result<(), String> {
+        if !self.manifeste.contient(centre) {
+            return Ok(());
+        }
+        let c = [centre[0] as f32, centre[1] as f32];
+        let (rayon, force) = (rayon_m as f32, force as f32);
+        // Bornes vérifiées avant de toucher au geste : un refus ne laisse aucune trace.
+        mcf_vegetation::CoucheDensite::default()
+            .peindre(c, rayon, force, true)
+            .map_err(|e| format!("pinceau de nature : {e}"))?;
+        if let Some((id, palette)) = biome
+            && !self.vegetation.biomes.contains_key(id)
+        {
+            if !mcf_vegetation::fichier::id_prereglage_valide(id) {
+                return Err(format!("biome : identifiant invalide « {id} »"));
+            }
+            palette.valider().map_err(|e| format!("biome {id} : {e}"))?;
+            if self.vegetation.biomes.len() >= mcf_vegetation::biome::MAX_BIOMES {
+                return Err(format!(
+                    "trop de biomes peints ({} au plus)",
+                    mcf_vegetation::biome::MAX_BIOMES
+                ));
+            }
+        }
+        let touches: Vec<String> = match biome {
+            Some((id, _)) => vec![id.to_owned()],
+            None => {
+                let boite = mcf_vegetation::Boite {
+                    min: [c[0] - rayon, c[1] - rayon],
+                    max: [c[0] + rayon, c[1] + rayon],
+                };
+                self.vegetation
+                    .biomes
+                    .iter()
+                    .filter(|(_, b)| b.densite.boite().is_some_and(|x| x.recoupe(&boite)))
+                    .map(|(id, _)| id.clone())
+                    .collect()
+            }
+        };
+        if touches.is_empty() {
+            return Ok(());
+        }
+        let libelle = format!("Nature : {}", biome.map_or("gomme", |(id, _)| id));
+        let mut etape = match self.trait_en_cours.take() {
+            // Un geste de sculpture en cours (ne devrait pas arriver) : il est clos avant.
+            Some(e) if !e.relief.is_empty() => {
+                self.trait_en_cours = Some(e);
+                self.fin_trait();
+                Etape {
+                    libelle,
+                    ..Default::default()
+                }
+            }
+            Some(e) => e,
+            None => Etape {
+                libelle,
+                ..Default::default()
+            },
+        };
+        // Copie « avant » prise une fois par geste : les tuiles de densité sont partagées (`Arc`), elle est légère.
+        if etape.vegetation.is_none() {
+            etape.vegetation = Some(self.vegetation.clone());
+        }
+        for id in touches {
+            if let Some((_, palette)) = biome
+                && !self.vegetation.biomes.contains_key(&id)
+            {
+                let graine = graine_biome(&id);
+                self.vegetation.biomes.insert(
+                    id.clone(),
+                    mcf_vegetation::BiomeCarte {
+                        biome: palette.clone(),
+                        graine,
+                        densite: mcf_vegetation::CoucheDensite::default(),
+                    },
+                );
+            }
+            let Some(b) = self.vegetation.biomes.get_mut(&id) else {
+                continue;
+            };
+            // Bornes déjà vérifiées : un refus ici ne peut pas arriver.
+            let _ = b.densite.peindre(c, rayon, force, biome.is_none());
+            if b.densite.is_empty() {
+                self.vegetation.biomes.remove(&id);
+            }
+        }
+        self.revisions.vegetation += 1;
+        self.trait_en_cours = Some(etape);
+        Ok(())
+    }
+
     /// Remplit une zone de peinture du sol (place, quai) : une étape d'historique. Voir [`Peinture::remplir_zone`].
     pub fn peindre_zone(
         &mut self,
@@ -873,11 +1059,7 @@ impl Carte {
             .retain(|k, avant| self.peinture.bloc(*k) != avant.as_ref());
         if !etape.vide() {
             self.marquer(&etape);
-            self.passe.push(etape);
-            if self.passe.len() > HISTORIQUE_MAX {
-                self.passe.remove(0);
-            }
-            self.futur.clear();
+            self.empiler(etape);
         }
         if complet {
             Ok(())
@@ -895,11 +1077,7 @@ impl Carte {
             && !e.vide()
         {
             self.marquer(&e);
-            self.passe.push(e);
-            if self.passe.len() > HISTORIQUE_MAX {
-                self.passe.remove(0);
-            }
-            self.futur.clear();
+            self.empiler(e);
         }
     }
 
@@ -954,24 +1132,31 @@ impl Carte {
     /// calcul complet (test `derives_incrementaux_identiques`).
     pub fn derive(&mut self) -> &Derive {
         let r = self.revisions;
-        let a_jour = self.derive.as_ref().is_some_and(|d| {
+        let sources_a_jour = self.derive.as_ref().is_some_and(|d| {
             d.revisions.reseau == r.reseau
                 && d.revisions.relief == r.relief
                 && d.revisions.manifeste == r.manifeste
                 && d.revisions.paysage == r.paysage
         });
-        if !a_jour {
+        let bati_a_jour = self.derive.as_ref().is_some_and(|d| {
+            d.revisions.batiments == r.batiments && d.version_couloirs == self.version_couloirs
+        });
+        if !(sources_a_jour && bati_a_jour) {
             let relief_touche = self.relief_touche.take();
             let ancien = self.derive.take();
-            let reprise = ancien.filter(|d| {
-                d.revisions.manifeste == r.manifeste
-                    && d.terrain.nx == self.relief.nx
-                    && d.terrain.nz == self.relief.nz
-                    && (d.revisions.relief == r.relief || relief_touche.is_some())
-            });
-            let nouveau = match reprise {
-                Some(d) => self.derive_partiel(d, relief_touche),
-                None => self.derive_complet(),
+            let nouveau = match ancien {
+                // Seul le bâti (ou les couloirs des rampes) a bougé : seulement les déblais des fondations (ni réseau,
+                // ni îlots, ni rivières).
+                Some(d) if sources_a_jour && relief_touche.is_none() => self.derive_deblais(d),
+                ancien => match ancien.filter(|d| {
+                    d.revisions.manifeste == r.manifeste
+                        && d.terrain.nx == self.relief.nx
+                        && d.terrain.nz == self.relief.nz
+                        && (d.revisions.relief == r.relief || relief_touche.is_some())
+                }) {
+                    Some(d) => self.derive_partiel(d, relief_touche),
+                    None => self.derive_complet(),
+                },
             };
             let maj = nouveau.maj_terrain.clone();
             self.version_terrain = maj.a;
@@ -992,7 +1177,9 @@ impl Carte {
     }
 
     /// Dérivés déjà calculés et à jour des sources, sans recalcul (`None` : appeler [`Carte::derive`] avant). Permet
-    /// de lire les dérivés et les sources en même temps.
+    /// de lire les dérivés et les sources en même temps. Le bâti n'entre pas dans ce contrôle : après une retouche
+    /// d'un bâtiment avec fondation, ses déblais et son assise restent ceux d'avant jusqu'au prochain
+    /// [`Carte::derive`].
     pub fn derive_a_jour(&self) -> Option<&Derive> {
         let r = self.revisions;
         self.derive.as_ref().filter(|d| {
@@ -1022,6 +1209,9 @@ impl Carte {
             rivieres.values().map(|(r, p)| (r, p)),
             None,
         );
+        let assises = fondations::assises(&self.batiments, &self.relief);
+        let couloirs = fondations::couloirs_retenus(&self.couloirs, &self.batiments, &assises);
+        fondations::creuser_deblais(&mut terrain, &assises, &couloirs, None);
         let grottes = self.geo_grottes();
         let ilots = ilots::calculer(&self.reseau, &geo, profils);
         let version = self.version_terrain + 1;
@@ -1032,6 +1222,9 @@ impl Carte {
             terrain: Arc::new(terrain),
             rivieres,
             grottes,
+            assises,
+            couloirs,
+            version_couloirs: self.version_couloirs,
             revisions: self.revisions,
             maj_terrain: MajTerrain {
                 de: version - 1,
@@ -1108,19 +1301,25 @@ impl Carte {
                 }
             }
         }
+        // Fondations : blocs des assises changées (le relief sous un bâtiment change son `y0`).
+        let assises = fondations::assises(&self.batiments, &self.relief);
+        blocs.extend(fondations::blocs_changes(terrain_src, &d.assises, &assises));
+        // Couloirs des rampes amont (F4 b) : blocs des couloirs changés.
+        let couloirs = fondations::couloirs_retenus(&self.couloirs, &self.batiments, &assises);
+        blocs.extend(fondations::blocs_couloirs_changes(
+            terrain_src,
+            &d.couloirs,
+            &couloirs,
+        ));
         let mut terrain = d.terrain;
         // Aucun bloc à refaire : le terrain partagé n'est pas recopié.
         if !blocs.is_empty() {
-            let t = Arc::make_mut(&mut terrain);
-            for &bloc in &blocs {
-                let zone = self.relief.zone_bloc_terrain(bloc);
-                t.coller(zone, &self.relief.copier(zone));
-            }
-            paysage::creuser_rivieres(
-                t,
-                &self.relief,
-                rivieres.values().map(|(r, p)| (r, p)),
-                Some(&blocs),
+            self.refaire_blocs(
+                Arc::make_mut(&mut terrain),
+                &rivieres,
+                &assises,
+                &couloirs,
+                &blocs,
             );
         }
         let ilots = if reseau_change {
@@ -1149,9 +1348,91 @@ impl Carte {
             terrain,
             rivieres,
             grottes,
+            assises,
+            couloirs,
+            version_couloirs: self.version_couloirs,
             revisions: self.revisions,
             maj_terrain,
         }
+    }
+
+    /// Remet les blocs `blocs` du terrain final `t` à partir du relief source : rivières, puis déblais des
+    /// fondations et couloirs des rampes. Même résultat que le calcul complet sur ces blocs.
+    fn refaire_blocs(
+        &self,
+        t: &mut Relief,
+        rivieres: &BTreeMap<Id, (Riviere, ProfilRiviere)>,
+        assises: &BTreeMap<Id, Assise>,
+        couloirs: &BTreeMap<Id, Vec<CouloirRampe>>,
+        blocs: &BTreeSet<(usize, usize)>,
+    ) {
+        for &bloc in blocs {
+            let zone = self.relief.zone_bloc_terrain(bloc);
+            t.coller(zone, &self.relief.copier(zone));
+        }
+        paysage::creuser_rivieres(
+            t,
+            &self.relief,
+            rivieres.values().map(|(r, p)| (r, p)),
+            Some(blocs),
+        );
+        fondations::creuser_deblais(t, assises, couloirs, Some(blocs));
+    }
+
+    /// Reprend les dérivés `d` quand seul le bâti (ou les couloirs des rampes) a changé : assises et couloirs
+    /// recalculés, blocs des assises et des couloirs changés refaits, tout le reste gardé sans copie.
+    fn derive_deblais(&self, mut d: Derive) -> Derive {
+        let assises = fondations::assises(&self.batiments, &self.relief);
+        let couloirs = fondations::couloirs_retenus(&self.couloirs, &self.batiments, &assises);
+        let mut blocs = fondations::blocs_changes(&self.relief, &d.assises, &assises);
+        blocs.extend(fondations::blocs_couloirs_changes(
+            &self.relief,
+            &d.couloirs,
+            &couloirs,
+        ));
+        let version = self.version_terrain;
+        if !blocs.is_empty() {
+            self.refaire_blocs(
+                Arc::make_mut(&mut d.terrain),
+                &d.rivieres,
+                &assises,
+                &couloirs,
+                &blocs,
+            );
+        }
+        d.maj_terrain = MajTerrain {
+            de: version,
+            a: if blocs.is_empty() { version } else { version + 1 },
+            blocs: Some(blocs),
+        };
+        d.assises = assises;
+        d.couloirs = couloirs;
+        d.version_couloirs = self.version_couloirs;
+        d.revisions = self.revisions;
+        d
+    }
+
+    /// Donne les couloirs des rampes côté amont (F4 b), calculés par l'appelant (éditeur, jeu, serveur) avec
+    /// `mcf_monde::fondations::couloirs_rampes` sur le relief source, après la lecture des modèles. Le prochain
+    /// [`Carte::derive`] refait seulement les blocs des couloirs changés. Mêmes couloirs qu'avant : rien ne change
+    /// (aucune version nouvelle). Les listes vides sont ignorées ; le filtre est [`fondations::couloirs_retenus`].
+    pub fn fixer_couloirs(&mut self, mut couloirs: BTreeMap<Id, Vec<CouloirRampe>>) {
+        couloirs.retain(|_, v| !v.is_empty());
+        if couloirs != self.couloirs {
+            self.couloirs = couloirs;
+            self.version_couloirs += 1;
+        }
+    }
+
+    /// Couloirs donnés par le dernier [`Carte::fixer_couloirs`] (avant le filtre ; les couloirs creusés sont dans
+    /// [`Derive::couloirs`]).
+    pub fn couloirs(&self) -> &BTreeMap<Id, Vec<CouloirRampe>> {
+        &self.couloirs
+    }
+
+    /// Version des couloirs donnés : croît à chaque changement par [`Carte::fixer_couloirs`].
+    pub fn version_couloirs(&self) -> u64 {
+        self.version_couloirs
     }
 
     /// Profils de l'eau des rivières, lus sur le relief source (un point tous les 2 m : rapide).
@@ -1185,6 +1466,15 @@ impl Carte {
         }
         if !v.pinceaux.tous().iter().all(|p| dedans(p.centre)) {
             return Err("végétation : pinceau hors de la carte".into());
+        }
+        for (id, b) in &v.biomes {
+            if let Some(boite) = b.densite.boite() {
+                // Une tuile déborde d'au plus une cellule (64 m) : son centre doit être dans la carte.
+                let c = boite.agrandie(-mcf_vegetation::TAILLE_CELLULE_M / 2.0);
+                if !(dedans(c.min) && dedans(c.max)) {
+                    return Err(format!("végétation : biome {id} peint hors de la carte"));
+                }
+            }
         }
         Ok(())
     }
@@ -1274,7 +1564,7 @@ impl Carte {
     }
 
     /// Creuse une grotte ou un autre ouvrage souterrain. Sans `profondeur`, l'entrée est au premier point (sols
-    /// proposés d'après le terrain final, 3 m de roche ensuite) ; avec, l'ouvrage est enterré sur toute sa longueur,
+    /// proposés selon le terrain, sortie au dernier point pour les tunnels) ; avec, l'ouvrage est enterré,
     /// voûte à `profondeur` mètres sous le terrain.
     pub fn creuser_grotte(
         &mut self,
@@ -1287,6 +1577,7 @@ impl Carte {
         let m = self.manifeste.clone();
         let terrain = &self.derive().terrain;
         let sols = match profondeur {
+            None if genre == paysage::GenreSouterrain::Tunnel => paysage::sols_tunnel(&points, terrain),
             None => paysage::proposer_sols(&points, terrain, hauteur_m, &m),
             Some(p) => paysage::sols_enterres(&points, terrain, hauteur_m, p, &m),
         };
@@ -1322,6 +1613,44 @@ impl Carte {
         self.modifier(&format!("Tracer : {}", classe.nom()), |tx| {
             let (r, m) = tx.reseau_et_manifeste();
             r.tracer(classe, chemin, accroche, m)
+        })
+    }
+
+    /// Verrouille ou déverrouille tous les tracés de route en une seule étape annulable.
+    pub fn verrouiller_routes(&mut self, verrou: bool) -> Result<usize, String> {
+        let n = self
+            .reseau
+            .troncons
+            .values()
+            .filter(|t| t.verrou != verrou)
+            .count();
+        if n == 0 {
+            return Ok(0);
+        }
+        let titre = if verrou {
+            "Verrouiller toutes les routes"
+        } else {
+            "Déverrouiller toutes les routes"
+        };
+        self.modifier(titre, |tx| {
+            for t in tx.reseau().troncons.values_mut() {
+                t.verrou = verrou;
+            }
+            Ok(n)
+        })
+    }
+
+    /// Fusionne les enchaînements du réseau ou seulement la chaîne du tronçon choisi.
+    /// Une action sans effet ne doit ni remplir l’historique ni effacer un rétablissement.
+    pub fn fusionner_troncons(&mut self, depart: Option<Id>) -> Result<(usize, Option<Id>), String> {
+        let mut reseau = self.reseau.clone();
+        let resultat = reseau.fusionner_enchainements(depart);
+        if resultat.0 == 0 {
+            return Ok(resultat);
+        }
+        self.modifier("Fusionner les tronçons", |tx| {
+            *tx.reseau() = reseau;
+            Ok(resultat)
         })
     }
 
@@ -1521,11 +1850,7 @@ impl Carte {
             }
         }
         self.marquer(&etape);
-        self.passe.push(etape);
-        if self.passe.len() > HISTORIQUE_MAX {
-            self.passe.remove(0);
-        }
-        self.futur.clear();
+        self.empiler(etape);
         Ok(abaisses)
     }
 
@@ -1636,11 +1961,7 @@ impl Carte {
             return Err("aucun échantillon de relief modifié (calque transparent, hors de la carte, ou déjà appliqué)".into());
         }
         self.marquer(&etape);
-        self.passe.push(etape);
-        if self.passe.len() > HISTORIQUE_MAX {
-            self.passe.remove(0);
-        }
-        self.futur.clear();
+        self.empiler(etape);
         Ok(modifies)
     }
 
@@ -1823,6 +2144,7 @@ impl Carte {
                         affectation: Some(id),
                         modele: None,
                         decalage_y_m: 0.0,
+                        fondation: None,
                     },
                 );
             }
@@ -2005,14 +2327,105 @@ impl Carte {
         })
     }
 
-    /// Pose un bâtiment modélisé de la fiche `fiche`, centré sur `centre`, orienté de `cap_deg`. Il est manuel.
+    /// Ajoute (`Some`) ou retire (`None`) la fondation des bâtiments `ids`, en une seule étape d'historique (un
+    /// Ctrl+Z annule tout). Les bâtiments verrouillés, absents ou déjà dans l'état voulu ne changent pas. Rend le
+    /// nombre de bâtiments modifiés ; 0 : aucune étape d'historique.
+    pub fn fonder_batiments(
+        &mut self,
+        ids: &[Id],
+        fondation: Option<crate::batiments::Fondation>,
+    ) -> Result<usize, String> {
+        if let Some(f) = &fondation {
+            f.valider()?;
+        }
+        let a_changer: Vec<Id> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.batiments
+                    .get(id)
+                    .is_some_and(|b| !b.verrou && b.fondation != fondation)
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if a_changer.is_empty() {
+            return Ok(0);
+        }
+        let libelle = if fondation.is_some() {
+            "Ajouter une fondation"
+        } else {
+            "Retirer la fondation"
+        };
+        self.modifier(libelle, |tx| {
+            for id in &a_changer {
+                if let Some(b) = tx.batiment(*id) {
+                    b.fondation = fondation;
+                }
+            }
+            Ok(a_changer.len())
+        })
+    }
+
+    /// Donne le genre `genre` (jupe ou talus) à la fondation des bâtiments `ids`, en une seule étape d'historique
+    /// (F5 b : un Ctrl+Z annule tout). Talus : pente par défaut
+    /// ([`crate::batiments::PENTE_TALUS_DEFAUT_DEG`]) ; jupe : aucune pente. Escaliers et rampes sont gardés. Les
+    /// bâtiments verrouillés, absents, sans fondation ou déjà de ce genre ne changent pas. Rend le nombre de
+    /// bâtiments modifiés ; 0 : aucune étape d'historique.
+    pub fn changer_genre_fondation(
+        &mut self,
+        ids: &[Id],
+        genre: crate::batiments::GenreFondation,
+    ) -> Result<usize, String> {
+        let a_changer: Vec<(Id, crate::batiments::Fondation)> = ids
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|id| {
+                let b = self.batiments.get(&id)?;
+                let f = b.fondation.filter(|f| !b.verrou && f.genre != genre)?;
+                Some((
+                    id,
+                    crate::batiments::Fondation {
+                        genre,
+                        pente_deg: None,
+                        ..f
+                    },
+                ))
+            })
+            .collect();
+        if a_changer.is_empty() {
+            return Ok(0);
+        }
+        for (_, f) in &a_changer {
+            f.valider()?;
+        }
+        let libelle = match genre {
+            crate::batiments::GenreFondation::Jupe => "Fondation en jupe",
+            crate::batiments::GenreFondation::Talus => "Fondation en talus",
+        };
+        self.modifier(libelle, |tx| {
+            for (id, f) in &a_changer {
+                if let Some(b) = tx.batiment(*id) {
+                    b.fondation = Some(*f);
+                }
+            }
+            Ok(a_changer.len())
+        })
+    }
+
+    /// Pose un bâtiment modélisé de la fiche `fiche`, centré sur `centre`, orienté de `cap_deg`, avec la fondation
+    /// `fondation` (l'éditeur pose une jupe par défaut). Il est manuel.
     pub fn poser_modele(
         &mut self,
         fiche: &crate::catalogue::Fiche,
         centre: P2,
         cap_deg: f64,
+        fondation: Option<crate::batiments::Fondation>,
     ) -> Result<Id, String> {
-        let b = fiche.batiment(centre, cap_deg);
+        let mut b = fiche.batiment(centre, cap_deg);
+        b.fondation = fondation;
         let id = Id::nouveau();
         self.modifier(&format!("Poser « {} »", fiche.nom), |tx| {
             tx.poser_batiment(id, b);
@@ -2038,9 +2451,63 @@ impl Carte {
     }
 }
 
+/// Graine d'un biome peint, tirée de son identifiant (FNV-1a puis mélange) : la même carte donne les mêmes plantes.
+fn graine_biome(id: &str) -> u64 {
+    mcf_vegetation::hachage::melanger(id.bytes().fold(0xcbf2_9ce4_8422_2325, |h, o| {
+        (h ^ u64::from(o)).wrapping_mul(0x100_0000_01b3)
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Étape de test : `blocs` blocs de relief de 32 × 32 échantillons (4 Kio chacun).
+    fn etape_relief(libelle: &str, blocs: usize) -> Etape {
+        let mut e = Etape {
+            libelle: libelle.into(),
+            ..Default::default()
+        };
+        for k in 0..blocs {
+            e.relief.insert((k, 0), vec![0.0; BLOC * BLOC]);
+        }
+        e
+    }
+
+    #[test]
+    fn historique_borne_en_octets_garde_la_derniere_etape() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 1024.0)).expect("carte");
+        let bloc = BLOC * BLOC * size_of::<f32>();
+        // Budget de 10 blocs, étapes de 4 blocs : deux tiennent, pas trois.
+        let budget = 10 * bloc;
+        for k in 0..5 {
+            c.empiler_borne(etape_relief(&format!("geste {k}"), 4), budget);
+        }
+        let b = c.bilan_historique();
+        assert_eq!(b.passe, 2, "{b:?}");
+        assert_eq!(b.octets, 8 * bloc, "{b:?}");
+        assert_eq!(
+            c.historique().0,
+            ["geste 3", "geste 4"],
+            "les plus anciennes partent"
+        );
+        // Une seule étape plus grosse que le budget reste annulable.
+        c.empiler_borne(etape_relief("énorme", 11), budget);
+        assert_eq!(c.historique().0, ["énorme"]);
+        assert_eq!(c.bilan_historique().octets, 11 * bloc);
+    }
+
+    #[test]
+    fn historique_borne_en_etapes() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 1024.0)).expect("carte");
+        for k in 0..HISTORIQUE_MAX + 7 {
+            c.empiler(etape_relief(&format!("geste {k}"), 1));
+        }
+        let b = c.bilan_historique();
+        assert_eq!((b.passe, b.futur), (HISTORIQUE_MAX, 0));
+        assert_eq!(b.octets, HISTORIQUE_MAX * BLOC * BLOC * size_of::<f32>());
+        assert_eq!(c.historique().0[0], "geste 7");
+    }
 
     fn quartier() -> Carte {
         let mut c = Carte::nouvelle(Manifeste::nouveau("t", 1024.0)).expect("carte");
@@ -2239,6 +2706,205 @@ mod tests {
 
     /// Les dérivés repris après une retouche (réseau, relief, annulation) sont exactement ceux d'un calcul complet,
     /// et seule une partie du terrain est refaite.
+    /// Fondations (F2 b) : poser, déplacer, retirer un bâtiment avec fondation refait seulement les blocs de son
+    /// déblai, et le terrain final reste identique au calcul complet, au bit près.
+    #[test]
+    fn deblais_incrementaux_identiques() {
+        let mut c = quartier();
+        // Une butte : un côté amont pour le déblai.
+        c.pinceau(Pinceau::Lever, [-150.0, 150.0], 80.0, 12.0, 0.0);
+        c.fin_trait();
+        c.derive();
+        let total = {
+            let t = &c.derive().terrain;
+            t.nx.div_ceil(relief::BLOC_TERRAIN) * t.nz.div_ceil(relief::BLOC_TERRAIN)
+        };
+        let verifier = |c: &mut Carte, quoi: &str, blocs_attendus: bool| {
+            let partiel = c.derive().clone();
+            let complet = c.derive_complet();
+            assert_eq!(partiel.assises, complet.assises, "{quoi} : assises");
+            let ecart = partiel
+                .terrain
+                .h
+                .iter()
+                .zip(&complet.terrain.h)
+                .filter(|(a, b)| a.to_bits() != b.to_bits())
+                .count();
+            assert_eq!(
+                ecart, 0,
+                "{quoi} : {ecart} échantillon(s) de terrain différent(s)"
+            );
+            let n = partiel.maj_terrain.blocs.as_ref().map(BTreeSet::len);
+            if blocs_attendus {
+                assert!(
+                    n.is_some_and(|n| n > 0 && n < total),
+                    "{quoi} : {n:?} bloc(s) refait(s) sur {total}"
+                );
+            } else {
+                assert_eq!(n, Some(0), "{quoi}");
+            }
+        };
+        let batiment = |fondation: Option<crate::batiments::Fondation>| Batiment {
+            empreinte: vec![[-160.0, 130.0], [-140.0, 130.0], [-140.0, 142.0], [-160.0, 142.0]],
+            niveaux: 2,
+            hauteur_niveau_m: 3.0,
+            famille: Famille::Residentiel,
+            origine: Origine::Manuel,
+            verrou: false,
+            affectation: None,
+            modele: None,
+            decalage_y_m: 0.0,
+            fondation,
+        };
+        let (sans, avec) = (Id::nouveau(), Id::nouveau());
+        c.modifier("poser sans fondation", |tx| {
+            tx.poser_batiment(sans, batiment(None));
+            Ok(())
+        })
+        .expect("pose");
+        verifier(&mut c, "bâtiment sans fondation", false);
+        assert!(c.derive().assises.is_empty());
+        let source_avant = c.relief.h.clone();
+        c.modifier("poser avec fondation", |tx| {
+            tx.poser_batiment(avec, batiment(Some(crate::batiments::Fondation::JUPE)));
+            Ok(())
+        })
+        .expect("pose");
+        verifier(&mut c, "bâtiment avec fondation posé", true);
+        assert_eq!(
+            c.relief.h, source_avant,
+            "le déblai ne touche pas le relief source"
+        );
+        let creuses = {
+            let d = c.derive();
+            d.terrain
+                .h
+                .iter()
+                .zip(&source_avant)
+                .filter(|(t, s)| t < s)
+                .count()
+        };
+        assert!(creuses > 0, "aucun échantillon creusé sous le bâtiment");
+        c.deplacer_batiments(&[avec], [40.0, -25.0]).expect("déplacement");
+        verifier(&mut c, "bâtiment avec fondation déplacé", true);
+        c.pinceau(Pinceau::Lever, [-110.0, 110.0], 15.0, 3.0, 0.0);
+        verifier(&mut c, "relief retouché sous le bâtiment", true);
+        c.fin_trait();
+        c.modifier("retirer", |tx| {
+            tx.retirer_batiment(avec);
+            Ok(())
+        })
+        .expect("retrait");
+        verifier(&mut c, "bâtiment avec fondation retiré", true);
+        c.annuler();
+        verifier(&mut c, "retrait annulé", true);
+        c.annuler();
+        verifier(&mut c, "trait annulé", true);
+    }
+
+    /// Couloirs des rampes amont (F4 b) : les fixer, les changer, les retirer (rampes: false) refait seulement les
+    /// blocs touchés, et le terrain final reste identique au calcul complet, au bit près. Mêmes couloirs : rien.
+    #[test]
+    fn couloirs_incrementaux_identiques() {
+        let mut c = quartier();
+        c.pinceau(Pinceau::Lever, [-150.0, 150.0], 80.0, 12.0, 0.0);
+        c.fin_trait();
+        let total = {
+            let t = &c.derive().terrain;
+            t.nx.div_ceil(relief::BLOC_TERRAIN) * t.nz.div_ceil(relief::BLOC_TERRAIN)
+        };
+        let verifier = |c: &mut Carte, quoi: &str, blocs_attendus: bool| {
+            let partiel = c.derive().clone();
+            let complet = c.derive_complet();
+            assert_eq!(partiel.couloirs, complet.couloirs, "{quoi} : couloirs");
+            let ecart = partiel
+                .terrain
+                .h
+                .iter()
+                .zip(&complet.terrain.h)
+                .filter(|(a, b)| a.to_bits() != b.to_bits())
+                .count();
+            assert_eq!(
+                ecart, 0,
+                "{quoi} : {ecart} échantillon(s) de terrain différent(s)"
+            );
+            let n = partiel.maj_terrain.blocs.as_ref().map(BTreeSet::len);
+            if blocs_attendus {
+                assert!(
+                    n.is_some_and(|n| n > 0 && n < total),
+                    "{quoi} : {n:?} bloc(s) refait(s) sur {total}"
+                );
+            } else {
+                assert_eq!(n, Some(0), "{quoi}");
+            }
+        };
+        let batiment = |rampes: bool| Batiment {
+            empreinte: vec![[-130.0, 130.0], [-110.0, 130.0], [-110.0, 142.0], [-130.0, 142.0]],
+            niveaux: 2,
+            hauteur_niveau_m: 3.0,
+            famille: Famille::Residentiel,
+            origine: Origine::Manuel,
+            verrou: false,
+            affectation: None,
+            modele: None,
+            decalage_y_m: 0.0,
+            fondation: Some(crate::batiments::Fondation {
+                rampes,
+                ..crate::batiments::Fondation::JUPE
+            }),
+        };
+        let id = Id::nouveau();
+        c.modifier("poser", |tx| {
+            tx.poser_batiment(id, batiment(true));
+            Ok(())
+        })
+        .expect("pose");
+        verifier(&mut c, "bâtiment posé", true);
+        let y0 = c.derive().assises[&id].y0;
+        // Façade ouest (x = −130), vers la butte.
+        let couloir = |z: f64| CouloirRampe {
+            depart: [-130.0, z],
+            n: [-1.0, 0.0],
+            demi_largeur: 1.75,
+            longueur: 8.0,
+            seuil: y0,
+            pente: 0.12,
+            coupee: false,
+        };
+        let version = c.derive().version_couloirs;
+        c.fixer_couloirs(BTreeMap::from([(id, vec![couloir(134.0)])]));
+        verifier(&mut c, "couloir fixé", true);
+        assert_eq!(c.derive().couloirs[&id], vec![couloir(134.0)]);
+        assert_eq!(c.derive().version_couloirs, version + 1);
+        // Mêmes couloirs : aucune version nouvelle, aucun recalcul (le terrain garde sa version).
+        let terrain_avant = c.version_terrain();
+        c.fixer_couloirs(BTreeMap::from([(id, vec![couloir(134.0)])]));
+        assert_eq!(c.derive().version_couloirs, version + 1);
+        assert_eq!(
+            c.version_terrain(),
+            terrain_avant,
+            "mêmes couloirs : terrain inchangé"
+        );
+        c.fixer_couloirs(BTreeMap::from([(id, vec![couloir(138.0), couloir(134.0)])]));
+        verifier(&mut c, "couloir ajouté", true);
+        c.modifier("sans rampes", |tx| {
+            tx.poser_batiment(id, batiment(false));
+            Ok(())
+        })
+        .expect("rampes retirées");
+        verifier(&mut c, "rampes: false", true);
+        assert!(
+            c.derive().couloirs.is_empty(),
+            "rampes: false : aucun couloir creusé"
+        );
+        c.annuler();
+        verifier(&mut c, "rampes remises", true);
+        assert_eq!(c.derive().couloirs[&id].len(), 2);
+        c.fixer_couloirs(BTreeMap::from([(id, Vec::new())]));
+        verifier(&mut c, "couloirs retirés", true);
+        assert!(c.couloirs().is_empty());
+    }
+
     #[test]
     fn derives_incrementaux_identiques() {
         let mut c = quartier();
@@ -2371,6 +3037,196 @@ mod tests {
     }
 
     #[test]
+    fn fondation_ajoutee_et_retiree_en_une_etape() {
+        use crate::batiments::Fondation;
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 512.0)).expect("carte");
+        let bloc = |x: f64, verrou: bool, fondation: Option<Fondation>| Batiment {
+            empreinte: crate::batiments::empreinte_rectangle([x, 0.0], 10.0, 8.0, 0.0),
+            niveaux: 2,
+            hauteur_niveau_m: 3.0,
+            famille: Famille::Residentiel,
+            origine: Origine::Manuel,
+            verrou,
+            affectation: None,
+            modele: None,
+            decalage_y_m: 0.0,
+            fondation,
+        };
+        let (a, b, v, f) = (Id::nouveau(), Id::nouveau(), Id::nouveau(), Id::nouveau());
+        c.modifier("pose", |tx| {
+            tx.poser_batiment(a, bloc(-60.0, false, None));
+            tx.poser_batiment(b, bloc(-30.0, false, None));
+            tx.poser_batiment(v, bloc(0.0, true, None));
+            tx.poser_batiment(f, bloc(30.0, false, Some(Fondation::JUPE)));
+            Ok(())
+        })
+        .expect("pose");
+        let passe = c.bilan_historique().passe;
+        let ids = [a, b, v, f, Id::nouveau(), a];
+        // Ajout : a et b seulement (v verrouillé, f déjà fondé, id absent, doublon ignoré).
+        assert_eq!(c.fonder_batiments(&ids, Some(Fondation::JUPE)), Ok(2));
+        assert_eq!(c.bilan_historique().passe, passe + 1, "une seule étape");
+        assert_eq!(c.batiments[&a].fondation, Some(Fondation::JUPE));
+        assert_eq!(c.batiments[&b].fondation, Some(Fondation::JUPE));
+        assert_eq!(c.batiments[&v].fondation, None, "verrouillé : inchangé");
+        // Rien à changer : aucune étape.
+        assert_eq!(c.fonder_batiments(&ids, Some(Fondation::JUPE)), Ok(0));
+        assert_eq!(c.bilan_historique().passe, passe + 1);
+        // Un seul Ctrl+Z annule tout l'ajout.
+        c.annuler();
+        assert_eq!(c.batiments[&a].fondation, None);
+        assert_eq!(c.batiments[&b].fondation, None);
+        assert_eq!(c.batiments[&f].fondation, Some(Fondation::JUPE));
+        // Retrait : a, b et f deviennent sans fondation ; un Ctrl+Z les rend.
+        c.fonder_batiments(&[a, b], Some(Fondation::JUPE)).expect("ajout");
+        assert_eq!(c.fonder_batiments(&[a, b, v, f], None), Ok(3));
+        assert!(c.batiments.values().all(|x| x.fondation.is_none()));
+        c.annuler();
+        assert_eq!(c.batiments[&a].fondation, Some(Fondation::JUPE));
+        assert_eq!(c.batiments[&f].fondation, Some(Fondation::JUPE));
+        assert_eq!(c.batiments[&v].fondation, None);
+        // Fondation invalide refusée, rien ne change.
+        let jupe_fausse = Fondation {
+            pente_deg: Some(1000.0),
+            ..Fondation::JUPE
+        };
+        assert!(c.fonder_batiments(&[a], Some(jupe_fausse)).is_err());
+        assert_eq!(c.batiments[&a].fondation, Some(Fondation::JUPE));
+    }
+
+    /// F5 b : choix « jupe / talus » en une seule étape d'historique, escaliers et rampes gardés.
+    #[test]
+    fn genre_de_fondation_change_en_une_etape() {
+        use crate::batiments::{Fondation, GenreFondation, PENTE_TALUS_DEFAUT_DEG};
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 512.0)).expect("carte");
+        let bloc = |x: f64, verrou: bool, fondation: Option<Fondation>| Batiment {
+            empreinte: crate::batiments::empreinte_rectangle([x, 0.0], 10.0, 8.0, 0.0),
+            niveaux: 2,
+            hauteur_niveau_m: 3.0,
+            famille: Famille::Residentiel,
+            origine: Origine::Manuel,
+            verrou,
+            affectation: None,
+            modele: None,
+            decalage_y_m: 0.0,
+            fondation,
+        };
+        let sans_rampes = Fondation {
+            rampes: false,
+            ..Fondation::JUPE
+        };
+        let talus_30 = Fondation {
+            genre: GenreFondation::Talus,
+            pente_deg: Some(30.0),
+            ..Fondation::JUPE
+        };
+        let (a, b, v, s, t) = (
+            Id::nouveau(),
+            Id::nouveau(),
+            Id::nouveau(),
+            Id::nouveau(),
+            Id::nouveau(),
+        );
+        c.modifier("pose", |tx| {
+            tx.poser_batiment(a, bloc(-80.0, false, Some(Fondation::JUPE)));
+            tx.poser_batiment(b, bloc(-40.0, false, Some(sans_rampes)));
+            tx.poser_batiment(v, bloc(0.0, true, Some(Fondation::JUPE)));
+            tx.poser_batiment(s, bloc(40.0, false, None));
+            tx.poser_batiment(t, bloc(80.0, false, Some(talus_30)));
+            Ok(())
+        })
+        .expect("pose");
+        let passe = c.bilan_historique().passe;
+        let ids = [a, b, v, s, t, Id::nouveau(), a];
+        // Talus : a et b (v verrouillé, s sans fondation, t déjà talus, id absent, doublon ignoré).
+        assert_eq!(c.changer_genre_fondation(&ids, GenreFondation::Talus), Ok(2));
+        assert_eq!(c.bilan_historique().passe, passe + 1, "une seule étape");
+        let fa = c.batiments[&a].fondation.expect("a");
+        assert_eq!(fa.genre, GenreFondation::Talus);
+        assert_eq!(fa.pente_talus_deg(), Some(PENTE_TALUS_DEFAUT_DEG));
+        let fb = c.batiments[&b].fondation.expect("b");
+        assert_eq!(
+            (fb.genre, fb.escaliers, fb.rampes),
+            (GenreFondation::Talus, true, false),
+            "rampes gardées"
+        );
+        assert_eq!(
+            c.batiments[&v].fondation,
+            Some(Fondation::JUPE),
+            "verrouillé : inchangé"
+        );
+        assert_eq!(c.batiments[&s].fondation, None, "sans fondation : inchangé");
+        assert_eq!(
+            c.batiments[&t].fondation,
+            Some(talus_30),
+            "déjà talus : pente gardée"
+        );
+        // Rien à changer : aucune étape.
+        assert_eq!(c.changer_genre_fondation(&ids, GenreFondation::Talus), Ok(0));
+        assert_eq!(c.bilan_historique().passe, passe + 1);
+        // Un Ctrl+Z annule tout, un Ctrl+Y refait tout.
+        assert_eq!(c.annuler().as_deref(), Some("Fondation en talus"));
+        assert_eq!(c.batiments[&a].fondation, Some(Fondation::JUPE));
+        assert_eq!(c.batiments[&b].fondation, Some(sans_rampes));
+        assert_eq!(c.refaire().as_deref(), Some("Fondation en talus"));
+        assert_eq!(c.batiments[&a].fondation, Some(fa));
+        assert_eq!(c.batiments[&b].fondation, Some(fb));
+        // Retour en jupe : aucune pente (valide pour le format), t compris.
+        assert_eq!(c.changer_genre_fondation(&[a, b, t], GenreFondation::Jupe), Ok(3));
+        assert_eq!(c.batiments[&a].fondation, Some(Fondation::JUPE));
+        assert_eq!(c.batiments[&b].fondation, Some(sans_rampes));
+        assert_eq!(c.batiments[&t].fondation, Some(Fondation::JUPE));
+        assert!(
+            c.batiments
+                .values()
+                .filter_map(|x| x.fondation)
+                .all(|f| f.valider().is_ok())
+        );
+    }
+
+    #[test]
+    fn verrou_et_fusion_des_routes_annulables_et_persistants() {
+        let mut c = Carte::nouvelle(Manifeste::nouveau("routes", 512.)).expect("carte");
+        let mut ids = Vec::new();
+        for z in [0., 100.] {
+            for x in [-60., -20., 20.] {
+                ids.extend(
+                    c.tracer_route(ClasseRoute::Rue, &[[x, z], [x + 40., z]], 2.)
+                        .expect("rue"),
+                );
+            }
+        }
+        let avant = c.reseau.clone();
+        assert_eq!(c.verrouiller_routes(true), Ok(6));
+        assert!(c.reseau.troncons.values().all(|t| t.verrou));
+        assert_eq!(c.verrouiller_routes(true), Ok(0));
+        assert_eq!(c.fusionner_troncons(None), Ok((0, None)));
+        c.annuler();
+        assert_eq!(c.reseau, avant);
+        c.refaire();
+        assert_eq!(c.verrouiller_routes(false), Ok(6));
+        let garde = ids[..3].iter().min().copied();
+        assert_eq!(c.fusionner_troncons(Some(ids[1])), Ok((2, garde)));
+        assert_eq!(c.reseau.troncons.len(), 4);
+        assert!(ids[3..].iter().all(|id| c.reseau.troncons.contains_key(id)));
+        c.annuler();
+        assert_eq!(c.reseau, avant);
+        assert_eq!(c.fusionner_troncons(None), Ok((4, None)));
+        assert_eq!(c.reseau.troncons.len(), 2);
+        let apres = c.reseau.clone();
+        c.annuler();
+        assert_eq!(c.reseau, avant);
+        assert_eq!(c.verrouiller_routes(false), Ok(0));
+        c.refaire();
+        assert_eq!(c.reseau, apres);
+        c.verrouiller_routes(true).expect("verrouiller");
+        let dossier = std::env::temp_dir().join(format!("mcf_routes_{}", Id::nouveau()));
+        c.enregistrer(Some(&dossier)).expect("enregistrer");
+        assert_eq!(Carte::ouvrir(&dossier).expect("ouvrir").reseau, c.reseau);
+        let _ = std::fs::remove_dir_all(dossier);
+    }
+
+    #[test]
     fn annuler_refaire_le_reseau() {
         let mut c = quartier();
         let n = c.reseau.troncons.len();
@@ -2500,5 +3356,80 @@ mod tests {
         // Une seule étape d'historique.
         c.annuler();
         assert!((c.decor[&ids[0]].decalage_y_m - 0.3).abs() < 1e-9);
+    }
+
+    /// Onglet Nature : un geste de pinceau = une étape d'historique ; la gomme retire le biome vidé ; un identifiant
+    /// ou un rayon piégé est refusé sans rien changer.
+    #[test]
+    fn peindre_la_nature_d_un_geste() {
+        use mcf_vegetation::*;
+        let mut c = Carte::nouvelle(Manifeste::nouveau("t", 1024.0)).expect("carte");
+        let plante = Plante {
+            modele: "rtl_chene".into(),
+            sorte: Sorte::Arbre,
+            poids: 1.0,
+            echelle: [0.9, 1.1],
+            pente_max: 0.9,
+            altitude_m: [-10.0, 900.0],
+            espacement_m: 6.0,
+            collision: Collision::Tronc { rayon_m: 0.4 },
+            distance_m: 1_500.0,
+        };
+        let biome = Biome {
+            nom: "Forêt".into(),
+            vignette: "rtl_chene".into(),
+            arret_neige: true,
+            strates: vec![Strate {
+                couche: Couche::Foret,
+                densite_ha: 150.0,
+                bosquets: Bosquets {
+                    echelle_m: 80.0,
+                    clairieres: 0.2,
+                    densite_clairiere: 0.2,
+                },
+                plantes: vec![plante],
+            }],
+        };
+        // Trois coups du même geste.
+        for x in [0.0, 20.0, 40.0] {
+            c.peindre_nature(Some(("foret", &biome)), [x, 0.0], 30.0, 1.0)
+                .expect("peindre");
+        }
+        c.fin_trait();
+        let peinte = c.vegetation.biomes["foret"].densite.surface_ha();
+        assert!(peinte > 0.2, "{peinte} ha");
+        assert_eq!(c.vegetation.biomes["foret"].biome, biome);
+        assert!(c.sale.vegetation);
+        // Une seule étape : tout part d'un coup.
+        c.annuler();
+        assert!(c.vegetation.biomes.is_empty());
+        c.refaire();
+        assert!((c.vegetation.biomes["foret"].densite.surface_ha() - peinte).abs() < 1e-6);
+
+        // Gomme (tous les biomes) : le biome vidé quitte la carte.
+        for _ in 0..8 {
+            c.peindre_nature(None, [20.0, 0.0], 200.0, 1.0).expect("gommer");
+        }
+        c.fin_trait();
+        assert!(c.vegetation.biomes.is_empty());
+        c.annuler();
+        assert!(c.vegetation.biomes.contains_key("foret"));
+
+        // Données piégées : refusées, rien ne change.
+        let avant = c.vegetation.clone();
+        assert!(
+            c.peindre_nature(Some(("Forêt!", &biome)), [0.0, 0.0], 30.0, 1.0)
+                .is_err()
+        );
+        assert!(
+            c.peindre_nature(Some(("foret", &biome)), [0.0, 0.0], f64::NAN, 1.0)
+                .is_err()
+        );
+        assert!(
+            c.peindre_nature(Some(("pins", &biome)), [0.0, 0.0], 30.0, 2.0)
+                .is_err()
+        );
+        c.fin_trait();
+        assert_eq!(c.vegetation, avant);
     }
 }

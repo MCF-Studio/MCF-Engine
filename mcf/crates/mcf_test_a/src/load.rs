@@ -41,9 +41,10 @@ const MANIFEST_KEYS: &[&str] = &[
     "catalog_version",
     "quantites",
     "elements",
+    "routes",
     "fichiers",
 ];
-const FILE_KEYS: &[&str] = &["fichier", "cellule", "elements"];
+const FILE_KEYS: &[&str] = &["fichier", "cellule", "elements", "routes"];
 
 /// Un calque annoncé par le manifeste.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +55,8 @@ pub struct ManifestFile {
     pub cell: (u16, u16),
     /// Nombre d'éléments annoncé.
     pub elements: usize,
+    /// Nombre de routes (polylignes) annoncé.
+    pub routes: usize,
 }
 
 /// Manifeste validé.
@@ -141,6 +144,11 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
         return Err("manifeste : cellules_par_cote incohérent avec taille_m / cellule_m".into());
     }
     let elements = count(o.get("elements"), MAX_ELEMENTS, "manifeste : elements")?;
+    let routes = count(
+        o.get("routes"),
+        MAX_FILES * mcf_map::MAX_ROADS,
+        "manifeste : routes",
+    )?;
     let list = o
         .get("fichiers")
         .and_then(Value::as_array)
@@ -150,6 +158,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
     }
     let mut files = Vec::with_capacity(list.len());
     let mut total = 0usize;
+    let mut total_routes = 0usize;
     for (n, f) in list.iter().enumerate() {
         let what = format!("manifeste : fichier n° {n}");
         let fo = f.as_object().ok_or_else(|| format!("{what} : objet attendu"))?;
@@ -170,6 +179,8 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
             .ok_or_else(|| format!("{what} : cellule invalide"))?;
         let n_el = count(fo.get("elements"), mcf_map::MAX_ITEMS, &what)?;
         total += n_el;
+        let n_routes = count(fo.get("routes"), mcf_map::MAX_ROADS, &what)?;
+        total_routes += n_routes;
         if files.iter().any(|x: &ManifestFile| x.name == name) {
             return Err(format!("{what} : « {name} » en double"));
         }
@@ -177,11 +188,17 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
             name: name.to_owned(),
             cell,
             elements: n_el,
+            routes: n_routes,
         });
     }
     if total != elements {
         return Err(format!(
             "manifeste : {elements} éléments annoncés, {total} dans la liste des fichiers"
+        ));
+    }
+    if total_routes != routes {
+        return Err(format!(
+            "manifeste : {routes} routes annoncées, {total_routes} dans la liste des fichiers"
         ));
     }
     Ok(Manifest {
@@ -268,9 +285,18 @@ fn load_layer(
             f.elements
         ));
     }
-    if !loaded.map.roads.is_empty() || !loaded.map.junctions.is_empty() || loaded.map.base_edits.is_some() {
+    if loaded.map.roads.len() != f.routes {
         return Err(format!(
-            "{} : routes et île de base pas encore gérées par le banc",
+            "{} : {} routes lues, {} annoncées par le manifeste",
+            f.name,
+            loaded.map.roads.len(),
+            f.routes
+        ));
+    }
+    // Les routes sont validées et comptées, mais le banc ne les affiche pas encore.
+    if !loaded.map.junctions.is_empty() || loaded.map.base_edits.is_some() {
+        return Err(format!(
+            "{} : carrefours et île de base pas encore gérés par le banc",
             f.name
         ));
     }
@@ -427,6 +453,10 @@ pub(crate) mod tests {
         let m = parse_manifest(&manifest_text()).expect("manifeste");
         assert_eq!(m.tier, "test");
         assert_eq!(m.elements, small_params().quantities.total());
+        assert!(
+            m.files.iter().any(|f| f.routes > 0),
+            "rues du générateur annoncées"
+        );
     }
 
     #[test]
@@ -441,7 +471,14 @@ pub(crate) mod tests {
                 v["fichiers"][0]["exec"] = true.into()
             }),
             ("format", |v| v["format"] = "autre".into()),
-            ("version", |v| v["version"] = 2.into()),
+            ("version", |v| v["version"] = 1.into()),
+            ("routes total", |v| v["routes"] = 1.into()),
+            ("routes fichier", |v| v["fichiers"][0]["routes"] = 501.into()),
+            ("routes absentes", |v| {
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("routes");
+                }
+            }),
             ("total", |v| v["elements"] = 1.into()),
             ("taille", |v| v["taille_m"] = 1e9.into()),
             ("cellule hors carte", |v| {

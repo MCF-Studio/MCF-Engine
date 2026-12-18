@@ -135,9 +135,18 @@ fn creer(mut commands: Commands, projet: Res<Projet>) {
     ));
     commands.spawn((
         Vue::Perspective,
+        // La végétation (`mcf_monde::rendu::nature`) se tire autour de cette caméra.
+        mcf_monde::rendu::OeilNature,
         // La pluie, la neige et la carte des abris suivent cette caméra (pas celle du Plan).
         mcf_meteo::CameraMeteo,
         mcf_meteo::gouttes::GouttesObjectif::default(),
+        // Origine des portées d'affichage (`VisibilityRange`) dans les passes d'ombre. Sans elle, Bevy prend la
+        // caméra de fenêtre au plus petit numéro d'entité : le Plan, posé très haut au-dessus de la carte. Tous les
+        // modèles à portée (bâtiments, décor, arbres) sortaient alors des cartes d'ombre du soleil : aucune ombre
+        // portée (E3, 2026-12-15). Bevy amont : la recherche de la caméra d'une vue d'ombre directionnelle
+        // (`prepare_view_uniforms`, `auxiliary_entity`) prend une entité du monde principal pour une entité du
+        // monde de rendu ; elle échoue et retombe sur cette origine.
+        bevy::camera::ShadowLodOrigin,
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection {
             near: 0.5,
@@ -206,8 +215,10 @@ fn disposer(
     let f = window.scale_factor();
     let taille = UVec2::new(window.physical_width(), window.physical_height());
     for (vue, mut camera) in &mut cameras {
-        let Some(r) =
-            rect_de(*vue, zone.rect, edition.disposition).filter(|r| r.width() >= 8.0 && r.height() >= 8.0)
+        // Mini-carte (vue 3D) : le Plan reste inactif, la vignette est une image (`minicarte.rs`, E3 étape 1).
+        let mini = *vue == Vue::Plan && edition.disposition == Disposition::Perspective;
+        let Some(r) = rect_de(*vue, zone.rect, edition.disposition)
+            .filter(|r| r.width() >= 8.0 && r.height() >= 8.0 && !mini)
         else {
             if *vue == Vue::Perspective {
                 // La 3D cachée (Plan seul, première image avant la mesure des panneaux) reste active sur 1 pixel :
@@ -432,7 +443,17 @@ fn naviguer_libre(
     let mut sol = |p: Vec3| -> f32 {
         let q = [f64::from(p.x), f64::from(p.z)];
         if carte.manifeste.contient(q) {
-            carte.derive().terrain.hauteur(q) as f32
+            let d = carte.derive();
+            let y = f64::from(p.y);
+            d.grottes
+                .values()
+                .filter(|g| g.genre == mcf_carte::paysage::GenreSouterrain::Tunnel)
+                .filter_map(|g| {
+                    let (ecart, sol) = g.proche(q)?;
+                    (ecart <= g.demi_largeur && y >= sol - 0.3 && y < sol + g.voute(ecart)).then_some(sol)
+                })
+                .max_by(f64::total_cmp)
+                .unwrap_or_else(|| d.terrain.hauteur(q)) as f32
         } else {
             0.0
         }
@@ -607,7 +628,13 @@ fn appliquer(
                     continue;
                 }
                 let cible = orbite.cible + Vec3::Y * orbite.elevation;
-                *t = Transform::from_translation(oeil(&orbite)).looking_at(cible, Vec3::Y);
+                let mut position = oeil(&orbite);
+                if edition.promenade
+                    && let Some(d) = projet.carte.derive_a_jour()
+                {
+                    position = mcf_monde::rendu::oeil_promenade(d, cible, position);
+                }
+                *t = Transform::from_translation(position).looking_at(cible, Vec3::Y);
             }
         }
     }

@@ -108,9 +108,43 @@ fn profondeur_optique_soleil(pos: vec3<f32>) -> f32 {
     return od * p.extinction * p.densite;
 }
 
-fn monde_depuis_ndc(ndc: vec3<f32>) -> vec3<f32> {
-    let w = view.world_from_clip * vec4(ndc, 1.0);
-    return w.xyz / w.w;
+// Point du repère de la VUE (origine = caméra) pour une position NDC.
+//
+// Jamais de coordonnées du monde ici (C-2026-12-16-R3). L'ancienne version passait par `world_from_clip` puis
+// retranchait la position de la caméra : le point du plan proche est à 0,1 m de la caméra, et à 11 km de l'origine du
+// monde un `f32` n'a plus que 1 mm de précision (pire dans la matrice : position / plan proche ≈ 110 000). La
+// direction était donc fausse de 0,5° au pire, soit 6 pixels de la cible, par paliers (nuages en pavés) qui
+// sautaient à chaque mouvement de caméra (tremblement). Dans le repère de la vue, la précision ne dépend plus de la
+// position de la caméra.
+fn vue_depuis_ndc(ndc: vec3<f32>) -> vec3<f32> {
+    let v = view.view_from_clip * vec4(ndc, 1.0);
+    return v.xyz / v.w;
+}
+
+// Direction monde du rayon d'une position NDC : direction dans la vue, tournée par la rotation de la caméra seule
+// (la translation de `world_from_view` n'entre pas dans le calcul). Même fonction dans `nuages_reconstruction.wesl`.
+fn direction_monde(ndc: vec2<f32>) -> vec3<f32> {
+    let rotation = mat3x3<f32>(
+        view.world_from_view[0].xyz,
+        view.world_from_view[1].xyz,
+        view.world_from_view[2].xyz,
+    );
+    return normalize(rotation * normalize(vue_depuis_ndc(vec3(ndc, 1.0))));
+}
+
+// Gigue de départ de la marche, attachée à la DIRECTION du rayon (C-2026-12-16-E3) : cellule d'une grille
+// octaédrique du ciel, d'environ un pixel à cette focale. Une gigue liée au pixel de l'écran (ancienne version)
+// restait fixe à l'écran quand la caméra tourne : chaque direction du ciel changeait de point de départ et les
+// nuages « bougeaient » en rotation pure. Ici, une même direction garde la même gigue.
+fn gigue_direction(dir: vec3<f32>, taille_y: f32) -> f32 {
+    var o = dir.xz / (abs(dir.x) + abs(dir.y) + abs(dir.z));
+    if dir.y < 0.0 {
+        o = (1.0 - abs(o.yx)) * select(vec2(-1.0), vec2(1.0), o >= vec2(0.0));
+    }
+    // Pixels par unité octaédrique : ≈ (π/2) / angle d'un pixel = 0,785 × cot(fov/2) × hauteur.
+    let cellules = max(0.785 * view.clip_from_view[1][1] * taille_y, 1.0);
+    let c = floor((o * 0.5 + 0.5) * cellules);
+    return fract(52.9829189 * fract(dot(c, vec2(0.06711056, 0.00583715))));
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -123,7 +157,7 @@ fn marcher(@builtin(global_invocation_id) id: vec3<u32>) {
     let uv = (vec2<f32>(pixel) + 0.5) / vec2<f32>(taille);
     let ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     let camera = view.world_position;
-    let dir = normalize(monde_depuis_ndc(vec3(ndc, 1.0)) - camera);
+    let dir = direction_monde(ndc);
 
     // Géométrie opaque : profondeur la plus proche de l'empreinte du pixel (Z inversé : plus grand = plus
     // proche), pour que les nuages ne débordent pas sur les silhouettes au premier plan. La texture de profondeur a
@@ -140,9 +174,9 @@ fn marcher(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     var distance_scene = 1e9;
     if prof > 0.0 {
-        distance_scene = length(monde_depuis_ndc(vec3(ndc, prof)) - camera);
+        distance_scene = length(vue_depuis_ndc(vec3(ndc, prof)));
     }
-    let gigue = fract(52.9829189 * fract(dot(vec2<f32>(pixel), vec2(0.06711056, 0.00583715))));
+    let gigue = gigue_direction(dir, f32(taille.y));
     var loin = 0.0;
     let nuages = marcher_rayon(camera, dir, distance_scene, gigue, &loin);
     ecrire(id.xy, vec4(nuages.rgb * view.exposure, nuages.a), loin);

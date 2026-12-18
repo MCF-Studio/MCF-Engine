@@ -5,12 +5,16 @@
 //! mêmes maillages, seul le style change (couche de rendu « plan » à aplats, couche « 3D » éclairée). egui ne dessine
 //! aucune géométrie de carte : seulement les panneaux.
 
+mod accroche;
 mod affichage;
 pub mod bibliotheque;
 mod brume_editeur;
+mod calques;
 mod camera;
 mod conduite;
+mod controle;
 mod enseignes;
+mod ensembles;
 mod fonds_marins;
 
 pub use conduite::declarer_source as declarer_source_vehicule;
@@ -21,13 +25,18 @@ mod depart;
 #[cfg(feature = "remote")]
 mod distant;
 mod fichiers;
+mod fondations;
 mod gizmo;
 mod heure;
 mod marqueurs;
+mod mesure;
 #[cfg(feature = "mesures")]
 pub(crate) mod mesure_terrain;
 mod meteo;
+mod minicarte;
 mod modeles;
+mod nature;
+mod nature_flux;
 pub mod navires;
 mod notifications;
 mod outils;
@@ -35,29 +44,33 @@ mod paysage;
 mod pilotage;
 mod pose_ligne;
 mod promenade;
+mod publication;
 mod raccourcis;
 mod references;
 mod releve;
+mod sante;
 mod scene;
 mod semblables;
+mod sol_biome;
 mod sol_peint;
 mod sons;
 mod terrain_fin;
 mod textures;
+#[cfg(feature = "trajet")]
+mod trajet;
 mod ui;
 mod vues_conduite;
 
 use std::path::PathBuf;
 
 use bevy::{
-    light::{
-        Atmosphere, CascadeShadowConfigBuilder, SunDisk, atmosphere::ScatteringMedium, light_consts::lux,
-    },
+    light::{Atmosphere, SunDisk, atmosphere::ScatteringMedium, light_consts::lux},
     math::ops,
     prelude::*,
 };
 use bevy_egui::EguiPrimaryContextPass;
 use mcf_ambiance::brume::milieu_terre;
+use mcf_ambiance::qualite::PorteeOmbres;
 use mcf_carte::{Carte, Densite, Famille, Id, relief::Pinceau};
 use mcf_geo::{ClasseRoute, P2};
 use notifications::{Niveau, Nouvelle};
@@ -148,6 +161,8 @@ pub enum Etape {
     Reseau,
     /// Peindre le sol (revêtements), après le terrain et les routes.
     Sol,
+    /// Peindre les biomes (forêts, prairies, désert…), neige d'altitude.
+    Nature,
     /// Affecter les îlots.
     Quartiers,
     /// Faire pousser et ajuster le bâti ; objets et marqueurs.
@@ -157,13 +172,14 @@ pub enum Etape {
 }
 
 impl Etape {
-    /// Toutes les étapes, dans l'ordre (touches 1 à 8).
-    pub const TOUTES: [Self; 8] = [
+    /// Toutes les étapes, dans l'ordre (touches 1 à 9).
+    pub const TOUTES: [Self; 9] = [
         Self::Cadre,
         Self::Relief,
         Self::Eau,
         Self::Reseau,
         Self::Sol,
+        Self::Nature,
         Self::Quartiers,
         Self::Bati,
         Self::Export,
@@ -177,6 +193,7 @@ impl Etape {
             Self::Eau => "Rivières, cascades, grottes et souterrains",
             Self::Reseau => "Tracer et modifier les routes",
             Self::Sol => "Bitume, gravier, dalles… au pinceau ou par zone",
+            Self::Nature => "Forêts, prairies, désert au pinceau ; neige des sommets",
             Self::Quartiers => "Donner un usage aux îlots",
             Self::Bati => "Bâtiments, objets et marqueurs",
             Self::Export => "Plan, minimap, graphe GPS",
@@ -191,6 +208,7 @@ impl Etape {
             Self::Eau => crate::icones::EAU,
             Self::Reseau => crate::icones::RESEAU,
             Self::Sol => crate::icones::SOL,
+            Self::Nature => crate::icones::ARBRES,
             Self::Quartiers => crate::icones::QUARTIERS,
             Self::Bati => crate::icones::BATI,
             Self::Export => crate::icones::EXPORTER,
@@ -205,13 +223,14 @@ impl Etape {
             Self::Eau => "Eau",
             Self::Reseau => "Réseau",
             Self::Sol => "Sol",
+            Self::Nature => "Nature",
             Self::Quartiers => "Quartiers",
             Self::Bati => "Bâti",
             Self::Export => "Exporter",
         }
     }
 
-    /// Numéro de l'étape (1 à 8), aussi sa touche.
+    /// Numéro de l'étape (1 à 9), aussi sa touche.
     pub fn numero(self) -> usize {
         Self::TOUTES.iter().position(|e| *e == self).unwrap_or(0) + 1
     }
@@ -224,6 +243,7 @@ impl Etape {
             Self::Eau => Outil::Riviere,
             Self::Reseau => Outil::Tracer,
             Self::Sol => Outil::PeindreSol(Some(mcf_carte::peinture::Surface::TOUTES[0])),
+            Self::Nature => Outil::PeindreNature(Some(0)),
             Self::Quartiers => Outil::Affecter,
             Self::Bati => Outil::Selection,
         }
@@ -259,6 +279,8 @@ pub enum Outil {
     PeindreSol(Option<mcf_carte::peinture::Surface>),
     /// Remplir une zone de revêtement : clics du contour, Entrée pour finir (`None` : gomme).
     ZoneSol(Option<mcf_carte::peinture::Surface>),
+    /// Peindre un biome au pinceau : rang dans les palettes de l'onglet Nature (`None` : gomme de tous les biomes).
+    PeindreNature(Option<u16>),
     /// Poser le bâtiment modélisé d'indice donné du catalogue (clic : poser, R : tourner de 90°).
     Poser(usize),
     /// Poser l'objet de la bibliothèque à cette place (décor : clic pour poser, R : tourner de 90°).
@@ -273,6 +295,8 @@ pub enum Outil {
     Cascade,
     /// Tracer une grotte depuis son entrée (clics, Entrée pour finir).
     Grotte,
+    /// Mesurer (lot S3) : clics = points d'une polyligne de mesure ; rien n'est écrit dans la carte.
+    Mesurer,
 }
 
 /// Ce qui est sélectionné.
@@ -369,6 +393,9 @@ pub struct Glisse {
     /// Le curseur s'est éloigné d'au moins [`SEUIL_GLISSER_PX`] de son point de départ à l'écran. Tant que c'est
     /// faux, le geste est un clic : l'aperçu et le relâchement ne changent rien.
     pub bouge: bool,
+    /// Aimant géométrique (S2 b) : déplacement au sol accroché (sommet d'une empreinte sur une cible), pris à la
+    /// place des crans de grille. None : crans habituels (ou Alt, ou rien à portée).
+    pub accroche: Option<P2>,
 }
 
 impl Glisse {
@@ -380,6 +407,7 @@ impl Glisse {
             ecran: [px, px],
             cible,
             bouge: false,
+            accroche: None,
         }
     }
 }
@@ -420,6 +448,8 @@ pub struct Edition {
     pub selection: Selection,
     /// Glisser en cours.
     pub glisse: Option<Glisse>,
+    /// Point du tronçon sélectionné sous le curseur (indice dans son tracé) : surligné, pris au clic.
+    pub poignee_survolee: Option<usize>,
     /// Disposition des vues.
     pub disposition: Disposition,
     /// Promenade en cours (personnage au sol, voir `promenade`).
@@ -438,6 +468,12 @@ pub struct Edition {
     pub depart: Option<depart::Depart>,
     /// Accroche des tracés aux routes existantes (désactivable avec Alt).
     pub accroche: bool,
+    /// Aimant géométrique (S2) : point visé sous le curseur et tolérance (m), pour le repère et le prochain point.
+    pub aimant_vise: Option<(accroche::Accroche, f64)>,
+    /// Outil Mesurer : mesure figée (double-clic ou Entrée) ; le prochain clic en commence une autre.
+    pub mesure_figee: bool,
+    /// Longueur tapée au clavier pendant un tracé (S3 c) ; Entrée pose le point suivant à cette distance.
+    pub saisie_longueur: String,
     /// Chemin saisi (ouvrir / enregistrer).
     pub chemin: String,
     /// Nom saisi d'une nouvelle carte.
@@ -446,6 +482,8 @@ pub struct Edition {
     pub nouvelle_taille: f64,
     /// Autoriser le remplacement d'un export existant.
     pub ecraser_export: bool,
+    /// « Publier sur le jeu » (étape Exporter) : dépôt du jeu, état du fil de fond.
+    pub publication: publication::Publication,
     /// Bâtiments en conflit avec une emprise (recalculé avec la scène).
     pub conflits: Vec<Id>,
     /// Durée du dernier recalcul de la scène (ms), pour les budgets du §12.
@@ -530,6 +568,21 @@ pub struct Edition {
     pub sol_debit: f64,
     /// Peinture du sol : fondu du bord d'une zone remplie (m).
     pub sol_fondu: f64,
+    /// Onglet Nature : rayon du pinceau (m).
+    pub nature_rayon: f64,
+    /// Onglet Nature : débit (part du chemin vers la densité pleine parcourue en 1/8 s au centre, 0 à 1).
+    pub nature_debit: f64,
+    /// Onglet Nature : coup de pinceau noté par `outils::souris`, appliqué par `nature::appliquer_coup`.
+    pub coup_nature: Option<P2>,
+    /// Onglet Nature : plantes affichées par le streaming (toutes couches).
+    pub nature_apercu: usize,
+    /// Onglet Nature : modèles des plantes affichées introuvables, `(identifiant, chemin attendu ou raison)`,
+    /// triés. Le panneau les montre : jamais 0 plante sans explication.
+    pub nature_manquants: Vec<(String, String)>,
+    /// Onglet Nature : plantes non affichées faute de modèle (dernière image où il en manquait).
+    pub nature_sans_modele: usize,
+    /// Onglet Nature : bilan du streaming (instances et chunks par couche).
+    pub nature_flux: nature_flux::BilanNature,
 }
 
 impl Default for Edition {
@@ -546,6 +599,7 @@ impl Default for Edition {
             points: Vec::new(),
             selection: Selection::Rien,
             glisse: None,
+            poignee_survolee: None,
             disposition: Disposition::Perspective,
             promenade: false,
             navigation: false,
@@ -555,10 +609,14 @@ impl Default for Edition {
             vue_curseur: None,
             depart: None,
             accroche: true,
+            aimant_vise: None,
+            mesure_figee: false,
+            saisie_longueur: String::new(),
             chemin: String::new(),
             nouveau_nom: "ma_carte".into(),
             nouvelle_taille: 1536.0,
             ecraser_export: false,
+            publication: publication::Publication::default(),
             conflits: Vec::new(),
             duree_scene_ms: 0.0,
             plan_pinceau: None,
@@ -589,6 +647,13 @@ impl Default for Edition {
             sol_durete: 0.6,
             sol_debit: 0.5,
             sol_fondu: 0.5,
+            nature_rayon: 30.0,
+            nature_debit: 0.5,
+            coup_nature: None,
+            nature_apercu: 0,
+            nature_manquants: Vec::new(),
+            nature_sans_modele: 0,
+            nature_flux: nature_flux::BilanNature::default(),
             largeur_riviere: 8.0,
             profondeur_riviere: 1.5,
             hauteur_cascade: 6.0,
@@ -686,6 +751,8 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
     .insert_resource(affichage::Affichage::charger())
     .init_resource::<enseignes::Variantes>()
     .init_resource::<ZoneVues>()
+    .init_resource::<controle::PanneauControle>()
+    .init_resource::<accroche::IndexAccroche>()
     .init_resource::<fichiers::Dialogue>()
     .init_resource::<notifications::Notifications>()
     .add_plugins((
@@ -705,6 +772,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         paysage::PaysagePlugin,
         marqueurs::MarqueursPlugin,
     ))
+    .add_plugins((nature::NaturePlugin, nature_flux::NatureFluxPlugin))
     .add_plugins(sons::SonsPlugin)
     // Mipmaps des textures des modèles posés (bâtiments, décor) : sans elles, moiré au loin (E-41 c, même plugin que
     // le jeu).
@@ -720,12 +788,24 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         pilotage::PilotagePlugin,
         depart::DepartPlugin,
         semblables::SemblablesPlugin,
+        calques::CalquesPlugin,
         pose_ligne::PoseLignePlugin,
         heure::HeurePlugin,
+        minicarte::MiniCartePlugin,
+        // Journal de santé (temps d'image, entités, assets, mémoire, historique) : une ligne par minute.
+        sante::SantePlugin,
     ))
     .add_systems(
         OnEnter(crate::moteur::Module::Carte),
         (notifications::bienvenue, preparer).in_set(crate::moteur::Preparation::Principale),
+    )
+    // Voile de jour (rayons du soleil dans la brume, C-2026-12-15-N4 point 3) : après le réglage de la qualité
+    // (`heure::HeurePlugin`).
+    .add_systems(
+        Update,
+        brume_editeur::voile
+            .after(brume_editeur::nappe)
+            .in_set(crate::moteur::CARTE),
     )
     .add_systems(
         EguiPrimaryContextPass,
@@ -739,6 +819,7 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
             pilotage::tableau,
             depart::menu,
             outils::dessiner_rectangle,
+            mesure::afficher,
             notifications::afficher,
         )
             .chain()
@@ -758,6 +839,8 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
         ),
         None => {}
     }
+    #[cfg(feature = "trajet")]
+    trajet::installer(app);
 }
 
 /// Carte de test de référence (`mcf_carte::carte_de_test`). Elle est construite par du code testé : un échec ici
@@ -771,33 +854,31 @@ fn carte_de_test() -> Carte {
 /// Aérosols du ciel de l'éditeur (× air pur) : 10 = beau temps ordinaire, visibilité ≈ 90 km.
 const AEROSOLS_EDITEUR: f32 = 10.0;
 
-fn preparer(mut commands: Commands, mut milieux: ResMut<Assets<ScatteringMedium>>, projet: Res<Projet>) {
+fn preparer(mut commands: Commands, mut milieux: ResMut<Assets<ScatteringMedium>>) {
     // Lumière ambiante : donnée par le ciel (`AtmosphereEnvironmentMapLight` sur la caméra 3D), pas par une
     // constante qui aplatit tout.
     commands.insert_resource(GlobalAmbientLight::NONE);
+    let ombres = portee_ombres();
+    commands.insert_resource(ombres);
     // Air de la Terre corrigé (`mcf_ambiance::brume::milieu_terre` : Mie de `ScatteringMedium::earth` inversée),
     // beau temps ordinaire : même ciel que la démo d'ambiance et la vitrine.
     commands.spawn(Atmosphere::earth(milieux.add(milieu_terre(AEROSOLS_EDITEUR))));
-    let (a, b) = projet.carte.manifeste.bornes();
-    let cote = (b[0] - a[0]).max(b[1] - a[1]) as f32;
     commands.spawn((
         Name::new("Soleil"),
         // Soleil fixe, sauf quand le cycle jour / nuit est actif (`heure`).
         heure::SoleilEditeur,
+        // La voûte et le relief sont sur la couche 3D. Ils doivent aussi projeter leur ombre.
+        bevy::camera::visibility::RenderLayers::from_layers(&[0, COUCHE_3D]),
         DirectionalLight {
             illuminance: lux::RAW_SUNLIGHT,
             shadow_maps_enabled: true,
             ..default()
         },
         SunDisk::EARTH,
-        // Les ombres couvrent la carte vue de loin (la caméra 3D démarre à ~0,9 × le côté de la carte).
-        CascadeShadowConfigBuilder {
-            num_cascades: 4,
-            first_cascade_far_bound: 40.0,
-            maximum_distance: (cote * 2.0).clamp(600.0, 4_000.0),
-            ..default()
-        }
-        .build(),
+        // Ombres jusqu'à 1 200 m, 3 cascades (`PorteeOmbres::EDITEUR`, C-2026-12-15-E3) : au-delà, 4 cascades sur
+        // toute la carte coûtaient ≈ 36 ms par image sur le fil de rendu (10 800 entités). Réglage à chaud par la
+        // ressource.
+        ombres.config(),
         Transform::from_rotation(soleil(HAUTEUR_SOLEIL_DEG, AZIMUT_SOLEIL_DEG)),
     ));
 }
@@ -818,6 +899,23 @@ fn soleil(hauteur_deg: f32, azimut_deg: f32) -> Quat {
         -ops::cos(az) * ops::cos(h),
     );
     Transform::IDENTITY.looking_to(-vers_soleil, Vec3::Y).rotation
+}
+
+/// Cascades d'ombre de l'éditeur : [`PorteeOmbres::EDITEUR`] ; `MCF_CASCADES=1` à `4` change leur nombre, pour la
+/// mesure (C-2026-12-15-E3 : 3 par défaut, `MCF_CASCADES=4` pour l'ancien réglage). Autre valeur : ignorée, avec un
+/// avertissement.
+fn portee_ombres() -> PorteeOmbres {
+    let mut p = PorteeOmbres::EDITEUR;
+    if let Some(v) = std::env::var_os("MCF_CASCADES") {
+        match v.to_str().and_then(|t| t.parse::<usize>().ok()) {
+            Some(n @ 1..=4) => {
+                info!("MCF_CASCADES={n} : {n} cascades d'ombre");
+                p.cascades = n;
+            }
+            _ => warn!("MCF_CASCADES ignorée : nombre de 1 à 4 attendu"),
+        }
+    }
+    p
 }
 
 #[cfg(test)]

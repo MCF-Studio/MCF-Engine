@@ -4,6 +4,11 @@
 //! Utilisation :
 //! - poser [`SoleilDuCycle`] sur la `DirectionalLight` du soleil, [`LuneDuCycle`] sur une seconde
 //!   `DirectionalLight` (avec le ciel de Bevy : `SunDisk::EARTH` sur le soleil, [`DISQUE_LUNE`] sur la lune) ;
+//! - **soleil et lune en entités racines** (sans `ChildOf`) : le cycle écrit la rotation LOCALE ; sous un parent
+//!   tourné, le vrai soleil n'est plus celui du cycle (jeu noir à 19 h : soleil enfant d'un nœud de scène, couché à
+//!   18 h 24 au lieu de 19 h 37, C-2026-12-16-E5). Pas de compensation par le `GlobalTransform` du parent (une image
+//!   de retard, visible avec une heure figée) : un avertissement est écrit une fois par entité
+//!   ([`AstresHorsRacine`]) ;
 //! - poser [`ExpositionDuCycle`] sur la caméra (elle reçoit `Exposure`), ou [`NuitLisibleDuCycle`] pour une
 //!   caméra de jeu dont la nuit doit rester lisible hors des villes (lumière ambiante du ciel de nuit, exposition
 //!   plafonnée) ;
@@ -23,11 +28,15 @@
 //! [`crate::lumieres::AllumageDeNuit`].
 
 use bevy::camera::Exposure;
-use bevy::light::SunDisk;
+use bevy::light::{AtmosphereEnvironmentMapLight, SunDisk};
 use bevy::prelude::*;
+use bevy::render::view::ColorGrading;
 use bevy::transform::TransformSystems;
 
-use super::lumiere::{LumiereAstre, LumiereCycle, ReglagesLumiereCycle, eclairer};
+use super::lumiere::{
+    LumiereAstre, LumiereCycle, ReglagesEtalonnage, ReglagesLumiereCycle, eclairer, etalonner,
+    intensite_environnement,
+};
 use super::{EtatCycle, HeureDuMonde, ReglagesCycle, calculer};
 
 /// Disque de la lune pour le ciel de Bevy : diamètre apparent moyen 0,518° (31′), éclat physique.
@@ -60,16 +69,50 @@ pub struct ExpositionDuCycle;
 #[require(ExpositionDuCycle, AmbientLight)]
 pub struct NuitLisibleDuCycle;
 
+/// Marque une caméra dont l'étalonnage (`ColorGrading` : exposition, température, teinte, saturation, contraste)
+/// suit la hauteur du soleil ([`ReglagesEtalonnage`], ton chaud au lever et au coucher). L'application ne doit pas
+/// écrire elle-même ce `ColorGrading`.
+#[derive(Component, Debug, Default, Clone, Copy)]
+#[require(ColorGrading)]
+pub struct EtalonnageDuCycle;
+
 /// Réglages par défaut et système du cycle.
 pub(crate) fn construire(app: &mut App) {
     app.init_resource::<ReglagesCycle>()
         .init_resource::<ReglagesLumiereCycle>()
+        .init_resource::<ReglagesEtalonnage>()
+        .init_resource::<AstresHorsRacine>()
         .add_systems(
             PostUpdate,
-            appliquer_cycle
-                .run_if(resource_exists::<HeureDuMonde>)
-                .before(TransformSystems::Propagate),
+            (
+                appliquer_cycle
+                    .run_if(resource_exists::<HeureDuMonde>)
+                    .before(TransformSystems::Propagate),
+                signaler_astres_enfants,
+            ),
         );
+}
+
+/// Soleils et lunes du cycle trouvés avec un parent (`ChildOf`), déjà signalés : un avertissement par entité.
+#[derive(Resource, Debug, Default)]
+pub struct AstresHorsRacine(pub std::collections::HashSet<Entity>);
+
+/// Avertit (une fois par entité) qu'un [`SoleilDuCycle`] ou une [`LuneDuCycle`] a un parent : le cycle écrit la
+/// rotation locale, l'astre réel ne suit donc pas l'heure (voir le module).
+fn signaler_astres_enfants(
+    astres: Query<(Entity, &ChildOf, Has<SoleilDuCycle>), Or<(With<SoleilDuCycle>, With<LuneDuCycle>)>>,
+    mut signales: ResMut<AstresHorsRacine>,
+) {
+    for (entite, parent, soleil) in &astres {
+        if signales.0.insert(entite) {
+            warn!(
+                "cycle jour / nuit : {} {entite} est l'enfant de {} ; le cycle écrit sa rotation locale, l'astre \
+                 réel ne suit pas l'heure. Le poser en entité racine.",
+                if soleil { "le soleil" } else { "la lune" },
+                parent.parent()
+            );
+        }
+    }
 }
 
 /// Orientation d'une lumière directionnelle (elle éclaire vers son −Z local) pour un astre dans la direction
@@ -83,6 +126,7 @@ fn appliquer_cycle(
     heure: Res<HeureDuMonde>,
     reglages: Res<ReglagesCycle>,
     reglages_lumiere: Res<ReglagesLumiereCycle>,
+    reglages_etalonnage: Res<ReglagesEtalonnage>,
     etat_publie: Option<ResMut<EtatCycle>>,
     mut soleils: Query<(Ref<SoleilDuCycle>, &mut DirectionalLight, &mut Transform), Without<LuneDuCycle>>,
     mut lunes: Query<(Ref<LuneDuCycle>, &mut DirectionalLight, &mut Transform), Without<SoleilDuCycle>>,
@@ -91,17 +135,21 @@ fn appliquer_cycle(
         Ref<ExpositionDuCycle>,
         &mut Exposure,
         Option<(Ref<NuitLisibleDuCycle>, &mut AmbientLight)>,
+        Option<&mut AtmosphereEnvironmentMapLight>,
     )>,
+    mut etalonnages: Query<(Ref<EtalonnageDuCycle>, &mut ColorGrading)>,
 ) {
     let change = heure.is_changed()
         || reglages.is_changed()
         || reglages_lumiere.is_changed()
+        || reglages_etalonnage.is_changed()
         || ambiante_globale.as_ref().is_some_and(|a| a.is_changed());
     let arrivees = soleils.iter().any(|(m, ..)| m.is_added())
         || lunes.iter().any(|(m, ..)| m.is_added())
         || cameras
             .iter()
-            .any(|(m, _, n)| m.is_added() || n.is_some_and(|(n, _)| n.is_added()));
+            .any(|(m, _, n, _)| m.is_added() || n.is_some_and(|(n, _)| n.is_added()))
+        || etalonnages.iter().any(|(m, _)| m.is_added());
     if !change && !arrivees && etat_publie.is_some() {
         return;
     }
@@ -125,19 +173,35 @@ fn appliquer_cycle(
             appliquer(&mut l, &mut t, etat.lune.direction(), &lumiere.lune);
         }
     }
+    let etalonnage = etalonner(etat.soleil.hauteur_deg, &reglages_etalonnage);
+    for (marque, mut grading) in &mut etalonnages {
+        if change || marque.is_added() {
+            appliquer_etalonnage(&mut grading, &etalonnage);
+        }
+    }
     let globale = ambiante_globale.as_deref();
-    for (marque, mut exposition, nuit_lisible) in &mut cameras {
-        match nuit_lisible {
+    for (marque, mut exposition, nuit_lisible, ciel) in &mut cameras {
+        let ev100 = match nuit_lisible {
             Some((nuit, mut ambiante)) => {
-                if change || marque.is_added() || nuit.is_added() {
-                    exposition.ev100 = lumiere.ev100_nuit_lisible;
-                    *ambiante = ambiante_nuit(globale, &lumiere);
+                if !(change || marque.is_added() || nuit.is_added()) {
+                    continue;
                 }
+                *ambiante = ambiante_nuit(globale, &lumiere);
+                lumiere.ev100_nuit_lisible
             }
             None => {
-                if change || marque.is_added() {
-                    exposition.ev100 = lumiere.ev100;
+                if !(change || marque.is_added()) {
+                    continue;
                 }
+                lumiere.ev100
+            }
+        };
+        exposition.ev100 = ev100;
+        // Lumière du ciel de Bevy : éteinte en douceur sous l'horizon, à la mesure de l'exposition (E6-3).
+        if let Some(mut ciel) = ciel {
+            let intensite = intensite_environnement(etat.soleil.hauteur_deg, ev100, &reglages_lumiere);
+            if ciel.intensity != intensite {
+                ciel.intensity = intensite;
             }
         }
     }
@@ -160,6 +224,21 @@ fn ambiante_nuit(globale: Option<&GlobalAmbientLight>, lumiere: &LumiereCycle) -
         )),
         brightness: 1.0,
         affects_lightmapped_meshes: lumieres_cuites,
+    }
+}
+
+/// Écrit `e` dans `grading` (sections ombres, tons moyens, hautes lumières : même saturation et même contraste).
+fn appliquer_etalonnage(grading: &mut ColorGrading, e: &super::lumiere::Etalonnage) {
+    grading.global.exposure = e.exposition_ev;
+    grading.global.temperature = e.temperature;
+    grading.global.tint = e.teinte;
+    for section in [
+        &mut grading.shadows,
+        &mut grading.midtones,
+        &mut grading.highlights,
+    ] {
+        section.saturation = e.saturation;
+        section.contrast = e.contraste;
     }
 }
 
@@ -201,6 +280,22 @@ mod tests {
             .expect("Transform requis par DirectionalLight")
             .rotation
             * Vec3::NEG_Z
+    }
+
+    #[test]
+    fn soleil_enfant_signale_une_fois() {
+        let mut app = App::new();
+        construire(&mut app);
+        let racine = app.world_mut().spawn(SoleilDuCycle).id();
+        let noeud = app.world_mut().spawn(Transform::default()).id();
+        let soleil = app.world_mut().spawn((SoleilDuCycle, ChildOf(noeud))).id();
+        let lune = app.world_mut().spawn((LuneDuCycle, ChildOf(noeud))).id();
+        app.update();
+        app.update();
+        let signales = &app.world().resource::<AstresHorsRacine>().0;
+        assert_eq!(signales.len(), 2);
+        assert!(signales.contains(&soleil) && signales.contains(&lune));
+        assert!(!signales.contains(&racine), "un soleil racine n'est pas signalé");
     }
 
     #[test]
@@ -299,6 +394,39 @@ mod tests {
         assert!(c.blue > c.red, "{c:?}");
         assert_eq!(ev(&app, simple), 4.0);
         assert_eq!(ev(&app, camera), 3.0);
+    }
+
+    #[test]
+    fn etalonnage_suit_le_soleil() {
+        let mut app = App::new();
+        construire(&mut app);
+        app.insert_resource(HeureDuMonde {
+            jour: 79,
+            heure: 12.0,
+        });
+        let camera = app.world_mut().spawn(EtalonnageDuCycle).id();
+        app.update();
+        let g = |app: &App| {
+            app.world()
+                .get::<ColorGrading>(camera)
+                .expect("ColorGrading")
+                .clone()
+        };
+        let midi = g(&app);
+        assert_eq!(midi.global.exposure, 0.0);
+        // Le soir, l'étalonnage écrit est celui de la hauteur du soleil publiée.
+        for heure in [17.5, 18.0, 18.5, 19.0] {
+            app.world_mut().resource_mut::<HeureDuMonde>().heure = heure;
+            app.update();
+            let h = app.world().resource::<EtatCycle>().soleil.hauteur_deg;
+            let e = etalonner(h, &ReglagesEtalonnage::default());
+            let soir = g(&app);
+            assert_eq!(soir.global.exposure, e.exposition_ev, "{heure}");
+            assert_eq!(soir.global.temperature, e.temperature, "{heure}");
+            assert_eq!(soir.midtones.contrast, e.contraste, "{heure}");
+            assert_eq!(soir.shadows.saturation, e.saturation, "{heure}");
+            println!("{heure} h : soleil {h:.1}°, {e:?}");
+        }
     }
 
     #[test]

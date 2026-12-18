@@ -121,8 +121,9 @@ fn lire_rivage(xz: vec2<f32>) -> Rivage {
     if (ocean.rivage.w <= 0.0) {
         return r;
     }
-    // La carte fait 2n × n texels : moitié gauche (fond, distance, normale), moitié droite (temps de trajet).
-    let n = vec2<i32>(i32(textureDimensions(carte_rivage).y));
+    // La carte fait 2n × (n + 1) texels : moitié gauche (fond, distance, normale), moitié droite (temps de trajet),
+    // ligne n : la grille (lue par le matériau météo ; ici, l'uniforme `rivage` de l'océan).
+    let n = vec2<i32>(i32(textureDimensions(carte_rivage).x) / 2);
     let nf = vec2<f32>(n);
     let u = (xz - ocean.rivage.xy) / ocean.rivage.z;
     if (any(u < vec2<f32>(0.0)) || any(u > vec2<f32>(1.0))) {
