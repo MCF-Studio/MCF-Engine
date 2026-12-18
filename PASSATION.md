@@ -1,10 +1,10 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-19, main 4daad5b0c)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-19, main 5800f6f19)
 
 > **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-## 2026-12-19 — E6 points 1 et 2 FAITS, point 3 à faire (À LIRE EN PREMIER)
+## 2026-12-19 — E6 points 1 et 2 FAITS, retour de plantes (gomme) puis point 3 à faire (À LIRE EN PREMIER)
 
 - Créneau de Boss pour E6 (profil dev, cible `I:\cargo-cibles\moteur-dev`, -j 2 à 4, un build lourd à la fois :
   Game travaille sur G4). Ordre : points 3 à 6, puis nouvel exe d'Aroun (éditeur fermé), puis E4.
@@ -16,6 +16,13 @@
   (`mcf_monde/src/rendu/nature.rs`, étape « 0 bis » de `suivre`, `effacer_vues`) + `LotInstances::sans`. Rayon
   retiré d'avance = r/2 − 5,66 m (`rayon_vide_gomme`, `mcf_editor/src/conception/nature.rs`). Capture à faire avec
   le nouvel exe.
+- **Reste de Boss sur le point 2, commit 5800f6f19** : retrait au rayon ENTIER du disque, tous rayons (fait).
+  **EN TÊTE DE REPRISE — défaut séparé à corriger : retour de plantes à la régénération.** Dans le bord fondu
+  (r/2 à r), un coup de gomme ne met pas la densité à zéro (`CoucheDensite::peindre`, `w` < 1), et une plante lit la
+  densité entre 4 texels jusqu'à 5,66 m (bilinéaire, `facteur_cm`). Des plantes retirées tout de suite peuvent donc
+  revenir 0,25 s plus tard. Pistes : a) gomme sans fondu, texels mis à 0 jusqu'à r + 5,66 m (efface un peu plus large
+  que le cercle) ; b) régénération : écarter les plantes dans les disques gommés depuis le dernier instantané. Choisir,
+  tester (un test du style de l'ancien `disque_retire_tout_de_suite_vide_a_coup_sur`, retiré en 5800f6f19), commiter.
 - **Point 3 (à faire)** : sélectionner + déplacer au gizmo un arbre posé au pinceau. Les plantes viennent d'un
   tirage déterministe sur la densité (`mcf_vegetation`), pas d'une liste : il faut décider un format (ex. liste
   d'« exceptions » dans la végétation de la carte : plante tirée retirée + plante posée à la main), noter la décision.
