@@ -62,16 +62,6 @@ impl PalettesNature {
     }
 }
 
-/// Rayon retiré de l'écran tout de suite par un coup de gomme de rayon `rayon` : la gomme à pleine force met à zéro
-/// les texels de densité de la moitié intérieure (`mcf_vegetation::CoucheDensite::peindre`), mais une plante lit la
-/// densité entre 4 texels (bilinéaire), dont un peut être à une diagonale de texel (5,66 m) : seul le disque plus
-/// petit d'une diagonale est vide à coup sûr. Une plante
-/// retirée hors de ce disque pourrait revenir à la régénération (clignotement) : elle part à la régénération.
-fn rayon_vide_gomme(rayon: f64) -> f64 {
-    let diagonale = f64::from(mcf_vegetation::densite::TEXEL_M) * std::f64::consts::SQRT_2;
-    (rayon * 0.5 - diagonale).max(0.0)
-}
-
 /// Applique le coup de pinceau noté par `outils::souris`, et le note pour le streaming (chunks à refaire).
 pub(super) fn appliquer_coup(
     temps: Res<Time>,
@@ -96,8 +86,9 @@ pub(super) fn appliquer_coup(
     };
     let dt = f64::from(temps.delta_secs()).min(0.05);
     let rayon = edition.nature_rayon.clamp(RAYON_MIN_M, RAYON_MAX_M);
-    // Gomme : pleine force (E6 point 2). Le centre du disque est vidé au premier contact, et ses plantes quittent
-    // l'écran à cette image ([`rayon_vide_gomme`]) ; le bord fondu suit à la régénération des chunks. Avec le débit,
+    // Gomme : pleine force (E6 point 2). Le centre du disque est vidé au premier contact ; les plantes de tout le
+    // disque quittent l'écran à cette image. Défaut connu : dans le bord fondu (moitié extérieure du rayon), la
+    // densité n'est pas nulle après un seul coup, une partie des plantes peut revenir à la régénération. Avec le débit,
     // il fallait ~0,7 s d'appui pour vider le centre, plus le temps de régénération.
     let gomme = biome.is_none();
     let force = if gomme {
@@ -108,8 +99,10 @@ pub(super) fn appliquer_coup(
     match projet.carte.peindre_nature(biome, p, rayon, force) {
         Ok(_) => {
             coups.0.push((p, rayon));
-            if gomme && rayon_vide_gomme(rayon) > 0.0 {
-                source.effacer_tout_de_suite(p, rayon_vide_gomme(rayon));
+            if gomme {
+                // Toutes les plantes dont le pied est dans le disque gommé, quel que soit le rayon (exigence de
+                // Boss, E6 point 2).
+                source.effacer_tout_de_suite(p, rayon);
             }
         }
         Err(e) => projet.echec(e),
@@ -379,41 +372,4 @@ fn grouper(n: u64) -> String {
         r.push(c);
     }
     r
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use mcf_vegetation::CoucheDensite;
-
-    /// Un coup de gomme à pleine force sur une densité pleine : densité lue nulle partout dans le disque retiré de
-    /// l'écran tout de suite (aucune plante ne peut y revenir à la régénération), pour plusieurs rayons et centres.
-    #[test]
-    fn disque_retire_tout_de_suite_vide_a_coup_sur() {
-        for (rayon, centre) in [
-            (30.0f64, [100.0f32, 100.0]),
-            (20.0, [37.3, -11.9]),
-            (13.0, [0.0, 0.0]),
-        ] {
-            let mut d = CoucheDensite::default();
-            d.peindre(centre, 80.0, 1.0, false).expect("plein");
-            d.peindre(centre, rayon as f32, 1.0, true).expect("gomme");
-            let r = rayon_vide_gomme(rayon) as f32;
-            assert!(r > 0.0, "rayon {rayon}");
-            for i in 0..=40 {
-                for j in 0..=40 {
-                    let (x, z) = (-r + 2.0 * r * i as f32 / 40.0, -r + 2.0 * r * j as f32 / 40.0);
-                    if x * x + z * z <= r * r {
-                        let f = d.facteur_m(centre[0] + x, centre[1] + z);
-                        assert_eq!(f, 0.0, "rayon {rayon} : ({x}, {z}) lu {f}");
-                    }
-                }
-            }
-        }
-        assert_eq!(
-            rayon_vide_gomme(RAYON_MIN_M),
-            0.0,
-            "petit pinceau : rien retiré d'avance"
-        );
-    }
 }
