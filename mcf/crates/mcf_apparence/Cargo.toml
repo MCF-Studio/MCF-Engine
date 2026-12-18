@@ -1,0 +1,33 @@
+[package]
+name = "mcf_apparence"
+description = "Apparence des personnages MCF : cibles de morphose par entité, propagation aux vêtements, squelette paramétrique (taille, décalages d'os)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Démo visuelle et mesure (`cargo run -p mcf_apparence --example demo_apparence --features rendu`).
+rendu = ["bevy/3d", "bevy/morph_animation", "bevy/bevy_gltf", "bevy/gltf_animation"]
+
+[dependencies]
+# Pas de rendu : `MorphWeights` (bevy_mesh, feature `morph`) et `Assets<Mesh>` suffisent. La crate tourne sous
+# `MinimalPlugins` (tests). `bevy_animation` : ordre après `AnimationSystems`.
+bevy = { workspace = true, features = ["std", "bevy_log", "bevy_animation", "bevy_asset", "bevy_mesh", "morph"] }
+# Ordre : avant la couche IK (`McfApresAnimSet::AvantIk`).
+mcf_anim = { path = "../mcf_anim" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# Mesure de la démo (temps par image, GPU par passe).
+mcf_bench = { workspace = true }
+
+[[example]]
+name = "demo_apparence"
+required-features = ["rendu"]
+
+[lints]
+workspace = true

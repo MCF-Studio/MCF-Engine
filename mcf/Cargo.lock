@@ -5702,6 +5702,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcf_apparence"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "mcf_anim",
+ "mcf_bench",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "mcf_bench"
 version = "0.1.0"
 dependencies = [

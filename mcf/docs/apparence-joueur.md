@@ -118,3 +118,72 @@ muscle +), force au corps à corps (muscle +). **Ces valeurs sont des propositio
 3. Game, en parallèle : données, serveur, verrouillage, écran de création sur le personnage actuel ; branchement des
    cibles quand 1 et 2 sont livrés.
 4. Studio : vêtements avec cibles. Game : morphologie évolutive.
+
+## 7. Moteur : choix et format (Engine, 2026-12-18, C-2026-12-18-E3)
+
+**Place : nouvelle crate `mcf_apparence`**, pas `mcf_anim`. Raisons : `mcf_anim` tourne sur le serveur sans
+maillage ni asset ; l'apparence lit `Assets<Mesh>` et `MorphWeights` (feature `morph` de Bevy). `mcf_apparence`
+dépend de `mcf_anim` (ordre avant l'IK) et seulement de crates déjà dans le dépôt (`serde`, `serde_json`,
+`thiserror`) : aucune dépendance nouvelle, `cargo deny` inchangé.
+
+**Emploi par le jeu** : poser `Apparence::new(Arc<DefinitionApparence>)` sur l'entité **visuelle** du personnage
+(celle qui porte la scène glTF du corps, enfant de l'entité de jeu), puis `poser_poids(nom, v)` et
+`poser_taille(v)`. Les vêtements sont des scènes enfants de cette entité : ils reçoivent les poids par nom.
+`sans_transition()` à l'apparition ; sinon transition linéaire (`vitesse_poids`, 0,5 /s ; `vitesse_taille`,
+0,05 /s). Déplacement : multiplier la vitesse de lecture du clip de marche par `facteur_lecture_deplacement()`
+(1 / taille), sinon les pieds glissent quand le personnage avance.
+
+**Pieds au sol** : la taille est l'échelle de l'entité visuelle, dont l'origine est au sol. Les décalages d'os
+sont ajoutés à la pose animée à chaque image ; les hanches bougent pour garder le pied d'appui à la hauteur que
+l'animation lui donne. L'IK de `mcf_anim` (pentes, marches) passe après.
+
+**Format `apparence.json` v1** (lecture stricte, fichier non fiable : 64 Kio au plus, champs inconnus refusés,
+noms `[A-Za-z0-9_.:-]` de 64 caractères au plus) :
+
+| Champ | Contenu | Bornes |
+|---|---|---|
+| `version` | `1` | autre valeur refusée |
+| `cibles` | `[{ "nom", "min"?, "max"?, "defaut"? }]` | 1 à 40 ; 0 ≤ min ≤ défaut ≤ max ≤ 1 ; sans doublon |
+| `decalages_os` | `{ cible: { os: [x, y, z] } }` à poids 1, en mètres, dans l'espace de translation locale de l'os | cible connue ; 32 os par cible ; \|x\|, \|y\|, \|z\| ≤ 0,25 |
+| `os_hanches`, `os_pieds` | noms de nœuds | défaut : `mixamorig:Hips`, `mixamorig:LeftFoot` / `RightFoot` |
+| `coupes`, `barbes` | listes de noms (pour le jeu) | 64 au plus |
+| `couleurs` | `{ groupe: ["#rrggbb"] }` (pour le jeu) | 64 groupes, 64 couleurs |
+
+Squelette exporté en mètres, sans échelle sur l'armature (le décalage est en mètres dans le repère du parent).
+Une cible `muscle_*`, `gras_*` ou `proportions_*` absente d'un vêtement : avertissement « défaut de livraison ».
+
+**LOD** : `Apparence::figee` arrête les transitions. Le coût GPU des cibles reste tant que le maillage en porte :
+au loin, le vrai gain est un modèle sans cibles (voir les mesures ci-dessous).
+
+### Mesures du 2026-12-18 (Engine, profil **dev** : chiffres indicatifs)
+
+Exemple `demo_apparence --nombre 50 --mesure`, rendu hors écran 1600×900, boucle non cadencée, RTX 3060 Ti,
+Ryzen 7 3700X, 5 s de chauffe puis 20 s. GLB d'essai = `perso_joueur_std.glb` + 3 cibles (`muscle_plus`,
+`gras_plus`, `proportions_plus`) sur le corps, la tenue et les chaussures, faites dans Blender (hors git :
+`I:\cargo-cibles\essai-apparence\`). Le GLB d'origine porte déjà 1 cible (`Clignement`).
+
+| Cas | ms/image moy. | p99 | 1 % low (i/s) | GPU moy. (ms) | GPU p99 | CPU rendu moy. | Mémoire processus |
+|---|---|---|---|---|---|---|---|
+| a. GLB d'origine, sans `Apparence` | 4,63 | 6,38 | 136 | 1,60 | 1,89 | 0,094 | 0,63 Gio |
+| b. GLB d'essai, sans `Apparence` (poids 0) | 4,95 | 7,66 | 96 | 2,10 | 2,46 | 0,095 | 0,76 Gio |
+| c. GLB d'essai, `Apparence` (poids et tailles variés) | 4,80 | 6,20 | 150 | 2,20 | 2,52 | 0,094 | 1,01 Gio |
+
+Lecture :
+- Le coût GPU vient des **cibles présentes dans le maillage**, même à poids 0 : +0,5 ms pour 50 personnages
+  et 3 cibles de plus (a → b). Poser des poids non nuls coûte +0,1 ms (b → c).
+- Le coût CPU des systèmes d'apparence ne se voit pas dans le temps par image (c ≈ b). Il n'est pas isolé par
+  système : non mesuré à part.
+- Mémoire : +0,13 Gio pour les cibles (a → b). La hausse de +0,25 Gio de b à c n'est **pas expliquée** : à
+  vérifier (le composant lui-même pèse quelques centaines d'octets par personnage).
+- Triangles identiques dans les 3 cas (1,95 M).
+
+**LOD proposé** : comme les cibles coûtent même à poids 0, figer les poids ne fait rien gagner au GPU. Au-delà
+d'environ 25 m, le jeu montre le `_LOD1` du personnage **sans cibles**, avec la forme cuite à l'export (3 à 5
+formes types par sexe : mince, normal, musclé, gros) ; `Apparence::figee` reste pour couper les transitions.
+À mesurer avec 40 cibles réelles quand le Studio aura livré.
+
+Recette visuelle : `I:\cargo-cibles\essai-apparence\deux-200.png` … `deux-900.png` (2 corps depuis le même GLB,
+taille animée de 0,92 à 1,08). Journal : la hauteur de la cheville la plus basse divisée par la taille reste celle
+du corps de base (0,0996 contre 0,0997 m) : les pieds ne quittent pas le sol. Défauts visibles sur la capture
+(mains gonflées, bord de manche) : ils viennent de la cible d'essai faite au plus simple (déplacement le long des
+normales), pas du moteur. Les vraies cibles viendront du Studio.
