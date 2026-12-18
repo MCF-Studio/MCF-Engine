@@ -4,7 +4,30 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-## 2026-12-18 (12 h 30) — C-2026-12-18-E3 FAITE, E4 à faire (À LIRE EN PREMIER)
+## 2026-12-18 (17 h 45) — E5 FAITE, exe d'Aroun = 88905abdd, E4 : captures à faire (À LIRE EN PREMIER)
+
+- **E4 (code)** : commit **1f1bb8ab9** (exposition adaptative bornée par volumes, ombres des N lampes proches,
+  exemple `mcf_ambiance/examples/essai_banque.rs`, profil dev `line-tables-only`, `tools/menage-cible.ps1`).
+  **Reste E4** : captures hall + salle des coffres avant/après et coût GPU avec `essai_banque` (GLB de la banque
+  hors git, chez le jeu). Découpe des lumières par pièce = E5 « plus tard » (Boss).
+- **E5 faite** : commits **c9d956040** + **88905abdd** (B0004 des lampes). Causes : 1 mer de nuit = écume en
+  luminance de jour + reflet de l'ambiante « nuit lisible » (`mcf_meteo::lumiere_ciel`) ; 2 gomme : test de
+  streaming vert, cause côté rendu NON trouvée ; 3 lune = vrai ciel, ligne « Lune visible » ; 4 lampadaires sans
+  lumière (`conception/lampes.rs`) ; 5 jupe/talus : pas d'inversion dans le code, sol plat à l'écran = non jugé ;
+  6 export : décor absent du catalogue du jeu (`completer_catalogue_decor`). Captures :
+  `I:\cargo-cibles\essai-e5\captures\` (lanceur `essai-e5\lancer.ps1` ; `MCF_HEURE` est en HEURES).
+- **Exe d'Aroun** = 88905abdd, SHA-256 `977608FE…D9AAAA`, ancien gardé (`MCF Engine avant 88905abdd E5 …exe`).
+- **Bibliothèque vidée à 16 h 28 par Boss** (`git worktree remove` a suivi une jonction) puis restaurée (1 088/1 088,
+  scripts dans `I:\cargo-cibles\essai-e5\`). Protection : `mcf/tools/retirer-worktree.ps1` (28b28a0ca).
+  9 créations MCF réparées (`tools/bibliotheque/reparer_scenes_vides.py`, bd2a09571) ; originaux
+  `.avant-reparation` dans `I:\game_dev\assets\nature_rp_mcf`. Banque V1 : refusée par Bevy, laissée (V2 de Codex).
+  Les copies du dépôt du jeu (`assets/props/07_Campagne_Nature/{Beach/Seaweed_Patch_MCF,GroundCover/MCF}`) ont
+  le même défaut : signalé à Boss.
+- Mini-carte : 2 lancements sur 4 avec une image vide ou sans couleurs (caméra hors écran, une seule image au
+  début) : défaut ancien probable, non traité.
+- Ménage : `moteur-dev` 74,1 → 44,9 Go ; PDB des binaires de test /2 (`mcf_editor` 594 → 277 Mo).
+
+## 2026-12-18 (12 h 30) — C-2026-12-18-E3 FAITE, E4 à faire
 
 - **E3 fait** : crate `mcf_apparence`, commit **6829f018c** poussé. Tests `--lib` 9 verts, fmt + clippy verts.
   Spec `mcf/docs/apparence-joueur.md` § 7 (choix, format `apparence.json` v1, mesures dev, LOD proposé).
