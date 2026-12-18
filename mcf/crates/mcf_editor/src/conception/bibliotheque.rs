@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use bevy::prelude::*;
+use bevy::{asset::RenderAssetUsages, image::ImageLoaderSettings, prelude::*};
 use bevy_egui::{EguiTextureHandle, EguiUserTextures, egui};
 use mcf_carte::bibliotheque::{self, Bibliotheque, Place};
 
@@ -24,6 +24,12 @@ pub const VIGNETTES: &str = "_vignettes";
 const MAX_RESULTATS: usize = 240;
 /// Vignettes demandées au chargement par image au plus.
 const CHARGEMENTS_PAR_IMAGE: usize = 24;
+/// Côté des vignettes (pixels). Une vignette plus grande est refusée au chargement (E6 point 1 : 1074 vignettes en
+/// 1584×861, 5,2 Mio chacune en mémoire et autant sur la carte graphique, ont fait tomber l'éditeur).
+pub const COTE_VIGNETTE: u32 = 256;
+/// Vignettes gardées en mémoire au plus : au-delà, les moins récemment affichées sont libérées. Une grille de
+/// recherche ([`MAX_RESULTATS`]) tient dedans. Coût au plus : 320 × 256 Kio ≈ 80 Mio sur la carte graphique.
+const VIGNETTES_GARDEES: usize = 320;
 /// Côté d'une carte d'objet dans la grille (points).
 const CARTE: f32 = 118.0;
 
@@ -45,8 +51,10 @@ pub struct Etat {
     famille: usize,
     recherche: String,
     selection: Option<Place>,
-    /// Vignettes connues : identifiant d'objet → texture egui (`None` : pas de vignette sur disque).
-    textures: HashMap<String, Option<egui::TextureId>>,
+    /// Vignettes connues : identifiant d'objet → texture egui et dernière image où elle a été demandée.
+    textures: HashMap<String, Vignette>,
+    /// Numéro de l'image de l'interface (pour libérer les vignettes les moins récemment affichées).
+    image_ui: u64,
     /// Vignettes demandées par la dernière image de l'interface.
     demandes: Vec<String>,
     /// Section à afficher à la prochaine ouverture (identifiant).
@@ -57,6 +65,14 @@ pub struct Etat {
     tiree: Option<(Place, super::Outil)>,
     /// Objet lâché sur la carte : posé par [`deposer`] à l'image suivante, sous la souris.
     depot: Option<Place>,
+}
+
+/// Vignette connue de l'interface.
+struct Vignette {
+    /// Texture egui et son image (`None` : pas de vignette utilisable sur disque).
+    tex: Option<(egui::TextureId, AssetId<Image>)>,
+    /// Dernière image de l'interface où elle a été demandée.
+    vue: u64,
 }
 
 pub struct BibliothequePlugin;
@@ -263,33 +279,90 @@ fn basculer(
 }
 
 /// Charge les vignettes demandées par l'interface (quelques-unes par image) et les enregistre auprès d'egui.
+///
+/// Chargement borné : une vignette plus grande que [`COTE_VIGNETTE`] est refusée, l'image reste seulement sur la
+/// carte graphique (`RENDER_WORLD`), et au plus [`VIGNETTES_GARDEES`] vignettes restent en mémoire.
 fn charger_vignettes(
     assets: Res<AssetServer>,
     mut textures: ResMut<EguiUserTextures>,
     mut etat: ResMut<Etat>,
 ) {
+    etat.image_ui += 1;
     if etat.demandes.is_empty() {
         return;
     }
     let racine = racine_assets();
+    let image_ui = etat.image_ui;
     let demandes = std::mem::take(&mut etat.demandes);
     for id in demandes.into_iter().take(CHARGEMENTS_PAR_IMAGE) {
         if etat.textures.contains_key(&id) {
             continue;
         }
         let chemin = vignette(&id);
-        let tex = racine.join(&chemin).is_file().then(|| {
-            let h: Handle<Image> = assets.load(chemin);
-            textures.add_image(EguiTextureHandle::Strong(h))
-        });
-        etat.textures.insert(id, tex);
+        let tex = match image::image_dimensions(racine.join(&chemin)) {
+            Ok((l, h)) if l <= COTE_VIGNETTE && h <= COTE_VIGNETTE => {
+                let h: Handle<Image> = assets
+                    .load_builder()
+                    .with_settings(|s: &mut ImageLoaderSettings| {
+                        // Rien en mémoire principale : egui lit seulement la texture de la carte graphique.
+                        s.asset_usage = RenderAssetUsages::RENDER_WORLD;
+                    })
+                    .load(chemin);
+                let image = h.id();
+                Some((textures.add_image(EguiTextureHandle::Strong(h)), image))
+            }
+            Ok((l, h)) => {
+                warn!(
+                    "Vignette « {id} » refusée : {l}×{h} pixels (au plus {COTE_VIGNETTE}). Refaire les vignettes : \
+                     --vignettes --forcer."
+                );
+                None
+            }
+            // Absente ou illisible : pas de vignette.
+            Err(_) => None,
+        };
+        etat.textures.insert(id, Vignette { tex, vue: image_ui });
     }
+    for id in a_liberer(&etat.textures, VIGNETTES_GARDEES, image_ui) {
+        if let Some(Vignette {
+            tex: Some((_, image)),
+            ..
+        }) = etat.textures.remove(&id)
+        {
+            // Retire la poignée forte gardée par egui : l'image est déchargée.
+            textures.remove_image(image);
+        }
+    }
+}
+
+/// Vignettes à libérer pour qu'il en reste `garder` : les moins récemment demandées, jamais une vignette demandée
+/// à l'image en cours ou à la précédente (elle est à l'écran).
+fn a_liberer(vignettes: &HashMap<String, Vignette>, garder: usize, image_ui: u64) -> Vec<String> {
+    let trop = vignettes.len().saturating_sub(garder);
+    if trop == 0 {
+        return Vec::new();
+    }
+    let mut anciennes: Vec<(&String, u64)> = vignettes
+        .iter()
+        .filter(|(_, v)| v.vue + 1 < image_ui)
+        .map(|(id, v)| (id, v.vue))
+        .collect();
+    anciennes.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
+    anciennes
+        .into_iter()
+        .take(trop)
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 /// Texture d'une vignette si elle est prête ; sinon la demande pour une prochaine image.
 fn texture(etat: &mut Etat, id: &str) -> Option<egui::TextureId> {
-    match etat.textures.get(id) {
-        Some(t) => *t,
+    let image_ui = etat.image_ui;
+    match etat.textures.get_mut(id) {
+        Some(v) => {
+            v.vue = image_ui;
+            v.tex.map(|(t, _)| t)
+        }
         None => {
             if !etat.demandes.iter().any(|d| d == id) {
                 etat.demandes.push(id.to_owned());
@@ -701,6 +774,22 @@ fn fiche(
 mod tests {
     use super::*;
 
+    /// Au-delà du plafond, les vignettes les moins récemment affichées partent ; celles à l'écran restent.
+    #[test]
+    fn vignettes_liberees_les_plus_anciennes_d_abord() {
+        let mut v = HashMap::new();
+        for (i, vue) in [(0, 1), (1, 5), (2, 3), (3, 10), (4, 9)] {
+            v.insert(format!("o{i}"), Vignette { tex: None, vue });
+        }
+        assert!(a_liberer(&v, 5, 10).is_empty());
+        assert_eq!(a_liberer(&v, 3, 10), vec!["o0".to_owned(), "o2".to_owned()]);
+        // Image 10 : o3 (vue 10) et o4 (vue 9) sont à l'écran, jamais libérées même sous le plafond.
+        assert_eq!(
+            a_liberer(&v, 0, 10),
+            vec!["o0".to_owned(), "o2".to_owned(), "o1".to_owned()]
+        );
+    }
+
     /// Chaque bâtiment modélisé du catalogue se retrouve dans la bibliothèque (il s'y pose avec son empreinte), et
     /// un objet de décor n'est pas pris pour un bâtiment.
     #[test]
@@ -735,15 +824,12 @@ pub mod vignettes {
         camera::primitives::Aabb,
         math::ops,
         prelude::*,
-        render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+        render::view::screenshot::{Screenshot, ScreenshotCaptured},
         window::WindowResolution,
         world_serialization::WorldInstanceReady,
     };
 
-    use super::{DOSSIER, charger, racine_assets, vignette};
-
-    /// Côté des vignettes (pixels).
-    const COTE: u32 = 256;
+    use super::{COTE_VIGNETTE as COTE, DOSSIER, charger, racine_assets, vignette};
     /// Images d'attente au plus pour un modèle (chargement, textures).
     const ATTENTE_MAX: u32 = 600;
 
@@ -871,6 +957,26 @@ pub mod vignettes {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Vignette carrée de [`COTE`] pixels : centre de la capture recadré, puis réduit. La fenêtre de capture n'a pas
+    /// toujours la taille demandée (le 18/12 : 1584×861, fenêtre agrandie par Windows).
+    fn reduire(capture: image::DynamicImage) -> image::RgbImage {
+        if capture.width() == COTE && capture.height() == COTE {
+            return capture.to_rgb8();
+        }
+        capture
+            .resize_to_fill(COTE, COTE, image::imageops::FilterType::Triangle)
+            .to_rgb8()
+    }
+
+    /// Enregistre la capture en vignette PNG de [`COTE`] × [`COTE`].
+    fn enregistrer(capture: &Image, chemin: &std::path::Path) -> Result<(), String> {
+        let dynamique = capture.clone().try_into_dynamic().map_err(|e| e.to_string())?;
+        if let Some(dossier) = chemin.parent() {
+            std::fs::create_dir_all(dossier).map_err(|e| e.to_string())?;
+        }
+        reduire(dynamique).save(chemin).map_err(|e| e.to_string())
+    }
+
     fn avancer(
         mut commands: Commands,
         assets: Res<AssetServer>,
@@ -1011,12 +1117,27 @@ pub mod vignettes {
                     if vide {
                         commands.entity(racine).insert(Reessayer);
                     } else {
-                        save_to_disk(&chemin)(photo);
+                        if let Err(e) = enregistrer(&photo.image, &chemin) {
+                            error!("Vignette {} non enregistrée : {e}", chemin.display());
+                        }
                         commands.entity(racine).insert(Fini);
                     }
                 },
             );
             c.capture = true;
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn capture_de_toute_taille_reduite_au_carre() {
+            for (l, h) in [(1584, 861), (861, 1584), (256, 256), (100, 40)] {
+                let v = reduire(image::DynamicImage::new_rgba8(l, h));
+                assert_eq!((v.width(), v.height()), (COTE, COTE), "{l}×{h}");
+            }
         }
     }
 }

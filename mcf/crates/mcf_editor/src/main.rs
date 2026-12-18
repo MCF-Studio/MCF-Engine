@@ -183,6 +183,7 @@ mod icones;
 mod interfaces;
 mod moteur;
 mod polices;
+mod rapport_crash;
 mod scenes;
 mod theme;
 
@@ -244,6 +245,8 @@ fn main() -> AppExit {
         moteur::Module::Carte
     };
     let pour = |m: moteur::Module| chemin.clone().filter(|_| module == m);
+    // Rapport daté à côté de l'exe en cas de panique ou d'erreur de rendu (E6 point 1 : crashs sans trace).
+    rapport_crash::installer_crochet();
     let mut app = App::new();
     // Avant `DefaultPlugins` : déclare la source d'assets `jeu://` des scènes.
     let scenes = scenes::lire(&mut app, pour(moteur::Module::Scenes));
@@ -256,20 +259,30 @@ fn main() -> AppExit {
     // `MCF_HORS_ECRAN=1` : fenêtre hors de l'écran et sans le focus (captures d'essai pendant qu'Aroun travaille),
     // comme les démos. Sans la variable : fenêtre normale.
     let hors_ecran = std::env::var("MCF_HORS_ECRAN").as_deref() == Ok("1");
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(Window {
-            title: format!("MCF Engine — {}", module.nom()),
-            resolution: (1600, 900).into(),
-            position: if hors_ecran {
-                WindowPosition::At(IVec2::new(-6000, 40))
-            } else {
-                WindowPosition::Automatic
-            },
-            focused: !hors_ecran,
-            ..default()
-        }),
-        ..default()
-    }))
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: format!("MCF Engine — {}", module.nom()),
+                    resolution: (1600, 900).into(),
+                    position: if hors_ecran {
+                        WindowPosition::At(IVec2::new(-6000, 40))
+                    } else {
+                        WindowPosition::Automatic
+                    },
+                    focused: !hors_ecran,
+                    ..default()
+                }),
+                ..default()
+            })
+            .set(bevy::log::LogPlugin {
+                // Dernières lignes du journal gardées pour le rapport de crash.
+                custom_layer: rapport_crash::couche_journal,
+                ..default()
+            }),
+    )
+    // Après `DefaultPlugins` : remplace le gestionnaire de Bevy (fermeture sans trace).
+    .insert_resource(rapport_crash::gestionnaire_rendu())
     .add_plugins(moteur::MoteurPlugin { module });
     conception::installer(&mut app, pour(moteur::Module::Carte), distant);
     scenes::installer(&mut app, scenes);

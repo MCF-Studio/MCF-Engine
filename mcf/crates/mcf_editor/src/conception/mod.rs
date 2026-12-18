@@ -45,7 +45,7 @@ mod paysage;
 mod pilotage;
 mod pose_ligne;
 mod promenade;
-mod publication;
+pub(crate) mod publication;
 mod raccourcis;
 mod references;
 mod releve;

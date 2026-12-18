@@ -50,6 +50,9 @@ mcf_vehicule = { workspace = true, features = ["rendu"] }
 mcf_vol = { workspace = true, features = ["rendu"] }
 # Captures du pilotage, même version que mcf_carte.
 png = { version = "0.18", optional = true }
+# Vignettes de la bibliothèque : taille lue sans décodage, capture recadrée et réduite (E6 point 1). Même version que
+# bevy_image (déjà dans Cargo.lock).
+image = { version = "0.25", default-features = false, features = ["png"] }
 rfd.workspace = true
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
