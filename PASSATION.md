@@ -1,8 +1,25 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-18 midi, main 463233704)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-19, main 4daad5b0c)
 
 > **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
+
+## 2026-12-19 — E6 points 1 et 2 FAITS, point 3 à faire (À LIRE EN PREMIER)
+
+- Créneau de Boss pour E6 (profil dev, cible `I:\cargo-cibles\moteur-dev`, -j 2 à 4, un build lourd à la fois :
+  Game travaille sur G4). Ordre : points 3 à 6, puis nouvel exe d'Aroun (éditeur fermé), puis E4.
+- **Point 1, commit 10ed7424c** : générateur `--vignettes` recadre + réduit à 256 ; chargement borné
+  (`bibliotheque.rs` : > 256 px refusée, `RENDER_WORLD`, 320 vignettes au plus) ; `src/rapport_crash.rs` (crochet de
+  panique + `RenderErrorHandler`, 200 lignes du journal, `crash-editeur-*.txt` à côté de l'exe). Dépendance `image`
+  0.25 (déjà dans le lock). Pas d'essai d'un vrai crash.
+- **Point 2, commit 4daad5b0c** : gomme à pleine force (débit ignoré) ; `SourceNature::effacer_tout_de_suite`
+  (`mcf_monde/src/rendu/nature.rs`, étape « 0 bis » de `suivre`, `effacer_vues`) + `LotInstances::sans`. Rayon
+  retiré d'avance = r/2 − 5,66 m (`rayon_vide_gomme`, `mcf_editor/src/conception/nature.rs`). Capture à faire avec
+  le nouvel exe.
+- **Point 3 (à faire)** : sélectionner + déplacer au gizmo un arbre posé au pinceau. Les plantes viennent d'un
+  tirage déterministe sur la densité (`mcf_vegetation`), pas d'une liste : il faut décider un format (ex. liste
+  d'« exceptions » dans la végétation de la carte : plante tirée retirée + plante posée à la main), noter la décision.
+- Comptes rendus des points 1 et 2 envoyés à Boss.
 
 ## 2026-12-18 (23 h) — E6 point 1 : cause des crashs trouvée, correctif de données posé ; code à faire (À LIRE EN PREMIER)
 
