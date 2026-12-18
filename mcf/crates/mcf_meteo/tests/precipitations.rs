@@ -4,7 +4,9 @@
 
 use bevy::mesh::{Indices, VertexAttributeValues};
 use bevy::prelude::*;
-use mcf_meteo::precipitations::{EtatPrecipitations, PERIODE_S, calculer_uniformes, maillage_particules};
+use mcf_meteo::precipitations::{
+    EtatPrecipitations, PERIODE_S, albedo_locales, calculer_uniformes, maillage_particules,
+};
 use mcf_meteo::{EtatMeteo, PresetMeteo, ReglagesPrecipitations};
 
 #[test]
@@ -81,6 +83,23 @@ fn lumieres_locales_desactivables() {
         calculer_uniformes(&meteo, Vec3::ZERO, &sans_albedo, None, Vec3::ZERO, 0.0),
         calculer_uniformes(&meteo, Vec3::ZERO, &sans_albedo_ni_locales, None, Vec3::ZERO, 0.0),
     );
+}
+
+#[test]
+fn albedo_des_lumieres_locales() {
+    // Partagé par la pluie et les éclaboussures : l'albédo des gouttes, ou 0 si les lumières locales sont coupées.
+    let defaut = ReglagesPrecipitations::default();
+    assert_eq!(albedo_locales(&defaut), defaut.albedo);
+    let coupees = ReglagesPrecipitations {
+        lumieres_locales: false,
+        ..default()
+    };
+    assert_eq!(albedo_locales(&coupees), 0.0);
+    let negatif = ReglagesPrecipitations {
+        albedo: -1.0,
+        ..default()
+    };
+    assert_eq!(albedo_locales(&negatif), 0.0);
 }
 
 #[test]

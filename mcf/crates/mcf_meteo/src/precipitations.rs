@@ -238,6 +238,16 @@ pub fn luminance_precipitations(
     }
 }
 
+/// Albédo appliqué aux lumières locales (lampadaires, phares) par les shaders de la pluie et des éclaboussures ;
+/// 0 si [`ReglagesPrecipitations::lumieres_locales`] est faux (les shaders ne lisent alors pas les grappes).
+pub fn albedo_locales(reglages: &ReglagesPrecipitations) -> f32 {
+    if reglages.lumieres_locales {
+        reglages.albedo.max(0.0)
+    } else {
+        0.0
+    }
+}
+
 /// Calcule les uniformes de l'image (fonction pure, testable sans GPU). `eclairement` : voir
 /// [`luminance_precipitations`].
 pub fn calculer_uniformes(
@@ -266,11 +276,7 @@ pub fn calculer_uniformes(
         luminosite: reglages.luminosite,
         quantum_vitesse: reglages.hauteur / PERIODE_S,
         periode: PERIODE_S,
-        albedo_locales: if reglages.lumieres_locales {
-            reglages.albedo.max(0.0)
-        } else {
-            0.0
-        },
+        albedo_locales: albedo_locales(reglages),
         abris: Vec4::new(0.0, 0.0, 1.0, 0.0),
     }
 }

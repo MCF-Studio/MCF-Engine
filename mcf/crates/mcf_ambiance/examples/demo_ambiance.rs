@@ -11,6 +11,8 @@
 //!   ombre, personnages et arbres en blocs.
 //! - `s2` : rue de ville, nuit, pluie (`mcf_meteo`). Lampadaires (ombres sur les 4 plus proches seulement),
 //!   fenêtres éclairées (choix stable par bâtiment), enseigne, voiture phares allumés, chaussée lisse.
+//!   `--sol-meteo` : chaussée en matériau météo du jeu (`mcf_meteo::MateriauMeteo` : asphalte sec mouillé par la
+//!   pluie, flaques, ondes des impacts de pluie dans les flaques) à la place de la chaussée lisse fixe.
 //! - `ny` : scène de référence de C-2026-12-11-LUMIERE, rue de New York la nuit après la pluie. Chaussée mouillée,
 //!   plaque d'égout et cheminée de chantier qui fument, enseignes au néon (« HOTEL » vertical avec une lettre qui
 //!   meurt, « BAR », « OPEN » qui clignote, « PIZZA » fatigué), lampadaires, vitrines, feu rouge, taxi.
@@ -47,7 +49,8 @@
 //!
 //! Ce qui manque encore (étapes suivantes) : particules, vraies flammes, fumée, braises (A2-A3) ; sol mouillé avec
 //! reflets ailleurs que dans `ny`, halos dans la pluie (A4) ; étoiles, exposition automatique (A5). Les gouttes de
-//! `s2` sont éclairées par les lampadaires (`mcf_meteo`, lumières des grappes). Ne mesurer que sur un vrai GPU.
+//! `s2` et leurs éclaboussures sont éclairées par les lampadaires (`mcf_meteo`, lumières des grappes). Ne mesurer que
+//! sur un vrai GPU.
 
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -64,7 +67,8 @@ use mcf_ambiance::particules::{EmetteurParticules, McfParticulesPlugin, Preregla
 use mcf_ambiance::{LumiereVacillante, McfAmbiancePlugin};
 use mcf_bench::{BenchCamera, BenchPlugin, BenchSettings, CameraKey, CameraPath};
 use mcf_meteo::{
-    ChangerMeteo, EclaboussuresPluie, McfMeteoPlugin, McfPrecipitationsPlugin, PresetMeteo, SourceFond,
+    CarteAbris, ChangerMeteo, EclaboussuresPluie, MateriauMeteo, McfMateriauMeteoPlugin, McfMeteoPlugin,
+    McfPrecipitationsPlugin, PresetMeteo, SourceFond, materiau_meteo,
 };
 
 #[path = "jour/mod.rs"]
@@ -123,6 +127,8 @@ struct Args {
     pas_brume: u32,
     /// Scènes de jour : brume calculée en demi-résolution puis agrandie (`--brume-demi`, `[bevy-patch]`).
     brume_demi: bool,
+    /// S2 : chaussée en matériau météo du jeu (mouillage, flaques, ondes de pluie), `--sol-meteo`.
+    sol_meteo: bool,
     /// Pose libre de la caméra (position, point visé), à la place de celle de la scène.
     pose: Option<(Vec3, Vec3)>,
     /// Rectangle de la fenêtre où la caméra dessine (x, y, largeur, hauteur en pixels physiques).
@@ -162,6 +168,7 @@ impl Args {
             densite_brume: 1.0,
             pas_brume: 64,
             brume_demi: false,
+            sol_meteo: false,
             pose: None,
             viewport: None,
             heure: None,
@@ -210,6 +217,7 @@ impl Args {
                 }
                 "--avant" => a.avant = true,
                 "--brume-demi" => a.brume_demi = true,
+                "--sol-meteo" => a.sol_meteo = true,
                 "--hors-ecran" => a.hors_ecran = true,
                 "--mesure" => a.mesure = true,
                 "--duree" => a.duree = nombre::<f32>(&valeur("--duree")?)?.clamp(10.0, 3600.0),
@@ -506,6 +514,9 @@ fn main() -> AppExit {
     if args.scene == Scene::S2 {
         app.add_plugins((McfMeteoPlugin, McfPrecipitationsPlugin))
             .insert_resource(SourceFond::new(|_, _| 0.0));
+        if args.sol_meteo {
+            app.add_plugins(McfMateriauMeteoPlugin);
+        }
     }
     if args.mesure {
         let mut reglages = BenchSettings::new(&format!("ambiance_{}_{}", args.nom_scene(), args.nom_tonemap))
@@ -893,6 +904,9 @@ fn scene_rue_de_nuit(
     mut materiaux: ResMut<Assets<StandardMaterial>>,
     mut meteo: MessageWriter<ChangerMeteo>,
     args: Res<Args>,
+    // Présents seulement avec `--sol-meteo` (plugin du matériau météo).
+    materiaux_meteo: Option<ResMut<Assets<MateriauMeteo>>>,
+    carte_abris: Option<Res<CarteAbris>>,
 ) {
     commandes.insert_resource(ClearColor(Color::srgb(0.012, 0.013, 0.020)));
     // Halo de la ville sous les nuages (pas la valeur de jour de Bevy) : faible, un peu orangé.
@@ -918,18 +932,39 @@ fn scene_rue_de_nuit(
     const DEMI_CHAUSSEE: f32 = 6.0;
     const TROTTOIR: f32 = 3.0;
     // Chaussée lisse (mouillée à l'œil, sans vrais reflets : étape A4) et trottoirs.
-    commandes.spawn((
-        Name::new("Chaussée"),
-        Mesh3d(maillages.add(Plane3d::default().mesh().size(2.0 * DEMI_CHAUSSEE, LONGUEUR))),
-        MeshMaterial3d(materiaux.add(StandardMaterial {
-            // Asphalte mouillé : ≈ 5 % de réflexion diffuse (sRGB 0,22). L'ancien 0,045 sRGB (0,35 % en linéaire)
-            // rendait la chaussée noire sous les lampadaires.
-            base_color: Color::srgb(0.22, 0.22, 0.23),
-            perceptual_roughness: 0.18,
-            ..default()
-        })),
-        Transform::from_xyz(0.0, 0.0, -LONGUEUR * 0.5 + 20.0),
-    ));
+    let chaussee = commandes
+        .spawn((
+            Name::new("Chaussée"),
+            Mesh3d(maillages.add(Plane3d::default().mesh().size(2.0 * DEMI_CHAUSSEE, LONGUEUR))),
+            Transform::from_xyz(0.0, 0.0, -LONGUEUR * 0.5 + 20.0),
+        ))
+        .id();
+    match (materiaux_meteo, carte_abris) {
+        (Some(mut materiaux_meteo), Some(carte)) if args.sol_meteo => {
+            // `--sol-meteo` : asphalte SEC (le matériau du jeu le mouille selon la pluie : albédo plus sombre, film
+            // d'eau lisse, flaques dans les creux du bruit, ondes des impacts de pluie près de la caméra). Asphalte
+            // ≈ 8 % de réflexion diffuse à sec (sRGB 0,30), porosité moyenne.
+            let base = StandardMaterial {
+                base_color: Color::srgb(0.30, 0.30, 0.31),
+                perceptual_roughness: 0.85,
+                ..default()
+            };
+            commandes.entity(chaussee).insert(MeshMaterial3d(
+                materiaux_meteo.add(materiau_meteo(base, 0.5, 1.0, &carte)),
+            ));
+        }
+        _ => {
+            commandes
+                .entity(chaussee)
+                .insert(MeshMaterial3d(materiaux.add(StandardMaterial {
+                    // Asphalte mouillé : ≈ 5 % de réflexion diffuse (sRGB 0,22). L'ancien 0,045 sRGB (0,35 % en
+                    // linéaire) rendait la chaussée noire sous les lampadaires.
+                    base_color: Color::srgb(0.22, 0.22, 0.23),
+                    perceptual_roughness: 0.18,
+                    ..default()
+                })));
+        }
+    }
     let trottoir = maillages.add(Cuboid::new(TROTTOIR, 0.15, LONGUEUR));
     let mat_trottoir = materiaux.add(StandardMaterial {
         base_color: Color::srgb(0.20, 0.20, 0.21),
