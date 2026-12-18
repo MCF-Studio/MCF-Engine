@@ -177,7 +177,7 @@ Lecture :
   vérifier (le composant lui-même pèse quelques centaines d'octets par personnage).
 - Triangles identiques dans les 3 cas (1,95 M).
 
-**LOD proposé** : comme les cibles coûtent même à poids 0, figer les poids ne fait rien gagner au GPU. Au-delà
+**LOD — décision de Boss (2026-12-18)** : au-delà d'environ 25 m, `_LOD1` du personnage sans cibles, forme cuite parmi 3 à 5 formes types. Proposition d'origine : comme les cibles coûtent même à poids 0, figer les poids ne fait rien gagner au GPU. Au-delà
 d'environ 25 m, le jeu montre le `_LOD1` du personnage **sans cibles**, avec la forme cuite à l'export (3 à 5
 formes types par sexe : mince, normal, musclé, gros) ; `Apparence::figee` reste pour couper les transitions.
 À mesurer avec 40 cibles réelles quand le Studio aura livré.
