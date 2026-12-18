@@ -548,4 +548,6 @@ fn empreinte_peinte_avec_neige() {
 }
 
 /// À REMPLIR au créneau avec la valeur de l'ancien code (voir le test). 0 = pas encore mesurée : le test échoue.
-const EMPREINTE_PEINTE_V1: u64 = 2_087_383_282_803_311_780;
+/// 2026-12-19 (E6, gomme à bord net, décision de Boss) : la densité d'entrée change (le coup de gomme du test vide
+/// tout son disque + 5,66 m), le tirage non. Ancienne valeur : 2_087_383_282_803_311_780.
+const EMPREINTE_PEINTE_V1: u64 = 12_610_552_717_049_094_917;

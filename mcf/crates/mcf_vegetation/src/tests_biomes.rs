@@ -157,6 +157,75 @@ fn foret_peinte_deterministe_dans_l_image_et_identifiants_reserves() {
     assert!(n2 < a.len() * 3 / 4, "densité 0,5 : {n2} contre {}", a.len());
 }
 
+/// Gomme à bord net (E6, décision de Boss) : après un coup de gomme de 3 m ou de 30 m, la régénération ne remet
+/// aucune plante dans le disque gommé (arbres tirés par cellule, herbe dense en grille), centres hors de la grille
+/// des texels compris.
+#[test]
+fn gomme_aucune_plante_ne_revient_dans_le_disque() {
+    use crate::geometrie::Boite;
+    use crate::prereglage::Couche;
+    let p = palettes();
+    let obs = Obstacles::default();
+    let terrain = TerrainPlat { altitude_m: 50.0 };
+    let campagne = &p.biomes["campagne"];
+    let arbres = campagne.strates[0].prereglage(&campagne.nom);
+    let prairie = &p.biomes["prairie"];
+    let (rang, herbe) = prairie
+        .strates
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.couche == Couche::Herbe)
+        .expect("strate d'herbe de la prairie");
+    let herbe = herbe.prereglage(&prairie.nom);
+    for rayon in [3.0f32, 30.0] {
+        for centre in [[150.0f32, 150.0], [101.37, 187.9], [62.0, 233.3]] {
+            let mut couche = CoucheDensite::default();
+            couche
+                .remplir(&carre(0.0, 0.0, 300.0, 300.0), 255)
+                .expect("remplir");
+            couche.peindre(centre, rayon, 1.0, true).expect("gomme");
+            let dans = |x_cm: i32, z_cm: i32| {
+                let dx = x_cm as f32 / 100.0 - centre[0];
+                let dz = z_cm as f32 / 100.0 - centre[1];
+                dx * dx + dz * dz < rayon * rayon
+            };
+            let g = Generateur::peint(
+                crate::biome::id_strate(0, 0),
+                7,
+                1.0,
+                &couche,
+                &arbres,
+                &obs,
+                &terrain,
+            )
+            .expect("générateur des arbres");
+            let a = generer(&g, false);
+            assert!(a.len() > 500, "forêt autour : {} arbres", a.len());
+            let revenus = a.iter().filter(|i| dans(i.x_cm, i.z_cm)).count();
+            assert_eq!(revenus, 0, "arbres revenus, gomme {rayon} m en {centre:?}");
+            let g = Generateur::peint(
+                crate::biome::id_strate(1, rang),
+                11,
+                1.0,
+                &couche,
+                &herbe,
+                &obs,
+                &terrain,
+            )
+            .expect("générateur de l'herbe");
+            let m = rayon + 16.0;
+            let boite = Boite {
+                min: [centre[0] - m, centre[1] - m],
+                max: [centre[0] + m, centre[1] + m],
+            };
+            let (touffes, _) = g.generer_grille(boite, 1.0);
+            assert!(!touffes.is_empty(), "herbe autour du disque");
+            let revenues = touffes.iter().filter(|i| dans(i.x_cm, i.z_cm)).count();
+            assert_eq!(revenues, 0, "touffes revenues, gomme {rayon} m en {centre:?}");
+        }
+    }
+}
+
 /// Herbe dense (V5) : la grille couvre la boîte sans doublon entre deux boîtes voisines, suit la peinture et la gomme,
 /// ne dépasse pas une touffe par case, et donne le même résultat à chaque appel.
 #[test]

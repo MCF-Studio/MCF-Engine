@@ -20,6 +20,9 @@ use crate::{CM_PAR_CELLULE, ErreurVegetation, TAILLE_CELLULE_M};
 
 /// Côté d'un texel, en mètres.
 pub const TEXEL_M: f32 = 4.0;
+/// Marge de la gomme au-delà de son rayon (m) : une diagonale de texel, portée la plus grande de la lecture
+/// bilinéaire ([`CoucheDensite::facteur_cm`] lit les 4 texels autour du point).
+pub const MARGE_GOMME_M: f32 = TEXEL_M * std::f32::consts::SQRT_2;
 /// Côté d'un texel, en centimètres.
 pub const CM_TEXEL: i32 = 400;
 /// Texels par côté de tuile (une tuile = une cellule de calcul).
@@ -213,6 +216,10 @@ impl CoucheDensite {
 
     /// Coup de pinceau : rapproche la densité de 255 (ou de 0 avec la gomme). `force` (0 à 1) règle l'écart comblé
     /// au centre ; l'effet s'estompe jusqu'au bord du cercle. Renvoie l'ancien contenu des tuiles touchées.
+    ///
+    /// Gomme (décision de Boss, E6) : bord net, sans fondu. Tous les texels dont le centre est à moins de
+    /// `rayon_m` + [`MARGE_GOMME_M`] reçoivent la même force : à force 1, aucune lecture bilinéaire
+    /// ([`Self::facteur_cm`]) dans le disque de rayon `rayon_m` ne trouve de densité, donc aucune plante n'y revient.
     pub fn peindre(
         &mut self,
         centre: [f32; 2],
@@ -238,6 +245,16 @@ impl CoucheDensite {
             max: [centre[0] + rayon_m, centre[1] + rayon_m],
         };
         let cible = if gomme { 0.0 } else { 255.0 };
+        let (rayon_m, boite) = if gomme {
+            let r = rayon_m + MARGE_GOMME_M;
+            let boite = Boite {
+                min: [centre[0] - r, centre[1] - r],
+                max: [centre[0] + r, centre[1] + r],
+            };
+            (r, boite)
+        } else {
+            (rayon_m, boite)
+        };
         self.modifier(boite, |v, p| {
             let dx = p[0] - centre[0];
             let dz = p[1] - centre[1];
@@ -245,8 +262,12 @@ impl CoucheDensite {
             if d >= 1.0 {
                 return v;
             }
-            // Plein sur la moitié intérieure, fondu doux ensuite.
-            let s = ((d - 0.5) / 0.5).clamp(0.0, 1.0);
+            // Gomme : bord net. Pinceau : plein sur la moitié intérieure, fondu doux ensuite.
+            let s = if gomme {
+                0.0
+            } else {
+                ((d - 0.5) / 0.5).clamp(0.0, 1.0)
+            };
             let w = 1.0 - s * s * (3.0 - 2.0 * s);
             let v = f32::from(v);
             let n = v + (cible - v) * force * w;

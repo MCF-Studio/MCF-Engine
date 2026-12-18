@@ -87,8 +87,8 @@ pub(super) fn appliquer_coup(
     let dt = f64::from(temps.delta_secs()).min(0.05);
     let rayon = edition.nature_rayon.clamp(RAYON_MIN_M, RAYON_MAX_M);
     // Gomme : pleine force (E6 point 2). Le centre du disque est vidé au premier contact ; les plantes de tout le
-    // disque quittent l'écran à cette image. Défaut connu : dans le bord fondu (moitié extérieure du rayon), la
-    // densité n'est pas nulle après un seul coup, une partie des plantes peut revenir à la régénération. Avec le débit,
+    // disque quittent l'écran à cette image. La gomme a un bord net (`CoucheDensite::peindre`) : aucune
+    // plante ne revient dans le disque à la régénération. Avec le débit,
     // il fallait ~0,7 s d'appui pour vider le centre, plus le temps de régénération.
     let gomme = biome.is_none();
     let force = if gomme {
@@ -98,7 +98,13 @@ pub(super) fn appliquer_coup(
     };
     match projet.carte.peindre_nature(biome, p, rayon, force) {
         Ok(_) => {
-            coups.0.push((p, rayon));
+            // Gomme : les chunks à refaire vont jusqu'à la marge de la gomme (densité changée au-delà du rayon).
+            let portee = if gomme {
+                rayon + f64::from(mcf_vegetation::densite::MARGE_GOMME_M)
+            } else {
+                rayon
+            };
+            coups.0.push((p, portee));
             if gomme {
                 // Toutes les plantes dont le pied est dans le disque gommé, quel que soit le rayon (exigence de
                 // Boss, E6 point 2).

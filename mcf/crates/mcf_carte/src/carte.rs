@@ -970,9 +970,11 @@ impl Carte {
         let touches: Vec<String> = match biome {
             Some((id, _)) => vec![id.to_owned()],
             None => {
+                // Gomme : elle agit jusqu'à `rayon` + la marge de la lecture bilinéaire.
+                let r = rayon + mcf_vegetation::densite::MARGE_GOMME_M;
                 let boite = mcf_vegetation::Boite {
-                    min: [c[0] - rayon, c[1] - rayon],
-                    max: [c[0] + rayon, c[1] + rayon],
+                    min: [c[0] - r, c[1] - r],
+                    max: [c[0] + r, c[1] + r],
                 };
                 self.vegetation
                     .biomes
