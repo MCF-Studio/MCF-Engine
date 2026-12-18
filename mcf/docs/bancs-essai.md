@@ -125,6 +125,12 @@ en ville dense, et meilleur que la solution réseau actuelle du jeu sous Godot s
 
 ## Résultats
 
+### 2026-12-18 — UDP en foule dense sur Windows
+
+[Banc réduit avec 128 et 256 bots, ticks et débits](mesures/2026-12-18-udp-windows.md).
+À 256 bots et 30 Hz, pertinence par défaut et positions au centimètre, p99 de 21,833 ms
+et 36,69 ko/s descendants par client. À 60 Hz, le budget reste dépassé.
+
 ### 2026-12-08 — pertinence par client (interest management), test B **réduit** avant / après
 
 `mcf_network::pertinence` (grille XZ, plein débit ≤ 32 m, 1/3 ≤ 96 m, 1/6 ≤ 250 m, caché au-delà), même banc

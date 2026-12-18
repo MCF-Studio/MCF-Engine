@@ -10,10 +10,12 @@ param(
     [ValidateRange(1,32)][int]$Fils = 8,
     [ValidateRange(0,2000)][int]$Etalement = 0,
     [switch]$Pertinence,
-    [switch]$Quantification
+    [switch]$Quantification,
+    [ValidatePattern('^[1-9][0-9]*:[1-9][0-9]*(,[1-9][0-9]*:[1-9][0-9]*)*$')][string]$Paliers
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Paliers -and !$Pertinence) { throw 'Les paliers nécessitent -Pertinence.' }
 $exe = (Resolve-Path -LiteralPath $Binaire).Path
 $dossier = Join-Path ([IO.Path]::GetTempPath()) ("mcf-banc-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $dossier | Out-Null
@@ -31,6 +33,7 @@ try {
         $commun = @('--clients', $n, '--hz', $Hz, '--port', $port, '--quantification', [int]$Quantification.IsPresent)
         $options = @('--chauffe', 5, '--duree', $Duree, '--attente-max', 20,
             '--pertinence', [int]$Pertinence.IsPresent, '--etalement', $Etalement)
+        if ($Paliers) { $options += @('--paliers', $Paliers) }
         $journal = Join-Path $dossier "$n-$port"
         $serveur = Start-Process -WindowStyle Hidden -PassThru -FilePath $exe -ArgumentList (@('serveur') + $commun + $options) `
             -RedirectStandardOutput "$journal-serveur.log" -RedirectStandardError "$journal-serveur.err"
