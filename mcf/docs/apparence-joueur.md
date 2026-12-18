@@ -173,8 +173,14 @@ Lecture :
   et 3 cibles de plus (a → b). Poser des poids non nuls coûte +0,1 ms (b → c).
 - Le coût CPU des systèmes d'apparence ne se voit pas dans le temps par image (c ≈ b). Il n'est pas isolé par
   système : non mesuré à part.
-- Mémoire : +0,13 Gio pour les cibles (a → b). La hausse de +0,25 Gio de b à c n'est **pas expliquée** : à
-  vérifier (le composant lui-même pèse quelques centaines d'octets par personnage).
+- Mémoire : la colonne est une **moyenne sur les 20 s**, et elle trompe. Relecture de `frames.csv`
+  (C-2026-12-18-E4) : en a, la mémoire reste plate (0,63 → 0,63 Gio). En b et c, elle monte pendant la mesure
+  jusqu'au même palier : b 0,68 → 1,01 Gio (montée après 16 s), c 0,67 → 1,09 Gio (montée dès 2 s). La « hausse de
+  +0,25 Gio de b à c » vient du moment de la montée, pas d'`Apparence` : en fin de mesure, l'écart b → c est de
+  +0,08 Gio. `mcf_apparence` n'alloue aucun maillage (il écrit seulement des `MorphWeights` et des `Transform`).
+  Reste non expliqué : la montée de ≈ 0,35 Gio avec le GLB d'essai à cibles (b et c), absente avec le GLB d'origine
+  (a). Piste : création différée des textures de cibles de Bevy ou mémoire du pilote ; à vérifier avec une mesure
+  plus longue (60 s) quand les vraies cibles du Studio arriveront.
 - Triangles identiques dans les 3 cas (1,95 M).
 
 **LOD — décision de Boss (2026-12-18)** : au-delà d'environ 25 m, `_LOD1` du personnage sans cibles, forme cuite parmi 3 à 5 formes types. Proposition d'origine : comme les cibles coûtent même à poids 0, figer les poids ne fait rien gagner au GPU. Au-delà

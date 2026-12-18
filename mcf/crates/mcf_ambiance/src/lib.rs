@@ -9,6 +9,8 @@
 //! de la brume volumétrique, à chaud ([`qualite::QualiteAmbiance`], lot 3e). Soleil vu par la caméra (disque
 //! atténué, halo, voile de jour pour les rayons) : [`soleil`].
 //!
+//! Exposition adaptative bornée par volumes intérieurs (C-2026-12-18-E4) : [`exposition`].
+//!
 //! Rue mouillée (#188, étape A) : sondes de reflet posables ([`sondes`]).
 //!
 //! Étape A2 (provisoire) : particules maison ([`particules`]) et air chaud ([`particules::chaleur`]).
@@ -23,6 +25,7 @@
 #[cfg(feature = "rendu")]
 pub mod brume;
 pub mod cycle;
+pub mod exposition;
 pub mod fichier;
 pub mod lumieres;
 pub mod particules;
@@ -149,6 +152,8 @@ impl Plugin for McfAmbiancePlugin {
         brume::construire(app);
         #[cfg(feature = "rendu")]
         cycle::rendu::construire(app);
+        #[cfg(feature = "rendu")]
+        exposition::construire(app);
         #[cfg(feature = "rendu")]
         cycle::etoiles::construire(app);
         #[cfg(feature = "rendu")]

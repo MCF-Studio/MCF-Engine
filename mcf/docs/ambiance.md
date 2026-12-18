@@ -371,3 +371,20 @@ Ordre fixé par Boss : étape 2 → vitrine de la place d'Alavak → étape 3.
   `--sol-meteo` de `s2` (2026-12-12), chaussée en `MateriauMeteo` mouillée par la pluie de la scène.
 - **Reste de l'étape 4** : captures avant / après (`s2` sans / avec `--sol-meteo`, éclaboussures éclairées) et coût GPU. Planche avant / après (`--reflets aucun` / `ssr`) et mesure au créneau de Boss,
   sur le même exe, avec `--position -4000,0`.
+
+### Intérieurs : exposition adaptative et ombres des lampes proches (C-2026-12-18-E4)
+
+Constat de l'essai de la banque de Tolosa dans le jeu (Game, C-2026-12-18-G2) : exposition fixe du jeu (EV100 13,8,
+réglée pour le soleil) = sous-sol presque noir ; 72 points lumineux du glTF sans ombre, leur lumière traverse murs et
+dalles.
+
+- **Exposition** (`mcf_ambiance::exposition`) : `ExpositionAdaptative` sur la caméra, `ZoneExposition` (boîte
+  orientée, EV100, fondu, priorité) posée par la carte ou le jeu. Dehors : exposition du cycle (ou valeur fixe), non
+  bornée (la nuit reste à EV100 ≈ 4). Dans une zone : EV100 de la zone, bornée à 8 à 14. Transition exponentielle,
+  95 % en 1,5 s, indépendante de la cadence. Pas d'histogramme GPU (l'`AutoExposure` de Bevy suit un mur blanc ou une
+  porte ouverte sur la rue) : déterministe, aucun coût GPU.
+- **Ombres** : `AdopterLumieres` sur la racine d'une scène glTF : ses `PointLight` / `SpotLight` entrent dans le
+  budget d'ombres existant (`BudgetOmbres`, N plus proches de la caméra, 4 par défaut, 2 / 4 / 8 selon la qualité).
+- Essai : exemple `essai_banque` (GLB de la banque hors git, `--mode avant|apres`, `--vue dehors|hall|coffres`).
+- **Reste à faire (E5, plus tard)** : couper la lumière d'une lampe hors de sa pièce. Une lampe sans ombre éclaire
+  encore à travers les murs et les dalles.

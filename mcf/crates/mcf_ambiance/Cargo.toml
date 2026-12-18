@@ -30,5 +30,10 @@ mcf_meteo = { workspace = true, features = ["rendu"] }
 name = "demo_ambiance"
 required-features = ["rendu"]
 
+# Essai de la banque de Tolosa (C-2026-12-18-E4) : GLB hors git, dans le dépôt du jeu.
+[[example]]
+name = "essai_banque"
+required-features = ["rendu"]
+
 [lints]
 workspace = true

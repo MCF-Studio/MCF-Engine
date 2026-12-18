@@ -111,6 +111,11 @@ type_complexity = "allow"
 # Développement : notre code un peu optimisé (compilation rapide), les dépendances (Bevy) à fond (jeu fluide).
 [profile.dev]
 opt-level = 1
+# Notre code aussi en numéros de ligne seulement (C-2026-12-18-E4) : les PDB complets des tests et exemples
+# remplissaient la cible partagée (16,9 Go de .pdb sur 50 Go dans moteur-dev\debug\deps, 637 Mo pour un test de
+# mcf_monde). Backtraces inchangées ; perdu : les variables locales dans un débogueur (passer par
+# CARGO_PROFILE_DEV_DEBUG=true pour une session de débogage).
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3

@@ -256,6 +256,20 @@ pub fn choisir_ombres<K>(candidates: &mut [(f32, bool, K)], budget: BudgetOmbres
     budget.max.min(OMBRES_MAX).min(candidates.len())
 }
 
+/// Adopte les lumières d'une scène chargée (glTF d'un bâtiment) : à poser sur la racine de la scène. Chaque
+/// `PointLight` ou `SpotLight` qui apparaît sous elle, sans [`LumiereLocale`], en reçoit une : intensité lue à
+/// l'arrivée, candidate au budget d'ombres ([`BudgetOmbres`] : seules les N plus proches de la caméra ont une ombre,
+/// les autres n'en ont pas), fondu de distance [`AdopterLumieres::fondu_m`].
+///
+/// Constat de l'essai de la banque (C-2026-12-18-G2) : 72 points lumineux du glTF, tous sans ombre (import glTF de
+/// Bevy) ; leur lumière traverse murs et dalles. Donner une ombre aux 72 coûterait 432 rendus de profondeur.
+/// Limite : une lumière sans ombre éclaire encore à travers les murs (pas de coupure par pièce ici).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Default)]
+pub struct AdopterLumieres {
+    /// Fondu de distance `[pleine, éteinte]` (m) depuis la caméra ; `None` = aucun fondu.
+    pub fondu_m: Option<[f32; 2]>,
+}
+
 /// Lumière allumée seulement la nuit (lot 3c du cycle, `mcf/docs/ambiance.md` § Étape 3). À poser à côté d'une
 /// [`LumiereLocale`]. Le seuil (hauteur du soleil) vient de [`ReglagesAllumage`] selon la sorte. Sans la ressource
 /// [`crate::cycle::HeureDuMonde`], la lumière reste allumée (scène à lumière fixe). Ses tubes lumineux suivent.
@@ -367,7 +381,7 @@ mod rendu {
             .init_resource::<crate::cycle::ReglagesCycle>()
             .add_systems(
                 Update,
-                (mettre_a_jour_lumieres, mettre_a_jour_tubes)
+                (adopter_lumieres, mettre_a_jour_lumieres, mettre_a_jour_tubes)
                     .chain()
                     .in_set(MiseAJourLumieres),
             );
@@ -482,6 +496,42 @@ mod rendu {
             {
                 s.shadow_maps_enabled = false;
             }
+        }
+    }
+
+    /// Donne une [`LumiereLocale`] candidate à l'ombre aux lumières arrivées sous une racine [`AdopterLumieres`].
+    /// L'ombre est coupée tout de suite : le budget la rend aux plus proches dans la même image.
+    #[allow(clippy::type_complexity)]
+    fn adopter_lumieres(
+        mut commandes: Commands,
+        mut arrivees: Query<
+            (Entity, Option<&mut PointLight>, Option<&mut SpotLight>),
+            (Or<(Added<PointLight>, Added<SpotLight>)>, Without<LumiereLocale>),
+        >,
+        parents: Query<&ChildOf>,
+        racines: Query<&AdopterLumieres>,
+    ) {
+        for (entite, point, spot) in &mut arrivees {
+            let Some(adoption) = core::iter::once(entite)
+                .chain(parents.iter_ancestors(entite))
+                .find_map(|e| racines.get(e).ok())
+            else {
+                continue;
+            };
+            let intensite = match (point, spot) {
+                (Some(mut p), _) => {
+                    p.shadow_maps_enabled = false;
+                    p.intensity
+                }
+                (None, Some(mut s)) => {
+                    s.shadow_maps_enabled = false;
+                    s.intensity
+                }
+                (None, None) => continue,
+            };
+            let mut locale = LumiereLocale::new(intensite).avec_ombre();
+            locale.fondu_m = adoption.fondu_m;
+            commandes.entity(entite).insert(locale);
         }
     }
 
@@ -682,6 +732,89 @@ mod tests {
             !lampes
                 .iter()
                 .any(|p| allumee_de_nuit(AllumageDeNuit::Lampadaire, -0.99, *p, &net))
+        );
+    }
+
+    #[cfg(feature = "rendu")]
+    #[test]
+    fn les_lumieres_d_une_scene_adoptee_ont_une_ombre_pour_les_n_plus_proches() {
+        let mut app = App::new();
+        app.init_resource::<Time>();
+        construire(&mut app);
+        // Marge de 0,5 m : aucune égalité de rang dans la rangée de lampes espacées de 1 m.
+        app.insert_resource(BudgetOmbres { max: 4, marge_m: 0.5 });
+        app.world_mut().spawn((
+            Camera3d::default(),
+            Camera::default(),
+            GlobalTransform::from_translation(Vec3::new(0.0, 1.7, 75.0)),
+        ));
+        let racine = app
+            .world_mut()
+            .spawn((AdopterLumieres { fondu_m: None }, Transform::default()))
+            .id();
+        let noeud = app.world_mut().spawn(ChildOf(racine)).id();
+        // 10 lampes à 1, 2, … 10 m de la caméra, sous un nœud intermédiaire, ombres allumées par erreur.
+        let lampes: Vec<Entity> = (1..=10)
+            .map(|i| {
+                app.world_mut()
+                    .spawn((
+                        PointLight {
+                            intensity: 227_000.0,
+                            shadow_maps_enabled: true,
+                            ..default()
+                        },
+                        GlobalTransform::from_translation(Vec3::new(i as f32, 1.7, 75.0)),
+                        ChildOf(noeud),
+                    ))
+                    .id()
+            })
+            .collect();
+        // Une lampe hors de la scène adoptée : non touchée.
+        let libre = app
+            .world_mut()
+            .spawn((
+                PointLight {
+                    shadow_maps_enabled: true,
+                    ..default()
+                },
+                GlobalTransform::default(),
+            ))
+            .id();
+        app.update();
+        let ombre = |app: &App, e: Entity| {
+            app.world()
+                .get::<PointLight>(e)
+                .expect("PointLight")
+                .shadow_maps_enabled
+        };
+        let avec: Vec<bool> = lampes.iter().map(|e| ombre(&app, *e)).collect();
+        assert_eq!(
+            avec,
+            [true, true, true, true, false, false, false, false, false, false]
+        );
+        assert!(ombre(&app, libre), "hors scène adoptée : non touchée");
+        assert!(app.world().get::<LumiereLocale>(libre).is_none());
+        let l = app.world().get::<LumiereLocale>(lampes[0]).expect("adoptée");
+        assert!(l.candidate_ombre && l.intensite == 227_000.0);
+        assert_eq!(
+            app.world()
+                .get::<PointLight>(lampes[9])
+                .expect("PointLight")
+                .intensity,
+            227_000.0
+        );
+        // La caméra passe au bout de la rangée : les ombres suivent.
+        let mut camera = app
+            .world_mut()
+            .query_filtered::<&mut GlobalTransform, With<Camera3d>>();
+        for mut g in camera.iter_mut(app.world_mut()) {
+            *g = GlobalTransform::from_translation(Vec3::new(11.0, 1.7, 75.0));
+        }
+        app.update();
+        let avec: Vec<bool> = lampes.iter().map(|e| ombre(&app, *e)).collect();
+        assert_eq!(
+            avec,
+            [false, false, false, false, false, false, true, true, true, true]
         );
     }
 

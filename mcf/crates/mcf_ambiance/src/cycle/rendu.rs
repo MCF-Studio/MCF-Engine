@@ -76,6 +76,11 @@ pub struct NuitLisibleDuCycle;
 #[require(ColorGrading)]
 pub struct EtalonnageDuCycle;
 
+/// Système du cycle (`PostUpdate`) : soleil, lune, exposition. L'exposition adaptative
+/// ([`crate::exposition`]) tourne après lui.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MiseAJourCycle;
+
 /// Réglages par défaut et système du cycle.
 pub(crate) fn construire(app: &mut App) {
     app.init_resource::<ReglagesCycle>()
@@ -87,6 +92,7 @@ pub(crate) fn construire(app: &mut App) {
             (
                 appliquer_cycle
                     .run_if(resource_exists::<HeureDuMonde>)
+                    .in_set(MiseAJourCycle)
                     .before(TransformSystems::Propagate),
                 signaler_astres_enfants,
             ),
@@ -136,6 +142,7 @@ fn appliquer_cycle(
         &mut Exposure,
         Option<(Ref<NuitLisibleDuCycle>, &mut AmbientLight)>,
         Option<&mut AtmosphereEnvironmentMapLight>,
+        Option<&mut crate::exposition::ExpositionAdaptative>,
     )>,
     mut etalonnages: Query<(Ref<EtalonnageDuCycle>, &mut ColorGrading)>,
 ) {
@@ -148,7 +155,7 @@ fn appliquer_cycle(
         || lunes.iter().any(|(m, ..)| m.is_added())
         || cameras
             .iter()
-            .any(|(m, _, n, _)| m.is_added() || n.is_some_and(|(n, _)| n.is_added()))
+            .any(|(m, _, n, ..)| m.is_added() || n.is_some_and(|(n, _)| n.is_added()))
         || etalonnages.iter().any(|(m, _)| m.is_added());
     if !change && !arrivees && etat_publie.is_some() {
         return;
@@ -180,7 +187,7 @@ fn appliquer_cycle(
         }
     }
     let globale = ambiante_globale.as_deref();
-    for (marque, mut exposition, nuit_lisible, ciel) in &mut cameras {
+    for (marque, mut exposition, nuit_lisible, ciel, adaptative) in &mut cameras {
         let ev100 = match nuit_lisible {
             Some((nuit, mut ambiante)) => {
                 if !(change || marque.is_added() || nuit.is_added()) {
@@ -196,7 +203,11 @@ fn appliquer_cycle(
                 lumiere.ev100
             }
         };
-        exposition.ev100 = ev100;
+        // Caméra à exposition adaptative : le cycle donne l'exposition de dehors, l'adaptation écrit `Exposure`.
+        match adaptative {
+            Some(mut a) => a.ev100_exterieur = ev100,
+            None => exposition.ev100 = ev100,
+        }
         // Lumière du ciel de Bevy : éteinte en douceur sous l'horizon, à la mesure de l'exposition (E6-3).
         if let Some(mut ciel) = ciel {
             let intensite = intensite_environnement(etat.soleil.hauteur_deg, ev100, &reglages_lumiere);
