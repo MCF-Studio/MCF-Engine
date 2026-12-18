@@ -1875,7 +1875,7 @@ fn grandes_tours() {
 /// Essai C-2026-12-10-OUVRANTS sur deux vrais modèles (hors dépôt) : `MCF_MODELES_JEU=<racine du catalogue des
 /// bâtiments>` `cargo test -p mcf_monde --lib -- --ignored --nocapture portes_reelles`. Une porte de maison du kit
 /// `11_Batiments` (`House_A_Door_02_L` : `-col` + `hinge_axis`) et une porte Panics (`Door_16` de `maison_surelevee` :
-/// pas de `-col`, alias du Studio `type: rotation` + `axe`). Affiche, par porte, la boîte (repère du modèle), la
+/// enfant `Door_16-col`, alias du Studio `type: rotation` + `axe`). Affiche, par porte, la boîte (repère du modèle), la
 /// charnière, l'angle et le temps de lecture (mesure brute).
 #[test]
 #[ignore = "lit des modèles du jeu (hors dépôt), essai manuel"]
@@ -1950,7 +1950,9 @@ fn portes_reelles() {
             assert!(p.depuis_col && (angle_rad - 95f64.to_radians()).abs() < 1e-12);
             assert!(proche(p.pivot, [3.895, 0.35, -3.875], 1e-6), "{:?}", p.pivot);
         } else {
-            assert!(!p.depuis_col && (angle_rad - 90f64.to_radians()).abs() < 1e-12);
+            // Le modèle du 11 décembre contient désormais un panneau de collision par battant.
+            assert!(p.depuis_col && (angle_rad - 90f64.to_radians()).abs() < 1e-12);
+            assert!(proche(taille, [0.665, 2.115, 0.06], 1e-6), "{taille:?}");
             assert!(proche(p.pivot, [-4.865, 0.15, 4.3], 1e-6), "{:?}", p.pivot);
         }
     }

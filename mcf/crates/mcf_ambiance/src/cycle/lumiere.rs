@@ -92,9 +92,10 @@ pub struct ReglagesLumiereCycle {
     /// Couleur de la lumière ambiante de nuit, sRGB, chaque composante dans [0, 1] (bleutée : vision de nuit). Sa
     /// luminance est ramenée à 1 : seule la teinte compte, la force vient des deux champs précédents.
     pub ciel_nuit_couleur_srgb: [f32; 3],
-    /// Nuit lisible : exposition de nuit plafonnée (EV100, dans [[`EV100_MIN`], [`EV100_MAX`]]). Soleil sous −6°,
+    /// Nuit lisible : exposition de nuit plafonnée (EV100, dans [[`EV100_MIN`], [`EV100_MAX`]]).
+    /// Quand le soleil passe sous −10,5° avec atmosphère ou −6° sans ciel,
     /// l'exposition des caméras [`super::rendu::NuitLisibleDuCycle`] ne dépasse pas cette valeur (scène plus
-    /// claire) ; transition entre 0° et −6°. Sans effet si la courbe d'exposition est déjà plus basse.
+    /// claire) ; transition depuis l’horizon. Sans effet si la courbe d'exposition est déjà plus basse.
     pub ev100_nuit_lisible: f32,
     /// Sans ciel : part de l'éclairement et filtre de couleur selon la hauteur de l'astre (1 à [`POINTS_MAX`]
     /// points, triés). Valeur bornée aux extrémités.
@@ -232,6 +233,10 @@ pub fn eclat_relatif_lune(phase: f32) -> f32 {
     ops::powf(10.0, -0.4 * magnitude).clamp(0.0, 1.0)
 }
 
+/// À cette hauteur, la lumière diffusée de l'atmosphère ne décolore plus la scène
+/// même avec le gain maximal de nuit (recette GPU du jour 172, de 18 h à 21 h).
+const FIN_CREPUSCULE_DEG: f32 = -10.5;
+
 /// Lumière du soleil et de la lune, ombres et exposition pour `etat`. Calcul pur, sans allocation : appelable à
 /// chaque image. Réglages non finis : valeurs prudentes (éclairement nul, exposition bornée).
 pub fn eclairer(etat: &EtatCycle, reglages: &ReglagesLumiereCycle) -> LumiereCycle {
@@ -279,7 +284,19 @@ pub fn eclairer(etat: &EtatCycle, reglages: &ReglagesLumiereCycle) -> LumiereCyc
     // Nuit lisible : 1 quand le soleil est sous −6°, 0 au-dessus de l'horizon.
     let nuit = 1.0 - lisse(-6.0, 0.0, etat.soleil.hauteur_deg);
     let plafond = finie_ou(reglages.ev100_nuit_lisible, ev100).clamp(EV100_MIN, EV100_MAX);
-    let ev100_nuit_lisible = ev100 - nuit * (ev100 - plafond).max(0.0);
+    let mut ev100_nuit_lisible = ev100 - nuit * (ev100 - plafond).max(0.0);
+    // Le ciel physique continue de diffuser après le coucher. La courbe de la caméra
+    // part de l'exposition à l'horizon et rejoint le plafond une fois la diffusion
+    // estompée. Garder la courbe sans ciel et les réglages sans gain nocturne.
+    let h = etat.soleil.hauteur_deg;
+    if reglages.couleur_par_le_ciel && (FIN_CREPUSCULE_DEG..0.0).contains(&h) && ev100 > plafond {
+        let horizon = exposition_horizon(reglages);
+        let transition = lisse(FIN_CREPUSCULE_DEG, 0.0, h);
+        let plancher = plafond + (horizon - plafond) * transition;
+        // Si une courbe personnalisée atteint déjà le plafond, annuler le
+        // retard progressivement pour ne pas sauter au point de croisement.
+        ev100_nuit_lisible = ev100_nuit_lisible.max(plancher.min(ev100 + (ev100 - plafond)));
+    }
     // Ciel éclairé par la lune : même fondu à l'horizon que les étoiles qu'elle efface.
     let lune_levee = lisse(-2.0, 5.0, etat.lune.hauteur_deg);
     let ciel = finie_ou(reglages.ciel_nuit_cd_m2, 0.0).clamp(0.0, 100.0)
@@ -292,6 +309,12 @@ pub fn eclairer(etat: &EtatCycle, reglages: &ReglagesLumiereCycle) -> LumiereCyc
         ambiante_nuit_cd_m2: nuit * ciel,
         ambiante_nuit_couleur: teinte_luminance_un(reglages.ciel_nuit_couleur_srgb),
     }
+}
+
+fn exposition_horizon(reglages: &ReglagesLumiereCycle) -> f32 {
+    let ev = interpoler(&reglages.exposition, 0.0, |p| p.hauteur_soleil_deg, |p| [p.ev100])
+        .map_or(EV100_SANS_COURBE, |[ev]| ev);
+    finie_ou(ev, EV100_SANS_COURBE).clamp(EV100_MIN, EV100_MAX)
 }
 
 /// Hauteur du soleil (degrés) sous laquelle la lumière du ciel (`AtmosphereEnvironmentMapLight`) est éteinte.
@@ -317,9 +340,7 @@ pub fn intensite_environnement(
     if hauteur_soleil_deg >= 0.0 {
         return 1.0;
     }
-    let ev_horizon = interpoler(&reglages.exposition, 0.0, |p| p.hauteur_soleil_deg, |p| [p.ev100])
-        .map_or(EV100_SANS_COURBE, |[ev]| ev);
-    let ev_horizon = finie_ou(ev_horizon, EV100_SANS_COURBE).clamp(EV100_MIN, EV100_MAX);
+    let ev_horizon = exposition_horizon(reglages);
     let ev = finie_ou(ev100_camera, ev_horizon).clamp(EV100_MIN, EV100_MAX);
     let compensation = ops::exp2(ev - ev_horizon).min(1.0);
     (compensation * lisse(HAUTEUR_CIEL_ETEINT_DEG, 0.0, hauteur_soleil_deg)).clamp(0.0, 1.0)
@@ -733,6 +754,56 @@ mod tests {
                 [c.red, c.green, c.blue].iter().all(|x| (0.0..=1.0).contains(x)),
                 "{c:?}"
             );
+        }
+    }
+
+    #[test]
+    fn le_retard_disparait_sans_saut_sur_une_exposition_personnalisee() {
+        let r = ReglagesLumiereCycle {
+            ev100_nuit_lisible: 6.0,
+            ..default()
+        };
+        // La courbe de base franchit 6 EV à −4°, pendant le crépuscule.
+        let mut precedent = None;
+        for i in -401..=-399 {
+            let l = eclairer(&etat(i as f32 * 0.01, -20.0, 0.0), &r);
+            if l.ev100 <= 6.0 {
+                assert_eq!(l.ev100_nuit_lisible, l.ev100);
+            }
+            if let Some(ev) = precedent {
+                assert!(f32::abs(l.ev100_nuit_lisible - ev) < 0.02);
+            }
+            precedent = Some(l.ev100_nuit_lisible);
+        }
+    }
+
+    #[test]
+    fn soiree_du_jour_172_par_quart_d_heure() {
+        let r = ReglagesLumiereCycle::default();
+        let mut avant = EV100_MAX;
+        println!("heure,hauteur_deg,ev_avant,ev_apres,ambiante_cd_m2,environnement");
+        for quart in 72..=84 {
+            let heure = quart as f32 / 4.0;
+            let etat = calculer(&HeureDuMonde { jour: 172, heure }, &ReglagesCycle::default());
+            let h = etat.soleil.hauteur_deg;
+            let l = eclairer(&etat, &r);
+            let ancien = eclairer(&etat, &sans_ciel()).ev100_nuit_lisible;
+            let ev = l.ev100_nuit_lisible;
+            let ciel = intensite_environnement(h, ev, &r);
+            println!(
+                "{heure:.2},{h:.4},{ancien:.4},{ev:.4},{:.4},{ciel:.6}",
+                l.ambiante_nuit_cd_m2
+            );
+            assert!(ev <= avant && ev >= ancien && ev - ancien <= 3.5);
+            if !(FIN_CREPUSCULE_DEG..0.0).contains(&h) {
+                assert_eq!(ev, ancien);
+            }
+            if quart == 80 {
+                assert!((7.4..7.8).contains(&ev) && l.ambiante_nuit_cd_m2 > 1.0 && ciel > 0.0);
+            }
+            assert_eq!(l.soleil.lux, r.soleil_lux);
+            assert_eq!(l.soleil.couleur, Color::srgb(1.0, 1.0, 1.0));
+            avant = ev;
         }
     }
 

@@ -6,7 +6,7 @@ import package::render::{
     },
     mesh_bindings::{mesh, metadata},
     mesh_types::{MESH_FLAGS_SIGN_DETERMINANT_MODEL_3X3_BIT},
-    view_transformations::position_world_to_clip,
+    view_transformations::position_relative_to_clip,
 };
 import bevy_render::maths::{affine3_to_square, mat2x4_f32_to_mat3x3_unpack};
 import bevy_render::mesh::metadata_types::MeshMetadata;
@@ -53,12 +53,17 @@ fn mesh_position_local_to_world(world_from_local: mat4x4<f32>, vertex_position: 
     return world_from_local * vertex_position;
 }
 
-/// NOTE: The intermediate world_position assignment is important
-/// for precision purposes when using the 'equals' depth comparison
-/// function.
+// [bevy-patch] Même calcul dans les deux passes (comparaison de profondeur Equal).
+// Soustraire la caméra à la translation AVANT de lui ajouter le sommet local.
+// À 11 km, les bords d'un carré de 10 cm seraient arrondis à ±49,805 mm.
 fn mesh_position_local_to_clip(world_from_local: mat4x4<f32>, vertex_position: vec4<f32>) -> vec4<f32> {
-    let world_position = mesh_position_local_to_world(world_from_local, vertex_position);
-    return position_world_to_clip(world_position.xyz);
+    if (view.clip_from_view[3].w == 1.0) {
+        let world_position = mesh_position_local_to_world(world_from_local, vertex_position);
+        return view.clip_from_world * vec4<f32>(world_position.xyz, 1.0);
+    }
+    let origin = world_from_local[3].xyz - view.world_position;
+    let basis = mat3x3<f32>(world_from_local[0].xyz, world_from_local[1].xyz, world_from_local[2].xyz);
+    return position_relative_to_clip(origin * vertex_position.w + basis * vertex_position.xyz);
 }
 
 @if(!MESHLET_MESH_MATERIAL_PASS)

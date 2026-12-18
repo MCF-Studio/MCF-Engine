@@ -12,6 +12,8 @@
 //! - `MCF_ORIGINE=x,z` : origine de la scène (m).
 //! - `MCF_DOSSIER=chemin` : dossier des captures (obligatoire pour capturer).
 //! - `MCF_DISTANCE=m` : distance du repère blanc devant la caméra (m), 3 par défaut.
+//! - `MCF_LOD=1` : carré vert à mi-fondu sur fond bleu et ombre du cube. La caméra du plan est à 5 km.
+//!   Avec 2, elle est à l'origine (témoin). Avec 3, le cube ne projette plus d'ombre.
 //! - `MCF_ATTENTE=n` : images d'attente avant la mesure (pipelines prêts), 600 par défaut.
 //! - `MCF_IMAGES=n` : images mesurées, 60 par défaut.
 //! - `MCF_CHARGE=n` : coût : n × n sphères fines (≈ 20 000 sommets chacune) devant la caméra, sans capture ; le temps
@@ -123,37 +125,87 @@ fn scene(
         perceptual_roughness: 0.8,
         ..default()
     });
-    commandes.spawn((
+    let lod = variable("MCF_LOD", 0_u32);
+    let mut cube = commandes.spawn((
         Mesh3d(maillages.add(Cuboid::new(1.0, 1.0, 1.0))),
         MeshMaterial3d(rouge.clone()),
         Transform::from_translation(o + Vec3::new(-1.4, 0.5, -3.5)),
     ));
+    if lod != 0 {
+        use bevy::camera::{ShadowLodOrigin, visibility::VisibilityRange};
+        cube.insert(VisibilityRange {
+            start_margin: 0.0..0.0,
+            end_margin: 20.0..25.0,
+            use_aabb: false,
+        });
+        if lod == 3 {
+            cube.insert(bevy::light::NotShadowCaster);
+        }
+        commandes.spawn((
+            Camera2d,
+            Camera {
+                order: -1,
+                ..default()
+            },
+            ShadowLodOrigin,
+            Transform::from_translation(o + Vec3::X * if lod == 2 { 0.0 } else { 5000.0 }),
+        ));
+        commandes.spawn((
+            DirectionalLight {
+                illuminance: 5000.,
+                shadow_maps_enabled: true,
+                ..default()
+            },
+            Transform::default().looking_to(Vec3::new(1., -1., 0.25), Vec3::Y),
+        ));
+        for (z, couleur) in [(-5., Color::srgb(0., 0., 1.)), (-4., Color::srgb(0., 1., 0.))] {
+            let mut panneau = commandes.spawn((
+                Mesh3d(maillages.add(Rectangle::new(1.5, 1.5))),
+                MeshMaterial3d(materiaux.add(StandardMaterial {
+                    base_color: couleur,
+                    unlit: true,
+                    ..default()
+                })),
+                Transform::from_translation(o + Vec3::new(0., 1.6, z)),
+                bevy::light::NotShadowCaster,
+            ));
+            if z == -4. {
+                panneau.insert(VisibilityRange {
+                    start_margin: 0.0..0.0,
+                    end_margin: 3.0..5.0,
+                    use_aabb: false,
+                });
+            }
+        }
+    }
     commandes.spawn((
         Mesh3d(maillages.add(Cylinder::new(0.15, 2.0))),
         MeshMaterial3d(rouge),
         Transform::from_translation(o + Vec3::new(1.2, 1.0, -4.0)),
     ));
-    commandes.spawn((
-        PointLight {
-            intensity: 60_000.0,
-            range: 30.0,
-            shadow_maps_enabled: true,
-            ..default()
-        },
-        Transform::from_translation(o + Vec3::new(0.5, 3.0, -1.5)),
-    ));
-    commandes.spawn((
-        SpotLight {
-            intensity: 200_000.0,
-            range: 30.0,
-            outer_angle: 0.6,
-            inner_angle: 0.4,
-            shadow_maps_enabled: true,
-            ..default()
-        },
-        Transform::from_translation(o + Vec3::new(-3.0, 4.0, -1.0))
-            .looking_at(o + Vec3::new(-1.4, 0.0, -3.5), Vec3::Y),
-    ));
+    if lod == 0 {
+        commandes.spawn((
+            PointLight {
+                intensity: 60_000.0,
+                range: 30.0,
+                shadow_maps_enabled: true,
+                ..default()
+            },
+            Transform::from_translation(o + Vec3::new(0.5, 3.0, -1.5)),
+        ));
+        commandes.spawn((
+            SpotLight {
+                intensity: 200_000.0,
+                range: 30.0,
+                outer_angle: 0.6,
+                inner_angle: 0.4,
+                shadow_maps_enabled: true,
+                ..default()
+            },
+            Transform::from_translation(o + Vec3::new(-3.0, 4.0, -1.0))
+                .looking_at(o + Vec3::new(-1.4, 0.0, -3.5), Vec3::Y),
+        ));
+    }
     // Coût : sphères fines devant la caméra (sommets transformés par le shader modifié).
     if charge.0 > 0 {
         let sphere = maillages.add(Sphere::new(0.2).mesh().uv(140, 70));

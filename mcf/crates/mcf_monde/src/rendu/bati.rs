@@ -47,7 +47,7 @@ use super::fusion::{McfFusionPlugin, ModeleAFusionner};
 use super::lod_auto::{DemandeLod, McfLodAutoPlugin, ReglagesLod};
 use super::mipmaps_modeles::{DossiersModeles, McfMipmapsModelesPlugin};
 use super::{
-    MondeCharge, TerrainRendu, TerrainSet, lin_f, mipmaps, recentrer, tangente, tangente_sol,
+    MondeCharge, RepereMaillage, TerrainRendu, TerrainSet, lin_f, mipmaps, tangente, tangente_sol,
     tangentes_par_uv,
 };
 
@@ -172,6 +172,16 @@ pub fn geometrie_bloc_assise(
     assise: Option<&Assise>,
     terrain: &Relief,
 ) -> Option<GeometrieBloc> {
+    bloc_murs_locaux(b, assise, terrain, RepereMaillage::MONDE)
+}
+
+/// Seuls les murs sont déjà convertis en sommets locaux. Le toit reste en f64 jusqu'au tampon.
+fn bloc_murs_locaux(
+    b: &Batiment,
+    assise: Option<&Assise>,
+    terrain: &Relief,
+    repere: RepereMaillage,
+) -> Option<GeometrieBloc> {
     if b.empreinte.len() < 3 {
         return None;
     }
@@ -201,7 +211,7 @@ pub fn geometrie_bloc_assise(
         if normale.dot(milieu) < 0.0 {
             normale = -normale;
         }
-        let p = |q: P2, y: f64| Vec3::new(q[0] as f32, y as f32, q[1] as f32);
+        let p = |q: P2, y: f64| Vec3::from_array(repere.local([q[0], y, q[1]]));
         let coins = [p(a, bas), p(bb, bas), p(bb, haut), p(a, haut)];
         // Texture : u le long du mur (continu d'un mur au suivant), v vers le bas (haut de l'image en haut du mur).
         let (u0, u1) = (u_mur, u_mur + Vec2::new(dx, dz).length());
@@ -529,6 +539,11 @@ fn materiaux(
     }
     let mut attente = Vec::new();
     let mut faire = |role: &str, repetition_m: f32| -> Handle<StandardMaterial> {
+        // Règle des maillages locaux : la répétition divise 60 m (`super::repetition_valide`).
+        debug_assert!(
+            super::repetition_valide(repetition_m),
+            "{role} : répétition de {repetition_m} m"
+        );
         let image = |carte: &str, srgb: bool| -> Handle<Image> {
             assets
                 .load_builder()
@@ -579,7 +594,7 @@ pub fn echantillonneur_repete() -> ImageSampler {
 }
 
 /// Copie **propre au matériau** de l'image source chargée `source` : échantillonneur répété, envoyée au GPU
-/// (`RenderAssetUsages::default()`), mipmaps ajoutées si elle n'en a pas. `None` : pas de données, ou format autre
+/// (`RenderAssetUsages::RENDER_WORLD`, sans garder une deuxième copie CPU), mipmaps ajoutées si elle n'en a pas. `None` : pas de données, ou format autre
 /// que RGBA 8 bits.
 ///
 /// Pourquoi une copie : Bevy partage une image par chemin, avec les réglages du **premier** chargement. La peinture
@@ -596,7 +611,7 @@ pub fn image_de_materiau(source: &Image) -> Option<Image> {
     let data = source.data.as_ref()?;
     let mut copie = source.clone();
     copie.sampler = echantillonneur_repete();
-    copie.asset_usage = RenderAssetUsages::default();
+    copie.asset_usage = RenderAssetUsages::RENDER_WORLD;
     if copie.texture_descriptor.mip_level_count == 1
         && let Some((chaine, niveaux)) = mipmaps(data, source.width(), source.height(), srgb)
     {
@@ -660,6 +675,8 @@ fn completer_mipmaps(
 /// Tampon de maillage à couleurs par sommet (toits ou murs d'une case).
 #[derive(Default)]
 struct TamponBloc {
+    /// Repère local des sommets (`docs/origine-rendu.md`, étape 1). Par défaut : repère du monde.
+    repere: RepereMaillage,
     pos: Vec<[f32; 3]>,
     nor: Vec<[f32; 3]>,
     col: Vec<[f32; 4]>,
@@ -670,10 +687,19 @@ struct TamponBloc {
 }
 
 impl TamponBloc {
+    /// Tampon vide dont les sommets sont relatifs à `repere`.
+    fn dans(repere: RepereMaillage) -> Self {
+        Self {
+            repere,
+            ..Default::default()
+        }
+    }
+
     /// Toit : plaquage vu du dessus, comme l'éditeur.
     fn toit(&mut self, m: &Maillage, couleur: [f32; 4]) {
         let base = self.pos.len() as u32;
-        self.pos.extend(m.positions.iter().map(|p| p.map(|c| c as f32)));
+        let repere = self.repere;
+        self.pos.extend(m.positions.iter().map(|p| repere.local(*p)));
         let normales: Vec<[f32; 3]> = if m.normales.len() == m.positions.len() {
             m.normales.iter().map(|n| n.map(|c| c as f32)).collect()
         } else {
@@ -683,12 +709,12 @@ impl TamponBloc {
             .extend(normales.iter().map(|n| tangente_sol(Vec3::from_array(*n))));
         self.nor.extend(normales);
         self.uv
-            .extend(m.positions.iter().map(|p| [p[0] as f32, p[2] as f32]));
+            .extend(m.positions.iter().map(|p| repere.uv_local([p[0], p[2]])));
         self.col.extend(std::iter::repeat_n(couleur, m.positions.len()));
         self.idx.extend(m.indices.iter().map(|i| i + base));
     }
 
-    /// Mur : deux triangles orientés vers sa normale.
+    /// Mur déjà dans le repère du tampon, deux triangles orientés vers sa normale.
     fn mur(&mut self, mur: &MurBloc, couleur: [f32; 4]) {
         for k in [[0, 1, 2], [0, 2, 3]] {
             let p = k.map(|i| mur.coins[i]);
@@ -715,7 +741,9 @@ impl TamponBloc {
         let base = self.pos.len() as u32;
         self.tan
             .extend(tangentes_par_uv(&j.positions, &j.normales, &j.uv, &j.indices));
-        self.pos.extend_from_slice(&j.positions);
+        let repere = self.repere;
+        self.pos
+            .extend(j.positions.iter().map(|p| repere.local(p.map(f64::from))));
         self.nor.extend_from_slice(&j.normales);
         self.uv.extend_from_slice(&j.uv);
         self.col.extend(std::iter::repeat_n([1.0; 4], j.positions.len()));
@@ -827,12 +855,21 @@ fn construire(
         portes_par_batiment.entry(p.batiment).or_default().push(p);
     }
     let (mut nb_blocs, nb_cases) = (0usize, cases.len());
-    for liste in cases.into_values() {
-        let mut lots: [(TamponBloc, TamponBloc); 2] = Default::default();
-        let mut jupes = TamponBloc::default();
+    for ((cx, cz), liste) in cases {
+        // Repère local de la case : son centre (exact en `f32` : multiple de 256 m), à la hauteur du terrain.
+        let coin = [cx as f64 * MORCEAU_BATI_M, cz as f64 * MORCEAU_BATI_M];
+        let y = relief.hauteur([coin[0] + MORCEAU_BATI_M * 0.5, coin[1] + MORCEAU_BATI_M * 0.5]);
+        let repere = RepereMaillage::autour(
+            [coin[0], y, coin[1]],
+            [coin[0] + MORCEAU_BATI_M, y, coin[1] + MORCEAU_BATI_M],
+        );
+        let transform = Transform::from_translation(repere.translation());
+        let tampon = || TamponBloc::dans(repere);
+        let mut lots = [(tampon(), tampon()), (tampon(), tampon())];
+        let mut jupes = tampon();
         for (id, b) in liste {
             let assise = m.assise(id);
-            let Some(g) = geometrie_bloc_assise(b, assise, relief) else {
+            let Some(g) = bloc_murs_locaux(b, assise, relief, repere) else {
                 continue;
             };
             // Même règle que l'index des collisions : sans bibliothèque, un bâtiment modélisé est un bloc plein
@@ -882,7 +919,7 @@ fn construire(
                 if lot.vide() {
                     continue;
                 }
-                let (mesh, transform) = recentrer(lot.maillage());
+                let mesh = lot.maillage();
                 let portee = if modele == 1 {
                     portee_lod.clone()
                 } else {
@@ -898,7 +935,7 @@ fn construire(
             }
         }
         if !jupes.vide() {
-            let (mesh, transform) = recentrer(jupes.maillage());
+            let mesh = jupes.maillage();
             commands.spawn((
                 PartieBati,
                 Mesh3d(meshes.add(mesh)),
@@ -1379,7 +1416,7 @@ mod tests {
         assert_eq!(m.occlusion_texture.as_ref().map(Handle::id), Some(copie.id()));
         assert_eq!(m.normal_map_texture.as_ref().map(Handle::id), Some(refusee.id()));
         let c = images.get(&copie).expect("copie");
-        assert!(c.asset_usage.contains(RenderAssetUsages::RENDER_WORLD));
+        assert_eq!(c.asset_usage, RenderAssetUsages::RENDER_WORLD);
         assert!(c.texture_descriptor.mip_level_count > 1);
         assert!(matches!(
             &c.sampler,
@@ -1389,6 +1426,45 @@ mod tests {
         assert_eq!(s.texture_descriptor.mip_level_count, 1);
         assert_eq!(s.asset_usage, RenderAssetUsages::MAIN_WORLD);
         assert_eq!(s.data.as_ref().map(Vec::len), Some(8 * 8 * 4));
+    }
+
+    /// Toit dans le repère local d'une case à 14 km (`docs/origine-rendu.md`, étape 1) : sommets et coordonnées de
+    /// texture à moins de 0,02 mm du vrai point. Repère du monde (tampon par défaut) : valeurs d'avant.
+    #[test]
+    fn toit_dans_le_repere_local_de_sa_case() {
+        let empreinte: Vec<P2> = vec![
+            [13_801.37, -14_203.61],
+            [13_811.37, -14_203.61],
+            [13_811.37, -14_195.61],
+            [13_801.37, -14_195.61],
+        ];
+        let toit = mcf_geo::maillage_polygone(&empreinte, |_| 37.25);
+        let repere = RepereMaillage::autour([13_312.0, 30.0, -14_336.0], [13_824.0, 30.0, -13_824.0]);
+        assert_eq!(repere.origine, [13_568.0, 30.0, -14_080.0]);
+        let mut local = TamponBloc::dans(repere);
+        local.toit(&toit, [1.0; 4]);
+        let mut monde = TamponBloc::default();
+        monde.toit(&toit, [1.0; 4]);
+        assert_eq!(local.pos.len(), toit.positions.len());
+        assert_eq!(local.idx, monde.idx);
+        for (k, p) in toit.positions.iter().enumerate() {
+            let sommet = local.pos[k].map(f64::from);
+            for ((l, o), vrai) in sommet.into_iter().zip(repere.origine).zip(*p) {
+                assert!(
+                    (l + o - vrai).abs() < 2e-5,
+                    "sommet {k} : {l} + {o} au lieu de {vrai}"
+                );
+            }
+            let texture = local.uv[k].map(f64::from);
+            for ((l, o), vrai) in texture.into_iter().zip(repere.uv).zip([p[0], p[2]]) {
+                assert!(
+                    (l + o - vrai).abs() < 2e-5,
+                    "texture {k} : {l} + {o} au lieu de {vrai}"
+                );
+            }
+            assert_eq!(monde.pos[k], p.map(|c| c as f32));
+            assert_eq!(monde.uv[k], [p[0] as f32, p[2] as f32]);
+        }
     }
 
     /// Talus entaillé sous un escalier (triangles, joues) et un triangle seul : le nombre de sommets n'est pas un
@@ -1894,6 +1970,37 @@ mod tests {
         assert!((centre_modele - Vec3::new(c[0] as f32, 11.5, c[1] as f32)).length() < 1e-3);
         b.modele = None;
         assert!(placement_batiment(&fiche, &b, 10.0).is_none());
+    }
+
+    #[test]
+    fn murs_au_bord_de_la_carte_sans_arrondi_du_coin() {
+        let terrain = Relief {
+            nx: 3,
+            nz: 3,
+            resolution: 10.0,
+            origine: [14000., -14000.],
+            h: vec![0.0; 9],
+        };
+        let mut b = mcf_carte::carte_de_test::construire()
+            .expect("carte")
+            .batiments
+            .into_values()
+            .next()
+            .expect("bloc");
+        b.empreinte = vec![
+            [14000.1234, -13999.8765],
+            [14010.1234, -13999.8765],
+            [14010.1234, -13989.8765],
+        ];
+        let r = RepereMaillage::autour([14000., 0., -14000.], [14020., 0., -13980.]);
+        let g = bloc_murs_locaux(&b, None, &terrain, r).expect("bloc");
+        let mut tampon = TamponBloc::dans(r);
+        for (i, mur) in g.murs.iter().enumerate() {
+            tampon.mur(mur, [1.0; 4]);
+            let p = tampon.pos[6 * i];
+            assert!((r.origine[0] + f64::from(p[0]) - b.empreinte[i][0]).abs() < 2e-6);
+            assert!((r.origine[2] + f64::from(p[2]) - b.empreinte[i][1]).abs() < 2e-6);
+        }
     }
 
     /// F2 c : un bâtiment avec fondation a son toit et sa dalle au `y0` de l'assise, murs jusque sous le terrain.

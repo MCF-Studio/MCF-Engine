@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Recette sur un personnage local, sans fenêtre. Aucun chargeur glTF sur le serveur par défaut.
+essai-glb = ["bevy/bevy_gltf", "bevy/gltf_animation", "bevy/bevy_image"]
+
 [dependencies]
 # `bevy_animation` : masques (`AnimationGraph`, `AnimationTargetId`) et set `AnimationSystems`. Pas de rendu :
 # la crate tourne sous `MinimalPlugins` (serveur, tests).

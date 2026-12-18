@@ -10,12 +10,14 @@ import package::{
         morph,
         morph::{morph_position, morph_normal, morph_tangent},
         mesh_view_bindings::view,
-        view_transformations::position_world_to_clip,
     },
 };
 
 @if(DEFERRED_PREPASS)
 import package::render::rgb9e5;
+
+@if(VISIBILITY_RANGE_DITHER)
+import package::render::pbr_functions::visibility_range_dither;
 
 @if(MORPH_TARGETS)
 // The instance_index parameter must match vertex_in.instance_index. This is a work around for a wgpu dx12 bug.
@@ -90,7 +92,7 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     var world_from_local = mesh_world_from_local;
 
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
-    out.position = position_world_to_clip(out.world_position.xyz);
+    out.position = mesh_functions::mesh_position_local_to_clip(world_from_local, vec4<f32>(vertex.position, 1.0));
 @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) {
     out.unclipped_depth = out.position.z;
     out.position.z = min(out.position.z, 1.0); // Clamp depth to avoid clipping
@@ -175,6 +177,11 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
 @if(PREPASS_FRAGMENT)
 @fragment
 fn fragment(in: VertexOutput) -> FragmentOutput {
+    // If we're in the crossfade section of a visibility range, conditionally
+    // discard the fragment according to the visibility pattern.
+@if(VISIBILITY_RANGE_DITHER)
+    visibility_range_dither(in.position, in.visibility_range_dither);
+
     var out: FragmentOutput;
 
 @if(NORMAL_PREPASS)
@@ -207,4 +214,11 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
 }
 
     return out;
+}
+@elif(VISIBILITY_RANGE_DITHER)
+@fragment
+fn fragment(in: VertexOutput) {
+    // If we're in the crossfade section of a visibility range, conditionally
+    // discard the fragment according to the visibility pattern.
+    visibility_range_dither(in.position, in.visibility_range_dither);
 }

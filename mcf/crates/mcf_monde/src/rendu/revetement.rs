@@ -277,6 +277,23 @@ fn conserver_couverture(niveau: &mut [u8], seuil: f32, cible: f32) {
     }
 }
 
+// Nombre exact d'octets RGBA, y compris les niveaux rectangulaires et impairs.
+// Le tableau reçoit toutes les couches, sans doublement de capacité à mi-parcours.
+fn octets_chaine(mut l: usize, mut h: usize) -> Option<usize> {
+    if l == 0 || h == 0 {
+        return None;
+    }
+    let mut total = 0usize;
+    loop {
+        total = total.checked_add(l.checked_mul(h)?.checked_mul(4)?)?;
+        if l == 1 && h == 1 {
+            return Some(total);
+        }
+        l = (l / 2).max(1);
+        h = (h / 2).max(1);
+    }
+}
+
 /// Chaîne de mipmaps ; `decoupe` = seuil d'une texture à découpe alpha (voir [`mipmaps_decoupe`]).
 fn chaine_mipmaps(
     rgba: &[u8],
@@ -286,7 +303,7 @@ fn chaine_mipmaps(
     decoupe: Option<f32>,
 ) -> Option<(Vec<u8>, u32)> {
     let (mut l, mut h) = (largeur as usize, hauteur as usize);
-    if l == 0 || h == 0 || rgba.len() != l * h * 4 {
+    if l == 0 || h == 0 || rgba.len() != l.checked_mul(h)?.checked_mul(4)? {
         return None;
     }
     let vers_lin: Vec<f32> = (0..256)
@@ -308,7 +325,9 @@ fn chaine_mipmaps(
         (c.clamp(0.0, 1.0) * 255.0).round() as u8
     };
     let cible = decoupe.map(|s| couverture(rgba, s));
-    let mut sortie = rgba.to_vec();
+    let mut sortie = Vec::new();
+    sortie.try_reserve_exact(octets_chaine(l, h)?).ok()?;
+    sortie.extend_from_slice(rgba);
     let mut debut = 0;
     let mut niveaux = 1;
     while l > 1 || h > 1 {
@@ -373,6 +392,15 @@ pub fn tableau_textures(couches: &[&Image], srgb: bool) -> Result<Image, String>
         }
         let data = c.data.as_ref().ok_or("image sans données")?;
         let (chaine, n) = mipmaps(data, l, h, srgb).ok_or("taille incohérente")?;
+        if donnees.is_empty() {
+            let taille = chaine
+                .len()
+                .checked_mul(couches.len())
+                .ok_or("tableau trop grand")?;
+            donnees
+                .try_reserve_exact(taille)
+                .map_err(|_| "mémoire insuffisante pour les textures")?;
+        }
         donnees.extend_from_slice(&chaine);
         niveaux = n;
     }
@@ -949,6 +977,16 @@ mod tests {
                 "{q:?}"
             );
         }
+    }
+
+    #[test]
+    fn reservation_exacte_des_mipmaps() {
+        for (l, h) in [(1, 1), (3, 7), (1, 17), (16, 2), (5, 5), (16, 16)] {
+            let (chaine, _) = mipmaps(&vec![128; l * h * 4], l as u32, h as u32, false).expect("image");
+            assert_eq!(Some(chaine.len()), octets_chaine(l, h));
+        }
+        assert_eq!(octets_chaine(usize::MAX, 2), None);
+        assert!(mipmaps(&[], u32::MAX, u32::MAX, false).is_none());
     }
 
     #[test]
