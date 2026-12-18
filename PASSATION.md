@@ -1,4 +1,4 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-18 fin de matinée, main 9d203c76e)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-18 midi, main 463233704)
 
 > **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
@@ -15,7 +15,13 @@
   relecture par Engine.
 - **E2 fait** : exe d'Aroun = 9d203c76e, SHA-256 `20EE25D9…ADFFE7`, 3 sauvegardes gardées, capture
   `I:\cargo-cibles\essai-e3\captures\exe-9d203c76e-2026-12-18.png`. Incremental de `moteur-dev` vidé.
-- **EN ATTENTE du signal « PC libre » de Boss : PR #204**. Worktree `G:\MCF-Engine-wt\eclaboussures`, fusion de main
+- **E2 point 4 FAIT : PR #204 fusionnée** (merge commit **463233704**, main à jour). Essai au créneau de Boss :
+  fmt, clippy, `cargo test -p mcf_meteo` (tout vert), `demo_ambiance` s2 (dev). Captures dans
+  `I:\cargo-cibles\essai-e3\captures\` : `pr204-s2.png`, `pr204-s2-sol-meteo.png` (300 images : chaussée encore
+  presque sèche, mouillage 0,08/s), `pr204-s2-sol-meteo-1500.png` (25 s : reflets + ondes visibles). Lignes ERROR
+  du journal = messages du chargeur Vulkan, aucune erreur de shader. **Coût GPU NON mesuré.** Worktree
+  `G:\MCF-Engine-wt\eclaboussures` sans target, supprimable.
+- (Historique) Attente du signal « PC libre » pour la PR #204 : Worktree `G:\MCF-Engine-wt\eclaboussures`, fusion de main
   commitée en local **c520ab920, NON poussée** (conflit du shader résolu : projection relative R4 gardée). Lancer le
   script `pr204.sh` (scratchpad de la session, sinon refaire : fmt + clippy `-p mcf_meteo -p mcf_ambiance --all-features`,
   `cargo test -p mcf_meteo`, build dev de `demo_ambiance --features rendu`, puis `--scene s2 --hors-ecran` avec et
