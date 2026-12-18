@@ -14,7 +14,7 @@ l'éditeur, puis streaming des bâtiments (chunks, LOD, instanciation). Game = d
 Tab, boîte manuelle / auto, motricité, retourner le véhicule, pick-up A), puis nouvelle CI (tag `prod-*`), puis
 première mise en production.
 
-Dernière mise à jour : 2026-12-09 (Boss : demandes d'Aroun du 09/12 : carte dans le jeu avec PNJ et circulation, ponts, scripts Lua et éditeur du joueur ; fusions moteur #143 à #145, jeu #78 en brouillon, #79, #80 ; kit de test du jeu). Avant : 2026-12-08, ≈ 9 h 30 (Boss).
+Dernière mise à jour : 2026-12-18 (Boss : fusion des correctifs de Codex 9d203c76e, jeu sur ce moteur, banque V2 fusionnée dans le jeu, ménage des exe). Avant : 2026-12-09 (Boss : demandes d'Aroun du 09/12 : carte dans le jeu avec PNJ et circulation, ponts, scripts Lua et éditeur du joueur ; fusions moteur #143 à #145, jeu #78 en brouillon, #79, #80 ; kit de test du jeu). Avant : 2026-12-08, ≈ 9 h 30 (Boss).
 
 Relais des passations : `mcf/tools/orchestre/relais.ps1` (processus caché, journal `I:\Aa_MCF_Studio\orchestre\relais\relais.log`). Une session écrit son prompt de reprise dans `I:\Aa_MCF_Studio\orchestre\relais\<Nom>.prompt.md` ; le relais la relance à vide (skill `mcf-equipe` § 3).
 
@@ -25,7 +25,7 @@ Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les s
 | Session | Dépôt | Branche au 2026-12-04 |
 |---|---|---|
 | Boss | `G:\` | **chef d'orchestre depuis le 2026-12-08** (décision d'Aroun) : décide, répartit, écrit ce tableau, fusionne les PR du jeu et du Studio ; passation `I:\Aa_MCF_Studio\orchestre\chef\PASSATION-CHEF.md` |
-| Engine | `G:\MCF-Engine` | `codex/banque-centrale` (branche de Codex ; banque intégrée par #133, lot nature_rp refusé) |
+| Engine | `G:\MCF-Engine` | `main` (2026-12-18 ; stash d'Aroun « Aroun 2026-12-18 : todo.md + catalogue.json » gardé) |
 | Game | `G:\MCF-Remember-this-life` | `vehicule/b1-etape2-serveur` (2026-12-05 : B1 étape 2, code commité 6a59d5f, build dans le créneau Game à -j 4) |
 | Tool | `I:\Aa_MCF_Studio\MCF Character Studio`, `I:\Aa_MCF_Studio\MCF-Tissu` | `feat/cheveux-cartes` ; session relancée par Aroun le 2026-12-08 sous le nom **Tool** (ex « tool character ») |
 | Launcher | `G:\MCF-Launcher` | session ajoutée le 2026-12-09 vers 19 h (décision de Boss) ; dans la relance (`relancer-equipe.ps1`) |
@@ -39,6 +39,10 @@ Plantage des terminaux : `mcf/tools/orchestre/relancer-equipe.ps1` relance les s
 
 | Id | Session | Zone | Branche / PR | État | Critère de fin | Blocage |
 |---|---|---|---|---|---|---|
+| C-2026-12-18-E1 | Engine | `mcf/` + 5 `[bevy-patch]` | `codex/correctifs-moteur-1712` → main `9d203c76e` | **fait** | clippy + tests --lib verts sur 6 crates | tests amont Bevy non lancés |
+| C-2026-12-18-G1 | Game | jeu, `MOTEUR.rev` | main jeu `40003dd3`, `baa24634` | **fait** | check + clippy 0/0, build -j 2 (32 min), capture `I:\cargo-cibles\jeu-dev\essai-g1-2026-12-18\` | ChocVehicule non branché (G-13 ouverte) |
+| Banque V2 | Codex | `tools/banque_centrale` (jeu), assets hors git | `codex/banque-centrale-v2` → main jeu `0d8095a4` | **fait** (manifeste « en contrôle ») | planches 25 vues relues par Boss | essai dans le moteur à faire (Game) ; sanitaires et cafétéria simplifiés |
+| C-2026-12-18-E2 | Engine | exe d'Aroun, ménage des exe | `G:\MCF-Engine-exe` sur `9d203c76e` | en cours | SHA de l'exe, capture | puis PR #204 (essai `demo_ambiance --scene s2`) |
 | E-1 | Engine | `mcf/` (éditeur, navire, météo, core, carte) | PR #61 à #64 | **fait** (fusionnées le 2026-12-05) | CI verte, relecture sans bloquant | — |
 | E-3 | Engine | suite de Codex : sillage (copie par image, budget), options d'affichage, son « bulle » du bateau retiré | PR #65 fusionnée | **fait** (exe refait le 2026-12-05 à 4 h 15 sur 9feec7f3b, SHA vérifié) | CI verte, exe refait en release | — |
 | E-4 | Engine | routes visibles au-delà de 2 km (vue d'hélico / d'avion) | — | à faire | routes lisibles à 5 km et plus sans coût notable | — |
