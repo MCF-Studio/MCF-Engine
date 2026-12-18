@@ -1,8 +1,26 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-17 midi, main ea4fecf90)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-18 fin de matinée, main 9d203c76e)
 
 > **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
+
+## 2026-12-18 — C-2026-12-18-E1 / E2 (À LIRE EN PREMIER)
+
+- **E1 fait** : `codex/correctifs-moteur-1712` fusionnée (merge commit **9d203c76e**, poussé). Tests dev verts :
+  monde 124, core 18, network 24, anim 7, ambiance 108, éditeur `--bins` 190 (`mcf_editor` n'a pas de lib).
+  `cargo fmt --all` échoue sous Windows (os error 206) : fmt crate par crate.
+- **G:\MCF-Engine sur main**. `stash@{0}` = todo.md d'Aroun (8 tâches éditeur) + catalogue.json (déjà dans main) :
+  le laisser (décision de Boss). Sauvegarde des 2 fichiers retirés : `G:\MCF-Engine-sauvegardes\2026-12-18-avant-main\`.
+- `codex/banque-centrale` : ne pas fusionner, ne pas supprimer (Boss). Codex refait la banque sur `codex/banque-centrale-v2`,
+  relecture par Engine.
+- **E2 fait** : exe d'Aroun = 9d203c76e, SHA-256 `20EE25D9…ADFFE7`, 3 sauvegardes gardées, capture
+  `I:\cargo-cibles\essai-e3\captures\exe-9d203c76e-2026-12-18.png`. Incremental de `moteur-dev` vidé.
+- **EN ATTENTE du signal « PC libre » de Boss : PR #204**. Worktree `G:\MCF-Engine-wt\eclaboussures`, fusion de main
+  commitée en local **c520ab920, NON poussée** (conflit du shader résolu : projection relative R4 gardée). Lancer le
+  script `pr204.sh` (scratchpad de la session, sinon refaire : fmt + clippy `-p mcf_meteo -p mcf_ambiance --all-features`,
+  `cargo test -p mcf_meteo`, build dev de `demo_ambiance --features rendu`, puis `--scene s2 --hors-ecran` avec et
+  sans `--sol-meteo`, `MCF_IMAGES=300`, `MCF_CAPTURE`). Rendu bon → pousser, retirer le brouillon, fusionner (merge
+  commit, `--repo MCF-Studio/MCF-Engine`). Coût GPU non mesuré : le dire.
 
 ## 2026-12-17 (soir) — collisions : ÉTAPE 3 faite (À LIRE EN PREMIER)
 
