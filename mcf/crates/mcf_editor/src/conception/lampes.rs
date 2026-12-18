@@ -120,6 +120,11 @@ const FONDU_M: (f32, f32) = (80.0, 120.0);
 /// Pose les lampes du modèle `id` en enfants de `modele`, sur la couche `couche`. Rend le nombre de lampes posées.
 pub fn poser(commands: &mut Commands, modele: Entity, id: &str, couche: usize) -> usize {
     let liste = lampes(id);
+    if !liste.is_empty() {
+        // Le modèle ne reçoit sa visibilité qu'au chargement du `.glb` (fusion) : sans elle tout de suite, ses
+        // lampes ont un parent sans `InheritedVisibility` (avertissement B0004, une fois par lampe).
+        commands.entity(modele).insert_if_new(Visibility::default());
+    }
     for (rang, l) in liste.iter().enumerate() {
         let couleur = if l.chaude {
             Color::srgb(1.0, 0.82, 0.6)
@@ -226,6 +231,8 @@ mod tests {
             .run_system_once(move |mut c: Commands| poser(&mut c, modele, "street_lamp_double_arm8m", 3))
             .expect("système");
         assert_eq!(n, 2);
+        // Parent visible tout de suite (pas d'avertissement B0004 avant le chargement du modèle).
+        assert!(app.world().get::<InheritedVisibility>(modele).is_some());
         let mut q = app.world_mut().query::<(
             &ChildOf,
             &SpotLight,
