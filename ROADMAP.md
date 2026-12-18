@@ -12,6 +12,10 @@ Sur `codex/correctifs-moteur-1712`, les six commits de Renfort sont compilés. L
 0,00000 px de saut moyen sur 60 paires de captures. Le recentrage dynamique reste à faire.
 [Mesures, correctifs Bevy, tests et limites des sept chantiers](mcf/docs/correctifs-2026-12-17.md).
 
+Le 18 décembre, mesure de la [courbe du soir sur GPU](mcf/docs/correctifs-2026-12-17.md#soir-du-jour-172)
+et du [serveur UDP local](mcf/docs/mesures/2026-12-18-udp-windows.md). À 256 bots en foule dense sur
+30 secondes, le tick tient 30 Hz. À 60 Hz, le p99 reste hors budget même avec des envois espacés.
+
 ## Cap (décisions d'Aroun, 2026-11-18)
 
 - **Objectif final : migrer le jeu RP** de Godot vers MCF Engine. **Sans précipitation** : on travaille le moteur

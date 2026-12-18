@@ -69,9 +69,10 @@ de Bevy. Refaire la recette visuelle des trois grilles dans l’éditeur, y comp
 ## Soir du jour 172
 
 Le test `soiree_du_jour_172_par_quart_d_heure` calcule le cycle par défaut avec atmosphère.
-Le léger retard d’exposition dépend de la hauteur solaire entre 0 et −6°, donc s’applique aussi
-à l’aube. Il est borné à 0,5 EV. L’éclairement hors atmosphère reste à 130 000 lux, soleil blanc.
-Ce sont des mesures de paramètres. La fidélité visuelle du ciel et des couleurs reste à comparer en jeu.
+La première correction limitée à 0,5 EV laissait encore la ville plus claire à 20 h qu’à 18 h.
+Depuis le 18 décembre, la caméra avec nuit lisible et ciel physique rejoint progressivement
+l’exposition nocturne entre 0 et −10,5° de hauteur solaire. Cette courbe agit également à l’aube.
+Le soleil hors atmosphère reste blanc à 130 000 lux. Le réglage sans ciel garde sa courbe initiale.
 
 | Heure | Hauteur (°) | EV avant | EV après | Ambiante (cd/m²) | Intensité du ciel |
 |---|---:|---:|---:|---:|---:|
@@ -82,12 +83,25 @@ Ce sont des mesures de paramètres. La fidélité visuelle du ciel et des couleu
 | 19 h 00 | 5,8642 | 11,9661 | 11,9661 | 0,0000 | 1,000000 |
 | 19 h 15 | 3,4719 | 11,1699 | 11,1699 | 0,0000 | 1,000000 |
 | 19 h 30 | 1,1380 | 9,7113 | 9,7113 | 0,0000 | 1,000000 |
-| 19 h 45 | -1,1316 | 7,6707 | 7,8399 | 0,2332 | 0,423161 |
-| 20 h 00 | -3,3307 | 4,4626 | 4,9490 | 1,4559 | 0,037666 |
-| 20 h 15 | -5,4529 | 3,0575 | 3,1033 | 2,4414 | 0,004021 |
-| 20 h 30 | -7,4913 | 3,0000 | 3,0000 | 2,5000 | 0,000182 |
-| 20 h 45 | -9,4386 | 3,0000 | 3,0000 | 2,5000 | 0,000000 |
+| 19 h 45 | -1,1316 | 7,6707 | 8,8060 | 0,2332 | 0,826634 |
+| 20 h 00 | -3,3307 | 4,4626 | 7,5718 | 1,4559 | 0,231994 |
+| 20 h 15 | -5,4529 | 3,0575 | 5,8262 | 2,4414 | 0,026546 |
+| 20 h 30 | -7,4913 | 3,0000 | 4,1956 | 2,5000 | 0,000416 |
+| 20 h 45 | -9,4386 | 3,0000 | 3,1715 | 2,5000 | 0,000000 |
 | 21 h 00 | -11,2873 | 3,0000 | 3,0000 | 2,5000 | 0,000000 |
+
+Sur la scène de référence ville, la [mesure GPU par quart d’heure](mesures/2026-12-18-soir.csv)
+ramène la clarté moyenne de la bande urbaine de 166,05 à 75,72 sur 255 à 20 h, pour 39,90 à minuit.
+La part du ciel dépassant 245 passe de 45,31 % à 0 % à 20 h. Un léger regain subsiste en ville
+entre 20 h 15 et 20 h 30 (65,78 à 67,51). Les écarts absolus RVB moyens restent sous 0,001 niveau
+jusqu’à 19 h 30, à 21 h et à minuit. L’éditeur sur carte réelle reste à vérifier.
+
+Pour reproduire, utiliser la version de `lumiere.rs` précédant `bad619fdc` puis la version actuelle.
+Lancer `demo_ambiance --scene ville --jour 172 --heure 20 --hors-ecran --largeur 960 --hauteur 540`
+en remplaçant l’heure par 0 puis les heures décimales de 18 à 21 par pas de 0,25. Utiliser Vulkan,
+`MCF_IMAGES=110` et dans chaque dossier `MCF_CAPTURE=<quart>.png`, avec le numéro du quart depuis
+minuit (80 pour 20 h). Depuis `mcf/`, lancer `python bench/soir.py avant apres`. Le script mesure
+la clarté sRGB après affichage sur les lignes 0 à 129 (ciel), 215 à 309 (ville) et 420 à 539 (sol).
 
 ## Véhicules
 
@@ -119,7 +133,7 @@ rayons 10 et 30 m, 50 préparations par mesure, premier passage puis trois rép�
 
 Vues, périodes et ensembles de changements égaux pour 0, 1, 65, 200 et 256 observateurs.
 Les répétitions ont partagé la machine avec le compilateur. Cette mesure exclut les écritures ECS,
-la sérialisation, le chiffrement et les sockets. La capacité à 256 joueurs reste à vérifier.
+la sérialisation, le chiffrement et les sockets. Le [banc UDP du 18 décembre](mesures/2026-12-18-udp-windows.md) complète ces mesures locales.
 Le transport `lightyear_udp` 0.31 garde la socket privée et envoie par datagramme.
 L’envoi groupé et le parallélisme du netcode restent à traiter dans cette couche.
 
@@ -138,11 +152,11 @@ distinct `mcf-tissu`. Aucune modification du tissu ou des poids de la jupe ici.
 
 `cargo fmt --check` et Clippy avec `--all-targets -- -D warnings` passent pour les six crates ciblées
 (`mcf_core`, `mcf_monde`, `mcf_editor`, `mcf_ambiance`, `mcf_anim`, `mcf_network`), avec les fonctionnalités
-de rendu, de serveur et de recette GLB. Les 387 tests distincts exécutés passent.
+de rendu, de serveur et de recette GLB. Les 387 tests initiaux passent. La seconde passe ajoute un test de transition sur courbe personnalisée et relance les 351 tests de bibliothèque du cœur, du monde, de l’animation et de l’ambiance avec succès.
 
 | Suite | Tests réussis |
 |---|---:|
-| Ambiance, cœur, monde, animation en bibliothèque | 107 + 18 + 218 + 7 |
+| Ambiance, cœur, monde, animation en bibliothèque | 108 + 18 + 218 + 7 |
 | Intégration de l’animation et GLB du joueur | 5 + 1 |
 | Modèles réels des maisons et de la supérette | 5 |
 | Réseau en bibliothèque, pertinence et UDP local | 24 + 2 |
