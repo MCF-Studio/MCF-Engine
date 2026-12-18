@@ -4,7 +4,32 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-## 2026-12-18 (soir) — C-2026-12-18-E6 reçue ; E4 captures toujours en attente (À LIRE EN PREMIER)
+## 2026-12-18 (23 h) — E6 point 1 : cause des crashs trouvée, correctif de données posé ; code à faire (À LIRE EN PREMIER)
+
+- **Preuves** : `%LOCALAPPDATA%\MCF-Engine\sante-editeur-2026-12-18-205116.csv` et `-211754.csv` (noms en heure UTC) :
+  processus 1,8 → 6,5 Gio, système 94-96 %, `images_gpu` +441, images de 5 à 28 s à la fin. Aucun événement
+  Windows de l'éditeur ; la fin de 22:15:17 coïncide avec un crash de `dwm.exe` (22:15:22, RTX 3060 Ti 8 Go).
+- **Cause** : 1074 vignettes sur 1087 (`assets/bibliotheque/_vignettes`, régénérées le 18/12 à 17 h) en 1584×861
+  au lieu de 256×256 (le générateur `--vignettes` a eu une fenêtre pleine taille). 5,2 Mio RAM + 5,2 Mio VRAM
+  chacune, poignées fortes gardées toute la session (`bibliotheque.rs` `charger_vignettes`) : toutes = 5,5 Gio,
+  une recherche (240) = 1,3 Gio. Bevy 0.20 : toute erreur de rendu (hors mémoire, périphérique perdu) fait
+  `AppExit::error()` sans panique ni trace (`crates/bevy_render/src/error_handler.rs`, `RenderErrorHandler`).
+- **Fait (hors git)** : vignettes recadrées au centre + réduites à 256 (`I:\cargo-cibles\essai-e6\reduire_vignettes.py`),
+  originaux dans `I:\cargo-cibles\essai-e6\vignettes-1584x861`. 261 → 27 Mo. L'exe d'Aroun lit ce dossier par
+  jonction : correctif actif sans nouvel exe. Remontée envoyée à Boss.
+- **Reste point 1 (code, aucun .rs touché)** : a) générateur `vignettes::avancer` : recadrer + réduire l'image
+  capturée à `COTE` avant `save_to_disk` (taille de fenêtre non garantie) ; b) `charger_vignettes` : refuser ou
+  réduire une vignette > 256, `RenderAssetUsages::RENDER_WORLD` seul ; c) module `rapport_crash.rs` : crochet de
+  panique (message, lieu, `Backtrace::force_capture`, version, dernières lignes du journal via
+  `LogPlugin::custom_layer`) + `RenderErrorHandler` propre qui écrit le même rapport (type + description) avant
+  de quitter ; fichier `crash-editeur-AAAA-MM-JJ-HHMMSS.txt` à côté de l'exe, sinon `%LOCALAPPDATA%\MCF-Engine`.
+- **Point 2 (gomme), piste** : `nature_flux::fournir` attend `PAUSE_GESTE_S` (0,25 s) pendant le geste, puis
+  `SourceNature::retoucher` (`mcf_monde/src/rendu/nature.rs:1481`) refait les chunks touchés par des tâches
+  (`TACHES_EN_VOL` = 2 dans l'éditeur) ; les anciennes instances restent visibles jusqu'à la fin des tâches.
+  Correctif proposé : pour la gomme, retirer tout de suite les instances dans le disque du coup (même image),
+  puis laisser la régénération.
+
+## 2026-12-18 (soir) — C-2026-12-18-E6 reçue ; E4 captures toujours en attente
 
 - **Consigne en cours : C-2026-12-18-E6** (Boss) : texte complet dans
   `I:\Aa_MCF_Studio\orchestre\chef\consignes\C-2026-12-18-E6.md`. Commencer par le point 1 (crashs de l'éditeur :
