@@ -189,6 +189,11 @@ sur **tout le dossier `batiments`**, catalogue compris, comme pour `bibliotheque
 sous-dossiers font sortir les modèles de cette racine : ils sont refusés et remplacés par des blocs, même de près.
 Une copie complète du dossier convient aussi. Relancer l'éditeur après correction : la disponibilité est lue au démarrage.
 
+**Retirer un worktree qui porte une jonction** : d'abord supprimer la jonction (`rmdir` sur la jonction), ensuite
+seulement `git worktree remove`. Sinon la suppression suit la jonction et vide la cible : la bibliothèque de
+`G:\MCF-Engine` a été vidée ainsi le 18/12 (1 088 modèles restaurés). Le script `tools/retirer-worktree.ps1 -Chemin
+<worktree> [-Force] [-Essai]` fait les deux étapes dans cet ordre, sans jamais entrer dans une jonction.
+
 ## Temps d’utilisation et temps de jeu
 
 Dans la barre supérieure du moteur, **Temps d’utilisation** affiche le **Total d’utilisation** (éditeur
