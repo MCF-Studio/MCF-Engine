@@ -4,6 +4,22 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
+## 2026-12-18 (12 h 30) — C-2026-12-18-E3 FAITE, E4 à faire (À LIRE EN PREMIER)
+
+- **E3 fait** : crate `mcf_apparence`, commit **6829f018c** poussé. Tests `--lib` 9 verts, fmt + clippy verts.
+  Spec `mcf/docs/apparence-joueur.md` § 7 (choix, format `apparence.json` v1, mesures dev, LOD proposé).
+  Essai hors git : `I:\cargo-cibles\essai-apparence\` (GLB d'essai, `apparence.json`, captures `deux-*.png`,
+  mesures `mesures\`, script Blender dans le scratchpad de la session, perdu possible).
+- Reste ouvert E3 : hausse mémoire +0,25 Gio de « sans Apparence » à « avec Apparence » non expliquée.
+- **E4 reçue (Boss)** : essai de la banque de Game (`docs/mesures/2026-12-18_essai_banque_g2.md` du jeu).
+  1. Exposition adaptative bornée (EV100 ≈ 8 à 14, transition 1 à 2 s, zone forcée par volume intérieur).
+  2. Ombres des points lumineux : N lampes les plus proches de la caméra (N réglable, 4 à 8), les autres sans ombre
+     et coupées hors de leur pièce si possible. 3. LOD bâtiments : rien côté moteur.
+  Critère : captures hall + salle des coffres avant/après, mesures brutes, coût GPU, commit sur main.
+  Code et tests d'abord, sans build ; **créneau PC à demander à Boss** (Game passe après E3).
+- Piège mémoire : un rust-analyzer de 4,7 Go d'une autre session claude (PID 23148) : ne pas l'arrêter ;
+  relance -j 2 si un build est tué.
+
 ## 2026-12-18 — C-2026-12-18-E1 / E2 (À LIRE EN PREMIER)
 
 - **E1 fait** : `codex/correctifs-moteur-1712` fusionnée (merge commit **9d203c76e**, poussé). Tests dev verts :
