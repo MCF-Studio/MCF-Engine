@@ -538,7 +538,6 @@ fn serveur(a: &Args) -> i32 {
     let mut retards = 0u64;
     let mut cpu_debut = 0.0;
     let mut connectes_min = usize::MAX;
-    let mut tour = 0u64;
     // Paires (client, avatar) à portée et à plein débit, cumulées sur la mesure.
     let (mut paires, mut paires_plein) = (0u64, 0u64);
     loop {
@@ -546,15 +545,11 @@ fn serveur(a: &Args) -> i32 {
         let t0 = Instant::now();
         app.update();
         let d = t0.elapsed();
-        tour += 1;
-        let connectes = if tour.is_multiple_of(10) || phase != 2 {
-            Some(connectes_q.iter(app.world()).count())
-        } else {
-            None
-        };
+        // Une déconnexion brève entre deux relevés ne doit pas passer inaperçue.
+        let connectes = connectes_q.iter(app.world()).count();
         match phase {
             0 => {
-                let n = connectes.unwrap_or(0);
+                let n = connectes;
                 if n >= a.clients {
                     println!(
                         "[serveur] {n} clients connectés en {:.1} s",
@@ -591,9 +586,7 @@ fn serveur(a: &Args) -> i32 {
                 if d > pas {
                     instants_hors_budget.push(debut_phase.elapsed().as_secs_f64());
                 }
-                if let Some(n) = connectes {
-                    connectes_min = connectes_min.min(n);
-                }
+                connectes_min = connectes_min.min(connectes);
                 if debut_phase.elapsed().as_secs_f64() >= a.duree {
                     break;
                 }
@@ -744,18 +737,19 @@ fn creer_bot(a: &Args, id: u64) -> Option<Bot> {
     for (_, schedule) in app.world_mut().resource_mut::<Schedules>().iter_mut() {
         schedule.set_executor(SingleThreadedExecutor::default());
     }
-    // Diagnostic : instant et raison de la déconnexion vue par le bot.
-    app.add_observer(move |trigger: On<Add<Disconnected>>, q: Query<&Disconnected>| {
-        if let Ok(d) = q.get(trigger.entity) {
-            println!("DECONNEXION bot={id} t={:.2} raison={:?}", secondes(), d.reason);
-        }
-    });
     // Jeton valable 5 min : la création de centaines de bots ne le fait pas expirer avant la connexion.
     let (_, jeton) = EmetteurJetons::new(parametres(), &[adresse(a.port)])
         .and_then(|e| e.duree(DUREE_JETON_MAX_S))
         .and_then(|e| e.emettre(&id.to_le_bytes()))
         .ok()?;
     let client = connecter_invite_udp_jeton(app.world_mut(), &jeton, adresse(a.port)).ok()?;
+    // Lightyear ajoute Disconnected lors de la création du client. Ne pas compter
+    // cet état initial comme une rupture de session.
+    app.add_observer(move |trigger: On<Add<Disconnected>>, q: Query<&Disconnected>| {
+        if let Ok(d) = q.get(trigger.entity) {
+            println!("DECONNEXION bot={id} t={:.2} raison={:?}", secondes(), d.reason);
+        }
+    });
     Some(Bot {
         app,
         client,
