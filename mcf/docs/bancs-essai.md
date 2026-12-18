@@ -127,6 +127,10 @@ en ville dense, et meilleur que la solution réseau actuelle du jeu sous Godot s
 
 ### 2026-12-18 — UDP en foule dense sur Windows
 
+[Cible de 80 à 100 joueurs](mesures/2026-12-18-udp-windows.md#cible-de-80-à-100-joueurs).
+À 100 bots et 30 Hz sur quatre cœurs, le débit descend de 35,04 à 20,28 ko/s/client
+avec les positions au centimètre, sans espacer les envois. Reste à vérifier dans le jeu sur Linux.
+
 [Banc réduit avec 128 et 256 bots, ticks et débits](mesures/2026-12-18-udp-windows.md).
 À 256 bots et 30 Hz, pertinence par défaut et positions au centimètre, p99 de 21,833 ms
 et 36,69 ko/s descendants par client. À 60 Hz, le budget reste dépassé.

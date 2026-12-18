@@ -1,0 +1,31 @@
+RESULTAT clients=80 hz=30 pertinence=1 quantification=0 paliers=400:1 etalement_m=0 paires_moy=6400 paires_plein_moy=6400 duree_s=30.0 ticks=901 ticks_par_s=30.0 retards=0 tick_moy_ms=2.660 tick_p50_ms=2.610 tick_p99_ms=3.522 tick_max_ms=4.333 p99_budget_pct=10.6 hors_budget=0 pires_ms=4.3,4.2,4.2,4.0,3.7 instants_hors_budget_s= desc_ko_s_moy=28.38 desc_ko_s_min=28.38 desc_ko_s_max=28.38 desc_ip_ko_s_moy=29.22 mont_ko_s_moy=1.72 mont_ko_s_max=1.72 paquets_desc_s_moy=30.0 cpu_pct_1coeur=NaN rss_mo=NaN rss_max_mo=NaN connectes_min=80 avatars=80 entrees=84213 rejetees=0
+BOTS clients=80 hz=30 crees=80 connectes=80 avatars_vus_min=80 avatars_vus_moy=80.0 avatars_vus_max=80 tours_fil_moy=1156 retards_pct=0.0
+PROCESSUS clients=80 cpu_pct_1coeur=9,3 pic_resident_mio=27,4
+
+RESULTAT clients=100 hz=30 pertinence=1 quantification=0 paliers=400:1 etalement_m=0 paires_moy=10000 paires_plein_moy=10000 duree_s=30.0 ticks=900 ticks_par_s=30.0 retards=0 tick_moy_ms=3.633 tick_p50_ms=3.509 tick_p99_ms=5.146 tick_max_ms=6.040 p99_budget_pct=15.4 hors_budget=0 pires_ms=6.0,6.0,5.8,5.7,5.4 instants_hors_budget_s= desc_ko_s_moy=35.05 desc_ko_s_min=35.04 desc_ko_s_max=35.06 desc_ip_ko_s_moy=36.05 mont_ko_s_moy=1.73 mont_ko_s_max=1.73 paquets_desc_s_moy=35.7 cpu_pct_1coeur=NaN rss_mo=NaN rss_max_mo=NaN connectes_min=100 avatars=100 entrees=105283 rejetees=0
+BOTS clients=100 hz=30 crees=100 connectes=100 avatars_vus_min=100 avatars_vus_moy=100.0 avatars_vus_max=100 tours_fil_moy=1156 retards_pct=0.0
+PROCESSUS clients=100 cpu_pct_1coeur=13,3 pic_resident_mio=31,9
+
+RESULTAT clients=80 hz=60 pertinence=1 quantification=0 paliers=400:1 etalement_m=0 paires_moy=6400 paires_plein_moy=6400 duree_s=30.0 ticks=1801 ticks_par_s=60.0 retards=0 tick_moy_ms=2.704 tick_p50_ms=2.624 tick_p99_ms=3.912 tick_max_ms=7.089 p99_budget_pct=23.5 hors_budget=0 pires_ms=7.1,6.4,6.1,6.0,5.5 instants_hors_budget_s= desc_ko_s_moy=56.61 desc_ko_s_min=56.60 desc_ko_s_max=56.63 desc_ip_ko_s_moy=58.29 mont_ko_s_moy=3.29 mont_ko_s_max=3.29 paquets_desc_s_moy=60.0 cpu_pct_1coeur=NaN rss_mo=NaN rss_max_mo=NaN connectes_min=80 avatars=80 entrees=168160 rejetees=0
+BOTS clients=80 hz=60 crees=80 connectes=80 avatars_vus_min=80 avatars_vus_moy=80.0 avatars_vus_max=80 tours_fil_moy=2308 retards_pct=0.0
+PROCESSUS clients=80 cpu_pct_1coeur=19,4 pic_resident_mio=28,9
+
+RESULTAT clients=100 hz=60 pertinence=1 quantification=0 paliers=400:1 etalement_m=0 paires_moy=10000 paires_plein_moy=10000 duree_s=30.0 ticks=1800 ticks_par_s=60.0 retards=0 tick_moy_ms=3.626 tick_p50_ms=3.489 tick_p99_ms=5.197 tick_max_ms=7.540 p99_budget_pct=31.2 hors_budget=0 pires_ms=7.5,7.1,6.7,6.3,6.2 instants_hors_budget_s= desc_ko_s_moy=69.98 desc_ko_s_min=69.93 desc_ko_s_max=70.09 desc_ip_ko_s_moy=71.96 mont_ko_s_moy=3.28 mont_ko_s_max=3.32 paquets_desc_s_moy=70.7 cpu_pct_1coeur=NaN rss_mo=NaN rss_max_mo=NaN connectes_min=100 avatars=100 entrees=210101 rejetees=0
+BOTS clients=100 hz=60 crees=100 connectes=100 avatars_vus_min=100 avatars_vus_moy=100.0 avatars_vus_max=100 tours_fil_moy=2303 retards_pct=0.0
+PROCESSUS clients=100 cpu_pct_1coeur=30,7 pic_resident_mio=33,9
+
+RESULTAT clients=80 hz=30 pertinence=1 quantification=1 paliers=defaut etalement_m=0 paires_moy=6400 paires_plein_moy=3927 duree_s=30.0 ticks=901 ticks_par_s=30.0 retards=0 tick_moy_ms=2.518 tick_p50_ms=2.449 tick_p99_ms=3.490 tick_max_ms=5.722 p99_budget_pct=10.5 hors_budget=0 pires_ms=5.7,4.3,3.9,3.7,3.7 instants_hors_budget_s= desc_ko_s_moy=12.81 desc_ko_s_min=8.05 desc_ko_s_max=14.76 desc_ip_ko_s_moy=13.65 mont_ko_s_moy=1.72 mont_ko_s_max=1.72 paquets_desc_s_moy=30.0 cpu_pct_1coeur=NaN rss_mo=NaN rss_max_mo=NaN connectes_min=80 avatars=80 entrees=84108 rejetees=0
+BOTS clients=80 hz=30 crees=80 connectes=80 avatars_vus_min=80 avatars_vus_moy=80.0 avatars_vus_max=80 tours_fil_moy=1159 retards_pct=0.0
+PROCESSUS clients=80 cpu_pct_1coeur=9,3 pic_resident_mio=27,3
+
+RESULTAT clients=100 hz=30 pertinence=1 quantification=1 paliers=defaut etalement_m=0 paires_moy=10000 paires_plein_moy=5910 duree_s=30.0 ticks=901 ticks_par_s=30.0 retards=0 tick_moy_ms=3.326 tick_p50_ms=3.247 tick_p99_ms=4.686 tick_max_ms=5.300 p99_budget_pct=14.1 hors_budget=0 pires_ms=5.3,5.3,5.0,4.9,4.8 instants_hors_budget_s= desc_ko_s_moy=15.28 desc_ko_s_min=9.86 desc_ko_s_max=17.74 desc_ip_ko_s_moy=16.12 mont_ko_s_moy=1.71 mont_ko_s_max=1.72 paquets_desc_s_moy=30.0 cpu_pct_1coeur=NaN rss_mo=NaN rss_max_mo=NaN connectes_min=100 avatars=100 entrees=105122 rejetees=0
+BOTS clients=100 hz=30 crees=100 connectes=100 avatars_vus_min=100 avatars_vus_moy=100.0 avatars_vus_max=100 tours_fil_moy=1156 retards_pct=0.0
+PROCESSUS clients=100 cpu_pct_1coeur=11,1 pic_resident_mio=31,9
+
+RESULTAT clients=80 hz=60 pertinence=1 quantification=1 paliers=defaut etalement_m=0 paires_moy=6400 paires_plein_moy=3807 duree_s=30.0 ticks=1801 ticks_par_s=60.0 retards=0 tick_moy_ms=2.658 tick_p50_ms=2.569 tick_p99_ms=3.841 tick_max_ms=9.178 p99_budget_pct=23.0 hors_budget=0 pires_ms=9.2,7.4,4.9,4.4,4.3 instants_hors_budget_s= desc_ko_s_moy=25.87 desc_ko_s_min=18.72 desc_ko_s_max=30.12 desc_ip_ko_s_moy=27.55 mont_ko_s_moy=3.25 mont_ko_s_max=3.29 paquets_desc_s_moy=60.0 cpu_pct_1coeur=NaN rss_mo=NaN rss_max_mo=NaN connectes_min=80 avatars=80 entrees=168542 rejetees=0
+BOTS clients=80 hz=60 crees=80 connectes=80 avatars_vus_min=80 avatars_vus_moy=80.0 avatars_vus_max=80 tours_fil_moy=2310 retards_pct=0.0
+PROCESSUS clients=80 cpu_pct_1coeur=26,8 pic_resident_mio=28,7
+
+RESULTAT clients=100 hz=60 pertinence=1 quantification=1 paliers=defaut etalement_m=0 paires_moy=10000 paires_plein_moy=6053 duree_s=30.0 ticks=1801 ticks_par_s=60.0 retards=0 tick_moy_ms=3.239 tick_p50_ms=3.169 tick_p99_ms=4.277 tick_max_ms=7.341 p99_budget_pct=25.7 hors_budget=0 pires_ms=7.3,6.8,5.6,5.2,5.1 instants_hors_budget_s= desc_ko_s_moy=30.59 desc_ko_s_min=21.69 desc_ko_s_max=35.86 desc_ip_ko_s_moy=32.27 mont_ko_s_moy=3.29 mont_ko_s_max=3.30 paquets_desc_s_moy=60.0 cpu_pct_1coeur=NaN rss_mo=NaN rss_max_mo=NaN connectes_min=100 avatars=100 entrees=208364 rejetees=0
+BOTS clients=100 hz=60 crees=100 connectes=100 avatars_vus_min=100 avatars_vus_moy=100.0 avatars_vus_max=100 tours_fil_moy=2310 retards_pct=0.0
+PROCESSUS clients=100 cpu_pct_1coeur=25,1 pic_resident_mio=33,3

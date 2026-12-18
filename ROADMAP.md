@@ -16,6 +16,11 @@ Le 18 décembre, mesure de la [courbe du soir sur GPU](mcf/docs/correctifs-2026-
 et du [serveur UDP local](mcf/docs/mesures/2026-12-18-udp-windows.md). À 256 bots en foule dense sur
 30 secondes, le tick tient 30 Hz. À 60 Hz, le p99 reste hors budget même avec des envois espacés.
 
+[Cible de 80 à 100 joueurs](mcf/docs/mesures/2026-12-18-udp-windows.md#cible-de-80-à-100-joueurs).
+Sur quatre cœurs à 30 Hz, le banc réduit à 100 bots tient le budget sur 901 ticks en `f32`.
+Le serveur du jeu reste à mesurer sur Linux. Le [relevé de mémoire](mcf/docs/correctifs-2026-12-17.md#mémoire)
+sépare désormais la mémoire engagée des pages résidentes.
+
 ## Cap (décisions d'Aroun, 2026-11-18)
 
 - **Objectif final : migrer le jeu RP** de Godot vers MCF Engine. **Sans précipitation** : on travaille le moteur

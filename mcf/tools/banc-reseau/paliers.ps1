@@ -11,11 +11,22 @@ param(
     [ValidateRange(0,2000)][int]$Etalement = 0,
     [switch]$Pertinence,
     [switch]$Quantification,
-    [ValidatePattern('^[1-9][0-9]*:[1-9][0-9]*(,[1-9][0-9]*:[1-9][0-9]*)*$')][string]$Paliers
+    [ValidatePattern('^[1-9][0-9]*:[1-9][0-9]*(,[1-9][0-9]*:[1-9][0-9]*)*$')][string]$Paliers,
+    [long]$MasqueServeur = 0,
+    [long]$MasqueBots = 0
 )
 
 $ErrorActionPreference = 'Stop'
 if ($Paliers -and !$Pertinence) { throw 'Les paliers nécessitent -Pertinence.' }
+# Les masques dépendent de la topologie de la machine. Zéro conserve l’affinité héritée.
+if ($MasqueServeur -or $MasqueBots) {
+    $disponibles = (Get-Process -Id $PID).ProcessorAffinity.ToInt64()
+    foreach ($masque in @($MasqueServeur, $MasqueBots)) {
+        if ($masque -lt 0 -or ($masque -band $disponibles) -ne $masque) {
+            throw "Masque de processeurs indisponible sur cette machine ($masque)."
+        }
+    }
+}
 $exe = (Resolve-Path -LiteralPath $Binaire).Path
 $dossier = Join-Path ([IO.Path]::GetTempPath()) ("mcf-banc-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $dossier | Out-Null
@@ -37,11 +48,13 @@ try {
         $journal = Join-Path $dossier "$n-$port"
         $serveur = Start-Process -WindowStyle Hidden -PassThru -FilePath $exe -ArgumentList (@('serveur') + $commun + $options) `
             -RedirectStandardOutput "$journal-serveur.log" -RedirectStandardError "$journal-serveur.err"
+        if ($MasqueServeur) { $serveur.ProcessorAffinity = [IntPtr]$MasqueServeur }
         Start-Sleep -Milliseconds 500
         if ($serveur.HasExited) { throw "Échec de démarrage du serveur, voir $journal-serveur.err" }
         $bots = Start-Process -WindowStyle Hidden -PassThru -FilePath $exe `
             -ArgumentList (@('bots') + $commun + @('--fils', $Fils, '--duree-max', ($Duree + 30))) `
             -RedirectStandardOutput "$journal-bots.log" -RedirectStandardError "$journal-bots.err"
+        if ($MasqueBots) { $bots.ProcessorAffinity = [IntPtr]$MasqueBots }
         $env:MCF_BANC_CLE = $ancienne
         # Le binaire renseigne cpu_pct_1coeur et rss_mo seulement sous Linux.
         # Mesurer le processus serveur entier, attente et chauffe comprises.
@@ -54,6 +67,9 @@ try {
         $secondes = ($serveur.ExitTime - $serveur.StartTime).TotalSeconds
         $cpu = 100 * $serveur.TotalProcessorTime.TotalSeconds / $secondes
         $mesure = 'PROCESSUS clients={0} cpu_pct_1coeur={1:F1} pic_resident_mio={2:F1}' -f $n, $cpu, ($pic / 1MB)
+        if ($MasqueServeur -or $MasqueBots) {
+            $mesure += ' masque_serveur={0} masque_bots={1}' -f $MasqueServeur, $MasqueBots
+        }
         Set-Content -LiteralPath "$journal-processus.log" -Value $mesure -Encoding utf8
         Write-Output $mesure
         $bots.WaitForExit()
