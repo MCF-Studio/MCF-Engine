@@ -17,6 +17,9 @@
 //! - nœud frontière : nœud avec des extras glTF (portes animables, contrat `blender-asset-modeling`), nom d'ouvrant
 //!   (`door`, `shutter`, `porte`, `volet`), niveau de détail fait main (`…_LOD<n>`), `PHARE_*`, racine de scène. Le
 //!   contenu d'une porte est fusionné dans la porte : elle bouge toujours d'un bloc ;
+//! - nœud frontière aussi : pièce d'un objet cassable ([`est_piece_cassable`] : `MORCEAU_<n>`, `SOCLE`, `SOCK_*`,
+//!   contrat de `mcf_destruction`). Chaque pièce garde ses maillages : après la rupture, son nœud bouge seul. Coût :
+//!   un objet cassable a un maillage par pièce et par matériau, au lieu d'un par matériau ;
 //! - modèle avec une peau (`skins`), primitive avec cibles de morphose, extras de primitive ou de maillage, pose
 //!   miroir (déterminant < 0 : Bevy y met une copie du matériau à culling inversé), topologie autre que des
 //!   triangles, attributs compressés ou absents de la mémoire principale.
@@ -445,11 +448,21 @@ fn cle_materiau(
 
 /// Le nœud `e` (nom `nom`) borne-t-il un groupe de fusion ? Voir le module.
 fn est_frontiere(nom: &str, extras: bool, racine: bool) -> bool {
-    if extras || racine || niveau_lod(nom).is_some() || nom.starts_with("PHARE_") {
+    if extras || racine || niveau_lod(nom).is_some() || nom.starts_with("PHARE_") || est_piece_cassable(nom) {
         return true;
     }
     let n = nom.to_ascii_lowercase();
     MOTS_OUVRANT.iter().any(|m| n.contains(m))
+}
+
+/// Le nom est-il celui d'une pièce d'un objet cassable (contrat de `mcf_destruction`, `objets-dynamiques.md` § 2) ?
+/// `MORCEAU_<n>` (des chiffres seulement), `SOCLE`, ou un socket `SOCK_*`. Noms exacts, en majuscules.
+fn est_piece_cassable(nom: &str) -> bool {
+    nom == "SOCLE"
+        || nom.starts_with("SOCK_")
+        || nom
+            .strip_prefix("MORCEAU_")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Clé d'un groupe : nœud frontière, matériau, nom du matériau, attributs (identifiant et format, triés).
@@ -766,6 +779,132 @@ mod tests {
         assert!(est_frontiere("quelconque", true, false));
         assert!(est_frontiere("Scene", false, true));
         assert!(!est_frontiere("Mur_Est", false, false));
+        // Pièces d'un objet cassable (étape 9a de la destruction) : noms exacts du contrat.
+        for nom in [
+            "MORCEAU_1",
+            "MORCEAU_32",
+            "SOCLE",
+            "SOCK_LUMIERE",
+            "SOCK_LUMIERE_2",
+        ] {
+            assert!(est_frontiere(nom, false, false), "{nom}");
+        }
+        for nom in [
+            "MORCEAU_",
+            "MORCEAU_A",
+            "MORCEAU_1b",
+            "Morceau_1",
+            "GROS_MORCEAU_1",
+            "SOCLE_2",
+            "Socle",
+            "SOCK",
+            "tete",
+            "lampadaire_fixture",
+        ] {
+            assert!(!est_frontiere(nom, false, false), "{nom}");
+        }
+    }
+
+    /// Étape 9a de la destruction (C-2026-12-19-F1) : arbre du lampadaire d'essai de `mcf_destruction`
+    /// (`fixture::lampadaire`), un seul matériau. Avec les noms du contrat, le socle et le mât gardent chacun leur
+    /// maillage : le nœud `MORCEAU_1` bouge seul après la rupture, avec sa tête. Avec d'autres noms : la fusion
+    /// d'avant, un seul maillage pour l'objet. Les `-col` ne changent pas.
+    #[test]
+    fn pieces_cassables_gardees_hors_de_la_fusion_de_l_objet() {
+        // Rend, pour chaque entité maillée après la fusion : nom du parent et positions ; triées par nom. Et le bilan.
+        let fusionner = |socle: &str, mat: &str, socket: &str| {
+            let mut meshes = Assets::<Mesh>::default();
+            let mut materiaux = Assets::<StandardMaterial>::default();
+            let metal = materiaux.add(StandardMaterial::default());
+            let mut w = World::new();
+            let noeud = |w: &mut World, nom: &str, parent: Option<Entity>, y: f32| {
+                let e = w
+                    .spawn((Name::new(nom.to_owned()), Transform::from_xyz(0.0, y, 0.0)))
+                    .id();
+                if let Some(p) = parent {
+                    w.entity_mut(e).insert(ChildOf(p));
+                }
+                e
+            };
+            let scene = noeud(&mut w, "Scene", None, 0.0);
+            let objet = noeud(&mut w, "lampadaire_fixture", Some(scene), 0.0);
+            let col_objet = noeud(&mut w, "lampadaire_fixture-col", Some(objet), 0.0);
+            let n_socle = noeud(&mut w, socle, Some(objet), 0.0);
+            let col_socle = noeud(&mut w, &format!("{socle}-col"), Some(n_socle), 0.0);
+            let n_mat = noeud(&mut w, mat, Some(objet), 0.3);
+            let tete = noeud(&mut w, "tete", Some(n_mat), 7.6);
+            let col_mat = noeud(&mut w, &format!("{mat}-col"), Some(n_mat), 0.0);
+            noeud(&mut w, socket, Some(tete), 0.0);
+            // Une primitive par nœud qui a un maillage dans la fixture.
+            for parent in [col_objet, n_socle, col_socle, n_mat, tete, col_mat] {
+                w.spawn((
+                    Mesh3d(meshes.add(triangle())),
+                    MeshMaterial3d(metal.clone()),
+                    Transform::IDENTITY,
+                    ChildOf(parent),
+                ));
+            }
+            let bilan = fusionner_monde(&mut w, &mut meshes);
+            let mut q = w.query::<(&Mesh3d, &ChildOf)>();
+            let mut maillages: Vec<(String, Vec<[f32; 3]>)> = q
+                .iter(&w)
+                .map(|(m, c)| {
+                    let nom = w.get::<Name>(c.parent()).map_or("", Name::as_str).to_owned();
+                    (nom, meshes.get(&m.0).map(positions).unwrap_or_default())
+                })
+                .collect();
+            maillages.sort_by_key(|(nom, _)| nom.clone());
+            (maillages, bilan)
+        };
+        let resume = |m: &[(String, Vec<[f32; 3]>)]| -> Vec<(String, usize)> {
+            m.iter().map(|(nom, p)| (nom.clone(), p.len())).collect()
+        };
+        let attendu = |t: &[(&str, usize)]| -> Vec<(String, usize)> {
+            t.iter().map(|(nom, n)| ((*nom).to_owned(), *n)).collect()
+        };
+        let visibles =
+            |m: &[(String, Vec<[f32; 3]>)]| m.iter().filter(|(nom, _)| !nom.contains("-col")).count();
+
+        // Noms du contrat : le socle garde son maillage, le mât et sa tête font un maillage sous `MORCEAU_1`.
+        let (apres, bilan) = fusionner("SOCLE", "MORCEAU_1", "SOCK_LUMIERE");
+        assert_eq!(
+            resume(&apres),
+            attendu(&[
+                ("MORCEAU_1", 6),
+                ("MORCEAU_1-col", 3),
+                ("SOCLE", 3),
+                ("SOCLE-col", 3),
+                ("lampadaire_fixture-col", 3),
+            ])
+        );
+        assert_eq!((bilan.primitives_fusionnees, bilan.maillages_crees), (2, 1));
+        // Le maillage du mât est dans le repère de `MORCEAU_1` : la tête y est à 7,6 m, sans les 0,3 m du nœud.
+        let p = &apres[0].1;
+        let contient = |v: Vec3| p.iter().any(|x| (Vec3::from_array(*x) - v).length() < 1e-5);
+        assert!(
+            contient(Vec3::new(1.0, 0.0, 0.0)) && contient(Vec3::new(1.0, 7.6, 0.0)),
+            "{p:?}"
+        );
+
+        // Mêmes nœuds sous d'autres noms : la fusion d'avant l'étape 9a, un seul maillage sous la racine de la scène.
+        let (avant, bilan) = fusionner("Pied", "Mat", "Attache");
+        assert_eq!(
+            resume(&avant),
+            attendu(&[
+                ("Mat-col", 3),
+                ("Pied-col", 3),
+                ("Scene", 9),
+                ("lampadaire_fixture-col", 3),
+            ])
+        );
+        assert_eq!((bilan.primitives_fusionnees, bilan.maillages_crees), (3, 1));
+        // Mesure brute de l'étape 9a.
+        eprintln!(
+            "lampadaire d'essai, entités maillées hors -col : {} avant, {} après",
+            visibles(&avant),
+            visibles(&apres)
+        );
+        assert_eq!((visibles(&avant), visibles(&apres)), (1, 2));
     }
 
     #[test]

@@ -15,6 +15,7 @@
 //!   `…_LOD0`), ses maillages reçoivent des LOD automatiques ([`super::lod_auto`], E-41 b).
 //! - Repères pour le jeu (animer une porte de [`crate::Monde::portes`]) : [`ModeleBatiment`] sur la racine d'un
 //!   bâtiment modélisé ([`BatiJeu::modele`]), [`NoeudModele`] (indice `nodes[k]` du `.glb`) sur ses entités de nœud.
+//!   [`ModeleDecor`] sur la racine d'un objet du décor posé (objets cassables de `mcf_destruction`).
 //! - Fin du décor par taille à l'écran ([`ReglagesBati::pixels_fin`], [`crate::distances::fin_a_l_ecran`]).
 //! - Pas encore dans le jeu : les enseignes personnalisées (`conception/enseignes.rs` de l'éditeur, texte dessiné
 //!   par egui) ; le modèle garde son matériau d'origine.
@@ -465,9 +466,23 @@ pub struct PartieBati;
 struct ModeleMonde(Option<Categorie>);
 
 /// Racine du modèle d'un bâtiment modélisé : son identifiant sur la carte (celui de
-/// [`crate::PorteCollision::batiment`]). Pas posé sur le décor.
+/// [`crate::PorteCollision::batiment`]). Pas posé sur le décor : un objet du décor porte [`ModeleDecor`].
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ModeleBatiment(pub Id);
+
+/// Racine du modèle d'un objet du décor posé : son identifiant sur la carte (clé de [`crate::Monde::decor`]). Ses
+/// nœuds portent [`NoeudModele`] quand la scène est prête. Pas posé sur un bâtiment.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ModeleDecor(pub Id);
+
+/// Identité sur la carte de la racine d'un modèle posé ([`poser`]).
+#[derive(Debug, Clone, Copy)]
+enum IdentitePose {
+    /// Bâtiment : la racine reçoit [`ModeleBatiment`].
+    Batiment(Id),
+    /// Objet du décor : la racine reçoit [`ModeleDecor`].
+    Decor(Id),
+}
 
 /// Entité d'un nœud du `.glb` d'un modèle posé (bâtiment ou décor) : son indice `nodes[k]` dans le fichier (celui
 /// de [`crate::PorteCollision::indice_noeud`]). Posé quand la scène est prête, sur les entités de nœud seulement
@@ -1020,7 +1035,7 @@ fn synchroniser(
                 chemin,
                 t,
                 ModeleMonde(Some(Categorie::Batiment)),
-                Some(id),
+                IdentitePose::Batiment(id),
             );
             etat.modeles.insert(id, e);
             etat.en_attente.insert(e);
@@ -1034,7 +1049,14 @@ fn synchroniser(
             };
             let t = placement_decor(o, relief.hauteur(o.position));
             let chemin = chemin_modele(&reglages.dossier_decor, fichier);
-            let e = poser(&mut commands, &assets, chemin, t, ModeleMonde(None), None);
+            let e = poser(
+                &mut commands,
+                &assets,
+                chemin,
+                t,
+                ModeleMonde(None),
+                IdentitePose::Decor(id),
+            );
             etat.decor.insert(id, e);
             etat.en_attente.insert(e);
         } else {
@@ -1052,15 +1074,15 @@ pub fn chemin_modele(dossier: &str, fichier: &str) -> AssetPath<'static> {
     AssetPath::from_path_buf(PathBuf::from(format!("{dossier}/{fichier}")))
 }
 
-/// Crée la racine d'un modèle (scène 0 du `.glb` `chemin`, dans les assets de l'hôte) ; `batiment` : bâtiment de la
-/// carte ([`ModeleBatiment`]), `None` pour le décor.
+/// Crée la racine d'un modèle (scène 0 du `.glb` `chemin`, dans les assets de l'hôte) ; `identite` : bâtiment de la
+/// carte ([`ModeleBatiment`]) ou objet du décor ([`ModeleDecor`]).
 fn poser(
     commands: &mut Commands,
     assets: &AssetServer,
     chemin: AssetPath<'static>,
     t: Transform,
     modele: ModeleMonde,
-    batiment: Option<Id>,
+    identite: IdentitePose,
 ) -> Entity {
     // Scène posée par `McfFusionPlugin` quand le `.glb` est chargé (sous-maillages fusionnés par matériau, E3).
     let a_fusionner = ModeleAFusionner::charger(assets, chemin);
@@ -1073,9 +1095,10 @@ fn poser(
         mcf_meteo::ObjetMeteo,
         t,
     ));
-    if let Some(id) = batiment {
-        e.insert(ModeleBatiment(id));
-    }
+    match identite {
+        IdentitePose::Batiment(id) => e.insert(ModeleBatiment(id)),
+        IdentitePose::Decor(id) => e.insert(ModeleDecor(id)),
+    };
     e.observe(preparer).observe(numeroter).id()
 }
 
@@ -1372,6 +1395,61 @@ fn preparer(
 mod tests {
     use super::*;
 
+    /// Étape 9a de la destruction (C-2026-12-19-F1) : la racine d'un objet du décor posé porte [`ModeleDecor`], celle
+    /// d'un bâtiment porte [`ModeleBatiment`], jamais les deux. Sans GPU ni fichier : seule la pose est essayée.
+    #[test]
+    fn racine_posee_porte_son_identite() {
+        use bevy::asset::io::memory::{Dir, MemoryAssetReader};
+        use bevy::asset::io::{AssetSourceBuilder, AssetSourceId};
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::world_serialization::WorldAsset;
+
+        let dossier = Dir::default();
+        let mut app = App::new();
+        app.register_asset_source(
+            AssetSourceId::Default,
+            AssetSourceBuilder::new(move || {
+                Box::new(MemoryAssetReader {
+                    root: dossier.clone(),
+                })
+            }),
+        )
+        .add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            AssetPlugin {
+                watch_for_changes_override: Some(false),
+                use_asset_processor_override: Some(false),
+                ..default()
+            },
+        ))
+        .init_asset::<Gltf>()
+        .init_asset::<WorldAsset>();
+        let (decor, batiment) = app
+            .world_mut()
+            .run_system_once(|mut commands: Commands, assets: Res<AssetServer>| {
+                let mut poser_un = |identite: IdentitePose| {
+                    poser(
+                        &mut commands,
+                        &assets,
+                        chemin_modele("decor", "lampadaire.glb"),
+                        Transform::IDENTITY,
+                        ModeleMonde(None),
+                        identite,
+                    )
+                };
+                (
+                    poser_un(IdentitePose::Decor(Id(7))),
+                    poser_un(IdentitePose::Batiment(Id(8))),
+                )
+            })
+            .expect("pose");
+        let w = app.world();
+        assert_eq!(w.get::<ModeleDecor>(decor), Some(&ModeleDecor(Id(7))));
+        assert!(w.get::<ModeleBatiment>(decor).is_none());
+        assert_eq!(w.get::<ModeleBatiment>(batiment), Some(&ModeleBatiment(Id(8))));
+        assert!(w.get::<ModeleDecor>(batiment).is_none());
+    }
+
     /// Source chargée comme la peinture du sol (mémoire principale seulement, échantillonneur par défaut, sans
     /// mipmaps) : le matériau reçoit sa copie, envoyée au GPU, répétée, avec mipmaps, dans tous ses emplacements ;
     /// la source reste intacte (les tableaux de la peinture la lisent). Source pas encore chargée : gardée en attente.
@@ -1642,7 +1720,7 @@ mod tests {
                     chemin_modele("11_Batiments/Superette", "Superette.glb"),
                     Transform::IDENTITY,
                     ModeleMonde(None),
-                    Some(Id(1)),
+                    IdentitePose::Batiment(Id(1)),
                 )
             })
             .expect("pose");

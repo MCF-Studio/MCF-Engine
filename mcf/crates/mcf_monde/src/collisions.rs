@@ -1237,7 +1237,7 @@ impl Collisions {
             // Panneaux cassables (`modele.panneaux` est vide sans `Options::panneaux_cassables`) : une boîte chacun,
             // hors de l'index fixe. Au-delà du plafond du monde, le panneau est refusé : ses maillages restent des
             // murs de l'index. Une erreur de contenu ne fait jamais un trou.
-            let gardes = modele
+            let mut gardes = modele
                 .panneaux
                 .len()
                 .min(PANNEAUX_PAR_MONDE_MAX.saturating_sub(c.panneaux.len()));
@@ -1255,6 +1255,28 @@ impl Collisions {
                         *h = true;
                     }
                 }
+            }
+            // Étape 9a de la destruction : un maillage sort de l'index seulement pour un panneau gardé, et le reste
+            // du modèle garde ses murs. Le lecteur refuse déjà les panneaux d'un modèle sans autre `-col` fixe
+            // (`glb::lire_modele_panneaux`). Garde pour un modèle construit autrement : si aucun mur fixe ne reste
+            // dans l'index, tous ses panneaux sont refusés et ses maillages restent des murs.
+            if gardes > 0
+                && !modele
+                    .cols
+                    .iter()
+                    .zip(&hors_index)
+                    .any(|(col, hors)| !hors && !col.ouvrant && !col.triangles.is_empty())
+            {
+                if c.avis_panneaux.len() < AVIS_PANNEAUX_MONDE_MAX {
+                    c.avis_panneaux.push(format!(
+                        "bâtiment {id} : {gardes} panneaux cassables refusés (aucun autre mur fixe dans le modèle) ; \
+                         ils restent des murs"
+                    ));
+                }
+                gardes = 0;
+                hors_index.clear();
+            }
+            for p in &modele.panneaux[..gardes] {
                 c.panneaux.push(pose.panneau(p, *id));
             }
             for (k, col) in modele.cols.iter().enumerate() {
@@ -2790,6 +2812,67 @@ mod tests {
         let ordre: Vec<Id> = c.panneaux().iter().map(|p| p.batiment).collect();
         assert_eq!(ordre, [Id(9), Id(20)]);
         assert_eq!(c.nb_triangles(), 20);
+    }
+
+    /// Étape 9a de la destruction (remarque d'Engine, règle de Boss) : le seul `-col` fixe du modèle est celui de son
+    /// panneau. Le modèle passe le contrôle « a un `-col` fixe » (il n'est pas un bloc). Son panneau est refusé : la
+    /// vitre reste un mur de l'index, le modèle ne perd aucun mur.
+    #[test]
+    fn panneau_refuse_s_il_est_le_seul_mur_du_modele() {
+        let t = terrain();
+        // Une vitre seule : plan x = 0, z ∈ [−1, 1], y ∈ [0, 2].
+        let vitre = vec![
+            [[0.0, 0.0, -1.0], [0.0, 0.0, 1.0], [0.0, 2.0, 1.0]],
+            [[0.0, 0.0, -1.0], [0.0, 2.0, 1.0], [0.0, 2.0, -1.0]],
+        ];
+        let mut modele = ModeleGlb::from(vec![col("Vitre-col", None, vitre)]);
+        modele.panneaux.push(PanneauGlb {
+            noeud: "Vitre".into(),
+            indice: 0,
+            centre: [0.0, 1.0, 0.0],
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            demi: [0.01, 1.0, 1.0],
+            seuil_rupture_ns: 800.0,
+            cols: vec![0],
+        });
+        assert!(a_col_fixe(&modele.cols));
+        let mut fiches = BTreeMap::new();
+        fiches.insert(
+            "vitrine".to_string(),
+            (fiche("vitrine", [0.0, 0.0]), Arc::new(modele)),
+        );
+        let mut batiments = BTreeMap::new();
+        batiments.insert(Id(20), modelise(carre(28.0, -32.0), "vitrine", 90.0));
+        let c = Collisions::construire(
+            &t,
+            32.0,
+            (4, 4),
+            &BTreeMap::new(),
+            &batiments,
+            &BTreeMap::new(),
+            Some(&Modeles::depuis(fiches)),
+            &Limites::default(),
+        )
+        .expect("index");
+        // Dessiné en modèle (pas en bloc), aucun panneau listé, les 2 triangles de la vitre dans l'index.
+        assert!(c.modeles_en_bloc().is_empty());
+        assert_eq!((c.nb_triangles(), c.panneaux().len()), (2, 0));
+        let avis = c.avis_panneaux();
+        assert!(
+            avis.len() == 1
+                && avis[0].contains("1 panneaux cassables refusés")
+                && avis[0].contains("restent des murs"),
+            "{avis:?}"
+        );
+        // Cap 90° : la vitre est dans le plan z = −32. Le rayon la touche à 2 m : elle est un mur.
+        let sol = t.hauteur([28.0, -32.0]);
+        let i = c
+            .rayon(&t, [28.0, sol + 1.0, -30.0], [0.0, 0.0, -1.0], 20.0, Roles::PAROI)
+            .expect("vitre");
+        assert!(
+            (i.t - 2.0).abs() < 1e-9 && i.source == SourceSol::Batiment(Id(20)),
+            "{i:?}"
+        );
     }
 
     #[test]

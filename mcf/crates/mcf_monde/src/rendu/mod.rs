@@ -27,8 +27,8 @@ use std::sync::Arc;
 use bevy::prelude::*;
 
 pub use bati::{
-    BatiJeu, FiltreBati, McfBatiPlugin, ModeleBatiment, NoeudModele, ReglagesBati, portees_bandes,
-    portees_bandes_croise_max,
+    BatiJeu, FiltreBati, McfBatiPlugin, ModeleBatiment, ModeleDecor, NoeudModele, ReglagesBati,
+    portees_bandes, portees_bandes_croise_max,
 };
 pub use fusion::{BilanFusion, McfFusionPlugin, ModeleAFusionner, ModeleSansScene, ReglagesFusion};
 pub use lod_auto::{LodAuto, McfLodAutoPlugin, ReglagesLod};

@@ -1522,6 +1522,31 @@ fn lire<R: Read + Seek>(
             Err(raison) => avis.refuser(&nom, indice, &raison),
         }
     }
+    // Règle de Boss (étape 9a de la destruction) : un `-col` sort de l'index fixe seulement s'il appartient à un
+    // panneau accepté, et le reste du modèle garde ses murs. Le modèle doit donc garder un `-col` fixe non vide hors
+    // de ses panneaux acceptés. Les vitres ne comptent pas : sans `-col` fixe, un modèle est un bloc plein (E-42).
+    // Sinon tous ses panneaux sont refusés : ils restent des murs, et le modèle n'a pas de trou.
+    if !finis.is_empty() {
+        let mut pris = vec![false; base_vitres.unwrap_or(sortie.len())];
+        for &k in finis.iter().flat_map(|p| &p.cols) {
+            if let Some(x) = pris.get_mut(k) {
+                *x = true;
+            }
+        }
+        let reste = sortie
+            .iter()
+            .zip(&pris)
+            .any(|(col, pris)| !pris && !col.ouvrant && !col.triangles.is_empty());
+        if !reste {
+            for p in finis.drain(..) {
+                avis.refuser(
+                    &p.noeud,
+                    p.indice,
+                    "modèle sans -col fixe hors des panneaux cassables",
+                );
+            }
+        }
+    }
     Ok((
         ModeleGlb {
             cols: sortie,
@@ -2333,6 +2358,74 @@ pub(crate) mod tests {
         let (m, avis) = lire_modele_panneaux_octets(&o, &lim).expect("lu");
         assert!(m.panneaux.is_empty() && m.cols.is_empty());
         assert!(avis.len() == 1 && avis[0].contains("bloc plein"), "{avis:?}");
+    }
+
+    /// Étape 9a (remarque d'Engine, règle de Boss) : si les seuls `-col` fixes du modèle sont ceux de ses panneaux,
+    /// aucun panneau n'est accepté. Sinon le modèle passerait le contrôle « a un `-col` fixe » (dessiné en modèle,
+    /// pas en bloc) et perdrait tous ses murs dans l'index. Un panneau refusé reste un mur.
+    #[test]
+    fn panneaux_refuses_si_le_modele_n_a_pas_d_autre_col_fixe() {
+        let lim = LimitesGlb::default();
+        let verre = r#""extras":{"mcf_cassable":{"materiau":"verre","seuil_rupture_ns":800}}"#;
+        let bois = r#""extras":{"mcf_cassable":{"materiau":"bois","seuil_rupture_ns":800}}"#;
+        let refuse = |a: &str, noeud: &str| {
+            a.contains(noeud) && a.contains("sans -col fixe hors des panneaux") && a.contains("reste un mur")
+        };
+        // Cas exact : un seul `-col` fixe, sous le panneau.
+        let o = modele(&format!(
+            r#"[{{"name":"Vitre",{verre},"children":[1]}},{{"name":"Vitre-col","mesh":0}}]"#
+        ));
+        let sans = lire_modele_octets(&o, &lim).expect("lu");
+        assert!(
+            crate::collisions::a_col_fixe(&sans.cols),
+            "le modèle passe le contrôle « a un -col fixe »"
+        );
+        let (m, avis) = lire_modele_panneaux_octets(&o, &lim).expect("lu");
+        assert!(m.panneaux.is_empty(), "{:?}", m.panneaux);
+        assert_eq!(m.cols, sans.cols);
+        assert!(
+            avis.len() == 1 && refuse(&avis[0], "« Vitre » (nodes[0])"),
+            "{avis:?}"
+        );
+        // Deux panneaux, aucun autre `-col` : les deux sont refusés.
+        let o = modele(&format!(
+            r#"[{{"name":"Vitre_A",{verre},"children":[1]}},{{"name":"Vitre_A-col","mesh":0}},
+                {{"name":"Vitre_B",{verre},"translation":[2,0,0],"children":[3]}},{{"name":"Vitre_B-col","mesh":0}}]"#
+        ));
+        let (m, avis) = lire_modele_panneaux_octets(&o, &lim).expect("lu");
+        assert!(m.panneaux.is_empty(), "{:?}", m.panneaux);
+        assert_eq!(m.cols, lire_modele_octets(&o, &lim).expect("lu").cols);
+        assert!(
+            avis.len() == 2 && refuse(&avis[0], "« Vitre_A »") && refuse(&avis[1], "« Vitre_B »"),
+            "{avis:?}"
+        );
+        // Une vitre et un `-col` d'ouvrant hors du panneau ne sont pas des `-col` fixes : refus.
+        let o = modele_vitre(&format!(
+            r#"[{{"name":"Vitrine",{verre},"children":[1]}},{{"name":"Vitrine-col","mesh":0}},
+                {{"name":"Baie","mesh":1,"translation":[3,0,0]}},{{"name":"Shop_Door-col","mesh":0}}]"#
+        ));
+        let (m, avis) = lire_modele_panneaux_octets(&o, &lim).expect("lu");
+        assert!(m.panneaux.is_empty(), "{:?}", m.panneaux);
+        let noms: Vec<&str> = m.cols.iter().map(|c| c.nom.as_str()).collect();
+        assert_eq!(noms, ["Vitrine-col", "Shop_Door-col", "Baie #vitres"]);
+        assert_eq!(m.cols, lire_modele_octets(&o, &lim).expect("lu").cols);
+        assert!(avis.len() == 1 && refuse(&avis[0], "« Vitrine »"), "{avis:?}");
+        // Un panneau refusé pour une autre raison reste un mur : il est le `-col` fixe du modèle, et l'autre panneau
+        // est accepté.
+        let o = modele(&format!(
+            r#"[{{"name":"Vitre_A",{verre},"children":[1]}},{{"name":"Vitre_A-col","mesh":0}},
+                {{"name":"Vitre_B",{bois},"translation":[2,0,0],"children":[3]}},{{"name":"Vitre_B-col","mesh":0}}]"#
+        ));
+        let (m, avis) = lire_modele_panneaux_octets(&o, &lim).expect("lu");
+        assert_eq!(m.panneaux.len(), 1);
+        assert_eq!(
+            (m.panneaux[0].noeud.as_str(), &m.panneaux[0].cols[..]),
+            ("Vitre_A", &[0][..])
+        );
+        assert!(
+            avis.len() == 1 && avis[0].contains("« Vitre_B »") && avis[0].contains("bois"),
+            "{avis:?}"
+        );
     }
 
     /// [`lire_noeuds`] : ordre du parcours, parents, repère composé, triangles des `-col` seulement.

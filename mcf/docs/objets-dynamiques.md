@@ -134,7 +134,8 @@ Contrat codé à l'étape 8 du lot 1 (`mcf_monde::glb`, `mcf_destruction::vitrin
 - **Taille** : les deux grands côtés de 0,05 m à 6 m, épaisseur de 0,3 m au plus. Une vitre plane (épaisseur nulle)
   reçoit une épaisseur de 0,02 m.
 - **Place dans l'arbre** : pas une porte animable, pas sous une porte, pas sous un autre panneau. Le modèle garde
-  au moins un `-col` fixe hors des panneaux (le cadre).
+  au moins un `-col` fixe hors des panneaux (le cadre). Sinon tous ses panneaux sont refusés (codé à l'étape 9a :
+  une vitre ou un `-col` de porte ne compte pas comme `-col` fixe).
 - **Nombre** : 64 panneaux par modèle, 100 000 par monde. Les premiers du parcours sont gardés.
 - **Un panneau refusé reste un mur**, avec un avis (nœud, raison) : `Monde::panneaux_refuses()`.
 - **Option** : le monde liste les panneaux seulement avec `Options::panneaux_cassables` (faux par défaut). Le

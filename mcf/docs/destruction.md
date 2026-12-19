@@ -734,6 +734,37 @@ Enfoncement : distance de l'avant de la caisse derrière la face du panneau (né
 - Limites : un seul modèle de voiture, choc de face, sol plan, sans commande. Pas essayé : choc en biais, choc par
   un coin, véhicule plus court que le trajet d'un pas, vitesse au-dessus de 120 km/h, épaisseur au-dessus de 0,02 m.
 
+#### Correctif de l'étape 9a : un modèle garde un `-col` fixe hors de ses panneaux (2026-12-19)
+
+Remarque d'Engine sur 8a, confirmée dans le code : le refus « modèle sans aucun `-col` fixe hors des panneaux »
+écrit plus haut n'était **pas codé**. `glb.rs` refusait seulement un modèle sans aucun `-col` fixe. Si les seuls
+`-col` fixes d'un modèle étaient ceux de ses panneaux, le modèle passait le contrôle « a un `-col` fixe » (dessiné
+en modèle, pas en bloc), ses panneaux étaient acceptés, et avec `Options::panneaux_cassables` il n'avait plus aucun
+`-col` dans l'index fixe.
+
+Règle de Boss : un `-col` sort de l'index fixe seulement s'il appartient à un panneau **accepté** ; tout le reste
+du modèle garde ses murs. Code :
+
+- **`glb.rs`, `lire_modele_panneaux`** : après le contrôle de chaque panneau et le plafond par modèle, le lecteur
+  cherche un `-col` fixe non vide qui n'appartient à aucun panneau accepté. Une vitre (règle « vitres = murs ») et
+  un `-col` d'ouvrant ne comptent pas. S'il n'y en a pas, **tous** les panneaux du modèle sont refusés, avec l'avis
+  `modèle sans -col fixe hors des panneaux cassables ; il reste un mur`. `cols` ne change pas.
+- Un panneau refusé pour une autre raison (extra non valide, taille, plafond) reste un mur : son `-col` compte
+  comme `-col` fixe du modèle. Les autres panneaux peuvent alors être acceptés.
+- **`collisions.rs`, index** : garde pour un `ModeleGlb` qui ne vient pas du lecteur (ses champs sont publics). Si,
+  sans les maillages des panneaux gardés, aucun mur fixe non vide du modèle ne reste dans l'index, tous ses
+  panneaux sont refusés : aucun panneau listé, ses maillages restent dans l'index, un avis
+  (`Monde::panneaux_refuses()`). Cette garde compte les vitres comme des murs : elle ne sait pas les distinguer.
+- Les maillages des panneaux gardés sortent de l'index, et eux seuls. Le plafond du monde ne change pas.
+
+Tests : `glb::tests::panneaux_refuses_si_le_modele_n_a_pas_d_autre_col_fixe` (le cas exact, deux panneaux sans
+cadre, vitre et ouvrant seuls hors du panneau, panneau refusé qui sert de mur) ;
+`collisions::tests::panneau_refuse_s_il_est_le_seul_mur_du_modele` (modèle construit sans le lecteur : dessiné en
+modèle, 0 panneau, 2 triangles dans l'index, rayon arrêté par la vitre à 2 m).
+
+Conséquence pour le contenu : une façade cassable a au moins un `-col` fixe hors de ses panneaux (cadre, mur,
+sol). La fixture `facade()` en a quatre.
+
 ### 4.5 Réseau
 
 Le moteur donne les types, les règles et les tests. Le branchement dans le protocole du jeu est une tâche de Game.
@@ -1160,6 +1191,38 @@ Comparaison faite le 2026-12-19, sans build (`fiche.rs`, `lampes.rs:50-188`) :
   du flux d'un spot (`intensite_spot`), fondu de 80 à 120 m, lumière candidate au budget d'ombres,
   `AllumageDeNuit::Lampadaire`. La direction et la place viennent de `SOCK_LUMIERE`, pas d'une table.
 
+#### Étape 9a, codée (2026-12-19) : `mcf_monde`
+
+Trois changements, dans cet ordre (décision de Boss : la remarque d'Engine d'abord).
+
+1. **Panneaux** (`glb.rs`, `collisions.rs`) : § 4.4, « Correctif de l'étape 9a ».
+2. **Frontières de fusion** (`rendu/fusion.rs`) : `est_piece_cassable(nom)` est vrai pour `MORCEAU_<n>` (des
+   chiffres seulement), `SOCLE` et `SOCK_*`, noms exacts en majuscules. `est_frontiere` l'appelle. Les maillages
+   sous une pièce sont fusionnés dans la pièce, dans son repère : le nœud de la pièce bouge seul. Une vitrine était
+   déjà une frontière (son nœud a des extras). Un modèle sans ces noms : même fusion qu'avant
+   (`scene_fusionnee_par_groupe` ne change pas, et le test neuf compare les deux cas).
+3. **Identité du décor posé** (`rendu/bati.rs`) : composant public `ModeleDecor(pub Id)` sur la racine d'un objet
+   du décor, exporté par `mcf_monde::rendu`. `Id` = clé de `Monde::decor()`. La fonction privée `poser` prend un
+   `IdentitePose` (bâtiment ou décor) à la place de `Option<Id>`. Aucun champ en plus dans un type public.
+
+Mesure brute (test `pieces_cassables_gardees_hors_de_la_fusion_de_l_objet`, arbre de `fixture::lampadaire`, un
+matériau, monde ECS sans GPU) :
+
+| Lampadaire d'essai | Avant 9a | Après 9a |
+|---|---|---|
+| Entités maillées hors `-col` | 1 (socle, mât et tête fusionnés sous la racine de la scène) | 2 (une sous `SOCLE`, une sous `MORCEAU_1` : mât et tête) |
+| Entités maillées `-col` | 3 | 3 |
+| Primitives fusionnées, maillages créés | 3, 1 | 2, 1 |
+
+Règle générale : un objet cassable a (pièces avec un maillage) × (matériaux par pièce) entités maillées, plus le
+reste de l'objet, au lieu d'une par matériau. Façade d'essai : aucun changement (ses vitrines étaient déjà des
+frontières ; ses piliers sont des `-col`). Pas mesuré : un modèle livré (aucun n'a encore ces noms), le coût GPU.
+
+Preuve du tableau : run du 2026-12-19 avec `--features rendu` (sans elle, le module `rendu` n'est pas compilé, § 11).
+Sortie brute du test : `lampadaire d'essai, entités maillées hors -col : 1 avant, 2 après`. La mesure porte sur un
+monde ECS construit à la main d'après l'arbre de la fixture, pas sur le `.glb` de la fixture lu par le chargeur
+glTF de Bevy : ce chemin reste à voir à l'étape 9c (démo).
+
 ### 4.7 Étapes (un commit chacune)
 
 | N° | Étape | Preuve | Build |
@@ -1523,10 +1586,58 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   3. Remarque d'Engine sur 8a : **vrai risque de trou, à traiter en premier dans 9a, avec un test.** Règle : un
      `-col` sort de l'index fixe seulement s'il appartient à un panneau **accepté** ; tout le reste du modèle garde
      ses murs.
-- **Prochaine action : étape 9a** (`mcf_monde`, build **lourd**, créneau accordé, alternance avec Engine par
-  « fini »). Dans l'ordre : (1) traiter la remarque d'Engine ci-dessus, avec un test (décision 3 de Boss) ; (2) `rendu/fusion.rs`, `est_frontiere` :
-  `MORCEAU_<n>`, `SOCLE`, `SOCK_*` ; (3) `rendu/bati.rs` : composant `ModeleDecor(pub Id)` sur la racine du décor
-  posé ; (4) tests et clippy de `mcf_monde` ; commit à part, relecture d'Engine. Puis 9b et 9c (§ 4.6).
+- **Relecture d'Engine de `0ac17cfa5`** (génération du nom court, 2026-12-19) : bon, rien à corriger. Deux
+  remarques sans correction : une collision reste possible seulement après 256 reprises de la même place sans état
+  reçu ; les générations vivent dans la mémoire du serveur, donc après un redémarrage du serveur les clients
+  repartent d'un `Recepteur` neuf (à garder vrai à l'intégration du réseau).
+- **Étape 9a : codée le 2026-12-19, PAS ENCORE PROUVÉE, pas commitée.** Code : § 4.4 (« Correctif de l'étape
+  9a ») et § 4.6 (« Étape 9a, codée »). Fichiers : `mcf_monde/src/glb.rs`, `collisions.rs`, `rendu/fusion.rs`,
+  `rendu/bati.rs`, `rendu/mod.rs` ; `destruction.md`, `objets-dynamiques.md`. `rustfmt --check` de la crate : 0.
+  Aucun test, aucun clippy : **`I:` est à 3,7 Go libres, sous le seuil de 5 Go** (mesure après le « fini »
+  d'Engine ; `moteur-dev\debug` = 77,7 Go, dont `incremental` 17,7 Go). Remonté à Boss, qui décide du ménage.
+  Les chiffres du tableau du § 4.6 (1 entité maillée avant, 2 après) sont calculés : le test les confirme au build.
+- **Piège trouvé le 2026-12-19 pendant la preuve de 9a : `test -p mcf_monde --lib` ne compile pas le module
+  `rendu`.** `lib.rs:35` : `#[cfg(feature = "rendu")] pub mod rendu;`, et la feature par défaut est `vehicule`
+  seule. Les deux exemples ont `required-features = ["rendu"]` : `clippy -p mcf_monde --all-targets` sans la feature
+  les saute aussi. Les commandes « prouvées » des passations d'avant (134 tests, 7 ignorés) n'ont donc **jamais**
+  couvert `rendu/`. Pour tout changement dans `mcf_monde/src/rendu/` : ajouter `--features rendu` au test **et** au
+  clippy. Constat : premier run de 9a vert avec 136 tests (134 + 2), 0 ligne `test rendu::` dans le journal, alors
+  que 4 tests neufs étaient attendus.
+- **Preuve de 9a, premier run** (sans la feature, `garde-fable.ps1`, `-j 1`, 71 s, mémoire minimale 6 411 Mo) :
+  136 tests verts, 7 ignorés. Il prouve **seulement** le changement (1), règle des panneaux :
+  `glb::tests::panneaux_refuses_si_le_modele_n_a_pas_d_autre_col_fixe` et
+  `collisions::tests::panneau_refuse_s_il_est_le_seul_mur_du_modele` verts. Les changements (2) frontières de
+  fusion et (3) `ModeleDecor` n'étaient **pas compilés** par ce run.
+- **Preuve de 9a, second run** (`test -p mcf_monde --lib --features rendu -j 1 -v -- --nocapture --test-threads 1`,
+  `garde-fable.ps1`, 259 s, mémoire minimale 6 615 Mo, Bevy « Fresh », compilés : `mcf_ambiance`, `mcf_bench`,
+  `mcf_monde`) : **235 verts, 1 rouge, 10 ignorés**, dont 103 tests `rendu::`. Les changements (2) et (3) sont
+  prouvés : `rendu::fusion::tests::frontieres_lues_dans_les_noms_et_les_extras`,
+  `rendu::fusion::tests::pieces_cassables_gardees_hors_de_la_fusion_de_l_objet`,
+  `rendu::bati::tests::racine_posee_porte_son_identite` verts ; `scene_fusionnee_par_groupe` (fusion sans les noms)
+  toujours vert.
+- **Le test rouge n'est pas de 9a** : `rendu::maillage::tests::pas_de_nouvelle_coordonnee_de_carte_passee_en_f32`
+  (`maillage.rs:727`), « fondations.rs : 4 conversions de coordonnée indexée en f32, plafond 2 ». Garde de
+  `docs/origine-rendu.md` § 7.2. Par git, avec le calcul de la garde : `mcf_monde/src/fondations.rs` passe de 2 à 4
+  lignes à `c15e099dc` (19/12, 01 h 42, dessus plein du socle) ; le plafond est resté à 2 ; `origin/main` est à 4.
+  9a ne touche ni `fondations.rs` ni `maillage.rs`. Preuve par lecture de git, pas par un run sur un arbre sans les
+  changements de 9a. Remonté à Engine (sa zone) : Fable ne corrige pas et ne relève pas le plafond.
+- **Le critère « tests de `mcf_monde` verts » n'est donc pas tenu tel qu'il est écrit** : 235 sur 236. Décision
+  demandée à Boss : commiter 9a avec ce rouge nommé, ou attendre le correctif d'Engine.
+- **Clippy et format de 9a** (2026-12-19) : `clippy -p mcf_monde --all-targets --features rendu -j 1 -v --
+  -D warnings` : code 0, aucun avertissement, 26 s. Quatre cibles contrôlées, toutes avec `feature="rendu"` : la
+  lib, les tests de la lib, `voir_monde`, `saut_pixels`. `cargo fmt --check -p mcf_vehicule -p mcf_destruction
+  -p mcf_monde` : 0. Pour compter les cibles dans le journal : les guillemets y sont échappés (`feature=\"rendu\"`),
+  un motif sans la barre oblique rend 0 à tort.
+- **Engine confirme** que le rouge vient de son commit `c15e099dc`. Son correctif (plafond de `fondations.rs` relevé
+  de 2 à 4 dans la garde, avec la raison) vient sur `main` après le « fini » de Fable. Son hypothèse, non vérifiée :
+  la CI (`--workspace`) compile `rendu` par l'unification des features.
+- **Décision de Boss (2026-12-19) : 9a est commitée et poussée avec le test rouge nommé dans le message** (rouge
+  sur `main` depuis `c15e099dc`, hors de 9a, correctif d'Engine en cours). Relecture d'Engine demandée sur ce
+  commit. Le critère « tests de `mcf_monde` verts » est donc tenu à 235 sur 236, par décision de Boss.
+- **Prochaine action : étape 9b** (`mcf_destruction`, feature `rendu`, module `rendu` et ses tests sans fenêtre,
+  § 4.6), build **lourd**, en alternance avec Engine par « fini ». Avant : traiter le retour d'Engine sur le commit
+  9a s'il a écrit. Quand le correctif de la garde d'Engine est sur `main` : l'intégrer à `fable/destruction` et
+  revoir 236 sur 236 avec la feature. Puis 9c.
 - **À placer dans une étape** (décision 6 de Boss) : déplacer la table des lampes de l'éditeur
   (`mcf_editor/src/conception/lampes.rs:50-102`) dans une crate partagée, puis allumer les lampadaires au runtime
   depuis la fiche (`McfBatiPlugin` ne pose aucune lampe).
@@ -1556,6 +1667,11 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
     si une ligne `Compiling bevy` ou `Dirty bevy` paraît, ou si la mémoire disponible passe sous 3 Go ;
   - **modifier les `.rs` par script, pas par l'outil Edit** (consigne de Boss) : Edit lance `rust-analyzer`
     (700 Mo et plus). S'il tourne et descend de sa propre session : arrêt par PID ;
+  - **test et clippy de `mcf_monde` : toujours avec `--features rendu`** (consigne de Boss, 2026-12-19). Sans elle,
+    le module `rendu` n'est pas compilé (`lib.rs:35`) et les deux exemples sont sautés : un run vert ne prouve rien
+    pour `mcf_monde/src/rendu/`. Repère : avec la feature, 236 tests dont 103 `rendu::` ; sans elle, 136 et aucun
+    `rendu::`. Commandes : `test -p mcf_monde --lib --features rendu -j 1 -v -- --nocapture --test-threads 1` (259 s) ;
+    `clippy -p mcf_monde --all-targets --features rendu -j 1 -v -- -D warnings` (26 s après le test) ;
   - **`cargo test -p mcf_monde` et `cargo clippy -p mcf_monde --all-targets` sont des builds lourds** : les
     dépendances de test de `mcf_monde` tirent Bevy avec le rendu (`bevy/3d`, `mcf_ambiance/rendu`). Demander le
     créneau à Boss. `cargo test -p mcf_destruction --lib` reste léger (3 min 46 s à froid, `-j 2`) ;
