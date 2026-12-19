@@ -34,6 +34,7 @@ pub mod qualite;
 pub mod soleil;
 #[cfg(feature = "rendu")]
 pub mod sondes;
+pub mod zones;
 
 use bevy::math::ops;
 use bevy::prelude::*;

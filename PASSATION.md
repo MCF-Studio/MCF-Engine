@@ -1,8 +1,22 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-19, main 9407c1160)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-19 5 h 40)
 
 > **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
+
+## 2026-12-19 (5 h 40) — E5 d/e/f FAITS (commit ci-dessous), relecture de Fable 4fec30f33 À FAIRE (À LIRE EN PREMIER)
+
+- **E5 (d)** ambiante par zone (`ZoneLumieres::ambiante`, `ambiante_par_zone`) ; **(e)** zones voisines
+  (`ZoneLumieres::voisines`, `zones_vues`) ; **(f)** accordé par Boss : `mcf_ambiance::zones` (lecteur strict de
+  `<modele>.zones.json` + `poser_zones`). Reste à Game : l'outil qui écrit le fichier et l'appel à `poser_zones`.
+- Preuves : clippy -p mcf_ambiance -D warnings propre, 124 tests --lib verts. Mesure (d), coffres : luminance
+  0,0760 (facteur 1) → 0,0439 (0,2), −42 %. Tableau : `mcf/docs/ambiance.md`, § E5 (d).
+- Défaut non expliqué : les captures de `essai_banque` à 1 800 images n'ont pas de textures (une à 600 en avait).
+- **À faire** : relire le commit **4fec30f33** de Fable (`origin/fable/destruction`, `mcf_vehicule` :
+  `Sol::impulsion_max_ns`, `Vehicule::decor_cede`). Points de Boss : aucune allocation par pas, déterminisme, effet
+  nul sans seuil. Répondre OK ou corrections à Fable ET à Boss.
+- PC : Fable partage les artefacts de Bevy de `moteur-dev` (chemins redirigés vers G:\MCF-Engine dans son worktree) :
+  jamais de build en même temps que Fable.
 
 ## 2026-12-19 (5 h) — E4 acceptée, budget 2 ombres (5d5346b02) ; E5 a/b/c FAITS (a5a7cd5dd, 9d8f9d462) (À LIRE EN PREMIER)
 

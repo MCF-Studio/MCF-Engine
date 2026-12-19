@@ -439,9 +439,11 @@ chauffe, fenêtre hors écran. 81 points lumineux dans la scène. Captures (hors
 
 - À l'écran (`I:\cargo-cibles\essai-e4\captures\e5a-*-zones.png`) : le hall perd la teinte bleue des autres
   niveaux. Plus d'avertissement de redimensionnement des grappes.
-- **Reste** : la salle des coffres reste bleue. Cette lumière est l'ambiante du ciel (exposition 9,5), pas une lampe.
-  Proposition : ambiante réduite dans une zone fermée (sonde de lumière ou facteur par zone). Limite des zones : vue
-  d'une zone vers une autre (escalier, porte), les lampes de l'autre zone sont éteintes.
+- La salle des coffres reste bleue. **Correction (2026-12-19)** : ce n'est pas l'ambiante (celle de l'essai est la
+  `GlobalAmbientLight` de Bevy, blanche, 80). Les lampes des sous-sols ont dans le GLB la couleur (0,49 ; 0,74 ; 1),
+  environ 10 000 K. Décision de Boss : Game passe ces lampes en blanc neutre d'environ 4 500 K ; le moteur ne change
+  pas les couleurs d'un asset.
+- Limite levée par (e) : vue d'une zone vers une autre (escalier, porte) = zones voisines.
 
 #### E5 (b) : carte d'ombre des points lumineux, 1024 contre 512
 
@@ -470,3 +472,86 @@ Zones actives, 2 ombres, option `--carte-ombre` de l'essai. `auxiliary_views` = 
 - Cause : non trouvée. Hypothèse non prouvée : cadence imposée à cet instant par l'extérieur (compositeur Windows,
   autre programme sur le GPU). Le blocage n'est pas dans le code de l'essai (`PresentMode::AutoNoVsync` en mesure).
   Avec les zones : 141 FPS, plus de blocage.
+
+#### E5 (d) : ambiante par zone
+
+- `ZoneLumieres::ambiante` : facteur de 0 à 1 de la lumière ambiante quand la caméra est dans la zone (1 = aucun
+  changement). Système `ambiante_par_zone` (PostUpdate, après le cycle jour / nuit) : il écrit l'`AmbientLight` de la
+  caméra active = base × facteur, avec un fondu de `FONDU_ZONE_S`. La base est l'`AmbientLight` de la caméra, sinon la
+  `GlobalAmbientLight`. Une valeur écrite par un autre système (cycle de nuit) devient la nouvelle base. À la sortie,
+  la caméra retrouve sa base, et l'`AmbientLight` ajoutée par le moteur est retirée (`EtatAmbianteZone`). Hors zone
+  de facteur différent de 1 : rien ne change, coût nul. Test : `l_ambiante_suit_le_facteur_de_la_zone`.
+- Essai : `essai_banque --ambiante-sous-sols <facteur>` (zones `B..`), `--ambiante <cd/m²>`.
+- Mesure (2026-12-19, vue `coffres`, mode après, ev100 = 9,50 dans les deux cas, capture après 1 800 images,
+  `I:\cargo-cibles\essai-e4\captures\e5d-coffres-amb{1,0.2}.png`) :
+
+  | Facteur | Luminance linéaire moyenne | sRGB moyen R / G / B | B / R |
+  |---|---|---|---|
+  | 1 | 0,0760 | 67,0 / 77,0 / 90,0 | 1,34 |
+  | 0,2 | 0,0439 | 41,1 / 56,4 / 73,7 | 1,79 |
+
+  Luminance −42 %. Le voile gris uniforme disparaît. Le reste est la lumière des lampes : B / R monte, donc la
+  teinte bleue vient des lampes du GLB (correction de Game, 4 500 K), pas de l'ambiante.
+- Limite de l'essai, non expliquée : dans ces deux captures, les textures des murs ne sont pas chargées (couleur
+  unie). Une capture à 600 images (facteur 1) avait ses textures. Les deux mesures du tableau sont dans le même état,
+  donc comparables entre elles, mais pas avec une vue texturée. Défaut à part, non corrigé ici (chargement des
+  textures de l'essai).
+
+#### E5 (e) : zones voisines
+
+- `ZoneLumieres::voisines` (liste d'entités, constructeur `.voisines([..])`) : escalier, porte, trémie. Caméra dans
+  une zone : ses lampes, celles de ses voisines et celles des zones qui la déclarent voisine restent allumées
+  (`zones_vues`). Le budget d'ombres reste global.
+- Une cage d'escalier = une petite zone qui déclare les deux niveaux voisins. Plus petite que les niveaux, elle gagne
+  au palier : la caméra y voit les deux niveaux éclairés. Au rez loin de l'escalier : le rez et la cage, pas le
+  sous-sol. Test : `au_palier_les_deux_niveaux_sont_eclaires`.
+
+#### E5 (f) : source automatique des zones pour les bâtiments du jeu (ACCORDÉE par Boss le 2026-12-19, côté moteur codé)
+
+Constat (2026-12-19, `assets/batiments` du jeu) : 13 GLB de bâtiments. **Seule la banque a des lampes** (81) et une
+convention de noms par niveau : `SM_BANK_<niveau>_<pièce>_<matériau>`, niveaux `B02`, `B01`, `L00`, `L01`, pièces
+`Lobby`, `Stairs`, `Cafe`, `Washroom`… Les 12 autres GLB n'ont ni lampe ni niveau nommé. Le nombre de 76 bâtiments
+compte les instances sur la carte : les zones se calculent par modèle, une fois, pas par instance.
+
+Décision : **calcul hors ligne, à la validation de l'asset (outil de Game), résultat dans un fichier à part
+`<modele>.zones.json`**, à côté du GLB. Pas dans la fiche `<modele>.objet.json` : son lecteur strict
+(`mcf_destruction`, `deny_unknown_fields`, v1) appartient au chantier de Fable. Un format = un seul propriétaire.
+Le moteur lit `<modele>.zones.json` et pose les zones sous la racine de chaque instance. Sans ce fichier : aucune
+zone, rien ne change.
+
+1. **Niveaux** : grouper les maillages par jeton `_(L|B)\d\d_`. Zone d'un niveau = boîte englobante des maillages du
+   niveau, dans le repère du modèle. En hauteur : du sol du niveau (−0,3 m) au sol du niveau suivant (−0,3 m), pour
+   que les lampes de plafond soient dedans. `visible_dehors` = vrai pour `L..`, faux pour `B..`.
+2. **Escaliers et trémies** : les maillages `Stairs` d'un niveau donnent une petite zone (leur boîte, étendue au
+   niveau suivant). Elle déclare voisins les deux niveaux qu'elle relie.
+3. **Pièces** (plus tard, si une mesure le demande) : même méthode avec le jeton de pièce ; portes = voisines.
+4. **Ambiante (d)** : facteur par zone, `B..` = valeur basse par défaut (sans fenêtre), `L..` = 1.
+5. **Contrôle** : chaque lampe du GLB doit tomber dans une zone. Sinon, la validation échoue et donne la liste.
+   Un GLB avec des lampes mais sans jeton de niveau : refusé à la validation (un humain ajoute les jetons dans
+   Blender, pas des boîtes à la main).
+6. **Sans lampe** : aucune zone, rien ne change (les 12 autres modèles aujourd'hui).
+
+Format de `<modele>.zones.json` (données NON FIABLES, validation stricte côté moteur : au plus 64 zones, valeurs finies,
+boîtes dans l'emprise du modèle, voisines = indices existants, facteur ambiant dans [0 ; 1]) :
+
+```json
+{
+  "version": 1,
+  "zones": [
+    { "nom": "B02", "min": [-32.4, -12.4, -22.4], "max": [32.4, -6.3, 25.6], "dehors": false, "ambiante": 0.2 },
+    { "nom": "B02-B01 escalier", "min": [...], "max": [...], "dehors": false, "ambiante": 0.2, "voisines": [0, 1] }
+  ]
+}
+```
+
+Pourquoi hors ligne plutôt qu'au chargement : pas de coût par instance ni à chaque chargement, un résultat
+vérifiable dans git (diff du fichier), et le moteur ne dépend pas des noms de maillages à l'exécution.
+Coût : un passage de l'outil de validation de Game ; côté moteur, un lecteur de `<modele>.zones.json`
+(`deny_unknown_fields`, version 1) et la pose des zones.
+
+**Côté moteur (fait)** : `mcf_ambiance::zones` — `FichierZones::lire` / `lire_chemin` (au plus 64 Kio, 64 zones,
+16 voisines par zone, coordonnées finies à 1 000 m au plus, côté de boîte ≥ 0,1 m, ambiante dans [0 ; 1], nom de 1 à
+64 caractères, voisines = autre zone existante sans doublon ; refus avec le champ), et `poser_zones(commandes,
+instance, &fichier)` (zones enfants de l'instance : elles suivent sa position, sa rotation et son échelle).
+`voisines` est le seul champ facultatif (absent = aucune). **Reste côté Game** : l'outil qui écrit
+`<modele>.zones.json` à la validation, et l'appel à `poser_zones` au chargement d'une instance.

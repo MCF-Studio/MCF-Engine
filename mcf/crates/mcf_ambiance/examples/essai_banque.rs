@@ -21,6 +21,8 @@
 //! - Capture : `MCF_CAPTURE=<chemin.png>` après `MCF_IMAGES` images (600 par défaut), puis fermeture.
 //! - `--sans-zones` : mode après sans les zones de lumière par niveau (comparaison).
 //! - `--carte-ombre <taille>` : taille d'une face de la carte d'ombre des points lumineux (1024 par défaut, Bevy).
+//! - `--ambiante <cd/m²>` : luminosité de la `GlobalAmbientLight` (80 par défaut, Bevy).
+//! - `--ambiante-sous-sols <facteur>` : facteur ambiant des zones de lumière des sous-sols (1 par défaut).
 //! - `--lampes` : à 5 s, liste chaque point lumineux (position monde, intensité, zone de lumière).
 //! - `--mesure` (`--duree`, 20 s) : caméra fixe, temps par image et temps GPU par passe (`passes.csv`) dans
 //!   `mcf/bench/results/<date>_banque_<vue>_<mode>/`.
@@ -72,6 +74,8 @@ struct Args {
     lampes: bool,
     sans_zones: bool,
     carte_ombre: usize,
+    ambiante: Option<f32>,
+    ambiante_sous_sols: f32,
     duree: f32,
 }
 
@@ -92,6 +96,8 @@ impl Args {
             lampes: false,
             sans_zones: false,
             carte_ombre: 1024,
+            ambiante: None,
+            ambiante_sous_sols: 1.0,
             duree: 20.0,
         };
         let mut it = std::env::args().skip(1);
@@ -146,6 +152,8 @@ impl Args {
                 "--mesure" => a.mesure = true,
                 "--lampes" => a.lampes = true,
                 "--sans-zones" => a.sans_zones = true,
+                "--ambiante-sous-sols" => a.ambiante_sous_sols = nombres(&valeur()?, 1)?[0].clamp(0.0, 1.0),
+                "--ambiante" => a.ambiante = Some(nombres(&valeur()?, 1)?[0].clamp(0.0, 10_000.0)),
                 "--carte-ombre" => {
                     a.carte_ombre = nombres(&valeur()?, 1)?[0].clamp(64.0, 4096.0) as usize;
                 }
@@ -227,6 +235,12 @@ fn main() -> AppExit {
         ..default()
     })
     .insert_resource(ClearColor(Color::srgb(0.45, 0.62, 0.85)));
+    if let Some(brightness) = args.ambiante {
+        app.insert_resource(GlobalAmbientLight {
+            brightness,
+            ..default()
+        });
+    }
     if args.mesure {
         let mut reglages = BenchSettings::new(&format!("banque_{}_{}", args.nom_vue(), args.nom_mode()))
             .note("vue", args.nom_vue())
@@ -234,6 +248,7 @@ fn main() -> AppExit {
             .note("ombres", args.ombres)
             .note("carte_ombre", args.carte_ombre)
             .note("zones_lumieres", !args.sans_zones)
+            .note("ambiante_sous_sols", args.ambiante_sous_sols)
             .note("resolution", format!("{}x{}", args.largeur, args.hauteur));
         if let Some(ev) = args.ev100 {
             reglages = reglages.note("ev100_fixe", ev);
@@ -299,6 +314,12 @@ fn scene(
                 Name::new(nom),
                 ZoneLumieres {
                     visible_dehors,
+                    // Sous-sols (non visibles du dehors) : facteur ambiant de --ambiante-sous-sols.
+                    ambiante: if visible_dehors {
+                        1.0
+                    } else {
+                        args.ambiante_sous_sols
+                    },
                     ..ZoneLumieres::new((max - min) * 0.5)
                 },
                 Transform::from_translation((min + max) * 0.5),
