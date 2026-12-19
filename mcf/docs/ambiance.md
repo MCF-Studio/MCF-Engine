@@ -892,3 +892,19 @@ transparente : la transmittance des nuages le masque déjà, pixel par pixel.
 - **Critère de fin** : vue de rue (−11 285, 8 313), 120 m, tangage 3°, puis vers le ciel, à 21 h : pluie = aucune
   étoile ; nuageux = étoiles dans les trous seulement ; clair = ciel étoilé comme avant. Tests `mcf_ambiance`,
   `mcf_meteo` et clippy verts.
+
+**Résultats (19/12, 14 h 30)** — exe dev de `3eae55780` (compilé à 11 h 55, sans build pour l'essai), jour 81,
+21 h, vue (−11 285, 8 313), 120 m, tangage 3°, lacet 34,4° (même cadre que `m3-rue-vers-ciel.png` : le haut de
+l'image est le ciel). Planche : `I:\cargo-cibles\essai-e10\planche-e10-2d.png` (captures `essai-e10\d1..d3-*.png`).
+
+| 21 h | À l'œil | Étoiles comptées (ciel à gauche, 438 × 168 px, maximum local > 120) | Pixel le plus clair du ciel |
+|---|---|---|---|
+| pluie | aucune étoile, ciel brun-noir uniforme | 0 | 56 (le fond) |
+| nuageux | quelques étoiles faibles, dans les trous seulement ; nuages visibles | 5 | 312 |
+| clair | ciel étoilé comme avant | 14 | 312 |
+
+- Avant la correction (`m3-rue-vers-ciel.png`, nuageux) : étoiles nettes à travers les nuages. Le compte de m3
+  (702) n'est pas comparable : son fond brun est plus clair et passe le seuil.
+- Lune : hors du cadre dans cette vue, pas vérifiée à l'image (seulement par les tests de `ciel_degage`).
+- **Critère de fin atteint** (pluie = aucune étoile ; nuageux = trous ; clair = comme avant ; tests et clippy verts
+  au commit `3eae55780`).
