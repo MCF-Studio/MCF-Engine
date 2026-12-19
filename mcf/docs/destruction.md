@@ -1771,3 +1771,119 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   - `PlanDecor` est construit par le jeu : ne pas lui ajouter de champ (le jeu ne compilerait plus) ; passer par une
     méthode par défaut du trait `Sol` ;
   - `mcf_ambiance`, `mcf_vegetation`, l'onglet Nature et la carte d'Aroun sont les zones d'autres sessions.
+
+## 12. Clôture de Fable (2026-12-19)
+
+Décision d'Aroun (coût) : la session Fable s'arrête. **Engine reprend la suite.** Le worktree
+`G:\cargo-cibles\wt-fable` reste (branche `fable/destruction`, poussée). Cette section suffit pour reprendre ; le
+détail de chaque étape est au § 11.
+
+### 12.1 État du lot 1, étape par étape
+
+| Étape | État | Commits |
+|---|---|---|
+| 1 `fiche` | prouvée | `ca2d086a1` |
+| 2 `definition` | prouvée | `673331514` |
+| 3 `etat` | prouvée | `7c3991021`, `98bcf6eb5` (table pleine : rupture refusée) |
+| 4 `mcf_vehicule` : `impulsion_max_ns` | prouvée | `4fec30f33` |
+| 5 `obstacles`, rupture du lampadaire | prouvée | `b46a53e4b`, `1bee0056c`, `cce173a8a`, `8781c1c60` |
+| 6 `corps` | prouvée | `fe7a2eab7`, `9be84449b`, `3b04ac2a3` |
+| 7 `reseau` | prouvée | `de6beb4e9`, `1a728eb6b`, `5eddf9441`, `0ac17cfa5` |
+| 8 vitrine (8a `mcf_monde`, 8b `mcf_destruction`) | prouvée | `90e5f7fc3`, `c4d1e79ec`, `2035e5314` (120 km/h) |
+| 9a `mcf_monde` : panneaux, frontières de fusion, `ModeleDecor` | prouvée à 235 tests sur 236 (le rouge venait de `main`) | `3ffd5e584` |
+| Fusion de `main` (correctif de la garde f32, `53ccb492d`) | **pas testée** dans la branche | `ea4c64c82` |
+| 9b `mcf_destruction::rendu` | **écrite, jamais compilée** : aucun test, aucun clippy | `b8d68acfe` |
+| 9c `demo_destruction`, captures, mesures | à faire | — |
+| 10 mesures brutes, documents, intégration à `main` | à faire | — |
+
+« Prouvée » : tests, clippy et format verts au moment du commit, avec les chiffres au § 11. Les étapes 1 à 9a ont
+été prouvées **avant** la fusion `ea4c64c82` : le premier build d'Engine doit les revoir vertes après elle.
+
+### 12.2 Commandes de preuve exactes
+
+Dans `G:\cargo-cibles\wt-fable\mcf`, par `G:\cargo-cibles\garde-fable.ps1 -Nom <nom> -Arguments "<arguments>"`,
+en tâche de fond, `-j 1`, `CARGO_TARGET_DIR=I:\cargo-cibles\moteur-dev` (posé par le script).
+
+Prouvées le 2026-12-19, avant 9b :
+
+- `test -p mcf_monde --lib --features rendu -j 1 -v -- --nocapture --test-threads 1` : 259 s, 236 tests dont 103
+  `rendu::`, 10 ignorés.
+- `clippy -p mcf_monde --all-targets --features rendu -j 1 -v -- -D warnings` : 26 s après le test.
+- `test -p mcf_destruction -p mcf_vehicule --lib -j 1 -v -- --nocapture --test-threads 1` : 124 et 51 tests.
+- `clippy -p mcf_destruction -p mcf_vehicule --all-targets -j 1 -v -- -D warnings`.
+- `cargo fmt --check -p mcf_vehicule -p mcf_destruction -p mcf_monde`.
+
+Pour 9b, **jamais essayées** (accord de Boss : un seul créneau, le test puis le clippy) :
+
+- `test -p mcf_destruction -p mcf_vehicule -p mcf_monde --lib --features mcf_destruction/rendu,mcf_monde/rendu
+  -j 1 -v -- --nocapture --test-threads 1`
+- `clippy -p mcf_destruction -p mcf_vehicule -p mcf_monde --all-targets --features
+  mcf_destruction/rendu,mcf_monde/rendu -j 1 -v -- -D warnings`
+
+Attendu : 14 tests `rendu::` de `mcf_destruction` en plus des 124, 236 tests de `mcf_monde` verts sur 236, 51 de
+`mcf_vehicule`. Recompilés attendus : `mcf_meteo`, `mcf_ambiance`, `mcf_monde`, `mcf_destruction`, pas Bevy. Après
+chaque run : compter les tests et chercher les noms des tests neufs dans le journal avant de dire « vert ». Dans un
+journal de `cargo -v`, chercher `feature=\"rendu\"` avec la barre oblique.
+
+Preuve « serveur sans rendu », sans compilation, refaite après l'ajout de la feature (992 lignes, 1 021 lignes,
+169 paquets, 0 ligne de rendu) : les trois commandes `cargo tree` du § 11.
+
+### 12.3 Décisions de Boss qui priment
+
+Listes complètes : § 7.1, § 4.6 (« Réponses de Boss ») et § 11. Celles qui touchent la suite :
+
+1. **Éclats** : trois niveaux, 8, 16 ou 24 par effet, aucune ombre portée.
+2. **Lissage** : 100 ms par défaut, réglable. Écart accepté : pas de seuil de 250 ms, jamais d'extrapolation, la
+   pièce attend à la dernière pose puis rejoint la pose neuve en 100 ms sans saut (§ 4.6). À mesurer avec gigue et
+   2 % de perte ; si les pièces sautent, 150 ms ; donner la mesure.
+3. **Lampadaire** : allumé par sa fiche (champ `lumiere`, `SOCK_LUMIERE`) dans la démo **et dans le jeu**, éteint à
+   la rupture. Le déplacement de la table des lampes de l'éditeur attend la fin du lot 1.
+4. **Démo** : carte minuscule écrite par le code et `McfBatiPlugin` (chemin du jeu). Repli seulement avec une mesure
+   du coût, dite à Boss. Le rendu lit seulement le `Recepteur` du client.
+5. **Vitrines** : un panneau refusé reste un mur. Une erreur de contenu ne fait jamais un trou.
+6. **Corps** : aucune pièce n'est supprimée ; table pleine : la rupture est refusée.
+7. **Types construits par le jeu** : aucun champ en plus dans `PorteCollision`, `PorteGlb`, `MaillageCol`,
+   `LimitesGlb`, `PlanDecor`, `ChocVehicule`. `BTreeMap` partout.
+8. **Builds** : `-j 1`, par le garde-fou ; `mcf_monde` toujours avec `--features rendu` ; build coupé par le
+   gardien de mémoire ou arrêt sur « Compiling bevy » : ne pas relancer, remonter à Boss ; `I:` sous 5 Go : ne pas
+   compiler.
+9. **Lot 2, priorité haute** : roues et caisse contre les débris.
+
+### 12.4 Pièges
+
+- **Redirection locale de Bevy** : `mcf/Cargo.toml` du worktree pointe vers `G:/MCF-Engine` et il est protégé par
+  `git update-index --skip-worktree`. Ne jamais le commiter : `git diff --cached --stat` avant chaque commit. Sans
+  elle, le worktree recompile tout Bevy (27 min, 7 Go). Si Engine travaille dans `G:\MCF-Engine`, ce piège n'existe
+  pas : il suffit de fusionner `fable/destruction`.
+- **`garde-fable.ps1`** : refuse si `cargo` ou `rustc` tourne, ou sous 5 Go de mémoire ; arrête par PID sur
+  « Compiling bevy », « Dirty bevy » ou sous 3 Go. Journaux `<nom>.out.log` et `<nom>.err.log` à côté du script. Il
+  lance `cargo` dans le worktree de Fable : à adapter pour un autre dossier.
+- **Le code de 9b n'a jamais été compilé.** Attendre des erreurs de compilation, puis des tests rouges. API de Bevy
+  0.20 reprises des autres crates du dépôt, pas vérifiées par le compilateur.
+- **Tests de 9b écrits sur des suppositions**, à vérifier au premier run : la pose d'une pièce arrive chez le client
+  dans la trame du pas qui suit la rupture ; un client à 500 m (5 cellules) reçoit une ligne du résumé ; une remise
+  retire la ligne chez le client et le note modifié ; un effet arrive au client pour chaque rupture proche ; la fiche
+  `FICHE_CAISSE` et son modèle de deux nœuds donnent une définition valide ; `App::new()` sans plugin fait tourner
+  `PostUpdate`.
+- **Suppositions du module `rendu`**, à vérifier en 9c sur un vrai `.glb` : `numeroter` pose les `NoeudModele`
+  entre `Update` et `PostUpdate` de la même image que la scène ; chaque nœud de la scène fusionnée a un composant
+  `Visibility` ; la pose de la racine posée (`placement_decor`) est le `Placement` donné au serveur.
+- Modifier un `.rs` par script (remplacement exact, compte = 1), pas par l'outil Edit (`rust-analyzer`).
+- Clippy du dépôt : `f32::sin_cos` interdit (`bevy::math::ops::sin_cos`), constantes approchées refusées, `if`
+  imbriqués à fusionner, `sort_by` avec une clé simple refusé.
+
+### 12.5 Cas non essayés
+
+- Choc **en biais** et **par un coin** contre un panneau mince (seul le choc de face à 120 km/h est essayé).
+- Vitesse **au-dessus de 120 km/h** contre un panneau de 0,02 m.
+- **Lissage avec gigue et perte** de trames (2 %), et poses envoyées un tick sur deux : aucun essai. Le seul test
+  est une suite de poses régulières suivie d'un trou, sur la fonction de lissage seule.
+- Vrai transport réseau : toutes les trames passent en mémoire. Essais à 20 clients et plus : hors du lot 1.
+- `.glb` de la fixture lu par le chargeur glTF de Bevy, scène fusionnée, instance de scène recréée par Bevy : la
+  mesure de 9a et les tests de 9b portent sur un monde ECS construit à la main.
+- Tout ce qui se voit : aucune capture, aucune fenêtre, aucun coût GPU mesuré. Ombre fixe du mât après la rupture
+  (E12) : pas vue.
+- Modèle livré par un modélisateur : aucun n'a encore les noms du contrat.
+- Compilation de `mcf_destruction` **sans** le rendu (serveur Linux) : pas prouvée sur ce PC depuis l'étape 5 ;
+  dépendances prouvées par `cargo tree`, compilation à prouver par la CI de mise en prod.
+- Contact d'un véhicule avec une pièce éveillée, pièce basse sous la caisse : lot 2.
