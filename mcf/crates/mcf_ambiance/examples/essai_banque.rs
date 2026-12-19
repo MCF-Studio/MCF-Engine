@@ -30,7 +30,7 @@
 //! Banque posée à l'origine, sans rotation (entrée vers −Z). Niveaux : rez 0,02 m, étage 7,02 m, sous-sols −5,98 et
 //! −11,98 m. Sol plan à y = 0 autour de la banque seulement (les sous-sols ne sont pas couverts par le sol).
 
-use bevy::asset::AssetPlugin;
+use bevy::asset::{AssetPlugin, LoadState};
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::{CascadeShadowConfigBuilder, PointLightShadowMap, light_consts};
@@ -259,7 +259,7 @@ fn main() -> AppExit {
     }
     app.insert_resource(args)
         .add_systems(Startup, (scene, camera))
-        .add_systems(Update, (capture, journal, lister_lampes));
+        .add_systems(Update, (capture, journal, journal_textures, lister_lampes));
     app.run()
 }
 
@@ -479,6 +479,53 @@ fn journal(
             spots.iter().count(),
         );
     }
+}
+
+/// Une ligne par seconde : textures de couleur des matériaux (chargées, en attente, en échec), pour C-2026-12-19-E8.
+/// La première erreur de chargement est écrite en entier.
+fn journal_textures(
+    temps: Res<Time>,
+    mut derniere: Local<u32>,
+    mut erreur_ecrite: Local<bool>,
+    serveur: Res<AssetServer>,
+    images: Res<Assets<Image>>,
+    materiaux: Res<Assets<StandardMaterial>>,
+) {
+    let s = temps.elapsed_secs() as u32;
+    if s == *derniere {
+        return;
+    }
+    *derniere = s;
+    let (mut avec, mut chargees, mut attente, mut echec) = (0, 0, 0, 0);
+    for (_, m) in materiaux.iter() {
+        let Some(h) = &m.base_color_texture else {
+            continue;
+        };
+        avec += 1;
+        if images.get(h).is_some() {
+            chargees += 1;
+            continue;
+        }
+        match serveur.get_load_state(h.id()) {
+            Some(LoadState::Failed(e)) => {
+                echec += 1;
+                if !*erreur_ecrite {
+                    *erreur_ecrite = true;
+                    error!("texture en échec : {:?} : {e}", serveur.get_path(h.id()));
+                }
+            }
+            etat => {
+                attente += 1;
+                if s == 3 {
+                    info!("texture en attente : {:?} : {etat:?}", serveur.get_path(h.id()));
+                }
+            }
+        }
+    }
+    info!(
+        "t={s} s textures de couleur : matériaux={avec} chargées={chargees} en attente={attente} en échec={echec} images={}",
+        images.len()
+    );
 }
 
 /// `--lampes` : à 5 s, une ligne par point lumineux (position monde, intensité, zone de lumière), triée par hauteur.

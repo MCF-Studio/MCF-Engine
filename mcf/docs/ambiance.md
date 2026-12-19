@@ -321,6 +321,24 @@ Ordre fixé par Boss : étape 2 → vitrine de la place d'Alavak → étape 3.
     / `ville` l'utilisent ; `ny` non (rues éclairées). Limite : les particules ne reçoivent pas ce plancher.
     Reste : planche des 8 heures (`ny --heure 5`, 7, 10, 13, 18, 19.5, 21, 0) et coût GPU au créneau de Boss.
 
+#### C-2026-12-19-E9 (2) : lune du vrai ciel (retour d'Aroun du 2026-12-18 : pas de lune en été)
+
+- Cause : la lune de fiction a une phase fixée par le seul jour du monde (phase 0 au jour 0), et le curseur
+  « Jour » de l'éditeur change la date sans changer l'année. Une date a donc toujours la même phase : le 21 juin
+  (jour 171), phase 0,84 = dernier croissant levé vers 3 h ; jamais de pleine lune en été. Le calcul de position
+  était juste pour ce modèle (dernier quartier à +3,2° à 0 h 54 le 22 mars, capture d'Aroun : plausible).
+- Correctif : `ReglagesCycle::annee_reelle` (section `cycle`, défaut 2026, fichier par défaut mis à jour). Jour 0 =
+  1er janvier de cette année à 0 h TU ; heure du monde = TU au méridien 0. Module `cycle::lune` : orbite képlérienne
+  de la lune (inclinaison 5,145°, excentricité, nœuds et périgée qui tournent) + 12 termes de longitude et 5 de
+  latitude (Schlyter), temps sidéral de Greenwich, parallaxe. Phase et part éclairée selon l'angle vrai
+  lune-soleil. Champ absent d'un fichier : ancienne lune de fiction (fichiers existants valides).
+- Le soleil et les étoiles gardent le modèle (soleil au sud à midi pile) : écart lune / étoiles ≈ 1°, invisible.
+- Preuve : test `lune_contre_horizons_2026`, 28 positions (21 mars, 21 juin, 23 septembre, 21 décembre 2026, toutes
+  les 4 h) contre JPL Horizons (43,6° N, 0° E, topocentrique, sans réfraction) : écart 0,044° au plus (tolérance
+  de la consigne : 2°), part éclairée à 1,5 % près. Test `la_lune_est_visible_des_nuits_d_ete` : du 21 juin au
+  22 septembre 2026, lune levée (> 5°) de nuit (soleil < −6°) au moins une nuit sur deux ; 30 juin 0 h (pleine lune
+  du 29) : haute au sud. Éditeur : 21 juin 23 h = « Lune visible : oui » (avant : « non : sous l'horizon »).
+
 ### Étape 4 : rue mouillée, reflets (branche `ambiance/fenetre-position`, PR #188)
 
 - **Décision de Boss (2026-12-11)** : SSR refusé (grain à tous les réglages essayés). A) **sondes de reflet

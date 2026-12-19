@@ -275,6 +275,7 @@ mod tests {
         let origine = (0.5 - 79.0 / f64::from(defaut.mois_lunaire_jours)).rem_euclid(1.0);
         ReglagesCycle {
             phase_lune_origine: origine as f32,
+            annee_reelle: None,
             ..defaut
         }
     }
