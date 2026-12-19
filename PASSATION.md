@@ -4,7 +4,23 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-## 2026-12-19 (3 h 40) — E4 : essai de la banque FAIT (67baf502e), décision de Boss attendue (À LIRE EN PREMIER)
+## 2026-12-19 (5 h) — E4 acceptée, budget 2 ombres (5d5346b02) ; E5 a/b/c FAITS (a5a7cd5dd, 9d8f9d462) (À LIRE EN PREMIER)
+
+- **E5 (a)** : `ZoneLumieres` dans `mcf_ambiance::lumieres` (+ `EtatZoneLumiere`, `zone_du_point`, `cible_zone`,
+  `avancer_part_zone`). Lampe dans une zone = éclaire seulement si la caméra est dans la même zone ; dehors : zones
+  `visible_dehors`. GPU hall 10,87 → 4,33 ms, coffres 7,66 → 4,19 ms. Doc + mesures : fin de la section E4 de
+  `mcf/docs/ambiance.md`. Essai : `essai_banque` (options `--lampes`, `--sans-zones`, `--carte-ombre`).
+- **E5 (b)** : carte 512 = −0,12 à −0,16 ms seulement ; on garde 1024. **(c)** 60 FPS non reproduit, cause non trouvée.
+- **Proposé à Boss, réponse attendue** : la salle des coffres reste bleue = ambiante du ciel (pas une lampe) ;
+  ambiante réduite par zone fermée (E5 d ?). Le jeu doit poser des `ZoneLumieres` dans ses bâtiments.
+- Fable (worktree `G:\cargo-cibles\wt-fable`, branche `fable/destruction`) : lot 1 = `mcf_vehicule`
+  (`Sol::impulsion_max_ns`) + `rendu/fusion.rs`. Relire sa PR à la fin du lot 1 ; Boss fusionne. La table des lampes
+  de l'éditeur part dans une crate partagée : ne pas la toucher en même temps.
+- PC : un `cargo test -j 3` de **Codex** (appli ChatGPT d'Aroun, `G:\wt-rtl-minimum`) a tourné cette nuit ;
+  règle de Boss : build seulement si `Get-Process cargo,rustc` = 0 ET mémoire libre ≥ 5 Go, toujours `-j 2`.
+- Ma session = claude.exe 8020 ; le rust-analyzer 6516 n'était pas à moi (parent claude 27780).
+
+## 2026-12-19 (3 h 40) — E4 : essai de la banque FAIT (67baf502e), décision de Boss attendue
 
 - Boss a relancé E4 (la session Fable fait la destruction du décor, pas l'éclairage ; `mcf_ambiance` = Engine).
 - **Mesures + captures** : commit **67baf502e**, tableau à la fin de la section E4 de `mcf/docs/ambiance.md`.
