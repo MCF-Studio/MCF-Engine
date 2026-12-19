@@ -34,6 +34,7 @@ mcf_ambiance = { path = "crates/mcf_ambiance", default-features = false }
 mcf_bench = { path = "crates/mcf_bench" }
 mcf_carte = { path = "crates/mcf_carte" }
 mcf_core = { path = "crates/mcf_core" }
+mcf_destruction = { path = "crates/mcf_destruction" }
 mcf_geo = { path = "crates/mcf_geo" }
 mcf_map = { path = "crates/mcf_map" }
 mcf_meteo = { path = "crates/mcf_meteo", default-features = false }

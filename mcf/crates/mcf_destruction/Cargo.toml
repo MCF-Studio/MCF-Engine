@@ -1,0 +1,19 @@
+[package]
+name = "mcf_destruction"
+description = "Décor cassable et mobile : fiche de l'objet, état décidé par le serveur, événements neutres (sans rendu par défaut)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Sans Bevy ni rendu à cette étape : le serveur dédié (Linux) et les outils lisent la fiche avec le même code que
+# le client. Spec : `mcf/docs/destruction.md` (plan du lot 1) et `mcf/docs/objets-dynamiques.md` (contrat).
+[dependencies]
+# Déjà dans l'arbre de dépendances : aucune nouvelle crate.
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

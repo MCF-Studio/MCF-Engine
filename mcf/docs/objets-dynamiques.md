@@ -49,6 +49,42 @@ non vide seulement pour `cassable` (une fiche `fixe` ou `mobile` avec des morcea
 2026-12-05, question de Game (catalogue `docs/DECOR_DYNAMIQUE.md` du jeu). Bornes : masse 1 à 5 000 kg, seuil 100 à 200 000 N·s,
 réapparition 30 à 7 200 s, dégâts 0 à 1.
 
+Précisions du lecteur (`mcf_destruction::fiche`, C-2026-12-19-F1, 2026-12-19). Elles ne changent aucune fiche
+valide déjà écrite :
+
+- **Champs obligatoires** : `version`, `classe`, `materiau` pour toutes les classes. `masse_kg`, `reapparition_s`,
+  `degats_vehicule` pour `cassable` et `mobile` ; facultatifs pour `fixe` (un bâtiment n'en a pas besoin), mais
+  vérifiés s'ils sont présents. `seuil_rupture_ns` : obligatoire pour `cassable`, refusé pour les autres classes.
+- **Morceaux** : noms `MORCEAU_<n>`, `n` de 1 à 32, sans zéro devant, sans double. 32 morceaux au plus par objet
+  (l'état réseau tient les morceaux détachés sur 32 bits).
+- **Refus** : fichier de plus de 16 Kio, champ inconnu, champ en double, type faux, nombre hors bornes, racine qui
+  n'est pas un objet JSON, version autre que 1. La fiche est refusée en entier, avec le champ en cause dans le
+  message. Une fiche présente mais fausse n'est jamais remplacée par `fixe` en silence.
+- **Champ facultatif `lumiere`** (décision de Boss, 2026-12-19), pour toutes les classes :
+
+```json
+"lumiere": { "lumens": 9000, "portee_m": 30, "demi_angle_rad": 1.0, "chaude": false }
+```
+
+  `lumens` : flux envoyé, 100 à 200 000 lm (dans le cône pour un spot). `portee_m` : 1 à 150 m. `demi_angle_rad` :
+  demi-angle extérieur du cône, 0,05 à π/2 rad ; absent = lumière ponctuelle (globe). `chaude` : facultatif, `false`
+  par défaut (LED froide), `true` = sodium ou ampoule. La place et l'axe de la lampe viennent du modèle
+  (`SOCK_LUMIERE`), pas de la fiche. Les mêmes réglages servent à chaque `SOCK_LUMIERE` du modèle. Sans champ
+  `lumiere`, le moteur prend les valeurs par défaut de la table des lampadaires de la bibliothèque (une seule
+  source pour l'éditeur et le jeu).
+
+### Panneau cassable d'un bâtiment (vitrine) — extension décidée par Boss le 2026-12-19
+
+Une vitrine est une pièce d'un bâtiment, pas un objet posé. Elle n'a pas de fiche à elle.
+
+- Un nœud du `.glb` du bâtiment est un **panneau cassable** s'il porte l'extra glTF `mcf_cassable` :
+  `{ "materiau": "verre", "seuil_rupture_ns": <N·s> }`. Mêmes bornes et même validation stricte que la fiche.
+- Un nœud par panneau. Le cadre est une pièce à part, avec son `-col` fixe.
+- Le moteur sort le panneau de l'index fixe des collisions et le liste à part (`Monde::panneaux()`), comme les
+  portes : une boîte orientée par panneau, identité = (`Id` du bâtiment, indice du nœud), nombre plafonné.
+- États : `Intact` (solide), `Ouvert` (pas de collision). Le serveur décide.
+- **Sans l'extra, la règle « vitres = murs » reste entière** : aucun modèle déjà livré ne change.
+
 ## 3. Moteur
 
 - **Physique de corps rigides** pour ces objets : `avian3d` (MIT / Apache-2.0, conçu pour Bevy), sous réserve de

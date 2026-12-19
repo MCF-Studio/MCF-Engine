@@ -350,6 +350,20 @@ Le lien avec un compte est fait par le jeu. Un client ne reçoit jamais l'état 
    Proposition : champ facultatif `lumiere` dans la fiche, sinon valeurs par défaut.
 7. **Disque I:** 3,7 Go libres le 2026-12-19 (seuil de la consigne : 5 Go). À régler avant le premier build.
 
+### 7.1 Décisions de Boss (2026-12-19) — lot 1 accordé
+
+| N° | Décision |
+|---|---|
+| 1 | Vitrine : **oui**, panneau cassable (extra `mcf_cassable`, `Monde::panneaux()`, hors de l'index fixe, comme les portes). La scène de démonstration d'Aroun l'exige. « Vitres = murs » reste la règle sans l'extra. Contrat écrit dans `objets-dynamiques.md`. |
+| 2 | Mât plié : **pas au lot 1**. À reprendre plus tard (champ facultatif `seuil_pli_ns`). |
+| 3 | `Sol::impulsion_max_ns` : **oui**. Méthode par défaut infinie, empreinte `0x681c4d39dcf556bc` inchangée (test). Commit à part, signalé dans la PR. Engine relit. |
+| 4 | `fusion.rs` : **oui, seulement pour un objet qui a une fiche `cassable` ou `mobile`**. Sans fiche, la fusion ne change pas, au bit près (test). Aucun coût en plus pour le décor fixe. |
+| 5 | Réseau : état complet par objet au lot 1, borné. Vrais deltas au lot 3. |
+| 6 | Lampe : champ facultatif `lumiere` dans la fiche. Valeurs par défaut = table de l'éditeur (`lampes.rs:50-102`), déplacée dans une crate partagée : éditeur et jeu lisent la même source. **Le lot 1 allume les lampadaires au runtime depuis la fiche** : `McfBatiPlugin` ne pose aucune lampe, c'est la cause du défaut vu par Aroun dans le jeu (« un lampadaire ne génère pas de lumière »). |
+| 7 | Disque : caches `incremental` de `moteur-dev` et `jeu-dev` vidés par Boss, 15,2 Go libres sur `I:`. Builds permis pour les étapes 1 à 7 (`-j 2`). |
+
+Une seule PR à la fin du lot 1, docs du lot 0 comprises. Compte rendu à Boss toutes les 2 ou 3 étapes.
+
 ## 8. Budgets à mesurer
 
 Rien n'est mesuré dans ce lot. Les cibles sont des hypothèses de départ, à confirmer ou à corriger par la mesure.
@@ -398,9 +412,15 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 
 ## 11. Passation (session Fable)
 
-- **État au 2026-12-19** : lot 0 commité (`6d4390da3`) et poussé sur `origin/fable/destruction`. Compte rendu et plan
-  envoyés à Boss. Aucune PR ouverte. Aucun build lancé.
-- **Prochaine action** : attendre la réponse de Boss aux 7 points du § 7. Avec son accord : étape 1 du § 4.7.
+- **État au 2026-12-19** : lot 0 commité (`6d4390da3`). Lot 1 accordé par Boss (§ 7.1). **Étape 1 faite** : crate
+  `mcf_destruction`, module `fiche` (lecture stricte de `<modele>.objet.json`, champ `lumiere`). Preuves : 27 tests
+  verts (`cargo test -p mcf_destruction --lib -j 2`), `cargo fmt --check`, clippy `-D warnings`, `cargo deny check`
+  (advisories, bans, licenses, sources : ok). Aucune crate externe neuve. Aucune PR ouverte (une seule à la fin du lot 1).
+- **Prochaine action** : étape 2 du § 4.7 (`definition` : contrat glTF lu par `mcf_monde::glb`, fixture `.glb`
+  générée par le code). Compte rendu à Boss toutes les 2 ou 3 étapes.
+- **À placer dans une étape** (décision 6 de Boss) : déplacer la table des lampes de l'éditeur
+  (`mcf_editor/src/conception/lampes.rs:50-102`) dans une crate partagée, puis allumer les lampadaires au runtime
+  depuis la fiche (`McfBatiPlugin` ne pose aucune lampe).
 - **Pièges** :
   - ne jamais travailler dans `G:\MCF-Engine` (Engine y est sur `main`) ; le worktree est `G:\cargo-cibles\wt-fable` ;
   - avant chaque build : `Get-Process cargo,rustc` seul, lire 0, puis `-j 2`, profil dev,
