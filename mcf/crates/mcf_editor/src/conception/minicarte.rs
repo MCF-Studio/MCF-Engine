@@ -37,6 +37,11 @@ const IMAGES_ACTIVES: u8 = 3;
 /// Premier refait : la vue est neuve, ses pipelines se compilent en tâche de fond et les lots sans pipeline prêt
 /// ne sont pas dessinés (image vide vue le 2026-12-15 avec 2 images). Une seconde environ.
 const IMAGES_ACTIVES_PREMIER: u8 = 60;
+/// Refaits de confirmation, en secondes après la fin du premier refait. Au lancement, les pipelines de la vue hors
+/// écran peuvent ne pas être prêts au bout de [`IMAGES_ACTIVES_PREMIER`] images (constaté le 2026-12-19 la nuit,
+/// lancement avec `MCF_HEURE` : étoiles, lune et vitres à compiler en plus ; image vide = couleur de fond seule).
+/// Coût : [`IMAGES_ACTIVES`] images d'une vue orthographique hors écran, deux fois par lancement.
+const CONFIRMATIONS_S: [f32; 2] = [5.0, 20.0];
 /// Marge autour de la carte, comme l'ancienne mini-carte (`camera::appliquer`).
 const MARGE: f32 = 1.04;
 
@@ -63,6 +68,9 @@ pub struct MiniCarte {
     disposition: Option<Disposition>,
     /// Nombre de refaits (journal, essais).
     pub refaits: u64,
+    /// Refaits de confirmation déjà faits, et secondes depuis la fin du premier refait.
+    confirmations: usize,
+    depuis_premier: f32,
 }
 
 pub struct MiniCartePlugin;
@@ -147,6 +155,8 @@ fn creer(
         revisions: None,
         disposition: None,
         refaits: 0,
+        confirmations: 0,
+        depuis_premier: 0.0,
     });
 }
 
@@ -190,6 +200,15 @@ fn surveiller(
         mini.actives -= 1;
         if mini.actives == 0 {
             mini.prete = true;
+        }
+    }
+    if let Some(&echeance) = CONFIRMATIONS_S.get(mini.confirmations)
+        && mini.prete
+    {
+        mini.depuis_premier += dt;
+        if mini.depuis_premier >= echeance && mini.en_attente.is_none() {
+            mini.confirmations += 1;
+            mini.en_attente = Some((DELAI_S, 0.0));
         }
     }
     // L'image ne sert qu'en vue 3D : hors de cette disposition, le refait attend le retour.
@@ -361,6 +380,8 @@ mod tests {
             revisions: None,
             disposition: None,
             refaits: 0,
+            confirmations: 0,
+            depuis_premier: 0.0,
         }
     }
 
