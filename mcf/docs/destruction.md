@@ -181,7 +181,9 @@ mcf_destruction
 
 Dépendances : `mcf_carte` (`Id`), `mcf_monde` (`Monde`, `Obb`, lecteur `glb`), `mcf_vehicule` (`Sol`, `PlanDecor`,
 `ChocVehicule`), `serde`, `serde_json`, `thiserror`. **Aucune crate externe neuve.** `mcf_network` : seulement en
-dépendance de test (lightyear, transport en mémoire).
+dépendance de test (lightyear, transport en mémoire). Depuis l'étape 5 : `mcf_vehicule` sans sa feature `rendu`, et
+`bevy` avec les mêmes features que lui (`std`, `bevy_log`) pour `Vec3`, `Quat` et le journal. Bevy était déjà dans
+l'arbre par `mcf_vehicule` : aucune crate de plus, pas de rendu.
 
 Principes :
 - **Le monde reste immuable.** L'état cassé est une couche à part (`mcf-monde.md:488-490`).
@@ -236,6 +238,56 @@ de `mcf_vehicule` restent verts. Changement petit et isolé, signalé dans la PR
   3. table pleine pendant le pas : l'obstacle a déjà cédé pour la physique, mais la rupture est refusée. Le module
      `obstacles` doit donner un maximum infini **avant** le pas, en comptant les ruptures en attente.
 
+**Précisions de l'étape 5 (2026-12-19, décisions de Boss appliquées)** :
+
+- **Limite 1 traitée : épisode de choc.** Le seuil se compare à la somme des impulsions d'une paire (véhicule,
+  objet) sur 6 pas fixes au plus (`EPISODE_PAS`, 0,2 s à 30 Hz), pas sur un seul pas. Le module `obstacles` garde
+  les impulsions des 5 derniers pas de chaque paire. Avant un pas, il donne au moteur « seuil − impulsions déjà
+  reçues » comme maximum de l'objet pour ce véhicule. L'épisode se réarme à la séparation (caisse à plus de 10 cm
+  de la boîte), quand ses impulsions sortent de la fenêtre, et quand le véhicule n'est plus dans la liste du pas.
+  1 024 épisodes au plus ; au-delà, un nouveau choc n'a pas de mémoire (règle de l'étape 4), et il est compté.
+- **Méthode de plus sur `Sol`** : `impulsion_max_vehicule_ns(&self, id: u64, vehicule: u64) -> f32`. Le moteur lit
+  celle-ci, avec `EntreeVehicule::id` (0 pour `Vehicule::avancer`). Son corps par défaut rend `impulsion_max_ns(id)` :
+  le jeu ne change rien, le calcul est le même, l'empreinte `0xfaad3498460f780b` ne change pas. Sans elle, le décor
+  ne sait pas quel véhicule demande, et un épisode « par paire » n'est pas possible. Engine relit.
+- **Limite 3 traitée : réserve.** L'enveloppe du `Sol` lit `TableEtats::ruptures_possibles()` avant le pas (lignes
+  libres, et place dans les événements en attente). Pendant le pas, elle donne un maximum fini à ce nombre d'objets
+  au plus, dans l'ordre des demandes du moteur (véhicules par identifiant, plans par identifiant). Un objet de plus
+  a un maximum infini pour tout le pas. Un obstacle ne cède donc jamais sans ligne dans la table
+  (`Obstacles::anomalies()` reste à zéro : contrôlé par les tests).
+- **Limite 2, toujours là, et sa conséquence pour le socle.** Un obstacle est un plan pour la caisse. Un socle bas
+  arrête donc le véhicule comme un mur, juste après la rupture : le contraire de la règle de ressenti. Choix de
+  cette étape (à confirmer par Boss) : un socle de 0,5 m de haut au plus (`SOCLE_FRANCHI_M`) n'est pas un obstacle
+  pour la caisse d'un véhicule. La table garde sa boîte (`CollisionChangee`, pour le piéton). Un socle plus haut
+  reste un obstacle fixe.
+- **Limite nouvelle : un seul choc non cédé par véhicule et par pas.** `Vehicule::choc` garde le choc le plus fort
+  du pas. L'impulsion d'un objet cassable qui n'a pas cédé n'est pas vue quand un autre obstacle reçoit un choc
+  plus fort au même pas (mur et lampadaire ensemble, deux lampadaires côte à côte). Elle manque alors à l'épisode :
+  un choc juste au-dessus du seuil peut ne pas casser. Piste, dans `mcf_vehicule` : donner aussi les chocs des
+  obstacles à maximum fini qui n'ont pas cédé (le moteur les connaît : ce sont ses budgets).
+- **Allocations (condition de Boss : aucune par pas).** Le tampon `budgets` du solveur est maintenant réutilisé :
+  le premier véhicule de la liste triée le prête au pas fixe (vidé, pas recréé ; test
+  `physique::tests::tampon_des_budgets_reutilise`). **Non changés, zone d'Engine** : dans `avancer_monde`, `points`
+  et `chocs` suivent le même modèle que l'ancien `budgets` (un `Vec` local, une allocation par pas dès qu'il y a un
+  contact), `commandes` et `corps` font une allocation à chaque pas, et `enfonces` (dans `points_decor`) une par
+  plan et par sous-pas. Côté `obstacles` : le tampon des ruptures est réutilisé ; l'enveloppe alloue seulement
+  quand un véhicule est près d'un objet cassable intact (liste de la réserve), comme l'ancien `budgets`.
+
+Mesures brutes de l'étape 5 (`cargo test -p mcf_destruction -p mcf_vehicule --lib -j 1 -- --nocapture
+--test-threads 1`, un passage, profil dev, Windows, pas fixe de 1/30 s, berline ramenée à 1 400 kg, sans commande,
+lampadaire d'essai de la fixture) :
+
+| Essai | Résultat |
+|---|---|
+| Lampadaire de 6 000 N·s à 1 m, 50 km/h | rupture au pas 2, impulsion de l'épisode 6 000,0 N·s ; vitesse 13,163 → **9,007 m/s (32,43 km/h)** : perte de 4,155 m/s pour un seuil / masse de 4,286. Les mêmes chiffres que l'étape 4 : à cet écart, le choc tient dans un seul pas. Le `-col` est sorti au même pas, la voiture passe |
+| Choc à cheval sur deux pas | écart de départ 0,87 m (trouvé par balayage de 0,80 à 1,60 m) : contre le lampadaire fixe, 11 536,8 N·s puis 9 046,6 N·s (somme 20 583,5). Seuil de 16 060 N·s, au-dessus de chaque pas : **rupture au second pas de choc**, impulsion de l'épisode 16 060,0 N·s. Avec la règle de l'étape 4 (un seul pas), ce lampadaire ne casse pas |
+| Table pleine (1 ligne sur 1), 50 km/h | la voiture s'arrête, enfoncement 0,000 m ; 1 rupture refusée, 1 message de journal ; aucun obstacle cédé sans ligne |
+| Une place libre, deux lampadaires côte à côte | 1 rupture (le plus petit identifiant), l'autre reste fixe : 1 refus, aucun obstacle cédé sans ligne |
+| Rupture deux fois | état du véhicule et publications identiques, au bit près |
+
+Pas mesuré : coût par véhicule et par pas (cible du § 8 : 10 µs), mémoire par objet, plusieurs véhicules contre le
+même objet, lampadaire heurté de biais, Linux.
+
 ### 4.3 Lampadaire (classe `cassable`)
 
 1. **Au repos.** `obstacles` ajoute la boîte du `-col` aux plans du décor, avec un identifiant tiré de l'`Id` de la
@@ -280,7 +332,33 @@ Budget (Q-E12) : 64 corps réveillés par joueur, 1 024 pour le serveur. Un obje
   mesures) et `Publication.ruptures_refusees` (par pas).
 - **Journal** : `mcf_destruction` n'a pas de crate de journal. L'appelant écrit l'avertissement (un par pas) quand
   `Publication.ruptures_refusees` n'est pas zéro. À brancher à l'étape 5, avec `est_pleine()` : table pleine,
-  `obstacles` donne une impulsion maximale infinie aux objets `cassable` intacts.
+  `obstacles` donne une impulsion maximale infinie aux objets `cassable` intacts. **Fait à l'étape 5** (ci-dessous).
+
+**Précisions de l'étape 5 (module `obstacles`, 2026-12-19)** — elles précisent les points 1 à 3 :
+
+- **Un pas fixe du serveur** : `obstacles.sol(&decor, &table)` rend l'enveloppe du `Sol` du jeu ; `avancer_monde`
+  la lit ; `obstacles.apres_pas(tick, &vehicules, &mut table)` lit `Vehicule::decor_cede` et `Vehicule::choc`, puis
+  appelle `TableEtats::casser` ; `obstacles::publier(&mut table)` publie le pas. L'état de l'objet vient de la
+  table, sans copie : le `-col` sort au même pas fixe, et il revient avec `remettre`.
+- **Identifiant du plan** (`PlanDecor::id`) : la valeur de l'`Id` de l'objet sur la carte. **Règle pour
+  l'intégration** : le décor statique du jeu ne donne aucun plan pour un objet connu de `obstacles`, ni un plan du
+  même identifiant (sinon : double collider).
+- **Une seule boîte par objet pour les véhicules** : le `-col` de l'objet entier quand il est intact ; après la
+  rupture, la boîte du socle s'il fait plus de 0,5 m de haut (§ 4.2), sinon rien.
+- **Rupture** : impulsion = somme de l'épisode (au moins le seuil), cause = identifiant du véhicule, position = point
+  du choc. Les obstacles qui ont cédé sont cassés d'abord, puis triés par objet et par véhicule. Deux véhicules qui
+  cassent le même objet au même pas : le premier compte.
+- **Table pleine** : le choc d'un véhicule contre un objet resté fixe, au-dessus du seuil, est donné à `casser`.
+  La table le refuse et le compte (`ruptures_refusees`). Un choc = un refus : l'épisode se réarme.
+- **Journal** : `obstacles::publier` écrit un `warn!` (journal de Bevy) par pas quand
+  `Publication.ruptures_refusees` n'est pas zéro. Le texte vient de `obstacles::avertissement` (testé).
+- **Placement** : `Placement { position, rotation, echelle }` (quaternion unitaire, échelle de 0,1 à 10, coordonnées
+  de ± 1 000 km au plus), vérifié. La conversion depuis `ObjetDecor` (cap, tangage, roulis) arrive avec
+  l'intégration au serveur. Calcul de la boîte du monde en `f64`, avec `+ − × ÷ sqrt` seulement.
+- **Recherche** : grille de cases de 16 m (`BTreeMap`), un objet par case (centre de sa boîte), recherche élargie
+  du plus grand rayon d'un objet. 200 000 objets au plus. `retirer(id)` pour un chunk déchargé.
+- **Arrêt par famille** : `ReglagesDestruction { cassables, mobiles, panneaux }`. `cassables` à `false` : tous les
+  objets sont fixes, aucun épisode. Les deux autres champs ne sont pas encore lus.
 
 ### 4.4 Vitrine (proposition E6, à trancher)
 
@@ -461,8 +539,8 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 | Niveau | Contenu |
 |---|---|
 | Fait | cartographie par lecture du code, chemin du lampadaire, écarts, plan, permissions, menaces |
-| Exécuté | lot 1, étapes 1 à 4 : 67 tests de `mcf_destruction` (27 fiche, 24 définition, 16 état), 87 tests de `mcf_vehicule` (6 nouveaux). Tests et clippy de `mcf_monde` pour l'étape 2 : **pas exécutés** (§ 11) |
-| Mesuré | étape 4 seulement (`vehicule-collisions.md` § 10) : 1 400 kg à 50 km/h contre un poteau de 6 000 N·s → 32,43 km/h après le pas de la rupture (calcul du § 4.2 : 34,5 km/h, sans le frein moteur d'avant le choc) |
+| Exécuté | lot 1, étapes 1 à 5 : 77 tests de `mcf_destruction` (27 fiche, 24 définition, 16 état, 10 obstacles), 88 tests de `mcf_vehicule` (7 nouveaux). Étape 2 : 12 tests `glb::` de `mcf_monde` et clippy de `mcf_monde`, exécutés le 2026-12-19. **Pas exécuté** : `mcf_destruction` compilée sans le rendu de Bevy depuis l'étape 5 (§ 11, pièges) |
+| Mesuré | étape 4 (`vehicule-collisions.md` § 10) : 1 400 kg à 50 km/h contre un poteau de 6 000 N·s → 32,43 km/h après le pas de la rupture (calcul du § 4.2 : 34,5 km/h, sans le frein moteur d'avant le choc). Étape 5 (§ 4.2, tableau) : les mêmes chiffres par le module `obstacles`, choc à cheval sur deux pas, table pleine |
 | Théorique | tout le § 4 (architecture, calcul des 34,5 km/h, tailles de message), toutes les cibles du § 8 |
 | Non audité | dépôt du jeu (serveur réel, contrôleur du piéton, protocole), contenu des `.glb` de la bibliothèque, cache d'ombres de Bevy 0.20.1 |
 
@@ -491,6 +569,10 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   - la masse d'un morceau vient du partage de `masse_kg` selon le volume des boîtes ;
   - les pièces ne comptent que pour `cassable` ; pour `fixe`, les `-col` ne sont pas lus (sockets de lampe seulement) ;
   - le LOD fait main d'un morceau (`MORCEAU_1_LOD1`) est refusé : contrat à écrire avec les modélisateurs (§ 9).
+- **Contrôles de l'étape 2 faits** (2026-12-19, 05 h 30, permis par Boss sans l'accord d'Aroun) :
+  `cargo test -p mcf_monde --lib -j 1 glb::` = 12 tests verts (2 min 38 s, Bevy « Fresh », mémoire minimale
+  5 809 Mo) ; `cargo clippy -p mcf_monde --all-targets -j 1 -- -D warnings` = aucun avertissement (21 s). Rien à
+  corriger : aucun commit pour l'étape 2.
 - **Étape 3 faite** (2026-12-19) : module `etat` (`EtatObjet`, `Version`, `TableEtats` bornée à 20 000 lignes,
   `casser`, `changer_morceau`, `remettre`, `publier`, événements neutres). Choix écrits au § 4.3 (« Précisions de
   l'étape 3 »). `mcf_destruction` dépend maintenant de `mcf_carte` (`Id`), déjà tirée par `mcf_monde`.
@@ -523,16 +605,35 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   5. Ménage de `moteur-dev` : par Boss, si `I:` passe sous 8 Go.
   Conditions de tout build : `Get-Process cargo,rustc` = 0, 5 Go disponibles, `-j 1`, `cargo -v`, arrêt par PID si
   « Compiling bevy » ou « Dirty bevy » paraît. Coupé par le gardien de mémoire : ne pas relancer, prévenir Boss.
-- **Prochaine action**, dans cet ordre :
-  1. contrôles de l'étape 2 : `cargo test -p mcf_monde --lib -j 1 glb::`, puis
-     `cargo clippy -p mcf_monde --all-targets -j 1 -- -D warnings` (build à part) ;
-  2. étape 5 du § 4.7 : module `obstacles` de `mcf_destruction` + rupture du lampadaire, avec le journal des
-     ruptures refusées, `est_pleine()` et l'épisode de choc.
+- **Étape 5 faite** (2026-12-19) : module `obstacles` (`Obstacles`, `Placement`, `SolDestruction`,
+  `ReglagesDestruction`, `avertissement`, `publier`), `TableEtats::ruptures_possibles`, et dans `mcf_vehicule` :
+  `Sol::impulsion_max_vehicule_ns` et le tampon `budgets` réutilisé (condition de Boss, reçue pendant l'étape).
+  Choix aux § 4.2 et § 4.3 (« Précisions de l'étape 5 »), mesures au § 4.2. Preuves :
+  `cargo test -p mcf_destruction -p mcf_vehicule --lib -j 1` = 77 + 51 tests verts ;
+  `cargo test -p mcf_vehicule --lib --tests -j 1` = 88 tests verts, empreinte `0xfaad3498460f780b` inchangée ;
+  `cargo fmt --check` ; `cargo clippy -p mcf_destruction -p mcf_vehicule --all-targets -j 1 -- -D warnings` sans
+  avertissement. Critère du § 4.7 : la voiture ne s'arrête pas, le `-col` sort au même pas, pas de double collider,
+  table pleine = la voiture s'arrête, choc à cheval sur deux pas = rupture. **À relire par Engine** : les deux
+  changements de `mcf_vehicule`. **À confirmer par Boss** : le socle de 0,5 m au plus n'est pas un obstacle pour
+  la caisse (§ 4.2) ; la limite « un seul choc non cédé par véhicule et par pas » (§ 4.2).
+- **Prochaine action** : étape 6 du § 4.7 (`corps` : chute, sommeil, budget, morceau poussé), après l'accord de
+  Boss pour le créneau. Elle rend aussi les morceaux endormis aux véhicules (§ 4.3, point 6) : un identifiant de
+  plan par morceau est à choisir (l'`Id` de l'objet sert déjà au `-col` et au socle).
   Compte rendu à Boss toutes les 2 ou 3 étapes.
 - **À placer dans une étape** (décision 6 de Boss) : déplacer la table des lampes de l'éditeur
   (`mcf_editor/src/conception/lampes.rs:50-102`) dans une crate partagée, puis allumer les lampadaires au runtime
   depuis la fiche (`McfBatiPlugin` ne pose aucune lampe).
 - **Pièges** :
+  - **depuis l'étape 5, `cargo test -p mcf_destruction` seul recompile Bevy** (sans rendu) : `mcf_destruction`
+    dépend de `mcf_vehicule` et de `bevy`, et Bevy sans rendu n'est pas dans `moteur-dev` pour les chemins de
+    `G:\MCF-Engine`. Le garde-fou l'arrête (constaté le 19/12, 6 s). Lancer les deux crates ensemble :
+    `cargo test -p mcf_destruction -p mcf_vehicule --lib -j 1` et
+    `cargo clippy -p mcf_destruction -p mcf_vehicule --all-targets -j 1 -- -D warnings`. Les features de Bevy sont
+    alors celles des artefacts présents (« Fresh »). Conséquence : la compilation de `mcf_destruction` **sans le
+    rendu** (serveur Linux) n'est plus prouvée sur ce PC depuis l'étape 5. Le module `obstacles` lit seulement
+    `sol`, `physique` et `fiche` de `mcf_vehicule`, sans rendu. À prouver par la CI de mise en prod, ou par un
+    build de Bevy sans rendu si Boss l'accorde. Seuil de mémoire de ces builds : 5 Go disponibles ;
+  - un exe d'essai d'Engine prend 4,4 Go : vérifier la mémoire juste avant chaque build, même après son « fini » ;
   - ne jamais travailler dans `G:\MCF-Engine` (Engine y est sur `main`) ; le worktree est `G:\cargo-cibles\wt-fable` ;
   - avant chaque build : `Get-Process cargo,rustc` seul, lire 0, puis `-j 2`, profil dev,
     `CARGO_TARGET_DIR=I:\cargo-cibles\moteur-dev` ; disque `I:` à 12,2 Go le 19/12 à 05 h 20 (seuil 5 Go) ;

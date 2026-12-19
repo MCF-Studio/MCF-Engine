@@ -1,6 +1,6 @@
 [package]
 name = "mcf_destruction"
-description = "Décor cassable et mobile : fiche de l'objet, état décidé par le serveur, événements neutres (sans rendu par défaut)"
+description = "Décor cassable et mobile : fiche de l'objet, état décidé par le serveur, obstacles des véhicules, événements neutres (sans rendu par défaut)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,6 +14,10 @@ publish.workspace = true
 mcf_carte.workspace = true
 # Lecteur borné des `.glb` (`mcf_monde::glb`) et boîte orientée (`Obb`). Crate du dépôt, sans la feature `rendu`.
 mcf_monde.workspace = true
+# Trait `Sol`, plans du décor et chocs des véhicules (module `obstacles`). Physique seule : sans la feature `rendu`.
+mcf_vehicule.workspace = true
+# Types de calcul (`Vec3`, `Quat`) du trait `Sol`, et journal. Les mêmes features que `mcf_vehicule` : sans rendu.
+bevy = { workspace = true, features = ["std", "bevy_log"] }
 # Déjà dans l'arbre de dépendances : aucune nouvelle crate.
 serde.workspace = true
 serde_json.workspace = true

@@ -11,12 +11,15 @@
 //!   pièces du contrat) ;
 //! - [`etat`] : état décidé par le serveur ; table bornée des objets modifiés, génération, révision, événements
 //!   neutres, remise à l'état de la carte ;
-//! - les modules suivants (`obstacles`, `corps`, `reseau`, `rendu`) arrivent avec leur étape.
+//! - [`obstacles`] : décor cassable vu par les véhicules (enveloppe du trait `Sol` de `mcf_vehicule`), épisode de
+//!   choc, rupture au même pas fixe ;
+//! - les modules suivants (`corps`, `reseau`, `rendu`) arrivent avec leur étape.
 
 pub mod definition;
 pub mod etat;
 pub mod fiche;
 pub mod fixture;
+pub mod obstacles;
 
 pub use definition::{
     CauseDefinition, Definition, ErreurDefinition, MorceauDefinition, Piece, SocketLumiere, SocleDefinition,
@@ -25,6 +28,10 @@ pub use definition::{
 pub use etat::{
     Cause, ErreurEtat, EtatMorceau, EtatObjet, Evenement, Fonction, Ligne, PoseMorceau, Publication, Rupture,
     TableEtats, Version,
+};
+
+pub use obstacles::{
+    ErreurObstacle, Obstacles, Placement, ReglagesDestruction, SolDestruction, avertissement, publier,
 };
 
 pub use fiche::{

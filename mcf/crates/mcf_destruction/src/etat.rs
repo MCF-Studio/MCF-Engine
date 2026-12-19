@@ -21,7 +21,7 @@
 //! - **Événements neutres** : ils ne portent aucune notion de jeu ni de rendu. Le jeu, le réseau et le rendu les
 //!   lisent.
 //!
-//! La géométrie dans le repère du monde vient de l'appelant (module `obstacles`, étape 5) : la table ne connaît
+//! La géométrie dans le repère du monde vient de l'appelant (module [`crate::obstacles`]) : la table ne connaît
 //! pas la place de l'objet sur la carte. Elle garde les deux boîtes de la rupture pour la remise.
 
 use std::{
@@ -409,6 +409,15 @@ impl TableEtats {
     /// `cassable` intacts comme des objets `fixe` (le véhicule s'arrête).
     pub fn est_pleine(&self) -> bool {
         self.lignes.len() >= self.plafond
+    }
+
+    /// Nombre de ruptures que la table peut accepter avant la publication suivante : lignes libres, et place
+    /// dans les événements en attente. Le module `obstacles` le lit avant le pas des véhicules : il ne laisse
+    /// pas céder plus d'objets.
+    pub fn ruptures_possibles(&self) -> usize {
+        let lignes = self.plafond.saturating_sub(self.lignes.len());
+        let evenements = EVENEMENTS_MAX.saturating_sub(self.evenements.len()) / EVENEMENTS_PAR_TRANSITION;
+        lignes.min(evenements)
     }
 
     /// Nombre de ruptures refusées parce que la table est pleine, depuis la création de la table (pour les
