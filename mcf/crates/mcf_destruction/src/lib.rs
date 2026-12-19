@@ -17,7 +17,8 @@
 //! - [`reseau`] : trames d'octets bornées entre le serveur et les clients, versions, zones d'intérêt, lecteur
 //!   strict (données **non fiables**) ; sans transport, le jeu porte les trames dans son protocole ;
 //! - [`vitrine`] : panneaux cassables des bâtiments ; identité, obstacle des véhicules, passage du piéton ;
-//! - le module `rendu` arrive avec son étape.
+//! - `rendu` (feature `rendu`, fausse par défaut) : affichage de l'état chez le client ; pièces déplacées et
+//!   lissées, lumière de la fiche, vitrines masquées, éclats. Il lit seulement le [`Recepteur`] du client.
 
 pub mod corps;
 pub mod definition;
@@ -25,6 +26,8 @@ pub mod etat;
 pub mod fiche;
 pub mod fixture;
 pub mod obstacles;
+#[cfg(feature = "rendu")]
+pub mod rendu;
 pub mod reseau;
 pub mod vitrine;
 
@@ -44,6 +47,12 @@ pub use vitrine::{ErreurVitrine, Panneau, Vitrines, id_panneau};
 pub use obstacles::{
     ErreurObstacle, Obstacles, Placement, ReglagesDestruction, RuptureDuPas, SolDestruction, avertissement,
     publier,
+};
+
+#[cfg(feature = "rendu")]
+pub use rendu::{
+    ChocRecu, CompteursRendu, Eclat, EtatClient, LampeDeFiche, McfDestructionRenduPlugin, ModelesCassables,
+    QualiteEclats, ReglagesRenduDestruction, RenduDestructionSet,
 };
 
 pub use reseau::{

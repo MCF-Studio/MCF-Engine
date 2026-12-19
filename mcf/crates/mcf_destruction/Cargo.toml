@@ -9,6 +9,12 @@ publish.workspace = true
 
 # Sans rendu : le serveur dédié (Linux) et les outils lisent la fiche et le modèle avec le même code que le client.
 # Spec : `mcf/docs/destruction.md` (plan du lot 1) et `mcf/docs/objets-dynamiques.md` (contrat).
+[features]
+default = []
+# Rendu chez le client (module `rendu`) : rendu de Bevy, modèles posés par `mcf_monde`, lumières de
+# `mcf_ambiance`. Fausse par défaut : le serveur dédié ne tire aucun rendu (preuve : `cargo tree`).
+rendu = ["bevy/3d_bevy_render", "mcf_monde/rendu", "dep:mcf_ambiance", "mcf_ambiance/rendu"]
+
 [dependencies]
 # Identifiant d'un objet de la carte (`Id`) : c'est aussi son identité sur le réseau (Q-E3). Déjà tirée par `mcf_monde`.
 mcf_carte.workspace = true
@@ -19,6 +25,8 @@ mcf_vehicule.workspace = true
 # Types de calcul (`Vec3`, `Quat`) du trait `Sol`, et journal. Les mêmes features que `mcf_vehicule` : sans rendu.
 bevy = { workspace = true, features = ["std", "bevy_log"] }
 # Déjà dans l'arbre de dépendances : aucune nouvelle crate.
+# Lumière de la fiche (`LumiereLocale`, `AllumageDeNuit`), feature `rendu` seulement. Crate du dépôt.
+mcf_ambiance = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

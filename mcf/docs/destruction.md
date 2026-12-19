@@ -1223,6 +1223,75 @@ Sortie brute du test : `lampadaire d'essai, entités maillées hors -col : 1 ava
 monde ECS construit à la main d'après l'arbre de la fixture, pas sur le `.glb` de la fixture lu par le chargeur
 glTF de Bevy : ce chemin reste à voir à l'étape 9c (démo).
 
+#### Étape 9b, codée (2026-12-19) : `mcf_destruction::rendu`
+
+Feature `rendu` de `mcf_destruction` (fausse par défaut) = `bevy/3d_bevy_render`, `mcf_monde/rendu`,
+`mcf_ambiance/rendu`. Un fichier : `src/rendu.rs`. Le module lit le `Recepteur` du client et rien d'autre.
+
+**Ce que l'hôte fait** (le jeu, la démo) :
+
+1. Ajouter `McfDestructionRenduPlugin` (avec `McfBatiPlugin`, qui pose les modèles).
+2. Donner les trames du serveur à `EtatClient` : `etat.0.recevoir(octets)`. Ne pas appeler `prendre_modifies` ni
+   `prendre_effets` : le module les appelle. Le son lit le message `ChocRecu`.
+3. Remplir `ModelesCassables` au chargement du monde, avec les mêmes définitions que le serveur :
+   `definir(modele, definition)`, `poser(id, modele)` pour chaque objet de la carte qui a une fiche, et
+   `poser_vitrines(&vitrines)` (ou `poser_panneau(batiment, indice_noeud)`) pour les panneaux.
+4. Régler `ReglagesRenduDestruction` : `retard_lissage_s` (0,1 s par défaut, de 0 à 0,5 s), `eclats`
+   (`QualiteEclats::Bas` = 8 par effet, `Moyen` = 16, `Haut` = 24, par défaut `Haut`).
+
+**Ordre dans l'image.** Cinq systèmes, à la suite, dans `PostUpdate`, avant la propagation des poses et de la
+visibilité (`RenduDestructionSet`) : relier, appliquer, animer, éclater, faire vivre les éclats. Bevy pose une scène
+entre `Update` et `PostUpdate` : l'image où les `NoeudModele` apparaissent est donc celle où l'état est appliqué,
+avant le premier affichage du modèle.
+
+**Liaison.** Quand les `NoeudModele` d'une racine apparaissent (`Added`), le module lit les nœuds sous la racine
+(16 384 entités au plus) et garde, par objet : l'entité de chaque pièce, sa pose d'origine, la pose d'origine de
+son parent dans le repère de la racine, les entités des sockets de lampe. Racine retirée du monde : la liaison est
+oubliée. Instance de scène recréée par Bevy : les pièces de l'ancienne liaison reviennent au repos, puis la
+liaison est refaite et l'état appliqué dans la même image. `ModelesCassables` changé : les racines affichées et pas
+encore reliées sont essayées de nouveau.
+
+**Pose d'une pièce.** La pose reçue `P` est celle du repère du modèle, porté par la pièce, dans le monde. Le module
+la ramène au repère de la racine posée (position `p0`, rotation `q0`, échelle `s`) : rotation `q0⁻¹ · q`,
+translation `q0⁻¹ · (p − p0) / s`, calcul en `f64`. Ce déplacement `D` donne la pose locale du nœud :
+`parent⁻¹ · D · parent · repos`. Une pièce qui n'a pas bougé a `D` nul : le module écrit alors la pose d'origine
+exacte.
+
+**Objet qui part entier** (aucun `MORCEAU_<n>`, pièce 0). Les enfants de la racine posée suivent `D`. Le nœud
+`SOCLE`, s'il existe, reçoit `D⁻¹` : il reste à sa place. Objet retiré : les enfants de la racine sont masqués, le
+socle est forcé visible.
+
+**Lissage (écart avec le plan, accepté par Boss le 2026-12-19).** Le plan disait : « sans pose depuis 250 ms, la
+pièce reste à la dernière pose ». Ce seuil n'existe plus. Règle codée : chaque pose reçue est datée par l'horloge
+du client ; la pièce est affichée à l'instant « maintenant − retard » ; entre deux poses `a` puis `b`, elle part
+de `a` à l'instant `max(a.t, b.t − retard)` et arrive en `b` à `b.t`. Conséquences : la pièce n'est **jamais**
+extrapolée ; sans pose neuve, elle attend à la dernière pose ; après un trou plus long que le retard, elle rejoint
+la pose neuve en « retard » secondes, sans saut. Raison : une pièce ne part jamais dans une fausse direction, et la
+suite des poses affichées est continue par construction, sans seuil à régler. Limite : l'horloge est celle de
+l'arrivée des trames, pas le tick du serveur (le `Recepteur` ne donne pas le tick d'une pose) ; la gigue du réseau
+change donc la vitesse affichée, pas la continuité. À mesurer à l'étape 9c avec gigue et 2 % de perte.
+
+**Lumière.** Un modèle dont la fiche a `lumiere` reçoit une lumière enfant de chaque nœud `SOCK_LUMIERE`
+(`LampeDeFiche`), pour toute classe d'objet. Le faisceau suit −Z du socket. Réglages de `lampes.rs` de l'éditeur.
+Objet cassé (une ligne chez le client, avec ou sans détail) : lumière retirée. Objet remis : lumière reposée.
+Aucun changement dans `mcf_ambiance`. `intensite_spot` est copiée de l'éditeur (le déplacement de la table des
+lampes attend la fin du lot 1).
+
+**Vitrine.** Les panneaux d'un bâtiment sont déclarés par l'hôte (il les lit dans `Vitrines`). Panneau ouvert =
+une ligne chez le client pour `id_panneau(batiment, indice)` : nœud masqué. Limite : les panneaux d'un bâtiment
+sont à déclarer avant l'affichage de son modèle.
+
+**Éclats.** Suite SplitMix64 de graine `graine_effet(id, generation)` : même dessin chez tous les clients. La suite
+avance aussi pour un éclat refusé. 192 en vie au plus, 1,5 s de vie, cubes de 3 à 8 cm, gravité, pas de collision,
+`NotShadowCaster`, un maillage et un matériau partagés. Sans `Assets<Mesh>` : aucun éclat, mais `ChocRecu` part.
+
+**Bornes.** 4 096 pièces déplacées par image (le reste attend l'image suivante, compté), 32 poses gardées par
+pièce, un avertissement par modèle et un par bâtiment. Compteurs publics : `CompteursRendu`.
+
+**Limites connues.** Un nœud sans composant `Visibility` ne peut pas être masqué (le chargeur glTF de Bevy en pose
+un sur chaque nœud ; à voir en 9c sur la scène fusionnée). L'échelle d'un objet posé est lue comme uniforme. Pièce
+du modèle absente de la ligne reçue (modèles différents) : elle reste à sa place, visible.
+
 ### 4.7 Étapes (un commit chacune)
 
 | N° | Étape | Preuve | Build |
@@ -1639,13 +1708,29 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   quatre cas. `collisions.rs` : garde **utile, à garder** (un parcours des `cols`, seulement s'il y a des panneaux
   gardés ; elle protège un `ModeleGlb` construit hors du lecteur). `fusion.rs` : noms exacts, coût connu (un
   maillage par pièce et par matériau, pour les objets cassables seulement). `bati.rs` : bon.
-- **Correctif de la garde par Engine** (son message du 2026-12-19, commit pas vu par Fable) : dessus du socle, `uv`
-  passées en relatif, positions comptées avec la jupe, plafond de `fondations.rs` à 3. Engine tenait le PC à la
-  passation de Fable (tests et clippy de `mcf_monde` avec la feature, puis éditeur et capture de nuit).
-- **Prochaine action : étape 9b** (`mcf_destruction`, feature `rendu`, module `rendu` et ses tests sans fenêtre,
-  § 4.6), build **lourd**, en alternance avec Engine par « fini ». Avant : traiter le retour d'Engine sur le commit
-  9a s'il a écrit. Quand le correctif de la garde d'Engine est sur `main` : l'intégrer à `fable/destruction` et
-  revoir 236 sur 236 avec la feature. Puis 9c.
+- **Correctif de la garde par Engine : sur `main`, commit `53ccb492d`** (dessus du socle, `uv` en relatif, plafond
+  de `fondations.rs` à 3). **Intégré à `fable/destruction` par la fusion `ea4c64c82`** (2026-12-19, sans conflit,
+  aucun fichier `crates/bevy_*` changé sur `main` depuis la base). Les 236 tests de `mcf_monde` sont à revoir verts
+  avec le build de 9b.
+- **Cible de compilation** (2026-12-19) : Boss a déplacé `moteur-dev` sur `G:`. Une jonction garde le chemin
+  `I:\cargo-cibles\moteur-dev` : rien ne change pour `garde-fable.ps1`. `I:` a 80 Go libres.
+- **Étape 9b : codée le 2026-12-19, PAS ENCORE COMPILÉE.** Commitée telle quelle sur `fable/destruction` (commit
+  « module rendu de l'étape 9b, écrit, pas encore compilé »), pour une passation propre pendant l'attente du PC
+  (Game : plus d'une heure). Aucun test, aucun clippy. Code : § 4.6 (« Étape 9b, codée »).
+  Fichiers : `mcf_destruction/Cargo.toml` (feature `rendu`, dépendance optionnelle `mcf_ambiance`), `src/lib.rs`,
+  `src/rendu.rs` (neuf, 14 tests sans fenêtre), `mcf/Cargo.lock` (une ligne : `mcf_ambiance` sous
+  `mcf_destruction`), `destruction.md`. `rustfmt --check` des deux fichiers `.rs` : 0.
+- **Preuve « serveur sans rendu » refaite (2026-12-19, après l'ajout de la feature, sans compilation)** : les trois
+  commandes `cargo tree` d'avant donnent les mêmes chiffres (992 lignes, 1 021 lignes, 169 paquets), **0** ligne de
+  rendu. Avec `--features rendu` : 3 325 lignes, 155 lignes de rendu.
+- **Décisions de Boss pour 9b (2026-12-19)** : l'écart du lissage est accepté (§ 4.6). Un seul créneau, après le
+  « fini » de Game (G5 puis G6) : le test, puis le clippy des trois crates avec les mêmes features.
+- **Prochaine action : prouver 9b.** Commandes, par `garde-fable.ps1`, `-j 1` :
+  `test -p mcf_destruction -p mcf_vehicule -p mcf_monde --lib --features mcf_destruction/rendu,mcf_monde/rendu -j 1
+  -v -- --nocapture --test-threads 1`, puis `clippy -p mcf_destruction -p mcf_vehicule -p mcf_monde --all-targets
+  --features mcf_destruction/rendu,mcf_monde/rendu -j 1 -v -- -D warnings`. Forme **pas encore essayée**.
+  Recompilés attendus : `mcf_meteo`, `mcf_ambiance`, `mcf_monde`, `mcf_destruction` (pas Bevy). Compter les tests
+  `rendu::` de `mcf_destruction` dans le journal (14 attendus). Puis commit, push, compte rendu à Boss, puis 9c.
 - **À placer dans une étape** (décision 6 de Boss) : déplacer la table des lampes de l'éditeur
   (`mcf_editor/src/conception/lampes.rs:50-102`) dans une crate partagée, puis allumer les lampadaires au runtime
   depuis la fiche (`McfBatiPlugin` ne pose aucune lampe).

@@ -5767,6 +5767,7 @@ name = "mcf_destruction"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "mcf_ambiance",
  "mcf_carte",
  "mcf_monde",
  "mcf_vehicule",
