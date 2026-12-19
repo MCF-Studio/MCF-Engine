@@ -10,6 +10,17 @@
 > rouge du 19/12 1 h 42 (c15e099dc) au 19/12 après-midi sans que personne le voie. La CI de prod (`--workspace`)
 > compile bien `rendu` : `mcf_editor` active `mcf_monde/rendu` et les features sont unifiées.
 
+## 2026-12-19 (14 h 30) — E10 PARTIE 2d FAITE (CAPTURE FAITE) ; PROCHAINE ACTION : ÉTAPE 3, CÔNES (À LIRE EN PREMIER)
+
+- Fait : capture 2d, critère atteint. Planche `I:\cargo-cibles\essai-e10\planche-e10-2d.png` ; résultats dans
+  `mcf/docs/ambiance.md` § « Étape 5, partie 2d » (pluie 0 étoile, nuageux 5 dans les trous, clair 14). Lune hors
+  du cadre : pas vérifiée à l'image. Commit `059e33834`.
+- PC : à Game jusqu'à la fin de G6 (décision de Boss). « fini » envoyé à Game et Fable à 14 h 30. Aucun build ni
+  exe avant le « fini » de Game : écrire la spec et le code de l'étape 3 sans compiler.
+- Prochaine action : étape 3, cônes de lumière sur les lampes déjà posées par l'éditeur (table de `lampes.rs`),
+  vue de rue (−11 285, 8 313) sous la pluie. Spec courte dans `ambiance.md` avant le code.
+- Question à Aroun toujours en attente (pas faite par Engine) : `--features rendu` pour `mcf_monde` dans `CLAUDE.md`.
+
 ## 2026-12-19 (13 h) — E10 PARTIE 2d CODÉE ET TESTÉE, CAPTURE À FAIRE (À LIRE EN PREMIER)
 
 - Fait : étoiles et lune masquées par les nuages (spec `mcf/docs/ambiance.md` § « Étape 5, partie 2d »). Cause :
