@@ -48,7 +48,7 @@ const MARGE_DECOR_M: f32 = 0.05;
 const PLANS_MAX: usize = 16;
 /// Chocs d'obstacles cassables gardés par véhicule et par pas fixe, dans chacune des deux listes : obstacles qui
 /// ont cédé (`Vehicule::decor_cede`), obstacles touchés sans céder (`Vehicule::decor_touche`).
-const DECOR_CEDE_MAX: usize = 8;
+const DECOR_CHOCS_MAX: usize = 8;
 /// Points de contact gardés par plan (les coins les plus enfoncés).
 const POINTS_PAR_PLAN: usize = 4;
 /// Un coin plus enfoncé que cette valeur derrière un plan est à côté de l'obstacle, pas dedans (m).
@@ -329,9 +329,9 @@ pub struct Vehicule {
     /// Obstacles cassables du décor qui ont cédé sous ce véhicule pendant le dernier pas fixe
     /// ([`Sol::impulsion_max_ns`]), dans l'ordre de leur premier contact. L'impulsion de chaque choc vaut au moins
     /// le maximum de l'obstacle. Sortie seulement, comme `choc`. Tampon réutilisé : vidé à chaque pas fixe, au plus
-    /// [`DECOR_CEDE_MAX`] chocs.
+    /// [`DECOR_CHOCS_MAX`] chocs.
     pub decor_cede: Vec<ChocVehicule>,
-    /// Obstacles qui ont cédé au-delà de [`DECOR_CEDE_MAX`] pendant un pas fixe : compteur, pour le journal. Leur
+    /// Obstacles qui ont cédé au-delà de [`DECOR_CHOCS_MAX`] pendant un pas fixe : compteur, pour le journal. Leur
     /// choc n'est pas donné. L'obstacle, resté en place, cède de nouveau au pas suivant.
     pub decor_cede_ignores: u32,
     /// Obstacles cassables du décor (maximum d'impulsion fini, [`Sol::impulsion_max_vehicule_ns`]) que ce véhicule
@@ -340,9 +340,9 @@ pub struct Vehicule {
     /// garde seulement le choc le plus fort du pas ; cette liste donne les autres au décor qui suit un choc sur
     /// plusieurs pas (épisode de choc, `mcf/docs/destruction.md`, § 4.2). Un obstacle est dans `decor_cede` ou
     /// dans cette liste, jamais dans les deux. Sortie seulement, comme `choc`. Tampon réutilisé : vidé à chaque
-    /// pas fixe, au plus [`DECOR_CEDE_MAX`] chocs.
+    /// pas fixe, au plus [`DECOR_CHOCS_MAX`] chocs.
     pub decor_touche: Vec<ChocVehicule>,
-    /// Obstacles touchés sans céder au-delà de [`DECOR_CEDE_MAX`] pendant un pas fixe : compteur, pour le journal.
+    /// Obstacles touchés sans céder au-delà de [`DECOR_CHOCS_MAX`] pendant un pas fixe : compteur, pour le journal.
     /// Leur choc n'est pas donné.
     pub decor_touche_ignores: u32,
     /// Plans du décor du pas fixe en cours (tampon réutilisé, pas un état du véhicule).
@@ -407,9 +407,9 @@ impl Vehicule {
             incidents: 0,
             plans_ignores: 0,
             choc: None,
-            decor_cede: Vec::with_capacity(DECOR_CEDE_MAX),
+            decor_cede: Vec::with_capacity(DECOR_CHOCS_MAX),
             decor_cede_ignores: 0,
-            decor_touche: Vec::with_capacity(DECOR_CEDE_MAX),
+            decor_touche: Vec::with_capacity(DECOR_CHOCS_MAX),
             decor_touche_ignores: 0,
             plans: Vec::new(),
             plans_max: Vec::new(),
@@ -1332,7 +1332,7 @@ pub fn avancer_monde(dt: f32, entrees: &mut [EntreeVehicule<'_>], sol: &dyn Sol)
             } else {
                 (&mut v.decor_touche, &mut v.decor_touche_ignores)
             };
-            if liste.len() < DECOR_CEDE_MAX {
+            if liste.len() < DECOR_CHOCS_MAX {
                 liste.push(choc);
             } else {
                 *ignores = ignores.saturating_add(1);
