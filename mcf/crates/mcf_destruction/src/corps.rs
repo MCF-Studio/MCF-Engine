@@ -25,9 +25,11 @@
 //!   pièce qui n'a pas bougé a la pose de l'objet. Un corps se reconstruit depuis (pose, définition, échelle) :
 //!   [`Corps::reprendre_objet`].
 //! - **Budget** (décision de Boss, 2026-12-19) : une pièce n'est jamais supprimée. Au-delà du budget, le corps
-//!   éveillé le plus ancien **qui a un appui** est endormi sur place (à égalité : le plus loin des joueurs).
-//!   Sans corps avec appui, le budget déborde jusqu'à 2 × sa valeur ; au-delà, le plus ancien est endormi même
-//!   en l'air, et le cas est compté.
+//!   éveillé le plus ancien **presque au repos** est endormi sur place (à égalité : le plus loin des joueurs).
+//!   Presque au repos : un appui, et 3 coins portés au moins ou des vitesses sous les seuils du sommeil. Un corps
+//!   qui pivote sur un coin n'est pas choisi (un mât figé penché est un défaut visible). Sans corps presque au
+//!   repos, le budget déborde jusqu'à 2 × sa valeur ; au-delà, le plus ancien est endormi même en l'air, et le
+//!   cas est compté.
 //! - **Corps perdu** (décision de Boss) : valeur non finie, corps sous le monde, ou plus de
 //!   [`SANS_APPUI_MAX_S`] sans appui. Le corps revient à sa dernière pose avec appui (à défaut : sa pose de
 //!   naissance) et s'y endort si la place est libre (`place_libre`, le même test que
@@ -109,6 +111,8 @@ const PROFONDEUR_PLAN_M: f64 = 0.5;
 const MARGE_DECOR_M: f64 = 0.1;
 /// Plans du décor lus par corps et par pas, au plus.
 const PLANS_MAX: usize = 16;
+/// Coins portés par une surface à partir desquels un corps est presque au repos (budget).
+const COINS_REPOS: u8 = 3;
 /// Composante verticale minimale de la normale d'un appui : la surface porte le corps.
 const NORMALE_APPUI: f64 = 0.5;
 /// Demi-taille minimale d'un corps (m).
@@ -241,6 +245,8 @@ pub struct PasCorps<'a> {
 /// Contact d'un coin pendant un sous-pas.
 #[derive(Debug, Clone, Copy)]
 struct ContactCorps {
+    /// Numéro du coin (0 à 7).
+    coin: u8,
     /// Du centre du corps au coin (monde).
     r: V3,
     /// Normale, de la surface vers le corps.
@@ -304,6 +310,8 @@ struct Solide {
     eveil_tick: u64,
     /// Une surface a porté le corps pendant le dernier sous-pas.
     appui: bool,
+    /// Nombre de coins portés par une surface pendant le dernier sous-pas.
+    coins_en_appui: u8,
     immobile_s: f64,
     sans_appui_s: f64,
     /// Dernière pose avec appui (centre, rotation) ; à défaut, la pose de naissance.
@@ -349,6 +357,7 @@ impl Solide {
             auteur: 0,
             eveil_tick: 0,
             appui: false,
+            coins_en_appui: 0,
             immobile_s: 0.0,
             sans_appui_s: 0.0,
             pose_sure: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]),
@@ -391,10 +400,24 @@ impl Solide {
             && fini3(self.vitesse_angulaire)
     }
 
+    /// Vitesses sous les seuils du sommeil.
+    fn lent(&self) -> bool {
+        norme2(self.vitesse) < SOMMEIL_VITESSE_M_S * SOMMEIL_VITESSE_M_S
+            && norme2(self.vitesse_angulaire) < SOMMEIL_ROTATION_RAD_S * SOMMEIL_ROTATION_RAD_S
+    }
+
+    /// Corps presque au repos : le budget peut l'endormir sur place sans défaut visible (décision de Boss,
+    /// 2026-12-19). Il a un appui, et il repose sur [`COINS_REPOS`] coins au moins ou ses vitesses sont sous les
+    /// seuils du sommeil. Un corps qui pivote sur un coin ou sur une arête n'est pas au repos.
+    fn presque_au_repos(&self) -> bool {
+        self.phase == Phase::Libre && self.appui && (self.coins_en_appui >= COINS_REPOS || self.lent())
+    }
+
     fn arreter(&mut self) {
         self.vitesse = [0.0; 3];
         self.vitesse_angulaire = [0.0; 3];
         self.appui = false;
+        self.coins_en_appui = 0;
         self.immobile_s = 0.0;
         self.sans_appui_s = 0.0;
     }
@@ -466,14 +489,24 @@ impl Solide {
         self.choc(point, j);
     }
 
-    /// Contact du coin `centre + r` avec une surface de normale `n`, à l'écart `s`. `None` : valeur refusée.
-    fn contact(&self, axes: &[V3; 3], r: V3, n: V3, s: f64, adherence: f64) -> Option<ContactCorps> {
+    /// Contact du coin `coin`, en `centre + r`, avec une surface de normale `n`, à l'écart `s`. `None` : valeur
+    /// refusée.
+    fn contact(
+        &self,
+        axes: &[V3; 3],
+        coin: u8,
+        r: V3,
+        n: V3,
+        s: f64,
+        adherence: f64,
+    ) -> Option<ContactCorps> {
         // Un nombre non fini rend la comparaison fausse : il est refusé aussi.
         if !(s.is_finite() && adherence.is_finite() && (norme2(n) - 1.0).abs() <= 1e-2) {
             return None;
         }
         let k = self.inv_masse + scalaire(croix(inverse_inertie(axes, self.inv_inertie, croix(r, n)), r), n);
         (k.is_finite() && k > 0.0).then_some(ContactCorps {
+            coin,
             r,
             n,
             s,
@@ -489,12 +522,12 @@ impl Solide {
         let h = dt / f64::from(SOUS_PAS);
         // Plus grand trajet d'un coin pendant un sous-pas : les contacts plus proches sont anticipés.
         let portee = (VITESSE_MAX_M_S + ROTATION_MAX_RAD_S * self.rayon_m) * h;
-        let mut appui = false;
+        let mut coins = 0;
         for _ in 0..SOUS_PAS {
             self.vitesse[1] -= GRAVITE_M_S2 * h;
             let axes = self.axes();
             contacts.clear();
-            for coin in 0..8_u32 {
+            for coin in 0..8_u8 {
                 let mut r = [0.0; 3];
                 for (i, axe) in axes.iter().enumerate() {
                     let signe = if coin & (1 << i) == 0 { -1.0 } else { 1.0 };
@@ -508,14 +541,14 @@ impl Solide {
                     let n = vers_f64(c.normale);
                     let s = (f64::from(c.distance) - DEPART_LANCER_M) * n[1];
                     if n[1] > 0.1 {
-                        contacts.extend(self.contact(&axes, r, n, s, f64::from(c.adherence)));
+                        contacts.extend(self.contact(&axes, coin, r, n, s, f64::from(c.adherence)));
                     }
                 }
                 for plan in plans {
                     let n = vers_f64(plan.normale);
                     let s = scalaire(moins(p, vers_f64(plan.point)), n);
                     if s < portee && s > -PROFONDEUR_PLAN_M {
-                        contacts.extend(self.contact(&axes, r, n, s, f64::from(plan.adherence)));
+                        contacts.extend(self.contact(&axes, coin, r, n, s, f64::from(plan.adherence)));
                     }
                 }
             }
@@ -577,9 +610,14 @@ impl Solide {
                 }
             }
             self.centre = plus(self.centre, sortie);
-            appui = contacts.iter().any(|c| c.lambda > 0.0 && c.n[1] >= NORMALE_APPUI);
+            // Coins portés : une impulsion normale positive, sur une surface qui porte.
+            let porte = |c: &ContactCorps| c.lambda > 0.0 && c.n[1] >= NORMALE_APPUI;
+            coins = (0..8_u8)
+                .filter(|coin| contacts.iter().any(|c| c.coin == *coin && porte(c)))
+                .count();
         }
-        self.appui = appui;
+        self.coins_en_appui = coins as u8;
+        self.appui = coins > 0;
     }
 }
 
@@ -748,6 +786,7 @@ impl Corps {
             ajouter(s.auteur);
             ajouter(s.eveil_tick);
             ajouter(u64::from(s.appui));
+            ajouter(u64::from(s.coins_en_appui));
             let valeurs = s
                 .centre
                 .iter()
@@ -1071,8 +1110,9 @@ impl Corps {
     }
 
     /// Endort un corps éveillé de `auteur` (`None` : tous les auteurs), parce que leur nombre `nombre` dépasse
-    /// `budget`. D'abord le plus ancien qui a un appui ; sans corps avec appui, le plus ancien seulement si
-    /// `nombre` dépasse 2 × `budget`. À égalité d'ancienneté : le plus loin des joueurs, puis l'ordre
+    /// `budget`. D'abord le plus ancien presque au repos ([`Solide::presque_au_repos`]) ; sans un tel corps, le
+    /// plus ancien seulement si `nombre` dépasse 2 × `budget`. À égalité d'ancienneté : le plus loin des joueurs,
+    /// puis l'ordre
     /// `(Id, numéro)`. Rend `false` si aucun corps ne sort des corps éveillés.
     fn endormir_un(
         &mut self,
@@ -1083,11 +1123,11 @@ impl Corps {
         obstacles: &Obstacles,
         table: &mut TableEtats,
     ) -> bool {
-        let choisir = |avec_appui: bool| -> Option<Cle> {
+        let choisir = |au_repos: bool| -> Option<Cle> {
             self.eveilles
                 .iter()
                 .filter(|(_, s)| auteur.is_none_or(|a| s.auteur == a))
-                .filter(|(_, s)| !avec_appui || (s.phase == Phase::Libre && s.appui))
+                .filter(|(_, s)| !au_repos || s.presque_au_repos())
                 .min_by(|(ca, a), (cb, b)| {
                     a.eveil_tick
                         .cmp(&b.eveil_tick)
@@ -1181,9 +1221,11 @@ impl Corps {
                     s.arreter();
                     s.phase = Phase::Perdu { attente_s: 0.0 };
                 } else {
-                    let lent = norme2(s.vitesse) < SOMMEIL_VITESSE_M_S * SOMMEIL_VITESSE_M_S
-                        && norme2(s.vitesse_angulaire) < SOMMEIL_ROTATION_RAD_S * SOMMEIL_ROTATION_RAD_S;
-                    s.immobile_s = if lent && s.appui { s.immobile_s + dt } else { 0.0 };
+                    s.immobile_s = if s.lent() && s.appui {
+                        s.immobile_s + dt
+                    } else {
+                        0.0
+                    };
                 }
             }
             let dormir = match s.phase {
@@ -1659,7 +1701,7 @@ mod tests {
         assert_eq!((s.corps.nombre_eveilles(), s.corps.nombre_endormis()), (2, 0));
         s.casser(ids[2], Vec3::ZERO);
         s.pas(false);
-        // Le budget endort sur place le plus ancien corps qui a un appui : la nouvelle pièce prend sa place.
+        // Le budget endort sur place le plus ancien corps presque au repos : la nouvelle pièce prend sa place.
         assert_eq!((s.corps.nombre_eveilles(), s.corps.nombre_endormis()), (2, 1));
         assert!(s.endormie(ids[0]).is_some(), "le plus ancien dort");
         assert_eq!(s.etat_piece(ids[1]), EtatMorceau::Libre);
@@ -1721,6 +1763,59 @@ mod tests {
             "au sol, le budget endort un corps qui a un appui"
         );
         assert_eq!((s.corps.nombre_eveilles(), s.corps.nombre_endormis()), (0, 3));
+    }
+
+    #[test]
+    fn budget_un_corps_qui_pivote_n_est_pas_endormi() {
+        // Budget à 1. Le mât A, heurté au pied, pivote sur un coin puis sur une arête pendant sa chute.
+        let (mut s, ids) = scene_budget(1, 0.0, 1);
+        let a = ids[0];
+        s.casser(a, Vec3::new(0.0, 0.0, -9.0));
+        let hauteur = |s: &Scene, id: Id| s.corps.boite(id, PIECE).unwrap().centre[1];
+        let mut pas = 0;
+        while hauteur(&s, a) > 3.0 {
+            s.pas(false);
+            pas += 1;
+            assert!(pas < 120, "le mât doit tomber");
+        }
+        let pivot = &s.corps.eveilles[&(a, PIECE)];
+        println!(
+            "pivot au pas {pas} : {} coin(s) en appui, centre à {:.3} m, vitesse {:?}, rotation {:?}",
+            pivot.coins_en_appui, pivot.centre[1], pivot.vitesse, pivot.vitesse_angulaire
+        );
+        assert!(
+            pivot.appui && pivot.coins_en_appui < COINS_REPOS && !pivot.lent(),
+            "le mât pivote"
+        );
+        // Une seconde pièce naît à 30 m du sol : 2 corps pour un budget de 1, aucun n'est presque au repos.
+        let b = Id(0x5100);
+        s.ajouter(b, def_lampadaire(), [20.0, 30.0, -30.0]);
+        s.casser(b, Vec3::ZERO);
+        let mut penche = 0;
+        while s.corps.compteurs().endormis_par_budget == 0 {
+            s.pas(false);
+            pas += 1;
+            assert!(pas < 300, "le budget doit endormir le mât couché");
+            if hauteur(&s, a) > 0.5 {
+                // Le mât est encore penché : le budget déborde (2 pour 1, borne dure de 2), rien n'est figé.
+                penche += 1;
+                assert_eq!(
+                    (s.corps.nombre_eveilles(), s.corps.nombre_endormis()),
+                    (2, 0),
+                    "pas {pas}"
+                );
+            }
+        }
+        // Le mât est endormi couché, pas penché ; la pièce en l'air tombe encore.
+        println!("mât resté penché {penche} pas avec le budget dépassé, endormi couché au pas {pas}");
+        assert!(
+            penche > 5,
+            "le mât est resté penché {penche} pas avec le budget dépassé"
+        );
+        assert!(s.endormie(a).is_some());
+        assert!(hauteur(&s, a) < 0.2, "mât endormi à {} m", hauteur(&s, a));
+        assert_eq!(s.etat_piece(b), EtatMorceau::Libre);
+        assert_eq!(s.corps.compteurs().figes_en_l_air, 0);
     }
 
     #[test]

@@ -135,9 +135,10 @@ Une vitrine est une pièce d'un bâtiment, pas un objet posé. Elle n'a pas de f
   60 s hors de vue ; au-delà du budget, les plus anciens se figent.
   **Corrigé par Boss le 2026-12-19 (lot 1, `mcf_destruction::corps`)** : une pièce n'est jamais supprimée par le
   budget ni par le temps. Elle part seulement par `remettre(id)`. Au-delà du budget (64 par véhicule auteur, 1 024
-  pour le serveur), le corps éveillé le plus ancien qui a un appui est endormi sur place. Sans corps avec appui, le
-  budget déborde jusqu'à 2 × sa valeur ; au-delà, le plus ancien est endormi même en l'air, et le cas est compté
-  (`destruction.md` § 4.3).
+  pour le serveur), le corps éveillé le plus ancien presque au repos est endormi sur place (un appui, et 3 coins
+  portés au moins ou des vitesses sous les seuils du sommeil ; un corps qui pivote sur un coin n'est pas choisi).
+  Sans un tel corps, le budget déborde jusqu'à 2 × sa valeur ; au-delà, le plus ancien est endormi même en l'air,
+  et le cas est compté (`destruction.md` § 4.3).
 - **Pièces détachées (lot 1)** : boîtes pleines simulées par le serveur, 4 sous-pas par pas fixe, sans contact
   entre deux pièces. La pose d'une pièce est la pose du repère du modèle de l'objet, porté par la pièce : le rendu
   applique « pose × placement⁻¹ » au nœud `MORCEAU_<n>`. Une pièce endormie est un obstacle des véhicules, avec une

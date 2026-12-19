@@ -458,8 +458,12 @@ complètent :
   &mut place_libre)`. Ordre dans le pas : ménage, réveils, naissances (`Obstacles::ruptures()`), budget, puis chute
   et sommeil. Une pièce naît et avance au pas de la rupture.
 - **Appui** : un contact qui porte le corps pendant le dernier sous-pas (impulsion normale positive, normale à
-  60° au plus de la verticale). Un mur seul n'est pas un appui. Un corps qui pivote sur le sol pendant sa chute a
-  un appui : le budget peut l'endormir penché.
+  60° au plus de la verticale). Un mur seul n'est pas un appui. Le corps compte ses coins portés.
+- **Corps presque au repos (correction de Boss, 2026-12-19, après le premier code)** : un corps qui pivote sur un
+  coin a un appui ; l'endormir le fige penché, c'est un défaut visible. Le budget choisit donc seulement un corps
+  **presque au repos** : un appui, et 3 coins portés au moins, ou des vitesses sous les seuils du sommeil
+  (0,1 m/s et 0,2 rad/s). Sans un tel corps, la règle du débordement jusqu'à 2 × le budget s'applique. Le sommeil
+  normal ne change pas (2 s immobile avec un appui).
 - **Décor des corps** : le terrain (`Sol::lancer`), les plans de `decor`, et les objets cassables encore solides
   (intacts, socles hauts), fixes pour un corps. Une pièce ne touche pas le socle de son objet. 16 plans au plus par
   corps et par pas. Un coin à plus de 0,5 m derrière un plan ne le touche pas (le plan vaut près de l'obstacle).
@@ -488,10 +492,11 @@ complètent :
 | Essai | Résultat |
 |---|---|
 | Berline de 1 400 kg à 50 km/h contre le lampadaire d'essai | rupture au pas 2 ; le mât (1,4 × 7,7 × 0,3 m) dort au pas 121, couché, centre à 0,150 m, coin le plus bas à −0,2 mm |
-| « 600 pas deux fois » (rupture, chute, sommeil, seconde voiture, sommeil) | véhicule, table, corps et 600 publications identiques ; empreinte des corps `0x6863ffe0ff0c6686` les deux fois ; 2 sommeils, 1 réveil, premier sommeil au pas 84 |
+| « 600 pas deux fois » (rupture, chute, sommeil, seconde voiture, sommeil) | véhicule, table, corps et 600 publications identiques ; empreinte des corps `0x20eab44f57d4d5a6` les deux fois ; 2 sommeils, 1 réveil, premier sommeil au pas 84 |
 | Pièce endormie de 220,6 kg (maximum 882,4 N·s) heurtée à 36 km/h | la voiture passe de 9,256 à 8,621 m/s au pas du choc (perte 0,635 m/s ; maximum / masse = 0,630 m/s) ; la pièce se réveille, avance de 2,43 m, se rendort |
 | Budget à 2, 3 ruptures à 15 pas d'écart | au pas de la 3e rupture : 2 corps éveillés, 1 endormi (le plus ancien, posé au sol), 3 pièces sur 3 |
 | Budget à 2, 3 pièces lâchées de 30 m au même pas | 3 corps éveillés pendant toute la chute (premier appui au pas 73), 0 corps figé en l'air ; au sol, 1 corps endormi par le budget ; 3 pièces endormies à la fin |
+| Budget à 1, un mât qui pivote (1 coin porté, centre à 3,0 m) et une pièce en l'air | le mât reste libre 18 pas avec le budget dépassé (2 pour 1) ; le budget l'endort au pas 79, couché (centre sous 0,2 m) ; 0 corps figé en l'air |
 | Budget à 2, 5 pièces en l'air | borne dure (4) : 1 corps endormi en l'air et compté, 4 éveillés, 5 pièces sur 5 |
 | Corps sous le monde (pas de sol, plancher à −5 m) | posé au pas 41 à sa pose de naissance, 1 essai de place |
 | Même cas, place occupée | 61 essais (un par pas), puis posé quand même et compté |
@@ -578,6 +583,11 @@ Les étapes 1 à 7 n'ont pas besoin du rendu dans `mcf_destruction`.
 `mcf_ambiance/rendu`) : 7 Go de disque à froid, et un build tué par manque de mémoire le 19/12. Les étapes 2 et 8
 (changement dans `mcf_monde`) et l'étape 9 demandent donc un créneau. Les tests et le clippy de `mcf_destruction`
 seul restent légers : permis sans créneau, `-j 2`, aucun `cargo` ni `rustc` en cours, plus de 6 Go de mémoire libre.
+
+**Lot 2, priorité haute (décision de Boss, 2026-12-19, après l'étape 6)** : roues et caisse contre les débris. Au
+lot 1, une voiture passe à travers une pièce éveillée, et sur une pièce endormie plus basse que le bas de caisse
+sans effet. Un joueur le verra. À faire : contact des véhicules avec les pièces éveillées, et des roues avec les
+pièces basses.
 
 Hors du lot 1 : poubelle et banc (`mobile`), carrosserie, piéton qui pousse, balles, navigation, sauvegarde sur
 disque, graphe d'appuis, DLSS, essais à 20 clients et plus, assets finaux.
@@ -688,7 +698,7 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 | Niveau | Contenu |
 |---|---|
 | Fait | cartographie par lecture du code, chemin du lampadaire, écarts, plan, permissions, menaces |
-| Exécuté | lot 1, étapes 1 à 6 : 94 tests de `mcf_destruction` (27 fiche, 24 définition, 16 état, 12 obstacles, 15 corps), 89 tests de `mcf_vehicule`. Étape 2 : 12 tests `glb::` de `mcf_monde` et clippy de `mcf_monde`, exécutés le 2026-12-19. **Pas exécuté** : `mcf_destruction` compilée sans le rendu de Bevy depuis l'étape 5 (§ 11, pièges) |
+| Exécuté | lot 1, étapes 1 à 6 : 95 tests de `mcf_destruction` (27 fiche, 24 définition, 16 état, 12 obstacles, 16 corps), 89 tests de `mcf_vehicule`. Étape 2 : 12 tests `glb::` de `mcf_monde` et clippy de `mcf_monde`, exécutés le 2026-12-19. **Pas exécuté** : `mcf_destruction` compilée sans le rendu de Bevy depuis l'étape 5 (§ 11, pièges) |
 | Mesuré | étape 4 (`vehicule-collisions.md` § 10) : 1 400 kg à 50 km/h contre un poteau de 6 000 N·s → 32,43 km/h après le pas de la rupture (calcul du § 4.2 : 34,5 km/h, sans le frein moteur d'avant le choc). Étape 5 (§ 4.2, tableau) : les mêmes chiffres par le module `obstacles`, choc à cheval sur deux pas, table pleine. Étape 6 (§ 4.3, « Mesures de l'étape 6 ») : chute et sommeil du mât, pièce poussée, budget, corps perdu, sur un sol plan |
 | Théorique | tout le § 4 (architecture, calcul des 34,5 km/h, tailles de message), toutes les cibles du § 8 |
 | Non audité | dépôt du jeu (serveur réel, contrôleur du piéton, protocole), contenu des `.glb` de la bibliothèque, cache d'ombres de Bevy 0.20.1 |
@@ -816,19 +826,29 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   `identifiant_plan`), `Obstacles::ruptures()` et le `Placement` gardé par objet, `SolDestruction::avec_corps`.
   Choix et mesures au § 4.3 (« Précisions de l'étape 6 », « Mesures de l'étape 6 »), contrat mis à jour dans
   `objets-dynamiques.md` (§ 2, § 3, Q-E12, Q-E15). Preuves :
-  `cargo test -p mcf_destruction -p mcf_vehicule --lib -j 1` = 94 + 51 tests verts (15 tests de `corps`) ;
+  `cargo test -p mcf_destruction -p mcf_vehicule --lib -j 1` = 95 + 51 tests verts (16 tests de `corps`, correction de Boss comprise) ;
   `cargo test -p mcf_vehicule --lib --tests -j 1` = 89 tests verts, empreinte `0xfaad3498460f780b` inchangée ;
   `cargo fmt --check` ; `cargo clippy -p mcf_destruction -p mcf_vehicule --all-targets -j 1 -- -D warnings` sans
   avertissement. Critère du § 4.7 : « 600 pas deux fois » identique au bit près (véhicule, table, corps,
   publications) ; aucun corps éveillé au repos, pièce endormie posée sur le sol ; tests de Boss sur le budget (2 et
   3 ruptures ; 2 et 3 corps en chute ; borne dure) ; pièce endormie poussée par une voiture qui ne s'arrête pas
   net. Le calcul des corps a d'abord été vérifié par un prototype hors dépôt, puis par les tests.
-  **À dire à Boss** (constats, pas des blocages) : l'appui d'un corps qui pivote sur le sol compte comme un appui
-  (le budget peut l'endormir penché) ; le contact de la caisse avec une pièce couchée de 0,30 m dépend du tangage ;
-  la masse d'une pièce suit l'échelle de l'objet (× échelle³).
-- **Prochaine action** : étape 7 du § 4.7 (`reseau` : types, règles, file bornée), après l'accord de Boss sur
-  l'étape 6. Build moyen (lightyear) : demander le créneau. Pour le réseau, `corps` donne déjà
-  `Corps::poses_eveillees()` (poses des corps libres, triées) et la table donne les poses endormies.
+- **Retour de Boss sur l'étape 6 (2026-12-19)** : étape acceptée (`fe7a2eab7`, `3b04ac2a3`).
+  1. Corps endormi penché sur un pivot : **refusé**. Le budget choisit seulement un corps presque au repos (§ 4.3).
+     **Fait**, avec le test `budget_un_corps_qui_pivote_n_est_pas_endormi`.
+  2. La voiture passe à travers une pièce basse ou éveillée : accepté comme limite du lot 1. **À inscrire au plan
+     du lot 2, en priorité haute** (roues et caisse contre les débris) : écrit au § 4.7.
+  3. Masse × échelle³, corps contre objet cassable intact = fixe, pièce sous la caisse qui ne s'endort pas : validés.
+  4. Coût avec beaucoup de corps : à l'étape 10.
+  5. **Étape 7 accordée.** Écrire le plan au § 4.5, l'envoyer à Boss, puis coder sans attendre sa réponse si le plan
+     respecte ceci : le serveur seul décide (un client n'envoie jamais un dégât ni une rupture, seulement ses
+     entrées) ; messages bornés en taille et en nombre par tick ; un client qui demande un état complet est limité
+     en débit ; génération et révision comme à l'étape 3. Mêmes règles de build (`garde-fable.ps1`, `-j 1`,
+     prévenir Engine).
+- **Prochaine action** : étape 7 du § 4.7 (`reseau` : types, règles, file bornée), accordée par Boss. D'abord le
+  « Plan de l'étape 7 » au § 4.5, envoyé à Boss ; puis le code. Build moyen (lightyear) : prévenir Engine, et
+  mesurer avant ce que le build recompile (le garde-fou arrête si Bevy est recompilé). Pour le réseau, `corps`
+  donne déjà `Corps::poses_eveillees()` (poses des corps libres, triées) et la table donne les poses endormies.
 - **À placer dans une étape** (décision 6 de Boss) : déplacer la table des lampes de l'éditeur
   (`mcf_editor/src/conception/lampes.rs:50-102`) dans une crate partagée, puis allumer les lampadaires au runtime
   depuis la fiche (`McfBatiPlugin` ne pose aucune lampe).
