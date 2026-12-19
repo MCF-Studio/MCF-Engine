@@ -9,7 +9,8 @@
 //! de la brume volumétrique, à chaud ([`qualite::QualiteAmbiance`], lot 3e). Soleil vu par la caméra (disque
 //! atténué, halo, voile de jour pour les rayons) : [`soleil`].
 //!
-//! Fenêtres de bâtiment allumées la nuit (C-2026-12-19-E10, ville de nuit) : [`fenetres`].
+//! Fenêtres de bâtiment allumées la nuit (C-2026-12-19-E10, ville de nuit) : [`fenetres`]. Lueur de la ville
+//! au-dessus des quartiers éclairés (étape 2) : [`lueur`].
 //!
 //! Exposition adaptative bornée par volumes intérieurs (C-2026-12-18-E4) : [`exposition`].
 //!
@@ -30,6 +31,7 @@ pub mod cycle;
 pub mod exposition;
 pub mod fenetres;
 pub mod fichier;
+pub mod lueur;
 pub mod lumieres;
 pub mod particules;
 #[cfg(feature = "rendu")]
