@@ -123,6 +123,24 @@ Une vitrine est une pièce d'un bâtiment, pas un objet posé. Elle n'a pas de f
 - États : `Intact` (solide), `Ouvert` (pas de collision). Le serveur décide.
 - **Sans l'extra, la règle « vitres = murs » reste entière** : aucun modèle déjà livré ne change.
 
+Contrat codé à l'étape 8 du lot 1 (`mcf_monde::glb`, `mcf_destruction::vitrine` ; détail dans `destruction.md`
+§ 4.4) :
+
+- **Extra** : un objet JSON avec deux champs exacts, `materiau` (`"verre"`) et `seuil_rupture_ns` (nombre fini, de
+  100 à 200 000 N·s). Champ en plus, champ absent, autre type : le panneau est refusé.
+- **Collision du panneau** : les nœuds `-col` et les vitres placés **sous** le nœud du panneau. Leur boîte, mesurée
+  sur les axes du nœud, est la boîte du panneau. Un panneau sans `-col` ni vitre sous son nœud est refusé : son
+  maillage visuel seul ne suffit pas.
+- **Taille** : les deux grands côtés de 0,05 m à 6 m, épaisseur de 0,3 m au plus. Une vitre plane (épaisseur nulle)
+  reçoit une épaisseur de 0,02 m.
+- **Place dans l'arbre** : pas une porte animable, pas sous une porte, pas sous un autre panneau. Le modèle garde
+  au moins un `-col` fixe hors des panneaux (le cadre).
+- **Nombre** : 64 panneaux par modèle, 100 000 par monde. Les premiers du parcours sont gardés.
+- **Un panneau refusé reste un mur**, avec un avis (nœud, raison) : `Monde::panneaux_refuses()`.
+- **Option** : le monde liste les panneaux seulement avec `Options::panneaux_cassables` (faux par défaut). Le
+  serveur et les clients prennent la même valeur. Sans l'option, les panneaux sont des murs fixes.
+- **Pas de morceau** : le panneau ouvert disparaît. Les éclats sont un effet du client, sans collision.
+
 ## 3. Moteur
 
 - **Physique de corps rigides** pour ces objets : `avian3d` (MIT / Apache-2.0, conçu pour Bevy), sous réserve de

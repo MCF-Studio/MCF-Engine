@@ -48,6 +48,8 @@ pub struct NoeudFixture {
     pub echelle: [f32; 3],
     /// Maillage du nœud, s'il en a un.
     pub maillage: Option<MaillageFixture>,
+    /// `extras` glTF du nœud, s'il en a.
+    pub extras: Option<Value>,
 }
 
 /// Modèle d'essai : une liste de nœuds, écrite en `.glb` par [`ModeleFixture::glb`].
@@ -107,6 +109,7 @@ impl ModeleFixture {
             rotation: [0.0, 0.0, 0.0, 1.0],
             echelle: [1.0; 3],
             maillage,
+            extras: None,
         });
         self.noeuds.len() - 1
     }
@@ -156,6 +159,9 @@ impl ModeleFixture {
             });
             if !enfants.is_empty() {
                 objet["children"] = json!(enfants);
+            }
+            if let Some(extras) = &noeud.extras {
+                objet["extras"] = extras.clone();
             }
             if let Some(m) = &noeud.maillage {
                 let mut attributs = serde_json::Map::new();
@@ -226,6 +232,48 @@ impl ModeleFixture {
         }
         sortie
     }
+}
+
+/// Seuil de rupture des vitrines de la façade d'essai ([`facade`]), en N·s.
+pub const SEUIL_VITRINE_NS: f32 = 800.0;
+
+/// Façade d'essai d'un bâtiment, dans le plan z = 0, origine au pied et au milieu : 5 m de large, 3 m de haut, un
+/// cadre fixe et deux vitrines cassables (`objets-dynamiques.md` § 2, « Panneau cassable d'un bâtiment »).
+///
+/// ```text
+/// facade_fixture
+/// ├── pilier_gauche-col   x de −2,5 à −1,8 m
+/// ├── pilier_milieu-col   x de −0,2 à 0,2 m
+/// ├── pilier_droit-col    x de 1,8 à 2,5 m
+/// ├── linteau-col         y de 2,2 à 3 m, toute la largeur
+/// ├── VITRE_G             extra mcf_cassable ; 1,6 × 2,2 m, centre en x = −1
+/// │   └── VITRE_G-col
+/// └── VITRE_D             extra mcf_cassable ; 1,6 × 2,2 m, centre en x = 1
+///     └── VITRE_D-col
+/// ```
+///
+/// Le cadre a 0,2 m d'épaisseur, une vitrine 0,04 m. Seuil des vitrines : [`SEUIL_VITRINE_NS`].
+pub fn facade() -> ModeleFixture {
+    let mut m = ModeleFixture::default();
+    let racine = m.ajouter("facade_fixture", None, [0.0; 3], None);
+    let cadre = [
+        ("pilier_gauche-col", [-2.15, 1.5, 0.0], [0.35, 1.5, 0.1]),
+        ("pilier_milieu-col", [0.0, 1.5, 0.0], [0.2, 1.5, 0.1]),
+        ("pilier_droit-col", [2.15, 1.5, 0.0], [0.35, 1.5, 0.1]),
+        ("linteau-col", [0.0, 2.6, 0.0], [2.5, 0.4, 0.1]),
+    ];
+    for (nom, centre, demi) in cadre {
+        m.ajouter(nom, Some(racine), [0.0; 3], Some(boite(centre, demi)));
+    }
+    for (nom, x) in [("VITRE_G", -1.0), ("VITRE_D", 1.0)] {
+        let verre = boite([0.0; 3], [0.8, 1.1, 0.02]);
+        let vitre = m.ajouter(nom, Some(racine), [x, 1.1, 0.0], Some(verre.clone()));
+        m.noeuds[vitre].extras = Some(json!({
+            "mcf_cassable": { "materiau": "verre", "seuil_rupture_ns": SEUIL_VITRINE_NS },
+        }));
+        m.ajouter(&format!("{nom}-col"), Some(vitre), [0.0; 3], Some(verre));
+    }
+    m
 }
 
 /// Lampadaire d'essai, origine au pied, 8 m de haut, conforme au contrat (`objets-dynamiques.md` § 2) :

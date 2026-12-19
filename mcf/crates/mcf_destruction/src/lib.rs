@@ -16,6 +16,7 @@
 //! - [`corps`] : corps des pièces détachées ; chute, sommeil, budget, pièce endormie poussée par un véhicule ;
 //! - [`reseau`] : trames d'octets bornées entre le serveur et les clients, versions, zones d'intérêt, lecteur
 //!   strict (données **non fiables**) ; sans transport, le jeu porte les trames dans son protocole ;
+//! - [`vitrine`] : panneaux cassables des bâtiments ; identité, obstacle des véhicules, passage du piéton ;
 //! - le module `rendu` arrive avec son étape.
 
 pub mod corps;
@@ -25,6 +26,7 @@ pub mod fiche;
 pub mod fixture;
 pub mod obstacles;
 pub mod reseau;
+pub mod vitrine;
 
 pub use corps::{CompteursCorps, Corps, PasCorps, ReglagesCorps, identifiant_plan};
 
@@ -33,9 +35,11 @@ pub use definition::{
 };
 
 pub use etat::{
-    Cause, ErreurEtat, EtatMorceau, EtatObjet, Evenement, Fonction, Ligne, PoseMorceau, Publication, Rupture,
-    TableEtats, Version,
+    Cause, ErreurEtat, EtatMorceau, EtatObjet, Evenement, Fonction, Ligne, PIECE_PANNEAU, PoseMorceau,
+    Publication, Rupture, TableEtats, Version,
 };
+
+pub use vitrine::{ErreurVitrine, Panneau, Vitrines, id_panneau};
 
 pub use obstacles::{
     ErreurObstacle, Obstacles, Placement, ReglagesDestruction, RuptureDuPas, SolDestruction, avertissement,

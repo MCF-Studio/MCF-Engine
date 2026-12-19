@@ -45,7 +45,7 @@ use std::{cell::RefCell, collections::BTreeMap, fmt, mem, sync::Arc};
 
 use bevy::math::{Mat3, Quat, Vec3};
 use mcf_carte::Id;
-use mcf_monde::Obb;
+use mcf_monde::{Obb, PANNEAUX_PAR_MONDE_MAX};
 use mcf_vehicule::{AutreChoc, Boite, Contact, PlanDecor, Sol, Vehicule, plan_boite_contre_boite};
 use thiserror::Error;
 
@@ -92,7 +92,8 @@ pub struct ReglagesDestruction {
     pub cassables: bool,
     /// Objets `mobile` (après le lot 1 : pas encore lu).
     pub mobiles: bool,
-    /// Panneaux (après le lot 1 : pas encore lu).
+    /// Panneaux cassables des bâtiments (vitrines, module [`crate::vitrine`]). Coupé : un panneau intact est un
+    /// mur fixe ; un panneau déjà ouvert le reste.
     pub panneaux: bool,
 }
 
@@ -167,11 +168,12 @@ pub enum ErreurObstacle {
     TropDObjets(usize),
 }
 
-/// Objet `cassable` posé sur la carte.
+/// Objet `cassable` posé sur la carte, ou panneau cassable d'un bâtiment.
 #[derive(Debug, Clone)]
 struct Objet {
-    definition: Arc<Definition>,
-    /// Seuil de rupture de la fiche (N·s).
+    /// Définition de l'objet. `None` : panneau cassable ([`Obstacles::ajouter_panneau`]), sans pièce ni socle.
+    definition: Option<Arc<Definition>>,
+    /// Seuil de rupture (N·s) : celui de la fiche, ou celui du panneau. Infini : panneau refusé, il ne cède jamais.
     seuil_ns: f32,
     /// Boîte du `-col` de l'objet intact (monde).
     intacte: Obb,
@@ -245,6 +247,8 @@ pub struct Obstacles {
     cases: BTreeMap<(i32, i32), Vec<Id>>,
     /// Plus grand rayon d'un objet autour du centre de sa boîte (m). Il ne diminue pas.
     rayon_max_m: f64,
+    /// Nombre de panneaux cassables dans `objets`. Ils ne comptent pas dans [`OBJETS_MAX`].
+    panneaux: usize,
     episodes: BTreeMap<(u64, Id), Episode>,
     episodes_refuses: u64,
     anomalies: u64,
@@ -292,9 +296,19 @@ impl Obstacles {
 
     /// Définition, placement et rotation (unitaire, `f64`) de l'objet `id`.
     pub(crate) fn objet_place(&self, id: Id) -> Option<(&Arc<Definition>, &Placement, &[f64; 4])> {
-        self.objets
-            .get(&id)
-            .map(|o| (&o.definition, &o.placement, &o.rotation))
+        let objet = self.objets.get(&id)?;
+        let definition = objet.definition.as_ref()?;
+        Some((definition, &objet.placement, &objet.rotation))
+    }
+
+    /// L'objet peut-il céder ? Non si sa famille est coupée, ou si son seuil est infini (panneau refusé : mur).
+    fn peut_ceder(&self, objet: &Objet) -> bool {
+        let famille = if objet.definition.is_some() {
+            self.reglages.cassables
+        } else {
+            self.reglages.panneaux
+        };
+        famille && objet.seuil_ns.is_finite()
     }
 
     /// Nombre d'épisodes de choc en cours.
@@ -331,7 +345,7 @@ impl Obstacles {
         if self.objets.contains_key(&id) {
             return Err(ErreurObstacle::DejaConnu);
         }
-        if self.objets.len() >= OBJETS_MAX {
+        if self.objets.len() - self.panneaux >= OBJETS_MAX {
             return Err(ErreurObstacle::TropDObjets(OBJETS_MAX));
         }
         let intacte = placer(col, placement, &rotation)?;
@@ -352,7 +366,7 @@ impl Obstacles {
         self.objets.insert(
             id,
             Objet {
-                definition,
+                definition: Some(definition),
                 seuil_ns,
                 boite: boite_vehicule(&intacte),
                 socle_vehicules: socle
@@ -369,9 +383,64 @@ impl Obstacles {
         Ok(())
     }
 
+    /// Ajoute le panneau cassable `id` (vitrine d'un bâtiment), appelé par [`crate::vitrine::Vitrines`]. Sa boîte
+    /// `boite` (repère du monde) est un obstacle tant que le panneau est intact. Il n'a ni socle ni pièce : après
+    /// la rupture, plus aucun plan. `seuil_ns` infini : le panneau ne cède jamais (panneau refusé : il reste un
+    /// mur).
+    pub(crate) fn ajouter_panneau(
+        &mut self,
+        id: Id,
+        boite: &Obb,
+        seuil_ns: f32,
+    ) -> Result<(), ErreurObstacle> {
+        // Un nombre non fini rend chaque comparaison fausse : il est refusé aussi.
+        let finie = boite.centre.iter().all(|x| x.abs() <= MONDE_MAX_M)
+            && boite.axes.iter().flatten().all(|x| x.is_finite())
+            && boite.demi.iter().all(|x| *x > 0.0 && *x <= MONDE_MAX_M);
+        if !finie {
+            return Err(ErreurObstacle::PlacementRefuse("boîte du panneau"));
+        }
+        if seuil_ns.is_nan() || seuil_ns <= 0.0 {
+            return Err(ErreurObstacle::PlacementRefuse("seuil du panneau"));
+        }
+        if self.objets.contains_key(&id) {
+            return Err(ErreurObstacle::DejaConnu);
+        }
+        // Les panneaux ont leur plafond : un panneau n'est jamais refusé parce que la carte a beaucoup d'objets.
+        if self.panneaux >= PANNEAUX_PAR_MONDE_MAX {
+            return Err(ErreurObstacle::TropDObjets(PANNEAUX_PAR_MONDE_MAX));
+        }
+        self.panneaux += 1;
+        let case = case_de(boite.centre[0], boite.centre[2]);
+        let liste = self.cases.entry(case).or_default();
+        if let Err(place) = liste.binary_search(&id) {
+            liste.insert(place, id);
+        }
+        self.rayon_max_m = self.rayon_max_m.max(rayon(boite));
+        self.objets.insert(
+            id,
+            Objet {
+                definition: None,
+                seuil_ns,
+                boite: boite_vehicule(boite),
+                socle_vehicules: None,
+                intacte: *boite,
+                socle: None,
+                case,
+                placement: Placement::a(boite.centre),
+                rotation: [0.0, 0.0, 0.0, 1.0],
+            },
+        );
+        Ok(())
+    }
+
     /// Retire l'objet `id` (chunk déchargé). Rend `false` si l'objet n'est pas connu. La ligne de l'objet dans la
-    /// table ne change pas.
+    /// table ne change pas. Un panneau cassable ne se retire pas (`false`) : ses maillages ne sont plus dans les
+    /// murs du monde, son retrait ferait un trou.
     pub fn retirer(&mut self, id: Id) -> bool {
+        if self.objets.get(&id).is_none_or(|o| o.definition.is_none()) {
+            return false;
+        }
         let Some(objet) = self.objets.remove(&id) else {
             return false;
         };
@@ -406,7 +475,7 @@ impl Obstacles {
     /// Un véhicule absent de `vehicules` perd ses épisodes de choc.
     pub fn apres_pas(&mut self, tick: u64, vehicules: &[(u64, &Vehicule)], table: &mut TableEtats) -> u32 {
         self.ruptures.clear();
-        if !self.reglages.cassables {
+        if !self.reglages.cassables && !self.reglages.panneaux {
             self.episodes.clear();
             return 0;
         }
@@ -435,6 +504,10 @@ impl Obstacles {
                 let Some(objet) = self.objets.get(&id) else {
                     continue;
                 };
+                // Famille coupée, ou panneau refusé : l'objet est fixe, son choc n'ouvre aucun épisode.
+                if !self.peut_ceder(objet) {
+                    continue;
+                }
                 // Objet déjà cassé : le choc est celui de son socle. Impulsion non finie : refusée.
                 if table.etat(id) == EtatObjet::Casse
                     || !choc.impulsion_ns.is_finite()
@@ -512,7 +585,12 @@ impl Obstacles {
                 boite_avant: objet.intacte,
                 boite_apres: objet.socle,
             };
-            if table.casser(c.objet, &objet.definition, &rupture).is_ok() {
+            let resultat = match &objet.definition {
+                Some(definition) => table.casser(c.objet, definition, &rupture),
+                // Panneau : une seule pièce, retirée au même pas. Aucun corps ne naît (`objet_place` rend `None`).
+                None => table.ouvrir_panneau(c.objet, objet.seuil_ns, &rupture),
+            };
+            if resultat.is_ok() {
                 ruptures += 1;
                 self.ruptures.push(RuptureDuPas {
                     objet: c.objet,
@@ -643,8 +721,8 @@ impl<'a> SolDestruction<'a> {
                 None => self.sol.impulsion_max_ns(plan),
             };
         };
-        // Famille coupée : objet fixe. Objet cassé : le plan est celui du socle, fixe.
-        if !self.obstacles.reglages.cassables || self.table.etat(id) == EtatObjet::Casse {
+        // Famille coupée ou panneau refusé : objet fixe. Objet cassé : le plan est celui du socle, fixe.
+        if !self.obstacles.peut_ceder(objet) || self.table.etat(id) == EtatObjet::Casse {
             return f32::INFINITY;
         }
         // Réserve : un objet de plus que les places de la table reste fixe pendant ce pas.

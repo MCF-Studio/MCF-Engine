@@ -533,9 +533,10 @@ l'avis d'Engine et de Game. Sans accord, le lot 1 livre le lampadaire seul et la
 
 Accord donné par Boss le 2026-12-19 (§ 7.1, décision 1).
 
-#### Plan de l'étape 8 (2026-12-19, à valider par Boss avant le code)
+#### Plan de l'étape 8 (2026-12-19, validé par Boss, voie A)
 
-Rien de ce plan n'est codé. Rien n'est mesuré.
+Ce plan est codé (2026-12-19). Les écarts avec le plan et les mesures sont dans « Précisions de l'étape 8 » et
+« Mesures de l'étape 8 », plus bas.
 
 **Règles.**
 
@@ -613,6 +614,87 @@ mesurés. Fixture : un `.glb` de façade généré par le code (cadre fixe, 2 pa
 
 **Pas dans cette étape.** Rendu du panneau masqué et éclats (étape 9), état « fissuré », balles, piéton qui
 casse, verre d'un véhicule.
+
+#### Précisions de l'étape 8 (codée le 2026-12-19)
+
+**8a, `mcf_monde`** (`glb.rs`, `panneaux.rs`, `modeles.rs`, `collisions.rs`, `monde.rs`) :
+
+- **API.** `glb::PanneauGlb` (nœud, indice, centre, axes, demi-côtés, seuil, rangs de ses maillages dans `cols`) et
+  `PanneauGlb::boite()`. Champ `panneaux` dans `ModeleGlb`. `glb::lire_modele_panneaux` rend le modèle et les avis de
+  refus ; `glb::lire_modele` ne change pas et laisse `panneaux` vide. `Options::panneaux_cassables` (faux par
+  défaut). `PanneauCollision` (bâtiment, indice du nœud, nom du nœud, boîte du monde, seuil) avec
+  `PanneauCollision::nouveau`. `Monde::panneaux()`, trié par (bâtiment, indice du nœud). `Monde::panneaux_refuses()`.
+- **Boîte du panneau : écart avec le plan.** Le plan disait « les `-col` sous le nœud, sinon ses maillages
+  visuels ». Le code prend seulement les maillages déjà dans `cols` : les `-col` fixes et les vitres (règle
+  « vitres = murs ») placés sous le nœud. Aucune lecture en plus dans le fichier. Un panneau sans `-col` ni vitre
+  sous son nœud est refusé (« aucun -col fixe ni vitre ») : il reste ce qu'il était.
+- Le panneau prend **tous** les `-col` fixes et toutes les vitres sous son nœud. Sinon une vitre resterait un mur
+  dans l'ouverture.
+- **Taille.** Les deux grands côtés dans [0,05 ; 6] m. Épaisseur de 0,3 m au plus. Une vitre plane a une épaisseur
+  nulle : le code la porte à 0,02 m (`EPAISSEUR_PANNEAU_MIN_M`). Le plan disait « aucun côté nul » : l'épaisseur
+  nulle est donc acceptée et corrigée, pas refusée. **À confirmer par Boss.**
+- **Refus par la place** : nœud qui est une porte animable, nœud sous une porte, nœud sous un autre panneau, repère
+  dégénéré, modèle sans aucun `-col` fixe hors des panneaux (le bâtiment serait un bloc plein).
+- **Avis de refus : écart avec le plan.** Un seul champ est permis dans `ModeleGlb`. Les avis ne sont donc pas dans
+  le modèle : `lire_modele_panneaux` les rend à part, `Monde::panneaux_refuses()` les donne. 32 avis par modèle
+  puis une ligne de total ; 256 par monde. Forme : `panneau cassable refusé, nœud « VITRE » (nodes[5]) : <raison> ;
+  il reste un mur`.
+- **Plafonds** : 64 panneaux par modèle, 100 000 par monde. Les premiers du parcours sont gardés, les autres
+  restent des murs.
+- **Option fausse** : l'ancien chemin de lecture, aucun panneau, les mêmes `cols`, le même index (test au bit près).
+  Option vraie : les maillages des panneaux gardés sortent de l'index fixe. L'appelant tient alors l'état : sans
+  `mcf_destruction::vitrine`, il y a un trou. Le serveur et les clients prennent la même valeur.
+
+**8b, `mcf_destruction`** (`vitrine.rs`, `etat.rs`, `obstacles.rs`, `fixture.rs`) :
+
+- **API.** `id_panneau(batiment, indice_noeud)`. `Vitrines` : `ajouter_monde(monde.panneaux(), &mut obstacles,
+  pris)`, `ajouter`, `solide`, `panneaux_solides_dans(table, boite, sortie)`, `capsule(table, a, b, rayon)`.
+  `TableEtats::ouvrir_panneau(id, seuil, rupture)` et la constante `PIECE_PANNEAU` (1).
+  `ReglagesDestruction::panneaux` est maintenant lu.
+- **Table.** `ouvrir_panneau` partage le code de `casser` : mêmes contrôles (seuil, table pleine, publication
+  pleine), une ligne à une pièce `Retire`, sans socle ni lampe. Événements : `ObjetCasse`, `CollisionChangee`
+  (boîte d'après : aucune). `remettre` ne change pas.
+- **Véhicules.** `Vitrines::ajouter` donne le panneau à `Obstacles` : même épisode de choc, même réserve de places,
+  rupture au même pas. Un panneau n'a pas de définition : aucun corps ne naît (`Corps` l'ignore). Les panneaux ont
+  leur plafond dans `Obstacles` (100 000) : ils ne comptent pas dans les 200 000 objets cassables.
+  `Obstacles::retirer` refuse un panneau (son retrait ferait un trou).
+- **Famille coupée** (`reglages.panneaux = false`) : un panneau intact est un mur fixe. Un panneau déjà ouvert reste
+  ouvert.
+- **Un panneau refusé reste un mur.** Seuil hors bornes, empreinte nulle, empreinte déjà prise (`pris`, objet
+  cassable, autre panneau) : `Vitrines` garde le panneau comme mur fixe. Il a un autre identifiant de plan
+  (empreinte avec un sel), un seuil infini, et il n'entre jamais dans la table. Il bloque les piétons et les
+  véhicules. Deux refus ne posent rien : boîte non finie, et plus de 100 000 panneaux. Un monde ne produit ni l'un
+  ni l'autre.
+- **Ordre d'appel** : ajouter les objets cassables à `Obstacles` **avant** les panneaux. `pris(id)` répond pour les
+  autres éléments de la carte.
+- **Piéton.** `capsule` rend le contact le plus profond avec les panneaux solides. À profondeur égale : le plus
+  petit identifiant. La recherche passe par une grille de cases, comme `Obstacles`.
+- **Fixture** : `fixture::facade()`, 5 × 3 m, cadre de 4 `-col` fixes, 2 vitrines de 1,6 × 2,2 × 0,04 m,
+  seuil de 800 N·s (`SEUIL_VITRINE_NS`). `NoeudFixture` a un champ `extras`.
+- **Limites.** Le chemin d'un piéton de bout en bout (contrôleur du jeu) n'est pas essayé : le test déplace une
+  capsule pas à pas. Aucun retrait d'un panneau (monde déchargé) : un `Vitrines` vit autant que son monde.
+  Le seuil de 800 N·s de la fixture est une valeur d'essai, pas une valeur de contenu.
+- **À faire par Game** : appeler `Vitrines::capsule` dans le déplacement du piéton, au serveur, et composer ce
+  contact avec celui du monde ; donner `Options::panneaux_cassables` avec la même valeur au serveur et aux clients ;
+  refuser la remise (`remettre`) si un joueur ou un véhicule est dans l'ouverture.
+
+#### Mesures de l'étape 8 (2026-12-19, tests, en mémoire)
+
+| Scénario | Résultat brut |
+|---|---|
+| Piéton (capsule de 0,3 m de rayon, 1,8 m), panneaux intacts | bloqué à z = 0,30 m de l'axe de la façade, par le panneau gauche, puis par le droit |
+| Piéton, panneau gauche ouvert | il passe à gauche (61 positions de z = 1,5 à −1,5 m, aucun contact) ; bloqué à droite par le panneau voisin ; bloqué au milieu par le cadre |
+| Remise, piéton dans l'ouverture | refusée (`PlaceOccupee`) ; piéton parti : acceptée, le panneau bloque de nouveau |
+| 1 400 kg à 30 km/h contre 800 N·s | ouvert au pas 3 ; vitesse avant le premier pas de choc 7,638 m/s, après la rupture 7,070 m/s (25,45 km/h) ; perte de l'épisode 0,568 m/s (seuil / masse = 0,571) |
+| 1 400 kg à 10 km/h contre 20 000 N·s | intact ; après 60 pas : 0,001 m/s, avant de la caisse à 0,000 m de la face |
+| Famille coupée, 1 400 kg à 30 km/h contre 800 N·s | intact ; avant de la caisse à 0,012 m de la face |
+| Réseau, tick de la rupture, client proche | 34 octets fiables, 0 octet de pose, 33 octets d'effets |
+| Réseau, client à 600 m | 24 octets fiables (résumé « retiré »), reçus au tick de la rupture |
+| Réseau, joueur tardif (100 ticks après) | 40 octets fiables au premier tick, état complet reçu à ce tick |
+| `.glb` de façade, option fausse et option vraie (`mcf_monde`) | option fausse : mêmes triangles au bit près que le modèle sans extra ; option vraie : 1 panneau, 2 triangles de moins dans l'index, 1 refus (« bois ») gardé comme mur |
+
+Les 7,638 m/s avant le choc viennent du frein moteur sans commande (départ à 8,333 m/s), comme à l'étape 4.
+Pas mesuré : coût CPU de `capsule` avec beaucoup de panneaux, vrai transport, contrôleur de piéton du jeu.
 
 ### 4.5 Réseau
 
@@ -844,6 +926,14 @@ sont codés. Ils changent le format du plan : dans les trames du plan plus haut,
   Les états sont plus gros de 6 octets : une inondation de 500 ruptures passe de 10 737 à 13 737 octets fiables.
 - **Limite** : si la trame fiable d'un client a plus de 45 535 ruptures de retard, une pose peut bouger un instant
   la pièce d'un autre objet chez ce client. Le serveur n'est pas touché, et l'état suivant corrige. Non essayé.
+- **Correctif après la relecture d'Engine (2026-12-19).** Un nom repris par un autre objet : la ligne de l'ancien
+  objet perd son nom chez le client (`Recepteur::nommer`). Sans ce correctif, une pose du nouvel objet pouvait
+  être lue avec deux lignes du même nom. Test : `nom_court_repris_par_un_autre_objet`.
+- **Limite qui reste** (vue avec Engine, risque très faible) : un nom passe de l'objet A à l'objet B. La trame des
+  poses n'est pas fiable : une pose de B peut arriver **avant** l'état de B. Le client a encore le nom chez A : la
+  pose bouge un instant une pièce de A, si elle a le même numéro. L'état de B, puis l'état suivant de A, corrigent.
+  Le serveur n'est pas touché. Il faut au moins 45 535 ruptures entre les deux usages du nom. Parade possible, non
+  codée : un octet de génération du nom dans chaque pose (16 octets au lieu de 15). **Décision à prendre par Boss.**
 - Levier **non codé**, en attente de l'essai avec un vrai transport (étape 10) : poses un tick sur deux.
 - Version du protocole : toujours 1. Le premier format n'a servi à aucun client.
 
@@ -869,7 +959,7 @@ sont codés. Ils changent le format du plan : dans les trames du plan plus haut,
 | 5 | `obstacles` + rupture du lampadaire | la voiture ne s'arrête pas ; le `-col` sort au même pas ; pas de double collider | léger |
 | 6 | `corps` : chute, sommeil, budget, morceau poussé | 600 pas deux fois : états identiques bit à bit ; aucun corps éveillé au repos | léger |
 | 7 | `reseau` : trames d'octets, règles, file bornée, résumé lointain | 2 clients + reconnexion + joueur tardif en mémoire ; octets par message mesurés | léger (sans lightyear, § 4.5) |
-| 8 | Vitrine (si E6 accordé) | capsule : passe par l'ouvert, bloquée par l'intact | **lourd** (`mcf_monde`) : créneau de Boss |
+| 8 | Vitrine (E6 accordé) : 8a `mcf_monde`, 8b `mcf_destruction` (**fait**, § 4.4) | capsule : passe par l'ouvert, bloquée par l'intact et par le voisin | **lourd** (`mcf_monde`) : créneau de Boss |
 | 9 | `rendu` + `demo_destruction` | captures réelles (skill `mcf-essai-ecran`), coût CPU et GPU avant / après | **lourd** (rendu Bevy) : créneau de Boss |
 | 10 | Mesures brutes, mise à jour de ce document et de `objets-dynamiques.md`, PR | commandes de reproduction, résultats, limites | — |
 
@@ -1000,8 +1090,8 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 | Niveau | Contenu |
 |---|---|
 | Fait | cartographie par lecture du code, chemin du lampadaire, écarts, plan, permissions, menaces |
-| Exécuté | lot 1, étapes 1 à 7 : 114 tests de `mcf_destruction` (27 fiche, 24 définition, 16 état, 12 obstacles, 16 corps, 19 réseau), 89 tests de `mcf_vehicule` (51 avec `--lib`). Étape 2 : 12 tests `glb::` de `mcf_monde` et clippy de `mcf_monde`, exécutés le 2026-12-19. **Pas exécuté** : `mcf_destruction` compilée sans le rendu de Bevy depuis l'étape 5 (§ 11, pièges) |
-| Mesuré | étape 4 (`vehicule-collisions.md` § 10) : 1 400 kg à 50 km/h contre un poteau de 6 000 N·s → 32,43 km/h après le pas de la rupture (calcul du § 4.2 : 34,5 km/h, sans le frein moteur d'avant le choc). Étape 5 (§ 4.2, tableau) : les mêmes chiffres par le module `obstacles`, choc à cheval sur deux pas, table pleine. Étape 6 (§ 4.3, « Mesures de l'étape 6 ») : chute et sommeil du mât, pièce poussée, budget, corps perdu, sur un sol plan. Étape 7 (§ 4.5, « Mesures de l'étape 7 ») : octets par message et par scénario, quantification, 100 000 trames hostiles ; en mémoire, sans transport |
+| Exécuté | lot 1, étapes 1 à 8 : 122 tests de `mcf_destruction` (27 fiche, 24 définition, 16 état, 12 obstacles, 16 corps, 20 réseau, 7 vitrine), 89 tests de `mcf_vehicule` (51 avec `--lib`). Étape 2 : 12 tests `glb::` de `mcf_monde` et clippy de `mcf_monde`. Étape 8 : 134 tests de `mcf_monde --lib` (7 de plus pour les panneaux, 7 ignorés comme avant) et clippy de `mcf_monde`, exécutés le 2026-12-19. **Pas exécuté** : `mcf_destruction` compilée sans le rendu de Bevy depuis l'étape 5 (§ 11, pièges) |
+| Mesuré | étape 4 (`vehicule-collisions.md` § 10) : 1 400 kg à 50 km/h contre un poteau de 6 000 N·s → 32,43 km/h après le pas de la rupture (calcul du § 4.2 : 34,5 km/h, sans le frein moteur d'avant le choc). Étape 5 (§ 4.2, tableau) : les mêmes chiffres par le module `obstacles`, choc à cheval sur deux pas, table pleine. Étape 6 (§ 4.3, « Mesures de l'étape 6 ») : chute et sommeil du mât, pièce poussée, budget, corps perdu, sur un sol plan. Étape 7 (§ 4.5, « Mesures de l'étape 7 ») : octets par message et par scénario, quantification, 100 000 trames hostiles ; en mémoire, sans transport. Étape 8 (§ 4.4, « Mesures de l'étape 8 ») : capsule de piéton, voiture au-dessus et au-dessous du seuil, octets du réseau pour une vitrine |
 | Théorique | le § 4 non couvert par une mesure (architecture, calcul des 34,5 km/h), les cibles du § 8 sans mention « mesuré » |
 | Non audité | dépôt du jeu (serveur réel, contrôleur du piéton, protocole), contenu des `.glb` de la bibliothèque, cache d'ombres de Bevy 0.20.1 |
 
@@ -1170,9 +1260,22 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   seulement si l'option est vraie ; sinon les maillages restent dans `cols`. `From<Vec<MaillageCol>>` et le
   `Ok(ModeleGlb { … })` de `lire_modele` sont à mettre à jour. Test demandé par Engine : même `.glb`, option
   fausse = aucun panneau et mêmes `cols` qu'avant ; option vraie = panneaux remplis.
-- **Prochaine action** : coder l'étape 8. Le build de `mcf_monde` est **lourd** : attendre le créneau de Boss
-  (il le donne quand Engine a fini sa planche de la lueur). Sans créneau : écrire le code et la fixture, ne rien
-  compiler de `mcf_monde`.
+- **Étape 8 faite** (2026-12-19), trois commits : correctif de `reseau.rs` (relecture d'Engine, `Recepteur::nommer`),
+  8a `mcf_monde` (à relire par Engine), 8b `mcf_destruction` (module `vitrine`). Choix, écarts avec le plan et
+  mesures au § 4.4 (« Précisions de l'étape 8 », « Mesures de l'étape 8 »), contrat dans `objets-dynamiques.md`
+  § 2. Preuves, par `garde-fable.ps1`, `-j 1` :
+  `cargo test -p mcf_monde --lib -j 1` = 134 tests verts, 7 ignorés (7 tests neufs pour les panneaux) ;
+  `cargo clippy -p mcf_monde --all-targets -j 1 -- -D warnings` sans avertissement ;
+  `cargo test -p mcf_destruction -p mcf_vehicule --lib -j 1` = 122 + 51 tests verts (7 tests de `vitrine`, 1 test
+  de plus dans `reseau`) ; `cargo clippy -p mcf_destruction -p mcf_vehicule --all-targets -j 1 -- -D warnings` sans
+  avertissement ; `cargo fmt --check`. Bevy « Fresh » dans les quatre builds. Critère du § 4.7 : la capsule passe
+  par le panneau ouvert, elle est bloquée par le panneau intact et par le voisin.
+  **À confirmer par Boss** : (1) boîte du panneau depuis les `-col` et les vitres seulement, pas depuis un
+  maillage visuel ; (2) épaisseur nulle portée à 0,02 m au lieu d'un refus ; (3) avis de refus hors de `ModeleGlb`
+  (`Monde::panneaux_refuses()`) ; (4) octet de génération par pose pour les noms courts (§ 4.5, « Limite qui
+  reste »). **À relire par Engine** : le commit 8a. **À faire par Game** : § 4.4, fin des précisions.
+- **Prochaine action** : attendre le retour de Boss sur l'étape 8, puis l'étape 9 (`rendu` + `demo_destruction`).
+  L'étape 9 est un build **lourd** (rendu de Bevy) : écrire son plan, l'envoyer à Boss, attendre son créneau.
 - **À placer dans une étape** (décision 6 de Boss) : déplacer la table des lampes de l'éditeur
   (`mcf_editor/src/conception/lampes.rs:50-102`) dans une crate partagée, puis allumer les lampadaires au runtime
   depuis la fiche (`McfBatiPlugin` ne pose aucune lampe).

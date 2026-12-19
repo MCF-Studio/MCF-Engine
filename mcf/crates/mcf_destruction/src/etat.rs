@@ -42,6 +42,8 @@ pub const LIGNES_MAX: usize = 20_000;
 pub const EVENEMENTS_MAX: usize = 4_096;
 /// Numéro de la pièce d'un objet `cassable` sans morceau : l'objet part entier.
 pub const PIECE_ENTIERE: u8 = 0;
+/// Numéro de la seule pièce d'un panneau cassable (vitrine d'un bâtiment, [`TableEtats::ouvrir_panneau`]).
+pub const PIECE_PANNEAU: u8 = 1;
 
 /// Événements d'une rupture, ou d'une remise, au plus.
 const EVENEMENTS_PAR_TRANSITION: usize = 3;
@@ -471,6 +473,48 @@ impl TableEtats {
         let Some(seuil_ns) = definition.fiche.seuil_rupture_ns() else {
             return Err(ErreurEtat::PasCassable(definition.classe()));
         };
+        let morceaux = || {
+            if definition.morceaux.is_empty() {
+                BTreeMap::from([(PIECE_ENTIERE, EtatMorceau::Libre)])
+            } else {
+                definition
+                    .morceaux
+                    .iter()
+                    .map(|m| (m.numero, EtatMorceau::Libre))
+                    .collect()
+            }
+        };
+        self.naitre(id, seuil_ns, rupture, morceaux, !definition.lumieres.is_empty())
+    }
+
+    /// Ouvre le panneau cassable `id` (vitrine d'un bâtiment, module [`crate::vitrine`]) : transition
+    /// `Intact → Casse`. Rend la version de la ligne née. `seuil_ns` : seuil de rupture du panneau (N·s).
+    ///
+    /// Un panneau est un objet à une seule pièce, [`PIECE_PANNEAU`], retirée du monde dès la rupture : aucun corps
+    /// ne naît. Écrit `ObjetCasse` puis `CollisionChangee`. Mêmes refus et mêmes bornes que
+    /// [`TableEtats::casser`] ; le panneau revient par [`TableEtats::remettre`].
+    pub fn ouvrir_panneau(
+        &mut self,
+        id: Id,
+        seuil_ns: f32,
+        rupture: &Rupture,
+    ) -> Result<Version, ErreurEtat> {
+        if !seuil_ns.is_finite() {
+            return Err(ErreurEtat::ValeurRefusee("seuil du panneau"));
+        }
+        let morceaux = || BTreeMap::from([(PIECE_PANNEAU, EtatMorceau::Retire)]);
+        self.naitre(id, seuil_ns, rupture, morceaux, false)
+    }
+
+    /// Fait naître la ligne de l'objet `id` : contrôles communs d'une rupture, événements, objet modifié.
+    fn naitre(
+        &mut self,
+        id: Id,
+        seuil_ns: f32,
+        rupture: &Rupture,
+        morceaux: impl FnOnce() -> BTreeMap<u8, EtatMorceau>,
+        lumiere: bool,
+    ) -> Result<Version, ErreurEtat> {
         rupture.verifier()?;
         if self.lignes.contains_key(&id) {
             return Err(ErreurEtat::DejaCasse);
@@ -490,23 +534,14 @@ impl TableEtats {
             return Err(ErreurEtat::PublicationPleine);
         }
 
-        let morceaux: BTreeMap<u8, EtatMorceau> = if definition.morceaux.is_empty() {
-            BTreeMap::from([(PIECE_ENTIERE, EtatMorceau::Libre)])
-        } else {
-            definition
-                .morceaux
-                .iter()
-                .map(|m| (m.numero, EtatMorceau::Libre))
-                .collect()
-        };
         let ligne = Ligne {
             generation: self.generation,
             revision: 1,
             tick_rupture: rupture.tick,
             boite_intacte: rupture.boite_avant,
             boite_cassee: rupture.boite_apres,
-            lumiere: !definition.lumieres.is_empty(),
-            morceaux,
+            lumiere,
+            morceaux: morceaux(),
         };
         let version = ligne.version();
         self.evenements.push(Evenement::ObjetCasse {
