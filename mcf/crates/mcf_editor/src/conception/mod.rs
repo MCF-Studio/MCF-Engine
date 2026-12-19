@@ -22,6 +22,7 @@ pub use pilotage::declarer_source as declarer_source_aeronef;
 mod copier;
 mod decor;
 mod depart;
+mod discord;
 #[cfg(feature = "remote")]
 mod distant;
 mod fichiers;
@@ -784,6 +785,8 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
     ))
     .add_plugins((nature::NaturePlugin, nature_flux::NatureFluxPlugin))
     .add_plugins(sons::SonsPlugin)
+    // Discord Rich Presence (E6 point 6), éteint sans identifiant d'application.
+    .add_plugins(discord::DiscordPlugin)
     // Mipmaps des textures des modèles posés (bâtiments, décor) : sans elles, moiré au loin (E-41 c, même plugin que
     // le jeu).
     .insert_resource(mcf_monde::rendu::DossiersModeles(vec![

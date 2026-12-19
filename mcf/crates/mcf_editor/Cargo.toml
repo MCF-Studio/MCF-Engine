@@ -14,9 +14,9 @@ mesures = []
 dev = ["bevy/dynamic_linking", "bevy/file_watcher"]
 # Pilotage par l'IA (pont MCP `mcf_mcp`, spec docs/SPEC_MCP_LSP_MOTEUR.md) : outil de développement, jamais dans un
 # build distribué. Actif seulement avec l'option `--remote` au lancement.
-remote = ["dep:getrandom", "dep:mcf_bench", "dep:png", "dep:serde", "dep:serde_json"]
+remote = ["dep:getrandom", "dep:mcf_bench", "dep:png", "dep:serde"]
 # Trajet de mesure (`MCF_TRAJET`, streaming du bâti, E3) : outil d'essai, jamais dans un build distribué.
-trajet = ["dep:mcf_bench", "dep:serde", "dep:serde_json"]
+trajet = ["dep:mcf_bench", "dep:serde"]
 # Profilage (docs/profiling.md de Bevy) : chaque système, chaque étape du rendu, mesurés image par image.
 # - `profil` : en direct dans Tracy (application Tracy de la version qui correspond à tracy-client, voir mcf/README.md).
 # - `profil-fichier` : trace écrite dans `trace-<horodatage>.json`, à ouvrir dans https://ui.perfetto.dev (rien à installer).
@@ -55,7 +55,8 @@ png = { version = "0.18", optional = true }
 image = { version = "0.25", default-features = false, features = ["png"] }
 rfd.workspace = true
 serde = { workspace = true, optional = true }
-serde_json = { workspace = true, optional = true }
+# Discord Rich Presence (E6 point 6) et pont distant.
+serde_json = { workspace = true }
 winit.workspace = true
 
 [lints]

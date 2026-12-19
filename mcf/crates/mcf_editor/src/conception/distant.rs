@@ -347,6 +347,12 @@ fn selection_json(s: &Selection) -> Value {
             "ids": ids.iter().take(50).map(Id::to_string).collect::<Vec<_>>(),
             "nombre": ids.len(),
         }),
+        // Arbre ou buisson de la nature (E6 point 3) : position au pied, en mètres.
+        Selection::Plante(v) => json!({
+            "type": "plante",
+            "x": f64::from(v.plante.x_cm) / 100.0,
+            "z": f64::from(v.plante.z_cm) / 100.0,
+        }),
     }
 }
 
