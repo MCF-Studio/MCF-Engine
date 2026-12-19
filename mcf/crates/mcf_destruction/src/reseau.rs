@@ -952,7 +952,8 @@ pub struct Recepteur {
     zone: Option<(Cellule, u8)>,
     lignes: BTreeMap<Id, LigneClient>,
     /// Objet de chaque nom court reçu. Une entrée peut être périmée : la ligne garde son nom, et les deux
-    /// doivent s'accorder ([`Recepteur::appliquer_pose`]). 65 535 entrées au plus (taille du nom).
+    /// doivent s'accorder ([`Recepteur::appliquer_pose`]). Une entrée n'est jamais retirée : la table est bornée
+    /// par la taille du nom, 65 535 entrées au plus. Un nom mène à une seule ligne ([`Recepteur::nommer`]).
     noms: BTreeMap<u16, Id>,
     /// Marques des objets remis : génération de la table à la remise, cellule.
     intacts: BTreeMap<Id, (u16, Cellule)>,
@@ -1228,7 +1229,7 @@ impl Recepteur {
                     if ligne.nom != etat.nom && !tick_plus_recent(ligne.tick_etat, tick) {
                         ligne.nom = etat.nom;
                         if let Some(nom) = etat.nom {
-                            self.noms.insert(nom, etat.id);
+                            self.nommer(nom, etat.id);
                         }
                     }
                 }
@@ -1298,10 +1299,23 @@ impl Recepteur {
             },
         );
         if let Some(nom) = etat.nom {
-            self.noms.insert(nom, etat.id);
+            self.nommer(nom, etat.id);
         }
         self.noter(etat.id);
         true
+    }
+
+    /// Donne le nom court `nom` à l'objet `id`. Si une autre ligne porte encore ce nom, elle le perd : le serveur
+    /// a repris le nom pour un autre objet, et un nom mène à une seule ligne. Cette ligne reprend un nom avec son
+    /// prochain état complet.
+    fn nommer(&mut self, nom: u16, id: Id) {
+        if let Some(ancien) = self.noms.insert(nom, id)
+            && ancien != id
+            && let Some(ligne) = self.lignes.get_mut(&ancien)
+            && ligne.nom == Some(nom)
+        {
+            ligne.nom = None;
+        }
     }
 
     /// Applique le résumé d'un objet cassé de la zone du résumé. `false` : ignoré.
@@ -3607,6 +3621,37 @@ mod tests {
         let trames = banc.trames_de(1);
         assert_eq!(r.recevoir(&trames.poses).unwrap().appliques, 1);
         assert!(poses_proches(&r.pose(Id(42), MAT).unwrap(), &vol));
+    }
+
+    #[test]
+    fn nom_court_repris_par_un_autre_objet() {
+        let mut banc = Banc::new();
+        let mut r = Recepteur::new();
+        banc.client(1, 10.0, 10.0);
+        banc.casser(42, 20.0, 20.0);
+        banc.pas(&[], &mut [(1, &mut r)]);
+        let nom = r.ligne(Id(42)).unwrap().nom.unwrap();
+        let vol_42 = pose(21.0, 3.0, 20.5, 0.3);
+        banc.pas(&[(Id(42), MAT, vol_42)], &mut [(1, &mut r)]);
+        assert!(poses_proches(&r.pose(Id(42), MAT).unwrap(), &vol_42));
+
+        // Le serveur reprend ce nom pour l'objet 43 (cas réel : après 65 535 noms). Le client a encore la
+        // ligne 42 avec ce nom.
+        banc.diffusion.noms = NomsCourts {
+            suivant: SANS_NOM,
+            rendus: VecDeque::from([nom]),
+        };
+        banc.casser(43, 40.0, 20.0);
+        banc.pas(&[], &mut [(1, &mut r)]);
+        assert_eq!(r.ligne(Id(43)).unwrap().nom, Some(nom));
+        // Un nom mène à une seule ligne : la ligne 42 perd le nom.
+        assert_eq!(r.ligne(Id(42)).unwrap().nom, None);
+        // Une pose sous ce nom va à l'objet 43, jamais à l'objet 42.
+        let vol_43 = pose(41.0, 2.0, 20.5, 0.6);
+        let recus = banc.pas(&[(Id(43), MAT, vol_43)], &mut [(1, &mut r)]);
+        assert_eq!(recus[0][1].appliques, 1);
+        assert!(poses_proches(&r.pose(Id(43), MAT).unwrap(), &vol_43));
+        assert!(poses_proches(&r.pose(Id(42), MAT).unwrap(), &vol_42));
     }
 
     #[test]
