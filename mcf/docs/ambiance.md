@@ -760,3 +760,56 @@ coût acceptés ; vue de haut refusée (voile posé sur le sol et l'eau, bord qu
 - GPU, vue d'Alavak, 3 relevés : total 6,63 / 6,59 / 6,57 ms ; `main_opaque_pass_3d` 3,76 / 3,75 / 3,77 ms ;
   `main_transparent_pass_3d` 0,11 / 0,08 / 0,08 ms (les fragments vers le bas sont rejetés tôt). Le total est plus
   bas que le matin (7,5 ms) : autre état du PC, pas un gain de la lueur.
+
+### Étape 5, partie 2b : base des nuages éclairée par la ville (C-2026-12-19-E10, étape 2b) — spec, code fait
+
+**But** : vue de la rue ou de loin, la base des nuages bas au-dessus de la ville prend une teinte orangée ; ciel
+couvert = ville visible par son reflet sur les nuages. Avec les deux réglages du dôme demandés par Boss.
+
+- **Qui** : `mcf_meteo` reste sans dépendance vers `mcf_ambiance`. Il expose la ressource publique
+  `LueurVilleNuages` (au plus 8 zones : centre xz, rayon, force ; couleur × allumage). Le pont est dans
+  `mcf_monde::rendu::lueur` (système public `relayer_lueur_nuages`, ajouté par `McfLueurPlugin` pour le jeu et par
+  `LueurPlugin` pour l'éditeur) : il prend les 8 zones de plus grand poids autour de `OeilLueur`
+  (`zones_a_dessiner`, même règle que le dôme) et l'allumage (nouvelle ressource `AllumageLueur` de
+  `mcf_ambiance`, écrite par le système `allumer`). Refait quand la caméra bouge de 50 m ou quand zones /
+  allumage changent.
+- **Comment** : `ParamsNuages` reçoit `lueur_couleur` (luminance linéaire, cd/m²), `lueur_nb` et
+  `lueur_zones[8]`. Dans `marcher_rayon`, à chaque échantillon dense, la lumière ambiante reçoit
+  `couleur × Σ force × (1 − smoothstep(rayon, rayon + 2 km, distance horizontale))` (somme bornée à 1,5) ×
+  atténuation d'altitude `1 / (1 + (y / 2 km)²)` × « vu du dessous » (plein à la base de la couche, 15 % au
+  sommet). Le cube de ciel (reflets) passe par la même fonction : il l'a sans travail. Luminance pleine par
+  défaut : 8 cd/m² (`ReglagesNuages::lueur_ville`, `MCF_LUEUR_NUAGES` pour l'essai), réglée à l'œil.
+- **Réglages du dôme** : éclat 1,2 → 1,6 ; `HAUTEUR_M` (150, 400) → (250, 600) (toujours ≤ rayon max) ; au sol
+  dans la ville, faces arrière dessinées aussi : corde de la caméra (ou de la base à 60 m) au fragment, × 0,35,
+  teinte gris-orangé, seulement sous ≈ 20° au-dessus de l'horizon. L'effacement près de la caméra passe en
+  coordonnées locales de l'ellipsoïde (continu entre dehors et dedans). Aucun brouillard dans la rue : la densité
+  reste nulle sous 60 m.
+- **Coût visé** : nuages + 0,1 ms au plus vue d'Alavak à 21 h (boucle de 8 zones seulement sur les échantillons
+  denses, et seulement si `lueur_nb > 0` : de jour, coût nul). Dôme : faces arrière en plus, rejetées tôt
+  dehors. Mesure GPU avant / après sur 3 relevés.
+- **Menaces** : zones venues de la carte (non fiable) déjà bornées par `zones_depuis_bati` ; bornées encore dans
+  le pont (nombres finis, rayon et force dans leurs bornes, 8 au plus : tableau fixe de l'uniforme, aucun indice
+  venu des données). Variable d'essai bornée ([0, 50] cd/m²), valeur refusée ignorée.
+
+**Code et essai (2026-12-19, éditeur dev, RTX 3060 Ti, 21 h, jour 81)** : planche
+`I:\cargo-cibles\essai-e10\planche-e10-2b.png` (captures `essai-e10\m*-*.png`).
+
+- **Nuages** : à 0,08 cd/m² (1re valeur de la spec), rien de visible avec l'exposition de nuit. À 10 cd/m², la
+  base des nuages au-dessus de la ville, vue à 6 km, devient orangée et douce, sans bord. **Défaut : 8 cd/m²**
+  (borne de la variable d'essai portée à [0, 50]).
+- **Dôme** : éclat 1,6 et hauteur (250, 600) m : à 2,5 km, dôme plus haut et plus large qu'à la planche r2.
+  Alavak 900 m : aucune tache sur le sol ni sur l'eau.
+- **Rue vers le ciel** : 1er essai (corde depuis la caméra) = ciel noir (corde courte, au bord de l'ellipsoïde).
+  Remplacé par une **bande simple sur les faces arrière** quand la caméra est dedans. Réglage 1 (0,35, nulle à
+  25°, gris 0,4) = ciel brun jusqu'en haut de l'image, trop fort. **Réglage gardé : 0,2, pleine jusqu'à 6°, nulle à
+  21°, gris 0,6** = faible lueur gris-orangé au-dessus des toits, ciel noir plus haut. Rien dans la rue.
+- **GPU, vue d'Alavak (900 m, tangage 18°), nuageux, 3 relevés** :
+
+  | 21 h, nuageux | GPU total | `nuages_marche` | `nuages_ciel` | `main_transparent_pass_3d` |
+  |---|---|---|---|---|
+  | avant (`MCF_LUEUR=0`, `MCF_LUEUR_NUAGES=0`) | 6,69 / 6,70 / 6,68 ms | 0,21 / 0,21 / 0,21 | 0,18 / 0,22 / 0,22 | 0,10 / 0,10 / 0,08 |
+  | après (défauts) | 6,67 / 6,75 / 6,69 ms | 0,21 / 0,21 / 0,21 | 0,22 / 0,21 / 0,19 | 0,14 / 0,13 / 0,13 |
+
+  Coût : nuages **dans le bruit** (0,00 ms) ; dôme **+0,03 à +0,04 ms** (faces arrière dessinées en plus) ;
+  total dans le bruit. Objectif < 0,1 ms tenu. Non mesuré : ville dense (une seule zone sur la carte), jeu,
+  build release. Les mesures « après » sont du réglage 1 de la bande (même coût : seules des constantes changent).

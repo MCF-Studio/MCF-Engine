@@ -32,7 +32,7 @@ pub const RAYON_M: (f32, f32) = (300.0, 600.0);
 /// Bornes du rayon (m), quelle que soit la formule.
 pub const RAYON_BORNES_M: (f32, f32) = (200.0, 800.0);
 /// Hauteur d'une zone au-dessus du sol (m), de la force 0 à la force 1.
-pub const HAUTEUR_M: (f32, f32) = (150.0, 400.0);
+pub const HAUTEUR_M: (f32, f32) = (250.0, 600.0);
 
 /// Un bâtiment vu par la lueur.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -169,7 +169,7 @@ pub fn allumage_lueur(heure: f32, hauteur_soleil_deg: f32) -> f32 {
 const PART_FENETRES_PLEINE: f32 = 0.35;
 
 #[cfg(feature = "rendu")]
-pub use rendu::{MateriauLueur, OeilLueur, ReglagesLueur, ZoneLueurPosee, ZonesLueur};
+pub use rendu::{AllumageLueur, MateriauLueur, OeilLueur, ReglagesLueur, ZoneLueurPosee, ZonesLueur};
 
 #[cfg(feature = "rendu")]
 pub(crate) use rendu::construire;
@@ -184,7 +184,7 @@ mod rendu {
     use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
     use bevy::prelude::*;
     use bevy::render::render_resource::{
-        AsBindGroup, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+        AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
     };
     use bevy::shader::ShaderRef;
 
@@ -216,8 +216,9 @@ mod rendu {
     impl Default for ReglagesLueur {
         fn default() -> Self {
             Self {
-                // Essai du 2026-12-19 (vue d'Alavak) : 0,4 à peine visible sur l'horizon, 1,2 dôme net et doux.
-                eclat: 1.2,
+                // Essai du 2026-12-19 (vue d'Alavak) : 0,4 à peine visible sur l'horizon, 1,2 dôme net et doux ;
+                // Boss (étape 2b) : dôme trop petit vu à 2,5 km, éclat 1,5 à 2 demandé.
+                eclat: 1.6,
                 dessinees_max: DESSINEES_MAX,
                 pas_allumage: 0.005,
                 pas_camera_m: 50.0,
@@ -245,6 +246,11 @@ mod rendu {
         }
     }
 
+    /// Allumage courant de la lueur (0..1, heure du monde), écrit par le système qui règle le matériau. Lu par
+    /// le pont vers les nuages (`mcf_monde::rendu::lueur`, étape 2b).
+    #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
+    pub struct AllumageLueur(pub f32);
+
     /// Caméra qui regarde la lueur : le choix des zones dessinées ([`zones_a_dessiner`]) se fait autour d'elle.
     /// Sans elle, aucune zone n'est dessinée. Une seule par monde (la première trouvée sert).
     #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -260,8 +266,8 @@ mod rendu {
         couleur: Vec4,
     }
 
-    /// Matériau de la lueur (shader `lueur.wesl`) : additif, non éclairé, faces avant, sans écriture de
-    /// profondeur.
+    /// Matériau de la lueur (shader `lueur.wesl`) : additif, non éclairé, deux faces (avant dehors, arrière
+    /// dedans), sans écriture de profondeur.
     #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
     pub struct MateriauLueur {
         #[uniform(0)]
@@ -301,9 +307,10 @@ mod rendu {
                     .0
                     .get_layout(&[Mesh::ATTRIBUTE_POSITION.at_shader_location(0)])?,
             ];
-            // Faces avant : une face arrière est cachée par le sol opaque mais pas par l'eau (bord dur sur la côte,
-            // essai du 2026-12-19). La caméra n'est jamais dedans : le shader efface la zone sous un rayon.
-            descriptor.primitive.cull_mode = Some(Face::Back);
+            // Deux faces (étape 2b) : dehors, le shader garde les faces avant (une face arrière seule laissait un
+            // bord dur sur la côte, essai du 2026-12-19) ; caméra dedans (au sol dans la ville), il garde les faces
+            // arrière pour une faible lueur près de l'horizon.
+            descriptor.primitive.cull_mode = None;
             if let Some(profondeur) = descriptor.depth_stencil.as_mut() {
                 profondeur.depth_write_enabled = Some(false);
             }
@@ -333,6 +340,7 @@ mod rendu {
         app.add_plugins(MaterialPlugin::<MateriauLueur>::default())
             .insert_resource(ReglagesLueur::depuis_env())
             .init_resource::<ZonesLueur>()
+            .init_resource::<AllumageLueur>()
             .init_resource::<crate::cycle::ReglagesCycle>()
             .add_systems(Startup, preparer)
             .add_systems(Update, (poser_zones, allumer, choisir_dessinees).chain());
@@ -405,6 +413,7 @@ mod rendu {
         reglages: Res<ReglagesLueur>,
         porteur: Option<ResMut<PorteurLueur>>,
         mut materiaux: ResMut<Assets<MateriauLueur>>,
+        mut etat: ResMut<AllumageLueur>,
     ) {
         let Some(mut porteur) = porteur else {
             return;
@@ -425,6 +434,7 @@ mod rendu {
         }
         porteur.allumage = allumage;
         porteur.camera = None;
+        etat.0 = if reglages.actif { allumage } else { 0.0 };
         let eclat = if reglages.eclat.is_finite() {
             reglages.eclat.clamp(0.0, 100.0)
         } else {

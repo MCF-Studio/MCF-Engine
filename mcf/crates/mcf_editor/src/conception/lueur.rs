@@ -1,6 +1,7 @@
 //! Lueur de la ville dans l'éditeur (C-2026-12-19-E10, étape 2) : zones tirées du bâti de la carte
 //! ([`mcf_monde::rendu::lueur::points_lueur`], même calcul que le jeu), refaites quand le bâti ou le relief change.
-//! Dessinée dans la vue 3D seulement (couche [`super::COUCHE_3D`]), jamais dans le Plan ni la mini-carte.
+//! Dessinée dans la vue 3D seulement (couche [`super::COUCHE_3D`]), jamais dans le Plan ni la mini-carte. Étape 2b :
+//! la base des nuages s'éclaire au-dessus de la ville (pont `relayer_lueur_nuages` de `mcf_monde`).
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
@@ -13,8 +14,10 @@ pub struct LueurPlugin;
 
 impl Plugin for LueurPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, couches_3d)
-            .add_systems(Update, zones_de_la_carte);
+        app.add_systems(Startup, couches_3d).add_systems(
+            Update,
+            (zones_de_la_carte, mcf_monde::rendu::lueur::relayer_lueur_nuages),
+        );
     }
 }
 

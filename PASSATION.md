@@ -4,7 +4,23 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-## 2026-12-19 (10 h 20) — E10 ÉTAPE 2 : CORRECTIFS FAITS, PROCHAINE ACTION 2b (À LIRE EN PREMIER)
+## 2026-12-19 (11 h 30) — E10 ÉTAPE 2b FAITE (nuages éclairés + réglages du dôme), RETOUR DE BOSS ATTENDU (À LIRE EN PREMIER)
+
+- Fait : spec et résultats dans `mcf/docs/ambiance.md` § « Étape 5, partie 2b ». `mcf_meteo` : `LueurVilleNuages`,
+  `appliquer_lueur`, `ParamsNuages.lueur_*`, `lueur_ville()` dans `nuages_marche.wesl`, `ReglagesNuages::lueur_ville`
+  = 8 cd/m² (0,08 de la spec = invisible). Pont `mcf_monde::rendu::lueur::relayer_lueur_nuages` (jeu par
+  `McfLueurPlugin`, éditeur par `LueurPlugin`), `AllumageLueur` dans `mcf_ambiance`. Dôme : éclat 1,6, `HAUTEUR_M`
+  (250, 600), deux faces : dedans = bande simple près de l'horizon (0,2, 6° → 21°, gris 0,6).
+- Preuves : planche `I:\cargo-cibles\essai-e10\planche-e10-2b.png` ; GPU Alavak : nuages + 0,00 ms, transparente
+  + 0,03-0,04 ms, total dans le bruit ; tests mcf_meteo (nuages 14), mcf_ambiance (lueur 7), mcf_monde (lueur 1)
+  verts ; clippy verts.
+- Essai sans build : `lancer-e10.ps1 -Meteo nuageux|clair -LueurNuages x` (cd/m², [0, 50]), `-Eclat x`, `-Lueur 0`.
+  Centre du bâti d'Alavak ≈ (−11 285, 8 313) : vue de rue = camera cible ce point, 120 m, tangage 3.
+- Relectures de Fable : 5eddf9441 bon ; 8a (90e5f7fc3) glb.rs bon (remarque : modèle dont les seuls -col fixes
+  sont ceux d'un panneau) ; collisions.rs / monde.rs / tests.rs pas relus en détail.
+- Prochaine action : retour de Boss sur la planche ; puis un seul matériau étendu vitre + météo (avant l'étape 3).
+
+## 2026-12-19 (10 h 20) — E10 ÉTAPE 2 : CORRECTIFS FAITS, PROCHAINE ACTION 2b
 
 - 05fcafc2a poussé : `lueur.wesl` = densité nulle sous 60 m (pleine à 110 m) au-dessus du sol, corde arrêtée à cette
   base ; regard vers le bas (y < −0,22) → rien. Planche `I:\cargo-cibles\essai-e10\planche-e10-lueur-r2.png` ;

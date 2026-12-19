@@ -182,6 +182,25 @@ fn marcher(@builtin(global_invocation_id) id: vec3<u32>) {
     ecrire(id.xy, vec4(nuages.rgb * view.exposure, nuages.a), loin);
 }
 
+// Lueur de la ville (E10 étape 2b, `mcf/docs/ambiance.md` § « Étape 5, partie 2b ») : lumière qui monte des
+// quartiers éclairés, ajoutée à l'ambiance. Pleine au-dessus d'une zone, nulle à 2 km de son bord ; plus faible
+// en altitude ; vue du dessous (base pleine, sommet 15 %).
+const LUEUR_PORTEE_M: f32 = 2000.0;
+const LUEUR_ALTITUDE_M: f32 = 2000.0;
+
+fn lueur_ville(pos: vec3<f32>, hn: f32) -> vec3<f32> {
+    var w = 0.0;
+    let n = min(p.lueur_nb, 8u);
+    for (var k = 0u; k < n; k++) {
+        let z = p.lueur_zones[k];
+        let d = distance(pos.xz, z.xy);
+        w += z.w * (1.0 - smoothstep(z.z, z.z + LUEUR_PORTEE_M, d));
+    }
+    let a = pos.y / LUEUR_ALTITUDE_M;
+    let altitude = 1.0 / (1.0 + a * a);
+    return p.lueur_couleur * (min(w, 1.5) * altitude * mix(1.0, 0.15, hn));
+}
+
 // Marche le long d'un rayon : renvoie la lumière diffusée (non exposée) et la transmittance ; `loin` reçoit la
 // distance moyenne des nuages (pour la reprojection).
 fn marcher_rayon(camera: vec3<f32>, dir: vec3<f32>, distance_scene: f32, gigue: f32, loin_sortie: ptr<function, f32>)
@@ -264,7 +283,10 @@ fn marcher_rayon(camera: vec3<f32>, dir: vec3<f32>, distance_scene: f32, gigue: 
                 cn *= 0.5;
             }
             let hn = saturate((pos.y - p.bas) / (p.haut - p.bas));
-            let ls = soleil * s * poudre + mix(amb_bas, amb_haut, hn);
+            var ls = soleil * s * poudre + mix(amb_bas, amb_haut, hn);
+            if p.lueur_nb > 0u {
+                ls += lueur_ville(pos, hn);
+            }
             let ti = exp(-sigma * pas);
             diffusion += tr * (ls - ls * ti);
             somme_dist += t * tr * (1.0 - ti);
