@@ -1,8 +1,24 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-19 10 h 10)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-19 12 h 00)
 
 > **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
+
+## 2026-12-19 (12 h 00) — E10 ÉTAPE 2c FAITE (VITRE + MÉTÉO, UN SEUL MATÉRIAU) ; PROCHAINE ACTION : ÉTAPE 3, CÔNES (À LIRE EN PREMIER)
+
+- Fait : spec et résultats dans `mcf/docs/ambiance.md` § « Étape 5, partie 2c ». La lumière des vitres est dans le
+  shader météo (`mcf_meteo/src/vitres_allumees.wesl`, `UniformesSurface::vitre`) ; `mcf_ambiance::fenetres` adopte
+  une vitre (StandardMaterial OU MateriauMeteo) en `MateriauMeteo` porosité 0 + `vitre.w = 1`. `MateriauVitre`,
+  `ExtensionVitre`, `fenetres.wesl` retirés (pas d'usage dans le jeu). `mcf_ambiance/rendu` dépend de `mcf_meteo`.
+- Preuves : planche `I:\cargo-cibles\essai-e10\planche-e10-2c.png` (pluie 30 m, pluie rue, NUAGEUX RUE = vue
+  demandée par Boss) ; GPU Alavak même exe : avant 7,10/7,23/7,14, après 7,09/7,24/7,13 ms (opaque +0,03-0,05) ;
+  tests + clippy verts. Mouillé d'une vitre non jugeable à l'œil de nuit (dit dans la doc).
+- Écart vu (pas de cette étape) : sous la pluie, des étoiles restent visibles la nuit → signalé à Boss.
+- Relecture Fable 0ac17cfa5 (génération du nom court) : BONNE, envoyée. Fable attend « fini » pour 9a (envoyé à
+  12 h) ; elle demandera ensuite la relecture de 9a (glb.rs, collisions.rs, rendu/fusion.rs, rendu/bati.rs).
+- Prochaine action : étape 3, cônes de lumière sur les lampes déjà posées par l'éditeur (table de `lampes.rs`),
+  vue de rue (−11 285, 8 313) sous la pluie. Spec courte avant le code. Créneau : prévenir Fable, « fini » après
+  fermeture de l'exe.
 
 ## 2026-12-19 (11 h 30) — E10 ÉTAPE 2b FAITE ET ACCEPTÉE PAR BOSS ; PROCHAINE ACTION : MATÉRIAU VITRE + MÉTÉO, PUIS CÔNES (À LIRE EN PREMIER)
 

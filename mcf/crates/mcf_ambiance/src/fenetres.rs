@@ -16,8 +16,10 @@
 //! s'éteignent une par une, et ce ne sont pas les mêmes chaque nuit. Couleur de 2 700 à 6 500 K tirée de la
 //! graine ([`couleur_fenetre`]). Rendu émissif seulement (le bloom fait le halo), aucune lumière ajoutée.
 //!
-//! Les fonctions de tirage sont recopiées à l'identique dans `fenetres.wesl` : toute modification se fait
-//! des deux côtés (les tests ne voient que le côté Rust).
+//! Rendu (étape 2c) : une vitre adoptée passe au matériau météo (`mcf_meteo`, `UniformesSurface::vitre`), le même
+//! que les autres objets : mouillée, ruisselante et givrée, puis allumée la nuit. Les fonctions de tirage sont
+//! recopiées à l'identique dans `mcf_meteo/src/vitres_allumees.wesl` : toute modification se fait des deux côtés
+//! (les tests ne voient que le côté Rust).
 
 use bevy::math::Vec3;
 
@@ -146,14 +148,14 @@ pub fn ilots(positions: &[[f32; 3]], indices: Option<&[u32]>) -> Ilots {
     }
 }
 
-/// Mélangeur 32 bits (PCG) : le même dans `fenetres.wesl` (u32 sur GPU, pas de 64 bits).
+/// Mélangeur 32 bits (PCG) : le même dans `vitres_allumees.wesl` (u32 sur GPU, pas de 64 bits).
 pub fn melange32(x: u32) -> u32 {
     let etat = x.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
     let mot = ((etat >> ((etat >> 28) + 4)) ^ etat).wrapping_mul(277_803_737);
     (mot >> 22) ^ mot
 }
 
-/// Clé d'une position monde arrondie à 10 cm, demi vers le haut (même calcul que `cle_position` dans `fenetres.wesl`).
+/// Clé d'une position monde arrondie à 10 cm, demi vers le haut (même calcul que `cle_position` dans `vitres_allumees.wesl`).
 pub fn cle_position(p: Vec3) -> u32 {
     let q = |v: f32| {
         if v.is_finite() {
@@ -238,7 +240,7 @@ pub fn part_allumee(heure: f32, hauteur_soleil_deg: f32) -> f32 {
     (profil * obscurite).clamp(0.0, 1.0)
 }
 
-/// Couleurs linéaires (2 700 K, 3 500 K, 4 000 K, 6 500 K), les mêmes dans `fenetres.wesl`. Plus saturées que le
+/// Couleurs linéaires (2 700 K, 3 500 K, 4 000 K, 6 500 K), les mêmes dans `vitres_allumees.wesl`. Plus saturées que le
 /// corps noir : vues de loin à travers une vitre, les lampes d'intérieur paraissent orangées.
 pub const COULEURS_K: [[f32; 3]; 4] = [
     [1.0, 0.40, 0.10],
@@ -276,7 +278,7 @@ fn lisse(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Profondeur dans une fenêtre (même calcul que `profondeur` dans `fenetres.wesl`) : facteur dans [0,13 ; 1] au
+/// Profondeur dans une fenêtre (même calcul que `profondeur` dans `vitres_allumees.wesl`) : facteur dans [0,13 ; 1] au
 /// point de hauteur monde `y` et d'abscisse `s` le long de la façade (m). Le bas de l'étage est plus sombre (le
 /// plafonnier éclaire le haut de la pièce) ; une fenêtre sur trois a un rideau tiré d'un côté.
 pub fn profondeur(y: f32, s: f32, graine: u32) -> f32 {
@@ -313,7 +315,7 @@ pub fn luminance_essai(texte: &str) -> Option<f32> {
 }
 
 #[cfg(feature = "rendu")]
-pub use rendu::{AdopterFenetres, ExtensionVitre, MateriauVitre, ReglagesFenetres, VitreAdoptee};
+pub use rendu::{AdopterFenetres, ReglagesFenetres, VitreAdoptee};
 
 #[cfg(feature = "rendu")]
 pub(crate) fn construire(app: &mut bevy::app::App) {
@@ -323,17 +325,17 @@ pub(crate) fn construire(app: &mut bevy::app::App) {
 #[cfg(feature = "rendu")]
 mod rendu {
     use super::*;
-    use bevy::asset::{AssetId, embedded_asset, embedded_path};
+    use bevy::asset::AssetId;
     use bevy::gltf::GltfMaterialName;
     use bevy::mesh::{Indices, VertexAttributeValues};
-    use bevy::pbr::{ExtendedMaterial, MaterialExtension};
     use bevy::platform::collections::{HashMap, HashSet};
     use bevy::prelude::*;
-    use bevy::render::render_resource::AsBindGroup;
-    use bevy::shader::ShaderRef;
+    use mcf_meteo::CarteAbris;
+    use mcf_meteo::materiau_meteo::{MateriauMeteo, materiau_objet};
 
     /// Racine d'une scène dont les vitres s'allument la nuit (bâtiment). Les vitres arrivées sous elle (nom de
-    /// matériau selon [`est_vitre`]) passent au [`MateriauVitre`].
+    /// matériau selon [`est_vitre`]) passent au matériau météo de vitre (`mcf_meteo`, `UniformesSurface::vitre`) :
+    /// mouillée, ruisselante et givrée comme les autres objets, puis allumée la nuit.
     #[derive(Component, Debug, Clone, Copy, PartialEq, Default)]
     pub struct AdopterFenetres;
 
@@ -382,52 +384,29 @@ mod rendu {
         }
     }
 
-    /// Uniformes de l'extension (même ordre que dans `fenetres.wesl`).
-    #[derive(bevy::render::render_resource::ShaderType, Reflect, Debug, Clone, Copy, PartialEq, Default)]
-    pub struct UniformesVitre {
-        /// Part allumée, jour (en `f32`, exact jusqu'à 2²⁴), luminance, inutilisé.
-        pub etat: Vec4,
+    /// Matériau d'origine d'une vitre : celui du glTF, ou sa version météo si la météo l'a pris avant.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    enum Origine {
+        Standard(AssetId<StandardMaterial>),
+        Meteo(AssetId<MateriauMeteo>),
     }
 
-    /// Extension de la vitre : allumage de nuit par îlot.
-    #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
-    pub struct ExtensionVitre {
-        /// Uniformes.
-        #[uniform(100)]
-        pub uniformes: UniformesVitre,
-    }
-
-    impl MaterialExtension for ExtensionVitre {
-        fn fragment_shader() -> ShaderRef {
-            ShaderRef::Path(
-                bevy::asset::AssetPath::from_path_buf(embedded_path!("fenetres.wesl"))
-                    .with_source("embedded"),
-            )
-        }
-    }
-
-    /// Matériau d'une vitre de bâtiment : le matériau d'origine, plus l'allumage de nuit.
-    pub type MateriauVitre = ExtendedMaterial<StandardMaterial, ExtensionVitre>;
-
-    /// Correspondances déjà faites : matériau d'origine → matériau de vitre ; maillages déjà découpés.
+    /// Correspondances déjà faites : matériau d'origine → matériau météo de vitre ; maillages déjà découpés.
     #[derive(Resource, Default)]
     struct CacheVitres {
-        materiaux: HashMap<AssetId<StandardMaterial>, Handle<MateriauVitre>>,
+        materiaux: HashMap<Origine, Handle<MateriauMeteo>>,
         maillages: HashSet<AssetId<Mesh>>,
         /// Dernier état écrit dans les matériaux.
         ecrit: Option<Vec4>,
     }
 
     pub(super) fn construire(app: &mut App) {
-        embedded_asset!(app, "fenetres.wesl");
-        app.add_plugins(MaterialPlugin::<MateriauVitre>::default())
-            .insert_resource(ReglagesFenetres::depuis_env())
+        app.insert_resource(ReglagesFenetres::depuis_env())
             .init_resource::<CacheVitres>()
             .init_resource::<crate::cycle::ReglagesCycle>()
-            // `PreUpdate` : avant la conversion des objets au matériau météo (`mcf_meteo`, `Update`). Une vitre
-            // adoptée n'a plus de `StandardMaterial` : la météo la laisse. Une vitre que la météo a prise avant
-            // (scène posée plus tard dans l'image) n'a plus de `StandardMaterial` : elle reste une vitre météo,
-            // éteinte. Jamais deux matériaux sur la même entité.
+            // `PreUpdate` : avant la conversion des objets au matériau météo (`mcf_meteo`, `Update`). Une vitre que
+            // la météo a prise avant (scène posée plus tard dans l'image) est adoptée quand même, depuis sa version
+            // météo. Jamais deux matériaux sur la même entité.
             .add_systems(PreUpdate, adopter_fenetres)
             .add_systems(Update, (rafraichir_vitres, allumer_fenetres).chain());
     }
@@ -472,20 +451,41 @@ mod rendu {
         Decoupe::Fait
     }
 
+    /// Matériau météo d'une vitre, d'après sa base : verre (porosité 0), givre reçu, pas de flaques, allumage
+    /// `etat` (`w` = 1 : vitre).
+    fn materiau_vitre(base: StandardMaterial, carte: Option<&CarteAbris>, etat: Vec4) -> MateriauMeteo {
+        let mut m = materiau_objet(base, carte);
+        m.extension.uniformes.porosite = 0.0;
+        m.extension.uniformes.vitre = etat_vitre(etat);
+        m
+    }
+
+    /// État écrit dans l'uniforme `vitre` : part, jour, luminance, et 1 (vitre).
+    fn etat_vitre(etat: Vec4) -> Vec4 {
+        Vec4::new(etat.x, etat.y, etat.z, 1.0)
+    }
+
     /// Remplace le matériau des vitres arrivées sous une racine [`AdopterFenetres`]. Seules les entités nouvelles
-    /// (et celles en attente de chargement) sont examinées : rien n'est parcouru au repos.
+    /// (et celles en attente de chargement) sont examinées : rien n'est parcouru au repos. Sans
+    /// `McfMateriauMeteoPlugin` (pas de `Assets<MateriauMeteo>`) : aucune vitre adoptée, un avertissement.
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     fn adopter_fenetres(
         mut commandes: Commands,
         arrivees: Query<Entity, Added<GltfMaterialName>>,
         candidates: Query<
-            (&MeshMaterial3d<StandardMaterial>, &Mesh3d, &GltfMaterialName),
+            (
+                Option<&MeshMaterial3d<StandardMaterial>>,
+                Option<&MeshMaterial3d<MateriauMeteo>>,
+                &Mesh3d,
+                &GltfMaterialName,
+            ),
             Without<VitreAdoptee>,
         >,
         parents: Query<&ChildOf>,
         racines: Query<(), With<AdopterFenetres>>,
-        materiaux: Res<Assets<StandardMaterial>>,
-        mut materiaux_vitre: ResMut<Assets<MateriauVitre>>,
+        standards: Res<Assets<StandardMaterial>>,
+        materiaux_meteo: Option<ResMut<Assets<MateriauMeteo>>>,
+        carte: Option<Res<CarteAbris>>,
         mut maillages: ResMut<Assets<Mesh>>,
         mut cache: ResMut<CacheVitres>,
         mut en_attente: Local<Vec<Entity>>,
@@ -494,15 +494,35 @@ mod rendu {
         if !reglages.actif {
             return;
         }
+        let Some(mut materiaux_meteo) = materiaux_meteo else {
+            if !arrivees.is_empty() {
+                warn_once!("fenêtres : McfMateriauMeteoPlugin absent, vitres laissées éteintes");
+            }
+            return;
+        };
         let entites: Vec<Entity> = en_attente.drain(..).chain(arrivees.iter()).collect();
         for entite in entites {
-            let Ok((materiau, maillage, nom)) = candidates.get(entite) else {
+            let Ok((standard, meteo, maillage, nom)) = candidates.get(entite) else {
                 continue;
             };
             if !est_vitre(&nom.0) || !parents.iter_ancestors(entite).any(|e| racines.contains(e)) {
                 continue;
             }
-            let Some(base) = materiaux.get(&materiau.0) else {
+            // Base du matériau d'origine ; `None` : pas encore chargé.
+            let (origine, base) = match (standard, meteo) {
+                (Some(s), _) => (Origine::Standard(s.0.id()), standards.get(&s.0).cloned()),
+                (None, Some(m)) => {
+                    let existant = materiaux_meteo.get(&m.0);
+                    // Déjà une vitre (copie d'un LOD, par exemple) : rien à remplacer.
+                    if existant.is_some_and(|e| e.extension.uniformes.vitre.w > 0.5) {
+                        commandes.entity(entite).try_insert(VitreAdoptee);
+                        continue;
+                    }
+                    (Origine::Meteo(m.0.id()), existant.map(|e| e.base.clone()))
+                }
+                (None, None) => continue,
+            };
+            let Some(base) = base else {
                 en_attente.push(entite);
                 continue;
             };
@@ -522,20 +542,15 @@ mod rendu {
             let etat = cache.ecrit.unwrap_or(Vec4::ZERO);
             let vitre = cache
                 .materiaux
-                .entry(materiau.0.id())
-                .or_insert_with(|| {
-                    materiaux_vitre.add(MateriauVitre {
-                        base: base.clone(),
-                        extension: ExtensionVitre {
-                            uniformes: UniformesVitre { etat },
-                        },
-                    })
-                })
+                .entry(origine)
+                .or_insert_with(|| materiaux_meteo.add(materiau_vitre(base, carte.as_deref(), etat)))
                 .clone();
-            commandes
-                .entity(entite)
-                .try_remove::<MeshMaterial3d<StandardMaterial>>()
-                .try_insert((MeshMaterial3d(vitre), VitreAdoptee));
+            let mut e = commandes.entity(entite);
+            match origine {
+                Origine::Standard(_) => e.try_remove::<MeshMaterial3d<StandardMaterial>>(),
+                Origine::Meteo(_) => e.try_remove::<MeshMaterial3d<MateriauMeteo>>(),
+            };
+            e.try_insert((MeshMaterial3d(vitre), VitreAdoptee));
         }
     }
 
@@ -545,13 +560,16 @@ mod rendu {
         mut evenements: MessageReader<AssetEvent<StandardMaterial>>,
         cache: Res<CacheVitres>,
         standards: Res<Assets<StandardMaterial>>,
-        mut materiaux_vitre: ResMut<Assets<MateriauVitre>>,
+        materiaux_meteo: Option<ResMut<Assets<MateriauMeteo>>>,
     ) {
+        let Some(mut materiaux_meteo) = materiaux_meteo else {
+            return;
+        };
         for ev in evenements.read() {
             if let AssetEvent::Modified { id } = ev
-                && let Some(h) = cache.materiaux.get(id)
+                && let Some(h) = cache.materiaux.get(&Origine::Standard(*id))
                 && let Some(base) = standards.get(*id)
-                && let Some(mut m) = materiaux_vitre.get_mut(h)
+                && let Some(mut m) = materiaux_meteo.get_mut(h)
             {
                 m.base = base.clone();
             }
@@ -564,8 +582,11 @@ mod rendu {
         cycle: Res<crate::cycle::ReglagesCycle>,
         reglages: Res<ReglagesFenetres>,
         mut cache: ResMut<CacheVitres>,
-        mut materiaux_vitre: ResMut<Assets<MateriauVitre>>,
+        materiaux_meteo: Option<ResMut<Assets<MateriauMeteo>>>,
     ) {
+        let Some(mut materiaux_meteo) = materiaux_meteo else {
+            return;
+        };
         if cache.materiaux.is_empty() {
             return;
         }
@@ -590,8 +611,8 @@ mod rendu {
         }
         cache.ecrit = Some(voulu);
         for vitre in cache.materiaux.values() {
-            if let Some(mut m) = materiaux_vitre.get_mut(vitre) {
-                m.extension.uniformes.etat = voulu;
+            if let Some(mut m) = materiaux_meteo.get_mut(vitre) {
+                m.extension.uniformes.vitre = etat_vitre(voulu);
             }
         }
     }
@@ -713,7 +734,7 @@ mod tests {
         // Îlot voisin, instance voisine (immeuble copié 30 m plus loin) : graines différentes.
         assert_ne!(graine_ilot(o, 3), graine_ilot(o, 4));
         assert_ne!(graine_ilot(o, 3), graine_ilot(o + Vec3::X * 30.0, 3));
-        // Valeurs figées : toute modification du tirage doit aussi changer fenetres.wesl.
+        // Valeurs figées : toute modification du tirage doit aussi changer vitres_allumees.wesl.
         assert_eq!(melange32(0), 129_708_002);
         assert_eq!(melange32(1), 2_831_084_092);
         // Non fini : pas de panique.

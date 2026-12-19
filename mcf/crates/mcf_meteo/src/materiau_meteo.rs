@@ -62,6 +62,9 @@ pub struct UniformesSurface {
     /// Neige d'altitude de la carte : altitude de début (m), fondu (m), pente max (tangente), 1 si active. Voir
     /// [`NeigeAltitudeRendu`].
     pub neige_altitude: Vec4,
+    /// Vitre de bâtiment allumée la nuit (`mcf_ambiance::fenetres`) : part allumée, jour (en `f32`), luminance, 1 si
+    /// le matériau est une vitre. Zéro : pas de vitre (tous les autres matériaux). Jamais touché par [`appliquer`].
+    pub vitre: Vec4,
 }
 
 impl Default for UniformesSurface {
@@ -83,6 +86,7 @@ impl Default for UniformesSurface {
             rivage: Vec4::ZERO,
             grille_eau: Vec4::ZERO,
             neige_altitude: Vec4::ZERO,
+            vitre: Vec4::ZERO,
         }
     }
 }
@@ -398,6 +402,7 @@ impl Plugin for McfMateriauMeteoPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "materiau_meteo.wesl");
         bevy::shader::load_shader_library!(app, "routes_peintes.wesl");
+        bevy::shader::load_shader_library!(app, "vitres_allumees.wesl");
         app.world_mut()
             .resource_mut::<Assets<ShaderBuffer>>()
             .insert(

@@ -607,8 +607,8 @@ instance, &fichier)` (zones enfants de l'instance : elles suivent sa position, s
 ### Étape 5 : ville de nuit, fenêtres éclairées (C-2026-12-19-E10, étape 1)
 
 Module `mcf_ambiance::fenetres` (doc du module = référence). Poser `AdopterFenetres` sur la racine de la scène d'un
-**bâtiment** (jamais d'un prop ni d'un personnage). Chaque vitre arrivée sous elle passe au matériau `MateriauVitre`
-(matériau d'origine + allumage de nuit). Aucune lumière ajoutée : émissif seulement, le bloom fait le halo.
+**bâtiment** (jamais d'un prop ni d'un personnage). Chaque vitre arrivée sous elle passe au matériau météo de vitre
+(matériau d'origine + météo + allumage de nuit ; avant l'étape 2c : `MateriauVitre`, retiré). Aucune lumière ajoutée : émissif seulement, le bloom fait le halo.
 
 - **Îlots** : au chargement (CPU, une fois par maillage), le maillage de vitre est découpé en îlots connexes
   (sommets soudés à 1 mm). Une fenêtre fusionnée avec d'autres dans un même maillage n'est jamais coupée. Le numéro
@@ -813,3 +813,55 @@ couvert = ville visible par son reflet sur les nuages. Avec les deux réglages d
   Coût : nuages **dans le bruit** (0,00 ms) ; dôme **+0,03 à +0,04 ms** (faces arrière dessinées en plus) ;
   total dans le bruit. Objectif < 0,1 ms tenu. Non mesuré : ville dense (une seule zone sur la carte), jeu,
   build release. Les mesures « après » sont du réglage 1 de la bande (même coût : seules des constantes changent).
+
+### Étape 5, partie 2c : un seul matériau pour la vitre et la météo (C-2026-12-19-E10, avant l'étape 3) — spec, code fait
+
+**Problème** : une vitre a un seul matériau. Adoptée par `fenetres` (`MateriauVitre`, `PreUpdate`), elle n'a plus la
+météo : pas de mouillé, pas de ruissellement, pas de givre. Prise d'abord par la météo, elle reste éteinte la nuit.
+Sous la pluie de l'étape 3, les vitres de la rue restent donc sèches.
+
+- **Qui** : le calcul de la fenêtre allumée (tirages, couleur, profondeur) passe dans le shader météo, comme une
+  partie de plus de `MateriauMeteo`. Fichier `mcf_meteo/src/vitres_allumees.wesl` (bibliothèque chargée par
+  `McfMateriauMeteoPlugin`), appelé par `materiau_meteo.wesl` après le givre. `UniformesSurface` reçoit
+  `vitre: Vec4` (part allumée, jour, luminance, 1 si vitre). `mcf_meteo` reste sans dépendance vers `mcf_ambiance`.
+- **Côté `mcf_ambiance::fenetres`** : îlots (`UV_1`), contrat de nommage, `part_allumee`, profil horaire : sans
+  changement. L'adoption crée un `MateriauMeteo` (`mcf_meteo::materiau_objet`, porosité 0, givre reçu) avec
+  `vitre.w = 1`. Elle prend une vitre au `StandardMaterial` **ou** déjà au `MateriauMeteo` (ordre des systèmes
+  sans importance). `allumer_fenetres` écrit seulement `vitre` dans ces matériaux. `MateriauVitre`,
+  `ExtensionVitre`, `fenetres.wesl` sont retirés (aucun usage dans le jeu : `git grep origin/main`).
+  `mcf_ambiance` (feature `rendu`) dépend de `mcf_meteo` (feature `rendu`). Sans `McfMateriauMeteoPlugin` :
+  aucune vitre adoptée, un avertissement.
+- **Rendu d'une vitre** : mouillé (rugosité plus basse : reflets des lampes sur la vitre), ruissellement sur les
+  faces verticales, givre en fleurs. Puis la lumière de la fenêtre (émissif ajouté, alpha 0,9 au moins) : une
+  fenêtre allumée reste lisible sous la pluie et le givre. `UV_1` = îlots ; la carte d'eau locale ne le lit que si
+  `eau_locale = 1` (jamais sur une vitre).
+- **Coût visé** : vitres au plus + 0,05 ms vue d'Alavak à 21 h (le shader météo est plus lourd que le shader vitre,
+  mais les vitres sont peu de pixels). Autres matériaux : une branche uniforme de plus (`vitre.w`), coût nul. Mesure
+  GPU avant / après sur 3 relevés, `MCF_FENETRES=0` pour « avant ».
+- **Menaces** : rien de nouveau venu des données (nom de matériau et maillage déjà traités par `fenetres`) ; tirages
+  identiques au shader retiré (même code, test de parité Rust conservé).
+- **Critère de fin** : vue de rue (−11 285, 8 313) à 21 h sous la pluie : vitres allumées ET mouillées ; même vue
+  `-Meteo nuageux` (bande refaite, demande de Boss) ; 3 relevés GPU ; tests `mcf_ambiance`, `mcf_meteo` et clippy verts.
+
+**Code et essai (2026-12-19, éditeur dev, RTX 3060 Ti, 21 h, jour 81)** : planche
+`I:\cargo-cibles\essai-e10\planche-e10-2c.png` (captures `essai-e10\v-*.png`).
+
+- Le shader météo compile avec la partie vitre ; les fenêtres s'allument comme avant (même tirage, mêmes tons).
+- **Pluie, 30 m d'une façade** : gouttes visibles, fenêtres allumées, vitres du rez-de-chaussée avec reflets. Le
+  mouillé d'une vitre ne se juge pas bien à l'œil de nuit (vitre déjà lisse) : non prouvé par l'image, seulement
+  par le code (la vitre passe par le même shader que les murs mouillés).
+- **Rue, nuageux** (vue demandée par Boss) : même rendu que la capture m3 du matin, bande refaite comprise.
+- **Écart vu, pas de cette étape** : sous la pluie, des étoiles restent visibles dans le ciel de nuit. À voir avec
+  la couverture des nuages de nuit (`mcf_meteo`), pas avec la vitre.
+- **GPU, vue d'Alavak (cible (−11 285, 8 313), 900 m, tangage 18°), nuageux, même exe, 3 relevés** :
+
+  | 21 h, nuageux | GPU total | `main_opaque_pass_3d` | `main_transparent_pass_3d` |
+  |---|---|---|---|
+  | avant (`MCF_FENETRES=0` : vitres en matériau météo, éteintes) | 7,10 / 7,23 / 7,14 ms | 4,18 / 4,22 / 4,17 | 0,14 / 0,13 / 0,14 |
+  | après (vitres météo allumées) | 7,09 / 7,24 / 7,13 ms | 4,20 / 4,27 / 4,23 | 0,13 / 0,13 / 0,14 |
+
+  Coût de la lumière des vitres : **+0,03 à +0,05 ms** sur la passe opaque, total dans le bruit. Objectif ≤ 0,05 ms
+  tenu. Non mesuré : écart avec l'ancien `MateriauVitre` (exe retiré ; le relevé 2b, 6,7 ms, est d'un autre état
+  du PC et de la scène : 4,1 M triangles ici), ville dense, jeu, build release.
+- Tests (lib) : `mcf_ambiance` et `mcf_meteo`, 148 + 16 verts ; clippy `-p mcf_ambiance -p mcf_meteo --all-targets` vert ;
+  `cargo check -p mcf_ambiance --no-default-features` vert (serveur sans rendu) ; éditeur dev compilé.
