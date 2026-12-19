@@ -350,46 +350,62 @@ mod rendu {
             .init_resource::<ReglagesFenetres>()
             .init_resource::<CacheVitres>()
             .init_resource::<crate::cycle::ReglagesCycle>()
-            .add_systems(Update, (adopter_fenetres, allumer_fenetres).chain());
+            // `PreUpdate` : avant la conversion des objets au matériau météo (`mcf_meteo`, `Update`). Une vitre
+            // adoptée n'a plus de `StandardMaterial` : la météo la laisse. Une vitre que la météo a prise avant
+            // (scène posée plus tard dans l'image) n'a plus de `StandardMaterial` : elle reste une vitre météo,
+            // éteinte. Jamais deux matériaux sur la même entité.
+            .add_systems(PreUpdate, adopter_fenetres)
+            .add_systems(Update, (rafraichir_vitres, allumer_fenetres).chain());
     }
 
-    /// Écrit les îlots dans le maillage (une fois par maillage). Faux si le maillage n'est pas encore chargé.
-    fn decouper(maillages: &mut Assets<Mesh>, id: AssetId<Mesh>, cache: &mut CacheVitres) -> bool {
+    /// Résultat du découpage d'un maillage de vitre.
+    enum Decoupe {
+        /// Îlots écrits (ou déjà écrits).
+        Fait,
+        /// Maillage pas encore chargé : réessayer à l'image suivante.
+        Attente,
+        /// Maillage illisible (données déjà parties au GPU, pas de positions) : la vitre reste telle quelle.
+        Impossible,
+    }
+
+    /// Écrit les îlots dans le maillage (une fois par maillage).
+    fn decouper(maillages: &mut Assets<Mesh>, id: AssetId<Mesh>, cache: &mut CacheVitres) -> Decoupe {
         if cache.maillages.contains(&id) {
-            return true;
+            return Decoupe::Fait;
         }
         let Some(mut maillage) = maillages.get_mut(id) else {
-            return false;
+            return Decoupe::Attente;
         };
-        let Some(VertexAttributeValues::Float32x3(positions)) = maillage.attribute(Mesh::ATTRIBUTE_POSITION)
+        let Ok(Some(VertexAttributeValues::Float32x3(positions))) =
+            maillage.try_attribute_option(Mesh::ATTRIBUTE_POSITION)
         else {
-            // Maillage sans positions lisibles : rien à découper, la vitre garde un seul îlot (numéro 0).
-            cache.maillages.insert(id);
-            return true;
+            return Decoupe::Impossible;
         };
         let positions = positions.clone();
-        let indices: Option<Vec<u32>> = maillage.indices().map(|i| match i {
-            Indices::U16(v) => v.iter().map(|&x| u32::from(x)).collect(),
-            Indices::U32(v) => v.clone(),
-        });
+        let indices: Option<Vec<u32>> = match maillage.try_indices_option() {
+            Ok(i) => i.map(|i| match i {
+                Indices::U16(v) => v.iter().map(|&x| u32::from(x)).collect(),
+                Indices::U32(v) => v.clone(),
+            }),
+            Err(_) => return Decoupe::Impossible,
+        };
         let decoupe = ilots(&positions, indices.as_deref());
         let uv: Vec<[f32; 2]> = (0..positions.len()).map(|s| uv_ilot(&decoupe, s)).collect();
-        maillage.insert_attribute(Mesh::ATTRIBUTE_UV_1, uv);
+        if maillage.try_insert_attribute(Mesh::ATTRIBUTE_UV_1, uv).is_err() {
+            return Decoupe::Impossible;
+        }
         cache.maillages.insert(id);
-        true
+        Decoupe::Fait
     }
 
-    /// Remplace le matériau des vitres arrivées sous une racine [`AdopterFenetres`].
-    #[allow(clippy::type_complexity)]
+    /// Remplace le matériau des vitres arrivées sous une racine [`AdopterFenetres`]. Seules les entités nouvelles
+    /// (et celles en attente de chargement) sont examinées : rien n'est parcouru au repos.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     fn adopter_fenetres(
         mut commandes: Commands,
+        arrivees: Query<Entity, Added<GltfMaterialName>>,
         candidates: Query<
-            (
-                Entity,
-                &MeshMaterial3d<StandardMaterial>,
-                &Mesh3d,
-                &GltfMaterialName,
-            ),
+            (&MeshMaterial3d<StandardMaterial>, &Mesh3d, &GltfMaterialName),
             Without<VitreAdoptee>,
         >,
         parents: Query<&ChildOf>,
@@ -398,19 +414,32 @@ mod rendu {
         mut materiaux_vitre: ResMut<Assets<MateriauVitre>>,
         mut maillages: ResMut<Assets<Mesh>>,
         mut cache: ResMut<CacheVitres>,
+        mut en_attente: Local<Vec<Entity>>,
     ) {
-        for (entite, materiau, maillage, nom) in &candidates {
-            if !est_vitre(&nom.0) {
+        let entites: Vec<Entity> = en_attente.drain(..).chain(arrivees.iter()).collect();
+        for entite in entites {
+            let Ok((materiau, maillage, nom)) = candidates.get(entite) else {
                 continue;
-            }
-            if !parents.iter_ancestors(entite).any(|e| racines.contains(e)) {
+            };
+            if !est_vitre(&nom.0) || !parents.iter_ancestors(entite).any(|e| racines.contains(e)) {
                 continue;
             }
             let Some(base) = materiaux.get(&materiau.0) else {
+                en_attente.push(entite);
                 continue;
             };
-            if !decouper(&mut maillages, maillage.0.id(), &mut cache) {
-                continue;
+            match decouper(&mut maillages, maillage.0.id(), &mut cache) {
+                Decoupe::Fait => {}
+                Decoupe::Attente => {
+                    en_attente.push(entite);
+                    continue;
+                }
+                Decoupe::Impossible => {
+                    warn_once!(
+                        "fenêtres : maillage de vitre illisible (données parties au GPU), vitre laissée éteinte"
+                    );
+                    continue;
+                }
             }
             let etat = cache.ecrit.unwrap_or(Vec4::ZERO);
             let vitre = cache
@@ -427,8 +456,27 @@ mod rendu {
                 .clone();
             commandes
                 .entity(entite)
-                .remove::<MeshMaterial3d<StandardMaterial>>()
-                .insert((MeshMaterial3d(vitre), VitreAdoptee));
+                .try_remove::<MeshMaterial3d<StandardMaterial>>()
+                .try_insert((MeshMaterial3d(vitre), VitreAdoptee));
+        }
+    }
+
+    /// Un matériau d'origine modifié après l'adoption (mipmaps, textures relâchées par l'éditeur) : sa version
+    /// vitre reprend ses réglages.
+    fn rafraichir_vitres(
+        mut evenements: MessageReader<AssetEvent<StandardMaterial>>,
+        cache: Res<CacheVitres>,
+        standards: Res<Assets<StandardMaterial>>,
+        mut materiaux_vitre: ResMut<Assets<MateriauVitre>>,
+    ) {
+        for ev in evenements.read() {
+            if let AssetEvent::Modified { id } = ev
+                && let Some(h) = cache.materiaux.get(id)
+                && let Some(base) = standards.get(*id)
+                && let Some(mut m) = materiaux_vitre.get_mut(h)
+            {
+                m.base = base.clone();
+            }
         }
     }
 
