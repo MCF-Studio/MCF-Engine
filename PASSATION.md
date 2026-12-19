@@ -9,7 +9,10 @@
 - 05fcafc2a poussé : `lueur.wesl` = densité nulle sous 60 m (pleine à 110 m) au-dessus du sol, corde arrêtée à cette
   base ; regard vers le bas (y < −0,22) → rien. Planche `I:\cargo-cibles\essai-e10\planche-e10-lueur-r2.png` ;
   passe transparente 0,08-0,11 ms ; 148 tests, clippy vert. Détail : `mcf/docs/ambiance.md` § « Étape 5, partie 2 ».
-  Compte rendu envoyé à Boss ; attendre son avis sur le dôme (plus petit qu'avant ; `-Eclat x` sans build).
+  **Retour de Boss : ACCEPTÉE.** Deux réglages à faire AVEC 2b (pas d'étape à part) : (1) horizon 2,5 km = dôme
+  trop petit et trop bas → éclat 1,5 à 2 et dôme plus haut (HAUTEUR_M ou base), comparer sur la planche ; (2) au sol
+  près de la ville, ciel tout noir → garder une faible lueur gris-orangé près de l'horizon (jusqu'à ≈ 20° au-dessus)
+  au lieu d'effacer tout près de la caméra (effacement actuel dans `vertex`, smoothstep rayon → 1,6 rayon).
 - Relecture de `reseau.rs` de Fable (1a728eb6b) : faite. Correctif `Recepteur::nommer` codé par Fable. Limite
   restante (pose de B avant l'état de B, nom repris) : risque très faible ; parade proposée = pas de pose d'un nom
   avant d'avoir écrit l'état qui le porte ; octet de génération = décision de Boss.
