@@ -513,10 +513,21 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   aucun build d'Engine en même temps (mêmes artefacts). Pour modifier `mcf/Cargo.toml` pour de vrai : annuler la
   redirection, `git update-index --no-skip-worktree`, modifier, commiter, puis rediriger et protéger de nouveau.
   Avant chaque commit : `git diff --cached --stat` ne doit jamais citer `mcf/Cargo.toml`.
-- **Prochaine action** : étape 5 du § 4.7 (module `obstacles` de `mcf_destruction` + rupture du lampadaire). Elle
-  lie `mcf_vehicule` : demander le créneau à Boss. À brancher dans cette étape : journal des ruptures refusées,
-  `est_pleine()` (maximum infini avant le pas), limites 1 et 3 du § 4.2. Les contrôles de l'étape 2 sur `mcf_monde`
-  attendent toujours l'accord d'Aroun (avec la redirection, ce build devient léger : le redire à Boss).
+- **Décisions de Boss après l'étape 4 (2026-12-19)** : étape 4 acceptée, Engine relit `4fec30f33`.
+  1. Contrôles de `mcf_monde` (étape 2) : **permis sans l'accord d'Aroun**. Avec la redirection, ce n'est plus le
+     build coupé (il recompilait tout Bevy).
+  2. Étape 5 : **accordée**, pas en même temps qu'Engine.
+  3. Limite 1 du § 4.2 : à traiter à l'étape 5 par un **épisode de choc** (mandat § 4.1) : somme des impulsions sur
+     l'épisode, par paire (véhicule, obstacle), réarmée à la séparation, avec une borne de durée. Pas un seul pas.
+  4. Limite 3 du § 4.2 : table pleine, le maximum est infini **avant** le pas.
+  5. Ménage de `moteur-dev` : par Boss, si `I:` passe sous 8 Go.
+  Conditions de tout build : `Get-Process cargo,rustc` = 0, 5 Go disponibles, `-j 1`, `cargo -v`, arrêt par PID si
+  « Compiling bevy » ou « Dirty bevy » paraît. Coupé par le gardien de mémoire : ne pas relancer, prévenir Boss.
+- **Prochaine action**, dans cet ordre :
+  1. contrôles de l'étape 2 : `cargo test -p mcf_monde --lib -j 1 glb::`, puis
+     `cargo clippy -p mcf_monde --all-targets -j 1 -- -D warnings` (build à part) ;
+  2. étape 5 du § 4.7 : module `obstacles` de `mcf_destruction` + rupture du lampadaire, avec le journal des
+     ruptures refusées, `est_pleine()` et l'épisode de choc.
   Compte rendu à Boss toutes les 2 ou 3 étapes.
 - **À placer dans une étape** (décision 6 de Boss) : déplacer la table des lampes de l'éditeur
   (`mcf_editor/src/conception/lampes.rs:50-102`) dans une crate partagée, puis allumer les lampadaires au runtime
