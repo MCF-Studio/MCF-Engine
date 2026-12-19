@@ -4,7 +4,7 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-## 2026-12-19 (10 h 10) — E10 ÉTAPE 2 FAITE (LUEUR DE LA VILLE), RETOUR DE BOSS ATTENDU (À LIRE EN PREMIER)
+## 2026-12-19 (10 h 10) — E10 ÉTAPE 2 : HORIZON ACCEPTÉ, VUE DE HAUT REFUSÉE PAR BOSS (À LIRE EN PREMIER)
 
 - Commits poussés : e1d5ef5cd (module pur `mcf_ambiance::lueur`), 709fc2497 (rendu + `mcf_monde::rendu::lueur` /
   `McfLueurPlugin` pour le jeu + éditeur `conception/lueur.rs`), dfa0d88f9 (faces avant, éclat 1,2, mesures).
@@ -13,8 +13,17 @@
   `I:\cargo-cibles\essai-e10\planche-e10-lueur.png` ; passe transparente 0,09 → 0,11 ms.
 - À juger par Boss : voile assez fort vu d'en haut (900 m) ; limite gauche qui suit encore un peu la côte.
   Réglage sans build : `lancer-e10.ps1 -Eclat x` (`MCF_LUEUR_ECLAT`), `-Lueur 0` pour l'image « avant ».
-- Prochaine action : selon le retour de Boss (réglage de l'éclat, ou étape 2b nuages éclairés) ; puis, avant
-  l'étape 3, un seul matériau étendu vitre + météo (demande de Boss).
+- **Retour de Boss (10 h 15)** : horizon bon ; bornes, pose dans le jeu, coût acceptés. Vue de haut REFUSÉE :
+  voile posé sur le sol et l'eau, décalé à gauche, bord qui suit la côte = « tache brune au sol ». Correctifs :
+  (1) centre = barycentre du plancher → DÉJÀ le cas (`zones_depuis_bati`, test barycentre) : le dire à Boss ; le
+  décalage vient de la corde la plus longue au-dessus de la baie sombre. (2) aucun bord dur avec terrain / eau :
+  base de la densité au-dessus des toits (densité nulle sous ≈ 60-80 m, pas seulement sous y = 0), ou fondu par la
+  profondeur (demande un prépasse de profondeur sur la caméra : plus lourd). (3) vu d'en haut, presque invisible
+  sur le sol : atténuer selon la direction du rayon (regard vers le bas → ≈ 0 ; vers l'horizon / le ciel → plein).
+  (4) puis étape 2b, base des nuages éclairée par la ville (`mcf_meteo`) : OUI, effet principal.
+  Nouvelle planche : mêmes vues + une vue de rue vers le ciel.
+- Prochaine action : correctifs 2 et 3 dans `lueur.wesl` (sans toucher au Rust si possible), essai, planche, puis 2b.
+  Avant l'étape 3 : un seul matériau étendu vitre + météo (demande de Boss).
 - Relire `mcf_destruction/src/reseau.rs` de Fable après son prochain commit (il enverra l'id).
 - **Ordre du créneau (écart de Boss, 19/12 9 h 30)** : mon build → mon exe d'essai → fermeture de l'exe → SEULEMENT
   ALORS « fini » à Fable. Un exe d'essai (éditeur ≈ 4,8 Go) compte comme un build lourd.
