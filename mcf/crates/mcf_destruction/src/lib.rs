@@ -14,7 +14,9 @@
 //! - [`obstacles`] : décor cassable vu par les véhicules (enveloppe du trait `Sol` de `mcf_vehicule`), épisode de
 //!   choc, rupture au même pas fixe ;
 //! - [`corps`] : corps des pièces détachées ; chute, sommeil, budget, pièce endormie poussée par un véhicule ;
-//! - les modules suivants (`reseau`, `rendu`) arrivent avec leur étape.
+//! - [`reseau`] : trames d'octets bornées entre le serveur et les clients, versions, zones d'intérêt, lecteur
+//!   strict (données **non fiables**) ; sans transport, le jeu porte les trames dans son protocole ;
+//! - le module `rendu` arrive avec son étape.
 
 pub mod corps;
 pub mod definition;
@@ -22,6 +24,7 @@ pub mod etat;
 pub mod fiche;
 pub mod fixture;
 pub mod obstacles;
+pub mod reseau;
 
 pub use corps::{CompteursCorps, Corps, PasCorps, ReglagesCorps, identifiant_plan};
 
@@ -37,6 +40,11 @@ pub use etat::{
 pub use obstacles::{
     ErreurObstacle, Obstacles, Placement, ReglagesDestruction, RuptureDuPas, SolDestruction, avertissement,
     publier,
+};
+
+pub use reseau::{
+    Cellule, CompteursDiffusion, CompteursRecepteur, Diffusion, EffetChoc, ErreurReseau, ErreurTrame,
+    IdClient, LigneClient, Modifies, Recepteur, Recu, Trames, graine_effet,
 };
 
 pub use fiche::{

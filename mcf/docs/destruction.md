@@ -632,6 +632,91 @@ Preuves prévues (tests en mémoire, `reseau.rs`, sans transport) :
 - demandes en rafale : 1 acceptée par 150 ticks, refus comptés ; tout autre type de trame vers le serveur : refusé ;
 - octets par message et par scénario, mesurés et écrits ici (chiffres bruts).
 
+**Retour de Boss sur le plan (2026-12-19)** : plan validé, avec deux ajouts faits dans la même étape.
+
+1. **Décor distant** : avec la zone proche seule, un client voit au-delà la copie intacte de la carte. Le mandat
+   l'interdit. Ajout : un **résumé** pour un rayon plus grand (1 km par défaut, réglable) : identifiant,
+   génération, état discret (cassé ou retiré), sans pose ni effet.
+2. **Robustesse du lecteur** : 100 000 trames aléatoires ou coupées, graine fixe ; jamais de panique, aucune
+   allocation au-delà des bornes, une erreur rendue et comptée.
+
+**Précisions de l'étape 7 (code du 2026-12-19, `reseau.rs`)** — elles corrigent le plan où le code diffère :
+
+- **Deux zones** (corrige la règle 6). Zone proche : carré de 5 × 5 cellules (`RAYON_PROCHE` = 2 ; 200 à 300 m) :
+  état complet, poses, effets. Zone du résumé : `RAYON_RESUME` = 10 cellules par défaut (1 000 à 1 100 m),
+  réglable de 2 à 20 (`Diffusion::avec_rayon_resume`) : opération `Resumes`. Au-delà : rien, pas un octet.
+  L'opération `Zone` porte la cellule du client et le rayon du résumé (6 octets).
+- **Résumé** : `Resumes` = cellule, nombre, puis par objet : identifiant (u64), génération (u16), état (u8 : cassé,
+  ou retiré quand toutes les pièces sont retirées). 11 octets par objet, 6 par groupe de cellule ; 64 résumés
+  par client et par tick (`RESUMES_PAR_TICK`). Le serveur envoie un résumé seulement quand l'objet change **vu
+  de loin** : naissance, remise, autre génération, toutes les pièces retirées. Le sommeil d'une pièce ne donne
+  aucun octet au loin. La remise d'un objet lointain passe par l'état « intact » (18 octets).
+- **Règle du résumé chez le client** : pas de révision. Une génération plus récente remplace ; dans une même
+  génération, « retiré » remplace « cassé », jamais l'inverse (une pièce retirée revient seulement avec la
+  remise). Un état complet remplace le résumé de la même génération (le client approche). Quand une cellule sort
+  de la zone proche, le client garde l'objet et oublie ses pièces. Pour le rendu : `LigneClient::revision` est
+  `None`, le client cache la copie intacte et montre la variante simple (socle seul).
+- **Balayage global** (corrige la règle 8) : `DebutBalayage` et `FinBalayage` valent pour toute la zone, pas par
+  cellule (1 octet chacun, au lieu de 5 par cellule pour 441 cellules). Le serveur parcourt seulement les
+  cellules qui ont des objets cassés.
+- **Budgets des parcours** : les états complets (16) et les résumés (64) ont chacun leur budget par tick. Un
+  budget atteint n'arrête pas l'autre genre. Un objet remis compte comme un état.
+- **Client** : `Recepteur::recevoir` lit les 3 trames ; `prendre_effets`, `prendre_modifies` (pour le rendu),
+  `pose`, `ligne`, `demande`. Une trame fiable refusée met la demande en attente ; `DebutBalayage` la retire.
+- **Effets** : un effet déjà reçu (même objet, même génération) ou d'une vie passée est ignoré. 64 effets en
+  attente au plus chez le client.
+- **Serveur** : `Diffusion::ajouter_client`, `retirer_client`, `placer_client` (position donnée par le jeu,
+  jamais par un message), `apres_pas` (une fois par pas, après `publier`), `trames` (par client),
+  `recevoir`, `refus`, `reprendre` (table rechargée). Le coût de `apres_pas` est proportionnel aux changements
+  du pas multipliés par le nombre de clients ; sans changement, il ne parcourt aucun client.
+- **Limite** : les pièces d'un objet se voient dans la zone proche seulement (200 à 300 m). Au-delà, le client
+  n'a pas leurs poses : un mât couché à 400 m n'est pas affiché. À juger à l'écran à l'étape 9.
+
+**Mesures de l'étape 7 (2026-12-19, tests de `reseau.rs`, en mémoire, sans transport)** — brutes. Les octets sont
+ceux des trames du module ; l'enveloppe du protocole du jeu (lightyear, UDP) n'est pas comptée.
+
+| Message | Octets |
+|---|---|
+| En-tête de chaque trame (type, version, tick, nombre) | 7 |
+| `Demande` du client | 2 |
+| Trame fiable, `Zone` seule | 13 (7 + 6) |
+| Trame fiable, lampadaire cassé, pièce libre | 28 (7 + 21) |
+| Trame fiable, lampadaire, pièce endormie | 46 (7 + 39) |
+| Trame fiable, objet remis (intact) | 25 (7 + 18) |
+| Trame fiable, objet de 32 pièces endormies (le plus grand état) | 666 (7 + 659) |
+| Trame fiable, résumé d'un objet lointain | 24 (7 + 6 + 11) ; 11 par objet de plus dans la même cellule |
+| Trame de poses, 1 pose | 36 (7 + 29 par pose) ; 32 poses : 935 |
+| Trame d'effets, 1 effet | 33 (7 + 26 par effet) ; 8 effets : 215 |
+
+| Essai | Résultat |
+|---|---|
+| Scénario d'un lampadaire, 152 ticks (rupture, 119 poses de chute, sommeil), client proche | 4 404 octets : 87 fiables (zone, rupture, sommeil), 4 284 de poses, 33 d'effet. Deux clients proches : mêmes octets |
+| Même scénario, client à 600 m | 37 octets (zone 13, résumé 24) ; 0 pose, 0 effet ; le sommeil ne donne aucun octet |
+| Client à 5 km | 0 octet après sa trame de zone |
+| Reconnexion (2 objets cassés, 1 pièce en vol) | 109 octets au premier pas : l'état de la zone et la pose, 0 effet passé |
+| Joueur tardif, même monde | 73 octets fiables, 36 de poses, 0 effet |
+| 500 ruptures au même tick, 1 client proche | état complet en 32 ticks (16 états par tick) ; 10 737 octets fiables ; plus grande trame 343 octets ; file au plus 484 identifiants ; 8 effets envoyés (215 octets), 492 perdus et comptés |
+| 2 000 ruptures en 2 pas dans la zone de 1 km (file pleine, 1 débordement) | état complet en 32 ticks ; 27 165 octets fiables ; aucun objet connu ne repasse par l'intact ; 4 remises et 1 rupture pendant le parcours : état final égal à la table |
+| 100 pièces éveillées dans la zone proche | 32 poses par tick, chaque pièce a sa pose en 4 ticks |
+| Quantification, 20 003 poses (monde de ± 16 km) | écart maximal 0,5000 mm et 0,000 131 rad (1,01 mm au bout d'un mât de 7,7 m) |
+| Génération de la table de 65 530 à 14 (rebouclage), 20 vies d'un objet | 0 état ignoré, client égal à la table à chaque pas |
+| 100 000 trames hostiles (graine fixe : hasard, en-tête valide + hasard, trame valide abîmée, trame coupée) | client : 88 131 refusées (erreur rendue, comptée, état inchangé), 11 869 valides (trames abîmées qui restent bien formées), 0 panique, toutes les bornes tenues ; serveur : 100 000 refusées, table inchangée |
+| Demandes en rafale, 10 par tick pendant 300 ticks | 3 acceptées (ticks 10, 160, 310), 3 000 refus comptés |
+
+Limites des mesures, à connaître :
+
+- **Pas de transport** : les trames passent d'une fonction à l'autre en mémoire. La perte, le retard et le
+  désordre d'un vrai réseau ne sont pas essayés ; les règles de version et de tick sont essayées par des rejeux.
+- **Poses synthétiques** : les tests donnent des poses écrites à la main. La chaîne véhicule → `corps` →
+  `reseau` n'est pas exécutée d'un bout à l'autre (étape 9, démo).
+- **Coût CPU non mesuré** avec beaucoup de clients (étape 10). Le coût d'un changement est proportionnel au
+  nombre de clients.
+- **« Aucune allocation au-delà des bornes »** : prouvé par la forme du lecteur (tableaux de taille fixe, aucun
+  `Vec` dimensionné par la trame) et par les bornes vérifiées après chaque trame ; pas par un compteur
+  d'allocations.
+- **Trames abîmées acceptées** : un octet changé dans une pose ou un identifiant donne une trame bien formée.
+  Le module ne peut pas la distinguer. L'intégrité vient du transport du jeu (canal chiffré et authentifié).
+
 ### 4.6 Rendu (feature `rendu`)
 
 - `fusion.rs` : `MORCEAU_<n>`, `SOCLE` et `SOCK_*` deviennent des frontières (petit changement dans `mcf_monde`).
@@ -653,7 +738,7 @@ Preuves prévues (tests en mémoire, `reseau.rs`, sans transport) :
 | 4 | `mcf_vehicule` : `impulsion_max_ns` | empreinte inchangée ; 1 400 kg à 50 km/h contre 6 000 N·s : vitesse après choc mesurée | léger |
 | 5 | `obstacles` + rupture du lampadaire | la voiture ne s'arrête pas ; le `-col` sort au même pas ; pas de double collider | léger |
 | 6 | `corps` : chute, sommeil, budget, morceau poussé | 600 pas deux fois : états identiques bit à bit ; aucun corps éveillé au repos | léger |
-| 7 | `reseau` : types, règles, file bornée | 2 clients + reconnexion + joueur tardif en mémoire ; octets par message mesurés | moyen (lightyear) |
+| 7 | `reseau` : trames d'octets, règles, file bornée, résumé lointain | 2 clients + reconnexion + joueur tardif en mémoire ; octets par message mesurés | léger (sans lightyear, § 4.5) |
 | 8 | Vitrine (si E6 accordé) | capsule : passe par l'ouvert, bloquée par l'intact | **lourd** (`mcf_monde`) : créneau de Boss |
 | 9 | `rendu` + `demo_destruction` | captures réelles (skill `mcf-essai-ecran`), coût CPU et GPU avant / après | **lourd** (rendu Bevy) : créneau de Boss |
 | 10 | Mesures brutes, mise à jour de ce document et de `objets-dynamiques.md`, PR | commandes de reproduction, résultats, limites | — |
@@ -699,7 +784,7 @@ Le lien avec un compte est fait par le jeu. Un client ne reçoit jamais l'état 
 | M2 | Modèle piégé : 10 000 `MORCEAU_<n>`, numéros en double, `-col` énorme, `-col` non convexe, socket dupliqué, morceau listé mais absent | lecteur borné existant (`LimitesGlb`), 32 morceaux au plus, 64 sommets par `-col`, noms uniques, cohérence fiche ↔ modèle ; sinon l'objet est `fixe` avec avertissement (Q-E1) | étape 2 |
 | M3 | Graphe piégé (lot 3) : cycles, liaisons orphelines, graphe énorme | hors du lot 1. Règle écrite dès maintenant : nœuds et liaisons bornés, identifiants uniques, parcours itératif avec marquage, jamais récursif | lot 3 |
 | M4 | Cascade sans fin : un morceau en casse un autre, en boucle | lot 1 : seul un véhicule casse. Un morceau ne casse rien. Une rupture par objet et par génération. Plafond de ruptures par pas (16), le reste attend le pas suivant, file bornée | étape 5 |
-| M5 | Inondation de deltas : un joueur casse 500 objets pour saturer le réseau | état complet et compact par objet ; au plus N états par client et par tick ; file par client bornée et fusionnée par `Id` (le dernier état remplace) ; les poses passent après les états et sont remplaçables | étape 7 |
+| M5 | Inondation de deltas : un joueur casse 500 objets pour saturer le réseau | état complet et compact par objet ; au plus 16 états et 64 résumés par client et par tick, 1 200 octets par trame ; file par client bornée et fusionnée par `Id` (le dernier état remplace) ; les poses passent après les états et sont remplaçables | étape 7 |
 | M6 | Saturation du serveur : casses en série | budget de corps réveillés (64 par joueur, 1 024 au total), table de 20 000 lignes (les plus anciennes reviennent à l'état de la carte), journal des casses en série, compteur par joueur donné au jeu | étapes 3, 6 |
 | M7 | Client qui ment sur un choc | aucun message de destruction du client vers le serveur. Le serveur simule le véhicule depuis les commandes bornées | étape 7 (le protocole n'a pas ce message) |
 | M8 | Client modifié qui affiche l'objet intact ou retiré | sans effet sur le serveur. L'obstacle est jugé par le serveur : le tricheur ne traverse pas | — |
@@ -708,9 +793,14 @@ Le lien avec un compte est fait par le jeu. Un client ne reçoit jamais l'état 
 | M11 | Remise demandée deux fois | `remettre` est idempotent : objet déjà intact = succès sans effet, génération inchangée | étape 3 |
 | M12 | Valeurs non finies venues d'un choc | impulsion non finie ou négative ignorée et comptée ; corps libre non fini endormi à sa dernière pose valide | étapes 5, 6 |
 | M13 | Énergie créée par des colliders qui se recouvrent | les morceaux naissent à leur pose dans l'objet entier, avec la vitesse du parent ; le `-col` entier sort au même pas ; sortie d'enfoncement par pseudo-vitesse plafonnée (règle de `mcf_vehicule`) | étape 6 |
-| M14 | Fuite d'information : voir l'état d'un quartier lointain | envoi par zone d'intérêt seulement (200 m pour le décor, Q-E4) | étape 7 |
+| M14 | Fuite d'information : voir l'état d'un quartier lointain | envoi par zone d'intérêt seulement : état complet à 200–300 m (Q-E4), résumé (identifiant, génération, cassé ou retiré) à 1 km, rien au-delà ; la cause du choc n'est jamais envoyée | étape 7 |
 | M15 | Divergence client / serveur des définitions | les deux lisent la même fiche et le même modèle ; empreinte du contenu (`Monde::empreinte_contenu`) à étendre aux fiches | à écrire au lot 1, étape 2 |
 | M16 | Débordement de `generation` (u16) | 65 535 remises d'un même objet par session ; au-delà, la génération reste au maximum et la remise est refusée avec journal. Tout revient au redémarrage | étape 3 |
+| M17 | Trame réseau piégée, vers le client ou vers le serveur : taille énorme, nombres énormes, codes inconnus, trame coupée | lecteur écrit à la main, taille vérifiée avant toute lecture, aucun nombre lu ne dimensionne une allocation, refus de la trame entière, compteur ; le serveur lit un seul message (2 octets) | étape 7 |
+| M18 | Client qui demande l'état complet en boucle | 1 message lu par tick, 1 demande acceptée par 150 ticks, refus comptés par client et donnés au jeu ; une demande acceptée coûte le débit normal des trames | étape 7 |
+
+Étape 7 (2026-12-19) : M5, M7, M9, M14, M17 et M18 ont leur test dans `reseau.rs` (§ 4.5, « Mesures de l'étape 7 »).
+M16 : le code de l'étape 3 fait reboucler la génération (comparaison circulaire) ; le rebouclage est essayé avec le réseau.
 
 ## 7. Points à trancher par Boss
 
@@ -750,8 +840,8 @@ Rien n'est mesuré dans ce lot. Les cibles sont des hypothèses de départ, à c
 | Corps libre réveillé, par pas | à établir (64 et 1 024 corps) | banc sans rendu | non mesuré |
 | 10 000 objets intacts au repos | 0 corps éveillé, 0 ligne de table, 0 octet réseau | test | non mesuré |
 | 1, 10, 50 ruptures en une seconde | files bornées, retour au repos | test + banc | non mesuré |
-| Octets par `EtatObjetReseau` | ≤ 32 octets (lampadaire à un morceau) | test (postcard) | non mesuré |
-| Octets par seconde et par client, 20 morceaux réveillés | à établir (mandat : 9 600 octets/s en hypothèse) | test | non mesuré |
+| Octets par `EtatObjetReseau` | ≤ 32 octets (lampadaire à un morceau) | test de `reseau.rs` | **mesuré (étape 7)** : 21 octets, pièce libre ; 39 octets, pièce endormie (cible dépassée de 7 : position au millimètre sur 12 octets, rotation sur 6) ; 7 octets d'en-tête par trame en plus |
+| Octets par seconde et par client, 20 morceaux réveillés | à établir (mandat : 9 600 octets/s en hypothèse) | test | **calculé** depuis les tailles mesurées (étape 7) : 7 + 20 × 29 = 587 octets par tick, 17 610 octets/s à 30 Hz, sans l'enveloppe du transport. Au-dessus de l'hypothèse. Leviers, non codés : poses un tick sur deux, position relative à l'objet |
 | Mémoire par ligne de table | à établir (× 20 000) | test | non mesuré |
 | Coût GPU des effets de casse, rue de nuit | ≤ 1 ms (mandat § 11) | `demo_destruction --mesure` | non mesuré |
 | Quartier intact, avant / après le lot 1 | pas de hausse mesurable | `demo_destruction --mesure` | non mesuré |
@@ -780,9 +870,9 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 | Niveau | Contenu |
 |---|---|
 | Fait | cartographie par lecture du code, chemin du lampadaire, écarts, plan, permissions, menaces |
-| Exécuté | lot 1, étapes 1 à 6 : 95 tests de `mcf_destruction` (27 fiche, 24 définition, 16 état, 12 obstacles, 16 corps), 89 tests de `mcf_vehicule`. Étape 2 : 12 tests `glb::` de `mcf_monde` et clippy de `mcf_monde`, exécutés le 2026-12-19. **Pas exécuté** : `mcf_destruction` compilée sans le rendu de Bevy depuis l'étape 5 (§ 11, pièges) |
-| Mesuré | étape 4 (`vehicule-collisions.md` § 10) : 1 400 kg à 50 km/h contre un poteau de 6 000 N·s → 32,43 km/h après le pas de la rupture (calcul du § 4.2 : 34,5 km/h, sans le frein moteur d'avant le choc). Étape 5 (§ 4.2, tableau) : les mêmes chiffres par le module `obstacles`, choc à cheval sur deux pas, table pleine. Étape 6 (§ 4.3, « Mesures de l'étape 6 ») : chute et sommeil du mât, pièce poussée, budget, corps perdu, sur un sol plan |
-| Théorique | tout le § 4 (architecture, calcul des 34,5 km/h, tailles de message), toutes les cibles du § 8 |
+| Exécuté | lot 1, étapes 1 à 7 : 112 tests de `mcf_destruction` (27 fiche, 24 définition, 16 état, 12 obstacles, 16 corps, 17 réseau), 89 tests de `mcf_vehicule` (51 avec `--lib`). Étape 2 : 12 tests `glb::` de `mcf_monde` et clippy de `mcf_monde`, exécutés le 2026-12-19. **Pas exécuté** : `mcf_destruction` compilée sans le rendu de Bevy depuis l'étape 5 (§ 11, pièges) |
+| Mesuré | étape 4 (`vehicule-collisions.md` § 10) : 1 400 kg à 50 km/h contre un poteau de 6 000 N·s → 32,43 km/h après le pas de la rupture (calcul du § 4.2 : 34,5 km/h, sans le frein moteur d'avant le choc). Étape 5 (§ 4.2, tableau) : les mêmes chiffres par le module `obstacles`, choc à cheval sur deux pas, table pleine. Étape 6 (§ 4.3, « Mesures de l'étape 6 ») : chute et sommeil du mât, pièce poussée, budget, corps perdu, sur un sol plan. Étape 7 (§ 4.5, « Mesures de l'étape 7 ») : octets par message et par scénario, quantification, 100 000 trames hostiles ; en mémoire, sans transport |
+| Théorique | le § 4 non couvert par une mesure (architecture, calcul des 34,5 km/h), les cibles du § 8 sans mention « mesuré » |
 | Non audité | dépôt du jeu (serveur réel, contrôleur du piéton, protocole), contenu des `.glb` de la bibliothèque, cache d'ombres de Bevy 0.20.1 |
 
 ## 11. Passation (session Fable)
@@ -927,10 +1017,23 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
      entrées) ; messages bornés en taille et en nombre par tick ; un client qui demande un état complet est limité
      en débit ; génération et révision comme à l'étape 3. Mêmes règles de build (`garde-fable.ps1`, `-j 1`,
      prévenir Engine).
-- **Prochaine action** : étape 7 du § 4.7 (`reseau` : types, règles, file bornée), accordée par Boss. D'abord le
-  « Plan de l'étape 7 » au § 4.5, envoyé à Boss ; puis le code. Build moyen (lightyear) : prévenir Engine, et
-  mesurer avant ce que le build recompile (le garde-fou arrête si Bevy est recompilé). Pour le réseau, `corps`
-  donne déjà `Corps::poses_eveillees()` (poses des corps libres, triées) et la table donne les poses endormies.
+- **Étape 7 faite** (2026-12-19) : module `reseau` (`Diffusion` côté serveur, `Recepteur` côté client, `Trames`,
+  `Cellule`, `EffetChoc`, `ErreurTrame`, `ErreurReseau`, `graine_effet`). Plan, retour de Boss, précisions et
+  mesures au § 4.5. Sans lightyear ni `serde` : trames d'octets, lecteur écrit à la main. Aucune dépendance neuve,
+  aucun changement dans `mcf_vehicule` ni `mcf_monde`. Les deux ajouts de Boss sont faits : résumé lointain
+  (1 km par défaut, 11 octets par objet) et test de 100 000 trames hostiles. Preuves :
+  `cargo test -p mcf_destruction -p mcf_vehicule --lib -j 1` = 112 + 51 tests verts (17 tests de `reseau`) ;
+  `cargo fmt --check` ; `cargo clippy -p mcf_destruction -p mcf_vehicule --all-targets -j 1 -- -D warnings` sans
+  avertissement. Critère du § 4.7 : 2 clients, reconnexion et joueur tardif en mémoire ; octets par message
+  mesurés. **Pas fait** : essai avec un vrai transport (perte, retard), chaîne véhicule → `corps` → `reseau` d'un
+  bout à l'autre, coût CPU avec beaucoup de clients. **À faire par Game** : porter les 4 trames dans le
+  protocole du jeu (canaux du § 4.5), appeler `placer_client` avec la position du serveur.
+- **Incident du 2026-12-19 (étape 7)** : le premier build de tests a été coupé par le gardien de mémoire. Cause
+  extérieure : l'éditeur d'essai d'Engine est monté à 4,8 Go pendant le build. Boss a accordé une relance, éditeur
+  fermé : 20 s, mémoire minimale 7 207 Mo.
+- **Prochaine action** : attendre le retour de Boss sur l'étape 7. Ensuite étape 8 du § 4.7 (vitrine, décision 1
+  du § 7.1) : écrire d'abord le plan (panneau cassable, `Monde::panneaux()`), l'envoyer à Boss. Elle change
+  `mcf_monde` : build **lourd**, créneau de Boss obligatoire avant tout test ou clippy de `mcf_monde`.
 - **À placer dans une étape** (décision 6 de Boss) : déplacer la table des lampes de l'éditeur
   (`mcf_editor/src/conception/lampes.rs:50-102`) dans une crate partagée, puis allumer les lampadaires au runtime
   depuis la fiche (`McfBatiPlugin` ne pose aucune lampe).
