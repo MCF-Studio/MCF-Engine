@@ -18,8 +18,7 @@
   actif dans l'exe suivant (décision de Boss).
 - **Disque I:** était à 0 Go : `moteur-dev\debug\incremental` vidé (5 Go libres). Si un build échoue « espace
   insuffisant » : `CARGO_INCREMENTAL=0` ou demander le ménage de jeu-* à Boss.
-- **E7** : consigne `I:\Aa_MCF_Studio\orchestre\chef\consignes\C-2026-12-19-E7.md` (résumé dans le bloc « 2026-12-19 »
-  plus bas) ; créneau : contrôle `Get-Process cargo,rustc` SEUL dans une commande, build seulement après 0.
+- **E7** : consigne reçue par message (pas de fichier), texte complet dans le bloc « 2026-12-19 » plus bas ; créneau : contrôle `Get-Process cargo,rustc` SEUL dans une commande, build seulement après 0.
 
 ### Détail E6 points 4 à 6
 
