@@ -1,10 +1,28 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-19, main 40ae9368d)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-19, main 110da58f0)
 
 > **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-## 2026-12-19 (nuit) — E6 points 4, 5, 6 FAITS ; reste nouvel exe, puis E7, puis E4 (À LIRE EN PREMIER)
+## 2026-12-19 (2 h 30) — E6 FINIE, exe d'Aroun = 110da58f0 ; prochaine action : E7 (pneu), puis E4 (À LIRE EN PREMIER)
+
+- **Exe d'Aroun** = 110da58f0 (release -j 4, remote), SHA-256 `4AD8359E…6200B38`, ancien gardé (`MCF Engine avant
+  110da58f0 E6 2026-12-19-021429.exe`). Commit à épingler pour le jeu donné à Boss : 110da58f0. Signal « PC libre »
+  envoyé à Boss et Game.
+- **110da58f0** (revue de sécurité) : borne du dessus remise à `SOMMETS_DESSUS_MAX` = 512 AVEC signal
+  (`dessus_incomplet`) : la découpe d'oreilles en n³ pouvait bloquer client / serveur sur une carte piégée.
+- **Recette** (copie `I:\cargo-cibles\essai-e6\carte-copie`, captures `I:\cargo-cibles\essai-e6\captures\e6-p4-*.png`) :
+  point 4 vu à l'écran (maison_a, béton jusqu'au mur). Points 2, 3, 5 sans capture (curseur Bevy / pas de commande
+  distante) : preuves = tests, dit à Boss.
+- **Discord** : `ID_APPLICATION = None` en attente d'Aroun (via Boss) ; avec l'ID : constante, essai réel, commit,
+  actif dans l'exe suivant (décision de Boss).
+- **Disque I:** était à 0 Go : `moteur-dev\debug\incremental` vidé (5 Go libres). Si un build échoue « espace
+  insuffisant » : `CARGO_INCREMENTAL=0` ou demander le ménage de jeu-* à Boss.
+- **E7** : consigne `I:\Aa_MCF_Studio\orchestre\chef\consignes\C-2026-12-19-E7.md` (résumé dans le bloc « 2026-12-19 »
+  plus bas) ; créneau : contrôle `Get-Process cargo,rustc` SEUL dans une commande, build seulement après 0.
+
+### Détail E6 points 4 à 6
+
 
 - **Point 4, c15e099dc + 40ae9368d** : `fondations::socle` ferme jupe et talus par un dessus plein (`Jupe::dessus`,
   y0 − 2 cm, contour décalé de `DEBORD_JUPE_M`) : l'empreinte d'un modèle dépasse ses murs (débord du toit), le
