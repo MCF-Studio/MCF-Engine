@@ -622,7 +622,7 @@ Module `mcf_ambiance::fenetres` (doc du module = référence). Poser `AdopterFen
   (soleil de +4° à −6°). Nulle de jour. Une fenêtre est allumée si son tirage du jour est sous la part : la ville
   s'éteint fenêtre par fenêtre, et ce ne sont pas les mêmes fenêtres chaque nuit.
 - **Couleur** : 2 700 K le plus souvent (≈ 70 % entre 2 700 et 4 000 K), rarement 6 500 K ; force 0,6 à 1.
-  Luminance réglable (`ReglagesFenetres::luminance`, 40 par défaut, à régler sur la planche de nuit).
+  Luminance réglable (`ReglagesFenetres::luminance`, 8 par défaut, choisie sur la planche de nuit).
 - **Coût** : aucune entité ni aucun matériau en plus par fenêtre (un matériau de vitre par matériau d'origine) ;
   les matériaux sont réécrits seulement quand la part change de 0,005 ou plus (quelques fois par minute de jeu).
 
@@ -641,3 +641,28 @@ connexe ; deux fenêtres ne partagent aucun sommet.
   d'appartements, tour de bureaux) : `MI_Glass`, un maillage par fenêtre (2 à 154 primitives).
 - `buildings\MCF\banque_centrale_tolosa` : `BANK_Vitrage.007`, 67 grands panneaux (mur-rideau).
 - `buildings\Panics\maison_plein_pied`, `maison_surelevee` : `verre`.
+
+**Essai à l'écran (2026-12-19, éditeur en profil dev, `--features dev,remote`, cible `moteur-dev`, exe sur c2786c510 +
+variables d'essai)** : carte du jeu en lecture seule, jour 81 (22 mars), fenêtre hors écran sans focus. Aucun éditeur
+d'Aroun ouvert pendant l'essai (vérifié), aucun build. Variables d'essai : `MCF_FENETRES=0` (avant, même exe),
+`MCF_FENETRES_LUMINANCE` (nombre dans [0, 1000]). Captures et planche : `I:\cargo-cibles\essai-e10\`
+(`planche-e10-fenetres.png`, script `lancer-e10.ps1`).
+
+- Le shader compile et s'affiche. Chaque fenêtre s'allume seule, aucune fenêtre coupée ; 21 h nettement plus
+  allumé que 0 h 54 ; 12 h : aucune fenêtre allumée, vitres inchangées.
+- Luminance : 40 = fenêtres blanches saturées (refusé) ; 8 = lisible, ton crème chaud ; 4 = plus discret, encore
+  pâle. **Défaut 8.** Reste : le ton reste trop pâle à l'œil (pas d'orange franc) ; piste : couleurs plus saturées
+  dans `COULEURS_K` (2 700 K), à juger avec Aroun.
+- GPU (RTX 3060 Ti, vue (−11 450, 8 300), 350 m, tangage 14°, 1 870 entités visibles, 3,19 M triangles,
+  3 relevés par cas) :
+
+  | 21 h | GPU total | `main_opaque_pass_3d` | `main_transparent_pass_3d` | `bloom` |
+  |---|---|---|---|---|
+  | avant (`MCF_FENETRES=0`) | 8,09 / 7,84 / 7,77 ms | 5,26 / 5,07 / 4,98 ms | 0,14 / 0,12 / 0,12 ms | 0,13 / 0,11 / — ms |
+  | après (luminance 8) | 7,98 / 7,80 / 7,71 ms | 5,26 / 5,10 / 5,01 ms | 0,09 / 0,09 / 0,09 ms | 0,10 / 0,10 / 0,10 ms |
+
+  Écart dans le bruit de mesure (± 0,2 ms) : coût non mesurable à cette échelle. Non mesuré : mur-rideau de la
+  banque de Tolosa (pas dans cette vue), build release.
+- Mesure « avant » de l'essai E9 (`essai-e9\apres-0h54.png`) non utilisable comme avant : les immeubles n'y étaient
+  pas chargés.
+

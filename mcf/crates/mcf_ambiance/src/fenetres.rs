@@ -260,6 +260,15 @@ pub fn uv_ilot(ilots: &Ilots, sommet: usize) -> [f32; 2] {
     [k.min(ILOTS_MAX - 1) as f32, if grand { 1.0 } else { 0.0 }]
 }
 
+/// Luminance d'essai lue dans un texte (`MCF_FENETRES_LUMINANCE`) : nombre fini dans [0, 1000], sinon `None`.
+pub fn luminance_essai(texte: &str) -> Option<f32> {
+    texte
+        .trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|l| l.is_finite() && (0.0..=1000.0).contains(l))
+}
+
 #[cfg(feature = "rendu")]
 pub use rendu::{AdopterFenetres, ExtensionVitre, MateriauVitre, ReglagesFenetres, VitreAdoptee};
 
@@ -297,13 +306,35 @@ mod rendu {
         pub luminance: f32,
         /// Écart minimal de part pour réécrire les matériaux : moins d'écritures, même rendu à l'œil.
         pub pas_part: f32,
+        /// Faux : aucune vitre adoptée (mesure « avant » sur le même exe).
+        pub actif: bool,
+    }
+
+    impl ReglagesFenetres {
+        /// Réglages par défaut, puis variables d'essai (PC de développement, mesures) : `MCF_FENETRES=0` coupe
+        /// l'adoption ; `MCF_FENETRES_LUMINANCE` remplace la luminance (voir [`luminance_essai`]). Une valeur
+        /// refusée est ignorée (avertissement).
+        pub fn depuis_env() -> Self {
+            let mut r = Self::default();
+            if std::env::var("MCF_FENETRES").is_ok_and(|v| v.trim() == "0") {
+                r.actif = false;
+            }
+            if let Ok(v) = std::env::var("MCF_FENETRES_LUMINANCE") {
+                match luminance_essai(&v) {
+                    Some(l) => r.luminance = l,
+                    None => warn!("MCF_FENETRES_LUMINANCE refusée (nombre fini dans [0, 1000] attendu)"),
+                }
+            }
+            r
+        }
     }
 
     impl Default for ReglagesFenetres {
         fn default() -> Self {
             Self {
-                luminance: 40.0,
+                luminance: 8.0,
                 pas_part: 0.005,
+                actif: true,
             }
         }
     }
@@ -347,7 +378,7 @@ mod rendu {
     pub(super) fn construire(app: &mut App) {
         embedded_asset!(app, "fenetres.wesl");
         app.add_plugins(MaterialPlugin::<MateriauVitre>::default())
-            .init_resource::<ReglagesFenetres>()
+            .insert_resource(ReglagesFenetres::depuis_env())
             .init_resource::<CacheVitres>()
             .init_resource::<crate::cycle::ReglagesCycle>()
             // `PreUpdate` : avant la conversion des objets au matériau météo (`mcf_meteo`, `Update`). Une vitre
@@ -415,7 +446,11 @@ mod rendu {
         mut maillages: ResMut<Assets<Mesh>>,
         mut cache: ResMut<CacheVitres>,
         mut en_attente: Local<Vec<Entity>>,
+        reglages: Res<ReglagesFenetres>,
     ) {
+        if !reglages.actif {
+            return;
+        }
         let entites: Vec<Entity> = en_attente.drain(..).chain(arrivees.iter()).collect();
         for entite in entites {
             let Ok((materiau, maillage, nom)) = candidates.get(entite) else {
@@ -702,6 +737,15 @@ mod tests {
             .count();
         assert!(memes < graines.len() * 9 / 10);
         assert!(!fenetre_allumee(1, 0, f32::NAN));
+    }
+
+    #[test]
+    fn luminance_d_essai_bornee() {
+        assert_eq!(luminance_essai(" 8 "), Some(8.0));
+        assert_eq!(luminance_essai("0"), Some(0.0));
+        for non in ["", "abc", "-1", "1001", "NaN", "inf"] {
+            assert_eq!(luminance_essai(non), None, "{non}");
+        }
     }
 
     #[test]
