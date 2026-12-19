@@ -1071,6 +1071,8 @@ fn poser(
         a_fusionner,
         // Mouillé, neige sur le dessus, givre : matériaux du modèle convertis par mcf_meteo.
         mcf_meteo::ObjetMeteo,
+        // Vitres allumées la nuit (mcf_ambiance, sans effet si `McfAmbiancePlugin` n'est pas ajouté).
+        mcf_ambiance::fenetres::AdopterFenetres,
         t,
     ));
     if let Some(id) = batiment {
