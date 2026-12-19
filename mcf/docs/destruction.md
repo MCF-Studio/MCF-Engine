@@ -550,6 +550,88 @@ EffetChoc       = id, generation, tick, point local, normale, materiau, graine  
 - Prédiction (Q-E6) : le client conducteur voit son choc sans délai par le même code. Hors du lot 1 si le temps
   manque ; noté dans la PR.
 
+**Plan de l'étape 7 (module `reseau`, 2026-12-19)** — il précise et corrige le bloc ci-dessus. Les 4 conditions de
+Boss (§ 11) sont les règles 1, 4, 5 et 3 de ce plan.
+
+1. **Le serveur seul décide.** Le client envoie un seul message : `DemandeEtat` (2 octets, sans contenu). Il
+   n'existe aucun message de dégât, de rupture ni de pose du client. La fonction du serveur qui lit un message de
+   client (`Diffusion::recevoir`) ne reçoit pas la table : elle ne peut pas la changer.
+2. **Sans lightyear dans `mcf_destruction`.** Le module donne des **trames d'octets** et leurs règles. Le jeu porte
+   chaque trame dans un message de son protocole (tâche de Game). Raisons : aucune dépendance neuve, la preuve
+   « serveur sans rendu » ne change pas, le build reste léger, et le lecteur est écrit à la main avec des bornes
+   (pas de `serde` sur des données non fiables). Le build de l'étape 7 devient donc « léger », pas « moyen ».
+3. **Version** : comme à l'étape 3. Le client garde (génération, révision) par objet connu. Il applique un état
+   seulement si `Version::remplace` le dit. Doublon et ancien état : ignorés et comptés. Objet intact : (génération
+   de la table, révision 0), gardé comme marque tant que sa cellule est dans la zone.
+4. **Trames bornées en taille et en nombre.** Par client et par tick : une trame par canal au plus, 1 200 octets
+   au plus par trame (`TRAME_MAX`).
+
+| Trame | Canal demandé au jeu | Contenu | Borne par client et par tick |
+|---|---|---|---|
+| `Fiable` (serveur → client) | fiable et **ordonné** | opérations : `Zone`, `DebutCellule`, `FinCellule`, `Etat` | 16 états (`ETATS_PAR_TICK`), 64 opérations |
+| `Poses` (serveur → client) | non fiable, séquencé | poses des pièces éveillées | 32 poses (`POSES_PAR_TICK`) |
+| `Effets` (serveur → client) | non fiable | chocs de rupture du tick (son, éclats) | 8 effets (`EFFETS_PAR_TICK`), le reste est perdu et compté |
+| `Demande` (client → serveur) | fiable | rien | 1 message lu par tick, 1 demande acceptée par 150 ticks |
+
+   Tailles prévues (à mesurer) : en-tête de trame 7 octets (type, version du protocole, tick sur 32 bits, nombre) ;
+   `Zone`, `DebutCellule`, `FinCellule` 5 octets ; `Etat` intact 18 octets ; `Etat` cassé 19 octets + 2 par pièce
+   + 18 par pièce endormie (lampadaire endormi : 39 ; maximum, 32 pièces endormies : 659) ; pose 29 octets ;
+   effet 26 octets ; `Demande` 2 octets.
+
+```text
+Etat  = id (u64), generation (u16), revision (u16), cellule (2 × i16), etat (u8),
+        si cassé : nombre de pièces (1 à 32), puis par pièce, numéros croissants :
+        numero (u8), code (u8 : libre, endormi, retiré), pose quantifiée si endormi
+Pose  = id (u64), generation (u16), numero (u8), pose quantifiée        (tick dans l'en-tête)
+Effet = id (u64), generation (u16), point du choc quantifié, impulsion (f32)
+Pose quantifiée (18 octets) = position 3 × i32 en millimètres ; rotation « 3 plus petites composantes »,
+        3 × 15 bits + 2 bits
+```
+
+   Corrections du bloc du haut : la liste des pièces remplace le masque `morceaux_detaches` (les numéros vont de
+   0 à 32) ; l'effet ne porte ni normale, ni matériau, ni graine (le matériau est dans la fiche, la graine se
+   calcule depuis l'identifiant et la génération : `graine_effet`) ; la `cause` n'est jamais envoyée à un client.
+5. **Limite de débit de l'état complet.** Un client neuf reçoit l'état de sa zone sans le demander. `DemandeEtat`
+   sert après une trame refusée. Le serveur lit 1 message par client et par tick, et accepte 1 demande par
+   150 ticks (5 s à 30 Hz). Le reste est refusé et compté par client (`refus`, donné au jeu). Une demande
+   acceptée relance seulement le parcours des 25 cellules de la zone : son coût par tick reste celui de la règle 4.
+6. **Zone d'intérêt** (M14, Q-E4) : cellules de 100 m, carré de 5 × 5 cellules autour du client (200 à 300 m). Le
+   jeu donne la position du client (`placer_client`). Un objet est dans la cellule du centre de sa boîte
+   intacte. Le serveur envoie `Zone` quand la cellule du client change ; le client oublie alors les objets des
+   cellules sorties. Un état hors de la zone annoncée est refusé par le client.
+7. **File bornée et fusionnée par `Id`** (M5). Par client : une file de 1 024 identifiants au plus (`FILE_MAX`),
+   et un curseur par cellule à parcourir (25 au plus). La file garde des identifiants, pas des états : l'état est
+   lu dans la table à l'envoi, le dernier état remplace donc toujours. Cellule entrante : parcours de ses lignes
+   par le curseur, les plus proches d'abord. File pleine : elle est vidée et la zone est parcourue de nouveau ;
+   rien n'est perdu.
+8. **Parcours avec balayage** (demande acceptée, file pleine) : `DebutCellule` marque les lignes du client dans
+   la cellule ; chaque état reçu retire la marque ; `FinCellule` supprime les lignes encore marquées (objets
+   remis entre-temps). Aucun retour visible à l'intact pendant le parcours.
+9. **Règle des poses** : le client applique une pose si la ligne est connue, la génération égale, la pièce
+   `Libre`, et le tick plus récent que la dernière pose de la pièce et pas plus ancien que le dernier état de
+   la ligne. Sinon elle est ignorée et comptée. Plus de 32 pièces éveillées dans la zone : envoi à tour de rôle.
+10. **Lecture stricte** (données non fiables, des deux côtés) : taille vérifiée avant toute lecture, version du
+    protocole, codes connus, nombres bornés, numéros croissants de 0 à 32, quaternion de norme 1, aucun octet
+    en trop. Une trame non valide est refusée **en entier**, sans effet. Aucune allocation ne dépend d'un nombre
+    lu dans la trame. Le client garde 20 000 lignes et 4 096 marques d'objet intact au plus.
+11. **Reconnexion** : `retirer_client` puis `ajouter_client` ; le client repart d'un `Recepteur` vide. **Joueur
+    tardif** : il reçoit les états par le parcours de sa zone, jamais un effet passé.
+12. **Bornes du serveur** : 1 024 clients (`CLIENTS_MAX`). Travail par client et par tick borné par la règle 4
+    et par les 25 cellules.
+
+Preuves prévues (tests en mémoire, `reseau.rs`, sans transport) :
+
+- 2 clients dans la zone, rupture, sommeil, remise : les deux `Recepteur` égalent la table (versions égales,
+  poses à la quantification près) ;
+- reconnexion après des changements, et joueur tardif : même état final, 0 effet reçu par le tardif ;
+- client à 1 km : 0 octet ; il entre dans la zone : il reçoit l'état, avant les poses ;
+- 500 ruptures au même tick : 16 états et 1 200 octets au plus par tick, tout arrive ; 2 000 ruptures (file
+  pleine) : même état final ;
+- doublon, trame rejouée, ancienne version : ignorés ; génération près de 65 535 : l'ordre tient ;
+- trame coupée à chaque longueur, octets au hasard (graine fixe) : refus sans panique et sans effet ;
+- demandes en rafale : 1 acceptée par 150 ticks, refus comptés ; tout autre type de trame vers le serveur : refusé ;
+- octets par message et par scénario, mesurés et écrits ici (chiffres bruts).
+
 ### 4.6 Rendu (feature `rendu`)
 
 - `fusion.rs` : `MORCEAU_<n>`, `SOCLE` et `SOCK_*` deviennent des frontières (petit changement dans `mcf_monde`).
