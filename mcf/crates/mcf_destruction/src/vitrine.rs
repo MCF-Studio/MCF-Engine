@@ -363,7 +363,10 @@ mod tests {
     use std::{collections::BTreeSet, sync::Arc};
 
     use bevy::math::{Quat, Vec3};
-    use mcf_monde::{LimitesGlb, glb::lire_modele_panneaux_octets};
+    use mcf_monde::{
+        LimitesGlb,
+        glb::{EPAISSEUR_PANNEAU_MIN_M, lire_modele_panneaux_octets},
+    };
     use mcf_vehicule::{
         Boite, Commandes, Fiche as FicheVehicule, Preferences, Sol, SolAvecBoites, Vehicule, fiche::BERLINE,
     };
@@ -649,12 +652,17 @@ mod tests {
         /// Berline à `vitesse` m/s. Un panneau de 1,6 × 2,2 × 0,04 m, de seuil `seuil_ns`, est devant elle : sa
         /// face est à `ecart` m de l'avant de la caisse.
         fn nouvelle(vitesse: f32, ecart: f32, seuil_ns: f64) -> Self {
+            Self::avec_epaisseur(vitesse, ecart, seuil_ns, 0.04)
+        }
+
+        /// Comme [`Scene::nouvelle`], avec un panneau de `epaisseur` m.
+        fn avec_epaisseur(vitesse: f32, ecart: f32, seuil_ns: f64, epaisseur: f64) -> Self {
             let v = vehicule(vitesse);
             let face_z = avant_z(&v) - ecart;
             let boite = Obb {
-                centre: [0.0, 1.1, f64::from(face_z) - 0.02],
+                centre: [0.0, 1.1, f64::from(face_z) - 0.5 * epaisseur],
                 axes: AXES_MONDE,
-                demi: [0.8, 1.1, 0.02],
+                demi: [0.8, 1.1, 0.5 * epaisseur],
             };
             let (mut vitrines, mut obstacles) = (Vitrines::new(), Obstacles::new());
             let panneau = vitrines
@@ -827,6 +835,63 @@ mod tests {
         );
         assert!(s.table.is_empty());
         assert!(avant_z(&s.v) > s.face_z - 0.3, "{} {}", avant_z(&s.v), s.face_z);
+    }
+
+    /// Décision de Boss après l'étape 8 : une voiture de 1 400 kg à 120 km/h ne traverse pas un panneau intact de
+    /// 0,02 m d'épaisseur ([`EPAISSEUR_PANNEAU_MIN_M`] : la vitre plane d'un modèle), avec le pas fixe de 1/30 s
+    /// et les sous-pas du moteur. Le seuil est le plafond de la fiche : le panneau ne cède pas. Douze écarts de
+    /// départ : la voiture fait 1,11 m par pas fixe, le pas du choc tombe donc à douze distances de la face.
+    #[test]
+    fn voiture_a_120_km_h_ne_traverse_pas_un_panneau_mince() {
+        let v0 = 120.0 / 3.6;
+        let seuil = BORNES_SEUIL_NS.1;
+        let mut pire = f32::MIN;
+        for k in 0..12_u8 {
+            let ecart = 0.5 + 0.1 * f32::from(k);
+            let mut s = Scene::avec_epaisseur(v0, ecart, seuil, EPAISSEUR_PANNEAU_MIN_M);
+            // Enfoncement : distance de l'avant de la caisse derrière la face du panneau (m). Négatif : devant.
+            let (mut enfonce, mut pas_du_pire, mut premier_choc, mut impulsion) =
+                (f32::MIN, 0, None, 0.0_f32);
+            for pas in 0..60_u32 {
+                let (n, publication) = s.pas();
+                assert_eq!(n, 0, "écart {ecart} m, pas {pas} : le panneau ne doit pas céder");
+                assert!(publication.is_empty(), "{publication:?}");
+                if let Some(choc) = &s.v.choc {
+                    premier_choc.get_or_insert(pas);
+                    impulsion = impulsion.max(choc.impulsion_ns);
+                }
+                let e = s.face_z - avant_z(&s.v);
+                if e > enfonce {
+                    (enfonce, pas_du_pire) = (e, pas);
+                }
+            }
+            let fin = s.face_z - avant_z(&s.v);
+            println!(
+                "panneau de {EPAISSEUR_PANNEAU_MIN_M} m, {seuil} N·s, {MASSE_KG} kg à {:.1} km/h, écart de départ \
+                 {ecart:.1} m : premier choc au pas {premier_choc:?}, plus grande impulsion d'un pas {impulsion:.0} \
+                 N·s, enfoncement maximal {enfonce:.4} m (pas {pas_du_pire}), enfoncement après 60 pas {fin:.4} m, \
+                 vitesse après 60 pas {:.3} m/s",
+                v0 * 3.6,
+                s.v.vitesse.length(),
+            );
+            assert!(
+                premier_choc.is_some(),
+                "écart {ecart} m : la voiture doit toucher le panneau"
+            );
+            // Le panneau est resté un mur : aucune ligne, un plan, aucune anomalie.
+            assert!(s.vitrines.solide(s.panneau, &s.table) && s.table.is_empty());
+            assert_eq!(s.plans(), 1);
+            assert_eq!(s.obstacles.anomalies(), 0);
+            // La voiture n'a pas traversé : son avant n'est jamais passé derrière le dos du panneau.
+            assert!(
+                enfonce < EPAISSEUR_PANNEAU_MIN_M as f32,
+                "écart {ecart} m : enfoncement {enfonce} m"
+            );
+            pire = pire.max(enfonce);
+        }
+        println!(
+            "panneau de {EPAISSEUR_PANNEAU_MIN_M} m à 120 km/h, 12 écarts : enfoncement maximal {pire:.4} m"
+        );
     }
 
     /// Règle de sécurité : un panneau refusé reste un mur, pour les piétons et pour les véhicules.
