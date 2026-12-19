@@ -33,9 +33,12 @@
 //! - **Arrêt par famille** : [`ReglagesDestruction::cassables`] à `false`, tous les objets sont fixes.
 //! - **Ordre fixe** : `BTreeMap` partout, ruptures triées par objet puis par véhicule.
 //!
-//! Limite connue : un véhicule donne le choc le plus fort de son pas (`Vehicule::choc`) et les chocs des obstacles
-//! qui ont cédé (`Vehicule::decor_cede`). L'impulsion d'un objet cassable qui n'a pas cédé n'est donc pas vue quand
-//! un autre obstacle a reçu un choc plus fort au même pas (mur et lampadaire ensemble) : elle manque à l'épisode.
+//! Chocs lus après le pas : les obstacles qui ont cédé (`Vehicule::decor_cede`), les objets cassables touchés sans
+//! céder (`Vehicule::decor_touche`, décision de Boss : un mur heurté plus fort au même pas ne cache plus le choc
+//! du lampadaire), et le choc le plus fort du pas (`Vehicule::choc`) pour un objet resté fixe pendant ce pas.
+//!
+//! Limite connue : un véhicule donne 8 chocs au plus dans chaque liste. Un neuvième objet cassable touché sans
+//! céder au même pas par le même véhicule manque à son épisode (`Vehicule::decor_touche_ignores`).
 
 use std::{cell::RefCell, collections::BTreeMap, fmt, mem, sync::Arc};
 
@@ -370,14 +373,21 @@ impl Obstacles {
         let mut candidats = mem::take(&mut self.candidats);
         candidats.clear();
         for &(vehicule, v) in vehicules {
-            // Chocs du pas : les obstacles qui ont cédé, puis le choc le plus fort s'il n'en fait pas partie.
+            // Chocs du pas : les obstacles qui ont cédé, les objets cassables touchés sans céder, puis le choc le
+            // plus fort s'il n'est pas dans ces deux listes (objet resté fixe pendant ce pas : table pleine).
             let cedes = v.decor_cede.iter().map(|c| (c, true));
+            let touches = v.decor_touche.iter().map(|c| (c, false));
             let fort = v
                 .choc
                 .iter()
-                .filter(|c| !v.decor_cede.iter().any(|d| d.autre == c.autre))
+                .filter(|c| {
+                    !v.decor_cede
+                        .iter()
+                        .chain(&v.decor_touche)
+                        .any(|d| d.autre == c.autre)
+                })
                 .map(|c| (c, false));
-            for (choc, cede) in cedes.chain(fort) {
+            for (choc, cede) in cedes.chain(touches).chain(fort) {
                 let AutreChoc::Decor(plan) = choc.autre else {
                     continue;
                 };
@@ -1137,6 +1147,185 @@ mod tests {
             s.v.vitesse.dot(s.v.avant()) > 0.2,
             "la voiture continue : {:?}",
             s.v.vitesse
+        );
+        assert_eq!(s.obstacles.anomalies(), 0);
+    }
+
+    /// Mur fixe le long de la voiture, à sa droite : sa face est à `ecart` m du côté de la caisse.
+    fn mur_a_droite(v: &Vehicule, ecart: f32) -> Boite {
+        let droite = v
+            .boite_caisse()
+            .coins()
+            .iter()
+            .map(|c| c.x)
+            .fold(f32::MIN, f32::max);
+        Boite {
+            centre: Vec3::new(droite + ecart + 0.25, 1.5, 0.0),
+            rotation: Quat::IDENTITY,
+            demi: Vec3::new(0.25, 1.5, 20.0),
+        }
+    }
+
+    /// Berline qui avance à 50 km/h vers le lampadaire et glisse à `glisse` m/s vers un mur fixe, à sa droite. Le
+    /// mur (plan 0 du décor) et le lampadaire sont atteints au même moment.
+    fn scene_mur(ecart: f32, glisse: f32, definition: Arc<Definition>) -> Scene {
+        let v0 = 50.0 / 3.6;
+        let mut s = Scene::nouvelle(v0, ecart, definition.clone());
+        let ecart_mur = ecart * glisse / v0;
+        s.decor.boites.push(mur_a_droite(&s.v, ecart_mur));
+        s.v.vitesse += Vec3::X * glisse;
+        // Le lampadaire reste devant la caisse pendant toute la glissade.
+        let pied = [f64::from(0.5 * ecart_mur), 0.0, s.pied[2]];
+        s.obstacles = Obstacles::new();
+        s.obstacles
+            .ajouter(LAMPE, definition, &Placement::a(pied))
+            .unwrap();
+        s.pied = pied;
+        s
+    }
+
+    /// Choc du lampadaire [`LAMPE`] resté en place pendant le dernier pas (`Vehicule::decor_touche`).
+    fn touche(v: &Vehicule) -> Option<f32> {
+        v.decor_touche
+            .iter()
+            .find(|c| c.autre == AutreChoc::Decor(LAMPE.0))
+            .map(|c| c.impulsion_ns)
+    }
+
+    #[test]
+    fn mur_et_lampadaire_au_meme_pas_rupture() {
+        // Décision B de Boss. La voiture heurte un mur fixe et le lampadaire au même pas : `Vehicule::choc` garde
+        // le choc du mur, plus fort. Le choc du lampadaire, partagé entre deux pas fixes, compte quand même dans
+        // l'épisode : un seuil juste au-dessus de l'impulsion de chaque pas, sous leur somme, donne une rupture.
+        const MUR: AutreChoc = AutreChoc::Decor(0);
+        // Mesure : lampadaire au seuil le plus haut d'une fiche, il ne cède pas. Impulsions du lampadaire au
+        // premier pas de choc (`a`, le mur est alors le choc le plus fort) et au pas suivant (`b`).
+        let mut meilleur: Option<(f32, f32, f32, f32)> = None;
+        for glisse in [8.0, 12.0, 5.0] {
+            for i in 0..=80 {
+                let ecart = 0.8 + 0.01 * i as f32;
+                let mut s = scene_mur(ecart, glisse, def_seuil(200_000.0));
+                let mut a = None;
+                for _ in 0..20 {
+                    let (n, _) = s.pas();
+                    assert_eq!(n, 0);
+                    assert!(s.v.decor_cede.is_empty());
+                    if let Some(impulsion) = touche(&s.v) {
+                        // Le mur doit cacher le premier choc du lampadaire.
+                        a = (s.v.choc.map(|c| c.autre) == Some(MUR)).then_some(impulsion);
+                        break;
+                    }
+                }
+                let Some(a) = a else {
+                    continue;
+                };
+                let (n, _) = s.pas();
+                assert_eq!(n, 0);
+                let Some(b) = touche(&s.v) else {
+                    continue;
+                };
+                let part = a.min(b) / (a + b);
+                if meilleur.is_none_or(|(_, _, x, y)| part > x.min(y) / (x + y)) {
+                    meilleur = Some((glisse, ecart, a, b));
+                }
+            }
+        }
+        let (glisse, ecart, a, b) = meilleur
+            .expect("aucun choc du lampadaire sur deux pas, caché par le mur, entre 0,80 m et 1,60 m");
+        let seuil = (a.max(b) + 0.5 * a.min(b)).round();
+        println!(
+            "mur et lampadaire : glissade {glisse} m/s, écart {ecart:.2} m, impulsions du lampadaire {a:.1} puis \
+             {b:.1} N·s, somme {:.1} N·s, seuil {seuil} N·s",
+            a + b
+        );
+        assert!(a.min(b) >= 0.05 * (a + b), "choc mal partagé : {a} puis {b}");
+        assert!(a < seuil && b < seuil && a + b >= seuil);
+
+        let mut s = scene_mur(ecart, glisse, def_seuil(seuil));
+        let mut pas_de_choc = 0;
+        let mut casse = None;
+        for _ in 0..20 {
+            let maximum = s.maximum(LAMPE, VOITURE);
+            let (n, publication) = s.pas();
+            let lampadaire = touche(&s.v).is_some() || !s.v.decor_cede.is_empty();
+            if lampadaire {
+                pas_de_choc += 1;
+            }
+            if pas_de_choc == 1 && lampadaire {
+                // Premier pas de choc : le mur est le choc le plus fort, le lampadaire tient, son impulsion est
+                // la même que pendant la mesure (même calcul : son maximum n'est pas atteint).
+                assert_eq!(n, 0);
+                assert_eq!(maximum, seuil);
+                assert_eq!(s.v.choc.map(|c| c.autre), Some(MUR), "{:?}", s.v.choc);
+                assert_eq!(touche(&s.v), Some(a));
+                // L'épisode garde ce choc : le maximum du pas suivant baisse.
+                assert_eq!(s.maximum(LAMPE, VOITURE), seuil - a);
+            }
+            if n == 0 {
+                continue;
+            }
+            let Some(Evenement::ObjetCasse { impulsion_ns, .. }) = publication.evenements.first() else {
+                panic!("{publication:?}");
+            };
+            assert!(casse.is_none());
+            casse = Some((pas_de_choc, *impulsion_ns));
+        }
+        let (pas_du_choc, impulsion_ns) = casse.expect("la somme des deux pas dépasse le seuil : rupture");
+        println!(
+            "mur et lampadaire : rupture au pas de choc n° {pas_du_choc}, impulsion de l'épisode {impulsion_ns:.1} N·s"
+        );
+        assert_eq!(pas_du_choc, 2);
+        assert!(impulsion_ns >= seuil, "{impulsion_ns}");
+        assert_eq!(s.table.etat(LAMPE), EtatObjet::Casse);
+        assert_eq!(s.obstacles.anomalies(), 0);
+        assert_eq!(s.v.incidents, 0);
+    }
+
+    #[test]
+    fn choc_touche_sans_ceder_compte_une_fois_dans_l_episode() {
+        // Voiture à l'arrêt, à 5 cm du lampadaire. Les chocs sont écrits à la main.
+        let mut s = Scene::nouvelle(0.0, 0.05, def_lampadaire());
+        let point = Vec3::new(0.0, 0.5, s.face_z());
+        let choc = |impulsion_ns: f32, autre: AutreChoc| ChocVehicule {
+            point,
+            normale: Vec3::Z,
+            impulsion_ns,
+            autre,
+        };
+        let mur = choc(20_000.0, AutreChoc::Decor(7));
+        let lampe = |impulsion_ns: f32| choc(impulsion_ns, AutreChoc::Decor(LAMPE.0));
+        let pas =
+            |s: &mut Scene, fort: ChocVehicule, touches: &[ChocVehicule], cedes: &[ChocVehicule]| -> u32 {
+                s.v.choc = Some(fort);
+                s.v.decor_touche.clear();
+                s.v.decor_touche.extend_from_slice(touches);
+                s.v.decor_cede.clear();
+                s.v.decor_cede.extend_from_slice(cedes);
+                s.tick += 1;
+                s.obstacles.apres_pas(s.tick, &[(VOITURE, &s.v)], &mut s.table)
+            };
+        // Le mur est le choc le plus fort : le choc du lampadaire resté en place compte dans l'épisode.
+        assert_eq!(pas(&mut s, mur, &[lampe(2_500.0)], &[]), 0);
+        assert_eq!(s.maximum(LAMPE, VOITURE), 3_500.0);
+        // Le lampadaire est le choc le plus fort et il est aussi dans la liste : il compte une seule fois.
+        assert_eq!(pas(&mut s, lampe(1_000.0), &[lampe(1_000.0)], &[]), 0);
+        assert_eq!(s.maximum(LAMPE, VOITURE), 2_500.0);
+        assert_eq!(s.obstacles.episodes(), 1);
+        // Un choc d'un objet inconnu, ou d'impulsion non finie, ne compte pas.
+        let inconnu = choc(9_000.0, AutreChoc::Decor(8));
+        assert_eq!(pas(&mut s, mur, &[inconnu, lampe(f32::NAN)], &[]), 0);
+        assert_eq!(s.maximum(LAMPE, VOITURE), 2_500.0);
+        // Le lampadaire cède sous ce qui reste du seuil, le mur est toujours le choc le plus fort : rupture, avec
+        // la somme de l'épisode.
+        assert_eq!(pas(&mut s, mur, &[], &[lampe(2_500.0)]), 1);
+        assert_eq!(s.table.etat(LAMPE), EtatObjet::Casse);
+        let publication = s.table.publier();
+        assert!(
+            matches!(
+                publication.evenements.first(),
+                Some(Evenement::ObjetCasse { impulsion_ns, .. }) if *impulsion_ns == 6_000.0
+            ),
+            "{publication:?}"
         );
         assert_eq!(s.obstacles.anomalies(), 0);
     }

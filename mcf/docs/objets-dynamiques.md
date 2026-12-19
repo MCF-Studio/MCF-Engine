@@ -87,6 +87,14 @@ fichier non fiable, comme la fiche. Le moteur vérifie la fiche et le modèle **
 - **Mêmes morceaux dans la fiche et dans le modèle**, ni plus ni moins.
 - **Un `-col` par pièce** : objet entier (obligatoire pour `cassable` et `mobile`), chaque morceau (obligatoire),
   socle (facultatif : sans lui, rien ne reste en collision après la rupture).
+- **Hauteur du `SOCLE` (décision de Boss, 2026-12-19)** : la hauteur est celle de la boîte du `SOCLE-col`, mesurée
+  sur l'axe Y du monde, objet posé (échelle et rotation comprises).
+  - **0,5 m au plus** : le socle n'est pas un obstacle pour la caisse d'un véhicule. Après la rupture, le véhicule
+    passe et ne s'arrête pas. La boîte du socle reste une collision pour le piéton.
+  - **Plus de 0,5 m** : le socle est un obstacle fixe. Après la rupture, le véhicule s'arrête contre lui.
+  - Règle pour le modélisateur : un objet qu'un véhicule renverse sans s'arrêter (lampadaire, panneau, borne) a un
+    socle de 0,5 m au plus. Raison : pour la caisse, un obstacle est un plan ; un socle bas arrête le véhicule
+    comme un mur (`destruction.md` § 4.2).
 - **Un `-col` est une boîte au lot 1.** Le moteur vérifie que le maillage est convexe (64 sommets différents au
   plus) et mesure sa boîte **sur les axes du nœud `-col`**. Orienter ce nœud le long de la pièce donne une boîte
   serrée. Côté de la boîte : de 1 cm à 50 m.
