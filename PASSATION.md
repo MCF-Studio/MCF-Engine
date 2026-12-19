@@ -3,6 +3,12 @@
 > **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
+>
+> **Tests de `mcf_monde` : TOUJOURS `--features rendu`** (piège trouvé par Fable, consigne de Boss 2026-12-19) :
+> `cargo test -p mcf_monde --lib` et `cargo clippy -p mcf_monde --all-targets` sans la feature sautent le module
+> `rendu` (103 tests) et les deux exemples. La garde `pas_de_nouvelle_coordonnee_de_carte_passee_en_f32` est restée
+> rouge du 19/12 1 h 42 (c15e099dc) au 19/12 après-midi sans que personne le voie. La CI de prod (`--workspace`)
+> compile bien `rendu` : `mcf_editor` active `mcf_monde/rendu` et les features sont unifiées.
 
 ## 2026-12-19 (12 h 00) — E10 ÉTAPE 2c FAITE (VITRE + MÉTÉO, UN SEUL MATÉRIAU) ; PROCHAINE ACTION : ÉTAPE 3, CÔNES (À LIRE EN PREMIER)
 

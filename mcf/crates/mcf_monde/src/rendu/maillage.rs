@@ -714,8 +714,10 @@ mod tests {
             ("rendu/nature.rs", include_str!("nature.rs"), 3),
             // Origines des grilles données aux shaders (étape 3) et normales des bords.
             ("rendu/revetement.rs", include_str!("revetement.rs"), 5),
-            // Jupes (étape 1, reste) et normale.
-            ("fondations.rs", include_str!("../fondations.rs"), 2),
+            // Jupes (étape 1, reste) et normale ; dessus du socle (E6 point 4, 2026-12-19) : ses sommets suivent le
+            // repère du monde de la jupe (même arrondi `f32` que le haut de la jupe, donc pas de fente ; écart ≤ 2 mm
+            // à 16 km, comme la jupe), à passer au repère local avec elle. Ses uv sont relatives (pas comptées).
+            ("fondations.rs", include_str!("../fondations.rs"), 3),
         ];
         for (nom, source, plafond) in fichiers {
             let code = source.split("#[cfg(test)]").next().unwrap_or(source);
