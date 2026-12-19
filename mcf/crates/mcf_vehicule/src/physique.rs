@@ -46,6 +46,8 @@ const ROTATION_MAX: f32 = 40.0;
 const MARGE_DECOR_M: f32 = 0.05;
 /// Plans du décor gardés par pas fixe ; au-delà : ignorés et comptés.
 const PLANS_MAX: usize = 16;
+/// Chocs d'obstacles cassables qui ont cédé, gardés par véhicule et par pas fixe (`Vehicule::decor_cede`).
+const DECOR_CEDE_MAX: usize = 8;
 /// Points de contact gardés par plan (les coins les plus enfoncés).
 const POINTS_PAR_PLAN: usize = 4;
 /// Un coin plus enfoncé que cette valeur derrière un plan est à côté de l'obstacle, pas dedans (m).
@@ -323,8 +325,18 @@ pub struct Vehicule {
     /// Choc le plus fort du dernier pas fixe ([`ChocVehicule`]), `None` sans contact. Sortie seulement : il ne
     /// fait pas partie de [`EtatDynamique`].
     pub choc: Option<ChocVehicule>,
+    /// Obstacles cassables du décor qui ont cédé sous ce véhicule pendant le dernier pas fixe
+    /// ([`Sol::impulsion_max_ns`]), dans l'ordre de leur premier contact. L'impulsion de chaque choc vaut au moins
+    /// le maximum de l'obstacle. Sortie seulement, comme `choc`. Tampon réutilisé : vidé à chaque pas fixe, au plus
+    /// [`DECOR_CEDE_MAX`] chocs.
+    pub decor_cede: Vec<ChocVehicule>,
+    /// Obstacles qui ont cédé au-delà de [`DECOR_CEDE_MAX`] pendant un pas fixe : compteur, pour le journal. Leur
+    /// choc n'est pas donné. L'obstacle, resté en place, cède de nouveau au pas suivant.
+    pub decor_cede_ignores: u32,
     /// Plans du décor du pas fixe en cours (tampon réutilisé, pas un état du véhicule).
     plans: Vec<PlanDecor>,
+    /// Impulsion maximale de l'obstacle de chaque plan de `plans` (même indice).
+    plans_max: Vec<f32>,
 }
 
 impl Vehicule {
@@ -378,7 +390,10 @@ impl Vehicule {
             incidents: 0,
             plans_ignores: 0,
             choc: None,
+            decor_cede: Vec::with_capacity(DECOR_CEDE_MAX),
+            decor_cede_ignores: 0,
             plans: Vec::new(),
+            plans_max: Vec::new(),
         }
     }
 
@@ -499,6 +514,7 @@ impl Vehicule {
     ) -> Commandes {
         let c = commandes.bornees();
         self.choc = None;
+        self.decor_cede.clear();
         if preferences.boite == ModeBoite::Manuelle
             && let Some(r) = c.rapport
         {
@@ -571,13 +587,34 @@ impl Vehicule {
         plans.sort_by_key(|p| p.id);
         plans.truncate(PLANS_MAX);
         self.plans_ignores += (avant - plans.len()) as u32;
+        // Impulsion maximale de chaque obstacle ([`Sol::impulsion_max_ns`]). Valeur non fiable : pas un nombre =
+        // obstacle fixe ; nulle ou négative = l'obstacle ne retient rien, son plan est retiré.
+        self.plans_max.clear();
+        plans.retain(|p| {
+            let max = sol.impulsion_max_ns(p.id);
+            if max <= 0.0 {
+                return false;
+            }
+            self.plans_max
+                .push(if max.is_nan() { f32::INFINITY } else { max });
+            true
+        });
         self.plans = plans;
     }
 
     /// Points de contact de la caisse (corps `a`) avec les plans du décor, pour [`resoudre`], et sortie de
     /// l'enfoncement (dans `corps.sortie`). Un coin encore devant le plan mais qui l'atteint pendant ce sous-pas
     /// est un contact anticipé : sa vitesse d'approche est bornée à « écart / h », il touche le plan sans y entrer.
-    fn points_decor(&self, a: usize, h: f32, corps: &mut Corps, points: &mut Vec<PointContact>) {
+    /// Obstacle cassable : ses points portent son budget d'impulsion (`budgets`, créé au premier contact du pas
+    /// fixe) ; un obstacle qui a cédé ne donne plus ni point ni sortie.
+    fn points_decor(
+        &self,
+        a: usize,
+        h: f32,
+        corps: &mut Corps,
+        points: &mut Vec<PointContact>,
+        budgets: &mut Vec<BudgetDecor>,
+    ) {
         if self.plans.is_empty() {
             return;
         }
@@ -585,7 +622,26 @@ impl Vehicule {
         let coins = boite.coins();
         let anticipe = (self.vitesse.length() + self.vitesse_angulaire.length() * boite.demi.length()) * h;
         let mut sortie = corps.sortie;
-        for plan in &self.plans {
+        for (plan, &max) in self.plans.iter().zip(&self.plans_max) {
+            let budget = if max.is_finite() {
+                let connu = budgets.iter().position(|b| b.vehicule == a && b.id == plan.id);
+                let g = connu.unwrap_or_else(|| {
+                    budgets.push(BudgetDecor {
+                        vehicule: a,
+                        id: plan.id,
+                        max,
+                        rendu: 0.0,
+                        cede: false,
+                    });
+                    budgets.len() - 1
+                });
+                if budgets[g].cede {
+                    continue;
+                }
+                Some(g)
+            } else {
+                None
+            };
             // Coins enfoncés derrière le plan, les plus profonds d'abord (indice du coin à égalité : ordre fixe).
             let mut enfonces: Vec<(f32, usize)> = coins
                 .iter()
@@ -618,6 +674,7 @@ impl Vehicule {
                     a,
                     b: None,
                     autre: AutreChoc::Decor(plan.id),
+                    budget,
                     ra: r,
                     rb: Vec3::ZERO,
                     normale: n,
@@ -1193,6 +1250,7 @@ pub fn avancer_monde(dt: f32, entrees: &mut [EntreeVehicule<'_>], sol: &dyn Sol)
     let mut corps: Vec<Corps> = Vec::with_capacity(entrees.len());
     let mut points: Vec<PointContact> = Vec::new();
     let mut chocs: Vec<CumulChoc> = Vec::new();
+    let mut budgets: Vec<BudgetDecor> = Vec::new();
     for _ in 0..n {
         for (e, c) in entrees.iter_mut().zip(&commandes) {
             e.vehicule.vitesses(h, c, e.preferences, sol);
@@ -1202,7 +1260,7 @@ pub fn avancer_monde(dt: f32, entrees: &mut [EntreeVehicule<'_>], sol: &dyn Sol)
         for (i, e) in entrees.iter().enumerate() {
             let mut k = e.vehicule.corps();
             k.id = e.id;
-            e.vehicule.points_decor(i, h, &mut k, &mut points);
+            e.vehicule.points_decor(i, h, &mut k, &mut points, &mut budgets);
             corps.push(k);
         }
         for &(i, j) in &paires {
@@ -1210,7 +1268,10 @@ pub fn avancer_monde(dt: f32, entrees: &mut [EntreeVehicule<'_>], sol: &dyn Sol)
             let b = entrees[j].vehicule.boite_caisse();
             points_entre_caisses(i, j, &a, &b, &mut corps, h, &mut points);
         }
-        resoudre(&mut corps, &mut points);
+        resoudre(&mut corps, &mut points, &mut budgets);
+        for b in &mut budgets {
+            b.cede |= b.rendu >= b.max * PART_RUPTURE;
+        }
         cumuler_chocs(&points, &corps, &mut chocs);
         for (e, k) in entrees.iter_mut().zip(&corps) {
             e.vehicule.vitesse = k.vitesse;
@@ -1219,13 +1280,25 @@ pub fn avancer_monde(dt: f32, entrees: &mut [EntreeVehicule<'_>], sol: &dyn Sol)
         }
     }
     for c in &chocs {
+        // Obstacle cassable qui a cédé : l'impulsion du choc vaut au moins son maximum (signal de rupture exact,
+        // sans dépendre de l'arrondi des sommes).
+        let cede = budgets
+            .iter()
+            .find(|b| b.cede && b.vehicule == c.vehicule && AutreChoc::Decor(b.id) == c.autre);
         let choc = ChocVehicule {
             point: c.point / c.impulsion,
             normale: c.normale.try_normalize().unwrap_or(c.premiere),
-            impulsion_ns: c.impulsion,
+            impulsion_ns: cede.map_or(c.impulsion, |b| c.impulsion.max(b.max)),
             autre: c.autre,
         };
         let v = &mut entrees[c.vehicule].vehicule;
+        if cede.is_some() {
+            if v.decor_cede.len() < DECOR_CEDE_MAX {
+                v.decor_cede.push(choc);
+            } else {
+                v.decor_cede_ignores = v.decor_cede_ignores.saturating_add(1);
+            }
+        }
         if v.choc.is_none_or(|m| choc.impulsion_ns > m.impulsion_ns) {
             v.choc = Some(choc);
         }
@@ -1233,6 +1306,26 @@ pub fn avancer_monde(dt: f32, entrees: &mut [EntreeVehicule<'_>], sol: &dyn Sol)
     for e in entrees.iter_mut() {
         e.vehicule.verifier();
     }
+}
+
+/// Part du maximum à partir de laquelle un obstacle cassable a cédé. La somme des impulsions est arrondie : sans
+/// cette marge, un obstacle au bout de son budget ne céderait pas toujours.
+const PART_RUPTURE: f32 = 0.9999;
+
+/// Budget d'impulsion d'un obstacle cassable du décor pour un véhicule, pendant un pas fixe
+/// ([`Sol::impulsion_max_ns`]).
+struct BudgetDecor {
+    /// Indice du véhicule dans les entrées.
+    vehicule: usize,
+    /// [`PlanDecor::id`] de l'obstacle.
+    id: u64,
+    /// Impulsion maximale (N·s), finie et positive.
+    max: f32,
+    /// Somme des impulsions normales rendues à ce véhicule depuis le début du pas fixe (tous les points, tous les
+    /// sous-pas).
+    rendu: f32,
+    /// L'obstacle a cédé : il ne pousse plus ce véhicule jusqu'à la fin du pas fixe.
+    cede: bool,
 }
 
 /// Impulsions reçues par un véhicule d'un même obstacle pendant le pas fixe.
@@ -1351,6 +1444,8 @@ struct PointContact {
     b: Option<usize>,
     /// Ce que heurte `a` (pour [`ChocVehicule`]).
     autre: AutreChoc,
+    /// Obstacle cassable du décor : indice de son [`BudgetDecor`]. `None` : obstacle fixe, ou autre véhicule.
+    budget: Option<usize>,
     ra: Vec3,
     rb: Vec3,
     normale: Vec3,
@@ -1488,6 +1583,7 @@ fn points_entre_caisses(
             a: ia,
             b: Some(ib),
             autre: AutreChoc::Vehicule(corps[ib].id),
+            budget: None,
             ra: p - corps[ia].centre,
             rb: p - corps[ib].centre,
             normale: n,
@@ -1508,8 +1604,9 @@ fn points_entre_caisses(
 }
 
 /// Impulsions des contacts : normale (restitution, non négative, cumulée) puis frottement de Coulomb (cumulé,
-/// borné par `mu × normale`), [`ITERATIONS_CONTACT`] passes dans l'ordre de `points` (ordre fixe).
-fn resoudre(corps: &mut [Corps], points: &mut [PointContact]) {
+/// borné par `mu × normale`), [`ITERATIONS_CONTACT`] passes dans l'ordre de `points` (ordre fixe). Obstacle
+/// cassable : la somme des impulsions normales de ses points reste sous son budget ([`BudgetDecor`]).
+fn resoudre(corps: &mut [Corps], points: &mut [PointContact], budgets: &mut [BudgetDecor]) {
     if points.is_empty() {
         return;
     }
@@ -1517,7 +1614,15 @@ fn resoudre(corps: &mut [Corps], points: &mut [PointContact]) {
         for p in points.iter_mut() {
             let vn = p.vitesse_relative(corps).dot(p.normale);
             let ancien = p.normal;
-            p.normal = (ancien + (p.cible - vn) / p.k_normal).max(0.0);
+            let mut normal = (ancien + (p.cible - vn) / p.k_normal).max(0.0);
+            if let Some(g) = p.budget {
+                let b = &mut budgets[g];
+                // Ce qui reste du budget pour ce point : le maximum, moins la part des autres points.
+                let libre = (b.max - (b.rendu - ancien)).max(0.0);
+                normal = normal.min(libre);
+                b.rendu += normal - ancien;
+            }
+            p.normal = normal;
             p.appliquer(corps, p.normale * (p.normal - ancien));
 
             let v = p.vitesse_relative(corps);

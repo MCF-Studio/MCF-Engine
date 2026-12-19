@@ -54,6 +54,20 @@ pub trait Sol {
     fn plans_contre_boite(&self, boite: &Boite, sortie: &mut Vec<PlanDecor>) {
         let _ = (boite, sortie);
     }
+
+    /// Impulsion normale (N·s) que l'obstacle `id` ([`PlanDecor::id`]) peut rendre à un véhicule pendant un pas
+    /// fixe avant de céder : décor cassable (`mcf/docs/destruction.md`, § 4.2). Le moteur borne à cette valeur la
+    /// somme des impulsions normales de l'obstacle sur le pas fixe, par véhicule. Au-delà, l'obstacle ne pousse
+    /// plus ce véhicule jusqu'à la fin du pas : le véhicule perd « maximum / masse » au plus et ne s'arrête pas
+    /// net. Le choc est alors donné dans `Vehicule::decor_cede`, avec une impulsion au moins égale au maximum :
+    /// c'est le signal de rupture. L'appelant retire l'obstacle avant le pas suivant.
+    ///
+    /// Lue une fois par pas fixe et par plan. Par défaut : infinie (obstacle fixe, calcul inchangé). Pas un
+    /// nombre : obstacle fixe. Nulle ou négative : l'obstacle ne retient rien, son plan est retiré.
+    fn impulsion_max_ns(&self, id: u64) -> f32 {
+        let _ = id;
+        f32::INFINITY
+    }
 }
 
 impl Boite {

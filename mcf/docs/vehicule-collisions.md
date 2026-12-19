@@ -207,3 +207,35 @@ Comparaison avec le § 6 :
 Pas mesuré : Linux (empreinte), décor réel du jeu (requête `plans_contre_boite` de GameFixe), plusieurs passages
 (un seul passage, écart-type inconnu), 100 véhicules avec décor dense.
 
+## 10. Obstacle cassable : `Sol::impulsion_max_ns` (session Fable, 2026-12-19, lot 1 de la destruction)
+
+Spec : `destruction.md` § 4.2. Décision de Boss (3) ; Engine relit ce commit.
+
+- Méthode de plus sur le trait `Sol`, avec un corps par défaut : `impulsion_max_ns(&self, id: u64) -> f32`, infinie
+  par défaut. Le jeu ne change rien à son code. `PlanDecor`, `ChocVehicule` et `EtatDynamique` ne changent pas.
+- Le solveur borne la somme des impulsions normales d'un obstacle, par véhicule, sur le pas fixe (tous les points,
+  tous les sous-pas). Quand la somme atteint 99,99 % du maximum, l'obstacle a cédé : il ne donne plus ni point de
+  contact ni sortie d'enfoncement à ce véhicule jusqu'à la fin du pas.
+- Sortie : `Vehicule::decor_cede` (chocs des obstacles qui ont cédé pendant le pas, tampon réutilisé, 8 au plus) et
+  `Vehicule::decor_cede_ignores` (compteur au-delà de 8). L'appelant retire l'obstacle avant le pas suivant.
+- Obstacle infini : aucun budget n'est créé, le calcul est le même. Preuve : l'empreinte de la scène de chocs reste
+  `0xfaad3498460f780b`, et le poteau infini donne le même état, au bit près, par le corps par défaut du trait et
+  par la valeur écrite à la main.
+
+Mesures brutes (`cargo test -p mcf_vehicule --test decor_cassable -- --nocapture`, profil dev, Windows, pas fixe de
+1/30 s, berline ramenée à 1 400 kg, sans commande, poteau à 1 m devant la caisse) :
+
+| Essai | Résultat |
+|---|---|
+| Poteau de 6 000 N·s, 50 km/h | rupture au pas 2 ; vitesse 13,163 → **9,007 m/s (32,43 km/h)** pendant le pas de la rupture : perte de 4,155 m/s pour un seuil / masse de 4,286 ; impulsion du choc 6 000,0 N·s ; 8,772 m/s à 0,5 s du départ |
+| Le même, perte depuis le départ | 4,881 m/s. La voiture a déjà perdu 0,726 m/s en 2 pas **avant** le poteau (aucune commande, 1er rapport : frein moteur). Cette part n'est pas due au poteau |
+| Poteau de 6 000 N·s, 10 km/h | le poteau tient : choc le plus fort 2 998,9 N·s, somme 3 199,2 N·s sur 3 pas, enfoncement 0,03 mm, arrêt |
+| Poteau fixe (maximum infini), 50 km/h | arrêt : choc le plus fort 19 428,4 N·s, somme 22 726,0 N·s sur 9 pas, enfoncement 0,18 mm |
+| Maximum pas un nombre | état identique au poteau fixe, au bit près |
+| Maximum nul ou négatif | état identique à une scène sans poteau, au bit près ; aucun choc |
+| 9 poteaux de 10 N·s au même pas | 8 chocs gardés, 1 compté, capacité du tampon 8 (pas d'allocation de plus) |
+| Rupture deux fois | bilans identiques, au bit près |
+
+Pas mesuré : coût par pas avec des obstacles cassables, plusieurs véhicules contre le même obstacle, poteau heurté de
+biais, choc à cheval sur deux pas fixes (limite connue, `destruction.md` § 4.2), Linux.
+
