@@ -4,6 +4,17 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
+## 2026-12-19 (8 h 30) — E10 ÉTAPE 2 : SPEC ÉCRITE, CODE À FAIRE (À LIRE EN PREMIER)
+
+- Spec de la lueur de la ville : `mcf/docs/ambiance.md` § « Étape 5, partie 2 ». Choix : zones calculées depuis le
+  bâti de la carte (grille 400 m, surface de plancher), pas de nouveau fichier ; `lueur.json` strict seulement si Game
+  le demande. À dire à Boss (écart avec « fichier de zones » de la consigne : pas de nouvelle entrée non fiable).
+- Points d'entrée lus : bâti = `projet.carte.batiments` (éditeur, `modeles.rs` l. 306) ; altitude = `dalle(...)`
+  dans `modeles.rs` ou `Monde::hauteur` ; plugin = `mcf_ambiance::lib.rs` (`fenetres::construire`) ;
+  part allumée = `fenetres::part_allumee`.
+- Prochaine action : module `mcf_ambiance::lueur` (fonction pure + tests), puis matériau additif, puis pose dans
+  l'éditeur. Aucun build lancé, aucun Edit de .rs dans cette session.
+
 ## 2026-12-19 (7 h 50) — E10 ÉTAPE 1 RÉGLÉE (retour de Boss) ; PROCHAINE ACTION : ÉTAPE 2, LUEUR DE LA VILLE (À LIRE EN PREMIER)
 
 - Retour de Boss sur la 1re planche : trop allumé, trop blanc, aplat, mini-carte vide. Fait et poussé :

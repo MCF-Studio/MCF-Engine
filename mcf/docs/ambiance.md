@@ -681,3 +681,27 @@ perspective) donne la bonne image la nuit. Lancement de nuit = plus de shaders �
 Correctif : deux refaits de confirmation, 5 s et 20 s après le premier (`minicarte.rs`, `CONFIRMATIONS_S`). Vérifié :
 lancement neuf à 0 h 54, trois refaits dans le journal, mini-carte correcte (`essai-e10\r3-minicarte-0h54.png`).
 
+
+### Étape 5, partie 2 : lueur de la ville (C-2026-12-19-E10, étape 2) — spec, pas encore de code
+
+**But** : halo orangé au-dessus des quartiers éclairés, vu de loin, sur l'horizon et le ciel (pas sur la rue).
+
+- **Source des zones** : calculées depuis le **bâti de la carte** (`Carte::batiments`, déjà lu et validé par
+  `mcf_carte`), pas depuis un nouveau fichier. Fonction pure `mcf_ambiance::lueur::zones_depuis_bati(points)` :
+  entrée = (centre xz, altitude du sol, surface de plancher = aire de l'empreinte × niveaux) par bâtiment ; grille
+  de 400 m ; une zone par case dont la surface de plancher dépasse un seuil ; force = surface de plancher bornée.
+  Couvre toute la carte (32 km), y compris les quartiers dont les modèles ne sont pas chargés. Aucun travail pour Game.
+- **Bornes (entrée non fiable, même si validée en amont)** : nombres non finis ignorés ; coordonnées à ± 20 km ;
+  zones au plus 2 048 (les plus fortes gardées) ; rayon 200 à 800 m ; hauteur 150 à 400 m ; force dans [0, 1].
+  Un fichier de réglage à la main (`lueur.json`) viendra seulement si Game le demande, avec lecture stricte sur le
+  modèle de `zones::FichierZones::lire` (taille, champs inconnus refusés, bornes).
+- **Pose** : l'éditeur (puis `mcf_monde` pour le jeu) appelle la fonction au chargement et à chaque révision du bâti ;
+  une entité par zone : ellipsoïde aplati posé au sol, matériau non éclairé, **additif**, faces arrière (visible de
+  l'intérieur), test de profondeur sans écriture. Fragment : longueur de corde du rayon de vue dans l'ellipsoïde ×
+  densité qui décroît avec la hauteur, couleur 2 200 K (sodium), × `part_allumee` (même courbe que les fenêtres) ×
+  obscurité. Effacée près de la caméra (distance < rayon) : jamais de brouillard orange dans la rue.
+- **Coût visé** : moins de 0,1 ms GPU vue d'Alavak (quelques dizaines de zones à l'écran, fragments additifs
+  simples) ; CPU : calcul de la grille seulement quand le bâti change. Mesure GPU par passe avant / après.
+- **Menaces** : bâti énorme ou faux (NaN, coordonnées folles) → bornes ci-dessus ; trop de zones → plafond 2 048 ;
+  aucun code ni chemin venant de la carte.
+- **Étape 2b** (base des nuages éclairée par la ville, `mcf_meteo`) : seulement si la mesure de l'étape 2 est bonne.
