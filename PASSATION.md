@@ -4,7 +4,25 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-## 2026-12-19 (7 h 30) — C-2026-12-19-E10 ÉTAPE 1 FAITE (fenêtres de nuit), compte rendu envoyé à Boss (À LIRE EN PREMIER)
+## 2026-12-19 (7 h 50) — E10 ÉTAPE 1 RÉGLÉE (retour de Boss) ; PROCHAINE ACTION : ÉTAPE 2, LUEUR DE LA VILLE (À LIRE EN PREMIER)
+
+- Retour de Boss sur la 1re planche : trop allumé, trop blanc, aplat, mini-carte vide. Fait et poussé :
+  72892c971 (35 % à 21 h, 5 % à 4 h ; 88 % chaudes 2 700-3 500 K, 12 % froides ; force 0,3-1 ; luminance 3 ;
+  `fenetres::profondeur` = bas d'étage sombre + rideau partiel, recopié dans le WESL) ; ef8f4ac66 (mini-carte :
+  refaits de confirmation à 5 s et 20 s ; cause = pipelines pas prêts au 1er refait, pas la nuit elle-même).
+- Preuves : 141 tests, clippy mcf_ambiance + mcf_editor verts ; planche `I:\cargo-cibles\essai-e10\planche-e10-fenetres-r2.png`,
+  mini-carte `r3-minicarte-0h54.png` ; GPU passe opaque 5,02 ms contre 5,10 avant (sous le bruit). ambiance.md § Étape 5.
+- **Boss : étape 2 sans attendre son signal** si la planche suit les 3 points (fait, compte rendu envoyé).
+  Étape 2 = lueur de la ville (halo orangé au-dessus des quartiers éclairés, vu de loin) ; fichier de zones non
+  fiable : lecture stricte et bornée (modèle : `mcf_ambiance::zones`, `FichierZones::lire`). Spec courte dans
+  ambiance.md AVANT le code (qui pose la lueur, d'où viennent les zones, coût, menaces).
+- Toujours à faire avant l'étape 3 : un seul matériau étendu vitre + météo (pluie/givre perdus sur une vitre allumable).
+- Essai : éditeur dev `cargo build -p mcf_editor --features dev,remote -j 2` (cible moteur-dev), lancer par
+  `I:\cargo-cibles\essai-e10\lancer-e10.ps1 -Heure 21 -Nom x [-Fenetres 0] [-Luminance 3]`, attendre 50 s, caméra
+  (−11 450, 8 300) 350 m tangage 14 (mesure) ou (−11 157, 8 000) 900 m tangage 18 (Alavak), 35 s, capture, `etat` ×3.
+- Fable : a fini ses builds pour sa session ; le prévenir quand même avant un build (« essai en cours » / « fini »).
+
+## 2026-12-19 (7 h 30) — C-2026-12-19-E10 étape 1, premier réglage (remplacé par le bloc suivant)
 
 - Commits poussés : 71665449b (module), c2786c510 (PreUpdate avant météo), b420cbc16 (AdopterFenetres dans
   modeles.rs + bati.rs), 6e82996d4 (essai à l'écran, luminance 8 par défaut, MCF_FENETRES=0 / MCF_FENETRES_LUMINANCE).
