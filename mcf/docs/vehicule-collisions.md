@@ -218,6 +218,13 @@ Spec : `destruction.md` § 4.2. Décision de Boss (3) ; Engine relit ce commit.
   contact ni sortie d'enfoncement à ce véhicule jusqu'à la fin du pas.
 - Sortie : `Vehicule::decor_cede` (chocs des obstacles qui ont cédé pendant le pas, tampon réutilisé, 8 au plus) et
   `Vehicule::decor_cede_ignores` (compteur au-delà de 8). L'appelant retire l'obstacle avant le pas suivant.
+- Sortie de plus (décision B de Boss, 2026-12-19) : `Vehicule::decor_touche`, les chocs des obstacles à maximum fini
+  touchés pendant le pas **sans** céder, et `Vehicule::decor_touche_ignores`. Même régime : tampon réutilisé, 8 chocs
+  au plus, compteur au-delà, aucune allocation par pas. Un obstacle est dans une seule des deux listes. Raison :
+  `Vehicule::choc` garde seulement le choc le plus fort du pas ; un mur heurté plus fort au même pas cachait le choc
+  d'un poteau cassable. Deux listes et pas une seule : un choc non cédé ne prend jamais la place d'un signal de
+  rupture, et `decor_cede` garde son sens (chaque choc de cette liste est une rupture). Aucun calcul du solveur ne
+  change : ces listes sont des sorties.
 - Obstacle infini : aucun budget n'est créé, le calcul est le même. Preuve : l'empreinte de la scène de chocs reste
   `0xfaad3498460f780b`, et le poteau infini donne le même état, au bit près, par le corps par défaut du trait et
   par la valeur écrite à la main.
@@ -235,6 +242,7 @@ Mesures brutes (`cargo test -p mcf_vehicule --test decor_cassable -- --nocapture
 | Maximum nul ou négatif | état identique à une scène sans poteau, au bit près ; aucun choc |
 | 9 poteaux de 10 N·s au même pas | 8 chocs gardés, 1 compté, capacité du tampon 8 (pas d'allocation de plus) |
 | Rupture deux fois | bilans identiques, au bit près |
+| Mur fixe à droite + poteau de 1 000 000 N·s devant, au même pas (décision B) | berline à 3 m/s vers le poteau, glissade de 8 m/s vers le mur, écart du poteau 0,20 m : au pas 2, mur 9 269,3 N·s (`Vehicule::choc`), poteau 2 477,2 N·s (`Vehicule::decor_touche`). `decor_cede` vide, capacité du tampon 8, deux passages identiques au bit près |
 
 Pas mesuré : coût par pas avec des obstacles cassables, plusieurs véhicules contre le même obstacle, poteau heurté de
 biais, Linux.

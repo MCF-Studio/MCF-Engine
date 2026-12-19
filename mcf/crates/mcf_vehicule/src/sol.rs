@@ -60,7 +60,8 @@ pub trait Sol {
     /// somme des impulsions normales de l'obstacle sur le pas fixe, par véhicule. Au-delà, l'obstacle ne pousse
     /// plus ce véhicule jusqu'à la fin du pas : le véhicule perd « maximum / masse » au plus et ne s'arrête pas
     /// net. Le choc est alors donné dans `Vehicule::decor_cede`, avec une impulsion au moins égale au maximum :
-    /// c'est le signal de rupture. L'appelant retire l'obstacle avant le pas suivant.
+    /// c'est le signal de rupture. L'appelant retire l'obstacle avant le pas suivant. Un obstacle à maximum fini
+    /// touché sans céder donne son choc dans `Vehicule::decor_touche`.
     ///
     /// Lue une fois par pas fixe et par plan. Par défaut : infinie (obstacle fixe, calcul inchangé). Pas un
     /// nombre : obstacle fixe. Nulle ou négative : l'obstacle ne retient rien, son plan est retiré.

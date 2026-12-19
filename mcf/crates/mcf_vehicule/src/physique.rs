@@ -46,7 +46,8 @@ const ROTATION_MAX: f32 = 40.0;
 const MARGE_DECOR_M: f32 = 0.05;
 /// Plans du décor gardés par pas fixe ; au-delà : ignorés et comptés.
 const PLANS_MAX: usize = 16;
-/// Chocs d'obstacles cassables qui ont cédé, gardés par véhicule et par pas fixe (`Vehicule::decor_cede`).
+/// Chocs d'obstacles cassables gardés par véhicule et par pas fixe, dans chacune des deux listes : obstacles qui
+/// ont cédé (`Vehicule::decor_cede`), obstacles touchés sans céder (`Vehicule::decor_touche`).
 const DECOR_CEDE_MAX: usize = 8;
 /// Points de contact gardés par plan (les coins les plus enfoncés).
 const POINTS_PAR_PLAN: usize = 4;
@@ -333,13 +334,25 @@ pub struct Vehicule {
     /// Obstacles qui ont cédé au-delà de [`DECOR_CEDE_MAX`] pendant un pas fixe : compteur, pour le journal. Leur
     /// choc n'est pas donné. L'obstacle, resté en place, cède de nouveau au pas suivant.
     pub decor_cede_ignores: u32,
+    /// Obstacles cassables du décor (maximum d'impulsion fini, [`Sol::impulsion_max_vehicule_ns`]) que ce véhicule
+    /// a touchés pendant le dernier pas fixe **sans** les faire céder, dans l'ordre de leur premier contact.
+    /// L'impulsion de chaque choc est la somme reçue de l'obstacle pendant le pas : moins que son maximum. `choc`
+    /// garde seulement le choc le plus fort du pas ; cette liste donne les autres au décor qui suit un choc sur
+    /// plusieurs pas (épisode de choc, `mcf/docs/destruction.md`, § 4.2). Un obstacle est dans `decor_cede` ou
+    /// dans cette liste, jamais dans les deux. Sortie seulement, comme `choc`. Tampon réutilisé : vidé à chaque
+    /// pas fixe, au plus [`DECOR_CEDE_MAX`] chocs.
+    pub decor_touche: Vec<ChocVehicule>,
+    /// Obstacles touchés sans céder au-delà de [`DECOR_CEDE_MAX`] pendant un pas fixe : compteur, pour le journal.
+    /// Leur choc n'est pas donné.
+    pub decor_touche_ignores: u32,
     /// Plans du décor du pas fixe en cours (tampon réutilisé, pas un état du véhicule).
     plans: Vec<PlanDecor>,
     /// Impulsion maximale de l'obstacle de chaque plan de `plans` (même indice).
     plans_max: Vec<f32>,
     /// Budgets des obstacles cassables du pas fixe en cours, pour tous les véhicules d'un appel de
     /// [`avancer_monde`]. Tampon réutilisé (vidé, pas recréé), pas un état du véhicule : le premier véhicule de la
-    /// liste triée le prête au pas fixe.
+    /// liste triée le prête au pas fixe. Le tampon suit ce véhicule : une allocation quand la tête de la liste
+    /// triée change, pas une par pas.
     budgets: Vec<BudgetDecor>,
 }
 
@@ -396,6 +409,8 @@ impl Vehicule {
             choc: None,
             decor_cede: Vec::with_capacity(DECOR_CEDE_MAX),
             decor_cede_ignores: 0,
+            decor_touche: Vec::with_capacity(DECOR_CEDE_MAX),
+            decor_touche_ignores: 0,
             plans: Vec::new(),
             plans_max: Vec::new(),
             budgets: Vec::new(),
@@ -522,6 +537,7 @@ impl Vehicule {
         let c = commandes.bornees();
         self.choc = None;
         self.decor_cede.clear();
+        self.decor_touche.clear();
         if preferences.boite == ModeBoite::Manuelle
             && let Some(r) = c.rapport
         {
@@ -1294,11 +1310,13 @@ pub fn avancer_monde(dt: f32, entrees: &mut [EntreeVehicule<'_>], sol: &dyn Sol)
         }
     }
     for c in &chocs {
+        // Budget de l'obstacle pour ce véhicule : seul un obstacle cassable (maximum fini) en a un, et un seul.
+        let budget = budgets
+            .iter()
+            .find(|b| b.vehicule == c.vehicule && AutreChoc::Decor(b.id) == c.autre);
         // Obstacle cassable qui a cédé : l'impulsion du choc vaut au moins son maximum (signal de rupture exact,
         // sans dépendre de l'arrondi des sommes).
-        let cede = budgets
-            .iter()
-            .find(|b| b.cede && b.vehicule == c.vehicule && AutreChoc::Decor(b.id) == c.autre);
+        let cede = budget.filter(|b| b.cede);
         let choc = ChocVehicule {
             point: c.point / c.impulsion,
             normale: c.normale.try_normalize().unwrap_or(c.premiere),
@@ -1306,11 +1324,18 @@ pub fn avancer_monde(dt: f32, entrees: &mut [EntreeVehicule<'_>], sol: &dyn Sol)
             autre: c.autre,
         };
         let v = &mut entrees[c.vehicule].vehicule;
-        if cede.is_some() {
-            if v.decor_cede.len() < DECOR_CEDE_MAX {
-                v.decor_cede.push(choc);
+        if let Some(b) = budget {
+            // Deux listes bornées : un obstacle touché sans céder ne prend jamais la place d'un obstacle qui a
+            // cédé.
+            let (liste, ignores) = if b.cede {
+                (&mut v.decor_cede, &mut v.decor_cede_ignores)
             } else {
-                v.decor_cede_ignores = v.decor_cede_ignores.saturating_add(1);
+                (&mut v.decor_touche, &mut v.decor_touche_ignores)
+            };
+            if liste.len() < DECOR_CEDE_MAX {
+                liste.push(choc);
+            } else {
+                *ignores = ignores.saturating_add(1);
             }
         }
         if v.choc.is_none_or(|m| choc.impulsion_ns > m.impulsion_ns) {

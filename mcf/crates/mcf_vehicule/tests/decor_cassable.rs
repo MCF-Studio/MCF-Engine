@@ -283,3 +283,121 @@ fn neuf_poteaux_cedent_au_meme_pas_huit_chocs_gardes() {
     }
     assert!(rupture, "les poteaux doivent céder");
 }
+
+/// Sol plan, un mur fixe le long de la voiture (boîte 0) et un poteau cassable devant elle (boîte 1).
+struct SolMurPoteau {
+    decor: SolAvecBoites,
+    /// Impulsion maximale du poteau (N·s). Le mur est fixe.
+    max_poteau_ns: f32,
+}
+
+impl Sol for SolMurPoteau {
+    fn lancer(&self, origine: Vec3, direction: Vec3, longueur: f32) -> Option<Contact> {
+        self.decor.lancer(origine, direction, longueur)
+    }
+
+    fn plans_contre_boite(&self, boite: &Boite, sortie: &mut Vec<PlanDecor>) {
+        self.decor.plans_contre_boite(boite, sortie);
+    }
+
+    fn impulsion_max_ns(&self, id: u64) -> f32 {
+        if id == 1 {
+            self.max_poteau_ns
+        } else {
+            f32::INFINITY
+        }
+    }
+}
+
+/// Berline qui glisse vers un mur à sa droite (8 m/s) et avance vers un poteau (3 m/s). Le poteau a un maximum
+/// fini, trop grand pour céder. Rend, pour chaque pas fixe, le choc le plus fort et les obstacles touchés sans
+/// céder.
+fn essai_mur_poteau(ecart_poteau: f32) -> Vec<(Option<ChocVehicule>, Vec<ChocVehicule>)> {
+    const MAX_POTEAU_NS: f32 = 1.0e6;
+    let (avance, glisse) = (3.0, 8.0);
+    let mut v = vehicule(avance);
+    v.vitesse += Vec3::X * glisse;
+    let droite = v
+        .boite_caisse()
+        .coins()
+        .iter()
+        .map(|c| c.x)
+        .fold(f32::MIN, f32::max);
+    // Le mur et le poteau sont atteints au même moment.
+    let ecart_mur = ecart_poteau * glisse / avance;
+    let mur = Boite {
+        centre: Vec3::new(droite + ecart_mur + 0.25, 1.5, 0.0),
+        rotation: Quat::IDENTITY,
+        demi: Vec3::new(0.25, 1.5, 20.0),
+    };
+    let poteau = Boite {
+        // Le poteau reste devant la caisse pendant toute la glissade : sa face tournée vers la voiture est choisie.
+        centre: Vec3::new(0.5 * ecart_mur, 1.5, avant_z(&v) - ecart_poteau - 0.1),
+        rotation: Quat::IDENTITY,
+        demi: Vec3::new(0.1, 1.5, 0.1),
+    };
+    let sol = SolMurPoteau {
+        decor: SolAvecBoites {
+            boites: vec![mur, poteau],
+            ..default()
+        },
+        max_poteau_ns: MAX_POTEAU_NS,
+    };
+    let prefs = Preferences::default();
+    let mut sortie = Vec::new();
+    for _ in 0..12 {
+        v.avancer(DT, Commandes::default(), &prefs, &sol);
+        // Le poteau ne cède pas : son choc est dans `decor_touche`, seul, avec la somme reçue pendant le pas.
+        assert!(v.decor_cede.is_empty());
+        assert_eq!(v.decor_cede_ignores, 0);
+        assert_eq!(v.decor_touche_ignores, 0);
+        assert!(v.decor_touche.len() <= 1, "{:?}", v.decor_touche);
+        assert_eq!(v.decor_touche.capacity(), 8, "tampon réutilisé");
+        for c in &v.decor_touche {
+            assert_eq!(c.autre, AutreChoc::Decor(1));
+            assert!(c.impulsion_ns > 0.0 && c.impulsion_ns < MAX_POTEAU_NS, "{c:?}");
+        }
+        // Le choc le plus fort du pas : celui du poteau est alors le même dans les deux sorties.
+        if let Some(c) = v.choc
+            && c.autre == AutreChoc::Decor(1)
+        {
+            assert_eq!(v.decor_touche.first(), Some(&c));
+        }
+        // Le mur est fixe : jamais dans la liste. Sans choc, la liste est vide.
+        if v.choc.is_none() {
+            assert!(v.decor_touche.is_empty());
+        }
+        sortie.push((v.choc, v.decor_touche.clone()));
+    }
+    assert_eq!(v.incidents, 0);
+    assert_eq!(v.plans_ignores, 0);
+    sortie
+}
+
+#[test]
+fn mur_et_poteau_au_meme_pas_le_choc_du_poteau_est_donne() {
+    // `Vehicule::choc` garde le choc le plus fort du pas. Quand le mur reçoit le choc le plus fort, le choc du
+    // poteau cassable resté en place est donné dans `Vehicule::decor_touche` (décision B de Boss).
+    let mut trouve = None;
+    for i in 0..=20 {
+        let ecart = 0.20 + 0.01 * i as f32;
+        for (pas, (choc, touches)) in essai_mur_poteau(ecart).iter().enumerate() {
+            let (Some(choc), Some(poteau)) = (choc, touches.first()) else {
+                continue;
+            };
+            if choc.autre == AutreChoc::Decor(0) && trouve.is_none() {
+                trouve = Some((ecart, pas, *choc, *poteau));
+            }
+        }
+    }
+    let (ecart, pas, mur, poteau) =
+        trouve.expect("aucun pas avec le mur en choc le plus fort et le poteau touché, de 0,20 m à 0,40 m");
+    println!(
+        "mur et poteau au même pas : écart du poteau {ecart:.2} m, pas {pas}, mur {:.1} N·s (choc le plus fort), \
+         poteau {:.1} N·s (decor_touche)",
+        mur.impulsion_ns, poteau.impulsion_ns
+    );
+    assert!(mur.impulsion_ns > poteau.impulsion_ns);
+    // Même état d'entrée : mêmes sorties, au bit près.
+    assert_eq!(essai_mur_poteau(ecart), essai_mur_poteau(ecart));
+}
