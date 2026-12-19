@@ -1068,6 +1068,37 @@ lot 1, quand les modèles livrés ont une fiche), carte d'Aroun, vrai transport.
 4. Lissage : 100 ms de retard (Q-E6 disait 150 ms) : accord ?
 5. Décision 6 (table des lampes) hors de l'étape 9 : accord ?
 
+**Réponses de Boss (2026-12-19) : plan accordé, créneau lourd accordé** (alternance avec Engine par « fini »).
+Elles corrigent le plan ci-dessus.
+
+1. `ModeleDecor(pub Id)` dans `bati.rs` : **oui**. Commit à part, relu par Engine.
+2. Carte minuscule écrite par le code et `McfBatiPlugin` : **oui**, c'est le chemin du jeu. Repli accepté seulement
+   avec une mesure du coût, dite à Boss.
+3. Éclats : **oui, avec des niveaux de qualité** : bas = 8 par effet, moyen = 16, haut = 24. Aucune ombre portée
+   par un éclat.
+4. Lissage : 100 ms par défaut, **réglable**. À vérifier avec `--retard` (gigue et 2 % de perte) : si les pièces
+   sautent, 150 ms. Donner la mesure.
+5. Table des lampes : le **déplacement** de la table attend la fin du lot 1. Mais le lampadaire doit être **allumé
+   par sa fiche** (champ `lumiere`, `SOCK_LUMIERE`) dans la démo **et dans le jeu**, et s'éteindre à la rupture :
+   c'est dans l'étape 9. C'est le défaut signalé par Aroun (« un lampadaire ne génère pas de lumière »), et la
+   scène du mandat commence par là. Les valeurs par défaut du champ `lumiere` sont celles de la table de l'éditeur.
+
+Conséquences pour le plan : la démo a une option de perte et de gigue des trames, en plus de `--retard` ; le
+module `rendu` allume un objet par sa fiche pour tout modèle qui a une fiche avec `lumiere`, par le chemin de
+`McfBatiPlugin` (pas seulement dans la démo) ; les valeurs par défaut de `lumiere` sont à comparer à
+`mcf_editor/src/conception/lampes.rs` au début de 9b. Disque : arrêter tout build si `I:` passe sous 5 Go.
+
+Comparaison faite le 2026-12-19, sans build (`fiche.rs`, `lampes.rs:50-188`) :
+
+- La fiche d'essai (`FICHE_LAMPADAIRE`) a déjà les valeurs de `street_lamp_single_arm6m` : 9 000 lm, 30 m,
+  demi-angle de 1,0 rad, lumière froide.
+- Dans la fiche, `lumens` et `portee_m` sont obligatoires ; `demi_angle_rad` absent = globe ; `chaude` absent =
+  froide. Il n'y a donc pas de valeur par défaut à aligner pour ces champs.
+- Le module `rendu` reprend les réglages de `lampes::poser` : couleur chaude (1,0 ; 0,82 ; 0,6) ou froide (0,92 ;
+  0,95 ; 1,0), rayon de 0,15 m (spot) ou de 0,2 m (globe), angle intérieur = 0,4 × l'angle extérieur, conversion
+  du flux d'un spot (`intensite_spot`), fondu de 80 à 120 m, lumière candidate au budget d'ombres,
+  `AllumageDeNuit::Lampadaire`. La direction et la place viennent de `SOCK_LUMIERE`, pas d'une table.
+
 ### 4.7 Étapes (un commit chacune)
 
 | N° | Étape | Preuve | Build |
