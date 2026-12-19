@@ -73,6 +73,32 @@ valide déjà écrite :
   `lumiere`, le moteur prend les valeurs par défaut de la table des lampadaires de la bibliothèque (une seule
   source pour l'éditeur et le jeu).
 
+Précisions du lecteur de modèle (`mcf_destruction::definition`, C-2026-12-19-F1, 2026-12-19). Le `.glb` est un
+fichier non fiable, comme la fiche. Le moteur vérifie la fiche et le modèle **ensemble** :
+
+- **Pièce d'un nœud** : son nom (`SOCLE`, `MORCEAU_<n>`, ou ces noms suivis de `-col` / `-colonly`), sinon son
+  ancêtre le plus proche qui est une pièce. Le `-col` d'un morceau est donc `MORCEAU_<n>-col`, ou un `-col` de nom
+  libre rangé sous `MORCEAU_<n>`. Un nœud hors de toute pièce appartient à l'objet entier.
+- Une pièce n'est jamais sous une autre pièce. Un nom de pièce n'est porté que par un seul nœud.
+- Un nœud dont le nom commence par `MORCEAU_` doit être un nom valide : `MORCEAU_1.001` (doublon de Blender) et
+  `MORCEAU_1_LOD1` sont refusés. Le LOD fait main d'un morceau n'est pas encore décrit par ce contrat.
+- **Les pièces ne comptent que pour `cassable`.** Un objet `mobile` bouge en entier. Pour `fixe`, les `-col` ne sont
+  pas lus par ce lecteur (la collision fixe est celle du monde).
+- **Mêmes morceaux dans la fiche et dans le modèle**, ni plus ni moins.
+- **Un `-col` par pièce** : objet entier (obligatoire pour `cassable` et `mobile`), chaque morceau (obligatoire),
+  socle (facultatif : sans lui, rien ne reste en collision après la rupture).
+- **Un `-col` est une boîte au lot 1.** Le moteur vérifie que le maillage est convexe (64 sommets différents au
+  plus) et mesure sa boîte **sur les axes du nœud `-col`**. Orienter ce nœud le long de la pièce donne une boîte
+  serrée. Côté de la boîte : de 1 cm à 50 m.
+- **Masse d'un morceau** : `masse_kg` de la fiche, partagée selon le volume des boîtes des morceaux et du socle
+  (0,1 kg au moins). Sans morceau, l'objet part entier avec `masse_kg`.
+- **Lampes** : nœuds `SOCK_LUMIERE` ou `SOCK_LUMIERE_<suffixe>`, noms différents, 8 au plus. Le faisceau part vers
+  −Z du nœud. La lampe suit la pièce qui porte le socket. Une fiche avec `lumiere` et un modèle sans socket : refus.
+- Modèle d'un objet `cassable` ou `mobile` : 2 000 nœuds au plus.
+- **Refus** : modèle illisible ou incohérent avec la fiche = définition refusée en entier. Le message donne le
+  modèle et la pièce (`modèle « abri.glb » : pièce « MORCEAU_2 » : maillage de collision -col absent`). L'objet est
+  alors `fixe`, avec un avertissement.
+
 ### Panneau cassable d'un bâtiment (vitrine) — extension décidée par Boss le 2026-12-19
 
 Une vitrine est une pièce d'un bâtiment, pas un objet posé. Elle n'a pas de fiche à elle.

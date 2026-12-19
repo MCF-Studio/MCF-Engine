@@ -7,9 +7,11 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# Sans Bevy ni rendu à cette étape : le serveur dédié (Linux) et les outils lisent la fiche avec le même code que
-# le client. Spec : `mcf/docs/destruction.md` (plan du lot 1) et `mcf/docs/objets-dynamiques.md` (contrat).
+# Sans rendu : le serveur dédié (Linux) et les outils lisent la fiche et le modèle avec le même code que le client.
+# Spec : `mcf/docs/destruction.md` (plan du lot 1) et `mcf/docs/objets-dynamiques.md` (contrat).
 [dependencies]
+# Lecteur borné des `.glb` (`mcf_monde::glb`) et boîte orientée (`Obb`). Crate du dépôt, sans la feature `rendu`.
+mcf_monde.workspace = true
 # Déjà dans l'arbre de dépendances : aucune nouvelle crate.
 serde.workspace = true
 serde_json.workspace = true

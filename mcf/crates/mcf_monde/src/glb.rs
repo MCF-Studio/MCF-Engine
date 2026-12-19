@@ -17,6 +17,9 @@
 //!   UNE boîte orientée par porte : le maillage complet ne sert qu'au rendu.
 //! - Seuls l'en-tête, le JSON et les plages d'octets des accesseurs `-col`, des vitres et des portes sans `-col`
 //!   sont lus : un modèle de 75 Mo coûte quelques kilo-octets.
+//! - Nœuds nommés ([`lire_noeuds`], C-2026-12-19-F1) : nom, parent, repère et `-col` de chaque nœud, pour les
+//!   contrats par nom de nœud (`MORCEAU_<n>`, `SOCLE`, `SOCK_*` des objets du décor, lus par `mcf_destruction`).
+//!   Lecture à part : [`lire_modele`] ne change pas.
 //! - Plafonds ([`LimitesGlb`]) : taille du fichier, du JSON, nœuds, profondeur, sommets et triangles `-col` (vitres
 //!   comprises) ; refus
 //!   explicite au-delà, jamais de troncature.
@@ -933,16 +936,15 @@ pub fn uris_externes<R: Read + Seek>(
         .collect())
 }
 
-/// Lit un `.glb` de `taille` octets : maillages `-col`, vitres et portes animables (repère, mouvement, boîte).
-pub fn lire_modele<R: Read + Seek>(
+/// En-tête, JSON typé et bloc binaire (facultatif, juste après le JSON) d'un `.glb` de `taille` octets.
+fn ouvrir<R: Read + Seek>(
     r: &mut R,
     taille: u64,
     limites: &LimitesGlb,
-) -> Result<ModeleGlb, String> {
+) -> Result<(Json, Option<Bin>), String> {
     let (texte, longueur, longueur_json) = lire_bloc_json(r, taille, limites)?;
     let json: Json = serde_json::from_slice(&texte).map_err(|e| format!("JSON illisible : {e}"))?;
     drop(texte);
-    // Bloc binaire (facultatif) : juste après le JSON.
     let apres = 20 + longueur_json;
     let bin = if apres + 8 <= longueur {
         let l = u64::from(lire_u32(r)?);
@@ -954,11 +956,16 @@ pub fn lire_modele<R: Read + Seek>(
     } else {
         None
     };
+    Ok((json, bin))
+}
+
+/// Parent de chaque nœud (`None` : racine). Un parent au plus par nœud : l'arbre ne peut pas boucler depuis une
+/// racine. Refus au-delà de [`LimitesGlb::noeuds`].
+fn parents(json: &Json, limites: &LimitesGlb) -> Result<Vec<Option<usize>>, String> {
     let n = json.nodes.len();
     if n > limites.noeuds {
         return Err(format!("plus de {} nœuds", limites.noeuds));
     }
-    // Un parent au plus par nœud : l'arbre ne peut pas boucler depuis une racine.
     let mut parent = vec![None; n];
     for (i, noeud) in json.nodes.iter().enumerate() {
         for &c in &noeud.children {
@@ -970,6 +977,116 @@ pub fn lire_modele<R: Read + Seek>(
             }
         }
     }
+    Ok(parent)
+}
+
+/// Nœud d'un modèle, lu par [`lire_noeuds`] : nom, place dans l'arbre, repère dans le modèle, et triangles de son
+/// maillage `-col` s'il en a un. Sert aux contrats par nom de nœud (pièces et sockets des objets du décor :
+/// `mcf_destruction`). Ce lecteur ne connaît pas ces contrats : il donne les nœuds, l'appelant applique ses règles.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct NoeudGlb {
+    /// Nom du nœud (128 caractères au plus ; vide si le nœud n'a pas de nom).
+    pub nom: String,
+    /// Indice du nœud dans le fichier (`nodes[k]`).
+    pub indice: usize,
+    /// Indice du nœud parent dans le fichier (`None` : racine).
+    pub parent: Option<usize>,
+    /// Origine du nœud, repère du modèle.
+    pub origine: [f64; 3],
+    /// Axes X, Y, Z du nœud dans le repère du modèle, rendus unitaires et orthogonaux (Gram-Schmidt, dans cet
+    /// ordre). `None` : repère dégénéré (échelle nulle).
+    pub axes: Option<[[f64; 3]; 3]>,
+    /// Triangles du maillage de collision, repère du modèle, si le nom du nœud contient `-col`, si le nœud a un
+    /// maillage et si la lecture des `-col` est demandée. Mêmes règles et plafonds que [`MaillageCol::triangles`].
+    pub col: Option<Vec<[[f64; 3]; 3]>>,
+}
+
+/// Lit les nœuds d'un `.glb` de `taille` octets, dans l'ordre du parcours de l'arbre (fixe pour un fichier donné).
+/// `cols` : lire aussi les triangles des nœuds `-col` (plafonds [`LimitesGlb::sommets`] et
+/// [`LimitesGlb::triangles`]) ; sinon seuls l'en-tête et le JSON sont lus. Un nœud hors de toute racine (boucle)
+/// n'est pas rendu.
+pub fn lire_noeuds<R: Read + Seek>(
+    r: &mut R,
+    taille: u64,
+    limites: &LimitesGlb,
+    cols: bool,
+) -> Result<Vec<NoeudGlb>, String> {
+    let (json, bin) = ouvrir(r, taille, limites)?;
+    let parent = parents(&json, limites)?;
+    let n = json.nodes.len();
+    let mut lecteur = Lecteur {
+        r,
+        json: &json,
+        bin,
+        limites,
+        sommets: 0,
+        triangles: 0,
+        sommets_portes: 0,
+    };
+    let mut sortie = Vec::new();
+    // Même parcours que [`lire_modele`] : en profondeur, racines par ordre décroissant sur la pile.
+    let mut pile: Vec<(usize, Affine, usize)> = (0..n)
+        .rev()
+        .filter(|&i| parent[i].is_none())
+        .map(|i| (i, IDENTITE, 1))
+        .collect();
+    while let Some((i, m_parent, profondeur)) = pile.pop() {
+        if profondeur > limites.profondeur {
+            return Err(format!("arbre des nœuds plus profond que {}", limites.profondeur));
+        }
+        let noeud = &json.nodes[i];
+        let m = composer(&m_parent, &locale(noeud).map_err(|e| format!("nœud {i} : {e}"))?);
+        let origine = [m[0][3], m[1][3], m[2][3]];
+        if !origine.iter().all(|v| v.is_finite()) {
+            return Err(format!("nœud {i} : origine non finie"));
+        }
+        let col = match noeud.mesh {
+            Some(mk) if cols && noeud.name.as_deref().unwrap_or("").contains("-col") => {
+                let mut triangles = Vec::new();
+                lecteur.maillage(mk, &m, |_| true, &mut triangles)?;
+                Some(triangles)
+            }
+            _ => None,
+        };
+        sortie.push(NoeudGlb {
+            nom: nom_court(noeud),
+            indice: i,
+            parent: parent[i],
+            origine,
+            axes: orthonormer([
+                [m[0][0], m[1][0], m[2][0]],
+                [m[0][1], m[1][1], m[2][1]],
+                [m[0][2], m[1][2], m[2][2]],
+            ]),
+            col,
+        });
+        for &c in noeud.children.iter().rev() {
+            pile.push((c, m, profondeur + 1));
+        }
+    }
+    Ok(sortie)
+}
+
+/// [`lire_noeuds`] sur des octets en mémoire (tests, fuzzing).
+pub fn lire_noeuds_octets(octets: &[u8], limites: &LimitesGlb, cols: bool) -> Result<Vec<NoeudGlb>, String> {
+    lire_noeuds(
+        &mut std::io::Cursor::new(octets),
+        octets.len() as u64,
+        limites,
+        cols,
+    )
+}
+
+/// Lit un `.glb` de `taille` octets : maillages `-col`, vitres et portes animables (repère, mouvement, boîte).
+pub fn lire_modele<R: Read + Seek>(
+    r: &mut R,
+    taille: u64,
+    limites: &LimitesGlb,
+) -> Result<ModeleGlb, String> {
+    let (json, bin) = ouvrir(r, taille, limites)?;
+    let parent = parents(&json, limites)?;
+    let n = json.nodes.len();
     // Portes animables qui ont un `-col` à elles (le plus proche ancêtre animable du `-col`, ou lui-même) : leur
     // boîte vient de ce `-col`, pas du maillage visuel. Remontée bornée (une boucle sans racine n'est pas visitée).
     let mut avec_col = vec![false; n];
@@ -1581,6 +1698,93 @@ pub(crate) mod tests {
                 o[i] = (graine >> 32) as u8;
             }
             let _ = lire_collisions_octets(&o, &LimitesGlb::default());
+            let _ = lire_noeuds_octets(&o, &LimitesGlb::default(), true);
         }
+    }
+
+    /// [`lire_noeuds`] : ordre du parcours, parents, repère composé, triangles des `-col` seulement.
+    #[test]
+    fn noeuds_ordre_parents_et_reperes() {
+        // Racine 2 (fichier) en dernier : le parcours suit l'ordre des racines, pas celui du fichier.
+        let o = modele(
+            r#"[{"name":"Objet","translation":[10,0,0],"rotation":[0,0.7071067811865476,0,0.7071067811865476],
+                 "children":[1,3]},
+                {"name":"MORCEAU_1","translation":[0,2,0],"scale":[2,2,2],"children":[2]},
+                {"name":"MORCEAU_1-col","mesh":0},
+                {"name":"SOCK_LUMIERE","translation":[1,0,0]},
+                {"mesh":0}]"#,
+        );
+        let n = lire_noeuds_octets(&o, &LimitesGlb::default(), true).expect("lu");
+        let noms: Vec<&str> = n.iter().map(|x| x.nom.as_str()).collect();
+        assert_eq!(noms, ["Objet", "MORCEAU_1", "MORCEAU_1-col", "SOCK_LUMIERE", ""]);
+        assert_eq!(n.iter().map(|x| x.indice).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
+        assert_eq!(
+            n.iter().map(|x| x.parent).collect::<Vec<_>>(),
+            [None, Some(0), Some(1), Some(0), None]
+        );
+        let proche = |a: [f64; 3], b: [f64; 3]| a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-9);
+        // Quart de tour autour de Y : X du nœud → −Z du modèle, Z du nœud → X du modèle.
+        let axes = n[0].axes.expect("axes");
+        assert!(proche(axes[0], [0.0, 0.0, -1.0]), "{axes:?}");
+        assert!(proche(axes[1], [0.0, 1.0, 0.0]), "{axes:?}");
+        assert!(proche(axes[2], [1.0, 0.0, 0.0]), "{axes:?}");
+        assert!(proche(n[1].origine, [10.0, 2.0, 0.0]), "{:?}", n[1].origine);
+        // Axes unitaires malgré l'échelle 2.
+        assert!(proche(n[1].axes.expect("axes")[0], [0.0, 0.0, -1.0]));
+        // Socket : (1, 0, 0) tourné → (0, 0, −1), puis + (10, 0, 0).
+        assert!(proche(n[3].origine, [10.0, 0.0, -1.0]), "{:?}", n[3].origine);
+        // Triangles du `-col` seulement, repère du modèle : (1, 0, 0) × 2, tourné, + (10, 2, 0).
+        assert!(n[0].col.is_none() && n[1].col.is_none() && n[3].col.is_none());
+        assert!(n[4].col.is_none(), "un maillage visuel n'est pas une collision");
+        let col = n[2].col.as_ref().expect("col");
+        assert_eq!(col.len(), 2);
+        assert!(proche(col[0][1], [10.0, 2.0, -2.0]), "{:?}", col[0][1]);
+        // Deux lectures : même résultat, bit à bit.
+        assert_eq!(
+            n,
+            lire_noeuds_octets(&o, &LimitesGlb::default(), true).expect("lu")
+        );
+    }
+
+    /// Sans `cols`, aucun accesseur n'est lu : un `-col` faux ou énorme ne fait pas refuser le modèle.
+    #[test]
+    fn noeuds_sans_cols_et_refus() {
+        let (b, lp, li) = carre();
+        let noeuds = r#"[{"name":"Mur-col","mesh":0},{"name":"SOCK_LUMIERE","scale":[0,1,1]}]"#;
+        // Indices annoncés hors du tampon : refusé seulement si les `-col` sont lus.
+        let o = glb(&json(noeuds, 4, lp, 600, li), &b);
+        assert!(lire_noeuds_octets(&o, &LimitesGlb::default(), true).is_err());
+        let n = lire_noeuds_octets(&o, &LimitesGlb::default(), false).expect("lu");
+        assert_eq!(n.len(), 2);
+        assert!(n[0].col.is_none());
+        // Échelle nulle : repère dégénéré, signalé par `None`.
+        assert!(n[1].axes.is_none());
+
+        // Mêmes refus que `lire_modele` : nœuds en trop, profondeur, deux parents, boucle sans racine ignorée.
+        let limites = LimitesGlb {
+            noeuds: 1,
+            ..LimitesGlb::default()
+        };
+        assert!(lire_noeuds_octets(&o, &limites, false).is_err());
+        let chaine = modele(r#"[{"children":[1]},{"children":[2]},{}]"#);
+        let limites = LimitesGlb {
+            profondeur: 2,
+            ..LimitesGlb::default()
+        };
+        assert!(lire_noeuds_octets(&chaine, &limites, false).is_err());
+        let deux_parents = modele(r#"[{"children":[2]},{"children":[2]},{}]"#);
+        assert!(lire_noeuds_octets(&deux_parents, &LimitesGlb::default(), false).is_err());
+        let boucle = modele(r#"[{"children":[1]},{"children":[0]},{"name":"Seul"}]"#);
+        let n = lire_noeuds_octets(&boucle, &LimitesGlb::default(), false).expect("lu");
+        assert_eq!(n.len(), 1);
+        assert_eq!(n[0].nom, "Seul");
+        // Plafond des sommets `-col` : même compteur que `lire_modele`.
+        let limites = LimitesGlb {
+            sommets: 3,
+            ..LimitesGlb::default()
+        };
+        let col = modele(r#"[{"name":"A-col","mesh":0}]"#);
+        assert!(lire_noeuds_octets(&col, &limites, true).is_err());
+        assert!(lire_noeuds_octets(&col, &limites, false).is_ok());
     }
 }

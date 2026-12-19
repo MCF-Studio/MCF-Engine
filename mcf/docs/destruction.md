@@ -405,7 +405,7 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 | Niveau | Contenu |
 |---|---|
 | Fait | cartographie par lecture du code, chemin du lampadaire, écarts, plan, permissions, menaces |
-| Exécuté | rien (aucun build, aucun test) |
+| Exécuté | lot 1, étapes 1 et 2 : 51 tests de `mcf_destruction` (fiche, définition, fixture). Tests de `mcf_monde` et clippy de l'étape 2 : **pas exécutés** (§ 11) |
 | Mesuré | rien |
 | Théorique | tout le § 4 (architecture, calcul des 34,5 km/h, tailles de message), toutes les cibles du § 8 |
 | Non audité | dépôt du jeu (serveur réel, contrôleur du piéton, protocole), contenu des `.glb` de la bibliothèque, cache d'ombres de Bevy 0.20.1 |
@@ -416,15 +416,36 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   `mcf_destruction`, module `fiche` (lecture stricte de `<modele>.objet.json`, champ `lumiere`). Preuves : 27 tests
   verts (`cargo test -p mcf_destruction --lib -j 2`), `cargo fmt --check`, clippy `-D warnings`, `cargo deny check`
   (advisories, bans, licenses, sources : ok). Aucune crate externe neuve. Aucune PR ouverte (une seule à la fin du lot 1).
-- **Prochaine action** : étape 2 du § 4.7 (`definition` : contrat glTF lu par `mcf_monde::glb`, fixture `.glb`
-  générée par le code). Compte rendu à Boss toutes les 2 ou 3 étapes.
+- **Étape 2 : code écrit, contrôles incomplets** (2026-12-19, 04 h 20). Faits : `cargo test -p mcf_destruction --lib
+  -j 2` = 51 tests verts (27 de la fiche, 24 de la définition), `cargo fmt --check` des deux crates. **Pas faits** :
+  tests de `mcf_monde` (`glb::tests`, dont les 2 nouveaux `noeuds_*`) et clippy des deux crates. Cause : `cargo test
+  -p mcf_monde --lib` recompile Bevy avec le rendu (dépendances de test de `mcf_monde`). Ce build a pris 7 Go sur
+  `I:` (12,6 → 5,5 Go libres, seuil 5 Go), puis il a été tué par manque de mémoire à la fin (règle : pas de relance
+  sans l'accord de Boss). Remontée envoyée à Boss. À faire dès que Boss donne mémoire et disque :
+  `cargo test -p mcf_monde --lib -j 2 glb::`, puis
+  `cargo clippy -p mcf_destruction -p mcf_monde --all-targets -j 2 -- -D warnings`.
+- **Contenu de l'étape 2** : module `definition` (fiche et pièces du `.glb` vérifiées ensemble : `-col`, `MORCEAU_<n>`,
+  `SOCLE`, `SOCK_LUMIERE` → boîtes, masses, sockets), module `fixture` (lampadaire d'essai écrit par le code),
+  `mcf_monde::glb::lire_noeuds` (lecture à part : `lire_modele` ne change pas, ni `ModeleGlb`, ni `MaillageCol`).
+  Le contrat précis est dans `objets-dynamiques.md` § 2. Choix de cette étape, à connaître pour la suite :
+  - un `-col` est **une boîte** mesurée sur les axes de son nœud ; l'objet entier a un `-col` obligatoire
+    (`cassable`, `mobile`), chaque morceau aussi, le socle peut en avoir un ;
+  - la masse d'un morceau vient du partage de `masse_kg` selon le volume des boîtes ;
+  - les pièces ne comptent que pour `cassable` ; pour `fixe`, les `-col` ne sont pas lus (sockets de lampe seulement) ;
+  - le LOD fait main d'un morceau (`MORCEAU_1_LOD1`) est refusé : contrat à écrire avec les modélisateurs (§ 9).
+- **Prochaine action** : finir les contrôles de l'étape 2 (ci-dessus) quand Boss le permet. En attendant, écrire
+  l'étape 3 du § 4.7 (`etat` : table bornée du serveur, génération, révision, événements neutres, `remettre`).
+  Compte rendu à Boss toutes les 2 ou 3 étapes.
 - **À placer dans une étape** (décision 6 de Boss) : déplacer la table des lampes de l'éditeur
   (`mcf_editor/src/conception/lampes.rs:50-102`) dans une crate partagée, puis allumer les lampadaires au runtime
   depuis la fiche (`McfBatiPlugin` ne pose aucune lampe).
 - **Pièges** :
   - ne jamais travailler dans `G:\MCF-Engine` (Engine y est sur `main`) ; le worktree est `G:\cargo-cibles\wt-fable` ;
   - avant chaque build : `Get-Process cargo,rustc` seul, lire 0, puis `-j 2`, profil dev,
-    `CARGO_TARGET_DIR=I:\cargo-cibles\moteur-dev` ; disque `I:` à 3,7 Go le 19/12 (seuil 5 Go) ;
+    `CARGO_TARGET_DIR=I:\cargo-cibles\moteur-dev` ; disque `I:` à 5,5 Go le 19/12 à 04 h 20 (seuil 5 Go) ;
+  - **`cargo test -p mcf_monde` et `cargo clippy -p mcf_monde --all-targets` sont des builds lourds** : les
+    dépendances de test de `mcf_monde` tirent Bevy avec le rendu (`bevy/3d`, `mcf_ambiance/rendu`). Demander le
+    créneau à Boss. `cargo test -p mcf_destruction --lib` reste léger (3 min 46 s à froid, `-j 2`) ;
   - `PlanDecor` est construit par le jeu : ne pas lui ajouter de champ (le jeu ne compilerait plus) ; passer par une
     méthode par défaut du trait `Sol` ;
   - `mcf_ambiance`, `mcf_vegetation`, l'onglet Nature et la carte d'Aroun sont les zones d'autres sessions.

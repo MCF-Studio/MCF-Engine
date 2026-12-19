@@ -47,7 +47,7 @@ pub const BORNES_PORTEE_M: (f64, f64) = (1.0, 150.0);
 pub const BORNES_DEMI_ANGLE_RAD: (f64, f64) = (0.05, std::f64::consts::FRAC_PI_2);
 
 /// Préfixe du nom d'un morceau dans le modèle et dans la fiche.
-const PREFIXE_MORCEAU: &str = "MORCEAU_";
+pub(crate) const PREFIXE_MORCEAU: &str = "MORCEAU_";
 /// Longueur maximale d'un texte de la fiche repris dans un message d'erreur (caractères).
 const TEXTE_MAX: usize = 160;
 
@@ -497,7 +497,7 @@ fn numeros_morceaux(noms: &[String]) -> Result<Vec<u8>, ErreurFiche> {
 
 /// Numéro d'un nom `MORCEAU_<n>` : chiffres ASCII seulement, sans zéro devant (un numéro = un seul nom), de 1 à
 /// [`MORCEAUX_MAX`].
-fn numero_morceau(nom: &str) -> Option<u8> {
+pub(crate) fn numero_morceau(nom: &str) -> Option<u8> {
     let chiffres = nom.strip_prefix(PREFIXE_MORCEAU)?;
     if chiffres.is_empty()
         || chiffres.len() > 2
@@ -517,7 +517,7 @@ fn erreur_json(e: serde_json::Error) -> ErreurFiche {
 
 /// Texte venu du fichier, coupé à [`TEXTE_MAX`] caractères et sans caractère de contrôle, pour un message d'erreur
 /// ou un journal.
-fn texte_court(texte: &str) -> String {
+pub(crate) fn texte_court(texte: &str) -> String {
     let mut court: String = texte
         .chars()
         .take(TEXTE_MAX)

@@ -5,9 +5,19 @@
 //!
 //! Étapes du lot 1 (une par module) :
 //! - [`fiche`] : lecture stricte de la fiche (fichier **non fiable**) ;
-//! - les modules suivants (`definition`, `etat`, `obstacles`, `corps`, `reseau`, `rendu`) arrivent avec leur étape.
+//! - [`definition`] : fiche et pièces du modèle `.glb` (`-col`, `MORCEAU_<n>`, `SOCLE`, `SOCK_LUMIERE`), vérifiées
+//!   ensemble ; boîtes, masses, sockets ;
+//! - [`fixture`] : modèles `.glb` d'essai écrits par le code (les assets de la bibliothèque n'ont pas encore les
+//!   pièces du contrat) ;
+//! - les modules suivants (`etat`, `obstacles`, `corps`, `reseau`, `rendu`) arrivent avec leur étape.
 
+pub mod definition;
 pub mod fiche;
+pub mod fixture;
+
+pub use definition::{
+    CauseDefinition, Definition, ErreurDefinition, MorceauDefinition, Piece, SocketLumiere, SocleDefinition,
+};
 
 pub use fiche::{
     Classe, Comportement, CorpsFiche, ErreurFiche, Fiche, LumiereFiche, Materiau, chemin_fiche, lire_voisine,
