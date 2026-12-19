@@ -30,6 +30,11 @@ struct ParamsNuages {
     distance_max: f32,
     distance_fondu: f32,
     r0: f32,
+    // Lueur de la ville sur la base des nuages (E10 étape 2b) : luminance (cd/m², × allumage), nombre de zones,
+    // zones (x, z, rayon m, force 0..1).
+    lueur_couleur: vec3<f32>,
+    lueur_nb: u32,
+    lueur_zones: array<vec4<f32>, 8>,
 }
 
 fn hachage(x_in: u32) -> u32 {

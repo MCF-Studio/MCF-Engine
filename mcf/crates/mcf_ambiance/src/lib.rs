@@ -9,6 +9,9 @@
 //! de la brume volumétrique, à chaud ([`qualite::QualiteAmbiance`], lot 3e). Soleil vu par la caméra (disque
 //! atténué, halo, voile de jour pour les rayons) : [`soleil`].
 //!
+//! Fenêtres de bâtiment allumées la nuit (C-2026-12-19-E10, ville de nuit) : [`fenetres`]. Lueur de la ville
+//! au-dessus des quartiers éclairés (étape 2) : [`lueur`].
+//!
 //! Exposition adaptative bornée par volumes intérieurs (C-2026-12-18-E4) : [`exposition`].
 //!
 //! Rue mouillée (#188, étape A) : sondes de reflet posables ([`sondes`]).
@@ -26,7 +29,9 @@
 pub mod brume;
 pub mod cycle;
 pub mod exposition;
+pub mod fenetres;
 pub mod fichier;
+pub mod lueur;
 pub mod lumieres;
 pub mod particules;
 #[cfg(feature = "rendu")]
@@ -34,6 +39,7 @@ pub mod qualite;
 pub mod soleil;
 #[cfg(feature = "rendu")]
 pub mod sondes;
+pub mod zones;
 
 use bevy::math::ops;
 use bevy::prelude::*;
@@ -162,6 +168,10 @@ impl Plugin for McfAmbiancePlugin {
         qualite::construire(app);
         #[cfg(feature = "rendu")]
         soleil::construire(app);
+        #[cfg(feature = "rendu")]
+        fenetres::construire(app);
+        #[cfg(feature = "rendu")]
+        lueur::construire(app);
         #[cfg(not(feature = "rendu"))]
         let _ = app;
     }

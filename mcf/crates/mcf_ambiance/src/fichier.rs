@@ -215,6 +215,14 @@ fn valider_cycle(c: &ReglagesCycle) -> Result<(), ErreurFichier> {
             "1 : écrire 0 (même phase)".to_owned(),
         ));
     }
+    if let Some(a) = c.annee_reelle
+        && !(1800..=2200).contains(&a)
+    {
+        return Err(invalide(
+            "cycle.annee_reelle",
+            format!("{a} hors de [1800, 2200]"),
+        ));
+    }
     Ok(())
 }
 

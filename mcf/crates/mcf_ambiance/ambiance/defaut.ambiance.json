@@ -6,7 +6,8 @@
     "jours_par_an": 365,
     "jour_equinoxe": 79.5,
     "mois_lunaire_jours": 29.53059,
-    "phase_lune_origine": 0.0
+    "phase_lune_origine": 0.0,
+    "annee_reelle": 2026
   },
   "lumiere_cycle": {
     "couleur_par_le_ciel": true,

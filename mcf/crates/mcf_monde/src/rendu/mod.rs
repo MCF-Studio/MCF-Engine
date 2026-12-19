@@ -6,6 +6,7 @@
 //!   l'emprise de chaque morceau ([`EmpriseTerrain`]).
 //! - Le bâti et le décor (B-05) : pose et géométrie des blocs dans [`bati`], partagées avec l'éditeur, et
 //!   [`McfBatiPlugin`] pour le jeu (blocs, modèles des bâtiments et du décor autour de l'œil du terrain).
+//! - La lueur de la ville au-dessus des quartiers éclairés (E10, étape 2) : [`lueur`], zones tirées du bâti.
 //! - La végétation peinte (N5) : [`McfNaturePlugin`], le même pour l'éditeur et le jeu ([`nature`]).
 
 pub mod bati;
@@ -15,6 +16,7 @@ pub mod fusion;
 pub mod imposteurs;
 pub mod instances;
 pub mod lod_auto;
+pub mod lueur;
 mod maillage;
 pub mod mipmaps_modeles;
 pub mod nature;
@@ -32,6 +34,7 @@ pub use bati::{
 };
 pub use fusion::{BilanFusion, McfFusionPlugin, ModeleAFusionner, ModeleSansScene, ReglagesFusion};
 pub use lod_auto::{LodAuto, McfLodAutoPlugin, ReglagesLod};
+pub use lueur::McfLueurPlugin;
 pub use maillage::{
     DecoupeMorceau, PERIODE_UV_M, RepereMaillage, TUILE, echantillons, lin_f, maillage_morceau,
     maillage_morceau_3d, maillage_morceau_3d_local, maillage_plan, morceaux_terrain, recentrer, rect_morceau,

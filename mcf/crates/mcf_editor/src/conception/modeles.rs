@@ -366,6 +366,8 @@ fn synchroniser(
                         modele,
                         // Mouillé, neige sur le dessus, givre : matériaux du modèle convertis par mcf_meteo.
                         mcf_meteo::ObjetMeteo,
+                        // Vitres allumées la nuit (C-2026-12-19-E10).
+                        mcf_ambiance::fenetres::AdopterFenetres,
                         t,
                         RenderLayers::layer(COUCHE_3D),
                         super::calques::Calque::new(super::calques::Categorie::Bati, COUCHE_3D),

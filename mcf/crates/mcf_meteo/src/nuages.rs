@@ -166,6 +166,10 @@ pub struct ReglagesNuages {
     pub distance_fondu: f32,
     /// Influence du vent sur la dérive (le vent d'altitude est ×2,5 plus fort que celui du sol).
     pub influence_vent: f32,
+    /// Luminance (cd/m²) de la base des nuages au-dessus d'une ville pleinement allumée ([`LueurVilleNuages`]).
+    /// Réglée à l'œil (E10 étape 2b, 2026-12-19) : 0,08 invisible avec l'exposition de nuit, 10 = base orangée
+    /// douce vue à 6 km.
+    pub lueur_ville: f32,
 }
 
 impl Default for ReglagesNuages {
@@ -187,6 +191,7 @@ impl Default for ReglagesNuages {
             distance_max: 60_000.0,
             distance_fondu: 50_000.0,
             influence_vent: 1.0,
+            lueur_ville: 8.0,
         }
     }
 }
@@ -348,6 +353,76 @@ pub struct ParamsNuages {
     /// Distance de disparition (m).
     pub distance_fondu: f32,
     r0: f32,
+    /// Lueur de la ville : luminance (cd/m²) × couleur × allumage ([`appliquer_lueur`]).
+    pub lueur_couleur: Vec3,
+    /// Nombre de zones utilisées dans `lueur_zones` (au plus [`LUEUR_ZONES_MAX`]).
+    pub lueur_nb: u32,
+    /// Zones de lueur : (x, z, rayon m, force 0..1).
+    pub lueur_zones: [Vec4; LUEUR_ZONES_MAX],
+}
+
+/// Nombre de zones de lueur de la ville passées aux nuages (tableau fixe de l'uniforme).
+pub const LUEUR_ZONES_MAX: usize = 8;
+
+/// Zone de lueur de la ville vue par les nuages : centre (x, z), rayon (m), force (0..1).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ZoneLueurNuages {
+    /// Centre (x, z) en mètres.
+    pub centre: Vec2,
+    /// Rayon (m).
+    pub rayon: f32,
+    /// Force (0..1).
+    pub force: f32,
+}
+
+/// Lueur de la ville sur la base des nuages (E10 étape 2b, `mcf/docs/ambiance.md` § « Étape 5, partie 2b »).
+/// Écrite par le pont de `mcf_monde::rendu::lueur` (éditeur et jeu) depuis les zones de `mcf_ambiance`. Absente
+/// ou vide : aucun effet, aucun coût.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct LueurVilleNuages {
+    /// Couleur linéaire × allumage (0..1 par canal) ; la luminance vient de [`ReglagesNuages::lueur_ville`].
+    pub couleur: Vec3,
+    /// Zones les plus proches (au plus [`LUEUR_ZONES_MAX`] servent).
+    pub zones: Vec<ZoneLueurNuages>,
+}
+
+/// Écrit la lueur de la ville dans les paramètres (fonction pure). Données publiques, donc bornées encore ici :
+/// zones non finies ignorées, rayon dans [50, 5 000] m, force et couleur dans [0, 1], luminance dans [0, 50] cd/m².
+pub fn appliquer_lueur(params: &mut ParamsNuages, lueur: &LueurVilleNuages, luminance: f32) {
+    params.lueur_nb = 0;
+    params.lueur_zones = [Vec4::ZERO; LUEUR_ZONES_MAX];
+    let luminance = if luminance.is_finite() {
+        luminance.clamp(0.0, 50.0)
+    } else {
+        0.0
+    };
+    let couleur = if lueur.couleur.is_finite() {
+        lueur.couleur.clamp(Vec3::ZERO, Vec3::ONE)
+    } else {
+        Vec3::ZERO
+    };
+    params.lueur_couleur = couleur * luminance;
+    if params.lueur_couleur.max_element() <= 0.0 {
+        params.lueur_couleur = Vec3::ZERO;
+        return;
+    }
+    let mut n = 0;
+    for z in &lueur.zones {
+        if n == LUEUR_ZONES_MAX {
+            break;
+        }
+        if !z.centre.is_finite() || !z.rayon.is_finite() || !z.force.is_finite() || z.force <= 0.0 {
+            continue;
+        }
+        params.lueur_zones[n] = Vec4::new(
+            z.centre.x,
+            z.centre.y,
+            z.rayon.clamp(50.0, 5000.0),
+            z.force.min(1.0),
+        );
+        n += 1;
+    }
+    params.lueur_nb = n as u32;
 }
 
 /// Paramètres de l'image (fonction pure). Sans soleil, les nuages ne sont éclairés que par… rien : ils
@@ -391,6 +466,9 @@ pub fn calculer_params(
         distance_max: reglages.distance_max.max(1000.0),
         distance_fondu: reglages.distance_fondu.max(1000.0),
         r0: 0.0,
+        lueur_couleur: Vec3::ZERO,
+        lueur_nb: 0,
+        lueur_zones: [Vec4::ZERO; LUEUR_ZONES_MAX],
     }
 }
 
@@ -483,6 +561,7 @@ fn mettre_a_jour_params(
     lumieres: Query<(&DirectionalLight, &GlobalTransform)>,
     mut derive: ResMut<DeriveNuages>,
     mut params: ResMut<ParamsNuages>,
+    lueur: Option<Res<LueurVilleNuages>>,
 ) {
     derive.avancer(&etat, reglages.influence_vent, temps.delta_secs());
     // La lumière la plus forte après l'horizon : la nuit, la lune plutôt que le soleil couché.
@@ -491,6 +570,9 @@ fn mettre_a_jour_params(
         .map(|(l, t)| SoleilNuages::depuis_lumiere(l, t))
         .max_by(|a, b| a.eclairement.total_cmp(&b.eclairement));
     *params = calculer_params(&etat, &reglages, &derive, soleil);
+    if let Some(lueur) = lueur {
+        appliquer_lueur(&mut params, &lueur, reglages.lueur_ville);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

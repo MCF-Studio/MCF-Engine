@@ -321,6 +321,48 @@ Ordre fixé par Boss : étape 2 → vitrine de la place d'Alavak → étape 3.
     / `ville` l'utilisent ; `ny` non (rues éclairées). Limite : les particules ne reçoivent pas ce plancher.
     Reste : planche des 8 heures (`ny --heure 5`, 7, 10, 13, 18, 19.5, 21, 0) et coût GPU au créneau de Boss.
 
+#### C-2026-12-19-E9 (1) : l'eau la nuit (retour d'Aroun du 2026-12-18, capture `water_night.png`)
+
+- Étape 0 : la capture d'Aroun (18/12, 14 h 59) est antérieure au correctif c9d956040 (18/12, 17 h 04 : écume ×
+  part du ciel de jour, reflet ambiant 0,08 la nuit, `mcf_meteo::lumiere_ciel`). Preuve avec deux exes de
+  l'éditeur : « avant » = `MCF Engine avant 88905abdd E5 …exe` (18/12, 10 h 53), « après » = `MCF Engine.exe`
+  (110da58f0, 19/12, 2 h 14). Carte du jeu en lecture seule, 22 mars (jour 81, comme la capture d'Aroun), vue 3D
+  cible (−11 157, 8 000), 900 m, tangage 18°, lacet 0. Captures : `I:\cargo-cibles\essai-e9\{avant,apres}-*.png`.
+- Mesure : luminance relative moyenne (sRGB → linéaire, Rec. 709) de l'image capturée, deux zones fixes de l'image
+  768 × 713 : « large » (60, 130)-(640, 190), « baie » (10, 290)-(170, 400) (`mesurer.py`, même dossier).
+
+  | Heure | Large avant | Large après | Baie avant | Baie après |
+  |---|---|---|---|---|
+  | 12 h | 0,1203 | 0,1195 | 0,0281 | 0,0282 |
+  | 18 h 25 (crépuscule, coucher 18 h 01) | 0,1187 | 0,1127 | 0,1538 | 0,0256 |
+  | 0 h 54 (lune de fiction à +3°, dernier quartier, 52 %) | 0,0534 | 0,0010 | 0,4419 | 0,0001 |
+
+  Le jour ne change pas. Avant : au crépuscule et la nuit, la baie est un champ de points blancs (écume à sa
+  luminance de jour) et le large reflète l'ambiante « nuit lisible » (bleu-gris). Après : l'eau reflète le ciel
+  (rose au crépuscule, noir la nuit sans lune haute). Elle est plus sombre que le sol, éclairé par l'ambiante.
+- Avec la lune du vrai ciel (éditeur dev sur 0458354cc), 30 juin 2026 à 0 h, pleine lune d'été, même vue :
+  large 0,0084 (sRGB 14, 22, 40), baie 0,0021. La houle se voit sous la lune, sans point blanc
+  (`ete-pleine-lune-0h-eau.png`). Vue au sud depuis Alavak (60 m, tangage 3°, lacet 180°) : lune visible au-dessus
+  de l'horizon, entre les nuages (`ete-pleine-lune-0h-ciel.png`).
+
+#### C-2026-12-19-E9 (2) : lune du vrai ciel (retour d'Aroun du 2026-12-18 : pas de lune en été)
+
+- Cause : la lune de fiction a une phase fixée par le seul jour du monde (phase 0 au jour 0), et le curseur
+  « Jour » de l'éditeur change la date sans changer l'année. Une date a donc toujours la même phase : le 21 juin
+  (jour 171), phase 0,84 = dernier croissant levé vers 3 h ; jamais de pleine lune en été. Le calcul de position
+  était juste pour ce modèle (dernier quartier à +3,2° à 0 h 54 le 22 mars, capture d'Aroun : plausible).
+- Correctif : `ReglagesCycle::annee_reelle` (section `cycle`, défaut 2026, fichier par défaut mis à jour). Jour 0 =
+  1er janvier de cette année à 0 h TU ; heure du monde = TU au méridien 0. Module `cycle::lune` : orbite képlérienne
+  de la lune (inclinaison 5,145°, excentricité, nœuds et périgée qui tournent) + 12 termes de longitude et 5 de
+  latitude (Schlyter), temps sidéral de Greenwich, parallaxe. Phase et part éclairée selon l'angle vrai
+  lune-soleil. Champ absent d'un fichier : ancienne lune de fiction (fichiers existants valides).
+- Le soleil et les étoiles gardent le modèle (soleil au sud à midi pile) : écart lune / étoiles ≈ 1°, invisible.
+- Preuve : test `lune_contre_horizons_2026`, 28 positions (21 mars, 21 juin, 23 septembre, 21 décembre 2026, toutes
+  les 4 h) contre JPL Horizons (43,6° N, 0° E, topocentrique, sans réfraction) : écart 0,044° au plus (tolérance
+  de la consigne : 2°), part éclairée à 1,5 % près. Test `la_lune_est_visible_des_nuits_d_ete` : du 21 juin au
+  22 septembre 2026, lune levée (> 5°) de nuit (soleil < −6°) au moins une nuit sur deux ; 30 juin 0 h (pleine lune
+  du 29) : haute au sud. Éditeur : 21 juin 23 h = « Lune visible : oui » (avant : « non : sous l'horizon »).
+
 ### Étape 4 : rue mouillée, reflets (branche `ambiance/fenetre-position`, PR #188)
 
 - **Décision de Boss (2026-12-11)** : SSR refusé (grain à tous les réglages essayés). A) **sondes de reflet
@@ -384,7 +426,442 @@ dalles.
   95 % en 1,5 s, indépendante de la cadence. Pas d'histogramme GPU (l'`AutoExposure` de Bevy suit un mur blanc ou une
   porte ouverte sur la rue) : déterministe, aucun coût GPU.
 - **Ombres** : `AdopterLumieres` sur la racine d'une scène glTF : ses `PointLight` / `SpotLight` entrent dans le
-  budget d'ombres existant (`BudgetOmbres`, N plus proches de la caméra, 4 par défaut, 2 / 4 / 8 selon la qualité).
+  budget d'ombres existant (`BudgetOmbres`, N plus proches de la caméra, 2 par défaut depuis l'essai du 2026-12-19 (0,95 ms GPU par ombre), 2 / 4 / 8 selon la qualité).
 - Essai : exemple `essai_banque` (GLB de la banque hors git, `--mode avant|apres`, `--vue dehors|hall|coffres`).
 - **Reste à faire (E5, plus tard)** : couper la lumière d'une lampe hors de sa pièce. Une lampe sans ombre éclaire
   encore à travers les murs et les dalles.
+
+#### Mesures de l'essai de la banque (2026-12-19, commit 1f1bb8ab9)
+
+Conditions : RTX 3060 Ti, profil dev (dépendances opt 3), 1600 × 900, sans vsync, caméra fixe, 20 s après 5 s de
+chauffe, fenêtre hors écran. 81 points lumineux dans la scène. Captures (hors git) :
+`I:\cargo-cibles\essai-e4\captures\e4-{hall,coffres}-{avant,apres}.png` ; script `I:\cargo-cibles\essai-e4\lancer.sh`.
+
+| Vue | Mode | EV100 | Ombres | GPU total (ms) | dont ombres `auxiliary_views` | dont `main_opaque` | FPS moyen | FPS 1 % bas |
+|---|---|---|---|---|---|---|---|---|
+| hall | avant | 13,8 fixe | 0 | 8,32 | 0,00 | 7,68 | 96,1 | 64,5 |
+| hall | après | 11 (zone) | 4 | 11,11 | 3,83 | 6,72 | 60,0 | 48,1 |
+| hall | après | 11 (zone) | 2 | 10,87 | 1,96 | 8,22 | 77,6 | 58,0 |
+| coffres | avant | 13,8 fixe | 0 | 5,62 | 0,00 | 5,04 | 130,7 | 107,9 |
+| coffres | après | 9,5 (zone) | 4 | 9,85 | 3,70 | 5,62 | 84,8 | 63,8 |
+| coffres | après | 9,5 (zone) | 2 | 7,66 | 1,88 | 5,14 | 103,2 | 74,6 |
+
+- Exposition : à l'écran, le hall et la salle des coffres deviennent lisibles (avant : coffres presque noirs). Coût
+  GPU nul, comme prévu.
+- Ombres : environ **0,95 ms GPU par lampe ponctuelle avec ombre** (6 faces de profondeur) sur la 3060 Ti. 4 ombres
+  = 3,7 à 3,8 ms. C'est le poste le plus cher de l'étape.
+- Le temps CPU du rendu monte de 0,15 à 2,55 ms en mode après (choix des ombres + vues d'ombre).
+- `main_opaque` du hall varie de 6,7 à 8,2 ms d'une mesure à l'autre : bruit de mesure de ± 1 ms, non expliqué.
+- Hall après (4 ombres) : FPS moyen bloqué à 60,0 exactement alors que le GPU prend 11,1 ms. Cause non trouvée
+  (vsync coupé dans l'exemple).
+- Coffres après : la lumière visible est surtout l'ambiante bleue du ciel, pas les lampes. Les ombres des lampes ne
+  sont pas visibles sur la capture. La lumière des lampes sans ombre traverse encore les dalles (reste E5).
+- Avertissement Bevy au démarrage : la liste de clustering passe de 1 024 à 2 048 tranches (81 lampes).
+
+#### E5 (a) : la lumière ne traverse plus les dalles (C-2026-12-19-E5)
+
+- Cause : un point lumineux de Bevy sans ombre éclaire tous les maillages à sa portée. `RenderLayers` filtre la vue
+  et les ombres, pas les maillages éclairés. Les 81 lampes du GLB de la banque n'ont pas de portée (`range` absent =
+  infinie).
+- Mesure : `mcf_ambiance::lumieres::ZoneLumieres` (boîte orientée, priorité, `visible_dehors`). Une `LumiereLocale`
+  dans une zone éclaire seulement si la caméra est dans la même zone. Caméra dehors : seulement les zones
+  `visible_dehors`. Lumière hors zone : toujours. Fondu `FONDU_ZONE_S` = 0,4 s. Une lampe à 0 est cachée (hors des
+  grappes). La zone d'une lampe est recalculée seulement quand la lampe ou une zone bouge.
+- Essai : une zone par niveau (sous-sol 2, sous-sol 1, rez, étage ; limites 0,3 m sous chaque sol). Option
+  `--lampes` : liste des lampes, position, intensité, zone. Toutes les 81 lampes ont la bonne zone (29 / 23 / 18 / 11).
+  Allumées : hall 17 (la 18e = `SOCK_LUMIERE_Secours6`, intensité 0 dans le GLB), coffres 23, dehors 27.
+- Mesures (mêmes conditions, 2 ombres) :
+
+| Vue | GPU total (ms) | `main_opaque` | ombres | FPS moyen | FPS 1 % bas |
+|---|---|---|---|---|---|
+| hall, sans zones | 10,87 | 8,22 | 1,96 | 77,6 | 58,0 |
+| hall, zones | 4,33 | 2,12 | 1,71 | 141,1 | 110,5 |
+| coffres, sans zones | 7,66 | 5,14 | 1,88 | 103,2 | 74,6 |
+| coffres, zones | 4,19 | 2,13 | 1,57 | 146,2 | 107,3 |
+
+- À l'écran (`I:\cargo-cibles\essai-e4\captures\e5a-*-zones.png`) : le hall perd la teinte bleue des autres
+  niveaux. Plus d'avertissement de redimensionnement des grappes.
+- La salle des coffres reste bleue. **Correction (2026-12-19)** : ce n'est pas l'ambiante (celle de l'essai est la
+  `GlobalAmbientLight` de Bevy, blanche, 80). Les lampes des sous-sols ont dans le GLB la couleur (0,49 ; 0,74 ; 1),
+  environ 10 000 K. Décision de Boss : Game passe ces lampes en blanc neutre d'environ 4 500 K ; le moteur ne change
+  pas les couleurs d'un asset.
+- Limite levée par (e) : vue d'une zone vers une autre (escalier, porte) = zones voisines.
+
+#### E5 (b) : carte d'ombre des points lumineux, 1024 contre 512
+
+Zones actives, 2 ombres, option `--carte-ombre` de l'essai. `auxiliary_views` = ombres des points lumineux.
+
+| Vue | Carte | Ombres moyen (ms) | Ombres p99 | GPU total | FPS moyen |
+|---|---|---|---|---|---|
+| hall | 1024 | 1,72 | 2,22 | 4,64 | 133,9 |
+| hall | 512 | 1,55 | 2,06 | 4,62 | 132,3 |
+| coffres | 1024 | 1,57 | 2,07 | 4,20 | 144,8 |
+| coffres | 512 | 1,45 | 1,95 | 4,08 | 146,5 |
+
+- Gain de 512 : 0,12 à 0,16 ms seulement. Le coût d'une ombre vient du nombre d'objets dessinés dans les 6 faces,
+  pas de la taille de la carte.
+- Captures `e5b-{hall,coffres}-{1024,512}.png` : écart presque nul (hall : 413 pixels, 0,03 %, écart max 12/255 ;
+  coffres : aucun pixel au-dessus de 8/255). Ces vues montrent peu d'ombres de lampes : la qualité n'est pas jugée
+  sur une ombre nette.
+- Conclusion : garder 1024 (défaut de Bevy). Pour baisser le coût des ombres : moins d'objets par face (portée des
+  lampes, objets sans ombre), pas une carte plus petite.
+
+#### E5 (c) : blocage à 60,0 FPS dans le hall
+
+- Mesure d'origine (hall, sans zones, 4 ombres) : 1 200 images en 20 s, temps d'image centrés sur 16,7 ms (cadence
+  60 Hz), alors que le GPU prend 11,1 ms. `focus` = 0, `masquee` = 0.
+- Refaite deux fois avec les mêmes réglages (`--sans-zones --ombres 4`) : 83,5 et 74,2 FPS, pas de cadence à 60 Hz.
+- Cause : non trouvée. Hypothèse non prouvée : cadence imposée à cet instant par l'extérieur (compositeur Windows,
+  autre programme sur le GPU). Le blocage n'est pas dans le code de l'essai (`PresentMode::AutoNoVsync` en mesure).
+  Avec les zones : 141 FPS, plus de blocage.
+
+#### E5 (d) : ambiante par zone
+
+- `ZoneLumieres::ambiante` : facteur de 0 à 1 de la lumière ambiante quand la caméra est dans la zone (1 = aucun
+  changement). Système `ambiante_par_zone` (PostUpdate, après le cycle jour / nuit) : il écrit l'`AmbientLight` de la
+  caméra active = base × facteur, avec un fondu de `FONDU_ZONE_S`. La base est l'`AmbientLight` de la caméra, sinon la
+  `GlobalAmbientLight`. Une valeur écrite par un autre système (cycle de nuit) devient la nouvelle base. À la sortie,
+  la caméra retrouve sa base, et l'`AmbientLight` ajoutée par le moteur est retirée (`EtatAmbianteZone`). Hors zone
+  de facteur différent de 1 : rien ne change, coût nul. Test : `l_ambiante_suit_le_facteur_de_la_zone`.
+- Essai : `essai_banque --ambiante-sous-sols <facteur>` (zones `B..`), `--ambiante <cd/m²>`.
+- Mesure (2026-12-19, vue `coffres`, mode après, ev100 = 9,50 dans les deux cas, capture après 1 800 images,
+  `I:\cargo-cibles\essai-e4\captures\e5d-coffres-amb{1,0.2}.png`) :
+
+  | Facteur | Luminance linéaire moyenne | sRGB moyen R / G / B | B / R |
+  |---|---|---|---|
+  | 1 | 0,0760 | 67,0 / 77,0 / 90,0 | 1,34 |
+  | 0,2 | 0,0439 | 41,1 / 56,4 / 73,7 | 1,79 |
+
+  Luminance −42 %. Le voile gris uniforme disparaît. Le reste est la lumière des lampes : B / R monte, donc la
+  teinte bleue vient des lampes du GLB (correction de Game, 4 500 K), pas de l'ambiante.
+- Remarque corrigée par C-2026-12-19-E8 : aucune perte de textures au fil du temps. Les captures des coffres à
+  600, 1 200, 1 800 et 3 000 images (`I:\cargo-cibles\essai-e4\e8\coffres-<n>.png`) sont identiques à l'octet près
+  (md5 `3ea1dc89…`), et identiques à `e5d-coffres-amb1.png` et à `e5a-coffres-zones.png` (600 images). Seule autre
+  sortie : `c-600-a.png` = `e5b-coffres-1024.png`, qui diffère d'un seul pixel, d'une valeur de 1. Le journal
+  `journal_textures` (`essai_banque`) donne à chaque seconde, de 1 à 21 s : 12 matériaux à texture de couleur,
+  12 chargées, 0 en attente, 0 en échec, 42 images. Explication probable de la vue unie : 16 des 28 matériaux du GLB
+  n'ont pas de texture, seulement une couleur (`M_BankLimestone`, `M_BankPorcelain`, `M_BankNickel`,
+  `M_BankSerpentine`…). Sous −6 m, ils portent 65 % des sommets (Nickel 37 180, Brass 12 432, Gold 9 488,
+  Limestone 5 152…). Non prouvé : le matériau de chaque mur visible dans la capture. La remarque « une capture à
+  600 images avait ses textures » était fausse.
+
+#### E5 (e) : zones voisines
+
+- `ZoneLumieres::voisines` (liste d'entités, constructeur `.voisines([..])`) : escalier, porte, trémie. Caméra dans
+  une zone : ses lampes, celles de ses voisines et celles des zones qui la déclarent voisine restent allumées
+  (`zones_vues`). Le budget d'ombres reste global.
+- Une cage d'escalier = une petite zone qui déclare les deux niveaux voisins. Plus petite que les niveaux, elle gagne
+  au palier : la caméra y voit les deux niveaux éclairés. Au rez loin de l'escalier : le rez et la cage, pas le
+  sous-sol. Test : `au_palier_les_deux_niveaux_sont_eclaires`.
+
+#### E5 (f) : source automatique des zones pour les bâtiments du jeu (ACCORDÉE par Boss le 2026-12-19, côté moteur codé)
+
+Constat (2026-12-19, `assets/batiments` du jeu) : 13 GLB de bâtiments. **Seule la banque a des lampes** (81) et une
+convention de noms par niveau : `SM_BANK_<niveau>_<pièce>_<matériau>`, niveaux `B02`, `B01`, `L00`, `L01`, pièces
+`Lobby`, `Stairs`, `Cafe`, `Washroom`… Les 12 autres GLB n'ont ni lampe ni niveau nommé. Le nombre de 76 bâtiments
+compte les instances sur la carte : les zones se calculent par modèle, une fois, pas par instance.
+
+Décision : **calcul hors ligne, à la validation de l'asset (outil de Game), résultat dans un fichier à part
+`<modele>.zones.json`**, à côté du GLB. Pas dans la fiche `<modele>.objet.json` : son lecteur strict
+(`mcf_destruction`, `deny_unknown_fields`, v1) appartient au chantier de Fable. Un format = un seul propriétaire.
+Le moteur lit `<modele>.zones.json` et pose les zones sous la racine de chaque instance. Sans ce fichier : aucune
+zone, rien ne change.
+
+1. **Niveaux** : grouper les maillages par jeton `_(L|B)\d\d_`. Zone d'un niveau = boîte englobante des maillages du
+   niveau, dans le repère du modèle. En hauteur : du sol du niveau (−0,3 m) au sol du niveau suivant (−0,3 m), pour
+   que les lampes de plafond soient dedans. `visible_dehors` = vrai pour `L..`, faux pour `B..`.
+2. **Escaliers et trémies** : les maillages `Stairs` d'un niveau donnent une petite zone (leur boîte, étendue au
+   niveau suivant). Elle déclare voisins les deux niveaux qu'elle relie.
+3. **Pièces** (plus tard, si une mesure le demande) : même méthode avec le jeton de pièce ; portes = voisines.
+4. **Ambiante (d)** : facteur par zone, `B..` = valeur basse par défaut (sans fenêtre), `L..` = 1.
+5. **Contrôle** : chaque lampe du GLB doit tomber dans une zone. Sinon, la validation échoue et donne la liste.
+   Un GLB avec des lampes mais sans jeton de niveau : refusé à la validation (un humain ajoute les jetons dans
+   Blender, pas des boîtes à la main).
+6. **Sans lampe** : aucune zone, rien ne change (les 12 autres modèles aujourd'hui).
+
+Format de `<modele>.zones.json` (données NON FIABLES, validation stricte côté moteur : au plus 64 zones, valeurs finies,
+boîtes dans l'emprise du modèle, voisines = indices existants, facteur ambiant dans [0 ; 1]) :
+
+```json
+{
+  "version": 1,
+  "zones": [
+    { "nom": "B02", "min": [-32.4, -12.4, -22.4], "max": [32.4, -6.3, 25.6], "dehors": false, "ambiante": 0.2 },
+    { "nom": "B02-B01 escalier", "min": [...], "max": [...], "dehors": false, "ambiante": 0.2, "voisines": [0, 1] }
+  ]
+}
+```
+
+Pourquoi hors ligne plutôt qu'au chargement : pas de coût par instance ni à chaque chargement, un résultat
+vérifiable dans git (diff du fichier), et le moteur ne dépend pas des noms de maillages à l'exécution.
+Coût : un passage de l'outil de validation de Game ; côté moteur, un lecteur de `<modele>.zones.json`
+(`deny_unknown_fields`, version 1) et la pose des zones.
+
+**Côté moteur (fait)** : `mcf_ambiance::zones` — `FichierZones::lire` / `lire_chemin` (au plus 64 Kio, 64 zones,
+16 voisines par zone, coordonnées finies à 1 000 m au plus, côté de boîte ≥ 0,1 m, ambiante dans [0 ; 1], nom de 1 à
+64 caractères, voisines = autre zone existante sans doublon ; refus avec le champ), et `poser_zones(commandes,
+instance, &fichier)` (zones enfants de l'instance : elles suivent sa position, sa rotation et son échelle).
+`voisines` est le seul champ facultatif (absent = aucune). **Reste côté Game** : l'outil qui écrit
+`<modele>.zones.json` à la validation, et l'appel à `poser_zones` au chargement d'une instance.
+
+### Étape 5 : ville de nuit, fenêtres éclairées (C-2026-12-19-E10, étape 1)
+
+Module `mcf_ambiance::fenetres` (doc du module = référence). Poser `AdopterFenetres` sur la racine de la scène d'un
+**bâtiment** (jamais d'un prop ni d'un personnage). Chaque vitre arrivée sous elle passe au matériau météo de vitre
+(matériau d'origine + météo + allumage de nuit ; avant l'étape 2c : `MateriauVitre`, retiré). Aucune lumière ajoutée : émissif seulement, le bloom fait le halo.
+
+- **Îlots** : au chargement (CPU, une fois par maillage), le maillage de vitre est découpé en îlots connexes
+  (sommets soudés à 1 mm). Une fenêtre fusionnée avec d'autres dans un même maillage n'est jamais coupée. Le numéro
+  d'îlot est écrit dans `UV_1` (`x` = numéro, `y` = 1 si mur-rideau). Un `UV_1` d'origine est remplacé.
+- **Mur-rideau** : îlot dont la boîte a un côté de plus de 4 m. Découpé dans le shader en cellules monde de
+  1,6 × 3,2 × 1,6 m (une travée sur un étage).
+- **Graine** : origine monde de l'instance (arrondie à 10 cm) mêlée au numéro d'îlot. Écart avec la méthode de la
+  passation (centre monde de l'îlot) : même stabilité, mais le maillage reste partagé entre les instances d'un même
+  bâtiment (pas de copie par instance). Même placement = même graine sur tous les clients, sans réseau.
+- **Part allumée** : profil horaire (≈ 0,35 à 21 h, ≈ 0,05 à 4 h, réveil vers 6-7 h ; réglage du 2026-12-19) multiplié par l'obscurité
+  (soleil de +4° à −6°). Nulle de jour. Une fenêtre est allumée si son tirage du jour est sous la part : la ville
+  s'éteint fenêtre par fenêtre, et ce ne sont pas les mêmes fenêtres chaque nuit.
+- **Couleur** : 88 % chaudes (2 700 à 3 500 K, plus saturées que le corps noir), 12 % froides (4 000 à
+  6 500 K) ; force 0,3 à 1 par fenêtre. Luminance réglable (`ReglagesFenetres::luminance`, **3** par défaut).
+- **Profondeur** : bas de l'étage plus sombre (étage de 3,2 m, monde) ; 35 % des fenêtres ont un rideau tiré
+  d'un côté (motif de 1,3 m le long de la façade). Facteur dans [0,13 ; 1] (`fenetres::profondeur`).
+- **Coût** : aucune entité ni aucun matériau en plus par fenêtre (un matériau de vitre par matériau d'origine) ;
+  les matériaux sont réécrits seulement quand la part change de 0,005 ou plus (quelques fois par minute de jeu).
+
+**Contrat de nommage des vitres (pour Game)** : le **nom du matériau** décide (casse ignorée, suffixe Blender
+`.007` ignoré). Nom conseillé pour un nouvel asset : `MCF_Fenetre` (ou `MCF_Fenetre_<variante>`). Reconnus aussi
+(assets existants) : un nom qui contient `fenetre`, `glass`, `vitre`, `vitrage` ou `windows`, ou le nom `verre`
+seul. Refusés : `verre_noir`, `verre_fume`, `M_Window_Frame` (cadre), panneaux (`M_ATMPanel`, `M_NoisePanel`).
+Une vitre = un matériau à part, appliqué seulement aux faces de verre (pas au cadre). Une fenêtre = une surface
+connexe ; deux fenêtres ne partagent aucun sommet.
+
+**Bâtiments conformes** (inventaire du 2026-12-19, 1 067 GLB lus, `I:\cargo-cibles\essai-e10\inventaire-vitres.txt`) :
+- `11_Batiments\*` (9 GLB : banque centrale, usine, deux fermes, station-service, maisons A, B, C, supérette) et
+  `15_Garage\Garage\Workshop_Garage.glb` : `M_Glass`, vitres fusionnées en 1 à 4 primitives.
+- `14_Cite\*` (barre, commerces, tour) : `M_Cite_Windows` et `M_Glass`.
+- `buildings\*` (caserne, commissariat, hôpital, hôtel d'affaires, immeubles grand / moyen / petit, tour
+  d'appartements, tour de bureaux) : `MI_Glass`, un maillage par fenêtre (2 à 154 primitives).
+- `buildings\MCF\banque_centrale_tolosa` : `BANK_Vitrage.007`, 67 grands panneaux (mur-rideau).
+- `buildings\Panics\maison_plein_pied`, `maison_surelevee` : `verre`.
+
+**Essai à l'écran (2026-12-19, éditeur en profil dev, `--features dev,remote`, cible `moteur-dev`, exe sur c2786c510 +
+variables d'essai)** : carte du jeu en lecture seule, jour 81 (22 mars), fenêtre hors écran sans focus. Aucun éditeur
+d'Aroun ouvert pendant l'essai (vérifié), aucun build. Variables d'essai : `MCF_FENETRES=0` (avant, même exe),
+`MCF_FENETRES_LUMINANCE` (nombre dans [0, 1000]). Captures et planche : `I:\cargo-cibles\essai-e10\`
+(`planche-e10-fenetres.png`, script `lancer-e10.ps1`).
+
+- Le shader compile et s'affiche. Chaque fenêtre s'allume seule, aucune fenêtre coupée ; 21 h nettement plus
+  allumé que 0 h 54 ; 12 h : aucune fenêtre allumée, vitres inchangées.
+- Luminance : 40 = fenêtres blanches saturées (refusé) ; 8 = lisible, ton crème chaud ; 4 = plus discret, encore
+  pâle. **Défaut 8.** Reste : le ton reste trop pâle à l'œil (pas d'orange franc) ; piste : couleurs plus saturées
+  dans `COULEURS_K` (2 700 K), à juger avec Aroun.
+- GPU (RTX 3060 Ti, vue (−11 450, 8 300), 350 m, tangage 14°, 1 870 entités visibles, 3,19 M triangles,
+  3 relevés par cas) :
+
+  | 21 h | GPU total | `main_opaque_pass_3d` | `main_transparent_pass_3d` | `bloom` |
+  |---|---|---|---|---|
+  | avant (`MCF_FENETRES=0`) | 8,09 / 7,84 / 7,77 ms | 5,26 / 5,07 / 4,98 ms | 0,14 / 0,12 / 0,12 ms | 0,13 / 0,11 / — ms |
+  | après (luminance 8) | 7,98 / 7,80 / 7,71 ms | 5,26 / 5,10 / 5,01 ms | 0,09 / 0,09 / 0,09 ms | 0,10 / 0,10 / 0,10 ms |
+
+  Écart dans le bruit de mesure (± 0,2 ms) : coût non mesurable à cette échelle. Non mesuré : mur-rideau de la
+  banque de Tolosa (pas dans cette vue), build release.
+- Mesure « avant » de l'essai E9 (`essai-e9\apres-0h54.png`) non utilisable comme avant : les immeubles n'y étaient
+  pas chargés.
+
+**Réglage après le retour de Boss (2026-12-19, même exe dev, luminance 3)** : 35 % à 21 h, 5 % à 4 h ; tons
+chauds variés, quelques fenêtres froides ; intensité et profondeur variables (plus d'aplat crème). Captures :
+`essai-e10\r2-*.png`, planche `essai-e10\planche-e10-fenetres-r2.png`. GPU à 21 h (même vue, 3 relevés) : total
+7,79 / 7,72 / 7,74 ms, `main_opaque_pass_3d` 5,02 / 5,02 / 5,01 ms (avant : 5,26 / 5,07 / 4,98), transparent
+0,11 / 0,09 / 0,09 ms. Écart sous le bruit (± 0,15 ms) : l'objectif « moins de 0,05 ms » n'est pas mesurable
+avec ce relevé, il n'est pas contredit.
+
+**Mini-carte vide la nuit (vue sur la planche de 0 h 54)** : pas lié à la nuit en soi. Le premier refait (60 images
+au lancement) passe avant que les pipelines de la vue hors écran soient prêts ; un refait forcé (Plan puis
+perspective) donne la bonne image la nuit. Lancement de nuit = plus de shaders à compiler (étoiles, lune, vitres).
+Correctif : deux refaits de confirmation, 5 s et 20 s après le premier (`minicarte.rs`, `CONFIRMATIONS_S`). Vérifié :
+lancement neuf à 0 h 54, trois refaits dans le journal, mini-carte correcte (`essai-e10\r3-minicarte-0h54.png`).
+
+
+### Étape 5, partie 2 : lueur de la ville (C-2026-12-19-E10, étape 2) — spec acceptée par Boss, code fait
+
+**But** : halo orangé au-dessus des quartiers éclairés, vu de loin, sur l'horizon et le ciel (pas sur la rue).
+
+- **Source des zones** : calculées depuis le **bâti de la carte** (`Carte::batiments`, déjà lu et validé par
+  `mcf_carte`), pas depuis un nouveau fichier. Fonction pure `mcf_ambiance::lueur::zones_depuis_bati(points)` :
+  entrée = (centre xz, altitude du sol, surface de plancher = aire de l'empreinte × niveaux) par bâtiment ; grille
+  de 400 m ; une zone par case dont la surface de plancher dépasse un seuil ; force = surface de plancher bornée.
+  Couvre toute la carte (32 km), y compris les quartiers dont les modèles ne sont pas chargés. Aucun travail pour Game.
+- **Bornes (entrée non fiable, même si validée en amont)** : nombres non finis ignorés ; coordonnées à ± 20 km ;
+  zones au plus 2 048 (les plus fortes gardées) ; rayon 200 à 800 m ; hauteur 150 à 400 m ; force dans [0, 1].
+  Un fichier de réglage à la main (`lueur.json`) viendra seulement si Game le demande, avec lecture stricte sur le
+  modèle de `zones::FichierZones::lire` (taille, champs inconnus refusés, bornes).
+- **Pose** : l'éditeur (puis `mcf_monde` pour le jeu) appelle la fonction au chargement et à chaque révision du bâti ;
+  une entité par zone : ellipsoïde aplati posé au sol, matériau non éclairé, **additif**, faces arrière (visible de
+  l'intérieur), test de profondeur sans écriture. Fragment : longueur de corde du rayon de vue dans l'ellipsoïde ×
+  densité qui décroît avec la hauteur, couleur 2 200 K (sodium), × `part_allumee` (même courbe que les fenêtres) ×
+  obscurité. Effacée près de la caméra (distance < rayon) : jamais de brouillard orange dans la rue.
+- **Coût visé** : moins de 0,1 ms GPU vue d'Alavak (quelques dizaines de zones à l'écran, fragments additifs
+  simples) ; CPU : calcul de la grille seulement quand le bâti change. Mesure GPU par passe avant / après.
+- **Menaces** : bâti énorme ou faux (NaN, coordonnées folles) → bornes ci-dessus ; trop de zones → plafond 2 048 ;
+  aucun code ni chemin venant de la carte.
+- **Étape 2b** (base des nuages éclairée par la ville, `mcf_meteo`) : seulement si la mesure de l'étape 2 est bonne.
+
+**Code (2026-12-19)** : `mcf_ambiance::lueur` (calcul pur + rendu), `lueur.wesl`, `mcf_monde::rendu::lueur`
+(`points_lueur`, `McfLueurPlugin` ajouté par `McfBatiPlugin` : le jeu l'a sans travail), `mcf_editor` `conception/lueur.rs`.
+
+- **Retour de Boss** : (1) lueur aussi dans le jeu → `McfLueurPlugin` (zones refaites quand `MondeCharge` change,
+  `OeilLueur` posé sur la caméra qui porte `OeilNature`) ; (2) borne de dessin → `zones_a_dessiner` : au plus
+  256 zones par image, poids force × rayon / distance, choix refait quand la caméra bouge de 50 m.
+- **Écarts avec la spec** : allumage = moitié éclairage public (plein dès la nuit tombée) + moitié fenêtres
+  (`part_allumee` rapportée à son maximum de 21 h), et pas `part_allumee` seul : à 4 h les rues restent éclairées.
+  De jour, aucune zone n'est montrée (coût nul). Caméra désignée par `OeilLueur` (pas « la caméra active » : le
+  Plan de l'éditeur a un ordre plus grand). Éditeur : couche de la vue 3D seulement (`ReglagesLueur::couches`).
+- **Rendu** : sphère unité (ico 3) mise à l'échelle (rayon, hauteur, rayon), force dans `MeshTag`, un seul
+  matériau partagé (uniforme réécrit quand l'allumage bouge de 0,005). Fragment : corde du rayon de vue dans
+  l'ellipsoïde, 8 échantillons d'une densité nulle au bord et au ras du sol ; effacée sous 0,75 × rayon de la
+  caméra (pleine à 1,6 × rayon). Essai : `MCF_LUEUR=0` (avant), `MCF_LUEUR_ECLAT` (défaut 1,2).
+- **Faces avant, pas arrière** (1er essai refusé) : une face arrière est cachée par le sol opaque mais pas par l'eau
+  (qui n'écrit pas la profondeur) → bord dur de la lueur sur la ligne de côte. Faces avant : corde de l'entrée (le
+  fragment) à la sortie, coupée au sol (y = 0 local) ; effacée sous 1 rayon (la caméra n'est jamais dedans).
+
+**Essai à l'écran (2026-12-19, éditeur dev, RTX 3060 Ti, 21 h, jour 81)** : la carte n'a que 76 bâtiments, tous à
+Alavak → **une seule zone** (entités maillées 17 698 → 17 699). Captures `I:\cargo-cibles\essai-e10\l*-*.png`,
+planche `essai-e10\planche-e10-lueur.png`.
+
+- Horizon (cible (−11 400, 8 000), 2,5 km, tangage 3°) : éclat 0,4 = voile à peine visible ; **1,2 = dôme orangé
+  doux au-dessus de la ville, sur l'horizon et le bas du ciel, sans bord** → défaut 1,2.
+- Vue d'Alavak (900 m, tangage 18°) à 1,2 : voile orangé sur la ville, plus visible sur l'eau sombre ; sa limite
+  gauche suit un peu la côte (contraste eau sombre / sable), bien plus douce qu'au 1er essai. À juger par Boss.
+- GPU, vue d'Alavak, 3 relevés :
+
+  | 21 h | GPU total | `main_opaque_pass_3d` | `main_transparent_pass_3d` |
+  |---|---|---|---|
+  | avant (`MCF_LUEUR=0`) | 7,41 / 7,57 / 7,54 ms | 4,24 / 4,39 / 4,41 ms | 0,09 / 0,09 / 0,09 ms |
+  | après (éclat 0,4) | 7,45 / 7,63 / 7,34 ms | 4,36 / 4,45 / 4,25 ms | 0,11 / 0,11 / 0,11 ms |
+  | après (éclat 1,2) | 7,59 / 7,54 / 7,70 ms | 4,41 / 4,37 / 4,41 ms | 0,11 / 0,11 / 0,11 ms |
+
+  Coût de la lueur : **+0,02 ms** sur la passe transparente (une zone, en partie à l'écran) ; total dans le bruit
+  (± 0,2 ms). Objectif < 0,1 ms tenu pour cette vue. Non mesuré : ville dense (plusieurs dizaines de zones à
+  l'écran ; la carte n'en a pas encore), jeu (`McfLueurPlugin` compilé, pas essayé à l'écran), build release.
+
+**Retour de Boss (10 h 15) et correctifs (2026-12-19, `lueur.wesl` seulement)** : horizon, bornes, pose dans le jeu,
+coût acceptés ; vue de haut refusée (voile posé sur le sol et l'eau, bord qui suit la côte).
+
+- Centre de la zone : c'était déjà le barycentre du plancher (`zones_depuis_bati`, test). Le décalage vu d'en haut
+  venait de la corde la plus longue au-dessus de la baie sombre.
+- **Base au-dessus des toits** : densité nulle sous 60 m au-dessus du sol, pleine à 110 m ; la corde s'arrête à
+  cette base. Le voile ne touche plus le sol ni l'eau : plus de bord sur la côte.
+- **Direction du regard** : composante y du regard sous −0,22 → rien ; au-dessus de −0,03 → plein. Vu d'en haut, la
+  lueur ne se pose plus sur le sol ; sur l'horizon et le ciel, elle reste.
+- Essai à l'écran (même exe, 21 h) : planche `I:\cargo-cibles\essai-e10\planche-e10-lueur-r2.png`. Alavak 900 m :
+  aucune tache ni bord. Horizon 2,5 km : dôme orangé au-dessus de la ville, plus petit et plus bas qu'avant (à
+  juger : `-Eclat` sans build). Au sol à 60 m de la ville : ciel noir, pas de brouillard (effacement voulu ; la
+  lueur vue de la rue viendra des nuages, étape 2b).
+- GPU, vue d'Alavak, 3 relevés : total 6,63 / 6,59 / 6,57 ms ; `main_opaque_pass_3d` 3,76 / 3,75 / 3,77 ms ;
+  `main_transparent_pass_3d` 0,11 / 0,08 / 0,08 ms (les fragments vers le bas sont rejetés tôt). Le total est plus
+  bas que le matin (7,5 ms) : autre état du PC, pas un gain de la lueur.
+
+### Étape 5, partie 2b : base des nuages éclairée par la ville (C-2026-12-19-E10, étape 2b) — spec, code fait
+
+**But** : vue de la rue ou de loin, la base des nuages bas au-dessus de la ville prend une teinte orangée ; ciel
+couvert = ville visible par son reflet sur les nuages. Avec les deux réglages du dôme demandés par Boss.
+
+- **Qui** : `mcf_meteo` reste sans dépendance vers `mcf_ambiance`. Il expose la ressource publique
+  `LueurVilleNuages` (au plus 8 zones : centre xz, rayon, force ; couleur × allumage). Le pont est dans
+  `mcf_monde::rendu::lueur` (système public `relayer_lueur_nuages`, ajouté par `McfLueurPlugin` pour le jeu et par
+  `LueurPlugin` pour l'éditeur) : il prend les 8 zones de plus grand poids autour de `OeilLueur`
+  (`zones_a_dessiner`, même règle que le dôme) et l'allumage (nouvelle ressource `AllumageLueur` de
+  `mcf_ambiance`, écrite par le système `allumer`). Refait quand la caméra bouge de 50 m ou quand zones /
+  allumage changent.
+- **Comment** : `ParamsNuages` reçoit `lueur_couleur` (luminance linéaire, cd/m²), `lueur_nb` et
+  `lueur_zones[8]`. Dans `marcher_rayon`, à chaque échantillon dense, la lumière ambiante reçoit
+  `couleur × Σ force × (1 − smoothstep(rayon, rayon + 2 km, distance horizontale))` (somme bornée à 1,5) ×
+  atténuation d'altitude `1 / (1 + (y / 2 km)²)` × « vu du dessous » (plein à la base de la couche, 15 % au
+  sommet). Le cube de ciel (reflets) passe par la même fonction : il l'a sans travail. Luminance pleine par
+  défaut : 8 cd/m² (`ReglagesNuages::lueur_ville`, `MCF_LUEUR_NUAGES` pour l'essai), réglée à l'œil.
+- **Réglages du dôme** : éclat 1,2 → 1,6 ; `HAUTEUR_M` (150, 400) → (250, 600) (toujours ≤ rayon max) ; au sol
+  dans la ville, faces arrière dessinées aussi : corde de la caméra (ou de la base à 60 m) au fragment, × 0,35,
+  teinte gris-orangé, seulement sous ≈ 20° au-dessus de l'horizon. L'effacement près de la caméra passe en
+  coordonnées locales de l'ellipsoïde (continu entre dehors et dedans). Aucun brouillard dans la rue : la densité
+  reste nulle sous 60 m.
+- **Coût visé** : nuages + 0,1 ms au plus vue d'Alavak à 21 h (boucle de 8 zones seulement sur les échantillons
+  denses, et seulement si `lueur_nb > 0` : de jour, coût nul). Dôme : faces arrière en plus, rejetées tôt
+  dehors. Mesure GPU avant / après sur 3 relevés.
+- **Menaces** : zones venues de la carte (non fiable) déjà bornées par `zones_depuis_bati` ; bornées encore dans
+  le pont (nombres finis, rayon et force dans leurs bornes, 8 au plus : tableau fixe de l'uniforme, aucun indice
+  venu des données). Variable d'essai bornée ([0, 50] cd/m²), valeur refusée ignorée.
+
+**Code et essai (2026-12-19, éditeur dev, RTX 3060 Ti, 21 h, jour 81)** : planche
+`I:\cargo-cibles\essai-e10\planche-e10-2b.png` (captures `essai-e10\m*-*.png`).
+
+- **Nuages** : à 0,08 cd/m² (1re valeur de la spec), rien de visible avec l'exposition de nuit. À 10 cd/m², la
+  base des nuages au-dessus de la ville, vue à 6 km, devient orangée et douce, sans bord. **Défaut : 8 cd/m²**
+  (borne de la variable d'essai portée à [0, 50]).
+- **Dôme** : éclat 1,6 et hauteur (250, 600) m : à 2,5 km, dôme plus haut et plus large qu'à la planche r2.
+  Alavak 900 m : aucune tache sur le sol ni sur l'eau.
+- **Rue vers le ciel** : 1er essai (corde depuis la caméra) = ciel noir (corde courte, au bord de l'ellipsoïde).
+  Remplacé par une **bande simple sur les faces arrière** quand la caméra est dedans. Réglage 1 (0,35, nulle à
+  25°, gris 0,4) = ciel brun jusqu'en haut de l'image, trop fort. **Réglage gardé : 0,2, pleine jusqu'à 6°, nulle à
+  21°, gris 0,6** = faible lueur gris-orangé au-dessus des toits, ciel noir plus haut. Rien dans la rue.
+- **GPU, vue d'Alavak (900 m, tangage 18°), nuageux, 3 relevés** :
+
+  | 21 h, nuageux | GPU total | `nuages_marche` | `nuages_ciel` | `main_transparent_pass_3d` |
+  |---|---|---|---|---|
+  | avant (`MCF_LUEUR=0`, `MCF_LUEUR_NUAGES=0`) | 6,69 / 6,70 / 6,68 ms | 0,21 / 0,21 / 0,21 | 0,18 / 0,22 / 0,22 | 0,10 / 0,10 / 0,08 |
+  | après (défauts) | 6,67 / 6,75 / 6,69 ms | 0,21 / 0,21 / 0,21 | 0,22 / 0,21 / 0,19 | 0,14 / 0,13 / 0,13 |
+
+  Coût : nuages **dans le bruit** (0,00 ms) ; dôme **+0,03 à +0,04 ms** (faces arrière dessinées en plus) ;
+  total dans le bruit. Objectif < 0,1 ms tenu. Non mesuré : ville dense (une seule zone sur la carte), jeu,
+  build release. Les mesures « après » sont du réglage 1 de la bande (même coût : seules des constantes changent).
+
+### Étape 5, partie 2c : un seul matériau pour la vitre et la météo (C-2026-12-19-E10, avant l'étape 3) — spec, code fait
+
+**Problème** : une vitre a un seul matériau. Adoptée par `fenetres` (`MateriauVitre`, `PreUpdate`), elle n'a plus la
+météo : pas de mouillé, pas de ruissellement, pas de givre. Prise d'abord par la météo, elle reste éteinte la nuit.
+Sous la pluie de l'étape 3, les vitres de la rue restent donc sèches.
+
+- **Qui** : le calcul de la fenêtre allumée (tirages, couleur, profondeur) passe dans le shader météo, comme une
+  partie de plus de `MateriauMeteo`. Fichier `mcf_meteo/src/vitres_allumees.wesl` (bibliothèque chargée par
+  `McfMateriauMeteoPlugin`), appelé par `materiau_meteo.wesl` après le givre. `UniformesSurface` reçoit
+  `vitre: Vec4` (part allumée, jour, luminance, 1 si vitre). `mcf_meteo` reste sans dépendance vers `mcf_ambiance`.
+- **Côté `mcf_ambiance::fenetres`** : îlots (`UV_1`), contrat de nommage, `part_allumee`, profil horaire : sans
+  changement. L'adoption crée un `MateriauMeteo` (`mcf_meteo::materiau_objet`, porosité 0, givre reçu) avec
+  `vitre.w = 1`. Elle prend une vitre au `StandardMaterial` **ou** déjà au `MateriauMeteo` (ordre des systèmes
+  sans importance). `allumer_fenetres` écrit seulement `vitre` dans ces matériaux. `MateriauVitre`,
+  `ExtensionVitre`, `fenetres.wesl` sont retirés (aucun usage dans le jeu : `git grep origin/main`).
+  `mcf_ambiance` (feature `rendu`) dépend de `mcf_meteo` (feature `rendu`). Sans `McfMateriauMeteoPlugin` :
+  aucune vitre adoptée, un avertissement.
+- **Rendu d'une vitre** : mouillé (rugosité plus basse : reflets des lampes sur la vitre), ruissellement sur les
+  faces verticales, givre en fleurs. Puis la lumière de la fenêtre (émissif ajouté, alpha 0,9 au moins) : une
+  fenêtre allumée reste lisible sous la pluie et le givre. `UV_1` = îlots ; la carte d'eau locale ne le lit que si
+  `eau_locale = 1` (jamais sur une vitre).
+- **Coût visé** : vitres au plus + 0,05 ms vue d'Alavak à 21 h (le shader météo est plus lourd que le shader vitre,
+  mais les vitres sont peu de pixels). Autres matériaux : une branche uniforme de plus (`vitre.w`), coût nul. Mesure
+  GPU avant / après sur 3 relevés, `MCF_FENETRES=0` pour « avant ».
+- **Menaces** : rien de nouveau venu des données (nom de matériau et maillage déjà traités par `fenetres`) ; tirages
+  identiques au shader retiré (même code, test de parité Rust conservé).
+- **Critère de fin** : vue de rue (−11 285, 8 313) à 21 h sous la pluie : vitres allumées ET mouillées ; même vue
+  `-Meteo nuageux` (bande refaite, demande de Boss) ; 3 relevés GPU ; tests `mcf_ambiance`, `mcf_meteo` et clippy verts.
+
+**Code et essai (2026-12-19, éditeur dev, RTX 3060 Ti, 21 h, jour 81)** : planche
+`I:\cargo-cibles\essai-e10\planche-e10-2c.png` (captures `essai-e10\v-*.png`).
+
+- Le shader météo compile avec la partie vitre ; les fenêtres s'allument comme avant (même tirage, mêmes tons).
+- **Pluie, 30 m d'une façade** : gouttes visibles, fenêtres allumées, vitres du rez-de-chaussée avec reflets. Le
+  mouillé d'une vitre ne se juge pas bien à l'œil de nuit (vitre déjà lisse) : non prouvé par l'image, seulement
+  par le code (la vitre passe par le même shader que les murs mouillés).
+- **Rue, nuageux** (vue demandée par Boss) : même rendu que la capture m3 du matin, bande refaite comprise.
+- **Écart vu, pas de cette étape** : sous la pluie, des étoiles restent visibles dans le ciel de nuit. À voir avec
+  la couverture des nuages de nuit (`mcf_meteo`), pas avec la vitre.
+- **GPU, vue d'Alavak (cible (−11 285, 8 313), 900 m, tangage 18°), nuageux, même exe, 3 relevés** :
+
+  | 21 h, nuageux | GPU total | `main_opaque_pass_3d` | `main_transparent_pass_3d` |
+  |---|---|---|---|
+  | avant (`MCF_FENETRES=0` : vitres en matériau météo, éteintes) | 7,10 / 7,23 / 7,14 ms | 4,18 / 4,22 / 4,17 | 0,14 / 0,13 / 0,14 |
+  | après (vitres météo allumées) | 7,09 / 7,24 / 7,13 ms | 4,20 / 4,27 / 4,23 | 0,13 / 0,13 / 0,14 |
+
+  Coût de la lumière des vitres : **+0,03 à +0,05 ms** sur la passe opaque, total dans le bruit. Objectif ≤ 0,05 ms
+  tenu. Non mesuré : écart avec l'ancien `MateriauVitre` (exe retiré ; le relevé 2b, 6,7 ms, est d'un autre état
+  du PC et de la scène : 4,1 M triangles ici), ville dense, jeu, build release.
+- Tests (lib) : `mcf_ambiance` et `mcf_meteo`, 148 + 16 verts ; clippy `-p mcf_ambiance -p mcf_meteo --all-targets` vert ;
+  `cargo check -p mcf_ambiance --no-default-features` vert (serveur sans rendu) ; éditeur dev compilé.

@@ -1,4 +1,5 @@
 import mcf_meteo::routes_peintes::lire_routes;
+import mcf_meteo::vitres_allumees::lumiere_vitre;
 // Surfaces mouillées, flaques et neige, par-dessus le StandardMaterial de Bevy. Porté de `WetSurface.hlsli` de
 // SkyForge (d'après Lagarde, « Water drop », 2013) :
 //  1. L'eau remplit les pores : l'albédo s'assombrit, d'autant plus que le matériau est poreux.
@@ -8,6 +9,8 @@ import mcf_meteo::routes_peintes::lire_routes;
 //  4. La neige recouvre les faces tournées vers le ciel.
 //  5. Le givre (objets seulement : bâtiments, véhicules, décor), discret : fleurs de givre sur les vitres, liseré
 //     sur les arêtes arrondies, quelques cristaux sur les faces planes, une légère pellicule ailleurs.
+//  6. Vitre de bâtiment (`vitre.w = 1`, `mcf_ambiance::fenetres`) : la lumière de la fenêtre allumée, par-dessus
+//     l'eau et le givre (`vitres_allumees.wesl`).
 // Les zones abritées (carte des abris) restent sèches et sans neige.
 // 0. Avant tout cela, la peinture du sol (bitume, gravier, dalles… peints sur le terrain) remplace l'herbe : l'eau et la
 //    neige se posent ensuite sur le revêtement, avec sa porosité.
@@ -16,6 +19,7 @@ import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::alpha_discard,
     mesh_view_bindings::{globals, view},
+    mesh_functions::get_world_from_local,
 };
 
 @if(PREPASS_PIPELINE)
@@ -46,6 +50,7 @@ struct ExtensionMeteo {
     rivage: vec4<f32>,   // grille du rivage : 0, 0, 0, 1 si active (origine et côté : dans carte_rivage)
     grille_eau: vec4<f32>, // carte d'eau locale (UV_1, m) : origine u, origine v, 1 / largeur, 1 / profondeur
     neige_altitude: vec4<f32>, // altitude de début (m), fondu (m), pente max (tangente), 1 si active
+    vitre: vec4<f32>,    // vitre de bâtiment : part allumée, jour, luminance, 1 si vitre
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(113) var<uniform> distance_routes: f32;
@@ -856,6 +861,23 @@ fn fragment(
             * exp(-profondeur*0.09) * max(pbr_input.world_normal.y,0.0) * marin.z;
         pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb * transmission * (0.8 + caustique*1.5),pbr_input.material.base_color.a);
         pbr_input.material.emissive += vec4<f32>(vec3<f32>(0.12,0.20,0.17) * caustique,0.0);
+    }
+    // 6. Vitre allumée la nuit : après l'eau et le givre, la fenêtre reste lisible.
+    if (meteo.vitre.w > 0.5 && meteo.vitre.x > 0.0) {
+        var ilot_uv = vec2<f32>(0.0);
+@if(VERTEX_UVS_B) {
+        ilot_uv = in.uv_b;
+}
+        let origine = get_world_from_local(in.instance_index)[3].xyz;
+        let lumiere = lumiere_vitre(meteo.vitre, p, pbr_input.world_normal, origine, ilot_uv);
+        if (lumiere.w > 0.0) {
+            pbr_input.material.emissive = vec4<f32>(
+                pbr_input.material.emissive.rgb + lumiere.rgb,
+                pbr_input.material.emissive.a,
+            );
+            // Une fenêtre allumée se voit comme un panneau plein, même si la vitre est transparente.
+            pbr_input.material.base_color.a = max(pbr_input.material.base_color.a, 0.9);
+        }
     }
     pbr_input.material.base_color = alpha_discard(
         pbr_input.material.flags,

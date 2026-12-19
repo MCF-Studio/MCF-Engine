@@ -350,9 +350,9 @@ fn libelle_phase(phase: f32) -> &'static str {
 /// Part éclairée du disque sous laquelle la lune ne se voit pas à l'œil dans le ciel du jeu (fin croissant).
 const LUNE_ECLAIREE_MIN: f32 = 0.05;
 
-/// Ligne « Lune visible » du panneau (C-2026-12-18-E5) : la lune suit le vrai ciel. Le curseur « Jour » change la
-/// date mais pas l'année : une date a donc toujours la même phase (le 21 juin, nuit de nouvelle lune), et la lune
-/// est souvent sous l'horizon la nuit. La ligne dit pourquoi elle ne se voit pas, et quand elle se lève.
+/// Ligne « Lune visible » du panneau (C-2026-12-18-E5) : dit pourquoi la lune ne se voit pas, et quand elle se
+/// lève. Depuis C-2026-12-19-E9, la lune est celle du vrai ciel de l'année `annee_reelle` (2026 par défaut) : les
+/// phases suivent le calendrier réel, et la lune se voit aussi les nuits d'été.
 pub fn libelle_lune_visible(h: HeureDuMonde, reglages: &ReglagesCycle, e: &EtatCycle) -> String {
     if e.eclairement_lune < LUNE_ECLAIREE_MIN {
         return format!(
@@ -525,7 +525,7 @@ mod tests {
     use super::*;
 
     /// C-2026-12-18-E5 : la ligne « Lune visible » dit pourquoi la lune ne se voit pas. Réglages par défaut
-    /// (Toulouse, phase 0 au jour 0).
+    /// (Toulouse, vrai ciel de 2026 : nouvelle lune le 15 juin, pleine lune le 29 juin).
     #[test]
     fn lune_visible_dit_pourquoi() {
         let r = ReglagesCycle::default();
@@ -533,17 +533,19 @@ mod tests {
             let h = HeureDuMonde { jour, heure };
             libelle_lune_visible(h, &r, &calculer(&h, &r))
         };
-        // Pleine lune vers le jour 162 (14,77 + 5 × 29,53) : haute à minuit, même en juin.
-        assert_eq!(ligne(162, 0.0), "oui");
-        // Nouvelle lune vers le jour 148 (5 × 29,53) : invisible.
+        // Pleine lune d'été (29 juin 2026) : haute à minuit le 30 juin (jour 180).
+        assert_eq!(ligne(180, 0.0), "oui");
+        // Nouvelle lune (15 juin 2026, jour 165) : invisible.
         assert!(
-            ligne(147, 23.0).starts_with("non : nouvelle lune"),
+            ligne(165, 23.0).starts_with("non : nouvelle lune"),
             "{}",
-            ligne(147, 23.0)
+            ligne(165, 23.0)
         );
-        // 21 juin, 23 h : dernier croissant, levé vers la fin de la nuit.
-        let juin = ligne(171, 23.0);
-        assert!(juin.starts_with("non : sous l'horizon, lever"), "{juin}");
+        // 21 juin, 23 h (retour d'Aroun du 18/12) : premier quartier, encore levé avant son coucher vers minuit.
+        assert_eq!(ligne(171, 23.0), "oui");
+        // 27 juin, 6 h : lune gibbeuse déjà couchée (coucher vers 3 h).
+        let matin = ligne(177, 6.0);
+        assert!(matin.starts_with("non : sous l'horizon, lever"), "{matin}");
         // Midi, lune levée : cachée par le ciel de jour.
         let h = (0..24 * 4)
             .map(|k| HeureDuMonde {

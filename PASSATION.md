@@ -1,10 +1,259 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-19, main 9407c1160)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-19 12 h 00)
 
 > **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
+>
+> **Tests de `mcf_monde` : TOUJOURS `--features rendu`** (piège trouvé par Fable, consigne de Boss 2026-12-19) :
+> `cargo test -p mcf_monde --lib` et `cargo clippy -p mcf_monde --all-targets` sans la feature sautent le module
+> `rendu` (103 tests) et les deux exemples. La garde `pas_de_nouvelle_coordonnee_de_carte_passee_en_f32` est restée
+> rouge du 19/12 1 h 42 (c15e099dc) au 19/12 après-midi sans que personne le voie. La CI de prod (`--workspace`)
+> compile bien `rendu` : `mcf_editor` active `mcf_monde/rendu` et les features sont unifiées.
 
-## 2026-12-19 (3 h) — E7 FINIE ET ACCEPTÉE (9407c1160), PC rendu ; E4 EN ATTENTE de Boss (À LIRE EN PREMIER)
+## 2026-12-19 (12 h 00) — E10 ÉTAPE 2c FAITE (VITRE + MÉTÉO, UN SEUL MATÉRIAU) ; PROCHAINE ACTION : ÉTAPE 3, CÔNES (À LIRE EN PREMIER)
+
+- Fait : spec et résultats dans `mcf/docs/ambiance.md` § « Étape 5, partie 2c ». La lumière des vitres est dans le
+  shader météo (`mcf_meteo/src/vitres_allumees.wesl`, `UniformesSurface::vitre`) ; `mcf_ambiance::fenetres` adopte
+  une vitre (StandardMaterial OU MateriauMeteo) en `MateriauMeteo` porosité 0 + `vitre.w = 1`. `MateriauVitre`,
+  `ExtensionVitre`, `fenetres.wesl` retirés (pas d'usage dans le jeu). `mcf_ambiance/rendu` dépend de `mcf_meteo`.
+- Preuves : planche `I:\cargo-cibles\essai-e10\planche-e10-2c.png` (pluie 30 m, pluie rue, NUAGEUX RUE = vue
+  demandée par Boss) ; GPU Alavak même exe : avant 7,10/7,23/7,14, après 7,09/7,24/7,13 ms (opaque +0,03-0,05) ;
+  tests + clippy verts. Mouillé d'une vitre non jugeable à l'œil de nuit (dit dans la doc).
+- Écart vu (pas de cette étape) : sous la pluie, des étoiles restent visibles la nuit → signalé à Boss.
+- Relecture Fable 0ac17cfa5 (génération du nom court) : BONNE, envoyée. Fable attend « fini » pour 9a (envoyé à
+  12 h) ; elle demandera ensuite la relecture de 9a (glb.rs, collisions.rs, rendu/fusion.rs, rendu/bati.rs).
+- Prochaine action : étape 3, cônes de lumière sur les lampes déjà posées par l'éditeur (table de `lampes.rs`),
+  vue de rue (−11 285, 8 313) sous la pluie. Spec courte avant le code. Créneau : prévenir Fable, « fini » après
+  fermeture de l'exe.
+
+## 2026-12-19 (11 h 30) — E10 ÉTAPE 2b FAITE ET ACCEPTÉE PAR BOSS ; PROCHAINE ACTION : MATÉRIAU VITRE + MÉTÉO, PUIS CÔNES (À LIRE EN PREMIER)
+
+- Fait : spec et résultats dans `mcf/docs/ambiance.md` § « Étape 5, partie 2b ». `mcf_meteo` : `LueurVilleNuages`,
+  `appliquer_lueur`, `ParamsNuages.lueur_*`, `lueur_ville()` dans `nuages_marche.wesl`, `ReglagesNuages::lueur_ville`
+  = 8 cd/m² (0,08 de la spec = invisible). Pont `mcf_monde::rendu::lueur::relayer_lueur_nuages` (jeu par
+  `McfLueurPlugin`, éditeur par `LueurPlugin`), `AllumageLueur` dans `mcf_ambiance`. Dôme : éclat 1,6, `HAUTEUR_M`
+  (250, 600), deux faces : dedans = bande simple près de l'horizon (0,2, 6° → 21°, gris 0,6).
+- Preuves : planche `I:\cargo-cibles\essai-e10\planche-e10-2b.png` ; GPU Alavak : nuages + 0,00 ms, transparente
+  + 0,03-0,04 ms, total dans le bruit ; tests mcf_meteo (nuages 14), mcf_ambiance (lueur 7), mcf_monde (lueur 1)
+  verts ; clippy verts.
+- Essai sans build : `lancer-e10.ps1 -Meteo nuageux|clair -LueurNuages x` (cd/m², [0, 50]), `-Eclat x`, `-Lueur 0`.
+  Centre du bâti d'Alavak ≈ (−11 285, 8 313) : vue de rue = camera cible ce point, 120 m, tangage 3.
+- Relectures de Fable : 5eddf9441 bon ; 8a (90e5f7fc3) glb.rs bon (remarque : modèle dont les seuls -col fixes
+  sont ceux d'un panneau) ; collisions.rs / monde.rs / tests.rs pas relus en détail.
+- **Retour de Boss : 2b ACCEPTÉE** (bande de rue juste, base des nuages visible, dôme lisible, coût nul). Manque :
+  la vue « rue, temps nuageux » avec le réglage REFAIT → à mettre sur la planche suivante.
+- Prochaine action : un seul matériau étendu vitre + météo, puis étape 3 (cônes de lumière) sur les lampes que
+  l'éditeur pose déjà (table de `lampes.rs`), vue de rue (−11 285, 8 313) sous la pluie (lampadaires de Fable pas
+  encore allumés dans l'éditeur).
+
+## 2026-12-19 (10 h 20) — E10 ÉTAPE 2 : CORRECTIFS FAITS, PROCHAINE ACTION 2b
+
+- 05fcafc2a poussé : `lueur.wesl` = densité nulle sous 60 m (pleine à 110 m) au-dessus du sol, corde arrêtée à cette
+  base ; regard vers le bas (y < −0,22) → rien. Planche `I:\cargo-cibles\essai-e10\planche-e10-lueur-r2.png` ;
+  passe transparente 0,08-0,11 ms ; 148 tests, clippy vert. Détail : `mcf/docs/ambiance.md` § « Étape 5, partie 2 ».
+  **Retour de Boss : ACCEPTÉE.** Deux réglages à faire AVEC 2b (pas d'étape à part) : (1) horizon 2,5 km = dôme
+  trop petit et trop bas → éclat 1,5 à 2 et dôme plus haut (HAUTEUR_M ou base), comparer sur la planche ; (2) au sol
+  près de la ville, ciel tout noir → garder une faible lueur gris-orangé près de l'horizon (jusqu'à ≈ 20° au-dessus)
+  au lieu d'effacer tout près de la caméra (effacement actuel dans `vertex`, smoothstep rayon → 1,6 rayon).
+- Relecture de `reseau.rs` de Fable (1a728eb6b) : faite. Correctif `Recepteur::nommer` codé par Fable. Limite
+  restante (pose de B avant l'état de B, nom repris) : risque très faible ; parade proposée = pas de pose d'un nom
+  avant d'avoir écrit l'état qui le porte ; octet de génération = décision de Boss.
+- Prochaine action : étape 2b, base des nuages éclairée par la ville (`mcf_meteo` : `nuages_marche.wesl`,
+  `nuages_commun.wesl` `ParamsNuages`, `nuages.rs`). Idée : uniforme « lueur » (couleur × allumage, jusqu'à 8
+  zones les plus proches) ajouté à la lumière ambiante de la marche, selon la distance horizontale à la zone et la
+  basse altitude du nuage. Spec courte dans ambiance.md avant le code. Puis : un seul matériau étendu vitre + météo.
+- Créneau : Boss n'a plus à le donner ; alternance par « fini » avec Fable (le prévenir avant, « fini » après
+  fermeture de l'exe). Cible de l'outil camera pour une vue de rue : à chercher (−11 157, 8 000) = bois,
+  (−11 400, 8 000) = eau.
+
+## 2026-12-19 (10 h 10) — E10 ÉTAPE 2 : HORIZON ACCEPTÉ, VUE DE HAUT REFUSÉE PAR BOSS (À LIRE EN PREMIER)
+
+- Commits poussés : e1d5ef5cd (module pur `mcf_ambiance::lueur`), 709fc2497 (rendu + `mcf_monde::rendu::lueur` /
+  `McfLueurPlugin` pour le jeu + éditeur `conception/lueur.rs`), dfa0d88f9 (faces avant, éclat 1,2, mesures).
+  Détail et tableau GPU : `mcf/docs/ambiance.md` § « Étape 5, partie 2 ». Compte rendu envoyé à Boss.
+- Preuves : 148 tests mcf_ambiance + 1 mcf_monde ; clippy vert (3 crates) ; planche
+  `I:\cargo-cibles\essai-e10\planche-e10-lueur.png` ; passe transparente 0,09 → 0,11 ms.
+- À juger par Boss : voile assez fort vu d'en haut (900 m) ; limite gauche qui suit encore un peu la côte.
+  Réglage sans build : `lancer-e10.ps1 -Eclat x` (`MCF_LUEUR_ECLAT`), `-Lueur 0` pour l'image « avant ».
+- **Retour de Boss (10 h 15)** : horizon bon ; bornes, pose dans le jeu, coût acceptés. Vue de haut REFUSÉE :
+  voile posé sur le sol et l'eau, décalé à gauche, bord qui suit la côte = « tache brune au sol ». Correctifs :
+  (1) centre = barycentre du plancher → DÉJÀ le cas (`zones_depuis_bati`, test barycentre) : le dire à Boss ; le
+  décalage vient de la corde la plus longue au-dessus de la baie sombre. (2) aucun bord dur avec terrain / eau :
+  base de la densité au-dessus des toits (densité nulle sous ≈ 60-80 m, pas seulement sous y = 0), ou fondu par la
+  profondeur (demande un prépasse de profondeur sur la caméra : plus lourd). (3) vu d'en haut, presque invisible
+  sur le sol : atténuer selon la direction du rayon (regard vers le bas → ≈ 0 ; vers l'horizon / le ciel → plein).
+  (4) puis étape 2b, base des nuages éclairée par la ville (`mcf_meteo`) : OUI, effet principal.
+  Nouvelle planche : mêmes vues + une vue de rue vers le ciel.
+- Prochaine action : correctifs 2 et 3 dans `lueur.wesl` (sans toucher au Rust si possible), essai, planche, puis 2b.
+  Avant l'étape 3 : un seul matériau étendu vitre + météo (demande de Boss).
+- Relire `mcf_destruction/src/reseau.rs` de Fable après son prochain commit (il enverra l'id).
+- **Ordre du créneau (écart de Boss, 19/12 9 h 30)** : mon build → mon exe d'essai → fermeture de l'exe → SEULEMENT
+  ALORS « fini » à Fable. Un exe d'essai (éditeur ≈ 4,8 Go) compte comme un build lourd.
+
+## 2026-12-19 (8 h 30) — E10 ÉTAPE 2 : SPEC ÉCRITE, CODE À FAIRE (À LIRE EN PREMIER)
+
+- Spec de la lueur de la ville : `mcf/docs/ambiance.md` § « Étape 5, partie 2 ». Choix : zones calculées depuis le
+  bâti de la carte (grille 400 m, surface de plancher), pas de nouveau fichier ; `lueur.json` strict seulement si Game
+  le demande. À dire à Boss (écart avec « fichier de zones » de la consigne : pas de nouvelle entrée non fiable).
+- Points d'entrée lus : bâti = `projet.carte.batiments` (éditeur, `modeles.rs` l. 306) ; altitude = `dalle(...)`
+  dans `modeles.rs` ou `Monde::hauteur` ; plugin = `mcf_ambiance::lib.rs` (`fenetres::construire`) ;
+  part allumée = `fenetres::part_allumee`.
+- Prochaine action : module `mcf_ambiance::lueur` (fonction pure + tests), puis matériau additif, puis pose dans
+  l'éditeur. Aucun build lancé, aucun Edit de .rs dans cette session.
+
+## 2026-12-19 (7 h 50) — E10 ÉTAPE 1 RÉGLÉE (retour de Boss) ; PROCHAINE ACTION : ÉTAPE 2, LUEUR DE LA VILLE (À LIRE EN PREMIER)
+
+- Retour de Boss sur la 1re planche : trop allumé, trop blanc, aplat, mini-carte vide. Fait et poussé :
+  72892c971 (35 % à 21 h, 5 % à 4 h ; 88 % chaudes 2 700-3 500 K, 12 % froides ; force 0,3-1 ; luminance 3 ;
+  `fenetres::profondeur` = bas d'étage sombre + rideau partiel, recopié dans le WESL) ; ef8f4ac66 (mini-carte :
+  refaits de confirmation à 5 s et 20 s ; cause = pipelines pas prêts au 1er refait, pas la nuit elle-même).
+- Preuves : 141 tests, clippy mcf_ambiance + mcf_editor verts ; planche `I:\cargo-cibles\essai-e10\planche-e10-fenetres-r2.png`,
+  mini-carte `r3-minicarte-0h54.png` ; GPU passe opaque 5,02 ms contre 5,10 avant (sous le bruit). ambiance.md § Étape 5.
+- **Boss : étape 2 sans attendre son signal** si la planche suit les 3 points (fait, compte rendu envoyé).
+  Étape 2 = lueur de la ville (halo orangé au-dessus des quartiers éclairés, vu de loin) ; fichier de zones non
+  fiable : lecture stricte et bornée (modèle : `mcf_ambiance::zones`, `FichierZones::lire`). Spec courte dans
+  ambiance.md AVANT le code (qui pose la lueur, d'où viennent les zones, coût, menaces).
+- Toujours à faire avant l'étape 3 : un seul matériau étendu vitre + météo (pluie/givre perdus sur une vitre allumable).
+- Essai : éditeur dev `cargo build -p mcf_editor --features dev,remote -j 2` (cible moteur-dev), lancer par
+  `I:\cargo-cibles\essai-e10\lancer-e10.ps1 -Heure 21 -Nom x [-Fenetres 0] [-Luminance 3]`, attendre 50 s, caméra
+  (−11 450, 8 300) 350 m tangage 14 (mesure) ou (−11 157, 8 000) 900 m tangage 18 (Alavak), 35 s, capture, `etat` ×3.
+- Fable : a fini ses builds pour sa session ; le prévenir quand même avant un build (« essai en cours » / « fini »).
+
+## 2026-12-19 (7 h 30) — C-2026-12-19-E10 étape 1, premier réglage (remplacé par le bloc suivant)
+
+- Commits poussés : 71665449b (module), c2786c510 (PreUpdate avant météo), b420cbc16 (AdopterFenetres dans
+  modeles.rs + bati.rs), 6e82996d4 (essai à l'écran, luminance 8 par défaut, MCF_FENETRES=0 / MCF_FENETRES_LUMINANCE).
+- Preuves : 140 tests verts, clippy vert ; planche `I:\cargo-cibles\essai-e10\planche-e10-fenetres.png` ; GPU à 21 h
+  7,83 ms après contre 7,90 ms avant (bruit). Détail : `mcf/docs/ambiance.md` § Étape 5.
+- Exe d'essai = éditeur dev dans I:\cargo-cibles\moteur-dev (décision de Boss : pas de cible neuve, Bevy y est Fresh).
+  Lancer : `I:\cargo-cibles\essai-e10\lancer-e10.ps1 -Heure 21 -Nom x [-Fenetres 0] [-Luminance 8]` (met la DLL
+  std de rustc et deps dans PATH ; sans elle l'exe dev quitte sans journal).
+- Restes : (a) ton trop pâle (crème, pas d'orange) → couleurs plus saturées dans COULEURS_K (+ fenetres.wesl), avec
+  Aroun ; (b) **demande de Boss : avant l'étape 3, un seul matériau étendu qui porte pluie/givre ET fenêtres** (vitre
+  allumable = plus de météo aujourd'hui) ; (c) mur-rideau de la banque de Tolosa pas encore vu.
+- Étape suivante de E10 : (2) lueur de la ville (fichier de zones non fiable : lecture stricte et bornée), sur
+  signal de Boss.
+
+## 2026-12-19 (7 h) — C-2026-12-19-E10 étape 1 : code fait et poussé (remplacé par le bloc suivant)
+
+- 71665449b : module `mcf_ambiance::fenetres` (+ `fenetres.wesl`). c2786c510 : adoption en `PreUpdate` (avant la météo,
+  jamais deux matériaux ; une vitre allumable perd pluie et givre), `try_*` sur le maillage. b420cbc16 : `AdopterFenetres`
+  à côté de `ObjetMeteo` dans `mcf_editor/.../modeles.rs` et `mcf_monde/.../bati.rs` (dépendance interne mcf_monde → mcf_ambiance).
+- Écart avec la méthode du bloc de 7 h 20 : graine = origine monde de l'instance + n° d'îlot (dans `UV_1`), pas le centre
+  de l'îlot : maillage partagé entre instances. Mur-rideau = cellules monde 1,6 × 3,2 × 1,6 m dans le shader.
+- Preuves : 139 tests verts (11 nouveaux), fmt + clippy -D warnings verts (mcf_ambiance, mcf_monde, mcf_editor).
+  Contrat des vitres pour Game : `mcf/docs/ambiance.md` § Étape 5. Compte rendu envoyé à Boss, créneau demandé.
+- **Reste** : exe d'essai de l'éditeur (après signal de Boss, prévenir Fable), planche avant / après de nuit vue
+  d'Alavak (`I:\cargo-cibles\essai-e9\lancer.ps1`, MCF_HEURE=21), réglage de `ReglagesFenetres::luminance` (40 par
+  défaut, non vu), mesure GPU par passe. Le shader n'a JAMAIS été vu à l'écran : erreur WESL possible au premier lancement.
+- Fable : travaille dans G:\cargo-cibles\wt-fable (mcf_destruction) ; il prévient avant son build de l'étape 6.
+
+## 2026-12-19 (7 h 20) — EXE D'AROUN POSÉ ; C-2026-12-19-E10 étape 1 (fenêtres de nuit) À CODER (À LIRE EN PREMIER)
+
+- Exe de l'éditeur d'Aroun : commit 5a6235049, SHA-256 9A7C1FDB…EDE55C, 19/12 6 h 16 ; ancien gardé sous
+  « MCF Engine avant 5a6235049 E9-lune 2026-12-19-061646.exe ». Compte rendu envoyé à Boss.
+- Relectures de Fable : b46a53e4b OK, cce173a8a OK (avis : deux listes bornées ; Boss tranche).
+- **E10 étape 1, méthode décidée (pas encore de code)** :
+  - Inventaire des vitres (lecture seule) : `I:\cargo-cibles\essai-e10\inventaire-vitres.txt` (script `vitres.py`).
+    1 067 GLB, 101 avec un matériau de vitre (M_Glass, MI_Glass, M_Cite_Windows, verre, BANK_Vitrage…).
+    `buildings\*` : un maillage par fenêtre (18 à 154 primitives). `11_Batiments\*`, `14_Cite\*` : vitres fusionnées
+    (1 à 5 primitives). Banque : 67 grands panneaux (mur-rideau).
+  - Module `mcf_ambiance::fenetres` : `AdopterFenetres` sur la racine d'une scène (comme `AdopterLumieres`). Au
+    chargement (CPU) : maillage de vitre (nom de matériau selon le contrat) découpé en îlots connexes (sommets
+    soudés à 1 mm) → une fenêtre fusionnée n'est jamais coupée ; graine = hash de la position MONDE du centre de
+    l'îlot arrondie à 10 cm (stable, même état sur tous les clients) ; écrite dans la couleur de sommet (ou un
+    attribut). Îlot plus grand qu'un seuil (≈ 4 m) = mur-rideau → grille de cellules dans l'îlot.
+  - Rendu : `ExtendedMaterial<StandardMaterial, VitreDeNuit>` ; fragment : allumée si hash(graine) < part(heure)
+    (forte vers 21 h, faible vers 3 h, nulle le jour, suit `AllumageDeNuit`/`ReglagesAllumage`), couleur 2 700 à
+    6 500 K tirée de la graine, émissif seulement (bloom = halo). Une entité par maillage, comme avant.
+  - Contrat de nommage des vitres pour Game dans ambiance.md + liste des GLB conformes (depuis l'inventaire).
+  - Preuves : tests purs (îlots, graine stable, part selon l'heure), planche avant / après de nuit vue d'Alavak
+    (−11 157, 8 000, 900 m, tangage 18°, lacet 0 ; script `I:\cargo-cibles\essai-e9\lancer.ps1`), mesure GPU par passe.
+
+## 2026-12-19 (7 h) — CONSIGNE EN COURS : C-2026-12-19-E10 (ville de nuit) + exe d'Aroun d'abord (À LIRE EN PREMIER)
+
+- Ordre : exe de l'éditeur d'Aroun (après le « fini » de Fable, worktree G:\MCF-Engine-exe déjà sur 5a6235049), puis
+  (1) fenêtres éclairées : une graine par maillage de vitre (grille seulement pour un mur-rideau), jamais une
+  fenêtre coupée ; graine stable pour tous les clients ; contrat de nommage des vitres pour Game dans ambiance.md +
+  liste des GLB de la bibliothèque conformes (lecture seule). (2) Lueur de la ville (fichier de zones non fiable :
+  lecture stricte et bornée). (2b) Base des nuages éclairée par la ville dans mcf_meteo (si la mesure du 2 est
+  bonne). (3) Cônes volumétriques : bas = aucun, budget 4, mesure GPU.
+- Chaque étape : planche avant / après de nuit sur la vue d'Alavak (−11 157, 8 000, 900 m, tangage 18°) + mesure GPU
+  par passe.
+
+## 2026-12-19 (6 h 45) — EN COURS : suite de E9 (Boss) : exe de l'éditeur d'Aroun, puis 3 propositions « ambiance » (À LIRE EN PREMIER)
+
+- E9 acceptée. (1) Exe de l'éditeur d'Aroun sur main ≥ c053d70ef, § 6 du skill chef (worktree G:\MCF-Engine-exe,
+  release -j 4, LTO off, sauvegarde datée, SHA-256, vérifier qu'Aroun ne l'a pas ouvert juste avant). Prévenir Fable
+  avant / après. Donner le commit exact à Boss (Game l'épingle). (2) Proposer 3 améliorations de la ville de nuit
+  (effet visible, coût mesurable), mcf_ambiance seulement ; Boss choisit avant le code.
+
+## 2026-12-19 (6 h 40) — C-2026-12-19-E9 FAIT, compte rendu envoyé à Boss (À LIRE EN PREMIER)
+
+- (2) Lune du vrai ciel : 0458354cc. `ReglagesCycle::annee_reelle` (défaut 2026), module `cycle::lune`, 0,044° contre
+  JPL Horizons (28 positions). Cause : la phase dépendait du seul jour du monde (21 juin = dernier croissant).
+- (1) Eau : déjà corrigée par c9d956040 (18/12 17 h 04, après la capture d'Aroun de 14 h 59). Mesures avant / après
+  avec 2 exes de l'éditeur : ff8542f1a + ce commit, `mcf/docs/ambiance.md` § E9 (1) ; captures
+  `I:\cargo-cibles\essai-e9\`. Été (pleine lune 30 juin 0 h, éditeur dev) : lune visible, houle éclairée.
+- Relecture de b46a53e4b (Fable) = OK, envoyée. Fable va envoyer un autre commit mcf_vehicule à relire.
+- Règle de Boss : un exe d'essai lourd = build lourd (cargo,rustc = 0, prévenir Fable « essai en cours » / « fini »).
+- Prochaine action : relire le prochain commit de Fable, attendre la consigne de Boss.
+
+## 2026-12-19 (6 h) — C-2026-12-19-E8 FAIT : aucune perte de textures, compte rendu envoyé à Boss (À LIRE EN PREMIER)
+
+- Captures des coffres à 600 / 1 200 / 1 800 / 3 000 images identiques à l'octet près, et identiques à la capture
+  E5 (d) « 1 800 images sans textures ». Journal : 12/12 textures de couleur chargées de 1 à 21 s. Vue unie =
+  matériaux sans texture du GLB (16 sur 28). Preuves : `mcf/docs/ambiance.md`, fin de E5 (d) ; `I:\cargo-cibles\essai-e4\e8\`.
+- Non commité : `journal_textures` dans `essai_banque.rs` (fmt OK, build sans avertissement, clippy pas lancé :
+  Fable avait la cible). Faire clippy -p mcf_ambiance au prochain créneau, puis commiter.
+- Fable : relire son prochain commit (`budgets` réutilisé, `Sol::impulsion_max_vehicule_ns`).
+- Prochaine action : attendre la consigne suivante de Boss.
+
+## 2026-12-19 (5 h 40) — E5 d/e/f FAITS (0b039de75), relecture de Fable 4fec30f33 = OK (À LIRE EN PREMIER)
+
+- **E5 (d)** ambiante par zone (`ZoneLumieres::ambiante`, `ambiante_par_zone`) ; **(e)** zones voisines
+  (`ZoneLumieres::voisines`, `zones_vues`) ; **(f)** accordé par Boss : `mcf_ambiance::zones` (lecteur strict de
+  `<modele>.zones.json` + `poser_zones`). Reste à Game : l'outil qui écrit le fichier et l'appel à `poser_zones`.
+- Preuves : clippy -p mcf_ambiance -D warnings propre, 124 tests --lib verts. Mesure (d), coffres : luminance
+  0,0760 (facteur 1) → 0,0439 (0,2), −42 %. Tableau : `mcf/docs/ambiance.md`, § E5 (d).
+- Défaut non expliqué : les captures de `essai_banque` à 1 800 images n'ont pas de textures (une à 600 en avait).
+- **Relecture de 4fec30f33** (Fable, `mcf_vehicule`, `Sol::impulsion_max_ns`) : OK envoyé à Fable et Boss. Remarque
+  non bloquante : `budgets` = Vec local de `avancer_monde`, 1 allocation par pas près d'un obstacle cassable (même
+  modèle que `points` et `chocs`). Boss fusionne.
+- Prochaine action : attendre la consigne suivante de Boss. Rien en cours.
+- PC : Fable partage les artefacts de Bevy de `moteur-dev` (chemins redirigés vers G:\MCF-Engine dans son worktree) :
+  jamais de build en même temps que Fable.
+
+## 2026-12-19 (5 h) — E4 acceptée, budget 2 ombres (5d5346b02) ; E5 a/b/c FAITS (a5a7cd5dd, 9d8f9d462) (À LIRE EN PREMIER)
+
+- **E5 (a)** : `ZoneLumieres` dans `mcf_ambiance::lumieres` (+ `EtatZoneLumiere`, `zone_du_point`, `cible_zone`,
+  `avancer_part_zone`). Lampe dans une zone = éclaire seulement si la caméra est dans la même zone ; dehors : zones
+  `visible_dehors`. GPU hall 10,87 → 4,33 ms, coffres 7,66 → 4,19 ms. Doc + mesures : fin de la section E4 de
+  `mcf/docs/ambiance.md`. Essai : `essai_banque` (options `--lampes`, `--sans-zones`, `--carte-ombre`).
+- **E5 (b)** : carte 512 = −0,12 à −0,16 ms seulement ; on garde 1024. **(c)** 60 FPS non reproduit, cause non trouvée.
+- **Proposé à Boss, réponse attendue** : la salle des coffres reste bleue = ambiante du ciel (pas une lampe) ;
+  ambiante réduite par zone fermée (E5 d ?). Le jeu doit poser des `ZoneLumieres` dans ses bâtiments.
+- Fable (worktree `G:\cargo-cibles\wt-fable`, branche `fable/destruction`) : lot 1 = `mcf_vehicule`
+  (`Sol::impulsion_max_ns`) + `rendu/fusion.rs`. Relire sa PR à la fin du lot 1 ; Boss fusionne. La table des lampes
+  de l'éditeur part dans une crate partagée : ne pas la toucher en même temps.
+- PC : un `cargo test -j 3` de **Codex** (appli ChatGPT d'Aroun, `G:\wt-rtl-minimum`) a tourné cette nuit ;
+  règle de Boss : build seulement si `Get-Process cargo,rustc` = 0 ET mémoire libre ≥ 5 Go, toujours `-j 2`.
+- Ma session = claude.exe 8020 ; le rust-analyzer 6516 n'était pas à moi (parent claude 27780).
+
+## 2026-12-19 (3 h 40) — E4 : essai de la banque FAIT (67baf502e), décision de Boss attendue
+
+- Boss a relancé E4 (la session Fable fait la destruction du décor, pas l'éclairage ; `mcf_ambiance` = Engine).
+- **Mesures + captures** : commit **67baf502e**, tableau à la fin de la section E4 de `mcf/docs/ambiance.md`.
+  Captures et script hors git : `I:\cargo-cibles\essai-e4\` (`lancer.sh`, `captures\`, journaux).
+  Résumé : exposition OK (coût nul) ; ombre d'un point lumineux ≈ 0,95 ms GPU (3060 Ti), 4 ombres = 3,8 ms ;
+  hall après bloqué à 60,0 FPS (cause non trouvée) ; coffres = surtout ambiante bleue, lampes traversent les dalles (E5).
+- **Proposé à Boss** : budget par défaut 2 ombres au lieu de 4, ou carte d'ombre plus petite. Attendre sa décision.
+- Fable (worktree `G:\cargo-cibles\wt-fable`, branche `fable/destruction`) : répondre à ses questions sur le code ;
+  relire ses PR (une par lot) ; Boss fusionne.
+- Build : `-j 2` imposé par Boss (G5 de Game coupé 2 fois par le gardien de mémoire). Relever la mémoire libre
+  pendant le build. Build essai_banque : 2 min, 4 170 Mo libres au plus bas. **I: = 4,5 Go libres.**
+
+## 2026-12-19 (3 h) — E7 FINIE ET ACCEPTÉE (9407c1160), PC rendu ; E4 EN ATTENTE de Boss
 
 - **E7, commit 9407c1160** (poussé, compte rendu envoyé à Boss, « PC libre » envoyé à Boss et Game) : frottement
   statique sans état (`pneu::effort_tenu`, `part_courbe`, `reduction_combinee` ; branché à la fin de

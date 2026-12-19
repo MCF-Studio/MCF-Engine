@@ -19,6 +19,7 @@
 
 use crate::melange;
 use crate::particules::lisse;
+use bevy::math::ops;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -145,7 +146,7 @@ pub fn fondu(d: f32, [plein_m, coupe_m]: [f32; 2]) -> f32 {
 
 /// Lumière locale gérée par le moteur. À poser sur une entité qui porte une `PointLight` ou une `SpotLight`.
 #[derive(Component, Debug, Clone, PartialEq)]
-#[require(EtatLumiere)]
+#[require(EtatLumiere, EtatZoneLumiere)]
 pub struct LumiereLocale {
     /// Intensité Bevy (lm) allumée et proche. Spot : déjà convertie pour le cône par l'appelant.
     pub intensite: f32,
@@ -211,10 +212,193 @@ pub struct EtatLumiere {
     pub ombre: bool,
 }
 
+/// Pièce ou étage fermé pour la lumière (C-2026-12-19-E5, a) : boîte de demi-taille [`ZoneLumieres::demi_taille`]
+/// centrée sur l'entité, orientée et placée par son `GlobalTransform` (échelle comprise).
+///
+/// Une [`LumiereLocale`] dont la position est dans une zone éclaire seulement quand la caméra est dans la même zone.
+/// Caméra hors de toute zone (dehors) : la lumière éclaire si la zone est [`ZoneLumieres::visible_dehors`]. Une
+/// lumière hors de toute zone éclaire toujours. Le passage d'une zone à l'autre est un fondu de
+/// [`FONDU_ZONE_S`] (pas de saut).
+///
+/// Pourquoi : un point lumineux de Bevy sans ombre éclaire tous les maillages de sa portée, à travers murs et
+/// dalles (`RenderLayers` filtre la vue et les ombres, pas les maillages éclairés). Essai de la banque : les lampes
+/// des sous-sols éclairaient le hall, celles du hall le sol de la salle des coffres. Une zone par étage coupe la
+/// lumière d'une dalle à l'autre ; une zone par pièce la coupe aussi d'un mur à l'autre.
+///
+/// Zones voisines (E5, e) : une zone déclare ses voisines ([`ZoneLumieres::voisines`] : escalier, porte, trémie).
+/// Caméra dans une zone : les lampes de ses voisines restent allumées (un joueur en haut d'un escalier voit le niveau
+/// du dessous éclairé). Le lien vaut dans les deux sens : il suffit qu'une des deux zones déclare l'autre. Le budget
+/// d'ombres reste global.
+#[derive(Component, Debug, Clone, PartialEq)]
+pub struct ZoneLumieres {
+    /// Demi-taille de la boîte (m, repère local).
+    pub demi_taille: Vec3,
+    /// Priorité quand deux zones contiennent le même point : la plus haute gagne (à égalité : la plus petite).
+    pub priorite: i32,
+    /// Ses lumières éclairent quand la caméra est dehors (étage à fenêtres : oui ; sous-sol : non).
+    pub visible_dehors: bool,
+    /// Zones vues depuis celle-ci (escalier, porte, trémie) : leurs lampes restent allumées. Lien dans les deux sens.
+    pub voisines: Vec<Entity>,
+    /// Facteur de la lumière ambiante quand la caméra est dans la zone (E5, d), 0 à 1 : 1 = aucun changement ;
+    /// sous-sol sans fenêtre = valeur basse (pas de lumière du ciel). Fondu [`FONDU_ZONE_S`].
+    pub ambiante: f32,
+}
+
+impl ZoneLumieres {
+    /// Zone de demi-taille `demi_taille`, priorité 0, visible du dehors.
+    pub fn new(demi_taille: Vec3) -> Self {
+        Self {
+            demi_taille,
+            priorite: 0,
+            visible_dehors: true,
+            voisines: Vec::new(),
+            ambiante: 1.0,
+        }
+    }
+
+    /// Facteur de l'ambiante dans la zone, borné à 0 à 1 (valeur non finie : 1).
+    pub fn facteur_ambiante(&self) -> f32 {
+        fini(self.ambiante, 0.0, 1.0, 1.0)
+    }
+
+    /// Avec des zones voisines.
+    pub fn voisines(mut self, voisines: impl IntoIterator<Item = Entity>) -> Self {
+        self.voisines.extend(voisines);
+        self
+    }
+
+    /// Le point (repère local de la boîte) est dedans, bords compris. Entrée non finie : dehors.
+    pub fn contient_local(&self, local: Vec3) -> bool {
+        let demi = self.demi_taille.abs();
+        local.is_finite() && demi.is_finite() && local.abs().cmple(demi).all()
+    }
+
+    fn volume(&self) -> f32 {
+        let d = self.demi_taille.abs();
+        d.x * d.y * d.z
+    }
+}
+
+/// Durée du fondu d'une lumière qui entre dans sa zone ou en sort (s, 95 % de l'écart).
+pub const FONDU_ZONE_S: f32 = 0.4;
+
+/// Zone qui contient un point du monde : la plus haute priorité, à égalité la plus petite, puis la première.
+/// `zones` = (clé, zone, transformation monde). Renvoie la clé et la zone.
+pub fn zone_du_point<'a, K>(
+    point: Vec3,
+    zones: impl IntoIterator<Item = (K, &'a ZoneLumieres, &'a GlobalTransform)>,
+) -> Option<(K, &'a ZoneLumieres)> {
+    let mut meilleure: Option<(K, &'a ZoneLumieres)> = None;
+    for (cle, zone, global) in zones {
+        let local = global.affine().inverse().transform_point3(point);
+        if !zone.contient_local(local) {
+            continue;
+        }
+        let meilleure_que = |(_, m): &(K, &ZoneLumieres)| {
+            zone.priorite > m.priorite || (zone.priorite == m.priorite && zone.volume() < m.volume())
+        };
+        if meilleure.as_ref().is_none_or(meilleure_que) {
+            meilleure = Some((cle, zone));
+        }
+    }
+    meilleure
+}
+
+/// Part de lumière voulue (0 ou 1) : `lumiere` = zone de la lumière (clé, visible du dehors), `camera` = zones vues
+/// par la caméra (la sienne et ses voisines, [`zones_vues`]) ; `None` = caméra dehors. Lumière hors zone : 1. Zone
+/// vue : 1. Caméra dehors : selon « visible du dehors ». Autre zone : 0.
+pub fn cible_zone<K: PartialEq>(lumiere: Option<(K, bool)>, camera: Option<&[K]>) -> f32 {
+    match (lumiere, camera) {
+        (None, _) => 1.0,
+        (Some((_, dehors)), None) => {
+            if dehors {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        (Some((zl, _)), Some(vues)) => {
+            if vues.contains(&zl) {
+                1.0
+            } else {
+                0.0
+            }
+        }
+    }
+}
+
+/// Zones vues depuis la zone `camera` : elle-même, ses voisines, et les zones qui la déclarent voisine. Résultat dans
+/// `vues` (vidé d'abord ; sans doublon). `zones` = (clé, zone).
+pub fn zones_vues<'a>(
+    camera: Entity,
+    zones: impl IntoIterator<Item = (Entity, &'a ZoneLumieres)>,
+    vues: &mut Vec<Entity>,
+) {
+    vues.clear();
+    vues.push(camera);
+    let ajouter = |e: Entity, vues: &mut Vec<Entity>| {
+        if !vues.contains(&e) {
+            vues.push(e);
+        }
+    };
+    for (cle, zone) in zones {
+        if cle == camera {
+            for v in &zone.voisines {
+                ajouter(*v, vues);
+            }
+        } else if zone.voisines.contains(&camera) {
+            ajouter(cle, vues);
+        }
+    }
+}
+
+/// Avance la part de zone vers la cible en `dt` s : exponentielle, 95 % en [`FONDU_ZONE_S`], indépendante de la
+/// cadence. Arrive pile sur la cible à moins de 1 % (une lumière à 0 est cachée et ne coûte rien). `dt` non fini ou
+/// négatif : aucune avance.
+pub fn avancer_part_zone(courante: f32, cible: f32, dt: f32) -> f32 {
+    let courante = fini(courante, 0.0, 1.0, cible);
+    let dt = fini(dt, 0.0, 1.0, 0.0);
+    let tau = FONDU_ZONE_S / 3.0;
+    let suivante = courante + (cible - courante) * (1.0 - ops::exp(-dt / tau));
+    if (suivante - cible).abs() < 0.01 {
+        cible
+    } else {
+        suivante
+    }
+}
+
+/// Zone d'une [`LumiereLocale`] et sa part de lumière (fondu d'entrée et de sortie). Calculée par le moteur.
+#[derive(Component, Debug, Clone, Copy, Default, PartialEq)]
+pub struct EtatZoneLumiere {
+    /// Zone qui contient la lumière (recalculée quand la lumière ou une zone bouge).
+    pub zone: Option<Entity>,
+    /// Cette zone est visible du dehors.
+    pub visible_dehors: bool,
+    /// Part de lumière, 0 à 1 (multiplie l'intensité).
+    pub part: f32,
+    /// Déjà calculée une fois (la première image prend la cible sans fondu).
+    pub connue: bool,
+}
+
+/// État de l'ambiante par zone d'une caméra (E5, d), posé par le moteur quand la caméra entre dans une zone dont
+/// le facteur ambiant n'est pas 1.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct EtatAmbianteZone {
+    /// Facteur appliqué (fondu vers celui de la zone).
+    pub facteur: f32,
+    /// Luminosité de base (cd/m²) : celle de la caméra ou de la `GlobalAmbientLight`, avant le facteur.
+    pub base: f32,
+    /// Dernière luminosité écrite par le moteur (une autre valeur = écrite par un autre système : nouvelle base).
+    pub ecrite: f32,
+    /// L'`AmbientLight` de la caméra a été ajoutée par le moteur (retirée au retour à 1).
+    pub ajoutee: bool,
+}
+
 /// Budget d'ombres des lumières locales candidates (niveau de qualité).
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct BudgetOmbres {
-    /// Lumières candidates avec ombre, au plus (bas 2, moyen 4, haut 8). Borné à [`OMBRES_MAX`].
+    /// Lumières candidates avec ombre, au plus (défaut 2 ; qualité bas 2, moyen 4, haut 8). Borné à [`OMBRES_MAX`].
+    /// Défaut 2 (décision de Boss, essai de la banque E4) : une ombre de point lumineux ≈ 0,95 ms GPU (RTX 3060 Ti).
     pub max: usize,
     /// Avance (m) gardée par une lumière qui a déjà son ombre : pas de bascule quand deux lumières sont à égale
     /// distance (l'ombre qui saute est un défaut visible).
@@ -226,7 +410,7 @@ pub const OMBRES_MAX: usize = 16;
 
 impl Default for BudgetOmbres {
     fn default() -> Self {
-        Self { max: 4, marge_m: 3.0 }
+        Self { max: 2, marge_m: 3.0 }
     }
 }
 
@@ -263,7 +447,7 @@ pub fn choisir_ombres<K>(candidates: &mut [(f32, bool, K)], budget: BudgetOmbres
 ///
 /// Constat de l'essai de la banque (C-2026-12-18-G2) : 72 points lumineux du glTF, tous sans ombre (import glTF de
 /// Bevy) ; leur lumière traverse murs et dalles. Donner une ombre aux 72 coûterait 432 rendus de profondeur.
-/// Limite : une lumière sans ombre éclaire encore à travers les murs (pas de coupure par pièce ici).
+/// Une lumière sans ombre éclaire à travers murs et dalles : poser une [`ZoneLumieres`] par étage ou par pièce.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Default)]
 pub struct AdopterLumieres {
     /// Fondu de distance `[pleine, éteinte]` (m) depuis la caméra ; `None` = aucun fondu.
@@ -384,6 +568,10 @@ mod rendu {
                 (adopter_lumieres, mettre_a_jour_lumieres, mettre_a_jour_tubes)
                     .chain()
                     .in_set(MiseAJourLumieres),
+            )
+            .add_systems(
+                PostUpdate,
+                ambiante_par_zone.after(crate::cycle::rendu::MiseAJourCycle),
             );
     }
 
@@ -394,7 +582,8 @@ mod rendu {
             Entity,
             &'static LumiereLocale,
             &'static mut EtatLumiere,
-            &'static GlobalTransform,
+            &'static mut EtatZoneLumiere,
+            Ref<'static, GlobalTransform>,
             Option<&'static mut PointLight>,
             Option<&'static mut SpotLight>,
             Option<&'static mut Visibility>,
@@ -414,7 +603,17 @@ mod rendu {
         allumage: Res<ReglagesAllumage>,
         cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
         mut lumieres: Lumieres,
+        zones: Query<(Entity, &ZoneLumieres, &GlobalTransform)>,
+        zones_changees: Query<
+            (),
+            (
+                With<ZoneLumieres>,
+                Or<(Changed<ZoneLumieres>, Changed<GlobalTransform>)>,
+            ),
+        >,
+        mut zones_retirees: RemovedComponents<ZoneLumieres>,
         mut candidates: Local<Vec<(f32, bool, Entity)>>,
+        mut vues: Local<Vec<Entity>>,
     ) {
         let t = temps.elapsed_secs_f64();
         let camera = cameras
@@ -424,14 +623,40 @@ mod rendu {
             .map(|(_, g)| g.translation());
         candidates.clear();
         let soleil = hauteur_soleil(heure.as_deref(), &cycle);
-        for (entite, locale, mut etat, global, point, spot, visibilite, de_nuit) in &mut lumieres {
+        let dt = temps.delta_secs();
+        // Zones : recalcul de la zone d'une lumière seulement si elle bouge ou si une zone change.
+        let zones_bougent = !zones_changees.is_empty() || zones_retirees.read().count() > 0;
+        let zone_camera = camera
+            .and_then(|c| zone_du_point(c, zones.iter()))
+            .map(|(e, _)| e);
+        if let Some(zc) = zone_camera {
+            zones_vues(zc, zones.iter().map(|(e, z, _)| (e, z)), &mut vues);
+        }
+        let zones_camera = zone_camera.map(|_| vues.as_slice());
+        for (entite, locale, mut etat, mut zone, global, point, spot, visibilite, de_nuit) in &mut lumieres {
             let distance_m = camera.map_or(0.0, |c| c.distance(global.translation()));
+            let mut z = *zone;
+            if zones_bougent || global.is_changed() || !z.connue {
+                let trouvee = zone_du_point(global.translation(), zones.iter());
+                z.zone = trouvee.map(|(e, _)| e);
+                z.visible_dehors = trouvee.is_none_or(|(_, zl)| zl.visible_dehors);
+            }
+            let cible = cible_zone(z.zone.map(|e| (e, z.visible_dehors)), zones_camera);
+            z.part = if z.connue {
+                avancer_part_zone(z.part, cible, dt)
+            } else {
+                cible
+            };
+            z.connue = true;
+            if *zone != z {
+                *zone = z;
+            }
             let nuit = match (soleil, de_nuit) {
                 (Some(h), Some(sorte)) => allumee_de_nuit(*sorte, h, global.translation(), &allumage),
                 _ => true,
             };
             let allumee = nuit && locale.motif.allume(t, locale.graine);
-            let intensite = locale.intensite_a(allumee, distance_m);
+            let intensite = locale.intensite_a(allumee, distance_m) * z.part;
             if let Some(mut p) = point {
                 if p.intensity != intensite {
                     p.intensity = intensite;
@@ -467,7 +692,7 @@ mod rendu {
         let gagnantes = choisir_ombres(&mut candidates, *budget);
         for (k, (_, _, entite)) in candidates.iter().enumerate() {
             let ombre = k < gagnantes;
-            if let Ok((_, _, mut etat, _, point, spot, _, _)) = lumieres.get_mut(*entite) {
+            if let Ok((_, _, mut etat, _, _, point, spot, _, _)) = lumieres.get_mut(*entite) {
                 if etat.ombre != ombre {
                     etat.ombre = ombre;
                 }
@@ -483,7 +708,7 @@ mod rendu {
             }
         }
         // Les candidates sorties du budget (éteintes, effacées) perdent leur ombre.
-        for (_, locale, etat, _, point, spot, _, _) in &mut lumieres {
+        for (_, locale, etat, _, _, point, spot, _, _) in &mut lumieres {
             if !locale.candidate_ombre || etat.ombre {
                 continue;
             }
@@ -496,6 +721,97 @@ mod rendu {
             {
                 s.shadow_maps_enabled = false;
             }
+        }
+    }
+
+    /// Ambiante par zone (E5, d) : la luminosité de l'`AmbientLight` de la caméra active suit le facteur de sa zone.
+    /// Rien ne change tant que la caméra n'entre pas dans une zone de facteur différent de 1.
+    #[allow(clippy::type_complexity)]
+    fn ambiante_par_zone(
+        mut commandes: Commands,
+        temps: Res<Time>,
+        globale: Option<Res<GlobalAmbientLight>>,
+        zones: Query<(Entity, &ZoneLumieres, &GlobalTransform)>,
+        mut cameras: Query<
+            (
+                Entity,
+                &Camera,
+                &GlobalTransform,
+                Option<&mut AmbientLight>,
+                Option<&mut EtatAmbianteZone>,
+            ),
+            With<Camera3d>,
+        >,
+    ) {
+        let dt = temps.delta_secs();
+        let (couleur_globale, base_globale) = globale
+            .as_deref()
+            .map_or((Color::WHITE, 80.0), |g| (g.color, g.brightness));
+        for (entite, camera, global, ambiante, etat) in &mut cameras {
+            if !camera.is_active {
+                continue;
+            }
+            let cible =
+                zone_du_point(global.translation(), zones.iter()).map_or(1.0, |(_, z)| z.facteur_ambiante());
+            let Some(mut etat) = etat else {
+                if cible == 1.0 {
+                    continue;
+                }
+                // Entrée dans une zone sombre : la base est l'ambiante actuelle de la caméra, sinon la globale.
+                let ajoutee = ambiante.is_none();
+                let base = ambiante.as_ref().map_or(base_globale, |a| a.brightness);
+                let facteur = avancer_part_zone(1.0, cible, dt);
+                let ecrite = base * facteur;
+                match ambiante {
+                    Some(mut a) => a.brightness = ecrite,
+                    None => {
+                        commandes.entity(entite).insert(AmbientLight {
+                            color: couleur_globale,
+                            brightness: ecrite,
+                            ..default()
+                        });
+                    }
+                }
+                commandes.entity(entite).insert(EtatAmbianteZone {
+                    facteur,
+                    base,
+                    ecrite,
+                    ajoutee,
+                });
+                continue;
+            };
+            let Some(mut a) = ambiante else {
+                // AmbientLight retirée par un autre système : on repart de zéro à l'image suivante.
+                commandes.entity(entite).remove::<EtatAmbianteZone>();
+                continue;
+            };
+            if etat.ajoutee {
+                // Ajoutée par le moteur : elle suit la globale.
+                etat.base = base_globale;
+                if a.color != couleur_globale {
+                    a.color = couleur_globale;
+                }
+            } else if a.brightness != etat.ecrite {
+                // Écrite par un autre système (cycle de nuit) : nouvelle base.
+                etat.base = a.brightness;
+            }
+            etat.facteur = avancer_part_zone(etat.facteur, cible, dt);
+            if etat.facteur == 1.0 && cible == 1.0 {
+                if etat.ajoutee {
+                    commandes
+                        .entity(entite)
+                        .remove::<(AmbientLight, EtatAmbianteZone)>();
+                } else {
+                    a.brightness = etat.base;
+                    commandes.entity(entite).remove::<EtatAmbianteZone>();
+                }
+                continue;
+            }
+            let voulue = etat.base * etat.facteur;
+            if a.brightness != voulue {
+                a.brightness = voulue;
+            }
+            etat.ecrite = voulue;
         }
     }
 
@@ -873,5 +1189,313 @@ mod tests {
         app.world_mut().remove_resource::<HeureDuMonde>();
         app.update();
         assert_eq!(intensite(&app, de_nuit), 6_000.0);
+    }
+
+    #[test]
+    fn zone_du_point_prend_la_priorite_puis_la_plus_petite() {
+        let etage = ZoneLumieres::new(Vec3::new(10.0, 3.0, 10.0));
+        let piece = ZoneLumieres::new(Vec3::new(2.0, 3.0, 2.0));
+        let prioritaire = ZoneLumieres {
+            priorite: 1,
+            ..ZoneLumieres::new(Vec3::splat(20.0))
+        };
+        let origine = GlobalTransform::IDENTITY;
+        let zones = [(1, &etage, &origine), (2, &piece, &origine)];
+        assert_eq!(
+            zone_du_point(Vec3::new(1.0, 0.0, 1.0), zones).map(|z| z.0),
+            Some(2)
+        );
+        assert_eq!(
+            zone_du_point(Vec3::new(5.0, 0.0, 5.0), zones).map(|z| z.0),
+            Some(1)
+        );
+        assert_eq!(zone_du_point(Vec3::new(5.0, 4.0, 5.0), zones).map(|z| z.0), None);
+        let avec = [
+            (1, &etage, &origine),
+            (2, &piece, &origine),
+            (3, &prioritaire, &origine),
+        ];
+        assert_eq!(
+            zone_du_point(Vec3::new(1.0, 0.0, 1.0), avec).map(|z| z.0),
+            Some(3)
+        );
+        // Boîte placée et tournée par sa transformation ; point non fini : dehors.
+        let tournee = GlobalTransform::from(
+            Transform::from_xyz(100.0, 0.0, 0.0)
+                .with_rotation(Quat::from_rotation_y(core::f32::consts::FRAC_PI_2)),
+        );
+        let longue = ZoneLumieres::new(Vec3::new(5.0, 1.0, 1.0));
+        assert!(zone_du_point(Vec3::new(100.0, 0.0, 4.0), [(1, &longue, &tournee)]).is_some());
+        assert!(zone_du_point(Vec3::new(104.0, 0.0, 0.0), [(1, &longue, &tournee)]).is_none());
+        assert!(zone_du_point(Vec3::NAN, [(1, &etage, &origine)]).is_none());
+    }
+
+    #[test]
+    fn cible_et_fondu_de_zone() {
+        assert_eq!(cible_zone::<u8>(None, Some(&[1])), 1.0);
+        assert_eq!(cible_zone(Some((1, false)), Some(&[1])), 1.0);
+        assert_eq!(cible_zone(Some((1, true)), Some(&[2])), 0.0);
+        assert_eq!(cible_zone(Some((1, false)), Some(&[2, 1])), 1.0);
+        assert_eq!(cible_zone(Some((1, true)), None), 1.0);
+        assert_eq!(cible_zone(Some((1, false)), None), 0.0);
+        // 95 % en FONDU_ZONE_S, quelle que soit la cadence ; arrivée pile sous 1 %.
+        let mut a = 0.0;
+        for _ in 0..24 {
+            a = avancer_part_zone(a, 1.0, FONDU_ZONE_S / 24.0);
+        }
+        let mut b = 0.0;
+        for _ in 0..240 {
+            b = avancer_part_zone(b, 1.0, FONDU_ZONE_S / 240.0);
+        }
+        assert!((a - 0.95).abs() < 0.01 && (a - b).abs() < 1e-4, "{a} {b}");
+        assert_eq!(avancer_part_zone(0.995, 1.0, 0.0), 1.0);
+        assert_eq!(avancer_part_zone(0.5, 0.0, 10.0), 0.0);
+        assert_eq!(avancer_part_zone(0.5, 1.0, f32::NAN), 0.5);
+        assert_eq!(avancer_part_zone(f32::NAN, 1.0, 0.0), 1.0);
+    }
+
+    #[cfg(feature = "rendu")]
+    #[test]
+    fn une_lampe_d_une_autre_zone_n_eclaire_pas() {
+        let mut app = App::new();
+        app.init_resource::<Time>();
+        construire(&mut app);
+        let camera = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                Camera::default(),
+                GlobalTransform::from_translation(Vec3::new(0.0, 1.7, 0.0)),
+            ))
+            .id();
+        // Rez (y −0,3 à 6,7) visible du dehors, sous-sol (y −6,3 à −0,3) non.
+        app.world_mut().spawn((
+            ZoneLumieres::new(Vec3::new(30.0, 3.5, 30.0)),
+            GlobalTransform::from_translation(Vec3::new(0.0, 3.2, 0.0)),
+        ));
+        app.world_mut().spawn((
+            ZoneLumieres {
+                visible_dehors: false,
+                ..ZoneLumieres::new(Vec3::new(30.0, 3.0, 30.0))
+            },
+            GlobalTransform::from_translation(Vec3::new(0.0, -3.3, 0.0)),
+        ));
+        let lampe = |app: &mut App, y: f32| {
+            app.world_mut()
+                .spawn((
+                    PointLight::default(),
+                    LumiereLocale::new(1_000.0),
+                    GlobalTransform::from_translation(Vec3::new(0.0, y, 0.0)),
+                    Visibility::default(),
+                ))
+                .id()
+        };
+        let rez = lampe(&mut app, 4.9);
+        let sous_sol = lampe(&mut app, -1.7);
+        let rue = lampe(&mut app, 8.0);
+        app.update();
+        let intensite =
+            |app: &App, e: Entity| app.world().get::<PointLight>(e).expect("PointLight").intensity;
+        let cachee = |app: &App, e: Entity| app.world().get::<Visibility>(e) == Some(&Visibility::Hidden);
+        // Caméra au rez : la lampe du sous-sol est coupée et cachée (hors des grappes).
+        assert_eq!(intensite(&app, rez), 1_000.0);
+        assert_eq!(intensite(&app, sous_sol), 0.0);
+        assert!(cachee(&app, sous_sol));
+        assert_eq!(intensite(&app, rue), 1_000.0);
+        // Caméra au sous-sol : fondu (pas de saut), puis l'inverse.
+        app.world_mut()
+            .entity_mut(camera)
+            .insert(GlobalTransform::from_translation(Vec3::new(0.0, -4.3, 0.0)));
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(core::time::Duration::from_secs_f32(FONDU_ZONE_S / 4.0));
+        app.update();
+        let milieu = intensite(&app, sous_sol);
+        assert!(milieu > 0.0 && milieu < 1_000.0, "fondu : {milieu}");
+        for _ in 0..20 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(core::time::Duration::from_secs_f32(FONDU_ZONE_S / 4.0));
+            app.update();
+        }
+        assert_eq!(intensite(&app, sous_sol), 1_000.0);
+        assert_eq!(intensite(&app, rez), 0.0);
+        assert_eq!(intensite(&app, rue), 1_000.0);
+        // Caméra dehors : le rez éclaire (fenêtres), le sous-sol non.
+        app.world_mut()
+            .entity_mut(camera)
+            .insert(GlobalTransform::from_translation(Vec3::new(0.0, 1.7, -60.0)));
+        for _ in 0..20 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(core::time::Duration::from_secs_f32(FONDU_ZONE_S / 4.0));
+            app.update();
+        }
+        assert_eq!(intensite(&app, rez), 1_000.0);
+        assert_eq!(intensite(&app, sous_sol), 0.0);
+    }
+
+    #[test]
+    fn zones_vues_dans_les_deux_sens_sans_doublon() {
+        let mut monde = World::new();
+        let [a, b, c, d] = [(); 4].map(|_| monde.spawn_empty().id());
+        let za = ZoneLumieres::new(Vec3::ONE).voisines([b, b]);
+        let zb = ZoneLumieres::new(Vec3::ONE);
+        let zc = ZoneLumieres::new(Vec3::ONE).voisines([a]);
+        let zd = ZoneLumieres::new(Vec3::ONE).voisines([b]);
+        let zones = [(a, &za), (b, &zb), (c, &zc), (d, &zd)];
+        let mut vues = vec![d];
+        zones_vues(a, zones, &mut vues);
+        assert_eq!(vues, [a, b, c]);
+        zones_vues(b, zones, &mut vues);
+        assert_eq!(vues, [b, a, d]);
+    }
+
+    #[cfg(feature = "rendu")]
+    #[test]
+    fn au_palier_les_deux_niveaux_sont_eclaires() {
+        let mut app = App::new();
+        app.init_resource::<Time>();
+        construire(&mut app);
+        // Palier de l'escalier entre le rez (y −0,3 à 6,7) et le sous-sol (y −6,3 à −0,3).
+        let camera = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                Camera::default(),
+                GlobalTransform::from_translation(Vec3::new(20.0, 1.0, 0.0)),
+            ))
+            .id();
+        let rez = app
+            .world_mut()
+            .spawn((
+                ZoneLumieres::new(Vec3::new(30.0, 3.5, 30.0)),
+                GlobalTransform::from_translation(Vec3::new(0.0, 3.2, 0.0)),
+            ))
+            .id();
+        let sous_sol = app
+            .world_mut()
+            .spawn((
+                ZoneLumieres {
+                    visible_dehors: false,
+                    ..ZoneLumieres::new(Vec3::new(30.0, 3.0, 30.0))
+                },
+                GlobalTransform::from_translation(Vec3::new(0.0, -3.3, 0.0)),
+            ))
+            .id();
+        // Cage d'escalier : plus petite que les niveaux, elle gagne ; elle déclare ses deux voisins.
+        app.world_mut().spawn((
+            ZoneLumieres::new(Vec3::new(2.0, 6.5, 2.0)).voisines([rez, sous_sol]),
+            GlobalTransform::from_translation(Vec3::new(20.0, 0.2, 0.0)),
+        ));
+        let lampe = |app: &mut App, p: Vec3| {
+            app.world_mut()
+                .spawn((
+                    PointLight::default(),
+                    LumiereLocale::new(1_000.0),
+                    GlobalTransform::from_translation(p),
+                    Visibility::default(),
+                ))
+                .id()
+        };
+        let l_rez = lampe(&mut app, Vec3::new(0.0, 4.9, 0.0));
+        let l_sous_sol = lampe(&mut app, Vec3::new(0.0, -1.7, 0.0));
+        let l_escalier = lampe(&mut app, Vec3::new(20.0, 2.0, 0.0));
+        app.update();
+        let intensite =
+            |app: &App, e: Entity| app.world().get::<PointLight>(e).expect("PointLight").intensity;
+        assert_eq!(intensite(&app, l_rez), 1_000.0);
+        assert_eq!(intensite(&app, l_sous_sol), 1_000.0);
+        assert_eq!(intensite(&app, l_escalier), 1_000.0);
+        // Au rez, loin de l'escalier : la cage est voisine du rez (lien dans les deux sens), le sous-sol non.
+        app.world_mut()
+            .entity_mut(camera)
+            .insert(GlobalTransform::from_translation(Vec3::new(0.0, 1.7, 0.0)));
+        for _ in 0..20 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(core::time::Duration::from_secs_f32(FONDU_ZONE_S / 4.0));
+            app.update();
+        }
+        assert_eq!(intensite(&app, l_rez), 1_000.0);
+        assert_eq!(intensite(&app, l_escalier), 1_000.0);
+        assert_eq!(intensite(&app, l_sous_sol), 0.0);
+    }
+
+    #[cfg(feature = "rendu")]
+    #[test]
+    fn l_ambiante_suit_le_facteur_de_la_zone() {
+        let mut app = App::new();
+        app.init_resource::<Time>();
+        construire(&mut app);
+        app.insert_resource(GlobalAmbientLight {
+            brightness: 80.0,
+            ..default()
+        });
+        app.world_mut().spawn((
+            ZoneLumieres {
+                ambiante: 0.2,
+                ..ZoneLumieres::new(Vec3::splat(5.0))
+            },
+            GlobalTransform::default(),
+        ));
+        let camera = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                Camera::default(),
+                GlobalTransform::from_translation(Vec3::new(0.0, 0.0, 50.0)),
+            ))
+            .id();
+        let avancer = |app: &mut App, pas: usize| {
+            for _ in 0..pas {
+                app.world_mut()
+                    .resource_mut::<Time>()
+                    .advance_by(core::time::Duration::from_secs_f32(FONDU_ZONE_S / 4.0));
+                app.update();
+            }
+        };
+        let brillance = |app: &App| app.world().get::<AmbientLight>(camera).map(|a| a.brightness);
+        // Dehors : rien n'est posé.
+        avancer(&mut app, 2);
+        assert_eq!(brillance(&app), None);
+        // Dans la zone : fondu (pas de saut), puis 80 × 0,2.
+        app.world_mut()
+            .entity_mut(camera)
+            .insert(GlobalTransform::default());
+        avancer(&mut app, 1);
+        let b = brillance(&app).expect("ambiante posée");
+        assert!(b < 80.0 && b > 16.0, "fondu : {b}");
+        avancer(&mut app, 20);
+        assert_eq!(brillance(&app), Some(16.0));
+        // Sortie : retour à la globale, composants retirés.
+        app.world_mut()
+            .entity_mut(camera)
+            .insert(GlobalTransform::from_translation(Vec3::new(0.0, 0.0, 50.0)));
+        avancer(&mut app, 20);
+        assert_eq!(brillance(&app), None);
+        assert!(app.world().get::<EtatAmbianteZone>(camera).is_none());
+        // Caméra avec sa propre ambiante (50) écrite ensuite par un autre système (100) : la base suit.
+        app.world_mut().entity_mut(camera).insert((
+            AmbientLight {
+                brightness: 50.0,
+                ..default()
+            },
+            GlobalTransform::default(),
+        ));
+        avancer(&mut app, 20);
+        assert_eq!(brillance(&app), Some(10.0));
+        app.world_mut()
+            .get_mut::<AmbientLight>(camera)
+            .expect("AmbientLight")
+            .brightness = 100.0;
+        avancer(&mut app, 1);
+        assert_eq!(brillance(&app), Some(20.0));
+        // Sortie : la caméra retrouve sa base, son AmbientLight reste.
+        app.world_mut()
+            .entity_mut(camera)
+            .insert(GlobalTransform::from_translation(Vec3::new(0.0, 0.0, 50.0)));
+        avancer(&mut app, 20);
+        assert_eq!(brillance(&app), Some(100.0));
     }
 }

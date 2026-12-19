@@ -6,8 +6,9 @@
 
 use bevy::prelude::*;
 use mcf_meteo::nuages::{
-    BOUCLE_DECALAGE_M, BOUCLE_TEMPS_S, DeriveNuages, PERIODE_CARTE_M, SoleilNuages, calculer_params,
-    decalage_reprojection, facteur_horizon, taille_marche, teinte_soleil_bas,
+    BOUCLE_DECALAGE_M, BOUCLE_TEMPS_S, DeriveNuages, LUEUR_ZONES_MAX, LueurVilleNuages, PERIODE_CARTE_M,
+    SoleilNuages, ZoneLueurNuages, appliquer_lueur, calculer_params, decalage_reprojection, facteur_horizon,
+    taille_marche, teinte_soleil_bas,
 };
 use mcf_meteo::{EtatMeteo, PresetMeteo, ReglagesNuages};
 
@@ -371,4 +372,43 @@ fn direction_des_rayons_precise_loin_de_l_origine() {
         pire_ancien > 1.0,
         "ancien calcul : {pire_ancien} pixel d'écart au pire (attendu : plusieurs pixels)"
     );
+}
+
+#[test]
+fn lueur_de_la_ville_bornee() {
+    let etat = PresetMeteo::Nuageux.etat();
+    let mut p = calculer_params(&etat, &ReglagesNuages::default(), &DeriveNuages::default(), None);
+    // Sans lueur : rien.
+    assert_eq!(p.lueur_nb, 0);
+    assert_eq!(p.lueur_couleur, Vec3::ZERO);
+    let zone = |x: f32, rayon: f32, force: f32| ZoneLueurNuages {
+        centre: Vec2::new(x, 0.0),
+        rayon,
+        force,
+    };
+    let mut zones = vec![
+        zone(f32::NAN, 300.0, 1.0),
+        zone(0.0, 1e9, 7.0),
+        zone(10.0, 300.0, 0.0),
+    ];
+    zones.extend((0..20).map(|i| zone(i as f32 * 100.0, 400.0, 0.5)));
+    let lueur = LueurVilleNuages {
+        couleur: Vec3::new(1.0, 0.42, 0.12) * 0.5,
+        zones,
+    };
+    appliquer_lueur(&mut p, &lueur, 0.08);
+    // NaN et force nulle ignorés ; 8 zones au plus ; rayon et force bornés.
+    assert_eq!(p.lueur_nb as usize, LUEUR_ZONES_MAX);
+    assert_eq!(p.lueur_zones[0], Vec4::new(0.0, 0.0, 5000.0, 1.0));
+    assert_eq!(p.lueur_zones[1], Vec4::new(0.0, 0.0, 400.0, 0.5));
+    assert!((p.lueur_couleur.x - 0.04).abs() < 1e-6);
+    // Luminance folle ou ville éteinte : rien.
+    appliquer_lueur(&mut p, &lueur, f32::INFINITY);
+    assert_eq!((p.lueur_nb, p.lueur_couleur), (0, Vec3::ZERO));
+    let eteinte = LueurVilleNuages {
+        couleur: Vec3::ZERO,
+        ..lueur
+    };
+    appliquer_lueur(&mut p, &eteinte, 0.08);
+    assert_eq!(p.lueur_nb, 0);
 }

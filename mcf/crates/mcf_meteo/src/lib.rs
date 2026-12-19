@@ -88,7 +88,7 @@ pub use materiau_meteo::{
 };
 pub use mer_du_vent::{MerDuVent, ReglagesFft};
 #[cfg(feature = "rendu")]
-pub use nuages::{McfNuagesPlugin, NuagesVolumetriques, ReglagesNuages};
+pub use nuages::{LueurVilleNuages, McfNuagesPlugin, NuagesVolumetriques, ReglagesNuages, ZoneLueurNuages};
 #[cfg(feature = "rendu")]
 pub use ocean::{McfOceanPlugin, ReglagesOcean};
 #[cfg(feature = "rendu")]

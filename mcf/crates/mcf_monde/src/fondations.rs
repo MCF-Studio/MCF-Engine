@@ -91,10 +91,13 @@ impl Jupe {
         };
         let y = y0 - DESSUS_SOUS_DALLE_M;
         let base = self.positions.len() as u32;
+        // Coordonnées de texture relatives au 1er sommet (arrondi au mètre) : petites valeurs, précises en `f32` même
+        // à 16 km de l'origine. Les positions restent dans le repère de la jupe (voir la garde de `rendu::maillage`).
+        let o = contour.first().map_or([0.0; 2], |c| [c[0].floor(), c[1].floor()]);
         for p in &contour {
             self.positions.push([p[0] as f32, y as f32, p[1] as f32]);
             self.normales.push([0.0, 1.0, 0.0]);
-            self.uv.push([p[0] as f32, p[1] as f32]);
+            self.uv.push([(p[0] - o[0]) as f32, (p[1] - o[1]) as f32]);
         }
         // `trianguler` rend des triangles d'aire positive dans (x, z) : à l'envers vus de +Y, donc retournés.
         let triangles = polygone::trianguler(&contour);
