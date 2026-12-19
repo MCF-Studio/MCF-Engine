@@ -301,8 +301,8 @@ choc non cédé par véhicule et par pas » :
 - **Deux listes, pas une seule.** Un obstacle est dans `decor_cede` ou dans `decor_touche`, jamais dans les deux.
   Raisons : un choc non cédé ne prend jamais la place d'un signal de rupture ; chaque choc de `decor_cede` reste
   une rupture (le sens de l'étape 4 ne change pas, `ChocVehicule` ne change pas). Coût : 8 chocs de plus par
-  véhicule (une allocation à la création). **Choix de cette étape, à confirmer par Boss** : sa consigne dit « dans
-  le même tampon borné ».
+  véhicule (une allocation à la création). **Choix confirmé par Boss (2026-12-19)**, avec l'avis d'Engine : dans
+  un seul tampon, des chocs sans rupture pourraient chasser un signal de rupture, et ce signal retire l'obstacle.
 - **Aucun calcul du solveur ne change** : les listes sont des sorties, écrites après les sous-pas à partir des
   budgets. L'empreinte `0xfaad3498460f780b` ne change pas.
 - **`obstacles::apres_pas`** lit trois sources par véhicule : `decor_cede`, `decor_touche`, puis `Vehicule::choc`
@@ -708,8 +708,13 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   décision B »). Preuves : `cargo test -p mcf_destruction -p mcf_vehicule --lib -j 1` = 79 + 51 tests verts, dont
   `mur_et_lampadaire_au_meme_pas_rupture` ; `cargo test -p mcf_vehicule --lib --tests -j 1` = 89 tests verts,
   empreinte `0xfaad3498460f780b` inchangée ; `cargo fmt --check` ; `cargo clippy -p mcf_destruction -p mcf_vehicule
-  --all-targets -j 1 -- -D warnings` sans avertissement. **À confirmer par Boss** : deux listes bornées de 8 chocs
-  (cédés, touchés) au lieu d'un seul tampon.
+  --all-targets -j 1 -- -D warnings` sans avertissement. **Relecture d'Engine : OK. Confirmé par Boss** : deux listes
+  bornées de 8 chocs (cédés, touchés), chacune avec son compteur. Remarque d'Engine, non bloquante, à faire avec le
+  premier build de l'étape 6 : renommer `DECOR_CEDE_MAX` en `DECOR_CHOCS_MAX` (la constante sert aux deux listes).
+- **Outil de build** (hors git) : `G:\cargo-cibles\garde-fable.ps1 -Nom <nom> -Arguments "<arguments de cargo>"`.
+  Il refuse si `cargo` ou `rustc` tourne ou sous 5 Go disponibles, lance `cargo` dans `mcf/` avec la cible
+  `moteur-dev`, arrête par PID si « Compiling bevy » ou « Dirty bevy » paraît ou sous 3 Go, puis donne le résumé.
+  Journaux : `<nom>.out.log` et `<nom>.err.log` à côté du script. À lancer en tâche de fond.
 - **Preuve « serveur sans rendu » (2026-12-19, sans compilation)**, lancée dans `mcf/` :
   - `cargo tree -p mcf_destruction -e features --no-default-features --offline` : code 0, 992 lignes. Lignes avec
     `bevy_render`, `bevy_pbr`, `wgpu`, `winit`, `bevy_core_pipeline`, `bevy_window`, `naga`, `mcf_ambiance` ou
