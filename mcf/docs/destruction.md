@@ -531,6 +531,89 @@ Une vitrine est une pièce d'un **bâtiment**, pas un objet posé. Proposition, 
 Ce point touche `mcf_monde` (`glb.rs`, `collisions.rs`) et le contrat d'asset. Il demande l'accord de Boss, et
 l'avis d'Engine et de Game. Sans accord, le lot 1 livre le lampadaire seul et la vitrine suit.
 
+Accord donné par Boss le 2026-12-19 (§ 7.1, décision 1).
+
+#### Plan de l'étape 8 (2026-12-19, à valider par Boss avant le code)
+
+Rien de ce plan n'est codé. Rien n'est mesuré.
+
+**Règles.**
+
+1. **Le serveur seul décide.** Un panneau s'ouvre par un choc de véhicule calculé par le serveur. Aucun message du
+   client ne parle d'un panneau.
+2. **Un panneau refusé reste un mur.** Extra absent, non valide ou hors bornes : la règle « vitres = murs »
+   s'applique, avec un avertissement (modèle, nœud). Une erreur de contenu ne fait jamais un trou.
+3. **Sans l'extra, rien ne change**, au bit près : même index fixe, mêmes portes (test).
+
+**Contrat de l'extra `mcf_cassable`** (donnée non fiable, validation stricte) :
+
+- Objet JSON avec deux champs exacts : `materiau` (seule valeur du lot 1 : `"verre"`) et `seuil_rupture_ns`
+  (nombre fini, bornes de la fiche : 100 à 200 000 N·s). Champ inconnu, champ absent, autre type : refus.
+- Un nœud par panneau. Un nœud qui est aussi une porte animable est refusé comme panneau : il reste une porte.
+- Boîte du panneau : les `-col` sous le nœud, sinon ses maillages visuels (règle des portes). Bornes : côtés de
+  6 m au plus, épaisseur de 0,3 m au plus, aucun côté nul. Un « panneau » de la taille d'une façade est refusé.
+- Au plus 64 panneaux par modèle et 100 000 par monde (constantes). Au-delà : refus du panneau en trop, avec
+  avertissement.
+
+**Changement dans `mcf_monde`** (zone d'Engine, commit à part, relecture d'Engine) :
+
+| Pièce | Changement |
+|---|---|
+| `glb.rs` | lecture de l'extra, type `PanneauGlb` (nœud, indice, repère, boîte, seuil, rangs de ses `-col` dans `cols`). Les `-col` du panneau restent dans `cols`, comme des murs fixes : rien ne change pour un appelant qui ignore les panneaux |
+| `collisions.rs` | type `PanneauCollision` (bâtiment, indice du nœud, nom du nœud, boîte orientée, seuil), pose dans le monde par la même fonction que les portes. Option « panneaux cassables », fausse par défaut : si elle est vraie, les `-col` des panneaux sortent de l'index fixe et les panneaux sont listés. Forme de l'option à fixer avec Engine (nouveau constructeur, ou réglage existant) |
+| `monde.rs` | `Monde::panneaux()` : liste dans un ordre fixe, le même pour le serveur et le client. Vide si l'option est fausse |
+
+**Question pour Boss et Engine.** `Monde::panneaux()` demande que le modèle lu porte ses panneaux. Deux voies :
+
+- **A (proposée)** : un champ `panneaux` dans `ModeleGlb`. `ModeleGlb` a `Default` et `From<Vec<MaillageCol>>`.
+  Le jeu ne le construit pas par littéral : `git grep "ModeleGlb {"` sur `origin/main` du jeu ne rend rien
+  (contrôle du 2026-12-19). C'est une exception à la règle « pas de champ en plus dans `ModeleGlb` » de l'étape 2.
+- **B** : aucun champ. Une fonction à part, `panneaux_poses(...)`, sur le modèle de `portes_posees(...)`. La couche
+  de destruction pose les panneaux elle-même. `Monde::panneaux()` n'existe pas : écart avec la décision 1. Et le
+  monde ne sait pas quels `-col` retirer : il faut les marquer `ouvrant` à la lecture. Un serveur sans la couche a
+  alors un trou à la place de la vitrine. La voie B est moins sûre.
+
+Dans les deux voies : aucun champ en plus dans `MaillageCol`, `PorteGlb`, `PorteCollision` ni `LimitesGlb`
+(le jeu construit `PorteCollision` par littéral).
+
+**Dans `mcf_destruction`** (module `vitrine`) :
+
+- **Aucune table en plus, aucun format réseau en plus.** Un panneau est un objet de `TableEtats` à une pièce
+  (numéro 1). Intact : pas de ligne. Ouvert : ligne avec la pièce `Retire`, écrite au même pas que la rupture.
+  Génération, révision, bornes, `remettre` et événements : ceux de l'étape 3.
+- Identité : `Id` du panneau = empreinte FNV-1a 64 bits de (`Id` du bâtiment, indice du nœud). Même calcul au
+  serveur et au client. Si l'empreinte est déjà prise (objet posé ou autre panneau), le panneau est refusé : mur.
+- Véhicule : même chaîne que le lampadaire (`obstacles`). Impulsion au-dessus du seuil : le panneau s'ouvre, la
+  voiture garde sa vitesse moins `seuil / masse`. Au-dessous : mur.
+- Piéton : `panneaux_solides_dans(boite)` rend les boîtes des panneaux intacts. `capsule(a, b, rayon)` rend le
+  contact le plus profond avec ces boîtes (`Obb::capsule` de `mcf_monde`). Le jeu compose ce contact avec celui du
+  monde, comme pour les portes. **À faire par Game** : cet appel dans le déplacement du piéton, au serveur.
+- Remise : `remettre`, avec le contrôle de recouvrement de l'étape 3 (un joueur dans l'ouverture : refus).
+- Réseau (`reseau`, sans changement) : état d'un panneau ouvert = opération `Etat` à une pièce retirée ; au loin,
+  résumé « retiré ». Un joueur tardif reçoit l'ouvert avant d'arriver à la vitrine. Tailles à mesurer.
+- Éclats et son : effet de choc du client (`EffetChoc`), à l'étape 9. Aucun corps physique pour le verre.
+
+**Menaces en plus du § 6.**
+
+| Menace | Parade | Test |
+|---|---|---|
+| Extra piégé (types faux, nombres non finis, champ inconnu, texte énorme) | validation stricte, le lecteur de `.glb` borne déjà la taille du JSON ; refus = mur | oui |
+| 10 000 nœuds `mcf_cassable`, ou un panneau géant | 64 par modèle, 100 000 par monde, bornes de taille ; refus = mur | oui |
+| Deux panneaux, ou un panneau et un objet, avec la même empreinte | contrôle à la construction ; refus = mur, avertissement | oui |
+| Serveur ou outil sans la couche de destruction : panneau traversable | le `-col` du panneau sort de l'index fixe seulement si l'appelant le demande (option fausse par défaut, voie A). Sans la couche : mur | oui |
+| Client modifié qui affiche le panneau ouvert | sans effet : le serveur juge le passage (M8) | — |
+
+**Preuves prévues.** Extra valide et 8 extras non valides ; modèle sans extra : monde identique au bit près ;
+capsule de piéton : passe par le panneau ouvert, bloquée par le panneau intact et par le panneau voisin ; voiture de
+1 400 kg : vitesse après le choc, au-dessus et au-dessous du seuil ; remise ; 2 clients, joueur tardif ; octets
+mesurés. Fixture : un `.glb` de façade généré par le code (cadre fixe, 2 panneaux), comme à l'étape 2.
+
+**Builds.** Deux commits. 8a : `mcf_monde` (tests et clippy = build **lourd**, créneau de Boss, `-j 1`, par
+`garde-fable.ps1`). 8b : `mcf_destruction` (léger). Un seul passage lourd si possible : 8a et 8b prouvés ensemble.
+
+**Pas dans cette étape.** Rendu du panneau masqué et éclats (étape 9), état « fissuré », balles, piéton qui
+casse, verre d'un véhicule.
+
 ### 4.5 Réseau
 
 Le moteur donne les types, les règles et les tests. Le branchement dans le protocole du jeu est une tâche de Game.
@@ -716,6 +799,19 @@ Limites des mesures, à connaître :
   d'allocations.
 - **Trames abîmées acceptées** : un octet changé dans une pose ou un identifiant donne une trame bien formée.
   Le module ne peut pas la distinguer. L'intégrité vient du transport du jeu (canal chiffré et authentifié).
+
+**Exigence pour le transport du jeu (décision de Boss, 2026-12-19, à faire par Game).** Le module `reseau` ne
+signe rien et ne chiffre rien. Avant de porter les trames, Game doit vérifier, et écrire dans sa doc, que son canal :
+
+- **authentifie chaque paquet** (netcode de lightyear avec jeton de connexion, ou équivalent). Un canal en clair
+  qu'un tiers peut modifier sur le chemin ne convient pas : ce tiers pourrait écrire de faux états du décor chez un
+  client, ou de fausses demandes au nom d'un autre client ;
+- **lie chaque paquet à une session** : `IdClient` vient de la session authentifiée du serveur, jamais d'un champ
+  du paquet ;
+- **refuse le rejeu** d'un paquet d'une autre session. Dans une même session, les règles de version et de tick du
+  module font le reste.
+
+Sans ces trois points, les parades M7, M9 et M18 du § 6 ne tiennent pas contre un attaquant placé sur le chemin.
 
 ### 4.6 Rendu (feature `rendu`)
 
