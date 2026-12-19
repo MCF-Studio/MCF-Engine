@@ -1,4 +1,4 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-19, main d58b5f6ab)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-19, main 82d1541e3)
 
 > **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
@@ -20,6 +20,15 @@
 - **Retour de plantes corrigé, commit d58b5f6ab** (décision de Boss, piste a) : gomme sans fondu, texels à 0 jusqu'à
   r + `MARGE_GOMME_M` (5,66 m) ; test `gomme_aucune_plante_ne_revient_dans_le_disque` (3 m et 30 m) vert ;
   `EMPREINTE_PEINTE_V1` mise à jour (densité d'entrée changée, tirage non). Compte rendu envoyé à Boss.
+- **Cercle de la gomme, commit 82d1541e3** (exigence de Boss) : cercle plein = rayon réglé, cercle clair =
+  `nature::portee_gomme` (r + `MARGE_GOMME_M`). Deux cercles au lieu d'un : choix expliqué à Boss, sa réponse peut
+  demander un seul cercle.
+- **Consigne suivante reçue : C-2026-12-19-E7** (Boss, après E6, avant E4) : frottement statique du pneu dans
+  `mcf_vehicule` (`pneu.rs`, `CourbePneu::efforts` : effort selon vx / VITESSE_PLANCHER, dérive 6,2 cm en 60 s sur
+  pente 5 % au frein). Roue freinée ou bloquée : sous ~0,3 m/s, l'effort annule vx, borné par μ·Fz ; au-delà, elle
+  glisse ; pas de saut d'effort. Tests : immobile pentes 5 % et 15 % au frein à main (< 1 cm en 60 s), glissement
+  au-delà de l'adhérence, pas de vibration. Ne pas changer la tenue en roulage (mesurer avant/après sur un essai de
+  virage existant). Prévenir Boss avec le commit (Game passera sa borne de 10 cm à 1 cm).
 - Piège PC : Game compile (`rtl_vehicule`, G4) ; vérifier `Get-Process cargo,rustc` JUSTE avant chaque build et
   attendre 0 (deux chevauchements le 19/12, signalés à Boss).
 - **Point 3 (à faire)** : sélectionner + déplacer au gizmo un arbre posé au pinceau. Les plantes viennent d'un
