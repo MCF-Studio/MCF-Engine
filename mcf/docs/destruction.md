@@ -1,0 +1,397 @@
+# Destruction du décor — audit (lot 0) et plan du lot 1
+
+État : **lot 0 fait (audit, sans build), lot 1 proposé, pas codé**. Consigne C-2026-12-19-F1 (Boss). Session Fable,
+branche `fable/destruction`, base `2e065abc5`.
+
+Documents liés :
+- Mandat d'Aroun (copie inchangée) : [`destruction-mandat-aroun.md`](destruction-mandat-aroun.md).
+- Décision d'Aroun du 2026-12-05, qui **prime** sur le mandat : [`objets-dynamiques.md`](objets-dynamiques.md).
+- Collisions des véhicules : [`vehicule-collisions.md`](vehicule-collisions.md). Monde : [`mcf-monde.md`](mcf-monde.md).
+
+Ce document étend `objets-dynamiques.md`. Il ne le contredit pas. Chaque écart avec le mandat est écrit au § 3,
+avec une proposition. Aucune mesure n'est faite dans ce lot : le § 8 dit ce qui reste à mesurer.
+
+## 1. Cartographie du dépôt (`fichier:ligne`, base `2e065abc5`)
+
+Chemins relatifs à `mcf/crates/`.
+
+### 1.1 Versions et moteur physique
+
+| Sujet | Constat | Preuve |
+|---|---|---|
+| Bevy | 0.20.1, fork local, dépendance par chemin | `mcf/Cargo.toml:18` |
+| wgpu, naga | 30.0.2 | `mcf/Cargo.lock` (`name = "wgpu"`, `name = "naga"`) |
+| Réseau | lightyear 0.31.0, features `std`, `replication`, `netcode`, `udp`, `crossbeam` | `mcf_network/Cargo.toml:20-26` |
+| Rapier | absent du dépôt | aucune entrée dans `Cargo.lock` ni dans les `Cargo.toml` |
+| avian | **dans `Cargo.lock` seulement** (`avian2d`, `avian3d` 0.8.0, `parry3d` 0.31.1), tiré par les crates facultatives `lightyear_avian*`. Aucune crate MCF ne l'active : pas compilé | `mcf/Cargo.lock:602`, `:631`, `:4847`, `:4873` ; aucun `avian` dans `crates/*/Cargo.toml` |
+| Physique | la nôtre : `mcf_vehicule` (véhicules, chocs), `mcf_monde` (collisions du monde), `mcf_navire`, `mcf_vol` | § 1.2, § 1.3 |
+
+Le mandat cite Rapier (§ 2, § 4). Il ne s'applique pas : il n'y a pas d'événement de solveur à lire. La seule
+source d'impulsions est `ChocVehicule`.
+
+### 1.2 Pas fixe, physique et chocs (`mcf_vehicule`)
+
+| Sujet | Constat | Preuve |
+|---|---|---|
+| Pas fixe | simulation dans `FixedUpdate`, ensemble `SimulationVehicules` | `mcf_vehicule/src/lib.rs:93-109` |
+| Sous-pas | 1/500 s, nombre calculé par pas fixe | `mcf_vehicule/src/physique.rs:23`, `:1191` |
+| Serveur du moteur | squelette : 30 ticks/s (`MCF_TICK_RATE`), aucune simulation, aucun réseau, aucun monde chargé. `Time<Fixed>` n'est pas réglé (défaut de Bevy : 64 Hz) | `mcf_server/src/main.rs:13`, `:39-52` |
+| Entrée commune | `avancer_monde(dt, entrees, sol)` : tri par identifiant, mêmes sous-pas pour tous, ordre fixe | `mcf_vehicule/src/physique.rs:1181-1236` |
+| Monde vu par le véhicule | trait `Sol` : `lancer` (terrain) et `plans_contre_boite` (décor solide, 16 plans au plus, tri par `id`) | `mcf_vehicule/src/sol.rs:45-57` ; plafond `physique.rs:48` |
+| Obstacle du décor | `PlanDecor { point, normale, adherence, id: u64 }` : **masse infinie**, rien ne cède | `mcf_vehicule/src/sol.rs:33-42` |
+| Résolution | impulsions, 4 passes, restitution 0,1, frottement 0,6 | `mcf_vehicule/src/physique.rs:56-61`, `:1512` |
+| Événement de choc | `ChocVehicule { point, normale, impulsion_ns, autre }`, le plus fort du pas fixe, par obstacle ; `AutreChoc::{Decor(u64), Vehicule(u64)}` ; message ECS `ChocSimule` | `mcf_vehicule/src/physique.rs:272-293`, `:1238-1281` ; `lib.rs:122-128` |
+| Déterminisme | empreinte bit à bit `0x681c4d39dcf556bc` sur Windows ; Linux **non mesuré** | `mcf/docs/vehicule-collisions.md` § 9 |
+| Coût mesuré | 23,6 µs par véhicule et par pas fixe (release, un passage) | `mcf/docs/vehicule-collisions.md` § 9 |
+| Pièces, dégâts | aucun système de dégâts, aucune pièce détachable, aucun corps rigide libre | recherche de `cassable`, `MORCEAU_<n>`, `objet.json`, `ObjetCasse` : 0 résultat dans `mcf/crates` |
+
+### 1.3 Collisions du monde (`mcf_monde`)
+
+| Sujet | Constat | Preuve |
+|---|---|---|
+| Monde | **immuable** après construction, partagé par `Arc<Monde>` | `mcf_monde/src/vehicule.rs:18-23` ; `mcf/docs/mcf-monde.md:488-490` |
+| Index | triangles `f64` par bloc puis cellule de 16 m ; sources : terrain, grottes, bâti en bloc, `-col` fixes des bâtiments modélisés | `mcf_monde/src/collisions.rs:1-14`, `:37` |
+| Requêtes | `sol_sous`, `rayon`, `collisions_bloc`, `portes` | `mcf_monde/src/monde.rs:664`, `:683`, `:705`, `:724` |
+| Source `Decor(Id)` | déclarée, **jamais produite** | `mcf_monde/src/collisions.rs:146` (seule autre occurrence : clé de tri `:1840`) |
+| Décor | **aucune collision** : « le décor n'a pas de collision » | `mcf_monde/src/decor.rs:5-9` ; `mcf/docs/mcf-monde.md:612` ; étape b « pas fait » `mcf-monde.md:422` |
+| Vitres | **vitres = murs** (décision de Boss, 2026-12-10) : les primitives en verre d'un bâtiment deviennent des triangles fixes de l'index | `mcf_monde/src/glb.rs:9-13`, `:184` ; test `mcf_monde/src/tests.rs:1712` |
+| Portes | modèle à suivre pour une pièce à état : une boîte orientée par porte, hors de l'index fixe, état tenu par le jeu | `mcf_monde/src/portes.rs:60-71`, `:292` ; `mcf_monde/src/vehicule.rs:57-79` |
+| Lecteur glTF | lecteur maison borné (pas la crate `gltf`), plafonds `LimitesGlb` | `mcf_monde/src/glb.rs:1-26`, `:57-91` |
+| Sol des véhicules | `SolMonde` : terrain et sols par `Monde::rayon`, portes par `plans_contre_boite`. Murs des bâtiments : fournis par le jeu, pas par le moteur | `mcf_monde/src/vehicule.rs:138-176` |
+
+### 1.4 Placement des objets (`mcf_carte`)
+
+| Sujet | Constat | Preuve |
+|---|---|---|
+| Objet posé | `ObjetDecor { modele, position, cap_deg, echelle, decalage_y_m, tangage_deg, roulis_deg, verrou }` | `mcf_carte/src/decor.rs:46-71` |
+| Fichier | `decor/c_<x>_<z>.json`, format `mcfdecor` v1, 500 000 objets au plus, champs inconnus refusés | `mcf_carte/src/decor.rs:1-31`, `:127-136` |
+| Identité | `Id` : 64 bits aléatoires, 16 caractères hexadécimaux, stable à l'édition, unicité vérifiée au chargement | `mcf_carte/src/ids.rs:10-14` ; `mcf/docs/mcf-monde.md:471-484` |
+| Catalogue | `Objet { id, nom, fichier, mots }` : **aucune classe, aucune fiche physique** | `mcf_carte/src/bibliotheque.rs:73-85` |
+| Pose | `Carte::poser_objet(modele, position, cap_deg)` | `mcf_carte/src/carte.rs:2241` |
+| Axe avant | décor : avant du modèle = **+Z** | `mcf_carte/src/decor.rs:53` |
+| Fiche `.objet.json` | **absente du code** (décidée, pas codée) | `objets-dynamiques.md` § 2 |
+| Monde | `Monde::decor()`, `Monde::fichier_decor(modele)` : données pour le rendu seulement | `mcf_monde/src/monde.rs:529`, `:556` |
+
+### 1.5 Réseau (`mcf_network`, `mcf_server`)
+
+| Sujet | Constat | Preuve |
+|---|---|---|
+| État | P0, preuve de concept ; le protocole du moteur est une scène de cubes | `mcf_network/src/lib.rs:3-6` ; `mcf_network/src/protocole.rs:1-52` |
+| Règles | seuls les types enregistrés circulent ; identifiant réseau à nous ; le client envoie des demandes | `mcf_network/src/protocole.rs:3-6` |
+| Canal fiable | `CanalEvenements`, ordonné et fiable | `mcf_network/src/protocole.rs:15-16`, `:40-44` |
+| Pertinence | grille XZ, paliers 32 / 96 / 250 m, périodes 1 / 3 / 6, caché au-delà ; par entité (`PointPertinence`) | `mcf_network/src/pertinence.rs:1-22`, `:54-77` |
+| Quantification | `PositionReseau` (7 octets) | `mcf_network/src/quantification.rs:21` |
+| Manques | pas de prédiction, pas d'interpolation (features de lightyear non activées) | `mcf_network/Cargo.toml:15-16` |
+| Serveur du jeu | hors de ce dépôt (`G:\MCF-Remember-this-life`, protocole du jeu). **Non audité** : zone de Game | `mcf/docs/orchestre.md` (G-28, protocole v10) |
+
+### 1.6 Lumières des lampadaires
+
+| Sujet | Constat | Preuve |
+|---|---|---|
+| `SOCK_LUMIERE` | **absent du code**. Seul `SOCK_LUMIERE_ATTERRISSAGE` existe (hélicoptère) | `mcf_vol/src/rendu.rs:221` |
+| Lampes du décor | table codée en dur dans l'**éditeur** : 6 modèles, positions mesurées sur les `.glb` (les `.glb` n'ont ni lumière ni émissif) | `mcf_editor/src/conception/lampes.rs:1-12`, `:50-102` |
+| Pose | lumières enfants du modèle, `LumiereLocale` + `AllumageDeNuit::Lampadaire`, fondu 80 → 120 m | `mcf_editor/src/conception/lampes.rs:116-188` ; appel `mcf_editor/src/conception/decor.rs:280` ; commit `88905abdd` |
+| Gestion | `LumiereLocale`, `BudgetOmbres` (2 / 4 / 8 ombres), allumage de nuit | `mcf_ambiance/src/lumieres.rs:146-160`, `:214-245`, `:273-282` |
+| Chemin du jeu | `McfBatiPlugin` ne pose **aucune** lampe sur le décor | `mcf_monde/src/rendu/bati.rs:1027-1039` (aucun appel de lampe) |
+
+### 1.7 Rendu par lots et instances
+
+| Sujet | Constat | Preuve |
+|---|---|---|
+| Streaming | `Flux` + `Index`, chunks de 128 m, file triée par distance | `mcf_monde/src/flux.rs:1-17` |
+| Décor du jeu | une scène glTF par objet posé, créée et retirée autour de l'œil ; 32 créations et 1 ms par image au plus ; fin à 600 m | `mcf_monde/src/rendu/bati.rs:953-957`, `:962-1045`, `:1057-1080` ; `mcf_monde/src/rendu/bati.rs:60` |
+| Fusion | par fichier `.glb`, les primitives de même matériau sont **fusionnées** en un maillage. Les instances partagent les maillages : Bevy les regroupe en lots sur le GPU | `mcf_monde/src/rendu/fusion.rs:1-36` |
+| Frontières | nœuds gardés à part : `-col`, extras glTF, ouvrants, `…_LOD<n>`, `PHARE_*`, racine. **`MORCEAU_<n>`, `SOCLE`, `SOCK_*` n'y sont pas** : ils sont fusionnés dans l'objet entier | `mcf_monde/src/rendu/fusion.rs:16-22`, `:447` |
+| Nœuds | `NoeudModele(indice)` sur chaque entité de nœud : une pièce se retrouve par son indice glTF | `mcf_monde/src/rendu/bati.rs:1142-1209` |
+| Lots instanciés | `LotInstances` : végétation lointaine seulement, pas le décor | `mcf_monde/src/rendu/instances.rs:1-19` |
+
+## 2. Chemin d'un lampadaire, de l'éditeur au GPU
+
+1. **Éditeur.** Aroun choisit `street_lamp_single_arm6m` dans la bibliothèque (`mcf_editor/assets/bibliotheque.json`).
+   `Carte::poser_objet` crée un `ObjetDecor` avec un `Id` neuf (`mcf_carte/src/carte.rs:2241`, `ids.rs:31`).
+2. **Disque.** `Ctrl+S` écrit `decor/c_<x>_<z>.json` (`mcf_carte/src/decor.rs:127-150`). Le fichier porte le modèle, la
+   pose et l'`Id`. Il ne porte ni classe, ni masse, ni lumière.
+3. **Monde (client et serveur).** `Monde::ouvrir` lit la carte. Le lampadaire est dans `Monde::decor()`
+   (`mcf_monde/src/monde.rs:529`). Il n'entre pas dans l'index des collisions (`mcf_monde/src/decor.rs:5-9`).
+4. **Serveur.** Aucune entité, aucun collider, aucun état. Un véhicule traverse le lampadaire.
+5. **Client, entité.** `synchroniser` crée une racine quand le chunk entre dans le rayon : `placement_decor` donne la
+   transformation, `ModeleAFusionner` charge le `.glb` (`mcf_monde/src/rendu/bati.rs:1027-1039`, `:121-129`).
+6. **Client, GPU.** La fusion fait un maillage par matériau, partagé par toutes les poses du fichier
+   (`mcf_monde/src/rendu/fusion.rs:8-13`). Bevy dessine ces maillages par lots. `VisibilityRange` coupe l'objet à la
+   fin de sa catégorie.
+7. **Lumière.** Dans l'éditeur seulement : `lampes::poser` ajoute un `SpotLight` enfant
+   (`mcf_editor/src/conception/lampes.rs:121`). Dans le chemin du jeu : aucune lumière.
+
+Qui possède quoi aujourd'hui :
+
+| Donnée | Propriétaire |
+|---|---|
+| Transformation | la carte (`ObjetDecor`), recopiée par `placement_decor` côté client |
+| Collider | personne |
+| Émission lumineuse | la table de l'éditeur (`lampes.rs`) ; rien dans le jeu |
+| Copie distante | aucune : l'objet disparaît à 600 m, sans proxy |
+
+Coût du quartier intact : **non mesuré** dans ce lot (pas de build). Référence existante : E3
+(`mcf/docs/mesures/2026-12-15-e3-apres.md`).
+
+## 3. Écarts entre le mandat et le dépôt
+
+`objets-dynamiques.md` prime. La colonne « Proposition » dit ce que le lot 1 fait. Les lignes marquées **À TRANCHER**
+attendent la décision de Boss.
+
+| N° | Mandat | Dépôt ou décision | Proposition |
+|---|---|---|---|
+| E1 | Lire les contacts et les impulsions du solveur (Rapier ou équivalent) | Pas de moteur de corps rigides. Seul `ChocVehicule` existe | La rupture part de `ChocVehicule`. Les piétons et les balles : lots suivants |
+| E2 | `AssetId + version`, `ObjectId`, `PartId`, `BondId` | `Id` de carte (64 bits, stable), modèle = identifiant du catalogue, pièces nommées `MORCEAU_<n>` | `ObjectId` = `Id` de la carte (Q-E3). `PartId` = le `n` de `MORCEAU_<n>` (1 à 32). Pas de `BondId` au lot 1 : la seule liaison est l'ancrage `SOCLE` ↔ morceaux |
+| E3 | Définition en graphe (`parts`, `bonds`, `power_path`) | Fiche `<modele>.objet.json` v1 : `classe`, `masse_kg`, `seuil_rupture_ns`, `materiau`, `morceaux`, `reapparition_s`, `degats_vehicule` | Lot 1 : fiche v1 **telle quelle**. Le graphe d'appuis vient au lot 3, dans une version 2 de la fiche, écrite et validée avant le code |
+| E4 | Usure sous le seuil gardée | Q-E14 : un seul choc, pas d'usure cumulée | Q-E14 gardé. Aucun état d'usure |
+| E5 | Mât « plié au pied », flexion limitée puis chute | Fiche v1 : un seul seuil, intact ou cassé | Lot 1 : intact → cassé. État « plié » : **À TRANCHER** (champ facultatif `seuil_pli_ns`, un état de plus à répliquer) |
+| E6 | Vitrine : éclat, fissure, panneau ouvert | Vitres = murs (10/12). `objets-dynamiques.md` ne couvre que le décor posé, pas les pièces d'un bâtiment | **À TRANCHER** : « panneau cassable » d'un bâtiment, sur le modèle des portes (§ 4.4). Lot 1 : deux états sûrs (intact, ouvert). État « fissuré » : visuel, facultatif |
+| E7 | Persistance sur disque, journal, migration | Q-E11 : table du serveur, 20 000 entrées, tout revient au redémarrage (décision d'Aroun, G-35) | Q-E11 gardé. « Persistance » du lot 1 = l'état survit au déchargement du chunk et à la reconnexion. Pas d'écriture sur disque |
+| E8 | Réparation = transaction avec droits, coût, clé d'opération | Q-E8 : `remettre(id)`, le moteur refuse si la place n'est pas libre. Droits et coût : le jeu | Moteur : `remettre(id)` idempotent, contrôle de place libre, génération + 1, événement neutre. Clé d'opération, coût, droits : jeu RTL |
+| E9 | Aucun retour automatique | `reapparition_s` : retour hors de vue | Les deux existent. Le moteur donne `echeance(id)` et `visible_par_un_joueur(id)`. Le jeu décide quand (Q-E9) |
+| E10 | Delta avec révision de base et révision cible | Rien n'existe | Lot 1 : un message porte l'**état complet** de l'objet (≤ 32 octets visés). Règle : (génération, révision) plus grande gagne, le reste est ignoré. Vrais deltas : lot 3 (bâtiments) |
+| E11 | Interpolation des poses des groupes mobiles | Pas d'interpolation dans `mcf_network` | Lot 1 : le serveur envoie les poses des morceaux réveillés ; le client les lisse (150 ms, Q-E6). La pose finale part par le canal fiable |
+| E12 | Lumière : couper direct, émission, halo, volumétrie ; invalider les ombres | `SOCK_LUMIERE` absent. Lampes en table dans l'éditeur | Lot 1 : lumière lue sur `SOCK_LUMIERE`, retirée à la rupture, reposée à la remise. Cache d'ombres de Bevy : **à vérifier** avant de dire qu'il n'y a pas de silhouette fixe |
+| E13 | Vecteurs de mouvement, DLSS, sondes de reflets | Rien de spécifique | Hors du lot 1. Lot 4 |
+| E14 | Navigation, portails de visibilité, pluie, réverbération | Graphe des piétons statique | Hors du lot 1. Événement `CollisionChangee` émis : le jeu ou le lot 3 s'en sert |
+| E15 | Build release pour les mesures | Règle du PC : profil dev seulement, `-j 2` | Mesures en dev, notées « dev ». Mesures release : demande à Boss (créneau ou CI de mise en prod) |
+| E16 | Contrat d'asset : avant −Z (`objets-dynamiques.md` § 2) | Le cap du décor suppose avant = +Z (`mcf_carte/src/decor.rs:53`) | Sans effet sur la rupture (repère local du modèle). À signaler aux modélisateurs : le contrat et le code ne disent pas la même chose |
+| E17 | Lampes des modèles livrés | Les 6 lampadaires de la bibliothèque n'ont ni `SOCK_LUMIERE`, ni `-col`, ni `MORCEAU_<n>` vérifiés | Lot 1 sur des **fixtures générées par le code**. La table de l'éditeur reste. Liste des données à fournir : § 9 |
+
+## 4. Plan du lot 1 — rue de nuit, sur une fixture
+
+But : un lampadaire `cassable` et une vitrine, de bout en bout, sans la carte d'Aroun. Le serveur décide. Deux clients
+voient le même obstacle. Un troisième arrive après le choc et voit le bon état.
+
+### 4.1 Architecture
+
+Nouvelle crate **`mcf_destruction`**, sans rendu par défaut (serveur Linux), feature `rendu` pour le client.
+
+```
+mcf_destruction
+├── fiche       lecture stricte de <modele>.objet.json (v1 de objets-dynamiques.md)
+├── definition  fiche + contrat glTF (-col, MORCEAU_<n>, SOCLE, SOCK_LUMIERE) → boîtes, masses, sockets
+├── etat        EtatObjet, table bornée du serveur, génération et révision, événements neutres
+├── obstacles   décor solide et cassable vu par les véhicules (enveloppe du trait Sol)
+├── corps       corps rigides simples (boîte), chute, sommeil, budget
+├── reseau      messages sérialisables, règles de fusion côté client, file bornée par client
+└── rendu       (feature) pièces masquées ou déplacées, lumière coupée, débris visuels
+```
+
+Dépendances : `mcf_carte` (`Id`), `mcf_monde` (`Monde`, `Obb`, lecteur `glb`), `mcf_vehicule` (`Sol`, `PlanDecor`,
+`ChocVehicule`), `serde`, `serde_json`, `thiserror`. **Aucune crate externe neuve.** `mcf_network` : seulement en
+dépendance de test (lightyear, transport en mémoire).
+
+Principes :
+- **Le monde reste immuable.** L'état cassé est une couche à part (`mcf-monde.md:488-490`).
+- **Au repos, un objet est une donnée**, sans entité (`objets-dynamiques.md` § 3). Une ligne de la table est créée à
+  la première modification.
+- **Une seule publication par pas fixe** : état, collision et fonctions changent ensemble, après le pas des véhicules.
+- **Ordre fixe** : objets triés par `Id`, morceaux par numéro, `BTreeMap` partout, `bevy::math::ops`.
+- **Arrêt par famille** : `ReglagesDestruction { cassables, mobiles, panneaux }`. Une famille coupée se comporte
+  comme `fixe`.
+
+### 4.2 Le véhicule ne s'arrête pas net (changement dans `mcf_vehicule`)
+
+Problème : un `PlanDecor` a une masse infinie. La caisse s'arrête contre le lampadaire, puis l'objet casse au pas
+suivant. C'est le contraire de la règle de ressenti.
+
+Proposition : une méthode de plus sur le trait `Sol`, avec un corps par défaut. Aucun code existant ne casse, le
+jeu compris.
+
+```rust
+/// Impulsion normale (N·s) que l'obstacle `id` peut rendre pendant un pas fixe avant de céder.
+/// Par défaut : infinie (obstacle fixe).
+fn impulsion_max_ns(&self, id: u64) -> f32 { f32::INFINITY }
+```
+
+Le solveur borne la somme des impulsions normales de cet obstacle à cette valeur sur le pas fixe. Au-delà, le
+contact ne pousse plus. Le véhicule perd donc au plus `seuil / masse` : 6 000 N·s contre 1 400 kg = 4,3 m/s. Une
+voiture à 50 km/h repart à environ 34,5 km/h. `ChocVehicule.impulsion_ns` atteint le seuil : c'est le signal de rupture.
+
+Critères : l'empreinte `0x681c4d39dcf556bc` ne change pas (obstacles infinis : même calcul). Les tests existants
+de `mcf_vehicule` restent verts. Changement petit et isolé, signalé dans la PR, relu par Engine.
+
+### 4.3 Lampadaire (classe `cassable`)
+
+1. **Au repos.** `obstacles` ajoute la boîte du `-col` aux plans du décor, avec un identifiant tiré de l'`Id` de la
+   carte, et le seuil de la fiche comme `impulsion_max_ns`.
+2. **Choc.** `ChocVehicule` avec `AutreChoc::Decor(id)` et `impulsion_ns ≥ seuil_rupture_ns` → transition
+   `Intact → Casse`. Un seul choc compte (Q-E14).
+3. **Publication.** La ligne de la table est créée (génération 0, révision 1). Le `-col` entier sort des obstacles.
+   Le `SOCLE` reste. Chaque `MORCEAU_<n>` devient un corps libre, avec la vitesse du véhicule au point de contact.
+4. **Événements neutres.** `ObjetCasse { id, tick, impulsion_ns, cause, position }` (Q-E7),
+   `CollisionChangee { id, boite_avant, boite_apres }`, `FonctionCoupee { id, fonction: Lumiere }`.
+5. **Chute.** Le corps libre tombe (boîte, gravité, contact au sol par `Sol::lancer` sur ses 8 coins, frottement).
+   Sommeil après 2 s immobile. La pose finale va dans la table.
+6. **Obstacle au sol.** Un morceau endormi est un obstacle pour les véhicules, avec une impulsion maximale bornée
+   par sa masse. Le véhicule le pousse et ne s'arrête pas net (Q-E15).
+7. **Remise.** `remettre(id)` : place libre vérifiée, morceaux retirés, génération + 1, ligne supprimée, événement
+   `ObjetRemis`. Un message d'une ancienne génération est ignoré.
+
+Budget (Q-E12) : 64 corps réveillés par joueur, 1 024 pour le serveur. Un objet n'est jamais figé en l'air.
+
+### 4.4 Vitrine (proposition E6, à trancher)
+
+Une vitrine est une pièce d'un **bâtiment**, pas un objet posé. Proposition, sur le modèle des portes :
+
+- Un nœud du `.glb` devient un **panneau cassable** s'il porte des extras `mcf_cassable` (matériau `verre`,
+  `seuil_rupture_ns`). Aucun modèle livré n'en a : aucune régression pour le jeu.
+- `mcf_monde` sort ce panneau de l'index fixe et le liste dans `Monde::panneaux()` : une boîte orientée par panneau,
+  identité = (`Id` du bâtiment, indice du nœud). Plafond comme pour les portes.
+- Sans les extras, la règle « vitres = murs » reste entière.
+- États du lot 1 : `Intact` (solide), `Ouvert` (pas de collision). `Fissure` : visuel seulement, facultatif.
+- Le cadre et les panneaux voisins gardent leur `-col` fixe.
+- Passage du joueur : la couche donne `panneaux_solides_dans(boite)` et un `rayon` qui compose le monde et la
+  couche. Test : une capsule de piéton passe par le panneau ouvert, pas par le voisin.
+
+Ce point touche `mcf_monde` (`glb.rs`, `collisions.rs`) et le contrat d'asset. Il demande l'accord de Boss, et
+l'avis d'Engine et de Game. Sans accord, le lot 1 livre le lampadaire seul et la vitrine suit.
+
+### 4.5 Réseau
+
+Le moteur donne les types, les règles et les tests. Le branchement dans le protocole du jeu est une tâche de Game.
+
+```text
+EtatObjetReseau = id (u64), generation (u16), revision (u16), etat (u8),
+                  morceaux_detaches (u32), poses_finales (une par morceau endormi, quantifiées)
+PoseMorceau     = id, generation, morceau (u8), tick, position quantifiée, rotation quantifiée
+EffetChoc       = id, generation, tick, point local, normale, materiau, graine   (perdable)
+```
+
+- `EtatObjetReseau` : canal fiable. `PoseMorceau` : séquencé, remplaçable. `EffetChoc` : non fiable.
+- Règle du client : (génération, révision) plus grande gagne. Doublon et ancien message : ignorés.
+- **Entrée dans une zone** : le serveur envoie l'état des objets modifiés des chunks entrants, avant les poses.
+- **Joueur tardif** : il reçoit l'état, pas l'`EffetChoc`. Il ne rejoue ni le son ni les éclats.
+- Le client n'envoie rien pour la destruction. Il n'existe aucun message « j'ai cassé ».
+- Prédiction (Q-E6) : le client conducteur voit son choc sans délai par le même code. Hors du lot 1 si le temps
+  manque ; noté dans la PR.
+
+### 4.6 Rendu (feature `rendu`)
+
+- `fusion.rs` : `MORCEAU_<n>`, `SOCLE` et `SOCK_*` deviennent des frontières (petit changement dans `mcf_monde`).
+- Rupture : l'entité du nœud `MORCEAU_<n>` de l'instance posée suit la pose reçue. C'est la **même entité** : la
+  pièce intacte et la pièce cassée ne sont jamais affichées ensemble.
+- Lumière : posée sur `SOCK_LUMIERE`. Elle suit le morceau. À `FonctionCoupee`, l'entité de lumière est retirée.
+  `mcf_ambiance` n'est pas modifié.
+- Vitrine ouverte : nœud du panneau masqué. Éclats : particules du client, bornées, sans collision.
+- Chunk rechargé : l'état reçu est appliqué **avant** que le modèle soit visible. Pas de retour à l'intact.
+- Démo `demo_destruction` : rue de nuit, un lampadaire, une vitrine, une voiture, entrées rejouables, `--mesure`.
+
+### 4.7 Étapes (un commit chacune)
+
+| N° | Étape | Preuve | Build |
+|---|---|---|---|
+| 1 | Crate `mcf_destruction`, `fiche` (v1), `cargo deny` | tests de validation et de fichiers piégés | léger |
+| 2 | `definition` : contrat glTF lu par `mcf_monde::glb`, fixture `.glb` générée par le code | fiche et modèle incohérents refusés avec message (modèle, pièce) | moyen (`mcf_monde`) |
+| 3 | `etat` : table bornée, génération, révision, événements, `remettre` | tests de la table, des bornes, de l'ordre | léger |
+| 4 | `mcf_vehicule` : `impulsion_max_ns` | empreinte inchangée ; 1 400 kg à 50 km/h contre 6 000 N·s : vitesse après choc mesurée | léger |
+| 5 | `obstacles` + rupture du lampadaire | la voiture ne s'arrête pas ; le `-col` sort au même pas ; pas de double collider | léger |
+| 6 | `corps` : chute, sommeil, budget, morceau poussé | 600 pas deux fois : états identiques bit à bit ; aucun corps éveillé au repos | léger |
+| 7 | `reseau` : types, règles, file bornée | 2 clients + reconnexion + joueur tardif en mémoire ; octets par message mesurés | moyen (lightyear) |
+| 8 | Vitrine (si E6 accordé) | capsule : passe par l'ouvert, bloquée par l'intact | moyen (`mcf_monde`) |
+| 9 | `rendu` + `demo_destruction` | captures réelles (skill `mcf-essai-ecran`), coût CPU et GPU avant / après | **lourd** (rendu Bevy) : créneau de Boss |
+| 10 | Mesures brutes, mise à jour de ce document et de `objets-dynamiques.md`, PR | commandes de reproduction, résultats, limites | — |
+
+Les étapes 1 à 7 n'ont pas besoin du rendu. L'étape 9 demande le seul build lourd.
+
+Hors du lot 1 : poubelle et banc (`mobile`), carrosserie, piéton qui pousse, balles, navigation, sauvegarde sur
+disque, graphe d'appuis, DLSS, essais à 20 clients et plus, assets finaux.
+
+## 5. Modèle de permissions
+
+Extension du § 5 de `objets-dynamiques.md`.
+
+| Acteur | Casser | Remettre | Voir |
+|---|---|---|---|
+| Joueur (client) | seulement par la physique simulée par le serveur (son véhicule). Il envoie des commandes de conduite, jamais un état | non | l'état des objets modifiés de sa zone d'intérêt ; rien au-delà |
+| Serveur (moteur) | décide la rupture, la pose, le sommeil | applique `remettre(id)` et refuse si la place est occupée | tout |
+| Jeu RTL (module serveur) | peut demander `casser(id, cause)` (scénario, explosion) dans les règles du moteur | décide **qui** a le droit et **quand** (métier, mairie, délai). Coût, assurance, amende : jeu | lit l'état et reçoit les événements neutres |
+| Script Luau (plus tard) | par l'API du jeu seulement, bornée | par l'API du jeu seulement | lecture bornée |
+| Carte, mod, asset | déclare classe et fiche, validées. Aucun code | — | — |
+| Éditeur | mode essai local (« percuter »), jamais écrit dans la carte | réinitialise l'essai | tout, en local |
+| Administrateur du serveur | par la console du jeu, action journalisée | par la console du jeu, action journalisée | tout |
+
+Isolation : la table de destruction ne contient aucune donnée de joueur. `cause` est un identifiant réseau d'entité.
+Le lien avec un compte est fait par le jeu. Un client ne reçoit jamais l'état d'un objet hors de sa zone.
+
+## 6. Menaces et parades
+
+| N° | Menace | Parade | Test prévu |
+|---|---|---|---|
+| M1 | Fiche `.objet.json` piégée : valeurs énormes, NaN, champ inconnu, clé en double, fichier géant | taille bornée avant lecture, champs inconnus refusés, bornes de `objets-dynamiques.md` § 2, refus du fichier entier avec message (modèle, champ) | étape 1 |
+| M2 | Modèle piégé : 10 000 `MORCEAU_<n>`, numéros en double, `-col` énorme, `-col` non convexe, socket dupliqué, morceau listé mais absent | lecteur borné existant (`LimitesGlb`), 32 morceaux au plus, 64 sommets par `-col`, noms uniques, cohérence fiche ↔ modèle ; sinon l'objet est `fixe` avec avertissement (Q-E1) | étape 2 |
+| M3 | Graphe piégé (lot 3) : cycles, liaisons orphelines, graphe énorme | hors du lot 1. Règle écrite dès maintenant : nœuds et liaisons bornés, identifiants uniques, parcours itératif avec marquage, jamais récursif | lot 3 |
+| M4 | Cascade sans fin : un morceau en casse un autre, en boucle | lot 1 : seul un véhicule casse. Un morceau ne casse rien. Une rupture par objet et par génération. Plafond de ruptures par pas (16), le reste attend le pas suivant, file bornée | étape 5 |
+| M5 | Inondation de deltas : un joueur casse 500 objets pour saturer le réseau | état complet et compact par objet ; au plus N états par client et par tick ; file par client bornée et fusionnée par `Id` (le dernier état remplace) ; les poses passent après les états et sont remplaçables | étape 7 |
+| M6 | Saturation du serveur : casses en série | budget de corps réveillés (64 par joueur, 1 024 au total), table de 20 000 lignes (les plus anciennes reviennent à l'état de la carte), journal des casses en série, compteur par joueur donné au jeu | étapes 3, 6 |
+| M7 | Client qui ment sur un choc | aucun message de destruction du client vers le serveur. Le serveur simule le véhicule depuis les commandes bornées | étape 7 (le protocole n'a pas ce message) |
+| M8 | Client modifié qui affiche l'objet intact ou retiré | sans effet sur le serveur. L'obstacle est jugé par le serveur : le tricheur ne traverse pas | — |
+| M9 | Paquet rejoué ou ancien | (génération, révision) : plus petit ou égal = ignoré | étape 7 |
+| M10 | Remise dans un joueur ou un véhicule | contrôle de recouvrement avant `remettre`. Refus avec code d'erreur (Q-E8, Q-E9) | étape 3 |
+| M11 | Remise demandée deux fois | `remettre` est idempotent : objet déjà intact = succès sans effet, génération inchangée | étape 3 |
+| M12 | Valeurs non finies venues d'un choc | impulsion non finie ou négative ignorée et comptée ; corps libre non fini endormi à sa dernière pose valide | étapes 5, 6 |
+| M13 | Énergie créée par des colliders qui se recouvrent | les morceaux naissent à leur pose dans l'objet entier, avec la vitesse du parent ; le `-col` entier sort au même pas ; sortie d'enfoncement par pseudo-vitesse plafonnée (règle de `mcf_vehicule`) | étape 6 |
+| M14 | Fuite d'information : voir l'état d'un quartier lointain | envoi par zone d'intérêt seulement (200 m pour le décor, Q-E4) | étape 7 |
+| M15 | Divergence client / serveur des définitions | les deux lisent la même fiche et le même modèle ; empreinte du contenu (`Monde::empreinte_contenu`) à étendre aux fiches | à écrire au lot 1, étape 2 |
+| M16 | Débordement de `generation` (u16) | 65 535 remises d'un même objet par session ; au-delà, la génération reste au maximum et la remise est refusée avec journal. Tout revient au redémarrage | étape 3 |
+
+## 7. Points à trancher par Boss
+
+1. **E6 — vitrine.** Accord pour le « panneau cassable » (extras `mcf_cassable`, `Monde::panneaux()`) ? Il touche
+   `mcf_monde` et le contrat d'asset.
+2. **E5 — mât plié.** Lot 1 sans l'état « plié » (proposé), ou avec un champ facultatif `seuil_pli_ns` ?
+3. **§ 4.2 — `mcf_vehicule`.** Accord pour `Sol::impulsion_max_ns` (méthode par défaut, empreinte inchangée) ? Zone
+   d'Engine.
+4. **§ 4.6 — `fusion.rs`.** Accord pour ajouter `MORCEAU_<n>`, `SOCLE`, `SOCK_*` aux frontières ? Zone d'Engine (E3).
+5. **E10 — réseau.** État complet par objet au lot 1, vrais deltas au lot 3 : d'accord ?
+6. **Lumière de la fiche.** Les paramètres de lampe (flux, portée, angle, couleur) ne sont pas dans la fiche v1.
+   Proposition : champ facultatif `lumiere` dans la fiche, sinon valeurs par défaut.
+7. **Disque I:** 3,7 Go libres le 2026-12-19 (seuil de la consigne : 5 Go). À régler avant le premier build.
+
+## 8. Budgets à mesurer
+
+Rien n'est mesuré dans ce lot. Les cibles sont des hypothèses de départ, à confirmer ou à corriger par la mesure.
+
+| Mesure | Cible de départ | Où | État |
+|---|---|---|---|
+| Destruction hors solveur, par pas fixe du serveur | ≤ 10 % du pas (3,33 ms à 30 Hz, mandat § 11) | banc sans rendu | non mesuré |
+| Obstacles du décor, par véhicule et par pas | ≤ 10 µs (même cible que `vehicule-collisions.md` § 6) | banc sans rendu | non mesuré |
+| Corps libre réveillé, par pas | à établir (64 et 1 024 corps) | banc sans rendu | non mesuré |
+| 10 000 objets intacts au repos | 0 corps éveillé, 0 ligne de table, 0 octet réseau | test | non mesuré |
+| 1, 10, 50 ruptures en une seconde | files bornées, retour au repos | test + banc | non mesuré |
+| Octets par `EtatObjetReseau` | ≤ 32 octets (lampadaire à un morceau) | test (postcard) | non mesuré |
+| Octets par seconde et par client, 20 morceaux réveillés | à établir (mandat : 9 600 octets/s en hypothèse) | test | non mesuré |
+| Mémoire par ligne de table | à établir (× 20 000) | test | non mesuré |
+| Coût GPU des effets de casse, rue de nuit | ≤ 1 ms (mandat § 11) | `demo_destruction --mesure` | non mesuré |
+| Quartier intact, avant / après le lot 1 | pas de hausse mesurable | `demo_destruction --mesure` | non mesuré |
+| Empreinte Linux de la physique | égale à celle de Windows | CI de mise en prod | non mesuré (déjà ouvert pour `mcf_vehicule`) |
+| 100 cycles casse, sortie de zone, retour, remise | aucune croissance (corps, lumières, lignes) | test | non mesuré |
+
+Limites connues des mesures : profil dev seulement sur ce PC ; pas de serveur Linux ; pas de client « modeste » ; un
+seul passage tant que le PC est partagé. Chaque chiffre publié dira son profil et son nombre de passages.
+
+## 9. Données à fournir par les modélisateurs (après le lot 1)
+
+Pour chaque objet `cassable` de la bibliothèque (`objets-dynamiques.md` § 2) :
+- origine au pied ; `<nom>-col` convexe (≤ 64 sommets) ;
+- `SOCLE` (ce qui reste au sol) et `MORCEAU_<n>` avec leur `MORCEAU_<n>-col`, à leur place dans l'objet entier ;
+- faces de coupe fermées (pas de trou visible au pied du mât ni sur le socle) ;
+- `SOCK_LUMIERE` sous le morceau qui porte la lampe ;
+- fiche `<modele>.objet.json`.
+
+Pour une vitrine (si E6 est accordé) : un nœud par panneau, extras `mcf_cassable`, cadre à part avec son `-col`.
+
+Les 6 lampadaires actuels de la bibliothèque ne suivent pas ce contrat (constat de `lampes.rs:1-12` : ni lumière,
+ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
+
+## 10. Ce qui est fait, exécuté, mesuré, théorique
+
+| Niveau | Contenu |
+|---|---|
+| Fait | cartographie par lecture du code, chemin du lampadaire, écarts, plan, permissions, menaces |
+| Exécuté | rien (aucun build, aucun test) |
+| Mesuré | rien |
+| Théorique | tout le § 4 (architecture, calcul des 34,5 km/h, tailles de message), toutes les cibles du § 8 |
+| Non audité | dépôt du jeu (serveur réel, contrôleur du piéton, protocole), contenu des `.glb` de la bibliothèque, cache d'ombres de Bevy 0.20.1 |
