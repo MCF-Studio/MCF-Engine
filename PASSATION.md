@@ -4,6 +4,15 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
+## 2026-12-19 (6 h 05) — CONSIGNE EN COURS : C-2026-12-19-E9 (eau trop claire la nuit, lune absente en été) (À LIRE EN PREMIER)
+
+- E8 acceptée par Boss. E9 : retours d'Aroun du 18/12 sur l'éditeur (capture
+  `I:\Aa_MCF_Studio\assets\screen-debug\water_night.png`). (1) L'eau suit la lumière de la scène la nuit : luminance
+  de l'eau midi / crépuscule / minuit, avant et après. (2) Lune selon la date (phase, déclinaison, lever), latitude
+  de la carte ; test à 4 dates (solstices, équinoxes) contre une table de référence, 2° max. Étape 0 : historique
+  depuis le 18/12, déjà corrigé ? Critère : tests, mesures avant / après, captures de nuit (eau, lune en été), commit.
+- Aussi : clippy puis commit de `journal_textures` au premier créneau.
+
 ## 2026-12-19 (6 h) — C-2026-12-19-E8 FAIT : aucune perte de textures, compte rendu envoyé à Boss (À LIRE EN PREMIER)
 
 - Captures des coffres à 600 / 1 200 / 1 800 / 3 000 images identiques à l'octet près, et identiques à la capture
