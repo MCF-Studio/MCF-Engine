@@ -44,6 +44,8 @@ pub struct Bilan {
     pub verrouilles: usize,
     /// Bâtiments modélisés dont la jupe est coupée : trop hauts sur ce relief.
     pub coupees: usize,
+    /// Bâtiments modélisés dont le dessus du socle est incomplet (empreinte dégénérée, E6 point 4).
+    pub dessus_incomplets: usize,
     /// Bâtiments modélisés dont un escalier est coupé à [`mcf_monde::fondations::MARCHES_MAX`] marches.
     pub escaliers_coupes: usize,
     /// Bâtiments modélisés dont une rampe de garage est coupée à
@@ -196,7 +198,8 @@ pub fn bilan(carte: &mut Carte, ids: &[Id], catalogue: &Catalogue) -> Bilan {
                 |p| d.terrain.hauteur(p),
                 &entailles,
             );
-            bilan.coupees += usize::from(jupe.is_some_and(|j| j.coupee));
+            bilan.coupees += usize::from(jupe.as_ref().is_some_and(|j| j.coupee));
+            bilan.dessus_incomplets += usize::from(jupe.is_some_and(|j| j.dessus_incomplet));
             bilan.escaliers_coupes += usize::from(e.is_some_and(|e| e.maillage.coupee));
             bilan.rampes_coupees += usize::from(r.as_ref().is_some_and(|r| r.coupees() > 0));
             bilan.rampes_amont += usize::from(r.is_some_and(|r| r.non_creusees() > 0));
@@ -310,6 +313,19 @@ pub fn inspecteur(ui: &mut egui::Ui, projet: &mut Projet, ids: &[Id], catalogue:
         };
         ui.label(egui::RichText::new(texte).color(theme::couleur::ATTENTION))
             .on_hover_text("Descendre le bâtiment, le déplacer, ou aplanir le relief sous lui.");
+    }
+    if b.dessus_incomplets > 0 {
+        let texte = if ids.len() == 1 {
+            "⚠ Dessus de la fondation incomplet : empreinte dégénérée (le terrain se voit sous le béton)."
+                .to_owned()
+        } else {
+            format!(
+                "⚠ {} bâtiment(s) avec un dessus de fondation incomplet (empreinte dégénérée).",
+                b.dessus_incomplets
+            )
+        };
+        ui.label(egui::RichText::new(texte).color(theme::couleur::ATTENTION))
+            .on_hover_text("Redessiner l'empreinte (arêtes qui se croisent ou presque nulles).");
     }
     if b.escaliers_coupes > 0 {
         let max = mcf_monde::fondations::MARCHES_MAX;

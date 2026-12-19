@@ -107,6 +107,10 @@ fn regles_editeur(
         let f = super::fondations::bilan(carte, &[id], catalogue);
         for (n, texte) in [
             (f.coupees, "trop haut sur ce relief (jupe coupée)"),
+            (
+                f.dessus_incomplets,
+                "dessus de fondation incomplet (empreinte dégénérée)",
+            ),
             (f.escaliers_coupes, "escalier coupé"),
             (f.rampes_coupees, "rampe de garage coupée"),
             (f.rampes_amont, "garage côté amont sans couloir creusé"),

@@ -44,9 +44,6 @@ const HAUTEUR_NEGLIGEABLE_M: f64 = 1e-3;
 /// Profondeur du dessus du socle sous la dalle (m) : le sol du modèle posé à `y0` reste devant (aucun scintillement
 /// entre deux faces au même niveau) ; la marche de 2 cm au bord ne se voit pas.
 pub const DESSUS_SOUS_DALLE_M: f64 = 0.02;
-/// Sommets au plus d'une empreinte qui reçoit un dessus ([`socle`]) : la triangulation par oreilles coûte n³ dans
-/// le pire cas (borne contre une carte piégée). Au-delà : aucun dessus.
-pub const SOMMETS_DESSUS_MAX: usize = 256;
 
 /// Jupe d'un bâtiment : murs verticaux en béton, de la dalle jusque sous le terrain, le long de l'empreinte.
 /// Un maillage (sommets séparés par face pour des normales nettes), coordonnées en mètres.
@@ -62,6 +59,9 @@ pub struct Jupe {
     pub indices: Vec<u32>,
     /// Jupe coupée à [`HAUTEUR_JUPE_MAX_M`] quelque part : « bâtiment trop haut sur ce relief ».
     pub coupee: bool,
+    /// Dessus du socle incomplet ([`socle`]) : empreinte dégénérée que la triangulation n'a pas couverte en entier
+    /// (signalé dans l'inspecteur et le contrôle de la carte, jamais un trou silencieux).
+    pub dessus_incomplet: bool,
 }
 
 impl Jupe {
@@ -73,13 +73,13 @@ impl Jupe {
     /// Ajoute le dessus du socle (E6 point 4) : face horizontale pleine à `y0 −` [`DESSUS_SOUS_DALLE_M`], sous
     /// l'empreinte `empreinte` décalée de [`DEBORD_JUPE_M`] (même contour que la jupe et que le haut du talus),
     /// normale vers le haut. Sans elle, une empreinte plus large que les murs du modèle (débord du toit) laissait
-    /// voir le terrain entre le bord du béton et le mur. Rien si l'empreinte a plus de [`SOMMETS_DESSUS_MAX`]
-    /// sommets ou ne se décale pas.
+    /// voir le terrain entre le bord du béton et le mur. Aucune borne de plus que celles de la jupe et du talus
+    /// (moins de 2 048 sommets) : triangulation mesurée à 22 ms au pire cas essayé (spirale de 2 046 sommets, profil
+    /// dev), 4 à 5 ms pour un peigne ou un cercle. Triangulation incomplète (empreinte dégénérée, contour non
+    /// décalable) : [`Jupe::dessus_incomplet`].
     fn dessus(&mut self, empreinte: &[P2], y0: f64) {
-        if empreinte.len() > SOMMETS_DESSUS_MAX {
-            return;
-        }
         let Some(contour) = decaler(empreinte, DEBORD_JUPE_M) else {
+            self.dessus_incomplet = true;
             return;
         };
         let y = y0 - DESSUS_SOUS_DALLE_M;
@@ -90,7 +90,15 @@ impl Jupe {
             self.uv.push([p[0] as f32, p[1] as f32]);
         }
         // `trianguler` rend des triangles d'aire positive dans (x, z) : à l'envers vus de +Y, donc retournés.
-        for [a, b, c] in polygone::trianguler(&contour) {
+        let triangles = polygone::trianguler(&contour);
+        // Couverture jugée par l'aire (un sommet plat sauté par la triangulation ne retire aucune surface).
+        let couverte: f64 = triangles
+            .iter()
+            .map(|t| polygone::aire(&t.map(|k| contour[k])))
+            .sum();
+        let aire = polygone::aire(&contour);
+        self.dessus_incomplet |= (couverte - aire).abs() > 1e-6 * aire.max(1.0);
+        for [a, b, c] in triangles {
             self.indices
                 .extend([base + a as u32, base + c as u32, base + b as u32]);
         }
@@ -2907,17 +2915,21 @@ mod tests {
             }
             assert_eq!(vus, l.len() - 2, "un triangle par oreille");
             assert!((aire - attendu).abs() < 1e-3, "aire {aire} ≠ {attendu}");
+            assert!(!s.dessus_incomplet);
         }
-        // Empreinte au-delà de la borne : aucun dessus, socle quand même.
-        let grand: Vec<P2> = (0..SOMMETS_DESSUS_MAX + 1)
+        // Grande empreinte (2 000 sommets, sous la borne de la jupe) : dessus complet aussi.
+        let n = 2000;
+        let grand: Vec<P2> = (0..n)
             .map(|k| {
-                let a = k as f64 / (SOMMETS_DESSUS_MAX + 1) as f64 * std::f64::consts::TAU;
-                [10.0 + 8.0 * a.cos(), 10.0 + 8.0 * a.sin()]
+                let a = k as f64 / n as f64 * std::f64::consts::TAU;
+                [10.0 + 80.0 * a.cos(), 10.0 + 80.0 * a.sin()]
             })
             .collect();
+        let s = socle(&grand, y0, Some(&Fondation::JUPE), pente, &[]).expect("socle");
+        assert!(!s.dessus_incomplet);
         assert_eq!(
-            socle(&grand, y0, Some(&Fondation::JUPE), pente, &[]),
-            jupe(&grand, y0, pente)
+            s.triangles(),
+            jupe(&grand, y0, pente).expect("jupe").triangles() + n - 2
         );
     }
 }

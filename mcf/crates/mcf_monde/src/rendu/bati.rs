@@ -1487,6 +1487,7 @@ mod tests {
             uv: vec![[0.0, 0.0], [1.0, 0.0], [0.0, -1.0]],
             indices: vec![0, 1, 2],
             coupee: false,
+            dessus_incomplet: false,
         };
         let mut t = TamponBloc::default();
         t.jupe(&talus);
