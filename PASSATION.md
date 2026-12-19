@@ -4,6 +4,13 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
+## 2026-12-19 (6 h 45) — EN COURS : suite de E9 (Boss) : exe de l'éditeur d'Aroun, puis 3 propositions « ambiance » (À LIRE EN PREMIER)
+
+- E9 acceptée. (1) Exe de l'éditeur d'Aroun sur main ≥ c053d70ef, § 6 du skill chef (worktree G:\MCF-Engine-exe,
+  release -j 4, LTO off, sauvegarde datée, SHA-256, vérifier qu'Aroun ne l'a pas ouvert juste avant). Prévenir Fable
+  avant / après. Donner le commit exact à Boss (Game l'épingle). (2) Proposer 3 améliorations de la ville de nuit
+  (effet visible, coût mesurable), mcf_ambiance seulement ; Boss choisit avant le code.
+
 ## 2026-12-19 (6 h 40) — C-2026-12-19-E9 FAIT, compte rendu envoyé à Boss (À LIRE EN PREMIER)
 
 - (2) Lune du vrai ciel : 0458354cc. `ReglagesCycle::annee_reelle` (défaut 2026), module `cycle::lune`, 0,044° contre
