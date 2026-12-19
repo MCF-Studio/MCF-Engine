@@ -1,8 +1,23 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-19 5 h 40)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-19 10 h 10)
 
 > **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
+
+## 2026-12-19 (10 h 10) — E10 ÉTAPE 2 FAITE (LUEUR DE LA VILLE), RETOUR DE BOSS ATTENDU (À LIRE EN PREMIER)
+
+- Commits poussés : e1d5ef5cd (module pur `mcf_ambiance::lueur`), 709fc2497 (rendu + `mcf_monde::rendu::lueur` /
+  `McfLueurPlugin` pour le jeu + éditeur `conception/lueur.rs`), dfa0d88f9 (faces avant, éclat 1,2, mesures).
+  Détail et tableau GPU : `mcf/docs/ambiance.md` § « Étape 5, partie 2 ». Compte rendu envoyé à Boss.
+- Preuves : 148 tests mcf_ambiance + 1 mcf_monde ; clippy vert (3 crates) ; planche
+  `I:\cargo-cibles\essai-e10\planche-e10-lueur.png` ; passe transparente 0,09 → 0,11 ms.
+- À juger par Boss : voile assez fort vu d'en haut (900 m) ; limite gauche qui suit encore un peu la côte.
+  Réglage sans build : `lancer-e10.ps1 -Eclat x` (`MCF_LUEUR_ECLAT`), `-Lueur 0` pour l'image « avant ».
+- Prochaine action : selon le retour de Boss (réglage de l'éclat, ou étape 2b nuages éclairés) ; puis, avant
+  l'étape 3, un seul matériau étendu vitre + météo (demande de Boss).
+- Relire `mcf_destruction/src/reseau.rs` de Fable après son prochain commit (il enverra l'id).
+- **Ordre du créneau (écart de Boss, 19/12 9 h 30)** : mon build → mon exe d'essai → fermeture de l'exe → SEULEMENT
+  ALORS « fini » à Fable. Un exe d'essai (éditeur ≈ 4,8 Go) compte comme un build lourd.
 
 ## 2026-12-19 (8 h 30) — E10 ÉTAPE 2 : SPEC ÉCRITE, CODE À FAIRE (À LIRE EN PREMIER)
 
