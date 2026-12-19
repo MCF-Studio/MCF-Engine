@@ -1,8 +1,29 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-19, main ed5d27ac8)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-19, main 40ae9368d)
 
 > **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
+
+## 2026-12-19 (nuit) — E6 points 4, 5, 6 FAITS ; reste nouvel exe, puis E7, puis E4 (À LIRE EN PREMIER)
+
+- **Point 4, c15e099dc + 40ae9368d** : `fondations::socle` ferme jupe et talus par un dessus plein (`Jupe::dessus`,
+  y0 − 2 cm, contour décalé de `DEBORD_JUPE_M`) : l'empreinte d'un modèle dépasse ses murs (débord du toit), le
+  terrain se voyait. Explique « jupe et talus inversés » d'E5 (socle ouvert, face intérieure retirée). Pas de borne
+  de plus (exigence de Boss : pas de trou silencieux ; mesuré 22 ms au pire cas, spirale de 2 046 sommets) ;
+  `Jupe::dessus_incomplet` (aire) → inspecteur + Contrôle. Carte d'Aroun : 76 bâtiments, 4 fondés, 4 sommets au plus.
+  Accepté par Boss (réserve de borne traitée dans 40ae9368d, compte rendu envoyé).
+- **Point 5, a83d455f0** : `Carte::renommer` (nom_sur, une étape d'historique, révision du manifeste inchangée,
+  dossier inchangé) + champ « Nom » / bouton « Renommer la carte » (panneau Cadre, section Carte).
+- **Point 6, 38d53a59f** : `conception/discord.rs`, IPC de Discord écrit ici (pas la crate : `uuid` 0.8 en doublon),
+  fil à part, 15 s entre deux tentatives ; case « Discord » dans les options d'affichage (affichage.txt, 5e valeur).
+  **`ID_APPLICATION = None`** : demandé à Boss (Aroun doit créer l'application « MCF Engine » sur le portail
+  Discord). Avec l'ID : mettre la constante, essai réel (Discord ouvert), commit. `serde_json` non optionnel dans
+  l'éditeur. Feature `remote` réparée (Selection::Plante).
+- **Commit à épingler pour le jeu (donné à Boss)** : 40ae9368d (ou plus récent si l'ID Discord arrive avant l'exe).
+- **Reste** : nouvel exe d'Aroun (éditeur fermé, créneau de Boss, skill chef § 6 : staging, SHA-256, ancien gardé),
+  captures des points 2, 3, 4 avec cet exe ; puis C-2026-12-19-E7 (pneu, voir bloc plus bas) ; puis E4.
+- **Faute du 19/12 01 h 54** : `Get-Process` et build dans la même commande → build lancé pendant celui d'une autre
+  session (signalé à Boss). Règle : contrôle seul dans une commande, build seulement après avoir lu 0.
 
 ## 2026-12-19 (suite) — E6 point 3 FAIT (ed5d27ac8), point 4 à faire (À LIRE EN PREMIER)
 
