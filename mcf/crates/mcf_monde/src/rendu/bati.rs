@@ -499,6 +499,10 @@ impl Plugin for McfBatiPlugin {
         if !app.is_plugin_added::<McfFusionPlugin>() {
             app.add_plugins(McfFusionPlugin);
         }
+        // Lueur de la ville au-dessus des quartiers (E10, étape 2) : zones tirées du bâti de `MondeCharge`.
+        if !app.is_plugin_added::<super::McfLueurPlugin>() {
+            app.add_plugins(super::McfLueurPlugin);
+        }
         app.init_resource::<ReglagesBati>()
             .init_resource::<BatiJeu>()
             .add_systems(

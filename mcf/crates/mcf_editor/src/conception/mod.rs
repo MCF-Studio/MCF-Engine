@@ -30,6 +30,7 @@ mod fondations;
 mod gizmo;
 mod heure;
 mod lampes;
+mod lueur;
 mod marqueurs;
 mod mesure;
 #[cfg(feature = "mesures")]
@@ -785,6 +786,8 @@ pub fn installer(app: &mut App, dossier: Option<PathBuf>, distant: Option<Option
     ))
     .add_plugins((nature::NaturePlugin, nature_flux::NatureFluxPlugin))
     .add_plugins(sons::SonsPlugin)
+    // Lueur de la ville au-dessus des quartiers (E10, étape 2).
+    .add_plugins(lueur::LueurPlugin)
     // Discord Rich Presence (E6 point 6), éteint sans identifiant d'application.
     .add_plugins(discord::DiscordPlugin)
     // Mipmaps des textures des modèles posés (bâtiments, décor) : sans elles, moiré au loin (E-41 c, même plugin que

@@ -170,6 +170,8 @@ impl Plugin for McfAmbiancePlugin {
         soleil::construire(app);
         #[cfg(feature = "rendu")]
         fenetres::construire(app);
+        #[cfg(feature = "rendu")]
+        lueur::construire(app);
         #[cfg(not(feature = "rendu"))]
         let _ = app;
     }

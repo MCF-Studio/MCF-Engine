@@ -682,7 +682,7 @@ Correctif : deux refaits de confirmation, 5 s et 20 s après le premier (`minica
 lancement neuf à 0 h 54, trois refaits dans le journal, mini-carte correcte (`essai-e10\r3-minicarte-0h54.png`).
 
 
-### Étape 5, partie 2 : lueur de la ville (C-2026-12-19-E10, étape 2) — spec, pas encore de code
+### Étape 5, partie 2 : lueur de la ville (C-2026-12-19-E10, étape 2) — spec acceptée par Boss, code fait
 
 **But** : halo orangé au-dessus des quartiers éclairés, vu de loin, sur l'horizon et le ciel (pas sur la rue).
 
@@ -705,3 +705,18 @@ lancement neuf à 0 h 54, trois refaits dans le journal, mini-carte correcte (`e
 - **Menaces** : bâti énorme ou faux (NaN, coordonnées folles) → bornes ci-dessus ; trop de zones → plafond 2 048 ;
   aucun code ni chemin venant de la carte.
 - **Étape 2b** (base des nuages éclairée par la ville, `mcf_meteo`) : seulement si la mesure de l'étape 2 est bonne.
+
+**Code (2026-12-19)** : `mcf_ambiance::lueur` (calcul pur + rendu), `lueur.wesl`, `mcf_monde::rendu::lueur`
+(`points_lueur`, `McfLueurPlugin` ajouté par `McfBatiPlugin` : le jeu l'a sans travail), `mcf_editor` `conception/lueur.rs`.
+
+- **Retour de Boss** : (1) lueur aussi dans le jeu → `McfLueurPlugin` (zones refaites quand `MondeCharge` change,
+  `OeilLueur` posé sur la caméra qui porte `OeilNature`) ; (2) borne de dessin → `zones_a_dessiner` : au plus
+  256 zones par image, poids force × rayon / distance, choix refait quand la caméra bouge de 50 m.
+- **Écarts avec la spec** : allumage = moitié éclairage public (plein dès la nuit tombée) + moitié fenêtres
+  (`part_allumee` rapportée à son maximum de 21 h), et pas `part_allumee` seul : à 4 h les rues restent éclairées.
+  De jour, aucune zone n'est montrée (coût nul). Caméra désignée par `OeilLueur` (pas « la caméra active » : le
+  Plan de l'éditeur a un ordre plus grand). Éditeur : couche de la vue 3D seulement (`ReglagesLueur::couches`).
+- **Rendu** : sphère unité (ico 3) mise à l'échelle (rayon, hauteur, rayon), force dans `MeshTag`, un seul
+  matériau partagé (uniforme réécrit quand l'allumage bouge de 0,005). Fragment : corde du rayon de vue dans
+  l'ellipsoïde, 8 échantillons d'une densité nulle au bord et au ras du sol ; effacée sous 0,75 × rayon de la
+  caméra (pleine à 1,5 × rayon). Essai : `MCF_LUEUR=0` (avant), `MCF_LUEUR_ECLAT` (défaut 0,4).

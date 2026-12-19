@@ -136,7 +136,9 @@ fn creer(mut commands: Commands, projet: Res<Projet>) {
     commands.spawn((
         Vue::Perspective,
         // La végétation (`mcf_monde::rendu::nature`) se tire autour de cette caméra.
-        mcf_monde::rendu::OeilNature,
+        // La lueur de la ville choisit aussi ses zones dessinées autour de cette caméra (tuple imbriqué : Bevy
+        // limite un bundle à 15 éléments).
+        (mcf_monde::rendu::OeilNature, mcf_ambiance::lueur::OeilLueur),
         // La pluie, la neige et la carte des abris suivent cette caméra (pas celle du Plan).
         mcf_meteo::CameraMeteo,
         mcf_meteo::gouttes::GouttesObjectif::default(),

@@ -147,6 +147,340 @@ pub fn zones_a_dessiner(zones: &[ZoneLueur], camera: Vec3, max: usize) -> Vec<us
     indices
 }
 
+/// Couleur de la lueur (linéaire) : lampes au sodium vues à travers l'air, ≈ 2 200 K, plus saturée que le corps
+/// noir (même choix que [`crate::fenetres::COULEURS_K`]). Passée au shader en uniforme.
+pub const COULEUR_LUEUR: [f32; 3] = [1.0, 0.42, 0.12];
+
+/// Allumage de la lueur dans [0, 1] à l'`heure` locale avec le soleil à `hauteur_soleil_deg`. Moitié éclairage
+/// public (plein dès la nuit tombée), moitié fenêtres ([`crate::fenetres::part_allumee`], rapportée à son
+/// maximum de 21 h). Nul de jour. Entrée non finie → 0.
+pub fn allumage_lueur(heure: f32, hauteur_soleil_deg: f32) -> f32 {
+    use crate::fenetres::{SOLEIL_JOUR_DEG, SOLEIL_NUIT_DEG, part_allumee};
+    if !heure.is_finite() || !hauteur_soleil_deg.is_finite() {
+        return 0.0;
+    }
+    let obscurite =
+        ((SOLEIL_JOUR_DEG - hauteur_soleil_deg) / (SOLEIL_JOUR_DEG - SOLEIL_NUIT_DEG)).clamp(0.0, 1.0);
+    let fenetres = (part_allumee(heure, hauteur_soleil_deg) / PART_FENETRES_PLEINE).min(1.0);
+    (0.5 * obscurite + 0.5 * fenetres).clamp(0.0, 1.0)
+}
+
+/// Part des fenêtres allumées à 21 h (maximum du profil de [`crate::fenetres::part_allumee`]).
+const PART_FENETRES_PLEINE: f32 = 0.35;
+
+#[cfg(feature = "rendu")]
+pub use rendu::{MateriauLueur, OeilLueur, ReglagesLueur, ZoneLueurPosee, ZonesLueur};
+
+#[cfg(feature = "rendu")]
+pub(crate) use rendu::construire;
+
+#[cfg(feature = "rendu")]
+mod rendu {
+    use super::*;
+    use bevy::asset::{embedded_asset, embedded_path};
+    use bevy::camera::visibility::RenderLayers;
+    use bevy::light::{NotShadowCaster, NotShadowReceiver};
+    use bevy::mesh::{MeshTag, MeshVertexBufferLayoutRef};
+    use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
+    use bevy::prelude::*;
+    use bevy::render::render_resource::{
+        AsBindGroup, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    };
+    use bevy::shader::ShaderRef;
+
+    /// Zones de lueur de la carte, données par l'éditeur ou le jeu ([`zones_depuis_bati`]) au chargement et à
+    /// chaque révision du bâti. Un changement refait les entités (rare : jamais à chaque image).
+    #[derive(Resource, Debug, Clone, Default, PartialEq)]
+    pub struct ZonesLueur {
+        /// Zones, au plus [`ZONES_MAX`] (les suivantes sont ignorées).
+        pub zones: Vec<ZoneLueur>,
+    }
+
+    /// Réglages de la lueur.
+    #[derive(Resource, Debug, Clone, PartialEq)]
+    pub struct ReglagesLueur {
+        /// Luminance d'une zone pleine (multiplie [`COULEUR_LUEUR`]).
+        pub eclat: f32,
+        /// Zones dessinées par image, au plus [`DESSINEES_MAX`].
+        pub dessinees_max: usize,
+        /// Écart minimal d'allumage pour réécrire le matériau.
+        pub pas_allumage: f32,
+        /// Déplacement de la caméra (m) qui refait le choix des zones dessinées.
+        pub pas_camera_m: f32,
+        /// Faux : aucune zone posée (mesure « avant » sur le même exe).
+        pub actif: bool,
+        /// Couches de rendu des zones (éditeur : la couche de la vue 3D seulement, jamais le Plan).
+        pub couches: RenderLayers,
+    }
+
+    impl Default for ReglagesLueur {
+        fn default() -> Self {
+            Self {
+                eclat: 0.4,
+                dessinees_max: DESSINEES_MAX,
+                pas_allumage: 0.005,
+                pas_camera_m: 50.0,
+                actif: true,
+                couches: RenderLayers::default(),
+            }
+        }
+    }
+
+    impl ReglagesLueur {
+        /// Réglages par défaut, puis variables d'essai (PC de développement, mesures) : `MCF_LUEUR=0` coupe la
+        /// lueur ; `MCF_LUEUR_ECLAT` remplace l'éclat (nombre fini dans [0, 100]). Valeur refusée : ignorée.
+        pub fn depuis_env() -> Self {
+            let mut r = Self::default();
+            if std::env::var("MCF_LUEUR").is_ok_and(|v| v.trim() == "0") {
+                r.actif = false;
+            }
+            if let Ok(v) = std::env::var("MCF_LUEUR_ECLAT") {
+                match v.trim().parse::<f32>() {
+                    Ok(e) if e.is_finite() && (0.0..=100.0).contains(&e) => r.eclat = e,
+                    _ => warn!("MCF_LUEUR_ECLAT refusée (nombre fini dans [0, 100] attendu)"),
+                }
+            }
+            r
+        }
+    }
+
+    /// Caméra qui regarde la lueur : le choix des zones dessinées ([`zones_a_dessiner`]) se fait autour d'elle.
+    /// Sans elle, aucune zone n'est dessinée. Une seule par monde (la première trouvée sert).
+    #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct OeilLueur;
+
+    /// Entité d'une zone posée (numéro dans [`ZonesLueur::zones`]).
+    #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct ZoneLueurPosee(pub usize);
+
+    #[derive(Clone, Copy, Debug, PartialEq, ShaderType)]
+    struct UniformesLueur {
+        /// Couleur × éclat × allumage (rgb), inutilisé (a).
+        couleur: Vec4,
+    }
+
+    /// Matériau de la lueur (shader `lueur.wesl`) : additif, non éclairé, faces arrière, sans écriture de
+    /// profondeur.
+    #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+    pub struct MateriauLueur {
+        #[uniform(0)]
+        uniformes: UniformesLueur,
+    }
+
+    impl Material for MateriauLueur {
+        fn vertex_shader() -> ShaderRef {
+            chemin_shader()
+        }
+
+        fn fragment_shader() -> ShaderRef {
+            chemin_shader()
+        }
+
+        fn alpha_mode(&self) -> AlphaMode {
+            // Sortie d'opacité nulle : la couleur s'ajoute à la scène.
+            AlphaMode::Premultiplied
+        }
+
+        fn enable_prepass() -> bool {
+            false
+        }
+
+        fn enable_shadows() -> bool {
+            false
+        }
+
+        fn specialize(
+            _pipeline: &MaterialPipeline,
+            descriptor: &mut RenderPipelineDescriptor,
+            layout: &MeshVertexBufferLayoutRef,
+            _key: MaterialPipelineKey<Self>,
+        ) -> Result<(), SpecializedMeshPipelineError> {
+            descriptor.vertex.buffers = vec![
+                layout
+                    .0
+                    .get_layout(&[Mesh::ATTRIBUTE_POSITION.at_shader_location(0)])?,
+            ];
+            // Faces arrière : la zone reste visible quand la caméra est dedans (le shader l'efface alors).
+            descriptor.primitive.cull_mode = Some(Face::Front);
+            if let Some(profondeur) = descriptor.depth_stencil.as_mut() {
+                profondeur.depth_write_enabled = Some(false);
+            }
+            Ok(())
+        }
+    }
+
+    fn chemin_shader() -> ShaderRef {
+        ShaderRef::Path(
+            bevy::asset::AssetPath::from_path_buf(embedded_path!("lueur.wesl")).with_source("embedded"),
+        )
+    }
+
+    /// Maillage et matériau partagés par toutes les zones, état écrit.
+    #[derive(Resource, Debug)]
+    struct PorteurLueur {
+        maillage: Handle<Mesh>,
+        materiau: Handle<MateriauLueur>,
+        /// Dernier allumage écrit dans le matériau.
+        allumage: f32,
+        /// Position de la caméra au dernier choix des zones dessinées.
+        camera: Option<Vec3>,
+    }
+
+    pub(crate) fn construire(app: &mut App) {
+        embedded_asset!(app, "lueur.wesl");
+        app.add_plugins(MaterialPlugin::<MateriauLueur>::default())
+            .insert_resource(ReglagesLueur::depuis_env())
+            .init_resource::<ZonesLueur>()
+            .init_resource::<crate::cycle::ReglagesCycle>()
+            .add_systems(Startup, preparer)
+            .add_systems(Update, (poser_zones, allumer, choisir_dessinees).chain());
+    }
+
+    fn preparer(
+        mut commandes: Commands,
+        mut maillages: ResMut<Assets<Mesh>>,
+        mut materiaux: ResMut<Assets<MateriauLueur>>,
+    ) {
+        commandes.insert_resource(PorteurLueur {
+            maillage: maillages.add(Sphere::new(1.0).mesh().ico(3).expect("ico(3) valide")),
+            materiau: materiaux.add(MateriauLueur {
+                uniformes: UniformesLueur { couleur: Vec4::ZERO },
+            }),
+            allumage: 0.0,
+            camera: None,
+        });
+    }
+
+    /// Refait les entités quand les zones ou les réglages changent.
+    fn poser_zones(
+        mut commandes: Commands,
+        zones: Res<ZonesLueur>,
+        reglages: Res<ReglagesLueur>,
+        porteur: Option<ResMut<PorteurLueur>>,
+        posees: Query<Entity, With<ZoneLueurPosee>>,
+    ) {
+        let Some(mut porteur) = porteur else {
+            return;
+        };
+        if !zones.is_changed() && !reglages.is_changed() {
+            return;
+        }
+        for e in &posees {
+            commandes.entity(e).despawn();
+        }
+        porteur.camera = None;
+        if !reglages.actif {
+            return;
+        }
+        for (i, z) in zones.zones.iter().take(ZONES_MAX).enumerate() {
+            // Zone déjà bornée par `zones_depuis_bati` ; bornée encore ici (la ressource est publique).
+            if !z.centre.is_finite() || !z.force.is_finite() || !z.rayon.is_finite() || !z.hauteur.is_finite()
+            {
+                continue;
+            }
+            let rayon = z.rayon.clamp(RAYON_BORNES_M.0, RAYON_BORNES_M.1);
+            let hauteur = z.hauteur.clamp(HAUTEUR_M.0, HAUTEUR_M.1);
+            let force = z.force.clamp(0.0, 1.0);
+            commandes.spawn((
+                Name::new("Lueur de la ville"),
+                ZoneLueurPosee(i),
+                Mesh3d(porteur.maillage.clone()),
+                MeshMaterial3d(porteur.materiau.clone()),
+                MeshTag::new((force * 1000.0).round() as u32),
+                Transform::from_translation(z.centre).with_scale(Vec3::new(rayon, hauteur, rayon)),
+                Visibility::Hidden,
+                reglages.couches.clone(),
+                NotShadowCaster,
+                NotShadowReceiver,
+            ));
+        }
+    }
+
+    /// Écrit l'allumage (heure du monde) dans le matériau quand il change assez.
+    fn allumer(
+        heure: Option<Res<crate::cycle::HeureDuMonde>>,
+        cycle: Res<crate::cycle::ReglagesCycle>,
+        reglages: Res<ReglagesLueur>,
+        porteur: Option<ResMut<PorteurLueur>>,
+        mut materiaux: ResMut<Assets<MateriauLueur>>,
+    ) {
+        let Some(mut porteur) = porteur else {
+            return;
+        };
+        // Sans heure du monde : scène à lumière fixe, lueur éteinte.
+        let allumage = heure.map_or(0.0, |h| {
+            let h = (*h).normalisee();
+            let astres = crate::cycle::calculer(&h, &cycle);
+            allumage_lueur(h.heure, astres.soleil.hauteur_deg)
+        });
+        let ecart = (allumage - porteur.allumage).abs();
+        if ecart < reglages.pas_allumage.max(0.0) && !(allumage == 0.0 && porteur.allumage != 0.0) {
+            return;
+        }
+        // Premier passage (0 → 0) : rien à écrire.
+        if ecart == 0.0 {
+            return;
+        }
+        porteur.allumage = allumage;
+        porteur.camera = None;
+        let eclat = if reglages.eclat.is_finite() {
+            reglages.eclat.clamp(0.0, 100.0)
+        } else {
+            0.0
+        };
+        let c = Vec3::from_array(COULEUR_LUEUR) * eclat * allumage;
+        if let Some(mut m) = materiaux.get_mut(&porteur.materiau) {
+            m.uniformes.couleur = c.extend(0.0);
+        }
+    }
+
+    /// Montre au plus `dessinees_max` zones ([`zones_a_dessiner`]) ; aucune de jour. Refait seulement quand la
+    /// caméra a bougé de `pas_camera_m`, ou après un changement de zones ou d'allumage.
+    fn choisir_dessinees(
+        reglages: Res<ReglagesLueur>,
+        porteur: Option<ResMut<PorteurLueur>>,
+        oeil: Query<&GlobalTransform, With<OeilLueur>>,
+        mut posees: Query<(&Transform, &MeshTag, &mut Visibility), With<ZoneLueurPosee>>,
+        mut tampon: Local<Vec<ZoneLueur>>,
+    ) {
+        let Some(mut porteur) = porteur else {
+            return;
+        };
+        let Some(camera) = oeil.iter().next().map(GlobalTransform::translation) else {
+            return;
+        };
+        if let Some(avant) = porteur.camera
+            && avant.distance(camera) < reglages.pas_camera_m.max(0.0)
+        {
+            return;
+        }
+        porteur.camera = Some(camera);
+        tampon.clear();
+        for (t, tag, _) in &posees {
+            tampon.push(ZoneLueur {
+                centre: t.translation,
+                rayon: t.scale.x,
+                hauteur: t.scale.y,
+                force: tag.value as f32 / 1000.0,
+            });
+        }
+        let dessinees = if porteur.allumage > 0.0 {
+            zones_a_dessiner(&tampon, camera, reglages.dessinees_max)
+        } else {
+            Vec::new()
+        };
+        // `dessinees` est trié : recherche binaire sur l'ordre de parcours de la requête.
+        for (k, (_, _, mut vis)) in posees.iter_mut().enumerate() {
+            let voulu = if dessinees.binary_search(&k).is_ok() {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            vis.set_if_neq(voulu);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,5 +634,19 @@ mod tests {
         assert!(zones_a_dessiner(&zones, Vec3::ZERO, 0).is_empty());
         // Moins de zones que le maximum : toutes.
         assert_eq!(zones_a_dessiner(&deux, Vec3::ZERO, 10), vec![0, 1]);
+    }
+
+    #[test]
+    fn allumage_nul_de_jour_plein_le_soir() {
+        assert_eq!(allumage_lueur(14.0, 50.0), 0.0);
+        assert_eq!(allumage_lueur(f32::NAN, -20.0), 0.0);
+        assert_eq!(allumage_lueur(21.0, f32::INFINITY), 0.0);
+        assert!((allumage_lueur(21.0, -20.0) - 1.0).abs() < 1e-5);
+        // 4 h : éclairage public plein, fenêtres presque éteintes.
+        let nuit_tardive = allumage_lueur(4.0, -20.0);
+        assert!((0.5..0.65).contains(&nuit_tardive), "{nuit_tardive}");
+        // Crépuscule : entre les deux.
+        let crepuscule = allumage_lueur(19.0, -1.0);
+        assert!(crepuscule > 0.0 && crepuscule < allumage_lueur(19.0, -20.0));
     }
 }
