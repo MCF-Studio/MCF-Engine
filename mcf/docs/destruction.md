@@ -1632,8 +1632,12 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   de 2 à 4 dans la garde, avec la raison) vient sur `main` après le « fini » de Fable. Son hypothèse, non vérifiée :
   la CI (`--workspace`) compile `rendu` par l'unification des features.
 - **Décision de Boss (2026-12-19) : 9a est commitée et poussée avec le test rouge nommé dans le message** (rouge
-  sur `main` depuis `c15e099dc`, hors de 9a, correctif d'Engine en cours). Relecture d'Engine demandée sur ce
-  commit. Le critère « tests de `mcf_monde` verts » est donc tenu à 235 sur 236, par décision de Boss.
+  sur `main` depuis `c15e099dc`, hors de 9a, correctif d'Engine en cours). **Commit : `3ffd5e584`**, poussé sur
+  `origin/fable/destruction`. Relecture d'Engine demandée sur ce commit, **pas encore reçue**. Le critère « tests
+  de `mcf_monde` verts » est donc tenu à 235 sur 236, par décision de Boss.
+- **Correctif de la garde par Engine** (son message du 2026-12-19, commit pas vu par Fable) : dessus du socle, `uv`
+  passées en relatif, positions comptées avec la jupe, plafond de `fondations.rs` à 3. Engine tenait le PC à la
+  passation de Fable (tests et clippy de `mcf_monde` avec la feature, puis éditeur et capture de nuit).
 - **Prochaine action : étape 9b** (`mcf_destruction`, feature `rendu`, module `rendu` et ses tests sans fenêtre,
   § 4.6), build **lourd**, en alternance avec Engine par « fini ». Avant : traiter le retour d'Engine sur le commit
   9a s'il a écrit. Quand le correctif de la garde d'Engine est sur `main` : l'intégrer à `fable/destruction` et
