@@ -466,6 +466,9 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 - **Étape 3 faite** (2026-12-19) : module `etat` (`EtatObjet`, `Version`, `TableEtats` bornée à 20 000 lignes,
   `casser`, `changer_morceau`, `remettre`, `publier`, événements neutres). Choix écrits au § 4.3 (« Précisions de
   l'étape 3 »). `mcf_destruction` dépend maintenant de `mcf_carte` (`Id`), déjà tirée par `mcf_monde`.
+  Preuves (commit `7c3991021`) : `cargo test -p mcf_destruction --lib -j 1` = 68 tests verts, `cargo fmt --check`,
+  `cargo clippy -p mcf_destruction --all-targets -j 1 -- -D warnings` sans avertissement. Ce clippy couvre aussi
+  `definition.rs` et `fixture.rs` de l'étape 2 (un avertissement corrigé dans un test).
 - **Prochaine action** : étape 4 du § 4.7 (`mcf_vehicule` : `Sol::impulsion_max_ns`, méthode par défaut infinie,
   empreinte `0x681c4d39dcf556bc` inchangée, commit à part). `mcf_vehicule` lie Bevy : seuil de 6 Go, demander le
   créneau à Boss. Les contrôles de l'étape 2 sur `mcf_monde` attendent toujours l'accord d'Aroun.
@@ -476,7 +479,8 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 - **Pièges** :
   - ne jamais travailler dans `G:\MCF-Engine` (Engine y est sur `main`) ; le worktree est `G:\cargo-cibles\wt-fable` ;
   - avant chaque build : `Get-Process cargo,rustc` seul, lire 0, puis `-j 2`, profil dev,
-    `CARGO_TARGET_DIR=I:\cargo-cibles\moteur-dev` ; disque `I:` à 5,1 Go le 19/12 à 04 h 35 (seuil 5 Go) ;
+    `CARGO_TARGET_DIR=I:\cargo-cibles\moteur-dev` ; disque `I:` à **4,8 Go** le 19/12 à 04 h 45, **sous le seuil
+    de 5 Go** : aucun build avant le ménage de Boss ;
   - **seuils de mémoire (décision de Boss, 19/12)** : `mcf_destruction` seul = 4 Go disponibles et `-j 1` ; toute
     crate qui lie Bevy = 6 Go. Le premier clippy de `mcf_destruction` vérifie aussi `bevy_math`, `bevy_ecs` et
     `mcf_vehicule` (dépendances de `mcf_monde`, sans le rendu) : 0,4 Go de disque ;
