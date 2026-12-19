@@ -53,13 +53,17 @@
 //!   FinBalayage   = 3
 //!   Etat          = 4, id (u64), generation (u16), revision (u16), cellule (2 × i16), etat (u8),
 //!                   si cassé : origine de l'objet (x et z en mètres dans la cellule, 2 × u8 ; y en mètres, i16),
-//!                   nom court de l'objet (u16 ; 0xFFFF : aucun),
+//!                   nom court de l'objet : place (u16 ; 0xFFFF : aucun) et génération de la place (u8),
 //!                   nombre de pièces (1 à 32), puis par pièce, numéros croissants : numero (u8),
 //!                   code (u8 : 0 libre, 1 endormi, 2 retiré, 3 endormi en position absolue), pose si endormi
 //!   Resumes       = 5, cellule (2 × i16), nombre (u8), puis par objet : id (u64), generation (u16), etat (u8)
-//! Poses  : par pose : nom court de l'objet (u16, donné par son état), numero (u8 ; bit 7 : position absolue),
-//!          pose quantifiée
+//! Poses  : par pose : nom court de l'objet (place u16 et génération u8, donnés par son état),
+//!          numero (u8 ; bit 7 : position absolue), pose quantifiée
 //! Effets : par effet : id (u64), generation (u16), point du choc (3 × i32, mm), impulsion (f32)
+//! Nom court : le serveur donne une place par vie d'un objet (identifiant et génération). La génération de la
+//!   place avance d'un à chaque reprise de la place (modulo 256). Une pose dont la génération n'est pas celle de
+//!   la ligne du client est ignorée et comptée : la pose d'un nouvel objet, arrivée avant son état, ne bouge
+//!   jamais une pièce de l'ancien objet de la place.
 //! Pose quantifiée : position en millimètres, relative à l'origine de l'objet (3 × i16, ± 32,767 m, 12 octets
 //!   avec la rotation) ou absolue au-delà (3 × i32, 18 octets) ; rotation sur 6 octets, « 3 plus petites
 //!   composantes » (2 bits pour la plus grande, 3 × 15 bits)
@@ -148,10 +152,20 @@ const RESUME_RETIRE: u8 = 2;
 const ENTETE: usize = 7;
 /// Place du nombre dans l'en-tête.
 const PLACE_NOMBRE: usize = 6;
-/// Plus grande taille d'une pose dans la trame des poses (position absolue). Position relative : 15 octets.
-const TAILLE_POSE: usize = 21;
+/// Plus grande taille d'une pose dans la trame des poses (position absolue). Position relative : 16 octets.
+const TAILLE_POSE: usize = 22;
 /// Nom court absent : les poses de l'objet ne sont pas envoyées.
 const SANS_NOM: u16 = u16::MAX;
+
+/// Nom court d'une vie d'un objet cassé (identifiant et génération), dans la trame des poses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NomCourt {
+    /// Place : 0 à 65 534. Deux objets cassés connus du serveur n'ont jamais la même place.
+    place: u16,
+    /// Génération de la place : elle avance d'un à chaque reprise de la place par le serveur (modulo 256). Le
+    /// client refuse une pose dont la génération n'est pas celle de sa ligne ([`Recepteur::appliquer_pose`]).
+    generation: u8,
+}
 /// Taille d'un effet dans la trame des effets.
 const TAILLE_EFFET: usize = 26;
 /// Taille d'un objet dans une opération `Resumes`.
@@ -521,7 +535,13 @@ fn position_monde(position: PositionQ, origine: [i64; 3]) -> [f64; 3] {
 
 /// Écrit l'opération `Etat` de l'objet `id` : son état dans la table, maintenant. `false` : état non
 /// descriptible ; l'appelant retire ce qui est écrit. `nom` : nom court de l'objet ([`Repere::nom`]).
-fn ecrire_etat(sortie: &mut Vec<u8>, id: Id, cellule: Cellule, nom: Option<u16>, table: &TableEtats) -> bool {
+fn ecrire_etat(
+    sortie: &mut Vec<u8>,
+    id: Id,
+    cellule: Cellule,
+    nom: Option<NomCourt>,
+    table: &TableEtats,
+) -> bool {
     let version = table.version(id);
     sortie.push(OP_ETAT);
     sortie.extend_from_slice(&id.0.to_le_bytes());
@@ -537,7 +557,9 @@ fn ecrire_etat(sortie: &mut Vec<u8>, id: Id, cellule: Cellule, nom: Option<u16>,
     sortie.push(x);
     sortie.push(z);
     sortie.extend_from_slice(&y.to_le_bytes());
-    sortie.extend_from_slice(&nom.unwrap_or(SANS_NOM).to_le_bytes());
+    let (place, generation) = nom.map_or((SANS_NOM, 0), |n| (n.place, n.generation));
+    sortie.extend_from_slice(&place.to_le_bytes());
+    sortie.push(generation);
     let origine = origine_mm(cellule, x, z, y);
     let nombre = ligne.morceaux.len();
     if nombre == 0 || nombre > MORCEAUX_MAX {
@@ -689,7 +711,7 @@ struct EtatRecu {
     /// Origine des positions relatives de l'objet (mm). Objet intact : zéro.
     origine: [i64; 3],
     /// Nom court de l'objet dans la trame des poses.
-    nom: Option<u16>,
+    nom: Option<NomCourt>,
     /// Nombre de pièces. 0 : objet intact.
     nombre: usize,
     pieces: [(u8, EtatMorceau); MORCEAUX_MAX],
@@ -747,8 +769,11 @@ fn lire_etat(lecteur: &mut Lecteur<'_>) -> Result<EtatRecu, ErreurTrame> {
                 return Err(ErreurTrame::Valeur("origine de l'objet"));
             }
             recu.origine = origine_mm(cellule, x, z, y);
-            let nom = lecteur.u16()?;
-            recu.nom = (nom != SANS_NOM).then_some(nom);
+            let (place, generation) = (lecteur.u16()?, lecteur.u8()?);
+            if place == SANS_NOM && generation != 0 {
+                return Err(ErreurTrame::Valeur("génération d'un nom court absent"));
+            }
+            recu.nom = (place != SANS_NOM).then_some(NomCourt { place, generation });
             let nombre = usize::from(lecteur.u8()?);
             if nombre == 0 || nombre > MORCEAUX_MAX {
                 return Err(ErreurTrame::Nombre("pièces d'un objet"));
@@ -888,8 +913,8 @@ pub struct LigneClient {
     poses: BTreeMap<u8, PoseLibre>,
     /// Origine des positions relatives des poses de l'objet (mm).
     origine: [i64; 3],
-    /// Nom court de l'objet dans la trame des poses, donné par son dernier état complet.
-    nom: Option<u16>,
+    /// Nom court de l'objet dans la trame des poses (place et génération), donné par son dernier état complet.
+    nom: Option<NomCourt>,
     /// Tick de la trame du dernier état appliqué.
     tick_etat: u32,
     /// Marque du balayage : la ligne attend sa confirmation.
@@ -951,9 +976,10 @@ pub struct Recepteur {
     /// Cellule du client et rayon du résumé, annoncés par le serveur.
     zone: Option<(Cellule, u8)>,
     lignes: BTreeMap<Id, LigneClient>,
-    /// Objet de chaque nom court reçu. Une entrée peut être périmée : la ligne garde son nom, et les deux
-    /// doivent s'accorder ([`Recepteur::appliquer_pose`]). Une entrée n'est jamais retirée : la table est bornée
-    /// par la taille du nom, 65 535 entrées au plus. Un nom mène à une seule ligne ([`Recepteur::nommer`]).
+    /// Objet de chaque place de nom court reçue. Une entrée peut être périmée : la ligne garde son nom (place et
+    /// génération), et les deux doivent s'accorder ([`Recepteur::appliquer_pose`]). Une entrée n'est jamais
+    /// retirée : la table est bornée par la taille de la place, 65 535 entrées au plus. Une place mène à une
+    /// seule ligne ([`Recepteur::nommer`]).
     noms: BTreeMap<u16, Id>,
     /// Marques des objets remis : génération de la table à la remise, cellule.
     intacts: BTreeMap<Id, (u16, Cellule)>,
@@ -1305,14 +1331,14 @@ impl Recepteur {
         true
     }
 
-    /// Donne le nom court `nom` à l'objet `id`. Si une autre ligne porte encore ce nom, elle le perd : le serveur
-    /// a repris le nom pour un autre objet, et un nom mène à une seule ligne. Cette ligne reprend un nom avec son
-    /// prochain état complet.
-    fn nommer(&mut self, nom: u16, id: Id) {
-        if let Some(ancien) = self.noms.insert(nom, id)
+    /// Donne le nom court `nom` à l'objet `id`. Si une autre ligne porte encore cette place, elle perd son nom :
+    /// le serveur a repris la place pour un autre objet, et une place mène à une seule ligne. Cette ligne
+    /// reprend un nom avec son prochain état complet.
+    fn nommer(&mut self, nom: NomCourt, id: Id) {
+        if let Some(ancien) = self.noms.insert(nom.place, id)
             && ancien != id
             && let Some(ligne) = self.lignes.get_mut(&ancien)
-            && ligne.nom == Some(nom)
+            && ligne.nom.is_some_and(|n| n.place == nom.place)
         {
             ligne.nom = None;
         }
@@ -1376,10 +1402,18 @@ impl Recepteur {
         if nombre == 0 || nombre > POSES_PAR_TICK {
             return Err(ErreurTrame::Nombre("poses"));
         }
-        let vide = (0_u16, 0_u8, PositionQ::Absolue([0; 3]), [0.0_f32, 0.0, 0.0, 1.0]);
+        let sans = NomCourt {
+            place: 0,
+            generation: 0,
+        };
+        let vide = (sans, 0_u8, PositionQ::Absolue([0; 3]), [0.0_f32, 0.0, 0.0, 1.0]);
         let mut poses = [vide; POSES_PAR_TICK];
         for pose in poses.iter_mut().take(nombre) {
-            let (nom, octet) = (lecteur.u16()?, lecteur.u8()?);
+            let nom = NomCourt {
+                place: lecteur.u16()?,
+                generation: lecteur.u8()?,
+            };
+            let octet = lecteur.u8()?;
             let numero = octet & !POSE_ABSOLUE;
             if usize::from(numero) > MORCEAUX_MAX {
                 return Err(ErreurTrame::Valeur("numéro de pièce"));
@@ -1401,18 +1435,20 @@ impl Recepteur {
         Ok(recu)
     }
 
-    /// Applique la pose d'une pièce libre. `false` : nom court inconnu ou qui n'est plus celui de la ligne, ligne
-    /// sans détail, pièce qui n'est pas libre, pose plus ancienne que le dernier état de la ligne ou que la
-    /// dernière pose de la pièce. Le nom court vaut pour une seule vie de l'objet (identifiant et génération).
+    /// Applique la pose d'une pièce libre. `false` : place inconnue, nom court (place et génération) qui n'est
+    /// pas celui de la ligne, ligne sans détail, pièce qui n'est pas libre, pose plus ancienne que le dernier
+    /// état de la ligne ou que la dernière pose de la pièce. Le nom court vaut pour une seule vie de l'objet
+    /// (identifiant et génération). Une place reprise par un autre objet porte une autre génération : sa pose,
+    /// arrivée avant son état, ne bouge pas la pièce de l'ancien objet.
     fn appliquer_pose(
         &mut self,
-        nom: u16,
+        nom: NomCourt,
         numero: u8,
         position: PositionQ,
         rotation: [f32; 4],
         tick: u32,
     ) -> bool {
-        let Some(ligne) = self.noms.get(&nom).and_then(|id| self.lignes.get_mut(id)) else {
+        let Some(ligne) = self.noms.get(&nom.place).and_then(|id| self.lignes.get_mut(id)) else {
             return false;
         };
         if ligne.nom != Some(nom)
@@ -1560,32 +1596,45 @@ struct Repere {
     retire: bool,
     /// Nom court de cette vie de l'objet (identifiant et génération) dans la trame des poses. `None` : plus de
     /// nom libre (anomalie : la table a moins de lignes que de noms).
-    nom: Option<u16>,
+    nom: Option<NomCourt>,
 }
 
-/// Noms courts des objets cassés : 0 à 65 534. Un nom rendu est repris le plus tard possible (file), pour qu'un
-/// client en retard ne le lise pas pour un autre objet.
+/// Noms courts des objets cassés : places 0 à 65 534. Une place rendue est reprise le plus tard possible (file),
+/// et avec une autre génération : un client en retard ne lit pas la pose d'un autre objet.
 #[derive(Debug, Clone, Default)]
 struct NomsCourts {
-    /// Premier nom jamais donné.
+    /// Première place jamais donnée.
     suivant: u16,
-    /// Noms rendus, du plus ancien au plus récent. Au plus 65 535.
+    /// Places rendues, de la plus ancienne à la plus récente. Au plus 65 535.
     rendus: VecDeque<u16>,
+    /// Génération de chaque place déjà reprise, à l'indice de la place : nombre de reprises, modulo 256. Une
+    /// place sans entrée a la génération 0. Au plus 65 535 octets.
+    generations: Vec<u8>,
 }
 
 impl NomsCourts {
-    fn prendre(&mut self) -> Option<u16> {
+    fn prendre(&mut self) -> Option<NomCourt> {
         if self.suivant < SANS_NOM {
             self.suivant += 1;
-            Some(self.suivant - 1)
-        } else {
-            self.rendus.pop_front()
+            return Some(NomCourt {
+                place: self.suivant - 1,
+                generation: 0,
+            });
         }
+        let place = self.rendus.pop_front()?;
+        // Reprise : la génération de la place avance. Borne : la place tient sur 16 bits.
+        let indice = usize::from(place);
+        if self.generations.len() <= indice {
+            self.generations.resize(indice + 1, 0);
+        }
+        let generation = self.generations[indice].wrapping_add(1);
+        self.generations[indice] = generation;
+        Some(NomCourt { place, generation })
     }
 
-    fn rendre(&mut self, nom: Option<u16>) {
+    fn rendre(&mut self, nom: Option<NomCourt>) {
         if let Some(nom) = nom {
-            self.rendus.push_back(nom);
+            self.rendus.push_back(nom.place);
         }
     }
 }
@@ -1645,7 +1694,7 @@ pub struct Diffusion {
     /// Effets du pas, triés par cellule.
     effets: Vec<(Cellule, EffetChoc)>,
     /// Poses du pas, triées par cellule, objet et pièce.
-    poses: Vec<(Cellule, Id, u8, PoseMorceau, u16)>,
+    poses: Vec<(Cellule, Id, u8, PoseMorceau, NomCourt)>,
     tampon_cellules: Vec<Cellule>,
     tampon_indices: Vec<usize>,
     compteurs: CompteursDiffusion,
@@ -2225,7 +2274,8 @@ impl Diffusion {
                     plus(&mut compteurs.anomalies);
                     continue;
                 };
-                f.extend_from_slice(&nom.to_le_bytes());
+                f.extend_from_slice(&nom.place.to_le_bytes());
+                f.push(nom.generation);
                 f.push(match pose.position {
                     PositionQ::Relative(_) => *numero,
                     PositionQ::Absolue(_) => *numero | POSE_ABSOLUE,
@@ -2292,7 +2342,7 @@ mod tests {
     /// Numéro de la pièce du lampadaire d'essai (`MORCEAU_1`).
     const MAT: u8 = 1;
     /// Taille d'une pose en position relative, dans la trame des poses.
-    const POSE_RELATIVE: usize = 15;
+    const POSE_RELATIVE: usize = 16;
     /// Écart toléré d'une position lue (m) : un demi-millimètre, et l'arrondi.
     const ECART_POSITION_M: f64 = 0.000_501;
     /// Écart toléré d'une rotation lue (rad).
@@ -2637,7 +2687,7 @@ mod tests {
         banc.avancer(&[]);
         let rupture = banc.trames_de(1);
         let rupture_loin = banc.trames_de(2);
-        assert_eq!(rupture.fiable.len(), ENTETE + 27);
+        assert_eq!(rupture.fiable.len(), ENTETE + 28);
         assert_eq!(rupture.effets.len(), ENTETE + TAILLE_EFFET);
         assert_eq!(rupture_loin.fiable.len(), ENTETE + ENTETE_RESUMES + TAILLE_RESUME);
         assert!(rupture_loin.effets.is_empty() && rupture_loin.poses.is_empty());
@@ -2654,7 +2704,7 @@ mod tests {
         banc.changer(42, EtatMorceau::Endormi(pose(24.0, 0.15, 20.0, 1.57)));
         banc.avancer(&[]);
         let sommeil = banc.trames_de(1);
-        assert_eq!(sommeil.fiable.len(), ENTETE + 39);
+        assert_eq!(sommeil.fiable.len(), ENTETE + 40);
         assert!(
             banc.trames_de(2).is_empty(),
             "le sommeil d'une pièce ne se voit pas de loin"
@@ -2678,6 +2728,7 @@ mod tests {
         maximum.push(EtatObjet::Casse.code());
         maximum.extend_from_slice(&[0, 0, 0, 0]);
         maximum.extend_from_slice(&SANS_NOM.to_le_bytes());
+        maximum.push(0);
         maximum.push(32);
         for numero in 1..=32_u8 {
             maximum.push(numero);
@@ -2686,7 +2737,7 @@ mod tests {
             assert!(matches!(loin.position, PositionQ::Absolue(_)));
             ecrire_pose(&mut maximum, &loin);
         }
-        assert_eq!(maximum.len(), ENTETE + 665);
+        assert_eq!(maximum.len(), ENTETE + 666);
         assert!(maximum.len() <= TRAME_MAX);
         assert_eq!(proche.recevoir(&maximum).unwrap().appliques, 1);
         assert_eq!(proche.ligne(Id(77)).unwrap().morceaux.len(), 32);
@@ -3491,7 +3542,7 @@ mod tests {
         let origine = origine_mm(Cellule { x: 0, z: 0 }, 20, 20, 4);
         assert_eq!(r.ligne(Id(42)).unwrap().origine, origine);
 
-        // Pièce à 30 m de l'objet : position relative, 15 octets, même précision.
+        // Pièce à 30 m de l'objet : position relative, 16 octets, même précision.
         let pres = pose(49.5, 6.25, -9.123, 0.4);
         banc.avancer(&[(Id(42), MAT, pres)]);
         let trames = banc.trames_de(1);
@@ -3499,7 +3550,7 @@ mod tests {
         assert_eq!(r.recevoir(&trames.poses).unwrap().appliques, 1);
         assert!(poses_proches(&r.pose(Id(42), MAT).unwrap(), &pres));
 
-        // Pièce à 40 m : repli en position absolue, 21 octets.
+        // Pièce à 40 m : repli en position absolue, 22 octets.
         let loin = pose(60.0, 6.25, 20.0, 0.4);
         banc.avancer(&[(Id(42), MAT, loin)]);
         let trames = banc.trames_de(1);
@@ -3517,18 +3568,18 @@ mod tests {
             );
         }
 
-        // Pose finale à 55 m : état en position absolue (45 octets). Puis à 10 m : position relative (39).
+        // Pose finale à 55 m : état en position absolue (46 octets). Puis à 10 m : position relative (40).
         banc.changer(42, EtatMorceau::Endormi(pose(75.0, 0.15, 20.0, 1.2)));
         banc.avancer(&[]);
         let trames = banc.trames_de(1);
-        assert_eq!(trames.fiable.len(), ENTETE + 45);
+        assert_eq!(trames.fiable.len(), ENTETE + 46);
         r.recevoir(&trames.fiable).unwrap();
         verifier_accord(&r, &banc.table, 10.0, 10.0, RAYON_RESUME);
         banc.changer(42, EtatMorceau::Libre);
         banc.changer(42, EtatMorceau::Endormi(pose(30.0, 0.15, 21.0, 1.2)));
         banc.avancer(&[]);
         let trames = banc.trames_de(1);
-        assert_eq!(trames.fiable.len(), ENTETE + 39);
+        assert_eq!(trames.fiable.len(), ENTETE + 40);
         r.recevoir(&trames.fiable).unwrap();
         verifier_accord(&r, &banc.table, 10.0, 10.0, RAYON_RESUME);
 
@@ -3548,10 +3599,11 @@ mod tests {
         assert_eq!(r.recevoir(&trames.poses).unwrap().appliques, 20);
         println!(
             "20 pièces éveillées de 20 objets, nom court et position relative : {} octets par tick, {} octets/s à 30 Hz \
-             (position absolue : {} ; avant les deux leviers : {})",
+             (position absolue : {} ; sans la génération du nom : {} ; avant les deux leviers : {})",
             trames.poses.len(),
             trames.poses.len() * 30,
             (ENTETE + 20 * TAILLE_POSE) * 30,
+            (ENTETE + 20 * 15) * 30,
             (ENTETE + 20 * 29) * 30
         );
     }
@@ -3601,13 +3653,30 @@ mod tests {
         let mut noms = NomsCourts::default();
         let premier = noms.prendre().unwrap();
         noms.rendre(Some(premier));
-        let mut vus = BTreeSet::from([premier]);
+        assert_eq!(premier.generation, 0);
+        let mut vus = BTreeSet::from([premier.place]);
         for _ in 1..usize::from(SANS_NOM) {
             let nom = noms.prendre().unwrap();
-            assert!(nom != SANS_NOM && vus.insert(nom), "nom {nom} donné deux fois");
+            assert!(
+                nom.place != SANS_NOM && nom.generation == 0 && vus.insert(nom.place),
+                "nom {nom:?} donné deux fois"
+            );
         }
-        assert_eq!(noms.prendre(), Some(premier), "le nom rendu revient en dernier");
+        // La place rendue revient en dernier, avec la génération suivante.
+        let repris = NomCourt {
+            place: premier.place,
+            generation: 1,
+        };
+        assert_eq!(noms.prendre(), Some(repris));
         assert_eq!(noms.prendre(), None, "plus de nom libre");
+        // La génération d'une place reboucle après 256 reprises : 255 reprises de plus, puis une.
+        let mut nom = repris;
+        for _ in 0..255 {
+            noms.rendre(Some(nom));
+            nom = noms.prendre().unwrap();
+        }
+        assert_eq!(nom, premier, "256 reprises : la génération revient à 0");
+        assert!(noms.generations.len() <= usize::from(SANS_NOM));
 
         // Reprise depuis la table : les objets changent de nom, les clients reçoivent les nouveaux noms.
         banc.diffusion.reprendre(&banc.table);
@@ -3637,14 +3706,17 @@ mod tests {
 
         // Le serveur reprend ce nom pour l'objet 43 (cas réel : après 65 535 noms). Le client a encore la
         // ligne 42 avec ce nom.
-        banc.diffusion.noms = NomsCourts {
-            suivant: SANS_NOM,
-            rendus: VecDeque::from([nom]),
-        };
+        banc.diffusion.noms.suivant = SANS_NOM;
+        banc.diffusion.noms.rendus = VecDeque::from([nom.place]);
         banc.casser(43, 40.0, 20.0);
         banc.pas(&[], &mut [(1, &mut r)]);
-        assert_eq!(r.ligne(Id(43)).unwrap().nom, Some(nom));
-        // Un nom mène à une seule ligne : la ligne 42 perd le nom.
+        // La place est la même, la génération est la suivante.
+        let repris = NomCourt {
+            place: nom.place,
+            generation: nom.generation + 1,
+        };
+        assert_eq!(r.ligne(Id(43)).unwrap().nom, Some(repris));
+        // Une place mène à une seule ligne : la ligne 42 perd le nom.
         assert_eq!(r.ligne(Id(42)).unwrap().nom, None);
         // Une pose sous ce nom va à l'objet 43, jamais à l'objet 42.
         let vol_43 = pose(41.0, 2.0, 20.5, 0.6);
@@ -3652,6 +3724,69 @@ mod tests {
         assert_eq!(recus[0][1].appliques, 1);
         assert!(poses_proches(&r.pose(Id(43), MAT).unwrap(), &vol_43));
         assert!(poses_proches(&r.pose(Id(42), MAT).unwrap(), &vol_42));
+    }
+
+    /// Limite fermée par la génération du nom (décision de Boss, 2026-12-19) : la place de l'objet 42 passe à
+    /// l'objet 43. La trame des poses n'est pas fiable : une pose de 43 arrive avant l'état de 43. Le client a
+    /// encore la place chez 42 : la pose est ignorée et comptée, la pièce de 42 ne bouge pas.
+    #[test]
+    fn pose_d_une_place_reprise_avant_l_etat_du_nouvel_objet() {
+        let mut banc = Banc::new();
+        let mut r = Recepteur::new();
+        banc.client(1, 10.0, 10.0);
+        banc.casser(42, 20.0, 20.0);
+        banc.pas(&[], &mut [(1, &mut r)]);
+        let nom = r.ligne(Id(42)).unwrap().nom.unwrap();
+        let vol_42 = pose(21.0, 3.0, 20.5, 0.3);
+        banc.pas(&[(Id(42), MAT, vol_42)], &mut [(1, &mut r)]);
+        let avant = r.pose(Id(42), MAT).unwrap();
+        assert!(poses_proches(&avant, &vol_42));
+
+        // Le serveur reprend la place pour l'objet 43. Rupture et première pose de 43 au même pas.
+        banc.diffusion.noms.suivant = SANS_NOM;
+        banc.diffusion.noms.rendus = VecDeque::from([nom.place]);
+        banc.casser(43, 40.0, 20.0);
+        let vol_43 = pose(41.0, 2.0, 20.5, 0.6);
+        banc.avancer(&[(Id(43), MAT, vol_43)]);
+        let trames = banc.trames_de(1);
+        assert_eq!(trames.poses.len(), ENTETE + POSE_RELATIVE);
+        // La pose porte la place de 42 et la génération suivante.
+        assert_eq!(trames.poses[ENTETE..ENTETE + 2], nom.place.to_le_bytes());
+        assert_eq!(trames.poses[ENTETE + 2], nom.generation + 1);
+
+        // La pose de 43 arrive avant l'état de 43 : ignorée et comptée. La pièce de 42 ne bouge pas.
+        let ignorees = r.compteurs().poses_ignorees;
+        let recu = r.recevoir(&trames.poses).unwrap();
+        assert_eq!((recu.appliques, recu.ignores), (0, 1));
+        assert_eq!(r.compteurs().poses_ignorees, ignorees + 1);
+        assert_eq!(r.pose(Id(42), MAT), Some(avant));
+        assert!(r.ligne(Id(43)).is_none());
+
+        // L'état de 43 arrive : la même trame de poses va à 43. La pièce de 42 ne bouge toujours pas.
+        r.recevoir(&trames.fiable).unwrap();
+        assert_eq!(r.ligne(Id(42)).unwrap().nom, None);
+        assert_eq!(r.recevoir(&trames.poses).unwrap().appliques, 1);
+        assert!(poses_proches(&r.pose(Id(43), MAT).unwrap(), &vol_43));
+        assert_eq!(r.pose(Id(42), MAT), Some(avant));
+
+        // Contre-épreuve : la même pose avec la génération de la ligne de 42, chez un client qui n'a pas l'état
+        // de 43, bouge la pièce de 42. La génération est donc la seule parade de ce cas.
+        let mut banc = Banc::new();
+        let mut r = Recepteur::new();
+        banc.client(1, 10.0, 10.0);
+        banc.casser(42, 20.0, 20.0);
+        banc.pas(&[], &mut [(1, &mut r)]);
+        let nom = r.ligne(Id(42)).unwrap().nom.unwrap();
+        banc.pas(&[(Id(42), MAT, vol_42)], &mut [(1, &mut r)]);
+        let avant = r.pose(Id(42), MAT).unwrap();
+        banc.diffusion.noms.suivant = SANS_NOM;
+        banc.diffusion.noms.rendus = VecDeque::from([nom.place]);
+        banc.casser(43, 40.0, 20.0);
+        banc.avancer(&[(Id(43), MAT, vol_43)]);
+        let mut fausse = banc.trames_de(1).poses;
+        fausse[ENTETE + 2] = nom.generation;
+        assert_eq!(r.recevoir(&fausse).unwrap().appliques, 1);
+        assert_ne!(r.pose(Id(42), MAT), Some(avant));
     }
 
     #[test]
