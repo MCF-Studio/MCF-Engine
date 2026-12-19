@@ -1515,8 +1515,16 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   contrôle « a un `-col` fixe » ; avec l'option vraie, il perd alors tous ses murs dans l'index. Le § 4.4 dit que
   ce cas est refusé (« modèle sans aucun `-col` fixe hors des panneaux ») : à vérifier dans `glb.rs` au début de
   9a, puis corriger le code ou le document. Règle : un panneau refusé reste un mur.
+- **Retour de Boss sur les correctifs (2026-12-19)** : `2035e5314`, `0ac17cfa5`, `bbcf6c673`, `e3bebac7b` acceptés.
+  1. (a) Pas d'épaisseur minimale. Les cas non essayés (choc en biais, choc par un coin) sont à faire à l'étape 10.
+  2. (b) L'**octet** reste, pas le bit : un bit protège une seule reprise de la place. 9 810 octets/s dépasse une
+     hypothèse, pas une borne. Le levier « poses un tick sur deux » vient à l'étape 10, après l'essai avec un vrai
+     transport.
+  3. Remarque d'Engine sur 8a : **vrai risque de trou, à traiter en premier dans 9a, avec un test.** Règle : un
+     `-col` sort de l'index fixe seulement s'il appartient à un panneau **accepté** ; tout le reste du modèle garde
+     ses murs.
 - **Prochaine action : étape 9a** (`mcf_monde`, build **lourd**, créneau accordé, alternance avec Engine par
-  « fini »). Dans l'ordre : (1) vérifier la remarque d'Engine ci-dessus ; (2) `rendu/fusion.rs`, `est_frontiere` :
+  « fini »). Dans l'ordre : (1) traiter la remarque d'Engine ci-dessus, avec un test (décision 3 de Boss) ; (2) `rendu/fusion.rs`, `est_frontiere` :
   `MORCEAU_<n>`, `SOCLE`, `SOCK_*` ; (3) `rendu/bati.rs` : composant `ModeleDecor(pub Id)` sur la racine du décor
   posé ; (4) tests et clippy de `mcf_monde` ; commit à part, relecture d'Engine. Puis 9b et 9c (§ 4.6).
 - **À placer dans une étape** (décision 6 de Boss) : déplacer la table des lampes de l'éditeur
