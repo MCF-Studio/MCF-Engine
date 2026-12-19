@@ -237,5 +237,19 @@ Mesures brutes (`cargo test -p mcf_vehicule --test decor_cassable -- --nocapture
 | Rupture deux fois | bilans identiques, au bit près |
 
 Pas mesuré : coût par pas avec des obstacles cassables, plusieurs véhicules contre le même obstacle, poteau heurté de
-biais, choc à cheval sur deux pas fixes (limite connue, `destruction.md` § 4.2), Linux.
+biais, Linux.
+
+**Étape 5 du lot 1 (2026-12-19)** — deux changements dans `mcf_vehicule`, à relire par Engine :
+
+- `Sol::impulsion_max_vehicule_ns(&self, id: u64, vehicule: u64) -> f32` : méthode de plus, avec un corps par
+  défaut qui rend `impulsion_max_ns(id)`. Le moteur lit celle-ci, avec `EntreeVehicule::id` (0 pour
+  `Vehicule::avancer`). Elle sert à l'épisode de choc par paire (véhicule, obstacle) de `mcf_destruction`
+  (`destruction.md` § 4.2) : le choc à cheval sur deux pas fixes est traité là. Calcul inchangé par défaut.
+- Tampon `budgets` réutilisé (condition de Boss : aucune allocation par pas) : champ privé de `Vehicule`, prêté au
+  pas fixe par le premier véhicule de la liste triée, vidé et pas recréé. Test
+  `physique::tests::tampon_des_budgets_reutilise` (même adresse et même capacité d'un pas à l'autre).
+  `points`, `chocs`, `commandes`, `corps` et `enfonces` allouent encore (liste dans `destruction.md` § 4.2).
+
+Preuve : `cargo test -p mcf_vehicule --lib --tests -j 1` = 88 tests verts, empreinte de la scène de chocs
+inchangée (`0xfaad3498460f780b`).
 

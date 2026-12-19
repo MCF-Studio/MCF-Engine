@@ -68,6 +68,16 @@ pub trait Sol {
         let _ = id;
         f32::INFINITY
     }
+
+    /// Même valeur que [`Sol::impulsion_max_ns`], pour le véhicule `vehicule` (`EntreeVehicule::id` ; 0 pour
+    /// `Vehicule::avancer`). Le moteur lit cette méthode, une fois par pas fixe, par véhicule et par plan. Un
+    /// décor qui suit un choc sur plusieurs pas fixes (épisode de choc par paire véhicule-obstacle,
+    /// `mcf/docs/destruction.md`, § 4.2) rend ici ce qui reste du maximum de l'obstacle pour ce véhicule.
+    /// Par défaut : [`Sol::impulsion_max_ns`], la même valeur pour tous les véhicules.
+    fn impulsion_max_vehicule_ns(&self, id: u64, vehicule: u64) -> f32 {
+        let _ = vehicule;
+        self.impulsion_max_ns(id)
+    }
 }
 
 impl Boite {

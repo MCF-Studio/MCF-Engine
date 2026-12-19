@@ -337,6 +337,10 @@ pub struct Vehicule {
     plans: Vec<PlanDecor>,
     /// Impulsion maximale de l'obstacle de chaque plan de `plans` (même indice).
     plans_max: Vec<f32>,
+    /// Budgets des obstacles cassables du pas fixe en cours, pour tous les véhicules d'un appel de
+    /// [`avancer_monde`]. Tampon réutilisé (vidé, pas recréé), pas un état du véhicule : le premier véhicule de la
+    /// liste triée le prête au pas fixe.
+    budgets: Vec<BudgetDecor>,
 }
 
 impl Vehicule {
@@ -394,6 +398,7 @@ impl Vehicule {
             decor_cede_ignores: 0,
             plans: Vec::new(),
             plans_max: Vec::new(),
+            budgets: Vec::new(),
         }
     }
 
@@ -504,9 +509,11 @@ impl Vehicule {
         avancer_monde(dt, &mut seul, sol);
     }
 
-    /// Prépare le pas fixe : commandes bornées, rapport demandé en boîte manuelle, plans du décor.
+    /// Prépare le pas fixe : commandes bornées, rapport demandé en boîte manuelle, plans du décor. `id` :
+    /// identifiant du véhicule ([`EntreeVehicule::id`]), donné au décor.
     fn preparer(
         &mut self,
+        id: u64,
         dt: f32,
         commandes: Commandes,
         preferences: &Preferences,
@@ -521,7 +528,7 @@ impl Vehicule {
             let boite = self.fiche.boite.clone();
             self.transmission.passer(&boite, r);
         }
-        self.lire_decor(dt, sol);
+        self.lire_decor(id, dt, sol);
         c
     }
 
@@ -562,7 +569,7 @@ impl Vehicule {
 
     /// Lit les plans du décor solide autour de la caisse, une fois par pas fixe : boîte gonflée du trajet du pas
     /// (translation et rotation) et de [`MARGE_DECOR_M`]. Plans non fiables refusés, ordre fixe (tri par `id`).
-    fn lire_decor(&mut self, dt: f32, sol: &dyn Sol) {
+    fn lire_decor(&mut self, id: u64, dt: f32, sol: &dyn Sol) {
         let mut plans = std::mem::take(&mut self.plans);
         plans.clear();
         let mut boite = self.boite_caisse();
@@ -587,11 +594,12 @@ impl Vehicule {
         plans.sort_by_key(|p| p.id);
         plans.truncate(PLANS_MAX);
         self.plans_ignores += (avant - plans.len()) as u32;
-        // Impulsion maximale de chaque obstacle ([`Sol::impulsion_max_ns`]). Valeur non fiable : pas un nombre =
-        // obstacle fixe ; nulle ou négative = l'obstacle ne retient rien, son plan est retiré.
+        // Impulsion maximale de chaque obstacle pour ce véhicule ([`Sol::impulsion_max_vehicule_ns`]). Valeur non
+        // fiable : pas un nombre = obstacle fixe ; nulle ou négative = l'obstacle ne retient rien, son plan est
+        // retiré.
         self.plans_max.clear();
         plans.retain(|p| {
-            let max = sol.impulsion_max_ns(p.id);
+            let max = sol.impulsion_max_vehicule_ns(p.id, id);
             if max <= 0.0 {
                 return false;
             }
@@ -1242,7 +1250,7 @@ pub fn avancer_monde(dt: f32, entrees: &mut [EntreeVehicule<'_>], sol: &dyn Sol)
     entrees.sort_by_key(|e| e.id);
     let commandes: Vec<Commandes> = entrees
         .iter_mut()
-        .map(|e| e.vehicule.preparer(dt, e.commandes, e.preferences, sol))
+        .map(|e| e.vehicule.preparer(e.id, dt, e.commandes, e.preferences, sol))
         .collect();
     let paires = paires_proches(entrees, dt);
     let n = (dt / SOUS_PAS_S).ceil().max(1.0) as usize;
@@ -1250,7 +1258,13 @@ pub fn avancer_monde(dt: f32, entrees: &mut [EntreeVehicule<'_>], sol: &dyn Sol)
     let mut corps: Vec<Corps> = Vec::with_capacity(entrees.len());
     let mut points: Vec<PointContact> = Vec::new();
     let mut chocs: Vec<CumulChoc> = Vec::new();
-    let mut budgets: Vec<BudgetDecor> = Vec::new();
+    // Budgets des obstacles cassables : tampon du premier véhicule de la liste triée, vidé et réutilisé. Aucune
+    // allocation par pas fixe une fois sa capacité atteinte.
+    let mut budgets = entrees
+        .first_mut()
+        .map(|e| std::mem::take(&mut e.vehicule.budgets))
+        .unwrap_or_default();
+    budgets.clear();
     for _ in 0..n {
         for (e, c) in entrees.iter_mut().zip(&commandes) {
             e.vehicule.vitesses(h, c, e.preferences, sol);
@@ -1303,6 +1317,9 @@ pub fn avancer_monde(dt: f32, entrees: &mut [EntreeVehicule<'_>], sol: &dyn Sol)
             v.choc = Some(choc);
         }
     }
+    if let Some(e) = entrees.first_mut() {
+        e.vehicule.budgets = budgets;
+    }
     for e in entrees.iter_mut() {
         e.vehicule.verifier();
     }
@@ -1313,7 +1330,8 @@ pub fn avancer_monde(dt: f32, entrees: &mut [EntreeVehicule<'_>], sol: &dyn Sol)
 const PART_RUPTURE: f32 = 0.9999;
 
 /// Budget d'impulsion d'un obstacle cassable du décor pour un véhicule, pendant un pas fixe
-/// ([`Sol::impulsion_max_ns`]).
+/// ([`Sol::impulsion_max_vehicule_ns`]).
+#[derive(Debug, Clone)]
 struct BudgetDecor {
     /// Indice du véhicule dans les entrées.
     vehicule: usize,
@@ -1642,5 +1660,74 @@ fn resoudre(corps: &mut [Corps], points: &mut [PointContact], budgets: &mut [Bud
             p.tangent = total;
             p.appliquer(corps, total - ancien);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        fiche::BERLINE,
+        sol::{Boite, Contact, SolAvecBoites},
+    };
+
+    /// Sol plan et un poteau cassable qui ne cède jamais : maximum fini, très grand.
+    struct PoteauSolide(SolAvecBoites);
+
+    impl Sol for PoteauSolide {
+        fn lancer(&self, origine: Vec3, direction: Vec3, longueur: f32) -> Option<Contact> {
+            self.0.lancer(origine, direction, longueur)
+        }
+
+        fn plans_contre_boite(&self, boite: &Boite, sortie: &mut Vec<PlanDecor>) {
+            self.0.plans_contre_boite(boite, sortie);
+        }
+
+        fn impulsion_max_ns(&self, _id: u64) -> f32 {
+            1.0e9
+        }
+    }
+
+    #[test]
+    fn tampon_des_budgets_reutilise() {
+        // Condition de Boss : aucune allocation par pas fixe. Le tampon des budgets garde la même adresse et la
+        // même capacité d'un pas à l'autre.
+        let fiche = Fiche::lire(BERLINE.as_bytes()).expect("la berline de référence est valide");
+        let mut v = Vehicule::nouveau(Arc::new(fiche), Vec3::ZERO, Quat::IDENTITY);
+        v.vitesse = v.avant() * 5.0;
+        let avant_z = v
+            .boite_caisse()
+            .coins()
+            .iter()
+            .map(|c| c.z)
+            .fold(f32::MAX, f32::min);
+        let sol = PoteauSolide(SolAvecBoites {
+            boites: vec![Boite {
+                centre: Vec3::new(0.0, 1.5, avant_z - 0.5),
+                rotation: Quat::IDENTITY,
+                demi: Vec3::new(0.1, 1.5, 0.1),
+            }],
+            ..SolAvecBoites::default()
+        });
+        let prefs = Preferences::default();
+        let mut tampon: Option<(*const BudgetDecor, usize)> = None;
+        let mut pas_avec_budget = 0;
+        for _ in 0..60 {
+            v.avancer(1.0 / 30.0, Commandes::default(), &prefs, &sol);
+            if v.budgets.is_empty() {
+                continue;
+            }
+            pas_avec_budget += 1;
+            let ici = (v.budgets.as_ptr(), v.budgets.capacity());
+            assert_eq!(
+                *tampon.get_or_insert(ici),
+                ici,
+                "le tampon des budgets est recréé"
+            );
+        }
+        assert!(
+            pas_avec_budget >= 2,
+            "le poteau doit donner un budget : {pas_avec_budget} pas"
+        );
     }
 }
