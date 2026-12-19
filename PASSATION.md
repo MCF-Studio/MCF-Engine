@@ -4,6 +4,20 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
+## 2026-12-19 (9 h) — C-2026-12-19-E10 étape 1 : CODE FAIT ET POUSSÉ ; planche de nuit EN ATTENTE du créneau de Boss (À LIRE EN PREMIER)
+
+- 71665449b : module `mcf_ambiance::fenetres` (+ `fenetres.wesl`). c2786c510 : adoption en `PreUpdate` (avant la météo,
+  jamais deux matériaux ; une vitre allumable perd pluie et givre), `try_*` sur le maillage. b420cbc16 : `AdopterFenetres`
+  à côté de `ObjetMeteo` dans `mcf_editor/.../modeles.rs` et `mcf_monde/.../bati.rs` (dépendance interne mcf_monde → mcf_ambiance).
+- Écart avec la méthode du bloc de 7 h 20 : graine = origine monde de l'instance + n° d'îlot (dans `UV_1`), pas le centre
+  de l'îlot : maillage partagé entre instances. Mur-rideau = cellules monde 1,6 × 3,2 × 1,6 m dans le shader.
+- Preuves : 139 tests verts (11 nouveaux), fmt + clippy -D warnings verts (mcf_ambiance, mcf_monde, mcf_editor).
+  Contrat des vitres pour Game : `mcf/docs/ambiance.md` § Étape 5. Compte rendu envoyé à Boss, créneau demandé.
+- **Reste** : exe d'essai de l'éditeur (après signal de Boss, prévenir Fable), planche avant / après de nuit vue
+  d'Alavak (`I:\cargo-cibles\essai-e9\lancer.ps1`, MCF_HEURE=21), réglage de `ReglagesFenetres::luminance` (40 par
+  défaut, non vu), mesure GPU par passe. Le shader n'a JAMAIS été vu à l'écran : erreur WESL possible au premier lancement.
+- Fable : travaille dans G:\cargo-cibles\wt-fable (mcf_destruction) ; il prévient avant son build de l'étape 6.
+
 ## 2026-12-19 (7 h 20) — EXE D'AROUN POSÉ ; C-2026-12-19-E10 étape 1 (fenêtres de nuit) À CODER (À LIRE EN PREMIER)
 
 - Exe de l'éditeur d'Aroun : commit 5a6235049, SHA-256 9A7C1FDB…EDE55C, 19/12 6 h 16 ; ancien gardé sous
