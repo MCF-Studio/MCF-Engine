@@ -4,19 +4,16 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-## 2026-12-19 (6 h 05) — CONSIGNE EN COURS : C-2026-12-19-E9 (eau trop claire la nuit, lune absente en été) (À LIRE EN PREMIER)
+## 2026-12-19 (6 h 40) — C-2026-12-19-E9 FAIT, compte rendu envoyé à Boss (À LIRE EN PREMIER)
 
-- E8 acceptée par Boss. E9 : retours d'Aroun du 18/12 sur l'éditeur (capture
-  `I:\Aa_MCF_Studio\assets\screen-debug\water_night.png`). (1) L'eau suit la lumière de la scène la nuit : luminance
-  de l'eau midi / crépuscule / minuit, avant et après. (2) Lune selon la date (phase, déclinaison, lever), latitude
-  de la carte ; test à 4 dates (solstices, équinoxes) contre une table de référence, 2° max. Étape 0 : historique
-  depuis le 18/12, déjà corrigé ? Critère : tests, mesures avant / après, captures de nuit (eau, lune en été), commit.
-- Étape 0 : capture d'Aroun 18/12 14 h 59, correctif de l'eau c9d956040 à 17 h 04 (écume × part du ciel, reflet
-  ambiant 0,08 la nuit) : la capture montre l'état d'avant. Exe d'Aroun actuel (110da58f0, 19/12 2 h 14) = avec le
-  correctif ; « MCF Engine avant 88905abdd E5 …exe » (18/12 10 h 53) = sans. Mesure avant / après avec ces 2 exes.
-- (2) Lune FAITE : 0458354cc (lune du vrai ciel, `annee_reelle` 2026, 0,044° contre Horizons). Reste : capture de
-  la lune en été dans un éditeur construit avec 0458354cc (build de l'éditeur à demander, jamais avec Fable).
-- journal_textures commité dans 0458354cc.
+- (2) Lune du vrai ciel : 0458354cc. `ReglagesCycle::annee_reelle` (défaut 2026), module `cycle::lune`, 0,044° contre
+  JPL Horizons (28 positions). Cause : la phase dépendait du seul jour du monde (21 juin = dernier croissant).
+- (1) Eau : déjà corrigée par c9d956040 (18/12 17 h 04, après la capture d'Aroun de 14 h 59). Mesures avant / après
+  avec 2 exes de l'éditeur : ff8542f1a + ce commit, `mcf/docs/ambiance.md` § E9 (1) ; captures
+  `I:\cargo-cibles\essai-e9\`. Été (pleine lune 30 juin 0 h, éditeur dev) : lune visible, houle éclairée.
+- Relecture de b46a53e4b (Fable) = OK, envoyée. Fable va envoyer un autre commit mcf_vehicule à relire.
+- Règle de Boss : un exe d'essai lourd = build lourd (cargo,rustc = 0, prévenir Fable « essai en cours » / « fini »).
+- Prochaine action : relire le prochain commit de Fable, attendre la consigne de Boss.
 
 ## 2026-12-19 (6 h) — C-2026-12-19-E8 FAIT : aucune perte de textures, compte rendu envoyé à Boss (À LIRE EN PREMIER)
 

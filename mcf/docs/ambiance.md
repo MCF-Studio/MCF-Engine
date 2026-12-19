@@ -340,6 +340,10 @@ Ordre fixé par Boss : étape 2 → vitrine de la place d'Alavak → étape 3.
   Le jour ne change pas. Avant : au crépuscule et la nuit, la baie est un champ de points blancs (écume à sa
   luminance de jour) et le large reflète l'ambiante « nuit lisible » (bleu-gris). Après : l'eau reflète le ciel
   (rose au crépuscule, noir la nuit sans lune haute). Elle est plus sombre que le sol, éclairé par l'ambiante.
+- Avec la lune du vrai ciel (éditeur dev sur 0458354cc), 30 juin 2026 à 0 h, pleine lune d'été, même vue :
+  large 0,0084 (sRGB 14, 22, 40), baie 0,0021. La houle se voit sous la lune, sans point blanc
+  (`ete-pleine-lune-0h-eau.png`). Vue au sud depuis Alavak (60 m, tangage 3°, lacet 180°) : lune visible au-dessus
+  de l'horizon, entre les nuages (`ete-pleine-lune-0h-ciel.png`).
 
 #### C-2026-12-19-E9 (2) : lune du vrai ciel (retour d'Aroun du 2026-12-18 : pas de lune en été)
 
