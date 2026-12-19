@@ -2693,16 +2693,28 @@ fn dessiner(
                         })
                         .collect()
                 };
-                // Plein sur la moitié intérieure (voir `CoucheDensite::peindre`), fondu ensuite.
-                let couleur = match b {
-                    Some(_) => Color::srgb(0.35, 0.85, 0.35),
-                    None => Color::srgb(0.9, 0.4, 0.3),
-                };
-                dessus.linestrip(drape(terrain, &cercle(edition.nature_rayon), false, 0.3), couleur);
-                dessus.linestrip(
-                    drape(terrain, &cercle(edition.nature_rayon * 0.5), false, 0.3),
-                    couleur.with_alpha(0.5),
-                );
+                let rayon = edition.nature_rayon;
+                match b {
+                    // Pinceau : plein sur la moitié intérieure (voir `CoucheDensite::peindre`), fondu ensuite.
+                    Some(_) => {
+                        let couleur = Color::srgb(0.35, 0.85, 0.35);
+                        dessus.linestrip(drape(terrain, &cercle(rayon), false, 0.3), couleur);
+                        dessus.linestrip(
+                            drape(terrain, &cercle(rayon * 0.5), false, 0.3),
+                            couleur.with_alpha(0.5),
+                        );
+                    }
+                    // Gomme (bord net) : cercle plein = rayon réglé, tout y part dans l'image ; cercle clair = portée
+                    // réelle (`portee_gomme`), des plantes peuvent partir jusque-là à la régénération.
+                    None => {
+                        let couleur = Color::srgb(0.9, 0.4, 0.3);
+                        dessus.linestrip(drape(terrain, &cercle(rayon), false, 0.3), couleur);
+                        dessus.linestrip(
+                            drape(terrain, &cercle(super::nature::portee_gomme(rayon)), false, 0.3),
+                            couleur.with_alpha(0.45),
+                        );
+                    }
+                }
             }
         }
         Outil::PeindreSol(s) => {

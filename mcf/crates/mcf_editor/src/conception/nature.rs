@@ -62,6 +62,12 @@ impl PalettesNature {
     }
 }
 
+/// Portée réelle de la gomme de rayon `rayon` (m) : elle change la densité jusqu'à `rayon` +
+/// [`mcf_vegetation::densite::MARGE_GOMME_M`] (`CoucheDensite::peindre`). Sert au coup et au cercle du curseur.
+pub(super) fn portee_gomme(rayon: f64) -> f64 {
+    rayon + f64::from(mcf_vegetation::densite::MARGE_GOMME_M)
+}
+
 /// Applique le coup de pinceau noté par `outils::souris`, et le note pour le streaming (chunks à refaire).
 pub(super) fn appliquer_coup(
     temps: Res<Time>,
@@ -99,11 +105,7 @@ pub(super) fn appliquer_coup(
     match projet.carte.peindre_nature(biome, p, rayon, force) {
         Ok(_) => {
             // Gomme : les chunks à refaire vont jusqu'à la marge de la gomme (densité changée au-delà du rayon).
-            let portee = if gomme {
-                rayon + f64::from(mcf_vegetation::densite::MARGE_GOMME_M)
-            } else {
-                rayon
-            };
+            let portee = if gomme { portee_gomme(rayon) } else { rayon };
             coups.0.push((p, portee));
             if gomme {
                 // Toutes les plantes dont le pied est dans le disque gommé, quel que soit le rayon (exigence de
@@ -378,4 +380,19 @@ fn grouper(n: u64) -> String {
         r.push(c);
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Le cercle de la gomme et le coup prennent la même marge que la densité (`MARGE_GOMME_M`).
+    #[test]
+    fn portee_de_la_gomme_depuis_la_constante() {
+        let marge = f64::from(mcf_vegetation::densite::MARGE_GOMME_M);
+        for r in [RAYON_MIN_M, 3.0, 30.0, RAYON_MAX_M] {
+            assert_eq!(portee_gomme(r), r + marge);
+        }
+        assert!((marge - 4.0 * std::f64::consts::SQRT_2).abs() < 1e-5);
+    }
 }
