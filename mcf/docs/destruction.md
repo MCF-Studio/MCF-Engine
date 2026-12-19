@@ -284,17 +284,23 @@ EffetChoc       = id, generation, tick, point local, normale, materiau, graine  
 | N° | Étape | Preuve | Build |
 |---|---|---|---|
 | 1 | Crate `mcf_destruction`, `fiche` (v1), `cargo deny` | tests de validation et de fichiers piégés | léger |
-| 2 | `definition` : contrat glTF lu par `mcf_monde::glb`, fixture `.glb` générée par le code | fiche et modèle incohérents refusés avec message (modèle, pièce) | moyen (`mcf_monde`) |
+| 2 | `definition` : contrat glTF lu par `mcf_monde::glb`, fixture `.glb` générée par le code | fiche et modèle incohérents refusés avec message (modèle, pièce) | léger pour `mcf_destruction` ; **lourd** pour les tests et le clippy de `mcf_monde` |
 | 3 | `etat` : table bornée, génération, révision, événements, `remettre` | tests de la table, des bornes, de l'ordre | léger |
 | 4 | `mcf_vehicule` : `impulsion_max_ns` | empreinte inchangée ; 1 400 kg à 50 km/h contre 6 000 N·s : vitesse après choc mesurée | léger |
 | 5 | `obstacles` + rupture du lampadaire | la voiture ne s'arrête pas ; le `-col` sort au même pas ; pas de double collider | léger |
 | 6 | `corps` : chute, sommeil, budget, morceau poussé | 600 pas deux fois : états identiques bit à bit ; aucun corps éveillé au repos | léger |
 | 7 | `reseau` : types, règles, file bornée | 2 clients + reconnexion + joueur tardif en mémoire ; octets par message mesurés | moyen (lightyear) |
-| 8 | Vitrine (si E6 accordé) | capsule : passe par l'ouvert, bloquée par l'intact | moyen (`mcf_monde`) |
+| 8 | Vitrine (si E6 accordé) | capsule : passe par l'ouvert, bloquée par l'intact | **lourd** (`mcf_monde`) : créneau de Boss |
 | 9 | `rendu` + `demo_destruction` | captures réelles (skill `mcf-essai-ecran`), coût CPU et GPU avant / après | **lourd** (rendu Bevy) : créneau de Boss |
 | 10 | Mesures brutes, mise à jour de ce document et de `objets-dynamiques.md`, PR | commandes de reproduction, résultats, limites | — |
 
-Les étapes 1 à 7 n'ont pas besoin du rendu. L'étape 9 demande le seul build lourd.
+Les étapes 1 à 7 n'ont pas besoin du rendu dans `mcf_destruction`.
+
+**Correction du 2026-12-19 (mesure de l'étape 2, décision de Boss)** : tout test ou clippy `--all-targets` de
+`mcf_monde` est un build **lourd**. Ses dépendances de test tirent Bevy avec le rendu (`bevy/3d`,
+`mcf_ambiance/rendu`) : 7 Go de disque à froid, et un build tué par manque de mémoire le 19/12. Les étapes 2 et 8
+(changement dans `mcf_monde`) et l'étape 9 demandent donc un créneau. Les tests et le clippy de `mcf_destruction`
+seul restent légers : permis sans créneau, `-j 2`, aucun `cargo` ni `rustc` en cours, plus de 6 Go de mémoire libre.
 
 Hors du lot 1 : poubelle et banc (`mobile`), carrosserie, piéton qui pousse, balles, navigation, sauvegarde sur
 disque, graphe d'appuis, DLSS, essais à 20 clients et plus, assets finaux.
@@ -421,7 +427,9 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   tests de `mcf_monde` (`glb::tests`, dont les 2 nouveaux `noeuds_*`) et clippy des deux crates. Cause : `cargo test
   -p mcf_monde --lib` recompile Bevy avec le rendu (dépendances de test de `mcf_monde`). Ce build a pris 7 Go sur
   `I:` (12,6 → 5,5 Go libres, seuil 5 Go), puis il a été tué par manque de mémoire à la fin (règle : pas de relance
-  sans l'accord de Boss). Remontée envoyée à Boss. À faire dès que Boss donne mémoire et disque :
+  sans l'accord de Boss). Remontée envoyée à Boss. **Décision de Boss (19/12)** : le build tué attend l'accord
+  d'Aroun, que Boss demande ; ne pas le relancer, ni par Engine. Les builds de `mcf_destruction` seul sont permis
+  sans créneau (conditions au § 4.7). Boss s'occupe du disque. À faire dès que l'accord d'Aroun arrive :
   `cargo test -p mcf_monde --lib -j 2 glb::`, puis
   `cargo clippy -p mcf_destruction -p mcf_monde --all-targets -j 2 -- -D warnings`.
 - **Contenu de l'étape 2** : module `definition` (fiche et pièces du `.glb` vérifiées ensemble : `-col`, `MORCEAU_<n>`,
@@ -433,8 +441,9 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   - la masse d'un morceau vient du partage de `masse_kg` selon le volume des boîtes ;
   - les pièces ne comptent que pour `cassable` ; pour `fixe`, les `-col` ne sont pas lus (sockets de lampe seulement) ;
   - le LOD fait main d'un morceau (`MORCEAU_1_LOD1`) est refusé : contrat à écrire avec les modélisateurs (§ 9).
-- **Prochaine action** : finir les contrôles de l'étape 2 (ci-dessus) quand Boss le permet. En attendant, écrire
-  l'étape 3 du § 4.7 (`etat` : table bornée du serveur, génération, révision, événements neutres, `remettre`).
+- **Prochaine action** : écrire l'étape 3 du § 4.7, testée avec `mcf_destruction` seul (décision de Boss). Les
+  contrôles de l'étape 2 sur `mcf_monde` attendent l'accord d'Aroun. Étape 3 : module `etat` (table bornée du
+  serveur, génération, révision, événements neutres, `remettre`).
   Compte rendu à Boss toutes les 2 ou 3 étapes.
 - **À placer dans une étape** (décision 6 de Boss) : déplacer la table des lampes de l'éditeur
   (`mcf_editor/src/conception/lampes.rs:50-102`) dans une crate partagée, puis allumer les lampadaires au runtime
