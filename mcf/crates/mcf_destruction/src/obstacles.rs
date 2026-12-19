@@ -7,10 +7,11 @@
 //! table, il n'existe pas de copie.
 //!
 //! ```text
-//! let sol = obstacles.sol(&decor, &table);           // avant le pas
-//! avancer_monde(dt, &mut entrees, &sol);             // pas des véhicules
-//! obstacles.apres_pas(tick, &vehicules, &mut table); // ruptures
-//! let publication = publier(&mut table);             // une publication par pas, journal compris
+//! let sol = obstacles.sol(&decor, &table).avec_corps(&corps); // avant le pas
+//! avancer_monde(dt, &mut entrees, &sol);                      // pas des véhicules
+//! obstacles.apres_pas(tick, &vehicules, &mut table);          // ruptures
+//! corps.apres_pas(&pas, &obstacles, &mut table, &mut place);  // pièces détachées (module `corps`)
+//! let publication = publier(&mut table);                      // une publication par pas, journal compris
 //! ```
 //!
 //! Règles :
@@ -49,6 +50,7 @@ use mcf_vehicule::{AutreChoc, Boite, Contact, PlanDecor, Sol, Vehicule, plan_boi
 use thiserror::Error;
 
 use crate::{
+    corps::Corps,
     definition::Definition,
     etat::{Cause, EtatObjet, Publication, Rupture, TableEtats},
     fiche::Classe,
@@ -76,7 +78,7 @@ const CASE_M: f64 = 16.0;
 /// Au-delà de ce nombre de colonnes de cases, la recherche lit toutes les cases occupées.
 const COLONNES_MAX: i64 = 64;
 /// Adhérence d'un objet du décor (1 = béton sec, comme `SolAvecBoites`).
-const ADHERENCE: f32 = 1.0;
+pub(crate) const ADHERENCE: f32 = 1.0;
 /// Part du seuil gardée comme impulsion maximale quand l'épisode a déjà reçu tout le seuil : une valeur nulle
 /// retire le plan de l'obstacle.
 const PART_MIN_MAXIMUM: f32 = 1e-3;
@@ -181,6 +183,10 @@ struct Objet {
     socle_vehicules: Option<Boite>,
     /// Case de la grille de recherche.
     case: (i32, i32),
+    /// Place de l'objet sur la carte : le module `corps` y fait naître les pièces.
+    placement: Placement,
+    /// Rotation du placement, unitaire, en `f64`.
+    rotation: [f64; 4],
 }
 
 /// Épisode de choc d'une paire (véhicule, objet).
@@ -210,6 +216,22 @@ struct Candidat {
     /// Impulsion de l'épisode (N·s).
     total_ns: f32,
     point: Vec3,
+    /// Vitesse du véhicule au point du choc, après le pas (m/s).
+    vitesse: Vec3,
+}
+
+/// Rupture acceptée par la table pendant le dernier pas fixe ([`Obstacles::ruptures`]) : le module `corps` y
+/// fait naître les pièces.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RuptureDuPas {
+    /// Objet cassé.
+    pub objet: Id,
+    /// Véhicule auteur du choc ([`mcf_vehicule::EntreeVehicule`]).
+    pub vehicule: u64,
+    /// Point du choc (monde, m).
+    pub point: Vec3,
+    /// Vitesse du véhicule au point du choc, après le pas des véhicules (m/s).
+    pub vitesse: Vec3,
 }
 
 /// Objets `cassable` de la carte, vus par les véhicules.
@@ -228,6 +250,8 @@ pub struct Obstacles {
     anomalies: u64,
     /// Tampon réutilisé des ruptures d'un pas.
     candidats: Vec<Candidat>,
+    /// Ruptures acceptées pendant le dernier pas (tampon réutilisé).
+    ruptures: Vec<RuptureDuPas>,
 }
 
 impl Obstacles {
@@ -259,6 +283,18 @@ impl Obstacles {
     /// Boîte du socle de l'objet `id`, repère du monde : la collision qui reste après la rupture.
     pub fn boite_socle(&self, id: Id) -> Option<&Obb> {
         self.objets.get(&id).and_then(|o| o.socle.as_ref())
+    }
+
+    /// Ruptures acceptées par la table pendant le dernier [`Obstacles::apres_pas`], dans l'ordre des ruptures.
+    pub fn ruptures(&self) -> &[RuptureDuPas] {
+        &self.ruptures
+    }
+
+    /// Définition, placement et rotation (unitaire, `f64`) de l'objet `id`.
+    pub(crate) fn objet_place(&self, id: Id) -> Option<(&Arc<Definition>, &Placement, &[f64; 4])> {
+        self.objets
+            .get(&id)
+            .map(|o| (&o.definition, &o.placement, &o.rotation))
     }
 
     /// Nombre d'épisodes de choc en cours.
@@ -326,6 +362,8 @@ impl Obstacles {
                 intacte,
                 socle,
                 case,
+                placement: *placement,
+                rotation,
             },
         );
         Ok(())
@@ -357,6 +395,7 @@ impl Obstacles {
             table,
             places: table.ruptures_possibles(),
             reserves: RefCell::new(Vec::new()),
+            corps: None,
         }
     }
 
@@ -366,6 +405,7 @@ impl Obstacles {
     ///
     /// Un véhicule absent de `vehicules` perd ses épisodes de choc.
     pub fn apres_pas(&mut self, tick: u64, vehicules: &[(u64, &Vehicule)], table: &mut TableEtats) -> u32 {
+        self.ruptures.clear();
         if !self.reglages.cassables {
             self.episodes.clear();
             return 0;
@@ -419,6 +459,7 @@ impl Obstacles {
                             total_ns
                         },
                         point: choc.point,
+                        vitesse: v.vitesse + v.vitesse_angulaire.cross(choc.point - v.centre),
                     });
                 } else if let Some(e) = self.episodes.get_mut(&(vehicule, id)) {
                     e.courant = choc.impulsion_ns;
@@ -473,6 +514,12 @@ impl Obstacles {
             };
             if table.casser(c.objet, &objet.definition, &rupture).is_ok() {
                 ruptures += 1;
+                self.ruptures.push(RuptureDuPas {
+                    objet: c.objet,
+                    vehicule: c.vehicule,
+                    point: c.point,
+                    vitesse: c.vitesse,
+                });
                 self.episodes.retain(|(_, o), _| *o != c.objet);
             } else {
                 // Refus : l'objet reste intact et solide, l'épisode se réarme (un choc = un refus). La table
@@ -496,18 +543,13 @@ impl Obstacles {
     }
 
     /// Ajoute à `sortie` les plans des objets qui touchent `boite`, dans l'état de `table`.
-    fn plans(&self, table: &TableEtats, boite: &Boite, sortie: &mut Vec<PlanDecor>) {
+    pub(crate) fn plans(&self, table: &TableEtats, boite: &Boite, sortie: &mut Vec<PlanDecor>) {
         if self.objets.is_empty() {
             return;
         }
         let portee = f64::from(boite.demi.length()) + self.rayon_max_m;
         let (x, z) = (f64::from(boite.centre.x), f64::from(boite.centre.z));
-        if !(portee.is_finite() && x.is_finite() && z.is_finite()) {
-            return;
-        }
-        let (x0, z0) = case_de(x - portee, z - portee);
-        let (x1, z1) = case_de(x + portee, z + portee);
-        let mut ajouter = |ids: &[Id]| {
+        cases_proches(&self.cases, x, z, portee, |ids: &[Id]| {
             for id in ids {
                 let Some(objet) = self.objets.get(id) else {
                     continue;
@@ -521,21 +563,36 @@ impl Obstacles {
                     sortie.push(plan);
                 }
             }
-        };
-        if i64::from(x1) - i64::from(x0) >= COLONNES_MAX {
-            // Boîte très grande : toutes les cases occupées, dans l'ordre.
-            for (_, ids) in self
-                .cases
-                .iter()
-                .filter(|((cx, cz), _)| (x0..=x1).contains(cx) && (z0..=z1).contains(cz))
-            {
-                ajouter(ids);
-            }
-        } else {
-            for cx in x0..=x1 {
-                for (_, ids) in self.cases.range((cx, z0)..=(cx, z1)) {
-                    ajouter(ids);
-                }
+        });
+    }
+}
+
+/// Appelle `lire` pour chaque case occupée de `cases` à `portee` m au plus du point `(x, z)`, dans l'ordre des
+/// cases. Une valeur non finie : aucune case.
+pub(crate) fn cases_proches<T>(
+    cases: &BTreeMap<(i32, i32), Vec<T>>,
+    x: f64,
+    z: f64,
+    portee: f64,
+    mut lire: impl FnMut(&[T]),
+) {
+    if !(portee.is_finite() && x.is_finite() && z.is_finite()) {
+        return;
+    }
+    let (x0, z0) = case_de(x - portee, z - portee);
+    let (x1, z1) = case_de(x + portee, z + portee);
+    if i64::from(x1) - i64::from(x0) >= COLONNES_MAX {
+        // Zone très grande : toutes les cases occupées, dans l'ordre.
+        for (_, liste) in cases
+            .iter()
+            .filter(|((cx, cz), _)| (x0..=x1).contains(cx) && (z0..=z1).contains(cz))
+        {
+            lire(liste);
+        }
+    } else {
+        for cx in x0..=x1 {
+            for (_, liste) in cases.range((cx, z0)..=(cx, z1)) {
+                lire(liste);
             }
         }
     }
@@ -551,6 +608,8 @@ pub struct SolDestruction<'a> {
     places: usize,
     /// Objets à qui ce pas a donné une impulsion maximale finie : `places` au plus.
     reserves: RefCell<Vec<Id>>,
+    /// Pièces détachées : une pièce endormie est un obstacle ([`SolDestruction::avec_corps`]).
+    corps: Option<&'a Corps>,
 }
 
 impl fmt::Debug for SolDestruction<'_> {
@@ -562,11 +621,23 @@ impl fmt::Debug for SolDestruction<'_> {
     }
 }
 
-impl SolDestruction<'_> {
+impl<'a> SolDestruction<'a> {
+    /// Ajoute les pièces détachées de `corps` : une pièce endormie est un obstacle des véhicules, avec une
+    /// impulsion maximale bornée par sa masse (`destruction.md` § 4.3, point 6). Le véhicule la pousse et ne
+    /// s'arrête pas net ; [`Corps::apres_pas`] la réveille.
+    #[must_use]
+    pub fn avec_corps(mut self, corps: &'a Corps) -> Self {
+        self.corps = Some(corps);
+        self
+    }
+
     /// Impulsion maximale de l'obstacle `plan`, pour `vehicule` s'il est connu.
     fn maximum_ns(&self, plan: u64, vehicule: Option<u64>) -> f32 {
         let id = Id(plan);
         let Some(objet) = self.obstacles.objets.get(&id) else {
+            if let Some(maximum) = self.corps.and_then(|c| c.maximum_ns(plan, self.table)) {
+                return maximum;
+            }
             return match vehicule {
                 Some(v) => self.sol.impulsion_max_vehicule_ns(plan, v),
                 None => self.sol.impulsion_max_ns(plan),
@@ -597,6 +668,9 @@ impl Sol for SolDestruction<'_> {
     fn plans_contre_boite(&self, boite: &Boite, sortie: &mut Vec<PlanDecor>) {
         self.sol.plans_contre_boite(boite, sortie);
         self.obstacles.plans(self.table, boite, sortie);
+        if let Some(corps) = self.corps {
+            corps.plans(self.table, boite, sortie);
+        }
     }
 
     fn impulsion_max_ns(&self, id: u64) -> f32 {
@@ -633,12 +707,12 @@ pub fn publier(table: &mut TableEtats) -> Publication {
 }
 
 /// Case de la grille de recherche du point `(x, z)`.
-fn case_de(x: f64, z: f64) -> (i32, i32) {
+pub(crate) fn case_de(x: f64, z: f64) -> (i32, i32) {
     // `as` sature : un point hors du monde va dans la dernière case.
     ((x / CASE_M).floor() as i32, (z / CASE_M).floor() as i32)
 }
 
-fn croix(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(crate) fn croix(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -647,7 +721,7 @@ fn croix(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 }
 
 /// Tourne `v` par le quaternion unitaire `q` (`[x, y, z, w]`) : `v + 2w (u × v) + 2 u × (u × v)`.
-fn tourner(q: &[f64; 4], v: [f64; 3]) -> [f64; 3] {
+pub(crate) fn tourner(q: &[f64; 4], v: [f64; 3]) -> [f64; 3] {
     let u = [q[0], q[1], q[2]];
     let t = croix(u, v).map(|x| 2.0 * x);
     let s = croix(u, t);
@@ -685,7 +759,7 @@ fn placer(boite: &Obb, placement: &Placement, rotation: &[f64; 4]) -> Result<Obb
 }
 
 /// Rayon de la sphère qui contient la boîte (m).
-fn rayon(boite: &Obb) -> f64 {
+pub(crate) fn rayon(boite: &Obb) -> f64 {
     boite.demi.iter().map(|x| x * x).sum::<f64>().sqrt()
 }
 
@@ -708,7 +782,7 @@ fn hauteur(boite: &Obb) -> f64 {
 }
 
 /// Boîte du monde pour la physique des véhicules (`f32`).
-fn boite_vehicule(boite: &Obb) -> Boite {
+pub(crate) fn boite_vehicule(boite: &Obb) -> Boite {
     let axe = |i: usize| {
         Vec3::new(
             boite.axes[i][0] as f32,

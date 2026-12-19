@@ -99,7 +99,11 @@ fichier non fiable, comme la fiche. Le moteur vérifie la fiche et le modèle **
   plus) et mesure sa boîte **sur les axes du nœud `-col`**. Orienter ce nœud le long de la pièce donne une boîte
   serrée. Côté de la boîte : de 1 cm à 50 m.
 - **Masse d'un morceau** : `masse_kg` de la fiche, partagée selon le volume des boîtes des morceaux et du socle
-  (0,1 kg au moins). Sans morceau, l'objet part entier avec `masse_kg`.
+  (0,1 kg au moins). Sans morceau, l'objet part entier avec `masse_kg`. Un objet posé à une autre échelle : la
+  masse d'une pièce suit le volume (× échelle³).
+- **Pièce couchée et véhicules** : une pièce endormie est un obstacle pour la caisse d'un véhicule, qui la pousse.
+  La caisse touche seulement une pièce plus haute que le bas de caisse (0,9 × le rayon de roue). Une pièce plus
+  basse, une fois couchée, ne touche pas la caisse : le véhicule passe dessus sans effet (limite du lot 1).
 - **Lampes** : nœuds `SOCK_LUMIERE` ou `SOCK_LUMIERE_<suffixe>`, noms différents, 8 au plus. Le faisceau part vers
   −Z du nœud. La lampe suit la pièce qui porte le socket. Une fiche avec `lumiere` et un modèle sans socket : refus.
 - Modèle d'un objet `cassable` ou `mobile` : 2 000 nœuds au plus.
@@ -129,6 +133,16 @@ Une vitrine est une pièce d'un bâtiment, pas un objet posé. Elle n'a pas de f
   n'est créée qu'au réveil (choc proche d'un joueur ou d'un véhicule).
 - Budget : 64 objets dynamiques réveillés par joueur au plus, sommeil après 2 s immobile, morceaux supprimés après
   60 s hors de vue ; au-delà du budget, les plus anciens se figent.
+  **Corrigé par Boss le 2026-12-19 (lot 1, `mcf_destruction::corps`)** : une pièce n'est jamais supprimée par le
+  budget ni par le temps. Elle part seulement par `remettre(id)`. Au-delà du budget (64 par véhicule auteur, 1 024
+  pour le serveur), le corps éveillé le plus ancien qui a un appui est endormi sur place. Sans corps avec appui, le
+  budget déborde jusqu'à 2 × sa valeur ; au-delà, le plus ancien est endormi même en l'air, et le cas est compté
+  (`destruction.md` § 4.3).
+- **Pièces détachées (lot 1)** : boîtes pleines simulées par le serveur, 4 sous-pas par pas fixe, sans contact
+  entre deux pièces. La pose d'une pièce est la pose du repère du modèle de l'objet, porté par la pièce : le rendu
+  applique « pose × placement⁻¹ » au nœud `MORCEAU_<n>`. Une pièce endormie est un obstacle des véhicules, avec une
+  impulsion maximale de « masse × 4 m/s » par pas fixe ; l'identifiant de son plan est le mélange SplitMix64 de
+  l'`Id` de l'objet et du numéro de la pièce (`identifiant_plan`), le même sur le serveur et sur le client.
 - **Réapparition** : un objet cassé ou déplacé revient à sa place d'origine après `reapparition_s`, seulement quand
   aucun joueur ne le voit (pas d'apparition sous les yeux).
 - Collision du personnage : même classement (un piéton pousse une poubelle, pas un lampadaire).
@@ -181,7 +195,7 @@ Une vitrine est une pièce d'un bâtiment, pas un objet posé. Elle n'a pas de f
 | Q-E9 place libre | Vérifiée par le **moteur** (recouvrement de la forme avec personnages, véhicules et objets). Le jeu décide quand. Le moteur expose `nature_sol(x, z)` (`mcf_monde`, E-2) ; la règle « chaussée = retour plus tôt » est au jeu. |
 | Q-E10 piéton sur objet | Oui sur un objet dynamique immobile ou endormi (sol valide). Sur un objet qui bouge : pas de transport en v1, le piéton glisse ou tombe. Seuls les véhicules sont des plateformes porteuses. |
 | Q-E11 zone déchargée | L'état des objets modifiés (cassé, position, orientation) est gardé dans une table du serveur et rendu au rechargement de la tuile. Un objet en mouvement est mis en sommeil à sa dernière position. Table bornée à 20 000 entrées ; au-delà, les plus anciennes reviennent à l'état de la carte. Au redémarrage, tout revient (décision d'Aroun, G-35 du jeu). **Corrigé par Boss le 2026-12-19** : table pleine, toute nouvelle rupture est refusée (l'objet se comporte comme `fixe`), avec un avertissement au journal et un compteur. Aucune entrée ne revient seule à l'état de la carte : seulement par `remettre(id)`, place libre vérifiée (`destruction.md` § 4.3). |
-| Q-E12 budget | Un objet réveillé compte **une fois**, attribué au joueur qui l'a réveillé. Budget global du serveur en plus : 1 024 corps réveillés. Un objet **n'est jamais figé en l'air** (défaut visible) : on endort d'abord les objets posés et lents les plus anciens, les morceaux hors de vue sont supprimés en premier, un objet en vol finit sa chute. L'état endormi est répliqué comme un sommeil normal. |
+| Q-E12 budget | Un objet réveillé compte **une fois**, attribué au joueur qui l'a réveillé. Budget global du serveur en plus : 1 024 corps réveillés. Un objet **n'est jamais figé en l'air** (défaut visible) : on endort d'abord les objets posés et lents les plus anciens, les morceaux hors de vue sont supprimés en premier, un objet en vol finit sa chute. L'état endormi est répliqué comme un sommeil normal. **Corrigé par Boss le 2026-12-19** : aucun morceau n'est supprimé, même hors de vue ; budget par véhicule auteur ; règle complète au § 3 et dans `destruction.md` § 4.3. |
 | Q-E13 scène de recette | Modèles **fournis par le jeu** (porte qualité, lampadaire v0 remis au contrat). Engine monte la scène de recette dans une démo du moteur, avec des boîtes de remplacement tant que les modèles manquent. |
 | Q-E14 seuil de rupture | v1 : **un seul choc** (impulsion d'un contact, cumulée sur la durée de ce contact). Pas d'usure cumulée entre chocs (pas d'état de plus à répliquer). Un lampadaire heurté trois fois à 15 km/h ne casse pas. |
-| Q-E15 morceaux | Corps dynamiques : collision avec les véhicules et les piétons. Un véhicule les pousse selon leur masse (fiche, répartie entre les morceaux). Le piéton pousse avec une force bornée (300 N) : un mât de 7 m reste presque en place, le piéton l'enjambe s'il fait moins de 0,35 m (marche) ou le contourne. Morceaux supprimés 60 s après la sortie de la vue. |
+| Q-E15 morceaux | Corps dynamiques : collision avec les véhicules et les piétons. Un véhicule les pousse selon leur masse (fiche, répartie entre les morceaux). Le piéton pousse avec une force bornée (300 N) : un mât de 7 m reste presque en place, le piéton l'enjambe s'il fait moins de 0,35 m (marche) ou le contourne. Morceaux supprimés 60 s après la sortie de la vue. **Corrigé par Boss le 2026-12-19** : un morceau part seulement par `remettre(id)`. Lot 1 : un morceau endormi est un obstacle des véhicules (impulsion maximale « masse × 4 m/s ») ; un morceau éveillé ne touche pas encore les véhicules ni les piétons. |
