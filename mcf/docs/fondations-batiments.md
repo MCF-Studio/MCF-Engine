@@ -463,9 +463,9 @@ finies, collisions = rendu.
 - Correctif : `socle` ferme la jupe et le talus par un dessus plein (`Jupe::dessus`), sous tout le contour décalé de
   `DEBORD_JUPE_M`, à `y0 − DESSUS_SOUS_DALLE_M` (2 cm : pas de scintillement avec le sol du modèle posé à `y0`).
   Même géométrie pour le rendu du jeu, l'éditeur et les collisions (on marche sur le béton, plus sur le terrain).
-- Aucune borne de plus que celles de la jupe et du talus (< 2 048 sommets ; demande de Boss : pas de trou silencieux).
-  Triangulation mesurée (profil dev) : spirale de 2 046 sommets 22 ms, peigne 4 ms, cercle 5 ms. Dessus incomplet
-  (empreinte dégénérée, couverture jugée par l'aire) : `Jupe::dessus_incomplet`, avertissement dans l'inspecteur
+- Borne `SOMMETS_DESSUS_MAX` = 512 (découpe d'oreilles en n³ au pire cas : carte piégée ; revue de sécurité du 19/12).
+  Triangulation mesurée (profil dev) : spirale de 2 046 sommets 22 ms, peigne 4 ms, cercle 5 ms. Au-delà de la borne,
+  ou dessus incomplet (empreinte dégénérée, couverture jugée par l'aire) : `Jupe::dessus_incomplet`, avertissement dans l'inspecteur
   (bilan des fondations) et dans le Contrôle de la carte. Carte d'Aroun (19/12) : 76 bâtiments, 4 fondés, 4 sommets
   au plus.
 - Test : `socle_ferme_par_un_dessus_plein` (empreinte en L, jupe et talus : aire couverte = aire du contour, face
