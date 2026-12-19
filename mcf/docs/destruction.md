@@ -213,6 +213,29 @@ voiture à 50 km/h repart à environ 34,5 km/h. `ChocVehicule.impulsion_ns` atte
 Critères : l'empreinte `0x681c4d39dcf556bc` ne change pas (obstacles infinis : même calcul). Les tests existants
 de `mcf_vehicule` restent verts. Changement petit et isolé, signalé dans la PR, relu par Engine.
 
+**Précisions de l'étape 4 (2026-12-19, validées par Boss)** :
+
+- **Empreinte de référence** : `0xfaad3498460f780b` depuis E7 (frottement statique, `tests/collisions.rs`). La valeur
+  `0x681c4d39dcf556bc` de ce document date d'avant E7. Le critère est : le test
+  `six_cents_pas_avec_chocs_deux_fois_bit_a_bit` reste vert.
+- **Budget par (véhicule, obstacle)** sur le pas fixe, comme `ChocVehicule` : tous les points, tous les sous-pas.
+  Un obstacle a cédé quand la somme atteint 99,99 % de son maximum (les sommes sont arrondies). Il ne donne alors
+  plus ni point de contact ni sortie d'enfoncement à ce véhicule jusqu'à la fin du pas.
+- **Signal de rupture** : `Vehicule::decor_cede`, la liste des chocs des obstacles qui ont cédé pendant le pas.
+  `Vehicule::choc` garde seulement le choc le plus fort : une voiture qui touche un mur et un poteau au même pas
+  perd sinon le signal. L'impulsion d'un choc de cette liste vaut au moins le maximum de l'obstacle. Tampon
+  réutilisé, 8 chocs au plus par pas, compteur `decor_cede_ignores` au-delà (conditions de Boss ; Engine relit).
+- **Valeurs non fiables** de `impulsion_max_ns` : pas un nombre = obstacle fixe ; nulle ou négative = le plan de
+  l'obstacle est retiré.
+- **`PlanDecor`, `ChocVehicule`, `EtatDynamique` ne changent pas.** Obstacle infini : aucun budget n'est créé, le
+  calcul est le même au bit près.
+- **Limites connues**, à traiter à l'étape 5 :
+  1. le seuil se compare à la somme d'**un** pas fixe. Un choc à cheval sur deux pas (contact anticipé au dernier
+     sous-pas) est partagé entre eux : un choc juste au-dessus du seuil peut ne pas casser ;
+  2. un obstacle est un **plan** pour la caisse (modèle existant) : un poteau étroit agit sur les coins de la caisse ;
+  3. table pleine pendant le pas : l'obstacle a déjà cédé pour la physique, mais la rupture est refusée. Le module
+     `obstacles` doit donner un maximum infini **avant** le pas, en comptant les ruptures en attente.
+
 ### 4.3 Lampadaire (classe `cassable`)
 
 1. **Au repos.** `obstacles` ajoute la boîte du `-col` aux plans du décor, avec un identifiant tiré de l'`Id` de la
@@ -438,8 +461,8 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 | Niveau | Contenu |
 |---|---|
 | Fait | cartographie par lecture du code, chemin du lampadaire, écarts, plan, permissions, menaces |
-| Exécuté | lot 1, étapes 1 à 3 : 67 tests de `mcf_destruction` (27 fiche, 24 définition, 16 état). Tests et clippy de `mcf_monde` pour l'étape 2 : **pas exécutés** (§ 11) |
-| Mesuré | rien |
+| Exécuté | lot 1, étapes 1 à 4 : 67 tests de `mcf_destruction` (27 fiche, 24 définition, 16 état), 87 tests de `mcf_vehicule` (6 nouveaux). Tests et clippy de `mcf_monde` pour l'étape 2 : **pas exécutés** (§ 11) |
+| Mesuré | étape 4 seulement (`vehicule-collisions.md` § 10) : 1 400 kg à 50 km/h contre un poteau de 6 000 N·s → 32,43 km/h après le pas de la rupture (calcul du § 4.2 : 34,5 km/h, sans le frein moteur d'avant le choc) |
 | Théorique | tout le § 4 (architecture, calcul des 34,5 km/h, tailles de message), toutes les cibles du § 8 |
 | Non audité | dépôt du jeu (serveur réel, contrôleur du piéton, protocole), contenu des `.glb` de la bibliothèque, cache d'ombres de Bevy 0.20.1 |
 
@@ -475,9 +498,25 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   Preuves (commit `7c3991021`, puis correction) : `cargo test -p mcf_destruction --lib -j 1` = 67 tests verts, `cargo fmt --check`,
   `cargo clippy -p mcf_destruction --all-targets -j 1 -- -D warnings` sans avertissement. Ce clippy couvre aussi
   `definition.rs` et `fixture.rs` de l'étape 2 (un avertissement corrigé dans un test).
-- **Prochaine action** : étape 4 du § 4.7 (`mcf_vehicule` : `Sol::impulsion_max_ns`, méthode par défaut infinie,
-  empreinte `0x681c4d39dcf556bc` inchangée, commit à part). `mcf_vehicule` lie Bevy : seuil de 6 Go, demander le
-  créneau à Boss. Les contrôles de l'étape 2 sur `mcf_monde` attendent toujours l'accord d'Aroun.
+- **Étape 4 faite** (2026-12-19) : `Sol::impulsion_max_ns`, budget d'impulsion par (véhicule, obstacle) dans le
+  solveur, `Vehicule::decor_cede` (8 au plus) et `decor_cede_ignores`, 6 tests dans `tests/decor_cassable.rs`. Choix
+  au § 4.2 (« Précisions de l'étape 4 »), mesures brutes dans `vehicule-collisions.md` § 10. Preuves :
+  `cargo test -p mcf_vehicule --lib --tests -j 1` = 87 tests verts, empreinte de la scène de chocs inchangée
+  (`0xfaad3498460f780b`), `cargo fmt --check`, `cargo clippy -p mcf_vehicule --all-targets -j 1 -- -D warnings`.
+  Mesure : 1 400 kg à 50 km/h contre 6 000 N·s → 9,007 m/s (32,43 km/h) après le pas de la rupture. Engine relit.
+- **Redirection locale de Bevy (décision de Boss, option D) — JAMAIS commitée.** Dans ce worktree, `mcf/Cargo.toml`
+  pointe Bevy vers `G:/MCF-Engine` (42 chemins : `path = ".."` et `path = "../crates/…"`), pour reprendre les
+  artefacts de Bevy d'Engine dans `moteur-dev`. Le fichier est protégé : `git update-index --skip-worktree
+  mcf/Cargo.toml` (`git ls-files -v mcf/Cargo.toml` rend `S`). Effet mesuré : 66 crates `bevy_*` « Fresh », build de
+  `mcf_vehicule --tests` en 3 min 22 s, mémoire minimale 4 981 Mo. Conditions à revérifier avant un build : aucune
+  différence hors de `mcf/` entre cette branche et le `HEAD` de `G:\MCF-Engine` (`PASSATION.md` seul le 19/12), et
+  aucun build d'Engine en même temps (mêmes artefacts). Pour modifier `mcf/Cargo.toml` pour de vrai : annuler la
+  redirection, `git update-index --no-skip-worktree`, modifier, commiter, puis rediriger et protéger de nouveau.
+  Avant chaque commit : `git diff --cached --stat` ne doit jamais citer `mcf/Cargo.toml`.
+- **Prochaine action** : étape 5 du § 4.7 (module `obstacles` de `mcf_destruction` + rupture du lampadaire). Elle
+  lie `mcf_vehicule` : demander le créneau à Boss. À brancher dans cette étape : journal des ruptures refusées,
+  `est_pleine()` (maximum infini avant le pas), limites 1 et 3 du § 4.2. Les contrôles de l'étape 2 sur `mcf_monde`
+  attendent toujours l'accord d'Aroun (avec la redirection, ce build devient léger : le redire à Boss).
   Compte rendu à Boss toutes les 2 ou 3 étapes.
 - **À placer dans une étape** (décision 6 de Boss) : déplacer la table des lampes de l'éditeur
   (`mcf_editor/src/conception/lampes.rs:50-102`) dans une crate partagée, puis allumer les lampadaires au runtime
@@ -485,11 +524,16 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 - **Pièges** :
   - ne jamais travailler dans `G:\MCF-Engine` (Engine y est sur `main`) ; le worktree est `G:\cargo-cibles\wt-fable` ;
   - avant chaque build : `Get-Process cargo,rustc` seul, lire 0, puis `-j 2`, profil dev,
-    `CARGO_TARGET_DIR=I:\cargo-cibles\moteur-dev` ; disque `I:` à **4,8 Go** le 19/12 à 04 h 45, **sous le seuil
-    de 5 Go** : aucun build avant le ménage de Boss ;
+    `CARGO_TARGET_DIR=I:\cargo-cibles\moteur-dev` ; disque `I:` à 12,2 Go le 19/12 à 05 h 20 (seuil 5 Go) ;
   - **seuils de mémoire (décision de Boss, 19/12)** : `mcf_destruction` seul = 4 Go disponibles et `-j 1` ; toute
     crate qui lie Bevy = 6 Go. Le premier clippy de `mcf_destruction` vérifie aussi `bevy_math`, `bevy_ecs` et
     `mcf_vehicule` (dépendances de `mcf_monde`, sans le rendu) : 0,4 Go de disque ;
+  - **sans la redirection locale, ce worktree recompile tout Bevy** : Bevy est une dépendance par chemin, la cible
+    partagée `moteur-dev` ne reprend pas les artefacts de `G:\MCF-Engine`. Mesure du 19/12 : `cargo test -p
+    mcf_vehicule` coupé par le gardien de mémoire après 27 min et 4,4 Go de disque. Ces 31 crates compilées pour
+    rien restent dans `moteur-dev` (ménage : Boss) ; `I:` à 11,6 Go ;
+  - build avec garde-fou : lancer `cargo … -v` en processus à part, lire sa sortie toutes les 5 s, arrêter par PID
+    si une ligne `Compiling bevy` ou `Dirty bevy` paraît, ou si la mémoire disponible passe sous 3 Go ;
   - **modifier les `.rs` par script, pas par l'outil Edit** (consigne de Boss) : Edit lance `rust-analyzer`
     (700 Mo et plus). S'il tourne et descend de sa propre session : arrêt par PID ;
   - **`cargo test -p mcf_monde` et `cargo clippy -p mcf_monde --all-targets` sont des builds lourds** : les
