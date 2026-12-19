@@ -641,6 +641,31 @@ impl Carte {
         }
     }
 
+    /// Renomme la carte (E6 point 5) : seulement le champ `nom` du manifeste, le dossier ne change pas. Nom refusé
+    /// s'il n'est pas un identifiant sûr ([`crate::manifeste::nom_sur`] : 1 à 64 caractères `a-z`, `0-9`, `_`, `-`,
+    /// donc aucun chemin). Une étape d'historique ; aucune donnée dérivée n'est refaite (révision du manifeste
+    /// inchangée : le nom n'entre dans aucun calcul). Rend `false` si le nom est déjà celui de la carte.
+    pub fn renommer(&mut self, nom: &str) -> Result<bool, String> {
+        if !crate::manifeste::nom_sur(nom) {
+            return Err(
+                "nom refusé : 1 à 64 caractères, minuscules, chiffres, « _ » et « - » seulement".into(),
+            );
+        }
+        if nom == self.manifeste.nom {
+            return Ok(false);
+        }
+        self.fin_trait();
+        let etape = Etape {
+            libelle: "Renommer la carte".into(),
+            manifeste: Some(self.manifeste.clone()),
+            ..Default::default()
+        };
+        self.manifeste.nom = nom.to_owned();
+        self.sale.manifeste = true;
+        self.empiler(etape);
+        Ok(true)
+    }
+
     /// Note les familles touchées par une étape.
     fn marquer(&mut self, e: &Etape) {
         if e.manifeste.is_some() {
@@ -3226,6 +3251,37 @@ mod tests {
         c.enregistrer(Some(&dossier)).expect("enregistrer");
         assert_eq!(Carte::ouvrir(&dossier).expect("ouvrir").reseau, c.reseau);
         let _ = std::fs::remove_dir_all(dossier);
+    }
+
+    /// E6 point 5 : renommer = champ du manifeste seulement, validé, une étape d'historique, enregistré, sans
+    /// refaire les données dérivées ; chemins et caractères hors règle refusés sans rien changer.
+    #[test]
+    fn renommer_la_carte() {
+        let mut c = quartier();
+        let revision = c.revisions.manifeste;
+        for piege in ["", "../autre", "a/b", "C:\\x", "Ma Carte", "été", &"a".repeat(65)] {
+            assert!(c.renommer(piege).is_err(), "{piege:?} accepté");
+            assert_eq!(c.manifeste.nom, "t");
+        }
+        assert_eq!(c.renommer("t"), Ok(false));
+        assert_eq!(c.renommer("remember-this_life2"), Ok(true));
+        assert_eq!(c.manifeste.nom, "remember-this_life2");
+        assert!(c.sale.manifeste);
+        assert_eq!(c.revisions.manifeste, revision, "aucun calcul dérivé refait");
+        let dossier = std::env::temp_dir().join(format!("mcf_renommer_{}", Id::nouveau()));
+        c.enregistrer(Some(&dossier)).expect("enregistrer");
+        let relue = Carte::ouvrir(&dossier).expect("ouvrir");
+        assert_eq!(relue.manifeste.nom, "remember-this_life2");
+        assert_eq!(
+            relue.dossier.as_deref(),
+            Some(dossier.as_path()),
+            "dossier inchangé"
+        );
+        let _ = std::fs::remove_dir_all(&dossier);
+        assert_eq!(c.annuler().as_deref(), Some("Renommer la carte"));
+        assert_eq!(c.manifeste.nom, "t");
+        c.refaire();
+        assert_eq!(c.manifeste.nom, "remember-this_life2");
     }
 
     #[test]

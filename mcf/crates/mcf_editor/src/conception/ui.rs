@@ -768,6 +768,33 @@ fn cadre(
     ui.separator();
     theme::titre_section(ui, "Carte", None);
     let m = projet.carte.manifeste.clone();
+    // Renommer la carte (E6 point 5) : nom affiché et champ `nom` du manifeste ; le dossier ne change pas.
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Nom");
+        ui.add(
+            egui::TextEdit::singleline(&mut edition.nom_carte)
+                .hint_text(m.nom.as_str())
+                .desired_width(180.0),
+        );
+        if ui
+            .button("Renommer la carte")
+            .on_hover_text(
+                "Minuscules, chiffres, « _ » et « - », 64 caractères au plus. Le dossier de la carte ne change pas. \
+                 Ctrl+Z pour revenir au nom d'avant.",
+            )
+            .clicked()
+        {
+            let nom = edition.nom_carte.trim().to_owned();
+            match projet.carte.renommer(&nom) {
+                Ok(true) => {
+                    edition.nom_carte.clear();
+                    projet.info(format!("Carte renommée « {nom} ». Enregistrer pour le garder."));
+                }
+                Ok(false) => projet.info("Même nom : rien à changer."),
+                Err(e) => projet.echec(format!("Renommer : {e}.")),
+            }
+        }
+    });
     egui::Grid::new("manifeste").num_columns(2).show(ui, |ui| {
         ui.label("Emprise");
         ui.label(format!("{} × {} m", m.taille_m[0], m.taille_m[1]));

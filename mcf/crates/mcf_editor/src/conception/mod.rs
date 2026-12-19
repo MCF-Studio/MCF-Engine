@@ -481,6 +481,8 @@ pub struct Edition {
     pub chemin: String,
     /// Nom saisi d'une nouvelle carte.
     pub nouveau_nom: String,
+    /// Nouveau nom saisi pour la carte ouverte (« Renommer la carte », E6 point 5) ; vide = nom actuel affiché.
+    pub nom_carte: String,
     /// Côté saisi d'une nouvelle carte (m).
     pub nouvelle_taille: f64,
     /// Autoriser le remplacement d'un export existant.
@@ -620,6 +622,7 @@ impl Default for Edition {
             saisie_longueur: String::new(),
             chemin: String::new(),
             nouveau_nom: "ma_carte".into(),
+            nom_carte: String::new(),
             nouvelle_taille: 1536.0,
             ecraser_export: false,
             publication: publication::Publication::default(),
