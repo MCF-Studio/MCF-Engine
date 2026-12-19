@@ -4,7 +4,22 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-## 2026-12-19 (9 h) — C-2026-12-19-E10 étape 1 : CODE FAIT ET POUSSÉ ; planche de nuit EN ATTENTE du créneau de Boss (À LIRE EN PREMIER)
+## 2026-12-19 (7 h 30) — C-2026-12-19-E10 ÉTAPE 1 FAITE (fenêtres de nuit), compte rendu envoyé à Boss (À LIRE EN PREMIER)
+
+- Commits poussés : 71665449b (module), c2786c510 (PreUpdate avant météo), b420cbc16 (AdopterFenetres dans
+  modeles.rs + bati.rs), 6e82996d4 (essai à l'écran, luminance 8 par défaut, MCF_FENETRES=0 / MCF_FENETRES_LUMINANCE).
+- Preuves : 140 tests verts, clippy vert ; planche `I:\cargo-cibles\essai-e10\planche-e10-fenetres.png` ; GPU à 21 h
+  7,83 ms après contre 7,90 ms avant (bruit). Détail : `mcf/docs/ambiance.md` § Étape 5.
+- Exe d'essai = éditeur dev dans I:\cargo-cibles\moteur-dev (décision de Boss : pas de cible neuve, Bevy y est Fresh).
+  Lancer : `I:\cargo-cibles\essai-e10\lancer-e10.ps1 -Heure 21 -Nom x [-Fenetres 0] [-Luminance 8]` (met la DLL
+  std de rustc et deps dans PATH ; sans elle l'exe dev quitte sans journal).
+- Restes : (a) ton trop pâle (crème, pas d'orange) → couleurs plus saturées dans COULEURS_K (+ fenetres.wesl), avec
+  Aroun ; (b) **demande de Boss : avant l'étape 3, un seul matériau étendu qui porte pluie/givre ET fenêtres** (vitre
+  allumable = plus de météo aujourd'hui) ; (c) mur-rideau de la banque de Tolosa pas encore vu.
+- Étape suivante de E10 : (2) lueur de la ville (fichier de zones non fiable : lecture stricte et bornée), sur
+  signal de Boss.
+
+## 2026-12-19 (7 h) — C-2026-12-19-E10 étape 1 : code fait et poussé (remplacé par le bloc suivant)
 
 - 71665449b : module `mcf_ambiance::fenetres` (+ `fenetres.wesl`). c2786c510 : adoption en `PreUpdate` (avant la météo,
   jamais deux matériaux ; une vitre allumable perd pluie et givre), `try_*` sur le maillage. b420cbc16 : `AdopterFenetres`
