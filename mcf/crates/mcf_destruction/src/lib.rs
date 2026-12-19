@@ -23,8 +23,8 @@ pub use definition::{
 };
 
 pub use etat::{
-    Cause, ErreurEtat, EtatMorceau, EtatObjet, Evenement, Fonction, Ligne, PoseMorceau, Publication,
-    RaisonRemise, Rupture, TableEtats, Version,
+    Cause, ErreurEtat, EtatMorceau, EtatObjet, Evenement, Fonction, Ligne, PoseMorceau, Publication, Rupture,
+    TableEtats, Version,
 };
 
 pub use fiche::{

@@ -6,8 +6,9 @@
 //! Règles :
 //! - **Le serveur décide.** [`TableEtats::casser`] refuse un choc sous le seuil de la fiche, un objet qui n'est pas
 //!   `cassable` et un objet déjà cassé. Un refus ne change rien et n'écrit aucun événement.
-//! - **Table bornée** (Q-E11) : [`LIGNES_MAX`] lignes. Table pleine : la ligne la plus ancienne revient à l'état de
-//!   la carte, sans contrôle de la place (la borne de mémoire passe avant).
+//! - **Table bornée** (Q-E11) : [`LIGNES_MAX`] lignes. Table pleine : toute nouvelle rupture est refusée, l'objet
+//!   se comporte comme un objet `fixe`. Aucune ligne n'est perdue : une ligne part seulement par
+//!   [`TableEtats::remettre`], place libre vérifiée. Les refus sont comptés ([`TableEtats::ruptures_refusees`]).
 //! - **Génération** : compteur de la table, sur 16 bits. Il avance à chaque remise. Une ligne prend la valeur du
 //!   compteur à sa naissance : deux vies du même objet n'ont jamais la même génération. Un ordre qui porte une
 //!   ancienne génération est refusé.
@@ -146,7 +147,7 @@ pub struct Ligne {
     pub generation: u16,
     /// Révision de la ligne.
     pub revision: u16,
-    /// Tick du serveur à la rupture. Il donne l'âge de la ligne.
+    /// Tick du serveur à la rupture. Il donne l'âge de la ligne (délai de réapparition de la fiche).
     pub tick_rupture: u64,
     /// Boîte de collision de l'objet intact (repère du monde) : la place à retrouver libre pour la remise.
     pub boite_intacte: Obb,
@@ -178,15 +179,6 @@ pub struct Cause(pub u64);
 pub enum Fonction {
     /// Éclairage : lampes des `SOCK_LUMIERE`.
     Lumiere,
-}
-
-/// Raison d'une remise.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum RaisonRemise {
-    /// Demande de l'appelant : réparation par le jeu, ou réapparition.
-    Demande,
-    /// Table pleine : la ligne la plus ancienne a laissé sa place.
-    Saturation,
 }
 
 /// Événement neutre. Les boîtes et les positions sont dans le repère du monde.
@@ -240,8 +232,6 @@ pub enum Evenement {
         tick: u64,
         /// Génération de la table après la remise : tout ordre d'une génération plus ancienne est périmé.
         generation: u16,
-        /// Raison de la remise.
-        raison: RaisonRemise,
     },
 }
 
@@ -286,7 +276,8 @@ fn boite_finie(boite: &Obb) -> bool {
         .all(|x| x.is_finite())
 }
 
-/// Refus d'un ordre donné à la table. Un refus ne change rien : ni ligne, ni événement.
+/// Refus d'un ordre donné à la table. Un refus ne change rien : ni ligne, ni événement. Seul le refus
+/// [`ErreurEtat::TablePleine`] avance un compteur.
 #[derive(Debug, Clone, Copy, PartialEq, Error)]
 pub enum ErreurEtat {
     /// L'objet n'est pas de la classe `cassable`.
@@ -309,6 +300,9 @@ pub enum ErreurEtat {
     /// Les événements en attente ont atteint [`EVENEMENTS_MAX`].
     #[error("trop d'événements en attente de publication (plafond : {plafond})", plafond = EVENEMENTS_MAX)]
     PublicationPleine,
+    /// La table a atteint son plafond de lignes : l'objet reste intact, comme un objet `fixe`.
+    #[error("table des objets modifiés pleine ({0} lignes) : rupture refusée")]
+    TablePleine(usize),
     /// L'objet est intact : il n'a pas de ligne.
     #[error("objet intact : aucun état à changer")]
     ObjetIntact,
@@ -339,10 +333,13 @@ pub struct Publication {
     /// Objets dont l'état a changé pendant le pas (ligne née, changée ou supprimée), triés par `Id`. Le réseau
     /// envoie l'état de ces objets.
     pub modifies: Vec<Id>,
+    /// Ruptures refusées pendant le pas parce que la table est pleine. L'appelant écrit un avertissement au
+    /// journal si ce nombre n'est pas zéro : un seul message par pas, quel que soit le nombre de refus.
+    pub ruptures_refusees: u32,
 }
 
 impl Publication {
-    /// Rien n'a changé pendant le pas.
+    /// Rien n'a changé pendant le pas. Les ruptures refusées ne sont pas des changements.
     pub fn is_empty(&self) -> bool {
         self.evenements.is_empty() && self.modifies.is_empty()
     }
@@ -355,10 +352,12 @@ pub struct TableEtats {
     /// Compteur de remises.
     generation: u16,
     lignes: BTreeMap<Id, Ligne>,
-    /// Lignes par âge : (tick de la rupture, objet). La première est la plus ancienne.
-    par_age: BTreeSet<(u64, Id)>,
     evenements: Vec<Evenement>,
     modifies: BTreeSet<Id>,
+    /// Ruptures refusées parce que la table est pleine, depuis la création de la table.
+    refus_table_pleine: u64,
+    /// Les mêmes, depuis la publication d'avant.
+    refus_du_pas: u32,
 }
 
 impl Default for TableEtats {
@@ -379,9 +378,10 @@ impl TableEtats {
             plafond: plafond.clamp(1, LIGNES_MAX),
             generation: 0,
             lignes: BTreeMap::new(),
-            par_age: BTreeSet::new(),
             evenements: Vec::new(),
             modifies: BTreeSet::new(),
+            refus_table_pleine: 0,
+            refus_du_pas: 0,
         }
     }
 
@@ -403,6 +403,18 @@ impl TableEtats {
     /// Valeur du compteur de remises : la génération d'une ligne qui naît maintenant.
     pub const fn generation(&self) -> u16 {
         self.generation
+    }
+
+    /// La table a atteint son plafond : toute nouvelle rupture est refusée. L'appelant traite alors les objets
+    /// `cassable` intacts comme des objets `fixe` (le véhicule s'arrête).
+    pub fn est_pleine(&self) -> bool {
+        self.lignes.len() >= self.plafond
+    }
+
+    /// Nombre de ruptures refusées parce que la table est pleine, depuis la création de la table (pour les
+    /// mesures). Le compteur sature à `u64::MAX`.
+    pub const fn ruptures_refusees(&self) -> u64 {
+        self.refus_table_pleine
     }
 
     /// État de l'objet `id`.
@@ -440,8 +452,7 @@ impl TableEtats {
     ///
     /// Écrit `ObjetCasse`, `CollisionChangee`, puis `FonctionCoupee` si le modèle a une lampe. Chaque `MORCEAU_<n>`
     /// de `definition` devient une pièce [`EtatMorceau::Libre`] ; sans morceau, l'objet part entier
-    /// ([`PIECE_ENTIERE`]). Table pleine : la ligne la plus ancienne est remise d'abord
-    /// ([`RaisonRemise::Saturation`]).
+    /// ([`PIECE_ENTIERE`]). Table pleine : refus ([`ErreurEtat::TablePleine`]), compté, sans autre changement.
     pub fn casser(
         &mut self,
         id: Id,
@@ -461,13 +472,13 @@ impl TableEtats {
                 seuil_ns,
             });
         }
-        let pleine = self.lignes.len() >= self.plafond;
-        let besoin = EVENEMENTS_PAR_TRANSITION * if pleine { 2 } else { 1 };
-        if self.evenements.len() + besoin > EVENEMENTS_MAX {
-            return Err(ErreurEtat::PublicationPleine);
+        if self.est_pleine() {
+            self.refus_table_pleine = self.refus_table_pleine.saturating_add(1);
+            self.refus_du_pas = self.refus_du_pas.saturating_add(1);
+            return Err(ErreurEtat::TablePleine(self.plafond));
         }
-        if pleine && let Some(&(_, ancien)) = self.par_age.first() {
-            self.retirer_ligne(ancien, rupture.tick, RaisonRemise::Saturation);
+        if self.evenements.len() + EVENEMENTS_PAR_TRANSITION > EVENEMENTS_MAX {
+            return Err(ErreurEtat::PublicationPleine);
         }
 
         let morceaux: BTreeMap<u8, EtatMorceau> = if definition.morceaux.is_empty() {
@@ -507,7 +518,6 @@ impl TableEtats {
                 fonction: Fonction::Lumiere,
             });
         }
-        self.par_age.insert((rupture.tick, id));
         self.lignes.insert(id, ligne);
         self.modifies.insert(id);
         Ok(version)
@@ -570,7 +580,7 @@ impl TableEtats {
         if !place_libre(id, &ligne.boite_intacte) {
             return Err(ErreurEtat::PlaceOccupee);
         }
-        self.retirer_ligne(id, tick, RaisonRemise::Demande);
+        self.retirer_ligne(id, tick);
         Ok(self.generation)
     }
 
@@ -580,21 +590,20 @@ impl TableEtats {
         Publication {
             evenements: mem::take(&mut self.evenements),
             modifies: mem::take(&mut self.modifies).into_iter().collect(),
+            ruptures_refusees: mem::take(&mut self.refus_du_pas),
         }
     }
 
     /// Supprime la ligne de `id`, avance la génération et écrit les événements de la remise.
-    fn retirer_ligne(&mut self, id: Id, tick: u64, raison: RaisonRemise) {
+    fn retirer_ligne(&mut self, id: Id, tick: u64) {
         let Some(ligne) = self.lignes.remove(&id) else {
             return;
         };
-        self.par_age.remove(&(ligne.tick_rupture, id));
         self.generation = self.generation.wrapping_add(1);
         self.evenements.push(Evenement::ObjetRemis {
             id,
             tick,
             generation: self.generation,
-            raison,
         });
         self.evenements.push(Evenement::CollisionChangee {
             id,
@@ -979,7 +988,6 @@ mod tests {
                     id,
                     tick: 30,
                     generation: 1,
-                    raison: RaisonRemise::Demande,
                 },
                 Evenement::CollisionChangee {
                     id,
@@ -1031,58 +1039,75 @@ mod tests {
     }
 
     #[test]
-    fn table_pleine_remet_la_plus_ancienne() {
+    fn table_pleine_refuse_la_rupture_sans_perdre_de_ligne() {
         let def = def_lampadaire();
         let mut table = TableEtats::avec_plafond(3);
-        // Deux lignes du même tick : la plus petite `Id` part la première.
-        table.casser(Id(30), &def, &rupture(5, 7_000.0)).unwrap();
-        table.casser(Id(10), &def, &rupture(5, 7_000.0)).unwrap();
-        table.casser(Id(20), &def, &rupture(7, 7_000.0)).unwrap();
+        for (tick, n) in [(5, 30), (5, 10), (7, 20)] {
+            assert!(!table.est_pleine());
+            table.casser(Id(n), &def, &rupture(tick, 7_000.0)).unwrap();
+        }
+        assert!(table.est_pleine());
         table.publier();
+        let copie = |t: &TableEtats| t.lignes().map(|(id, l)| (id, l.clone())).collect::<Vec<_>>();
+        let lignes = copie(&table);
 
-        let r = rupture(9, 7_000.0);
-        let version = table.casser(Id(40), &def, &r).unwrap();
+        // Table pleine : la rupture est refusée, l'objet reste intact, aucune ligne ne part.
+        for essai in 1..=2 {
+            assert_eq!(
+                table.casser(Id(40), &def, &rupture(9, 7_000.0)),
+                Err(ErreurEtat::TablePleine(3))
+            );
+            assert_eq!(table.ruptures_refusees(), essai);
+        }
+        assert_eq!(table.etat(Id(40)), EtatObjet::Intact);
+        assert_eq!(table.len(), 3);
+        assert_eq!(table.generation(), 0);
+        assert_eq!(copie(&table), lignes);
+
+        // Aucun événement, aucun objet modifié. Les refus du pas sont donnés une seule fois.
+        let publication = table.publier();
+        assert!(publication.is_empty());
+        assert_eq!(publication.ruptures_refusees, 2);
+        assert_eq!(table.publier().ruptures_refusees, 0);
+        assert_eq!(table.ruptures_refusees(), 2);
+
+        // Un choc sous le seuil et un objet déjà cassé ne sont pas des refus de table pleine.
+        assert!(matches!(
+            table.casser(Id(40), &def, &rupture(9, 100.0)),
+            Err(ErreurEtat::SousLeSeuil { .. })
+        ));
         assert_eq!(
-            version,
-            Version {
+            table.casser(Id(10), &def, &rupture(9, 7_000.0)),
+            Err(ErreurEtat::DejaCasse)
+        );
+        assert_eq!(table.ruptures_refusees(), 2);
+
+        // Place occupée : la ligne reste, la table reste pleine.
+        assert_eq!(
+            table.remettre(Id(10), 10, |_, _| false),
+            Err(ErreurEtat::PlaceOccupee)
+        );
+        assert_eq!(
+            table.casser(Id(40), &def, &rupture(11, 7_000.0)),
+            Err(ErreurEtat::TablePleine(3))
+        );
+        assert_eq!(copie(&table), lignes);
+
+        // Une ligne part seulement par une remise, place libre. La rupture passe alors.
+        assert_eq!(table.remettre(Id(10), 12, libre), Ok(1));
+        assert!(!table.est_pleine());
+        assert_eq!(
+            table.casser(Id(40), &def, &rupture(13, 7_000.0)),
+            Ok(Version {
                 generation: 1,
                 revision: 1
-            }
+            })
         );
-        assert_eq!(table.len(), 3);
-        assert_eq!(table.etat(Id(10)), EtatObjet::Intact);
         assert_eq!(
             table.lignes().map(|(id, _)| id).collect::<Vec<_>>(),
             [Id(20), Id(30), Id(40)]
         );
-        let publication = table.publier();
-        assert_eq!(publication.evenements.len(), 6);
-        assert_eq!(
-            publication.evenements[0],
-            Evenement::ObjetRemis {
-                id: Id(10),
-                tick: 9,
-                generation: 1,
-                raison: RaisonRemise::Saturation,
-            }
-        );
-        assert!(matches!(
-            publication.evenements[3],
-            Evenement::ObjetCasse {
-                id: Id(40),
-                tick: 9,
-                ..
-            }
-        ));
-        assert_eq!(publication.modifies, [Id(10), Id(40)]);
-
-        // Suivantes : 30 (tick 5), puis 20 (tick 7).
-        table.casser(Id(50), &def, &rupture(11, 7_000.0)).unwrap();
-        assert_eq!(table.etat(Id(30)), EtatObjet::Intact);
-        table.casser(Id(60), &def, &rupture(12, 7_000.0)).unwrap();
-        assert_eq!(table.etat(Id(20)), EtatObjet::Intact);
-        assert_eq!(table.len(), 3);
-        assert_eq!(table.generation(), 3);
+        assert_eq!(table.ruptures_refusees(), 3);
     }
 
     #[test]
@@ -1092,14 +1117,19 @@ mod tests {
         assert_eq!(TableEtats::avec_plafond(0).plafond(), 1);
         assert_eq!(TableEtats::avec_plafond(usize::MAX).plafond(), LIGNES_MAX);
 
-        // Plafond de 1 : chaque rupture remet la précédente.
+        // Plafond de 1 : une seule ligne, les ruptures suivantes sont refusées.
         let def = def_lampadaire();
         let mut table = TableEtats::avec_plafond(1);
-        for n in 1..=5 {
-            table.casser(Id(n), &def, &rupture(n, 7_000.0)).unwrap();
-            assert_eq!(table.len(), 1);
+        table.casser(Id(1), &def, &rupture(1, 7_000.0)).unwrap();
+        for n in 2..=5 {
+            assert_eq!(
+                table.casser(Id(n), &def, &rupture(n, 7_000.0)),
+                Err(ErreurEtat::TablePleine(1))
+            );
         }
-        assert_eq!(table.etat(Id(5)), EtatObjet::Casse);
+        assert_eq!(table.len(), 1);
+        assert_eq!(table.etat(Id(1)), EtatObjet::Casse);
+        assert_eq!(table.ruptures_refusees(), 4);
     }
 
     #[test]
@@ -1132,24 +1162,6 @@ mod tests {
     }
 
     #[test]
-    fn publication_bornee_table_pleine() {
-        // Table pleine : une rupture écrit aussi les événements de la remise de la plus ancienne.
-        let def = def_lampadaire();
-        let mut table = TableEtats::avec_plafond(1);
-        let mut casses = 0u64;
-        let refus = loop {
-            match table.casser(Id(casses), &def, &rupture(casses, 7_000.0)) {
-                Ok(_) => casses += 1,
-                Err(e) => break e,
-            }
-        };
-        assert_eq!(refus, ErreurEtat::PublicationPleine);
-        assert_eq!(table.len(), 1);
-        assert_eq!(table.etat(Id(casses - 1)), EtatObjet::Casse);
-        assert!(table.publier().evenements.len() <= EVENEMENTS_MAX);
-    }
-
-    #[test]
     fn ordre_fixe() {
         let def = definition(DEUX, &borne());
         // Pièces triées par numéro, quel que soit l'ordre du fichier.
@@ -1168,7 +1180,7 @@ mod tests {
 
         // Lignes et objets modifiés triés par `Id`, quel que soit l'ordre des ruptures.
         let jouer = || {
-            let mut table = TableEtats::avec_plafond(4);
+            let mut table = TableEtats::new();
             for (tick, n) in [(3, 70), (1, 20), (2, 90), (2, 10), (4, 50)] {
                 table.casser(Id(n), &def, &rupture(tick, 3_000.0)).unwrap();
             }
@@ -1181,7 +1193,7 @@ mod tests {
         let mut table = jouer();
         assert_eq!(
             table.lignes().map(|(id, _)| id).collect::<Vec<_>>(),
-            [Id(50), Id(70), Id(90)]
+            [Id(20), Id(50), Id(70), Id(90)]
         );
         // Le même scénario deux fois : la même table, événements en attente compris.
         assert_eq!(table, jouer());

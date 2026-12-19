@@ -250,9 +250,14 @@ Budget (Q-E12) : 64 corps réveillés par joueur, 1 024 pour le serveur. Un obje
 - **Publication** : `publier()` rend les événements du pas et la liste triée des objets modifiés (pour le réseau).
   4 096 événements en attente au plus ; au-delà, rupture et remise sont refusées jusqu'à la publication suivante.
 - **Remise** : `ObjetRemis`, `CollisionChangee`, puis `FonctionRetablie` (événement ajouté) si l'objet a une lampe.
-- **Limite connue** : table pleine (20 000 lignes, Q-E11), la ligne la plus ancienne revient à l'état de la carte
-  **sans contrôle de la place** (`RaisonRemise::Saturation`). La borne de mémoire passe avant. À traiter avec le
-  budget de l'étape 6 si ce cas devient visible.
+- **Table pleine (décision de Boss, 2026-12-19, elle corrige Q-E11)** : 20 000 lignes. Toute nouvelle rupture est
+  refusée (`ErreurEtat::TablePleine`). L'objet se comporte comme un objet `fixe` : le véhicule s'arrête. Aucune
+  ligne n'est perdue. Une ligne part seulement par `remettre`, place libre vérifiée : un objet ne revient jamais
+  sur un joueur ou un véhicule. Les refus sont comptés : `TableEtats::ruptures_refusees()` (total, pour les
+  mesures) et `Publication.ruptures_refusees` (par pas).
+- **Journal** : `mcf_destruction` n'a pas de crate de journal. L'appelant écrit l'avertissement (un par pas) quand
+  `Publication.ruptures_refusees` n'est pas zéro. À brancher à l'étape 5, avec `est_pleine()` : table pleine,
+  `obstacles` donne une impulsion maximale infinie aux objets `cassable` intacts.
 
 ### 4.4 Vitrine (proposition E6, à trancher)
 
@@ -433,7 +438,7 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 | Niveau | Contenu |
 |---|---|
 | Fait | cartographie par lecture du code, chemin du lampadaire, écarts, plan, permissions, menaces |
-| Exécuté | lot 1, étapes 1 à 3 : 68 tests de `mcf_destruction` (27 fiche, 24 définition, 17 état). Tests et clippy de `mcf_monde` pour l'étape 2 : **pas exécutés** (§ 11) |
+| Exécuté | lot 1, étapes 1 à 3 : 67 tests de `mcf_destruction` (27 fiche, 24 définition, 16 état). Tests et clippy de `mcf_monde` pour l'étape 2 : **pas exécutés** (§ 11) |
 | Mesuré | rien |
 | Théorique | tout le § 4 (architecture, calcul des 34,5 km/h, tailles de message), toutes les cibles du § 8 |
 | Non audité | dépôt du jeu (serveur réel, contrôleur du piéton, protocole), contenu des `.glb` de la bibliothèque, cache d'ombres de Bevy 0.20.1 |
@@ -466,7 +471,8 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 - **Étape 3 faite** (2026-12-19) : module `etat` (`EtatObjet`, `Version`, `TableEtats` bornée à 20 000 lignes,
   `casser`, `changer_morceau`, `remettre`, `publier`, événements neutres). Choix écrits au § 4.3 (« Précisions de
   l'étape 3 »). `mcf_destruction` dépend maintenant de `mcf_carte` (`Id`), déjà tirée par `mcf_monde`.
-  Preuves (commit `7c3991021`) : `cargo test -p mcf_destruction --lib -j 1` = 68 tests verts, `cargo fmt --check`,
+  Étape acceptée par Boss, avec une correction : table pleine = rupture refusée (commit suivant, § 4.3).
+  Preuves (commit `7c3991021`, puis correction) : `cargo test -p mcf_destruction --lib -j 1` = 67 tests verts, `cargo fmt --check`,
   `cargo clippy -p mcf_destruction --all-targets -j 1 -- -D warnings` sans avertissement. Ce clippy couvre aussi
   `definition.rs` et `fixture.rs` de l'étape 2 (un avertissement corrigé dans un test).
 - **Prochaine action** : étape 4 du § 4.7 (`mcf_vehicule` : `Sol::impulsion_max_ns`, méthode par défaut infinie,
