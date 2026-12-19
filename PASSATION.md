@@ -18,6 +18,9 @@
   -D warnings vert sur les 3 crates. Pas de capture (à faire avec le nouvel exe).
 - Limites connues : clic au pied seulement (le rayon 3D ne touche pas le feuillage) ; un exe plus ancien refuse un
   `vegetation.json` avec `retouches`.
+- **Retour de Boss** : point 3 accepté, format validé. Compatibilité (réponse envoyée) : jeu épinglé sur 2a49e86af =
+  carte ENTIÈRE refusée (client et serveur) si `vegetation.json` a `retouches`. Boss donne le nouvel exe seulement
+  avec le réépinglage du jeu : **donner à Boss le commit moteur à épingler dans le compte rendu de fin d'E6**.
 - `cargo fmt` : toujours `-p <crate>` (le `--all` remonte au dépôt racine et tombe sur `tools/editor_scripts` d'Aroun).
 - Reste E6 : point 4 (fondations, `I:\Aa_MCF_Studio\assets\screen-debug\texture_manquante.png`), 5 (renommer la
   carte), 6 (Discord Rich Presence), nouvel exe (éditeur d'Aroun fermé), puis E7 (pneu), puis E4.
