@@ -232,6 +232,28 @@ de `mcf_vehicule` restent verts. Changement petit et isolé, signalé dans la PR
 
 Budget (Q-E12) : 64 corps réveillés par joueur, 1 024 pour le serveur. Un objet n'est jamais figé en l'air.
 
+**Précisions de l'étape 3 (module `etat`, 2026-12-19)** — elles corrigent les points 3 et 7 :
+
+- **Génération = compteur de la table**, pas un compteur par objet. Il avance à chaque remise. Une ligne prend sa
+  valeur à la naissance. Raison : la ligne est supprimée à la remise ; un compteur par objet demande une mémoire qui
+  ne se borne pas. Deux vies du même objet n'ont jamais la même génération. La première rupture du serveur a donc
+  la génération 0, les suivantes la valeur du compteur.
+- **Comparaison circulaire** (`Version::remplace`) : « plus récent » = écart de 1 à 32 767 sur 16 bits. Génération et
+  révision peuvent reboucler. Exact si moins de 32 768 changements séparent les deux versions comparées. Conséquence
+  pour l'étape 7 : le client oublie les lignes d'un chunk qu'il quitte, et il ignore une pose sans ligne connue.
+- **Objet intact sur le réseau** : version (génération de la table, révision 0). Elle remplace toute ligne passée de
+  l'objet ; la ligne suivante la remplace.
+- **Le seuil est vérifié dans la table** (`casser` refuse un choc sous `seuil_rupture_ns`) : une seule place décide.
+- **Géométrie du monde donnée par l'appelant** (`Rupture.boite_avant`, `boite_apres`) : le module `obstacles` connaît
+  la place de l'objet. La ligne garde les deux boîtes ; `remettre` donne la boîte intacte au contrôle de place libre.
+- **Pièces** : `Libre`, `Endormi(pose)`, `Retire`. Un objet sans morceau part entier : pièce de numéro 0.
+- **Publication** : `publier()` rend les événements du pas et la liste triée des objets modifiés (pour le réseau).
+  4 096 événements en attente au plus ; au-delà, rupture et remise sont refusées jusqu'à la publication suivante.
+- **Remise** : `ObjetRemis`, `CollisionChangee`, puis `FonctionRetablie` (événement ajouté) si l'objet a une lampe.
+- **Limite connue** : table pleine (20 000 lignes, Q-E11), la ligne la plus ancienne revient à l'état de la carte
+  **sans contrôle de la place** (`RaisonRemise::Saturation`). La borne de mémoire passe avant. À traiter avec le
+  budget de l'étape 6 si ce cas devient visible.
+
 ### 4.4 Vitrine (proposition E6, à trancher)
 
 Une vitrine est une pièce d'un **bâtiment**, pas un objet posé. Proposition, sur le modèle des portes :
@@ -411,7 +433,7 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 | Niveau | Contenu |
 |---|---|
 | Fait | cartographie par lecture du code, chemin du lampadaire, écarts, plan, permissions, menaces |
-| Exécuté | lot 1, étapes 1 et 2 : 51 tests de `mcf_destruction` (fiche, définition, fixture). Tests de `mcf_monde` et clippy de l'étape 2 : **pas exécutés** (§ 11) |
+| Exécuté | lot 1, étapes 1 à 3 : 68 tests de `mcf_destruction` (27 fiche, 24 définition, 17 état). Tests et clippy de `mcf_monde` pour l'étape 2 : **pas exécutés** (§ 11) |
 | Mesuré | rien |
 | Théorique | tout le § 4 (architecture, calcul des 34,5 km/h, tailles de message), toutes les cibles du § 8 |
 | Non audité | dépôt du jeu (serveur réel, contrôleur du piéton, protocole), contenu des `.glb` de la bibliothèque, cache d'ombres de Bevy 0.20.1 |
@@ -441,9 +463,12 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   - la masse d'un morceau vient du partage de `masse_kg` selon le volume des boîtes ;
   - les pièces ne comptent que pour `cassable` ; pour `fixe`, les `-col` ne sont pas lus (sockets de lampe seulement) ;
   - le LOD fait main d'un morceau (`MORCEAU_1_LOD1`) est refusé : contrat à écrire avec les modélisateurs (§ 9).
-- **Prochaine action** : écrire l'étape 3 du § 4.7, testée avec `mcf_destruction` seul (décision de Boss). Les
-  contrôles de l'étape 2 sur `mcf_monde` attendent l'accord d'Aroun. Étape 3 : module `etat` (table bornée du
-  serveur, génération, révision, événements neutres, `remettre`).
+- **Étape 3 faite** (2026-12-19) : module `etat` (`EtatObjet`, `Version`, `TableEtats` bornée à 20 000 lignes,
+  `casser`, `changer_morceau`, `remettre`, `publier`, événements neutres). Choix écrits au § 4.3 (« Précisions de
+  l'étape 3 »). `mcf_destruction` dépend maintenant de `mcf_carte` (`Id`), déjà tirée par `mcf_monde`.
+- **Prochaine action** : étape 4 du § 4.7 (`mcf_vehicule` : `Sol::impulsion_max_ns`, méthode par défaut infinie,
+  empreinte `0x681c4d39dcf556bc` inchangée, commit à part). `mcf_vehicule` lie Bevy : seuil de 6 Go, demander le
+  créneau à Boss. Les contrôles de l'étape 2 sur `mcf_monde` attendent toujours l'accord d'Aroun.
   Compte rendu à Boss toutes les 2 ou 3 étapes.
 - **À placer dans une étape** (décision 6 de Boss) : déplacer la table des lampes de l'éditeur
   (`mcf_editor/src/conception/lampes.rs:50-102`) dans une crate partagée, puis allumer les lampadaires au runtime
@@ -451,7 +476,12 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 - **Pièges** :
   - ne jamais travailler dans `G:\MCF-Engine` (Engine y est sur `main`) ; le worktree est `G:\cargo-cibles\wt-fable` ;
   - avant chaque build : `Get-Process cargo,rustc` seul, lire 0, puis `-j 2`, profil dev,
-    `CARGO_TARGET_DIR=I:\cargo-cibles\moteur-dev` ; disque `I:` à 5,5 Go le 19/12 à 04 h 20 (seuil 5 Go) ;
+    `CARGO_TARGET_DIR=I:\cargo-cibles\moteur-dev` ; disque `I:` à 5,1 Go le 19/12 à 04 h 35 (seuil 5 Go) ;
+  - **seuils de mémoire (décision de Boss, 19/12)** : `mcf_destruction` seul = 4 Go disponibles et `-j 1` ; toute
+    crate qui lie Bevy = 6 Go. Le premier clippy de `mcf_destruction` vérifie aussi `bevy_math`, `bevy_ecs` et
+    `mcf_vehicule` (dépendances de `mcf_monde`, sans le rendu) : 0,4 Go de disque ;
+  - **modifier les `.rs` par script, pas par l'outil Edit** (consigne de Boss) : Edit lance `rust-analyzer`
+    (700 Mo et plus). S'il tourne et descend de sa propre session : arrêt par PID ;
   - **`cargo test -p mcf_monde` et `cargo clippy -p mcf_monde --all-targets` sont des builds lourds** : les
     dépendances de test de `mcf_monde` tirent Bevy avec le rendu (`bevy/3d`, `mcf_ambiance/rendu`). Demander le
     créneau à Boss. `cargo test -p mcf_destruction --lib` reste léger (3 min 46 s à froid, `-j 2`) ;

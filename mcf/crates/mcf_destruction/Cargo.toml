@@ -10,6 +10,8 @@ publish.workspace = true
 # Sans rendu : le serveur dédié (Linux) et les outils lisent la fiche et le modèle avec le même code que le client.
 # Spec : `mcf/docs/destruction.md` (plan du lot 1) et `mcf/docs/objets-dynamiques.md` (contrat).
 [dependencies]
+# Identifiant d'un objet de la carte (`Id`) : c'est aussi son identité sur le réseau (Q-E3). Déjà tirée par `mcf_monde`.
+mcf_carte.workspace = true
 # Lecteur borné des `.glb` (`mcf_monde::glb`) et boîte orientée (`Obb`). Crate du dépôt, sans la feature `rendu`.
 mcf_monde.workspace = true
 # Déjà dans l'arbre de dépendances : aucune nouvelle crate.

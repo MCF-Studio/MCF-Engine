@@ -591,6 +591,10 @@ mod tests {
     }
 
     /// Sphère en facettes : `anneaux` × `secteurs` sommets, plus les deux pôles. Convexe.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "forme d'essai : le test ne dépend pas du dernier bit de sin et de cos"
+    )]
     fn sphere(anneaux: u16, secteurs: u16) -> MaillageFixture {
         let mut positions = vec![[0.0, 1.0, 0.0]];
         for a in 1..=anneaux {

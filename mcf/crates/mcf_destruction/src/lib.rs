@@ -9,14 +9,22 @@
 //!   ensemble ; boîtes, masses, sockets ;
 //! - [`fixture`] : modèles `.glb` d'essai écrits par le code (les assets de la bibliothèque n'ont pas encore les
 //!   pièces du contrat) ;
-//! - les modules suivants (`etat`, `obstacles`, `corps`, `reseau`, `rendu`) arrivent avec leur étape.
+//! - [`etat`] : état décidé par le serveur ; table bornée des objets modifiés, génération, révision, événements
+//!   neutres, remise à l'état de la carte ;
+//! - les modules suivants (`obstacles`, `corps`, `reseau`, `rendu`) arrivent avec leur étape.
 
 pub mod definition;
+pub mod etat;
 pub mod fiche;
 pub mod fixture;
 
 pub use definition::{
     CauseDefinition, Definition, ErreurDefinition, MorceauDefinition, Piece, SocketLumiere, SocleDefinition,
+};
+
+pub use etat::{
+    Cause, ErreurEtat, EtatMorceau, EtatObjet, Evenement, Fonction, Ligne, PoseMorceau, Publication,
+    RaisonRemise, Rupture, TableEtats, Version,
 };
 
 pub use fiche::{
