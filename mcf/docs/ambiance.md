@@ -743,3 +743,20 @@ planche `essai-e10\planche-e10-lueur.png`.
   Coût de la lueur : **+0,02 ms** sur la passe transparente (une zone, en partie à l'écran) ; total dans le bruit
   (± 0,2 ms). Objectif < 0,1 ms tenu pour cette vue. Non mesuré : ville dense (plusieurs dizaines de zones à
   l'écran ; la carte n'en a pas encore), jeu (`McfLueurPlugin` compilé, pas essayé à l'écran), build release.
+
+**Retour de Boss (10 h 15) et correctifs (2026-12-19, `lueur.wesl` seulement)** : horizon, bornes, pose dans le jeu,
+coût acceptés ; vue de haut refusée (voile posé sur le sol et l'eau, bord qui suit la côte).
+
+- Centre de la zone : c'était déjà le barycentre du plancher (`zones_depuis_bati`, test). Le décalage vu d'en haut
+  venait de la corde la plus longue au-dessus de la baie sombre.
+- **Base au-dessus des toits** : densité nulle sous 60 m au-dessus du sol, pleine à 110 m ; la corde s'arrête à
+  cette base. Le voile ne touche plus le sol ni l'eau : plus de bord sur la côte.
+- **Direction du regard** : composante y du regard sous −0,22 → rien ; au-dessus de −0,03 → plein. Vu d'en haut, la
+  lueur ne se pose plus sur le sol ; sur l'horizon et le ciel, elle reste.
+- Essai à l'écran (même exe, 21 h) : planche `I:\cargo-cibles\essai-e10\planche-e10-lueur-r2.png`. Alavak 900 m :
+  aucune tache ni bord. Horizon 2,5 km : dôme orangé au-dessus de la ville, plus petit et plus bas qu'avant (à
+  juger : `-Eclat` sans build). Au sol à 60 m de la ville : ciel noir, pas de brouillard (effacement voulu ; la
+  lueur vue de la rue viendra des nuages, étape 2b).
+- GPU, vue d'Alavak, 3 relevés : total 6,63 / 6,59 / 6,57 ms ; `main_opaque_pass_3d` 3,76 / 3,75 / 3,77 ms ;
+  `main_transparent_pass_3d` 0,11 / 0,08 / 0,08 ms (les fragments vers le bas sont rejetés tôt). Le total est plus
+  bas que le matin (7,5 ms) : autre état du PC, pas un gain de la lueur.
