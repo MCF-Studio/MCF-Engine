@@ -865,3 +865,30 @@ Sous la pluie de l'étape 3, les vitres de la rue restent donc sèches.
   du PC et de la scène : 4,1 M triangles ici), ville dense, jeu, build release.
 - Tests (lib) : `mcf_ambiance` et `mcf_meteo`, 148 + 16 verts ; clippy `-p mcf_ambiance -p mcf_meteo --all-targets` vert ;
   `cargo check -p mcf_ambiance --no-default-features` vert (serveur sans rendu) ; éditeur dev compilé.
+
+### Étape 5, partie 2d : les nuages masquent les étoiles et la lune (C-2026-12-19-E10, décision de Boss 12 h 05) — spec
+
+**Problème** : sous la pluie, la nuit, des étoiles restent visibles. Cause (lue dans le code) : la passe transparente
+trie par distance croissante. La composition des nuages (`mcf_meteo::nuages::mettre_en_file`) a la distance −∞
+(`AlwaysOnTop`), le ciel étoilé −1e9 (`depth_bias`). Les nuages passent donc d'abord, puis les étoiles s'ajoutent
+par-dessus : rien ne les masque. Le disque de la lune (`SunDisk` du ciel de Bevy) est dessiné avant la passe
+transparente : la transmittance des nuages le masque déjà, pixel par pixel.
+
+**Règle (Boss)** : la couverture masque les étoiles en proportion. Pluie ou ciel couvert : aucune étoile. Nuages
+épars : étoiles dans les trous seulement. Même règle pour la lune.
+
+- **Masque pixel par pixel** : la composition des nuages passe à la distance −1e8 (`Sorted`, centre = position de la
+  caméra, biais −1e8). Ordre : ciel étoilé (−1e9), nuages (−1e8), puis tout le reste (au plus quelques dizaines de
+  km). La composition fait `nuages + transmittance × image` : les étoiles déjà dessinées sont masquées là où le
+  nuage est épais, visibles dans les trous.
+- **Voile global** (ciel couvert sans trou, au loin les nuages deviennent transparents) : fonction pure
+  `etoiles::ciel_degage(couverture, precipitations)` = (1 − lisse(0,5 ; 0,85 ; couverture)) × (1 − lisse(0 ; 0,1 ;
+  précipitations)). Clair (0,25) = 1 ; nuageux (0,6) ≈ 0,8 ; pluie, neige (0,85, précipitations) = 0. Elle multiplie
+  la visibilité des étoiles (`MeshTag`) et l'intensité du disque des `LuneDuCycle` qui portent un `SunDisk`
+  (`DISQUE_LUNE.intensity × ciel_degage`). Lue dans `mcf_meteo::EtatMeteo` (absente : 1, rien ne change).
+- **Hors champ** : l'éclairement de la lune sur le sol (déjà réduit par la météo ailleurs) ; le halo du soleil.
+- **Coût visé** : nul (un tri différent, une multiplication par image).
+- **Menaces** : rien de nouveau (couverture et précipitations déjà bornées dans `EtatMeteo::borner`, NaN traité).
+- **Critère de fin** : vue de rue (−11 285, 8 313), 120 m, tangage 3°, puis vers le ciel, à 21 h : pluie = aucune
+  étoile ; nuageux = étoiles dans les trous seulement ; clair = ciel étoilé comme avant. Tests `mcf_ambiance`,
+  `mcf_meteo` et clippy verts.

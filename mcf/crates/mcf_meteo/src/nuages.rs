@@ -12,7 +12,8 @@
 //!    reconstruit les autres depuis l'image précédente (position monde = rayon × distance moyenne du nuage,
 //!    reprojetée par l'ancienne matrice), bornée au min / max des blocs frais voisins pour éviter les traînées ;
 //! 3. le résultat est composé sur l'image HDR au début de la passe transparente : après le ciel de
-//!    l'atmosphère (les nuages le masquent), avant la pluie et les objets transparents (ils restent devant).
+//!    l'atmosphère et le ciel étoilé de `mcf_ambiance` (les nuages les masquent, [`DISTANCE_TRI_NUAGES`]), avant
+//!    la pluie et les objets transparents (ils restent devant).
 //!
 //! Éclairage (unités physiques, comme le reste du rendu Bevy) : soleil = éclairement du premier
 //! `DirectionalLight` (lux) × phase de Henyey-Greenstein double lobe × diffusion multiple (3 octaves,
@@ -487,6 +488,11 @@ pub fn taille_marche(vue: UVec2, echelle: f32) -> UVec2 {
 
 /// Plugin des nuages volumétriques. Nécessite `McfMeteoPlugin` ; ajouter [`NuagesVolumetriques`] à la caméra.
 pub struct McfNuagesPlugin;
+
+/// Distance de tri de la composition des nuages dans la passe transparente (tri croissant : la plus petite passe
+/// d'abord). Le ciel étoilé de `mcf_ambiance` (−1e9) passe avant : la transmittance des nuages le masque. Tout
+/// objet de la scène (au plus quelques dizaines de km) passe après : il reste devant les nuages.
+pub const DISTANCE_TRI_NUAGES: f32 = -1.0e8;
 
 impl Plugin for McfNuagesPlugin {
     fn build(&self, app: &mut App) {
@@ -1275,16 +1281,20 @@ fn mettre_en_file(
         if vue.target_format != TextureFormat::Rgba16Float {
             continue;
         }
-        // Dessiné en premier dans la passe transparente : derrière la pluie et les objets transparents.
+        // Après le ciel étoilé (masqué par les nuages), derrière la pluie et les objets transparents. Centre =
+        // caméra : la distance de tri vaut le biais seul, quelle que soit la vue.
         phase.add_transient(Transparent3d {
             pipeline: variante.composition,
             entity: (entite, *entite_principale),
             draw_function: fonction,
-            distance: f32::NEG_INFINITY,
+            distance: DISTANCE_TRI_NUAGES,
             batch_range: 0..1,
             extra_index: PhaseItemExtraIndex::None,
             indexed: false,
-            sorting_info: TransparentSortingInfo3d::AlwaysOnTop,
+            sorting_info: TransparentSortingInfo3d::Sorted {
+                mesh_center: vue.world_from_view.translation(),
+                depth_bias: DISTANCE_TRI_NUAGES,
+            },
         });
     }
 }

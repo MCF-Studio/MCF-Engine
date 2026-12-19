@@ -8,6 +8,8 @@
 //!   par an.
 //! - [`visibilite_etoiles`] : part visible des étoiles (0 le jour, 1 la nuit noire ; la pleine lune en cache une
 //!   partie).
+//! - [`ciel_degage`] : part du ciel dégagée selon la météo (0 sous la pluie ou un ciel couvert). Elle multiplie la
+//!   visibilité des étoiles et l'éclat du disque de la lune (`mcf/docs/ambiance.md` § « Étape 5, partie 2d »).
 //!
 //! Rendu (feature `rendu`) : poser [`EtoilesDuCycle`] sur une entité (une seule suffit). Le moteur lui donne le
 //! maillage et le matériau. Chaque étoile est un petit quad dessiné **à l'infini** (profondeur 0 du Z inversé) :
@@ -15,6 +17,10 @@
 //! étoiles près de l'horizon et dessous (air plus épais), garde au moins un pixel et demi par étoile et les fait
 //! scintiller. Coût : un seul appel de dessin, masqué le jour (`Visibility::Hidden`). Pas de matériau modifié à
 //! chaque image : la visibilité passe par le `MeshTag` (0 à 1 000), la rotation par le `Transform`.
+//! Nuages : le ciel étoilé passe avant la composition des nuages de `mcf_meteo`
+//! (`mcf_meteo::nuages::DISTANCE_TRI_NUAGES`) ; leur transmittance le masque pixel par pixel (étoiles visibles dans
+//! les trous seulement). Avec une ressource `mcf_meteo::EtatMeteo`, [`ciel_degage`] voile en plus tout le ciel
+//! étoilé et le `SunDisk` des [`super::rendu::LuneDuCycle`] (`DISQUE_LUNE.intensity × ciel_degage`).
 
 use bevy::math::ops;
 use bevy::math::{DMat3, DQuat, DVec3};
@@ -153,6 +159,13 @@ pub fn visibilite_etoiles(etat: &EtatCycle, reglages: &ReglagesEtoiles) -> f32 {
     (nuit * (1.0 - attenuation * lune)).clamp(0.0, 1.0)
 }
 
+/// Part du ciel dégagée dans [0, 1] selon la couverture nuageuse et les précipitations (chacune dans [0, 1]) :
+/// 1 sous 0,5 de couverture, 0 à partir de 0,85 (ciel couvert) ou dès que les précipitations passent 0,1 (pluie,
+/// neige). Entre les deux, les trous des nuages laissent passer une partie des étoiles et de la lune.
+pub fn ciel_degage(couverture: f32, precipitations: f32) -> f32 {
+    ((1.0 - lisse(0.5, 0.85, couverture)) * (1.0 - lisse(0.0, 0.1, precipitations))).clamp(0.0, 1.0)
+}
+
 /// Code de la visibilité dans le `MeshTag` (0 à 1 000).
 pub fn code_visibilite(visibilite: f32) -> u32 {
     if visibilite.is_finite() {
@@ -175,7 +188,7 @@ mod rendu {
     use super::*;
     use bevy::asset::{RenderAssetUsages, embedded_asset, embedded_path};
     use bevy::camera::visibility::NoFrustumCulling;
-    use bevy::light::{NotShadowCaster, NotShadowReceiver};
+    use bevy::light::{NotShadowCaster, NotShadowReceiver, SunDisk};
     use bevy::mesh::{Indices, MeshTag, MeshVertexBufferLayoutRef, PrimitiveTopology};
     use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
     use bevy::render::render_resource::{
@@ -183,6 +196,14 @@ mod rendu {
     };
     use bevy::shader::ShaderRef;
     use bevy::transform::TransformSystems;
+    use mcf_meteo::EtatMeteo;
+
+    use super::super::rendu::{DISQUE_LUNE, LuneDuCycle};
+
+    /// [`ciel_degage`] de l'état météo ; 1 sans météo.
+    fn degage(meteo: Option<&EtatMeteo>) -> f32 {
+        meteo.map_or(1.0, |m| ciel_degage(m.couverture_nuageuse, m.precipitations))
+    }
 
     /// Marque l'entité du ciel étoilé. Le moteur y ajoute le maillage, le matériau et le `MeshTag`, puis règle sa
     /// rotation et sa visibilité selon [`HeureDuMonde`]. Sans cette ressource, le ciel reste masqué.
@@ -239,7 +260,8 @@ mod rendu {
         }
 
         fn depth_bias(&self) -> f32 {
-            // Tri des objets transparents : le ciel étoilé passe en premier (le plus loin), le verre par-dessus.
+            // Tri des objets transparents : le ciel étoilé passe en premier (le plus loin), avant la composition
+            // des nuages (`mcf_meteo::nuages::DISTANCE_TRI_NUAGES`, −1e8) qui le masque, le verre par-dessus.
             -1.0e9
         }
 
@@ -316,8 +338,22 @@ mod rendu {
             .init_resource::<ReglagesEtoiles>()
             .add_systems(
                 PostUpdate,
-                (preparer, appliquer).chain().before(TransformSystems::Propagate),
+                (
+                    (preparer, appliquer).chain().before(TransformSystems::Propagate),
+                    voiler_lune.run_if(resource_exists::<EtatMeteo>),
+                ),
             );
+    }
+
+    /// Disque de la lune voilé par les nuages : `DISQUE_LUNE.intensity × ciel_degage`, écrit seulement quand il
+    /// change. Tourne seulement avec une météo (sans elle, le disque garde la valeur posée par l'application).
+    fn voiler_lune(meteo: Res<EtatMeteo>, mut lunes: Query<&mut SunDisk, With<LuneDuCycle>>) {
+        let voulue = DISQUE_LUNE.intensity * degage(Some(&meteo));
+        for mut disque in &mut lunes {
+            if disque.intensity != voulue {
+                disque.intensity = voulue;
+            }
+        }
     }
 
     /// Crée ou refait le maillage et le matériau quand les réglages changent, équipe les nouvelles entités.
@@ -366,12 +402,16 @@ mod rendu {
         heure: Option<Res<HeureDuMonde>>,
         cycle: Res<ReglagesCycle>,
         reglages: Res<ReglagesEtoiles>,
+        meteo: Option<Res<EtatMeteo>>,
         mut cieux: Query<(&mut Transform, &mut Visibility, Option<&mut MeshTag>), With<EtoilesDuCycle>>,
     ) {
         let (rotation, code) = match heure.as_deref() {
             Some(h) if reglages.nombre > 0 => (
                 Some(rotation_ciel(h, &cycle)),
-                code_visibilite(visibilite_etoiles(&super::super::calculer(h, &cycle), &reglages)),
+                code_visibilite(
+                    visibilite_etoiles(&super::super::calculer(h, &cycle), &reglages)
+                        * degage(meteo.as_deref()),
+                ),
             ),
             _ => (None, 0),
         };
@@ -418,6 +458,38 @@ mod rendu {
                 ..default()
             };
             assert_eq!(maillage_etoiles(&r).count_vertices(), NOMBRE_MAX as usize * 4);
+        }
+
+        #[test]
+        fn pluie_sans_etoiles_ni_lune() {
+            // Systèmes seuls : `construire` charge le matériau, qui demande le rendu.
+            let mut app = App::new();
+            app.init_resource::<ReglagesCycle>()
+                .init_resource::<ReglagesEtoiles>()
+                .insert_resource(HeureDuMonde {
+                    jour: 81,
+                    heure: 23.0,
+                })
+                .insert_resource(mcf_meteo::PresetMeteo::Clair.etat())
+                .add_systems(Update, (appliquer, voiler_lune));
+            let ciel = app.world_mut().spawn((EtoilesDuCycle, MeshTag::new(0))).id();
+            let lune = app.world_mut().spawn((LuneDuCycle, DISQUE_LUNE)).id();
+            app.update();
+            app.update();
+            let tag = |app: &App| app.world().get::<MeshTag>(ciel).map(|t| t.value);
+            let disque = |app: &App| app.world().get::<SunDisk>(lune).map(|d| d.intensity);
+            let clair = tag(&app).expect("MeshTag posé");
+            assert!(clair > 0, "nuit claire : étoiles visibles");
+            assert_eq!(disque(&app), Some(DISQUE_LUNE.intensity));
+            app.insert_resource(mcf_meteo::PresetMeteo::Pluie.etat());
+            app.update();
+            assert_eq!(tag(&app), Some(0), "pluie : aucune étoile");
+            assert_eq!(app.world().get::<Visibility>(ciel), Some(&Visibility::Hidden));
+            assert_eq!(disque(&app), Some(0.0), "pluie : lune cachée");
+            app.insert_resource(mcf_meteo::PresetMeteo::Nuageux.etat());
+            app.update();
+            let nuageux = tag(&app).expect("MeshTag posé");
+            assert!(nuageux > 0 && nuageux < clair, "nuageux : {nuageux} / {clair}");
         }
 
         #[test]
@@ -592,6 +664,16 @@ mod tests {
         };
         assert!(visibilite_etoiles(&etat(-30.0, 40.0, 0.5), &folle).is_finite());
         assert!(visibilite_etoiles(&etat(f32::NAN, 0.0, 0.5), &r).is_finite());
+    }
+
+    #[test]
+    fn ciel_degage_selon_la_meteo() {
+        assert_eq!(ciel_degage(0.25, 0.0), 1.0);
+        let nuageux = ciel_degage(0.6, 0.0);
+        assert!((0.7..0.9).contains(&nuageux), "{nuageux}");
+        assert_eq!(ciel_degage(0.85, 0.0), 0.0);
+        assert_eq!(ciel_degage(0.3, 0.6), 0.0);
+        assert!(ciel_degage(f32::NAN, f32::NAN).is_finite());
     }
 
     #[test]

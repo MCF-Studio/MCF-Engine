@@ -10,6 +10,19 @@
 > rouge du 19/12 1 h 42 (c15e099dc) au 19/12 après-midi sans que personne le voie. La CI de prod (`--workspace`)
 > compile bien `rendu` : `mcf_editor` active `mcf_monde/rendu` et les features sont unifiées.
 
+## 2026-12-19 (13 h) — E10 PARTIE 2d CODÉE ET TESTÉE, CAPTURE À FAIRE (À LIRE EN PREMIER)
+
+- Fait : étoiles et lune masquées par les nuages (spec `mcf/docs/ambiance.md` § « Étape 5, partie 2d »). Cause :
+  la composition des nuages (−∞) passait avant le ciel étoilé (−1e9). Elle passe à `DISTANCE_TRI_NUAGES` (−1e8) ;
+  plus `etoiles::ciel_degage` (pluie, couvert = 0) sur les étoiles et le `SunDisk` des `LuneDuCycle`.
+- Preuves : tests `mcf_ambiance` 150 (2 neufs), `mcf_meteo` 16, clippy vert ; éditeur dev compilé (bevy « Fresh »).
+- Reste : capture de nuit (−11 285, 8 313), 120 m, tangage 3°, puis vers le ciel, à 21 h : `-Meteo pluie` (aucune
+  étoile), `nuageux` (trous), `clair` (comme avant). Puis compte rendu à Boss, puis étape 3 (cônes).
+- Garde f32 : corrigée (53ccb492d), Fable prévenue. Relecture 9a (3ffd5e584) : BONNE, envoyée.
+- PC : Game a la priorité (G5, G6). Aucun build ni essai avant le « fini » de Game.
+- Question à Aroun (pas faite par Engine) : ajouter à `CLAUDE.md` « tests et clippy de `mcf_monde` toujours avec
+  `--features rendu` » (demande de Boss ; une autre session ne fait pas changer `CLAUDE.md`).
+
 ## 2026-12-19 (12 h 00) — E10 ÉTAPE 2c FAITE (VITRE + MÉTÉO, UN SEUL MATÉRIAU) ; PROCHAINE ACTION : ÉTAPE 3, CÔNES (À LIRE EN PREMIER)
 
 - Fait : spec et résultats dans `mcf/docs/ambiance.md` § « Étape 5, partie 2c ». La lumière des vitres est dans le
