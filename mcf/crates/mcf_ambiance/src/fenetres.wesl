@@ -27,9 +27,14 @@ struct UniformesVitre {
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> vitre: UniformesVitre;
 
 const CELLULE: vec3<f32> = vec3<f32>(1.6, 3.2, 1.6);
-const COULEUR_2700: vec3<f32> = vec3<f32>(1.0, 0.48, 0.16);
-const COULEUR_4000: vec3<f32> = vec3<f32>(1.0, 0.68, 0.42);
-const COULEUR_6500: vec3<f32> = vec3<f32>(0.88, 0.92, 1.0);
+const COULEUR_2700: vec3<f32> = vec3<f32>(1.0, 0.40, 0.10);
+const COULEUR_3500: vec3<f32> = vec3<f32>(1.0, 0.55, 0.22);
+const COULEUR_4000: vec3<f32> = vec3<f32>(1.0, 0.66, 0.38);
+const COULEUR_6500: vec3<f32> = vec3<f32>(0.82, 0.90, 1.0);
+const PART_FROIDES: f32 = 0.12;
+const ETAGE_M: f32 = 3.2;
+const RIDEAU_M: f32 = 1.3;
+const PART_RIDEAUX: f32 = 0.35;
 
 fn melange32(x: u32) -> u32 {
     let etat = x * 747796405u + 2891336453u;
@@ -58,6 +63,26 @@ fn unite(h: u32) -> f32 {
     return f32(h >> 8u) / 16777216.0;
 }
 
+fn fract_pos(x: f32) -> f32 {
+    return x - floor(x);
+}
+
+// Profondeur dans la fenêtre (même calcul que `profondeur` dans `fenetres.rs`).
+fn profondeur(y: f32, s: f32, graine: u32) -> f32 {
+    let v = fract_pos(y / ETAGE_M);
+    var f = 0.45 + 0.55 * smoothstep(0.05, 0.75, v);
+    let r = melange32(graine ^ 0x1b873593u);
+    if (unite(r) < PART_RIDEAUX) {
+        var x = fract_pos(s / RIDEAU_M);
+        if ((r & 1u) == 0u) {
+            x = 1.0 - x;
+        }
+        let bord = 0.3 + 0.4 * unite(melange32(r));
+        f *= 0.3 + 0.7 * smoothstep(bord - 0.08, bord + 0.08, x);
+    }
+    return f;
+}
+
 @fragment
 fn fragment(
     in: VertexOutput,
@@ -83,16 +108,23 @@ fn fragment(
         let jour = u32(vitre.etat.y + 0.5);
         if (unite(melange32(graine ^ melange32(jour))) < part) {
             let u = unite(melange32(graine ^ 0x68e31da4u));
-            let force = 0.6 + 0.4 * unite(melange32(graine ^ 0xb5297a4du));
-            let t = u * u * 2.0;
+            let force = 0.3 + 0.7 * unite(melange32(graine ^ 0xb5297a4du));
             var couleur: vec3<f32>;
-            if (t < 1.0) {
-                couleur = mix(COULEUR_2700, COULEUR_4000, t);
+            if (u < 1.0 - PART_FROIDES) {
+                couleur = mix(COULEUR_2700, COULEUR_3500, u / (1.0 - PART_FROIDES));
             } else {
-                couleur = mix(COULEUR_4000, COULEUR_6500, t - 1.0);
+                couleur = mix(COULEUR_4000, COULEUR_6500, (u - (1.0 - PART_FROIDES)) / PART_FROIDES);
             }
+            // Abscisse le long de la façade : tangente horizontale tirée de la normale.
+            let n = pbr_input.world_normal.xz;
+            var t = vec2<f32>(1.0, 0.0);
+            if (dot(n, n) > 1e-4) {
+                t = normalize(vec2<f32>(-n.y, n.x));
+            }
+            let p = pbr_input.world_position.xyz;
+            let fond = profondeur(p.y, dot(p.xz, t), graine);
             pbr_input.material.emissive = vec4<f32>(
-                pbr_input.material.emissive.rgb + couleur * force * vitre.etat.z,
+                pbr_input.material.emissive.rgb + couleur * force * fond * vitre.etat.z,
                 pbr_input.material.emissive.a,
             );
             // Une fenêtre allumée se voit comme un panneau plein, même si la vitre est transparente.

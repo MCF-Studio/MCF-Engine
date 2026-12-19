@@ -194,21 +194,22 @@ pub fn fenetre_allumee(graine: u32, jour: u32, part: f32) -> bool {
 }
 
 /// Part des fenêtres allumées selon l'heure de la nuit (avant le facteur d'obscurité) : `(heure, part)`.
-/// Soirée forte (21 h), creux vers 3-4 h, réveil vers 6-7 h.
+/// Soirée forte (≈ 35 % à 21 h), creux vers 4 h (≈ 5 %), réveil vers 6-7 h (retour de Boss sur la planche du
+/// 2026-12-19 : 62 % à 21 h donnait des immeubles pleins de lumière).
 const PROFIL_HEURE: [(f32, f32); 13] = [
-    (0.0, 0.30),
-    (2.0, 0.14),
-    (3.0, 0.08),
-    (4.5, 0.07),
-    (6.0, 0.22),
-    (7.0, 0.30),
-    (9.0, 0.18),
-    (16.0, 0.18),
-    (18.0, 0.38),
-    (21.0, 0.62),
-    (22.5, 0.55),
-    (23.5, 0.40),
-    (24.0, 0.30),
+    (0.0, 0.18),
+    (2.0, 0.09),
+    (3.0, 0.06),
+    (4.0, 0.05),
+    (5.0, 0.06),
+    (6.5, 0.14),
+    (7.5, 0.18),
+    (9.0, 0.10),
+    (17.0, 0.12),
+    (19.0, 0.26),
+    (21.0, 0.35),
+    (23.0, 0.26),
+    (24.0, 0.18),
 ];
 
 /// Hauteur du soleil (degrés) au-dessus de laquelle aucune fenêtre n'est allumée.
@@ -237,19 +238,61 @@ pub fn part_allumee(heure: f32, hauteur_soleil_deg: f32) -> f32 {
     (profil * obscurite).clamp(0.0, 1.0)
 }
 
-/// Couleurs linéaires des trois températures (2 700 K, 4 000 K, 6 500 K), les mêmes dans `fenetres.wesl`.
-pub const COULEURS_K: [[f32; 3]; 3] = [[1.0, 0.48, 0.16], [1.0, 0.68, 0.42], [0.88, 0.92, 1.0]];
+/// Couleurs linéaires (2 700 K, 3 500 K, 4 000 K, 6 500 K), les mêmes dans `fenetres.wesl`. Plus saturées que le
+/// corps noir : vues de loin à travers une vitre, les lampes d'intérieur paraissent orangées.
+pub const COULEURS_K: [[f32; 3]; 4] = [
+    [1.0, 0.40, 0.10],
+    [1.0, 0.55, 0.22],
+    [1.0, 0.66, 0.38],
+    [0.82, 0.90, 1.0],
+];
 
-/// Couleur (linéaire, composante max = 1) et force relative (dans [0,6 ; 1]) d'une fenêtre : 2 700 K le plus
-/// souvent, parfois 4 000 K, rarement 6 500 K (écran, néon de bureau).
+/// Part des fenêtres froides (4 000 à 6 500 K : écran, néon de bureau).
+pub const PART_FROIDES: f32 = 0.12;
+
+/// Couleur (linéaire, composante max = 1) et force relative (dans [0,3 ; 1]) d'une fenêtre : chaude (2 700 à
+/// 3 500 K) le plus souvent, froide (4 000 à 6 500 K) pour [`PART_FROIDES`] des fenêtres.
 pub fn couleur_fenetre(graine: u32) -> ([f32; 3], f32) {
     let u = (melange32(graine ^ 0x68e3_1da4) >> 8) as f32 / (1u32 << 24) as f32;
     let f = (melange32(graine ^ 0xb529_7a4d) >> 8) as f32 / (1u32 << 24) as f32;
-    // u² : la plupart des tirages restent chauds.
-    let t = u * u * 2.0;
-    let (a, b, m) = if t < 1.0 { (0, 1, t) } else { (1, 2, t - 1.0) };
+    let (a, b, m) = if u < 1.0 - PART_FROIDES {
+        (0, 1, u / (1.0 - PART_FROIDES))
+    } else {
+        (2, 3, (u - (1.0 - PART_FROIDES)) / PART_FROIDES)
+    };
     let c = core::array::from_fn(|i| COULEURS_K[a][i] + (COULEURS_K[b][i] - COULEURS_K[a][i]) * m);
-    (c, 0.6 + 0.4 * f)
+    (c, 0.3 + 0.7 * f)
+}
+
+/// Hauteur d'un étage pour le dégradé dans la fenêtre (m) : le bas de l'étage est plus sombre.
+pub const ETAGE_M: f32 = 3.2;
+/// Largeur du motif de rideau (m).
+pub const RIDEAU_M: f32 = 1.3;
+/// Part des fenêtres avec un rideau partiel.
+pub const PART_RIDEAUX: f32 = 0.35;
+
+fn lisse(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Profondeur dans une fenêtre (même calcul que `profondeur` dans `fenetres.wesl`) : facteur dans [0,13 ; 1] au
+/// point de hauteur monde `y` et d'abscisse `s` le long de la façade (m). Le bas de l'étage est plus sombre (le
+/// plafonnier éclaire le haut de la pièce) ; une fenêtre sur trois a un rideau tiré d'un côté.
+pub fn profondeur(y: f32, s: f32, graine: u32) -> f32 {
+    if !y.is_finite() || !s.is_finite() {
+        return 1.0;
+    }
+    let v = (y / ETAGE_M).rem_euclid(1.0);
+    let mut f = 0.45 + 0.55 * lisse(0.05, 0.75, v);
+    let r = melange32(graine ^ 0x1b87_3593);
+    if ((r >> 8) as f32 / (1u32 << 24) as f32) < PART_RIDEAUX {
+        let x = (s / RIDEAU_M).rem_euclid(1.0);
+        let x = if r & 1 == 1 { x } else { 1.0 - x };
+        let bord = 0.3 + 0.4 * ((melange32(r) >> 8) as f32 / (1u32 << 24) as f32);
+        f *= 0.3 + 0.7 * lisse(bord - 0.08, bord + 0.08, x);
+    }
+    f
 }
 
 /// Encodage de l'îlot dans la deuxième coordonnée de texture (`ATTRIBUTE_UV_1`) : `(numéro, 1 si mur-rideau)`.
@@ -332,7 +375,7 @@ mod rendu {
     impl Default for ReglagesFenetres {
         fn default() -> Self {
             Self {
-                luminance: 8.0,
+                luminance: 3.0,
                 pas_part: 0.005,
                 actif: true,
             }
@@ -694,8 +737,9 @@ mod tests {
     #[test]
     fn part_selon_l_heure() {
         let nuit = -20.0;
-        assert!(part_allumee(21.0, nuit) > 0.55);
-        assert!(part_allumee(3.0, nuit) < 0.12);
+        assert!((0.32..=0.38).contains(&part_allumee(21.0, nuit)));
+        assert!((0.04..=0.06).contains(&part_allumee(4.0, nuit)));
+        assert!(part_allumee(3.0, nuit) < 0.08);
         assert!(part_allumee(21.0, nuit) > 4.0 * part_allumee(3.5, nuit));
         // Midi, soleil haut : rien d'allumé, quelle que soit l'heure du profil.
         assert_eq!(part_allumee(12.0, 50.0), 0.0);
@@ -719,7 +763,7 @@ mod tests {
         let graines: Vec<u32> = (0..20_000)
             .map(|i| graine_ilot(Vec3::new(i as f32, 0.0, 0.0), 0))
             .collect();
-        for part in [0.08, 0.3, 0.62] {
+        for part in [0.05, 0.3, 0.35] {
             let n = graines.iter().filter(|&&g| fenetre_allumee(g, 7, part)).count();
             let mesuree = n as f32 / graines.len() as f32;
             assert!((mesuree - part).abs() < 0.02, "part {part} mesurée {mesuree}");
@@ -754,12 +798,38 @@ mod tests {
         for g in 0..5_000u32 {
             let (c, f) = couleur_fenetre(melange32(g));
             assert!(c.iter().all(|v| (0.0..=1.0).contains(v)));
-            assert!((0.6..=1.0).contains(&f));
-            if c[2] < 0.42 {
+            assert!((0.3..=1.0).contains(&f));
+            if c[2] <= 0.22 {
                 chaudes += 1;
             }
         }
-        // u² < 0,5 ⇔ u < 0,707 : environ 70 % entre 2 700 et 4 000 K.
-        assert!(chaudes > 3_200 && chaudes < 3_900, "{chaudes}");
+        // 88 % chaudes (2 700 à 3 500 K), 12 % froides.
+        assert!(chaudes > 4_250 && chaudes < 4_550, "{chaudes}");
+    }
+
+    #[test]
+    fn profondeur_bornee_et_variee() {
+        let mut min = f32::INFINITY;
+        let mut max: f32 = 0.0;
+        let mut rideaux = 0;
+        for g in 0..2_000u32 {
+            let g = melange32(g);
+            let haut = profondeur(0.7 * ETAGE_M, 0.0, g);
+            let bas = profondeur(0.0, 0.0, g);
+            assert!(bas < haut, "bas de l'étage plus sombre");
+            let a = profondeur(2.5, 0.05 * RIDEAU_M, g);
+            let b = profondeur(2.5, 0.95 * RIDEAU_M, g);
+            if (a - b).abs() > 0.2 {
+                rideaux += 1;
+            }
+            for v in [bas, haut, a, b] {
+                assert!((0.13..=1.0).contains(&v), "{v}");
+                min = min.min(v);
+                max = max.max(v);
+            }
+        }
+        assert!(min < 0.2 && max > 0.99);
+        assert!((500..900).contains(&rideaux), "{rideaux}");
+        assert_eq!(profondeur(f32::NAN, 0.0, 1), 1.0);
     }
 }

@@ -618,11 +618,13 @@ Module `mcf_ambiance::fenetres` (doc du module = référence). Poser `AdopterFen
 - **Graine** : origine monde de l'instance (arrondie à 10 cm) mêlée au numéro d'îlot. Écart avec la méthode de la
   passation (centre monde de l'îlot) : même stabilité, mais le maillage reste partagé entre les instances d'un même
   bâtiment (pas de copie par instance). Même placement = même graine sur tous les clients, sans réseau.
-- **Part allumée** : profil horaire (≈ 0,62 à 21 h, ≈ 0,07 à 4 h, réveil vers 6-7 h) multiplié par l'obscurité
+- **Part allumée** : profil horaire (≈ 0,35 à 21 h, ≈ 0,05 à 4 h, réveil vers 6-7 h ; réglage du 2026-12-19) multiplié par l'obscurité
   (soleil de +4° à −6°). Nulle de jour. Une fenêtre est allumée si son tirage du jour est sous la part : la ville
   s'éteint fenêtre par fenêtre, et ce ne sont pas les mêmes fenêtres chaque nuit.
-- **Couleur** : 2 700 K le plus souvent (≈ 70 % entre 2 700 et 4 000 K), rarement 6 500 K ; force 0,6 à 1.
-  Luminance réglable (`ReglagesFenetres::luminance`, 8 par défaut, choisie sur la planche de nuit).
+- **Couleur** : 88 % chaudes (2 700 à 3 500 K, plus saturées que le corps noir), 12 % froides (4 000 à
+  6 500 K) ; force 0,3 à 1 par fenêtre. Luminance réglable (`ReglagesFenetres::luminance`, **3** par défaut).
+- **Profondeur** : bas de l'étage plus sombre (étage de 3,2 m, monde) ; 35 % des fenêtres ont un rideau tiré
+  d'un côté (motif de 1,3 m le long de la façade). Facteur dans [0,13 ; 1] (`fenetres::profondeur`).
 - **Coût** : aucune entité ni aucun matériau en plus par fenêtre (un matériau de vitre par matériau d'origine) ;
   les matériaux sont réécrits seulement quand la part change de 0,005 ou plus (quelques fois par minute de jeu).
 
@@ -665,4 +667,17 @@ d'Aroun ouvert pendant l'essai (vérifié), aucun build. Variables d'essai : `MC
   banque de Tolosa (pas dans cette vue), build release.
 - Mesure « avant » de l'essai E9 (`essai-e9\apres-0h54.png`) non utilisable comme avant : les immeubles n'y étaient
   pas chargés.
+
+**Réglage après le retour de Boss (2026-12-19, même exe dev, luminance 3)** : 35 % à 21 h, 5 % à 4 h ; tons
+chauds variés, quelques fenêtres froides ; intensité et profondeur variables (plus d'aplat crème). Captures :
+`essai-e10\r2-*.png`, planche `essai-e10\planche-e10-fenetres-r2.png`. GPU à 21 h (même vue, 3 relevés) : total
+7,79 / 7,72 / 7,74 ms, `main_opaque_pass_3d` 5,02 / 5,02 / 5,01 ms (avant : 5,26 / 5,07 / 4,98), transparent
+0,11 / 0,09 / 0,09 ms. Écart sous le bruit (± 0,15 ms) : l'objectif « moins de 0,05 ms » n'est pas mesurable
+avec ce relevé, il n'est pas contredit.
+
+**Mini-carte vide la nuit (vue sur la planche de 0 h 54)** : pas lié à la nuit en soi. Le premier refait (60 images
+au lancement) passe avant que les pipelines de la vue hors écran soient prêts ; un refait forcé (Plan puis
+perspective) donne la bonne image la nuit. Lancement de nuit = plus de shaders à compiler (étoiles, lune, vitres).
+Correctif : deux refaits de confirmation, 5 s et 20 s après le premier (`minicarte.rs`, `CONFIRMATIONS_S`). Vérifié :
+lancement neuf à 0 h 54, trois refaits dans le journal, mini-carte correcte (`essai-e10\r3-minicarte-0h54.png`).
 
