@@ -1,8 +1,26 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-19, main 82d1541e3)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-19, main ed5d27ac8)
 
 > **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
+
+## 2026-12-19 (suite) — E6 point 3 FAIT (ed5d27ac8), point 4 à faire (À LIRE EN PREMIER)
+
+- **Point 3, commit ed5d27ac8** : arbre ou buisson (pas l'herbe) sélectionné au clic au pied (outil Sélection, calque
+  Décor, `MARGE_PLANTE_MAX_M` = 3 m), gizmo sans flèche Y ni inclinaison, cercle jaune au pied, Suppr, inspecteur,
+  Ctrl+Z. Format décidé et noté dans `mcf/docs/vegetation.md` (fin) : champ `retouches` de `vegetation.json`
+  (`mcf_vegetation/src/retouche.rs`) = `retirees` (clé biome par NOM/strate/cellule/rang) + `posees` (plante
+  complète). Rendu : `plantes_du_chunk` saute les retraits, ajoute les posées ; `plante_proche` (visée) ;
+  `chunks_peints` compte les posées. Éditeur : `Selection::Plante(Box<PlanteVisee>)`, `deplacer_plante`
+  (`outils.rs`), `Edition::nature_deplacements` lu par `nature_flux::fournir` (effacement 0,3 m + chunks refaits).
+- Preuves : test `arbre_tire_deplace_au_gizmo` (mcf_monde, `--features rendu`), 3 tests `retouche` (mcf_vegetation),
+  `empreinte_de_poisson_identique` vert (tirage inchangé), 12 tests éditeur filtrés `gizmo outils` verts, clippy
+  -D warnings vert sur les 3 crates. Pas de capture (à faire avec le nouvel exe).
+- Limites connues : clic au pied seulement (le rayon 3D ne touche pas le feuillage) ; un exe plus ancien refuse un
+  `vegetation.json` avec `retouches`.
+- `cargo fmt` : toujours `-p <crate>` (le `--all` remonte au dépôt racine et tombe sur `tools/editor_scripts` d'Aroun).
+- Reste E6 : point 4 (fondations, `I:\Aa_MCF_Studio\assets\screen-debug\texture_manquante.png`), 5 (renommer la
+  carte), 6 (Discord Rich Presence), nouvel exe (éditeur d'Aroun fermé), puis E7 (pneu), puis E4.
 
 ## 2026-12-19 — E6 points 1 et 2 FAITS (gomme à bord net comprise), point 3 à faire (À LIRE EN PREMIER)
 
