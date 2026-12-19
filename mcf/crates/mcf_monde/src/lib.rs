@@ -28,6 +28,7 @@ mod marqueurs;
 mod modeles;
 mod monde;
 mod nature;
+mod panneaux;
 mod pietons;
 mod portes;
 mod quartiers;
@@ -58,6 +59,7 @@ pub use monde::{
     PROFONDEUR_PEU_PROFONDE_M,
 };
 pub use nature::NatureSol;
+pub use panneaux::{PANNEAUX_PAR_MONDE_MAX, PanneauCollision};
 pub use pietons::{
     AretePieton, BilanPietons, Chemin, GenreArete, GraphePietons, LimitesPietons, MARGE_NIVEAU_M,
     PAS_TROTTOIR_M,

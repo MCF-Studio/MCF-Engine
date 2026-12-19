@@ -19,6 +19,7 @@ use crate::collisions::{
 use crate::eau::{Eau, GenreEau, RiviereMonde};
 use crate::marqueurs::MarqueurMonde;
 use crate::nature::NatureSol;
+use crate::panneaux::{AVIS_PANNEAUX_MONDE_MAX, PanneauCollision};
 use crate::pietons::{Entrees as EntreesPietons, GraphePietons, LimitesPietons};
 use crate::portes::PorteCollision;
 use crate::quartiers::{IndexQuartiers, QuartierMonde};
@@ -47,6 +48,13 @@ pub struct Options {
     /// [`crate::DOSSIER_BIBLIOTHEQUE`], lecture seule) : chemin du modèle de chaque objet de décor, pour le rendu
     /// (B-05). `None` : aucun modèle de décor connu ([`Monde::fichier_decor`] rend `None`).
     pub racine_decor: Option<PathBuf>,
+    /// Panneaux cassables des bâtiments modélisés (vitrines, extra glTF `mcf_cassable` ; `mcf/docs/destruction.md`
+    /// § 4.4). Faux (défaut) : l'extra n'est pas lu, les vitrines sont des murs fixes, le monde est celui d'avant
+    /// au bit près. Vrai : les maillages des panneaux valides sortent de l'index des collisions et
+    /// [`Monde::panneaux`] les liste. L'appelant doit alors tenir leur état et ajouter leurs boîtes à ses
+    /// collisions (`mcf_destruction::vitrine`) : sans cela, une vitrine intacte se traverse. Le serveur et ses
+    /// clients prennent la même valeur.
+    pub panneaux_cassables: bool,
 }
 
 /// Refus de construire un monde.
@@ -207,6 +215,8 @@ pub struct Monde {
     avec_modeles: bool,
     /// Fiches dont le modèle n'a aucun `-col` fixe : bâtiments en bloc plein (E-42).
     fiches_en_bloc: BTreeSet<String>,
+    /// Panneaux cassables refusés (diagnostic) : ils restent des murs.
+    avis_panneaux: Vec<String>,
     modeles_decor: crate::decor::ModelesDecor,
     revision: u64,
 }
@@ -293,6 +303,7 @@ impl Monde {
                         .values()
                         .filter_map(|b| b.modele.as_ref().map(|m| m.fiche.as_str())),
                     &options.limites.glb,
+                    options.panneaux_cassables,
                 )
                 .map_err(ErreurMonde::Modeles)?,
             ),
@@ -377,6 +388,13 @@ impl Monde {
         )
         .map_err(ErreurMonde::Circulation)?;
         let avec_modeles = modeles.is_some();
+        let avis_panneaux: Vec<String> = modeles
+            .iter()
+            .flat_map(|m| m.avis_panneaux())
+            .chain(collisions.avis_panneaux())
+            .take(AVIS_PANNEAUX_MONDE_MAX)
+            .cloned()
+            .collect();
         let fiches = modeles.as_ref().map(|m| m.fiches()).unwrap_or_default();
         let fiches_en_bloc = modeles.as_ref().map(|m| m.fiches_en_bloc()).unwrap_or_default();
         let modeles_decor = match &options.racine_decor {
@@ -405,6 +423,7 @@ impl Monde {
             fiches,
             avec_modeles,
             fiches_en_bloc,
+            avis_panneaux,
             modeles_decor,
             revision: REVISION.fetch_add(1, Ordering::Relaxed) + 1,
         })
@@ -723,6 +742,21 @@ impl Monde {
     /// collisions avec [`PorteCollision::boite_a`].
     pub fn portes(&self) -> &[PorteCollision] {
         self.collisions.portes()
+    }
+
+    /// Panneaux cassables des bâtiments modélisés (vitrines) : une boîte orientée par panneau intact et son seuil
+    /// de rupture (`mcf/docs/destruction.md` § 4.4). Triés par (bâtiment, indice du nœud) : même ordre chez le
+    /// serveur et le client. Hors de l'index : l'appelant tient leur état et ajoute leurs boîtes à ses collisions
+    /// tant qu'ils sont intacts. Vide sans [`Options::panneaux_cassables`] : les vitrines sont alors des murs de
+    /// l'index.
+    pub fn panneaux(&self) -> &[PanneauCollision] {
+        self.collisions.panneaux()
+    }
+
+    /// Panneaux cassables refusés (fiche ou bâtiment, nœud, raison), en nombre borné (diagnostic). Un panneau
+    /// refusé reste un mur de l'index. Vide sans [`Options::panneaux_cassables`].
+    pub fn panneaux_refuses(&self) -> &[String] {
+        &self.avis_panneaux
     }
 
     /// Bâtiments modélisés sans `-col` fixe : rangés en bloc (empreinte × hauteur) dans l'index (diagnostic).

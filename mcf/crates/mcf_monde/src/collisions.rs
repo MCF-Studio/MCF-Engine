@@ -24,10 +24,11 @@ use mcf_geo::P2;
 use crate::fondations::{
     CouloirRampe, Jupe, couloirs_rampes_ext, escaliers_ext, passages, rampes_ext, socle,
 };
-use crate::glb::{LimitesGlb, MaillageCol, MouvementGlb, PorteGlb};
+use crate::glb::{LimitesGlb, MaillageCol, MouvementGlb, PanneauGlb, PorteGlb};
 use crate::modeles::Modeles;
 use crate::monde::BlocId;
 use crate::nature::NatureSol;
+use crate::panneaux::{AVIS_PANNEAUX_MONDE_MAX, PANNEAUX_PAR_MONDE_MAX, PanneauCollision};
 use crate::portes::{MouvementPorte, Obb, PorteCollision};
 
 /// Cosinus de la pente maximale d'un sol (50°) : un triangle dont la normale a une composante Y plus petite est une
@@ -281,6 +282,10 @@ pub(crate) struct Collisions {
     nb_triangles: usize,
     /// Triées par identifiant.
     portes: Vec<PorteCollision>,
+    /// Panneaux cassables, triés par (bâtiment, indice du nœud). Leurs maillages ne sont pas dans l'index.
+    panneaux: Vec<PanneauCollision>,
+    /// Panneaux refusés par le plafond du monde (ils restent des murs de l'index).
+    avis_panneaux: Vec<String>,
     /// Bâtiments modélisés sans `-col` fixe : rangés en bloc (empreinte × hauteur).
     modeles_en_bloc: Vec<Id>,
 }
@@ -876,6 +881,21 @@ impl Pose {
             mouvement,
         }
     }
+
+    /// Panneau cassable du modèle posé dans le monde.
+    fn panneau(&self, p: &PanneauGlb, batiment: Id) -> PanneauCollision {
+        PanneauCollision {
+            batiment,
+            indice_noeud: p.indice,
+            noeud: p.noeud.clone(),
+            obb: Obb {
+                centre: self.appliquer(p.centre),
+                axes: p.axes.map(|a| tourner(&self.r, a)),
+                demi: p.demi,
+            },
+            seuil_rupture_ns: p.seuil_rupture_ns,
+        }
+    }
 }
 
 /// Portes `portes` d'un modèle posées dans le monde pour le bâtiment `id`. Identifiant `<bâtiment>/<nœud>`,
@@ -1214,10 +1234,34 @@ impl Collisions {
             }
             let portes_du_batiment = c.portes.len();
             c.portes.extend(poser_portes(&pose, &modele.portes, *id));
-            for col in modele.cols.iter() {
+            // Panneaux cassables (`modele.panneaux` est vide sans `Options::panneaux_cassables`) : une boîte chacun,
+            // hors de l'index fixe. Au-delà du plafond du monde, le panneau est refusé : ses maillages restent des
+            // murs de l'index. Une erreur de contenu ne fait jamais un trou.
+            let gardes = modele
+                .panneaux
+                .len()
+                .min(PANNEAUX_PAR_MONDE_MAX.saturating_sub(c.panneaux.len()));
+            if gardes < modele.panneaux.len() && c.avis_panneaux.len() < AVIS_PANNEAUX_MONDE_MAX {
+                c.avis_panneaux.push(format!(
+                    "bâtiment {id} : {} panneaux cassables refusés (plus de {PANNEAUX_PAR_MONDE_MAX} dans le \
+                     monde) ; ils restent des murs",
+                    modele.panneaux.len() - gardes
+                ));
+            }
+            let mut hors_index = vec![false; if gardes > 0 { modele.cols.len() } else { 0 }];
+            for p in &modele.panneaux[..gardes] {
+                for &k in &p.cols {
+                    if let Some(h) = hors_index.get_mut(k) {
+                        *h = true;
+                    }
+                }
+                c.panneaux.push(pose.panneau(p, *id));
+            }
+            for (k, col) in modele.cols.iter().enumerate() {
                 // Ouvrants (portes animables ou nommées) : jamais des murs. Les animables ont leur boîte ; les autres
-                // restent traversables (aucun geste ne les ouvre).
-                if col.ouvrant {
+                // restent traversables (aucun geste ne les ouvre). Maillages d'un panneau gardé : sa boîte les
+                // remplace, hors de l'index.
+                if col.ouvrant || hors_index.get(k).is_some_and(|h| *h) {
                     continue;
                 }
                 let debut = aj.triangles.len();
@@ -1255,6 +1299,7 @@ impl Collisions {
         c.nb_triangles = triangles.len();
         // Ordre fixe, le même chez le serveur et le client : le jeu fait du rang un numéro réseau.
         c.portes.sort_by(|a, b| a.id.cmp(&b.id));
+        c.panneaux.sort_by_key(|p| (p.batiment, p.indice_noeud));
         // Répartition par bloc (numéros croissants), grands triangles à part.
         let mut par_bloc_num: BTreeMap<BlocId, Vec<u32>> = BTreeMap::new();
         for t in &triangles {
@@ -1394,6 +1439,14 @@ impl Collisions {
         &self.portes
     }
 
+    pub(crate) fn panneaux(&self) -> &[PanneauCollision] {
+        &self.panneaux
+    }
+
+    pub(crate) fn avis_panneaux(&self) -> &[String] {
+        &self.avis_panneaux
+    }
+
     pub(crate) fn modeles_en_bloc(&self) -> &[Id] {
         &self.modeles_en_bloc
     }
@@ -1412,7 +1465,16 @@ impl Collisions {
             .iter()
             .map(|p| std::mem::size_of::<PorteCollision>() + p.id.len() + p.noeud.len())
             .sum();
-        blocs + self.grands.len() * t + self.perces.len() * std::mem::size_of::<CleTerrain>() + portes
+        let panneaux: usize = self
+            .panneaux
+            .iter()
+            .map(|p| std::mem::size_of::<PanneauCollision>() + p.noeud.len())
+            .sum();
+        blocs
+            + self.grands.len() * t
+            + self.perces.len() * std::mem::size_of::<CleTerrain>()
+            + portes
+            + panneaux
     }
 
     /// Le terrain est-il percé par une grotte sous `p` ?
@@ -2645,6 +2707,89 @@ mod tests {
         // 10 triangles par pièce (sol + 4 murs) pour « piece » et « cave », 10 pour le bloc de « vide » (toit 2,
         // murs 8).
         assert_eq!(c.nb_triangles(), 10 + 10 + 10);
+    }
+
+    /// Étape 8 de la destruction (C-2026-12-19-F1) : les maillages d'un panneau cassable sortent de l'index, et sa
+    /// boîte est listée à part. Le même modèle lu sans ses panneaux garde tous ses murs.
+    #[test]
+    fn panneaux_cassables_hors_de_l_index() {
+        let t = terrain();
+        // Pièce de 10 × 10 m, et une vitre au milieu : plan x = 0, z ∈ [−1, 1], y ∈ [0, 2].
+        let vitre = vec![
+            [[0.0, 0.0, -1.0], [0.0, 0.0, 1.0], [0.0, 2.0, 1.0]],
+            [[0.0, 0.0, -1.0], [0.0, 2.0, 1.0], [0.0, 2.0, -1.0]],
+        ];
+        let sans = ModeleGlb::from(vec![
+            col("Shell-col", None, piece(0.0, 0.0, 0.0)),
+            col("Vitre-col", None, vitre),
+        ]);
+        let mut avec = sans.clone();
+        avec.panneaux.push(PanneauGlb {
+            noeud: "Vitre".into(),
+            indice: 2,
+            centre: [0.0, 1.0, 0.0],
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            demi: [0.01, 1.0, 1.0],
+            seuil_rupture_ns: 800.0,
+            cols: vec![1],
+        });
+        let construire = |modele: &ModeleGlb, deux: bool| {
+            let mut fiches = BTreeMap::new();
+            fiches.insert(
+                "vitrine".to_string(),
+                (fiche("vitrine", [0.0, 0.0]), Arc::new(modele.clone())),
+            );
+            let mut batiments = BTreeMap::new();
+            batiments.insert(Id(20), modelise(carre(28.0, -32.0), "vitrine", 90.0));
+            if deux {
+                batiments.insert(Id(9), modelise(carre(-36.0, 30.0), "vitrine", 0.0));
+            }
+            Collisions::construire(
+                &t,
+                32.0,
+                (4, 4),
+                &BTreeMap::new(),
+                &batiments,
+                &BTreeMap::new(),
+                Some(&Modeles::depuis(fiches)),
+                &Limites::default(),
+            )
+            .expect("index")
+        };
+        let sol = t.hauteur([28.0, -32.0]);
+        // Cap 90° : l'axe +X du modèle va vers −Z. La vitre est dans le plan z = −32, x ∈ [27, 29].
+        let (o, d) = ([28.0, sol + 1.0, -30.0], [0.0, 0.0, -1.0]);
+        // Sans les panneaux : la vitre est un mur de l'index, touché à 2 m.
+        let c = construire(&sans, false);
+        assert_eq!((c.nb_triangles(), c.panneaux().len()), (12, 0));
+        let i = c.rayon(&t, o, d, 20.0, Roles::PAROI).expect("vitre");
+        assert!(
+            (i.t - 2.0).abs() < 1e-9 && i.source == SourceSol::Batiment(Id(20)),
+            "{i:?}"
+        );
+        // Avec le panneau : la vitre n'est plus dans l'index, le rayon va jusqu'au mur du fond, à 7 m.
+        let c = construire(&avec, false);
+        assert_eq!((c.nb_triangles(), c.panneaux().len()), (10, 1));
+        assert!(c.avis_panneaux().is_empty());
+        let i = c.rayon(&t, o, d, 20.0, Roles::PAROI).expect("mur");
+        assert!((i.t - 7.0).abs() < 1e-9, "{i:?}");
+        // La boîte du panneau est à la place de la vitre, posée comme le bâtiment.
+        let p = &c.panneaux()[0];
+        assert_eq!(
+            (p.batiment, p.indice_noeud, p.noeud.as_str()),
+            (Id(20), 2, "Vitre")
+        );
+        assert_eq!(p.seuil_rupture_ns, 800.0);
+        let proche = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-9);
+        assert!(proche(p.obb.centre, [28.0, sol + 1.0, -32.0]), "{:?}", p.obb);
+        assert!(proche(p.obb.axes[0], [0.0, 0.0, -1.0]) && p.obb.demi == [0.01, 1.0, 1.0]);
+        let (t_boite, _) = p.obb.rayon(o, d, 20.0).expect("panneau touché");
+        assert!((t_boite - 1.99).abs() < 1e-9, "{t_boite}");
+        // Deux bâtiments : ordre fixe (bâtiment, indice du nœud), quel que soit l'ordre de la pose.
+        let c = construire(&avec, true);
+        let ordre: Vec<Id> = c.panneaux().iter().map(|p| p.batiment).collect();
+        assert_eq!(ordre, [Id(9), Id(20)]);
+        assert_eq!(c.nb_triangles(), 20);
     }
 
     #[test]

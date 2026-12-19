@@ -18,10 +18,13 @@ use crate::glb::{self, LimitesGlb, ModeleGlb};
 /// Nom du catalogue dans la racine des modèles (le même que celui de l'éditeur).
 pub const FICHIER_CATALOGUE: &str = "catalogue.json";
 
-/// Fiches utilisées par la carte, avec les maillages `-col` et les portes de leur modèle.
+/// Fiches utilisées par la carte, avec les maillages `-col`, les portes et les panneaux cassables de leur modèle.
 #[derive(Debug, Default)]
 pub(crate) struct Modeles {
     fiches: BTreeMap<String, (Fiche, Arc<ModeleGlb>)>,
+    /// Panneaux cassables refusés (fiche, nœud, raison), en nombre borné par modèle. Vide sans la lecture des
+    /// panneaux.
+    avis_panneaux: Vec<String>,
 }
 
 pub(crate) fn pas_lien(chemin: &Path) -> Result<std::fs::Metadata, String> {
@@ -33,11 +36,14 @@ pub(crate) fn pas_lien(chemin: &Path) -> Result<std::fs::Metadata, String> {
 }
 
 impl Modeles {
-    /// Lit le catalogue et les modèles des fiches `voulues` (chacune une fois).
+    /// Lit le catalogue et les modèles des fiches `voulues` (chacune une fois). `panneaux` : lire aussi les
+    /// panneaux cassables ([`glb::lire_modele_panneaux`], [`crate::Options::panneaux_cassables`]) ; sinon la
+    /// lecture est celle d'avant l'étape 8 de la destruction.
     pub(crate) fn charger<'a>(
         racine: &Path,
         voulues: impl IntoIterator<Item = &'a str>,
         limites: &LimitesGlb,
+        panneaux: bool,
     ) -> Result<Modeles, String> {
         let voulues: BTreeSet<&str> = voulues.into_iter().collect();
         if voulues.is_empty() {
@@ -57,23 +63,36 @@ impl Modeles {
         let texte = std::fs::read_to_string(&chemin).map_err(|e| format!("{} : {e}", chemin.display()))?;
         let catalogue = CatalogueBatiments::lire(&texte)?;
         let mut fiches = BTreeMap::new();
+        let mut avis_panneaux = Vec::new();
         for id in voulues {
             let fiche = catalogue
                 .fiches
                 .iter()
                 .find(|f| f.id == id)
                 .ok_or_else(|| format!("fiche {id:?} absente du catalogue"))?;
-            let cols = lire_modele(racine, &racine_reelle, &fiche.fichier, limites)
+            let (modele, avis) = lire_modele(racine, &racine_reelle, &fiche.fichier, limites, panneaux)
                 .map_err(|e| format!("fiche {id:?} : {e}"))?;
-            fiches.insert(id.to_owned(), (fiche.clone(), Arc::new(cols)));
+            avis_panneaux.extend(avis.into_iter().map(|a| format!("fiche {id:?} : {a}")));
+            fiches.insert(id.to_owned(), (fiche.clone(), Arc::new(modele)));
         }
-        Ok(Modeles { fiches })
+        Ok(Modeles {
+            fiches,
+            avis_panneaux,
+        })
     }
 
     /// Modèles déjà lus (tests).
     #[cfg(test)]
     pub(crate) fn depuis(fiches: BTreeMap<String, (Fiche, Arc<ModeleGlb>)>) -> Modeles {
-        Modeles { fiches }
+        Modeles {
+            fiches,
+            avis_panneaux: Vec::new(),
+        }
+    }
+
+    /// Panneaux cassables refusés à la lecture des modèles (fiche, nœud, raison).
+    pub(crate) fn avis_panneaux(&self) -> &[String] {
+        &self.avis_panneaux
     }
 
     /// Fiche `id` et son modèle (maillages `-col`, portes).
@@ -134,7 +153,7 @@ pub fn lire_portes_modele(
     let racine_reelle = racine
         .canonicalize()
         .map_err(|e| format!("{} : {e}", racine.display()))?;
-    let m = lire_modele(racine, &racine_reelle, &fiche.fichier, limites)?;
+    let (m, _) = lire_modele(racine, &racine_reelle, &fiche.fichier, limites, false)?;
     Ok(if crate::collisions::a_col_fixe(&m.cols) {
         m.portes
     } else {
@@ -142,13 +161,15 @@ pub fn lire_portes_modele(
     })
 }
 
-/// Lit les `-col` et les portes du modèle `fichier` (chemin `fichier_sur`, validé par le catalogue).
+/// Lit les `-col` et les portes du modèle `fichier` (chemin `fichier_sur`, validé par le catalogue). `panneaux` :
+/// lire aussi les panneaux cassables ; rend alors leurs avis de refus.
 fn lire_modele(
     racine: &Path,
     racine_reelle: &Path,
     fichier: &str,
     limites: &LimitesGlb,
-) -> Result<ModeleGlb, String> {
+    panneaux: bool,
+) -> Result<(ModeleGlb, Vec<String>), String> {
     let reel = fichier_confine(racine, racine_reelle, fichier)?;
     let chemin = &reel;
     let mut f = std::fs::File::open(&reel).map_err(|e| format!("{} : {e}", chemin.display()))?;
@@ -156,7 +177,12 @@ fn lire_modele(
         .metadata()
         .map_err(|e| format!("{} : {e}", chemin.display()))?
         .len();
-    glb::lire_modele(&mut f, taille, limites).map_err(|e| format!("{} : {e}", chemin.display()))
+    let lu = if panneaux {
+        glb::lire_modele_panneaux(&mut f, taille, limites)
+    } else {
+        glb::lire_modele(&mut f, taille, limites).map(|m| (m, Vec::new()))
+    };
+    lu.map_err(|e| format!("{} : {e}", chemin.display()))
 }
 
 #[cfg(test)]
@@ -190,14 +216,22 @@ mod tests {
         let d = dossier("ok");
         std::fs::write(d.join(FICHIER_CATALOGUE), catalogue("sous/boite.glb")).expect("catalogue");
         std::fs::write(d.join("sous").join("boite.glb"), modele()).expect("modèle");
-        let m = Modeles::charger(&d, ["boite", "boite"], &LimitesGlb::default()).expect("chargé");
+        let m = Modeles::charger(&d, ["boite", "boite"], &LimitesGlb::default(), false).expect("chargé");
         let (fiche, modele) = m.fiche("boite").expect("fiche");
         assert_eq!(fiche.id, "boite");
         assert_eq!(modele.cols.len(), 1);
         assert_eq!(modele.cols[0].triangles.len(), 1);
         assert!(modele.portes.is_empty());
         // Aucune fiche voulue : rien n'est lu (pas même le catalogue).
-        assert!(Modeles::charger(&d.join("absent"), std::iter::empty(), &LimitesGlb::default()).is_ok());
+        assert!(
+            Modeles::charger(
+                &d.join("absent"),
+                std::iter::empty(),
+                &LimitesGlb::default(),
+                false
+            )
+            .is_ok()
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -206,19 +240,28 @@ mod tests {
         let d = dossier("refus");
         std::fs::write(d.join(FICHIER_CATALOGUE), catalogue("sous/boite.glb")).expect("catalogue");
         let lim = LimitesGlb::default();
-        let e = Modeles::charger(&d, ["autre"], &lim).expect_err("fiche inconnue");
+        let e = Modeles::charger(&d, ["autre"], &lim, false).expect_err("fiche inconnue");
         assert!(e.contains("absente du catalogue"), "{e}");
-        assert!(Modeles::charger(&d, ["boite"], &lim).is_err(), "modèle absent");
+        assert!(
+            Modeles::charger(&d, ["boite"], &lim, false).is_err(),
+            "modèle absent"
+        );
         std::fs::write(d.join("sous").join("boite.glb"), b"pas un glb").expect("modèle");
-        assert!(Modeles::charger(&d, ["boite"], &lim).is_err(), "modèle illisible");
+        assert!(
+            Modeles::charger(&d, ["boite"], &lim, false).is_err(),
+            "modèle illisible"
+        );
         // Un dossier à la place du fichier.
         std::fs::remove_file(d.join("sous").join("boite.glb")).expect("retrait");
         std::fs::create_dir_all(d.join("sous").join("boite.glb")).expect("dossier");
-        assert!(Modeles::charger(&d, ["boite"], &lim).is_err(), "dossier accepté");
+        assert!(
+            Modeles::charger(&d, ["boite"], &lim, false).is_err(),
+            "dossier accepté"
+        );
         // Chemin qui sort de la racine : refusé dès le catalogue (`fichier_sur`).
         std::fs::write(d.join(FICHIER_CATALOGUE), catalogue("../boite.glb")).expect("catalogue");
         assert!(
-            Modeles::charger(&d, ["boite"], &lim).is_err(),
+            Modeles::charger(&d, ["boite"], &lim, false).is_err(),
             "chemin hors racine"
         );
         let _ = std::fs::remove_dir_all(&d);

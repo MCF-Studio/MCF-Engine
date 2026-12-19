@@ -17,6 +17,10 @@
 //!   UNE boîte orientée par porte : le maillage complet ne sert qu'au rendu.
 //! - Seuls l'en-tête, le JSON et les plages d'octets des accesseurs `-col`, des vitres et des portes sans `-col`
 //!   sont lus : un modèle de 75 Mo coûte quelques kilo-octets.
+//! - Panneaux cassables ([`PanneauGlb`], C-2026-12-19-F1, étape 8) : un nœud qui porte l'extra `mcf_cassable`
+//!   valide est une vitrine. Ses `-col` fixes et ses vitres restent dans [`ModeleGlb::cols`] ; le panneau donne leurs
+//!   rangs et une boîte. Lus seulement par [`lire_modele_panneaux`] : [`lire_modele`] ne lit pas l'extra. Un panneau
+//!   refusé reste un mur : une erreur de contenu ne fait jamais un trou.
 //! - Nœuds nommés ([`lire_noeuds`], C-2026-12-19-F1) : nom, parent, repère et `-col` de chaque nœud, pour les
 //!   contrats par nom de nœud (`MORCEAU_<n>`, `SOCLE`, `SOCK_*` des objets du décor, lus par `mcf_destruction`).
 //!   Lecture à part : [`lire_modele`] ne change pas.
@@ -53,6 +57,21 @@ const CLES_MOUVEMENT: [&str; 5] = [
     "angle_ouvert_deg",
     "course_m",
 ];
+
+/// Clé de l'extra glTF d'un panneau cassable (`mcf/docs/objets-dynamiques.md`, « Panneau cassable d'un bâtiment »).
+pub const CLE_PANNEAU: &str = "mcf_cassable";
+/// Bornes de `seuil_rupture_ns` d'un panneau (N·s) : celles de la fiche d'un objet cassable (`mcf_destruction`).
+pub const BORNES_SEUIL_PANNEAU_NS: (f64, f64) = (100.0, 200_000.0);
+/// Panneaux cassables d'un modèle. Au-delà, les panneaux en trop sont refusés : ils restent des murs.
+pub const PANNEAUX_PAR_MODELE_MAX: usize = 64;
+/// Bornes des deux grands côtés de la boîte d'un panneau (m).
+pub const BORNES_COTE_PANNEAU_M: (f64, f64) = (0.05, 6.0);
+/// Épaisseur maximale de la boîte d'un panneau (m) : son plus petit côté.
+pub const EPAISSEUR_PANNEAU_MAX_M: f64 = 0.3;
+/// Épaisseur minimale de la boîte d'un panneau (m). Une vitre plane (épaisseur nulle) reçoit cette épaisseur.
+pub const EPAISSEUR_PANNEAU_MIN_M: f64 = 0.02;
+/// Avis de refus gardés pour un modèle (un fichier piégé ne remplit pas la mémoire).
+const AVIS_PANNEAUX_MAX: usize = 32;
 
 /// Plafonds de lecture d'un modèle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,13 +175,50 @@ pub struct PorteGlb {
     pub depuis_col: bool,
 }
 
-/// Lecture d'un modèle : maillages `-col` (et vitres) et portes animables.
+/// Panneau cassable d'un bâtiment (vitrine, C-2026-12-19-F1, étape 8) : nœud qui porte l'extra `mcf_cassable`
+/// valide. Le panneau prend les `-col` fixes et les vitres de son nœud et de sa descendance. Ces maillages restent
+/// dans [`ModeleGlb::cols`] : un appelant qui ignore les panneaux garde les mêmes murs.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct PanneauGlb {
+    /// Nom du nœud (128 caractères au plus) : le nœud que le rendu masque quand le panneau est ouvert.
+    pub noeud: String,
+    /// Indice du nœud dans le fichier (`nodes[k]`).
+    pub indice: usize,
+    /// Centre de la boîte, repère du modèle.
+    pub centre: [f64; 3],
+    /// Axes de la boîte : axes du nœud, unitaires et orthogonaux, repère du modèle.
+    pub axes: [[f64; 3]; 3],
+    /// Demi-longueurs de la boîte sur `axes` (m). Le plus petit côté vaut [`EPAISSEUR_PANNEAU_MIN_M`] au moins.
+    pub demi: [f64; 3],
+    /// Impulsion qui casse le panneau (N·s), dans [`BORNES_SEUIL_PANNEAU_NS`].
+    pub seuil_rupture_ns: f64,
+    /// Rangs, dans [`ModeleGlb::cols`], des maillages du panneau, en ordre croissant. Jamais vide. Un monde qui gère
+    /// les panneaux sort ces maillages de ses murs fixes.
+    pub cols: Vec<usize>,
+}
+
+impl PanneauGlb {
+    /// Boîte du panneau, repère du modèle.
+    pub fn boite(&self) -> crate::portes::Obb {
+        crate::portes::Obb {
+            centre: self.centre,
+            axes: self.axes,
+            demi: self.demi,
+        }
+    }
+}
+
+/// Lecture d'un modèle : maillages `-col` (et vitres), portes animables et panneaux cassables.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ModeleGlb {
     /// Maillages `-col` et vitres ([`lire_collisions`]).
     pub cols: Vec<MaillageCol>,
     /// Portes animables qui ont un mouvement lisible et au moins un point, dans l'ordre du parcours.
     pub portes: Vec<PorteGlb>,
+    /// Panneaux cassables valides, dans l'ordre du parcours, [`PANNEAUX_PAR_MODELE_MAX`] au plus. Vide si le modèle
+    /// est lu par [`lire_modele`] : seul [`lire_modele_panneaux`] lit l'extra `mcf_cassable`.
+    pub panneaux: Vec<PanneauGlb>,
 }
 
 impl From<Vec<MaillageCol>> for ModeleGlb {
@@ -170,6 +226,7 @@ impl From<Vec<MaillageCol>> for ModeleGlb {
         ModeleGlb {
             cols,
             portes: Vec::new(),
+            panneaux: Vec::new(),
         }
     }
 }
@@ -587,6 +644,166 @@ impl PorteEnCours {
 
 fn nom_court(n: &Noeud) -> String {
     n.name.as_deref().unwrap_or("").chars().take(NOM_MAX).collect()
+}
+
+// --- Panneaux cassables (C-2026-12-19-F1, étape 8)
+
+/// Valeur de l'extra `mcf_cassable` du nœud, s'il le porte.
+fn extra_panneau(n: &Noeud) -> Option<&serde_json::Value> {
+    n.extras.as_ref()?.as_object()?.get(CLE_PANNEAU)
+}
+
+/// Seuil de rupture (N·s) de l'extra `mcf_cassable`, ou la raison du refus. Validation stricte (donnée non
+/// fiable) : un objet avec deux champs exacts, `materiau` (texte `"verre"`) et `seuil_rupture_ns` (nombre JSON fini
+/// dans [`BORNES_SEUIL_PANNEAU_NS`]). Champ inconnu, champ absent, autre type : refus.
+fn seuil_panneau(extra: &serde_json::Value) -> Result<f64, String> {
+    let court = |t: &str| t.chars().take(32).collect::<String>();
+    let o = extra.as_object().ok_or("l'extra n'est pas un objet")?;
+    if let Some(cle) = o.keys().find(|c| *c != "materiau" && *c != "seuil_rupture_ns") {
+        return Err(format!("champ inconnu « {} »", court(cle)));
+    }
+    match o.get("materiau") {
+        None => return Err("champ « materiau » absent".into()),
+        Some(serde_json::Value::String(m)) if m == "verre" => {}
+        Some(serde_json::Value::String(m)) => {
+            return Err(format!(
+                "matériau « {} » refusé (seule valeur : « verre »)",
+                court(m)
+            ));
+        }
+        Some(_) => return Err("« materiau » n'est pas un texte".into()),
+    }
+    let seuil = match o.get("seuil_rupture_ns") {
+        None => return Err("champ « seuil_rupture_ns » absent".into()),
+        Some(serde_json::Value::Number(n)) => n
+            .as_f64()
+            .filter(|x| x.is_finite())
+            .ok_or("« seuil_rupture_ns » n'est pas un nombre fini")?,
+        Some(_) => return Err("« seuil_rupture_ns » n'est pas un nombre".into()),
+    };
+    let (min, max) = BORNES_SEUIL_PANNEAU_NS;
+    if !(min..=max).contains(&seuil) {
+        return Err(format!("seuil de {seuil} N·s hors de [{min}, {max}]"));
+    }
+    Ok(seuil)
+}
+
+/// Panneau en cours de lecture : repère du nœud, seuil, boîte accumulée et maillages pris.
+struct PanneauEnCours {
+    noeud: String,
+    indice: usize,
+    origine: [f64; 3],
+    axes: [[f64; 3]; 3],
+    seuil: f64,
+    min: [f64; 3],
+    max: [f64; 3],
+    points: usize,
+    /// Rangs de ses `-col` fixes dans la liste des `-col`.
+    cols: Vec<usize>,
+    /// Rangs de ses vitres dans la liste des vitres (placée après les `-col` à la fin de la lecture).
+    vitres: Vec<usize>,
+}
+
+impl PanneauEnCours {
+    fn ajouter(&mut self, triangles: &[[[f64; 3]; 3]]) {
+        for p in triangles.iter().flatten() {
+            let d = [
+                p[0] - self.origine[0],
+                p[1] - self.origine[1],
+                p[2] - self.origine[2],
+            ];
+            for ((axe, min), max) in self.axes.iter().zip(&mut self.min).zip(&mut self.max) {
+                let x = scalaire(d, *axe);
+                *min = min.min(x);
+                *max = max.max(x);
+            }
+            self.points += 1;
+        }
+    }
+
+    /// Panneau fini, ou la raison du refus. `base_vitres` : rang de la première vitre dans [`ModeleGlb::cols`]
+    /// (`None` : les vitres ne sont pas des murs, le modèle n'a aucun `-col` fixe).
+    fn finir(self, base_vitres: Option<usize>) -> Result<PanneauGlb, String> {
+        let Some(base) = base_vitres else {
+            return Err("modèle sans -col fixe : le bâtiment est un bloc plein".into());
+        };
+        if self.points == 0 {
+            return Err("aucun -col fixe ni vitre sous le nœud".into());
+        }
+        let cote = [
+            self.max[0] - self.min[0],
+            self.max[1] - self.min[1],
+            self.max[2] - self.min[2],
+        ];
+        if !cote.iter().all(|c| c.is_finite()) {
+            return Err("boîte non finie".into());
+        }
+        // Épaisseur : le plus petit côté (le premier en cas d'égalité : ordre fixe).
+        let fin = (0..3).min_by(|a, b| cote[*a].total_cmp(&cote[*b])).unwrap_or(0);
+        if cote[fin] > EPAISSEUR_PANNEAU_MAX_M {
+            return Err(format!(
+                "épaisseur de {:.3} m (max {EPAISSEUR_PANNEAU_MAX_M} m, mesurée sur les axes du nœud)",
+                cote[fin]
+            ));
+        }
+        let (cote_min, cote_max) = BORNES_COTE_PANNEAU_M;
+        if let Some(k) = (0..3).find(|k| *k != fin && !(cote_min..=cote_max).contains(&cote[*k])) {
+            return Err(format!(
+                "côté de {:.3} m hors de [{cote_min}, {cote_max}] m",
+                cote[k]
+            ));
+        }
+        let mut demi = [0.5 * cote[0], 0.5 * cote[1], 0.5 * cote[2]];
+        demi[fin] = demi[fin].max(0.5 * EPAISSEUR_PANNEAU_MIN_M);
+        let milieu = [
+            0.5 * (self.min[0] + self.max[0]),
+            0.5 * (self.min[1] + self.max[1]),
+            0.5 * (self.min[2] + self.max[2]),
+        ];
+        let centre = self.axes.iter().zip(milieu).fold(self.origine, |c, (a, m)| {
+            [c[0] + a[0] * m, c[1] + a[1] * m, c[2] + a[2] * m]
+        });
+        let mut cols = self.cols;
+        cols.extend(self.vitres.iter().map(|v| base + v));
+        Ok(PanneauGlb {
+            noeud: self.noeud,
+            indice: self.indice,
+            centre,
+            axes: self.axes,
+            demi,
+            seuil_rupture_ns: self.seuil,
+            cols,
+        })
+    }
+}
+
+/// Avis de refus des panneaux d'un modèle, bornés en nombre.
+#[derive(Default)]
+struct AvisPanneaux {
+    avis: Vec<String>,
+    en_trop: usize,
+}
+
+impl AvisPanneaux {
+    fn refuser(&mut self, nom: &str, indice: usize, raison: &str) {
+        if self.avis.len() < AVIS_PANNEAUX_MAX {
+            self.avis.push(format!(
+                "panneau cassable refusé, nœud « {nom} » (nodes[{indice}]) : {raison} ; il reste un mur"
+            ));
+        } else {
+            self.en_trop += 1;
+        }
+    }
+
+    fn finir(mut self) -> Vec<String> {
+        if self.en_trop > 0 {
+            self.avis.push(format!(
+                "{} autres panneaux cassables refusés ; ils restent des murs",
+                self.en_trop
+            ));
+        }
+        self.avis
+    }
 }
 
 // --- Lecture
@@ -1079,11 +1296,40 @@ pub fn lire_noeuds_octets(octets: &[u8], limites: &LimitesGlb, cols: bool) -> Re
 }
 
 /// Lit un `.glb` de `taille` octets : maillages `-col`, vitres et portes animables (repère, mouvement, boîte).
+/// L'extra `mcf_cassable` n'est pas lu : [`ModeleGlb::panneaux`] est vide ([`lire_modele_panneaux`]).
 pub fn lire_modele<R: Read + Seek>(
     r: &mut R,
     taille: u64,
     limites: &LimitesGlb,
 ) -> Result<ModeleGlb, String> {
+    lire(r, taille, limites, false).map(|(m, _)| m)
+}
+
+/// [`lire_modele`], et les panneaux cassables du modèle ([`PanneauGlb`], extra `mcf_cassable`). Rend aussi les avis
+/// de refus (nœud, raison), en nombre borné. [`ModeleGlb::cols`] et [`ModeleGlb::portes`] sont ceux de
+/// [`lire_modele`], sans différence : un panneau refusé reste un mur, et un panneau accepté garde ses maillages dans
+/// `cols`. Aucune lecture en plus dans le fichier : la boîte d'un panneau vient des triangles déjà lus.
+///
+/// Refus d'un panneau (le modèle reste lu) : extra non valide ; nœud de porte animable, ou sous une porte ; nœud
+/// sous un autre panneau (ses maillages vont au panneau du dessus) ; aucun `-col` fixe ni vitre sous le nœud ;
+/// boîte hors bornes ([`BORNES_COTE_PANNEAU_M`], [`EPAISSEUR_PANNEAU_MAX_M`]) ; plus de
+/// [`PANNEAUX_PAR_MODELE_MAX`] panneaux ; modèle sans `-col` fixe (bloc plein).
+pub fn lire_modele_panneaux<R: Read + Seek>(
+    r: &mut R,
+    taille: u64,
+    limites: &LimitesGlb,
+) -> Result<(ModeleGlb, Vec<String>), String> {
+    lire(r, taille, limites, true)
+}
+
+/// Lecture commune de [`lire_modele`] et de [`lire_modele_panneaux`]. `avec_panneaux` faux : l'extra
+/// `mcf_cassable` n'est pas regardé, le chemin est celui d'avant l'étape 8.
+fn lire<R: Read + Seek>(
+    r: &mut R,
+    taille: u64,
+    limites: &LimitesGlb,
+    avec_panneaux: bool,
+) -> Result<(ModeleGlb, Vec<String>), String> {
     let (json, bin) = ouvrir(r, taille, limites)?;
     let parent = parents(&json, limites)?;
     let n = json.nodes.len();
@@ -1116,6 +1362,8 @@ pub fn lire_modele<R: Read + Seek>(
     let mut sortie = Vec::new();
     let mut vitres = Vec::new();
     let mut portes: Vec<PorteEnCours> = Vec::new();
+    let mut panneaux: Vec<PanneauEnCours> = Vec::new();
+    let mut avis = AvisPanneaux::default();
     // Vitre : primitive en triangles, matériau de verre (une primitive d'un autre mode est ignorée, pas refusée :
     // elle n'est pas un mur).
     let est_vitre = |p: &Primitive| {
@@ -1126,14 +1374,15 @@ pub fn lire_modele<R: Read + Seek>(
                 .is_some_and(verre)
     };
     // Parcours en profondeur, racines par ordre décroissant sur la pile : ordre de visite fixe pour un fichier.
-    // (nœud, transformation du parent, nom de la porte animable au-dessus, porte en cours de lecture, profondeur).
-    type Visite = (usize, Affine, Option<String>, Option<usize>, usize);
+    // (nœud, transformation du parent, nom de la porte animable au-dessus, porte en cours de lecture, panneau en
+    // cours de lecture, profondeur).
+    type Visite = (usize, Affine, Option<String>, Option<usize>, Option<usize>, usize);
     let mut pile: Vec<Visite> = (0..n)
         .rev()
         .filter(|&i| parent[i].is_none())
-        .map(|i| (i, IDENTITE, None, None, 1))
+        .map(|i| (i, IDENTITE, None, None, None, 1))
         .collect();
-    while let Some((i, m_parent, porte, porte_lue, profondeur)) = pile.pop() {
+    while let Some((i, m_parent, porte, porte_lue, panneau, profondeur)) = pile.pop() {
         if profondeur > limites.profondeur {
             return Err(format!("arbre des nœuds plus profond que {}", limites.profondeur));
         }
@@ -1150,6 +1399,50 @@ pub fn lire_modele<R: Read + Seek>(
         } else {
             porte_lue
         };
+        // Panneau de ce nœud et de sa descendance : le sien si son extra est valide, sinon celui du parent.
+        let panneau = match extra_panneau(noeud).filter(|_| avec_panneaux) {
+            None => panneau,
+            Some(extra) => {
+                let refus = if panneau.is_some() {
+                    Err("nœud sous un autre panneau cassable".to_owned())
+                } else if animable(noeud) {
+                    Err("nœud de porte animable : il reste une porte".to_owned())
+                } else if porte.is_some() {
+                    Err("nœud sous une porte animable".to_owned())
+                } else {
+                    seuil_panneau(extra).and_then(|seuil| {
+                        orthonormer([
+                            [m[0][0], m[1][0], m[2][0]],
+                            [m[0][1], m[1][1], m[2][1]],
+                            [m[0][2], m[1][2], m[2][2]],
+                        ])
+                        .map(|axes| (seuil, axes))
+                        .ok_or_else(|| "repère du nœud dégénéré".to_owned())
+                    })
+                };
+                match refus {
+                    Ok((seuil, axes)) => {
+                        panneaux.push(PanneauEnCours {
+                            noeud: nom_court(noeud),
+                            indice: i,
+                            origine: [m[0][3], m[1][3], m[2][3]],
+                            axes,
+                            seuil,
+                            min: [f64::INFINITY; 3],
+                            max: [f64::NEG_INFINITY; 3],
+                            points: 0,
+                            cols: Vec::new(),
+                            vitres: Vec::new(),
+                        });
+                        Some(panneaux.len() - 1)
+                    }
+                    Err(raison) => {
+                        avis.refuser(&nom_court(noeud), i, &raison);
+                        panneau
+                    }
+                }
+            }
+        };
         if let (Some(k), Some(mk)) = (porte_lue, noeud.mesh)
             && !portes[k].avec_col
         {
@@ -1165,9 +1458,17 @@ pub fn lire_modele<R: Read + Seek>(
             {
                 triangles.iter().flatten().for_each(|p| portes[k].ajouter(*p));
             }
+            let est_ouvrant = porte.is_some() || ouvrant(nom);
+            // Un `-col` d'ouvrant n'est jamais un mur : il n'entre pas dans un panneau.
+            if let Some(k) = panneau
+                && !est_ouvrant
+            {
+                panneaux[k].ajouter(&triangles);
+                panneaux[k].cols.push(sortie.len());
+            }
             sortie.push(MaillageCol {
                 nom: nom_court(noeud),
-                ouvrant: porte.is_some() || ouvrant(nom),
+                ouvrant: est_ouvrant,
                 porte: porte.clone(),
                 triangles,
             });
@@ -1179,6 +1480,10 @@ pub fn lire_modele<R: Read + Seek>(
             let mut triangles = Vec::new();
             lecteur.maillage(mk, &m, est_vitre, &mut triangles)?;
             if !triangles.is_empty() {
+                if let Some(k) = panneau {
+                    panneaux[k].ajouter(&triangles);
+                    panneaux[k].vitres.push(vitres.len());
+                }
                 vitres.push(MaillageCol {
                     nom: format!("{} #vitres", nom_court(noeud)),
                     ouvrant: false,
@@ -1194,17 +1499,37 @@ pub fn lire_modele<R: Read + Seek>(
             porte
         };
         for &c in noeud.children.iter().rev() {
-            pile.push((c, m, porte_enfants.clone(), porte_lue, profondeur + 1));
+            pile.push((c, m, porte_enfants.clone(), porte_lue, panneau, profondeur + 1));
         }
     }
     // Vitres seulement si le modèle a un `-col` fixe : sinon il reste un bloc plein (E-42).
+    let mut base_vitres = None;
     if sortie.iter().any(|c| !c.ouvrant && !c.triangles.is_empty()) {
+        base_vitres = Some(sortie.len());
         sortie.extend(vitres);
     }
-    Ok(ModeleGlb {
-        cols: sortie,
-        portes: portes.into_iter().filter_map(PorteEnCours::finir).collect(),
-    })
+    // Panneaux : contrôle de la boîte, puis plafond par modèle. Un refus ne change pas `sortie`.
+    let mut finis = Vec::new();
+    for p in panneaux {
+        let (nom, indice) = (p.noeud.clone(), p.indice);
+        match p.finir(base_vitres) {
+            Ok(p) if finis.len() < PANNEAUX_PAR_MODELE_MAX => finis.push(p),
+            Ok(_) => avis.refuser(
+                &nom,
+                indice,
+                &format!("plus de {PANNEAUX_PAR_MODELE_MAX} panneaux dans le modèle"),
+            ),
+            Err(raison) => avis.refuser(&nom, indice, &raison),
+        }
+    }
+    Ok((
+        ModeleGlb {
+            cols: sortie,
+            portes: portes.into_iter().filter_map(PorteEnCours::finir).collect(),
+            panneaux: finis,
+        },
+        avis.finir(),
+    ))
 }
 
 /// Lit les maillages `-col` (et vitres) d'un `.glb` de `taille` octets : [`lire_modele`] sans les portes.
@@ -1224,6 +1549,14 @@ pub fn lire_modele_octets(octets: &[u8], limites: &LimitesGlb) -> Result<ModeleG
 /// [`lire_collisions`] sur des octets en mémoire (tests, fuzzing).
 pub fn lire_collisions_octets(octets: &[u8], limites: &LimitesGlb) -> Result<Vec<MaillageCol>, String> {
     lire_modele_octets(octets, limites).map(|m| m.cols)
+}
+
+/// [`lire_modele_panneaux`] sur des octets en mémoire (tests, fuzzing).
+pub fn lire_modele_panneaux_octets(
+    octets: &[u8],
+    limites: &LimitesGlb,
+) -> Result<(ModeleGlb, Vec<String>), String> {
+    lire_modele_panneaux(&mut std::io::Cursor::new(octets), octets.len() as u64, limites)
 }
 
 #[cfg(test)]
@@ -1700,6 +2033,306 @@ pub(crate) mod tests {
             let _ = lire_collisions_octets(&o, &LimitesGlb::default());
             let _ = lire_noeuds_octets(&o, &LimitesGlb::default(), true);
         }
+        // La même chose avec un panneau cassable, par le lecteur des panneaux.
+        let base = modele(&facade(EXTRA_VERRE));
+        for _ in 0..2000 {
+            let mut o = base.clone();
+            for _ in 0..4 {
+                graine ^= graine << 13;
+                graine ^= graine >> 7;
+                graine ^= graine << 17;
+                let i = (graine % o.len() as u64) as usize;
+                o[i] = (graine >> 32) as u8;
+            }
+            if let Ok((m, _)) = lire_modele_panneaux_octets(&o, &LimitesGlb::default()) {
+                // Un panneau accepté ne cite que des maillages présents.
+                assert!(m.panneaux.iter().flat_map(|p| &p.cols).all(|k| *k < m.cols.len()));
+            }
+        }
+    }
+
+    // --- Panneaux cassables (C-2026-12-19-F1, étape 8)
+
+    const EXTRA_VERRE: &str = r#"{"materiau":"verre","seuil_rupture_ns":800}"#;
+
+    /// Nœuds d'une façade : un cadre fixe, et un nœud « Vitre » qui porte l'extra `extra`, avec son `-col`.
+    fn facade(extra: &str) -> String {
+        format!(
+            r#"[{{"name":"Cadre-col","mesh":0}},
+                {{"name":"Vitre","extras":{{"mcf_cassable":{extra}}},"translation":[2,0,0],"children":[2]}},
+                {{"name":"Vitre-col","mesh":0}}]"#
+        )
+    }
+
+    fn presque(a: [f64; 3], b: [f64; 3]) -> bool {
+        (0..3).all(|k| (a[k] - b[k]).abs() < 1e-12)
+    }
+
+    /// Critère de l'étape 8 : extra valide = panneau ; les murs lus ne changent pas, avec ou sans les panneaux.
+    #[test]
+    fn panneaux_cassables_lus_et_murs_gardes() {
+        let o = modele(
+            r#"[{"name":"Cadre-col","mesh":0},
+                {"name":"Vitre_G","extras":{"mcf_cassable":{"materiau":"verre","seuil_rupture_ns":800}},
+                 "translation":[2,0,0],"children":[2]},
+                {"name":"Vitre_G-col","mesh":0},
+                {"name":"Vitre_D","extras":{"mcf_cassable":{"seuil_rupture_ns":1200.5,"materiau":"verre"}},
+                 "translation":[4,1,0],"rotation":[0,0,0.7071067811865476,0.7071067811865476],"children":[4]},
+                {"name":"Vitre_D-col","mesh":0}]"#,
+        );
+        let lim = LimitesGlb::default();
+        // Lecteur d'avant l'étape 8 : aucun panneau.
+        let sans = lire_modele_octets(&o, &lim).expect("lu");
+        assert!(sans.panneaux.is_empty());
+        let noms: Vec<&str> = sans.cols.iter().map(|c| c.nom.as_str()).collect();
+        assert_eq!(noms, ["Cadre-col", "Vitre_G-col", "Vitre_D-col"]);
+        assert!(sans.cols.iter().all(|c| !c.ouvrant));
+        // Lecteur des panneaux : mêmes murs, mêmes portes, deux panneaux, aucun avis.
+        let (avec, avis) = lire_modele_panneaux_octets(&o, &lim).expect("lu");
+        assert!(avis.is_empty(), "{avis:?}");
+        assert_eq!((&avec.cols, &avec.portes), (&sans.cols, &sans.portes));
+        assert_eq!(avec.panneaux.len(), 2);
+        // Vitre gauche : carré horizontal x ∈ [2, 3], z ∈ [−1, 0], épaisseur nulle portée au minimum.
+        let g = &avec.panneaux[0];
+        assert_eq!(
+            (g.noeud.as_str(), g.indice, g.seuil_rupture_ns),
+            ("Vitre_G", 1, 800.0)
+        );
+        assert_eq!(g.cols, [1]);
+        assert!(presque(g.centre, [2.5, 0.0, -0.5]), "{g:?}");
+        assert!(
+            presque(g.demi, [0.5, 0.5 * EPAISSEUR_PANNEAU_MIN_M, 0.5]),
+            "{g:?}"
+        );
+        assert_eq!(g.axes, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+        // Vitre droite : nœud tourné d'un quart de tour autour de Z. Carré vertical x = 4, y ∈ [1, 2].
+        let d = &avec.panneaux[1];
+        assert_eq!(
+            (d.noeud.as_str(), d.indice, d.seuil_rupture_ns),
+            ("Vitre_D", 3, 1200.5)
+        );
+        assert_eq!(d.cols, [2]);
+        assert!(presque(d.centre, [4.0, 1.5, -0.5]), "{d:?}");
+        assert!(
+            presque(d.axes[0], [0.0, 1.0, 0.0]) && presque(d.axes[1], [-1.0, 0.0, 0.0]),
+            "{d:?}"
+        );
+        assert!(
+            presque(d.demi, [0.5, 0.5 * EPAISSEUR_PANNEAU_MIN_M, 0.5]),
+            "{d:?}"
+        );
+        let b = d.boite();
+        assert!(b.contient([4.0, 1.9, -0.9]) && !b.contient([4.1, 1.5, -0.5]));
+        // Deux lectures : mêmes bits.
+        assert_eq!(lire_modele_panneaux_octets(&o, &lim).expect("lu").0, avec);
+    }
+
+    /// Critère de l'étape 8 : un extra non valide ne fait jamais un panneau, ni un trou. Le mur reste.
+    #[test]
+    fn panneau_extra_non_valide_reste_un_mur() {
+        let lim = LimitesGlb::default();
+        let reference = lire_modele_octets(&modele(&facade(EXTRA_VERRE)), &lim).expect("lu");
+        assert_eq!(reference.cols.len(), 2);
+        let (valide, avis) = lire_modele_panneaux_octets(&modele(&facade(EXTRA_VERRE)), &lim).expect("lu");
+        assert!(valide.panneaux.len() == 1 && avis.is_empty());
+        let long = format!(
+            r#"{{"materiau":"verre","seuil_rupture_ns":800,"{}":1}}"#,
+            "x".repeat(10_000)
+        );
+        let cas: [(&str, &str); 13] = [
+            ("true", "pas un objet"),
+            ("[]", "pas un objet"),
+            (r#"{"materiau":"verre"}"#, "« seuil_rupture_ns » absent"),
+            (r#"{"seuil_rupture_ns":800}"#, "« materiau » absent"),
+            (
+                r#"{"materiau":"verre","seuil_rupture_ns":800,"couleur":"bleu"}"#,
+                "champ inconnu « couleur »",
+            ),
+            (
+                r#"{"materiau":"bois","seuil_rupture_ns":800}"#,
+                "matériau « bois » refusé",
+            ),
+            (r#"{"materiau":7,"seuil_rupture_ns":800}"#, "n'est pas un texte"),
+            (
+                r#"{"materiau":"verre","seuil_rupture_ns":"800"}"#,
+                "n'est pas un nombre",
+            ),
+            (
+                r#"{"materiau":"verre","seuil_rupture_ns":null}"#,
+                "n'est pas un nombre",
+            ),
+            (r#"{"materiau":"verre","seuil_rupture_ns":99.9}"#, "hors de"),
+            (r#"{"materiau":"verre","seuil_rupture_ns":200001}"#, "hors de"),
+            (r#"{"materiau":"verre","seuil_rupture_ns":-800}"#, "hors de"),
+            (long.as_str(), "champ inconnu"),
+        ];
+        for (extra, raison) in cas {
+            let (m, avis) = lire_modele_panneaux_octets(&modele(&facade(extra)), &lim).expect("modèle lu");
+            assert!(m.panneaux.is_empty(), "{extra} : panneau accepté");
+            assert_eq!(m.cols, reference.cols, "{extra} : les murs ont changé");
+            assert_eq!(avis.len(), 1, "{extra} : {avis:?}");
+            assert!(
+                avis[0].contains("« Vitre » (nodes[1])")
+                    && avis[0].contains(raison)
+                    && avis[0].contains("reste un mur"),
+                "{extra} : {}",
+                avis[0]
+            );
+            assert!(avis[0].len() < 400, "avis de {} octets", avis[0].len());
+        }
+    }
+
+    /// Refus par la place du nœud ou par sa boîte : le panneau reste un mur, ou une porte.
+    #[test]
+    fn panneau_refuse_par_sa_place_ou_sa_boite() {
+        let lim = LimitesGlb::default();
+        let lire = |noeuds: &str| lire_modele_panneaux_octets(&modele(noeuds), &lim).expect("modèle lu");
+        let seul = |noeuds: &str, raison: &str| {
+            let (m, avis) = lire(noeuds);
+            assert!(m.panneaux.is_empty(), "{noeuds}");
+            assert!(avis.len() == 1 && avis[0].contains(raison), "{raison} : {avis:?}");
+            assert_eq!(
+                m.cols,
+                lire_modele_octets(&modele(noeuds), &lim).expect("lu").cols
+            );
+            m
+        };
+        // Nœud de porte animable : il reste une porte.
+        let m = seul(
+            r#"[{"name":"Cadre-col","mesh":0},
+                {"name":"Door_1","extras":{"hinge_axis":"Z","open_angle_deg":90,"mcf_cassable":{"materiau":"verre","seuil_rupture_ns":800}},"children":[2]},
+                {"name":"Door_1-col","mesh":0}]"#,
+            "porte animable : il reste une porte",
+        );
+        assert_eq!(m.portes.len(), 1);
+        // Nœud sous une porte animable.
+        seul(
+            r#"[{"name":"Cadre-col","mesh":0},
+                {"name":"Door_1","extras":{"hinge_axis":"Z","open_angle_deg":90},"children":[2]},
+                {"name":"Vitre","extras":{"mcf_cassable":{"materiau":"verre","seuil_rupture_ns":800}},"children":[3]},
+                {"name":"Vitre-col","mesh":0}]"#,
+            "sous une porte animable",
+        );
+        // Aucun maillage, ou seulement un `-col` d'ouvrant (jamais un mur).
+        seul(
+            r#"[{"name":"Cadre-col","mesh":0},
+                {"name":"Vitre","extras":{"mcf_cassable":{"materiau":"verre","seuil_rupture_ns":800}}}]"#,
+            "aucun -col fixe ni vitre",
+        );
+        seul(
+            r#"[{"name":"Cadre-col","mesh":0},
+                {"name":"Vitre","extras":{"mcf_cassable":{"materiau":"verre","seuil_rupture_ns":800}},"children":[2]},
+                {"name":"Shop_Door-col","mesh":0}]"#,
+            "aucun -col fixe ni vitre",
+        );
+        // Panneau de la taille d'une façade : 7 m.
+        seul(
+            r#"[{"name":"Cadre-col","mesh":0},
+                {"name":"Vitre","extras":{"mcf_cassable":{"materiau":"verre","seuil_rupture_ns":800}},"scale":[7,1,1],"children":[2]},
+                {"name":"Vitre-col","mesh":0}]"#,
+            "côté de 7.000 m",
+        );
+        // Panneau trop épais sur les axes de son nœud : `-col` tourné de 45° autour de X.
+        seul(
+            r#"[{"name":"Cadre-col","mesh":0},
+                {"name":"Vitre","extras":{"mcf_cassable":{"materiau":"verre","seuil_rupture_ns":800}},"children":[2]},
+                {"name":"Vitre-col","mesh":0,"rotation":[0.3826834323650898,0,0,0.9238795325112867]}]"#,
+            "épaisseur de 0.707 m",
+        );
+        // Repère dégénéré.
+        seul(
+            r#"[{"name":"Cadre-col","mesh":0},
+                {"name":"Vitre","extras":{"mcf_cassable":{"materiau":"verre","seuil_rupture_ns":800}},"scale":[0,1,1],"children":[2]},
+                {"name":"Vitre-col","mesh":0}]"#,
+            "repère du nœud dégénéré",
+        );
+        // Panneau sous un panneau : un seul panneau, celui du dessus, avec les deux maillages.
+        let (m, avis) = lire(
+            r#"[{"name":"Cadre-col","mesh":0},
+                {"name":"Vitre_A","extras":{"mcf_cassable":{"materiau":"verre","seuil_rupture_ns":800}},"children":[2,4]},
+                {"name":"Vitre_B","extras":{"mcf_cassable":{"materiau":"verre","seuil_rupture_ns":900}},"children":[3]},
+                {"name":"Vitre_B-col","mesh":0},
+                {"name":"Vitre_A-col","mesh":0}]"#,
+        );
+        assert!(
+            avis.len() == 1 && avis[0].contains("« Vitre_B »") && avis[0].contains("sous un autre panneau")
+        );
+        assert_eq!(m.panneaux.len(), 1);
+        assert_eq!(
+            (m.panneaux[0].noeud.as_str(), &m.panneaux[0].cols[..]),
+            ("Vitre_A", &[1, 2][..])
+        );
+        assert_eq!(m.panneaux[0].seuil_rupture_ns, 800.0);
+    }
+
+    /// Plafonds : 64 panneaux par modèle, 32 avis de refus et une ligne de total.
+    #[test]
+    fn panneaux_plafonds_du_modele() {
+        let lim = LimitesGlb::default();
+        let noeuds = |extra: &str, n: usize| {
+            let mut t = String::from(r#"[{"name":"Cadre-col","mesh":0}"#);
+            for k in 0..n {
+                t.push_str(&format!(
+                    r#",{{"name":"Vitre_{k}","extras":{{"mcf_cassable":{extra}}},"children":[{}]}},{{"name":"Vitre_{k}-col","mesh":0}}"#,
+                    2 * k + 2
+                ));
+            }
+            t.push(']');
+            t
+        };
+        let (m, avis) = lire_modele_panneaux_octets(&modele(&noeuds(EXTRA_VERRE, 70)), &lim).expect("lu");
+        assert_eq!(m.panneaux.len(), PANNEAUX_PAR_MODELE_MAX);
+        assert_eq!(m.cols.len(), 71);
+        assert_eq!(avis.len(), 6);
+        assert!(avis.iter().all(|a| a.contains("plus de 64 panneaux")), "{avis:?}");
+        // Les 64 premiers du parcours sont gardés ; les 6 autres restent des murs.
+        assert_eq!(m.panneaux[63].noeud, "Vitre_63");
+        assert!(avis[0].contains("« Vitre_64 »"));
+        // 70 extras non valides : 32 avis, puis le total des autres.
+        let (m, avis) = lire_modele_panneaux_octets(&modele(&noeuds("7", 70)), &lim).expect("lu");
+        assert!(m.panneaux.is_empty());
+        assert_eq!(avis.len(), AVIS_PANNEAUX_MAX + 1);
+        assert!(
+            avis[AVIS_PANNEAUX_MAX].starts_with("38 autres panneaux"),
+            "{}",
+            avis[AVIS_PANNEAUX_MAX]
+        );
+    }
+
+    /// Panneau sans `-col` : ses vitres (vitres = murs) font sa boîte. Avec un `-col` et des vitres : les deux.
+    #[test]
+    fn panneau_de_vitres() {
+        let lim = LimitesGlb::default();
+        let o = modele_vitre(
+            r#"[{"name":"Coque-col","mesh":0},
+                {"name":"Vitrine","mesh":1,"translation":[3,0,0],
+                 "extras":{"mcf_cassable":{"materiau":"verre","seuil_rupture_ns":800}}}]"#,
+        );
+        let (m, avis) = lire_modele_panneaux_octets(&o, &lim).expect("lu");
+        assert!(avis.is_empty(), "{avis:?}");
+        assert_eq!(m.cols, lire_modele_octets(&o, &lim).expect("lu").cols);
+        assert_eq!(m.cols[1].nom, "Vitrine #vitres");
+        assert_eq!(m.panneaux.len(), 1);
+        assert_eq!(m.panneaux[0].cols, [1]);
+        assert!(presque(m.panneaux[0].centre, [3.5, 0.0, -0.5]));
+        let o = modele_vitre(
+            r#"[{"name":"Coque-col","mesh":0},
+                {"name":"Vitrine","mesh":1,"children":[2],
+                 "extras":{"mcf_cassable":{"materiau":"verre","seuil_rupture_ns":800}}},
+                {"name":"Vitrine-col","mesh":0}]"#,
+        );
+        let (m, avis) = lire_modele_panneaux_octets(&o, &lim).expect("lu");
+        assert!(avis.is_empty(), "{avis:?}");
+        let noms: Vec<&str> = m.cols.iter().map(|c| c.nom.as_str()).collect();
+        assert_eq!(noms, ["Coque-col", "Vitrine-col", "Vitrine #vitres"]);
+        assert_eq!(m.panneaux[0].cols, [1, 2]);
+        // Modèle sans `-col` fixe : bloc plein, aucun panneau.
+        let o = modele_vitre(
+            r#"[{"name":"Vitrine","mesh":1,"extras":{"mcf_cassable":{"materiau":"verre","seuil_rupture_ns":800}}}]"#,
+        );
+        let (m, avis) = lire_modele_panneaux_octets(&o, &lim).expect("lu");
+        assert!(m.panneaux.is_empty() && m.cols.is_empty());
+        assert!(avis.len() == 1 && avis[0].contains("bloc plein"), "{avis:?}");
     }
 
     /// [`lire_noeuds`] : ordre du parcours, parents, repère composé, triangles des `-col` seulement.

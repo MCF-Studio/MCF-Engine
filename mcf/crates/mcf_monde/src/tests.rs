@@ -204,6 +204,141 @@ fn bati_et_decor_gardes_pour_le_rendu() {
     let _ = fs::remove_dir_all(&d);
 }
 
+/// Triangles de collision d'un monde, dans l'ordre des blocs, puis les grands triangles.
+fn triangles_collision(m: &Monde) -> Vec<TriangleCollision> {
+    let (a, b) = m.manifeste().bornes();
+    m.blocs_dans(a, b)
+        .filter_map(|bloc| m.collisions_bloc(bloc))
+        .flat_map(|bloc| bloc.triangles().iter().cloned())
+        .chain(m.grands_triangles().iter().cloned())
+        .collect()
+}
+
+/// Étape 8 de la destruction (C-2026-12-19-F1), par les options du monde et un modèle sur le disque.
+/// Option fausse : l'extra `mcf_cassable` n'est pas lu, le monde est celui d'un modèle sans l'extra, au bit près.
+/// Option vraie : les maillages du panneau valide sortent de l'index, le panneau refusé reste un mur.
+#[test]
+fn panneaux_cassables_selon_l_option() {
+    use crate::glb::tests::{glb, json, tampon};
+    let mut c = carte_de_test::construire().expect("carte");
+    // Un seul bâtiment modélisé : la façade d'essai.
+    let id = *c.batiments.keys().next().expect("bâtiment");
+    for b in c.batiments.values_mut() {
+        b.modele = None;
+    }
+    c.batiments.get_mut(&id).expect("bâtiment").modele = Some(mcf_carte::ModelePose {
+        enseigne: None,
+        fiche: "facade".into(),
+        cap_deg: 0.0,
+        tangage_deg: 0.0,
+        roulis_deg: 0.0,
+    });
+    // Trois carrés horizontaux de 1 m : le sol (y = 0), une vitre valide (y = 1), une vitre à l'extra non valide
+    // (y = 2).
+    let (bin, lp, li) = tampon(
+        &[
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 0.0, -1.0],
+            [0.0, 0.0, -1.0],
+        ],
+        &[0, 1, 2, 0, 2, 3],
+    );
+    let modele = |extras: bool| {
+        let extra = |texte: &str| {
+            if extras {
+                format!(r#""extras":{{"mcf_cassable":{texte}}},"#)
+            } else {
+                String::new()
+            }
+        };
+        let noeuds = format!(
+            r#"[{{"name":"Sol-col","mesh":0}},
+                {{"name":"Vitre",{}"translation":[0,1,0],"children":[2]}},
+                {{"name":"Vitre-col","mesh":0}},
+                {{"name":"Fausse",{}"translation":[0,2,0],"children":[4]}},
+                {{"name":"Fausse-col","mesh":0}}]"#,
+            extra(r#"{"materiau":"verre","seuil_rupture_ns":800}"#),
+            extra(r#"{"materiau":"bois","seuil_rupture_ns":800}"#),
+        );
+        glb(&json(&noeuds, 4, lp, 6, li), &bin)
+    };
+    let d = dossier_test("panneaux");
+    fs::create_dir_all(&d).expect("dossier");
+    fs::write(
+        d.join(FICHIER_CATALOGUE),
+        r#"{"format":"mcfcatalogue_batiments","version":1,"fiches":[{"id":"facade","nom":"Façade",
+        "famille":"residentiel","fichier":"facade.glb","largeur_m":2.0,"profondeur_m":2.0,"hauteur_m":3.0,
+        "centre_m":[0.0,0.0]}]}"#,
+    )
+    .expect("catalogue");
+    let mut construire = |extras: bool, panneaux_cassables: bool| {
+        fs::write(d.join("facade.glb"), modele(extras)).expect("modèle");
+        let options = Options {
+            racine_modeles: Some(d.clone()),
+            panneaux_cassables,
+            ..Options::default()
+        };
+        Monde::depuis_carte(&mut c, &options).expect("monde")
+    };
+    // Référence : le modèle sans aucun extra.
+    let reference = construire(false, false);
+    assert!(!Options::default().panneaux_cassables);
+    assert!(reference.panneaux().is_empty() && reference.panneaux_refuses().is_empty());
+    let triangles = triangles_collision(&reference);
+    // Sans l'extra, l'option vraie ne change rien.
+    let m = construire(false, true);
+    assert!(m.panneaux().is_empty() && m.panneaux_refuses().is_empty());
+    assert_eq!(triangles_collision(&m), triangles);
+    // Avec les extras, option fausse : aucun panneau, aucun avis, mêmes triangles au bit près.
+    let m = construire(true, false);
+    assert!(m.panneaux().is_empty() && m.panneaux_refuses().is_empty());
+    assert_eq!(triangles_collision(&m), triangles);
+    assert_eq!(m.nb_triangles_collision(), reference.nb_triangles_collision());
+    assert_eq!(m.portes(), reference.portes());
+    // Avec les extras, option vraie : un panneau, deux triangles de moins, un refus qui reste un mur.
+    let avec = construire(true, true);
+    assert_eq!(
+        avec.nb_triangles_collision() + 2,
+        reference.nb_triangles_collision()
+    );
+    assert_eq!(avec.panneaux().len(), 1);
+    let p = &avec.panneaux()[0];
+    assert_eq!((p.batiment, p.indice_noeud, p.noeud.as_str()), (id, 1, "Vitre"));
+    assert_eq!(p.seuil_rupture_ns, 800.0);
+    let refus = avec.panneaux_refuses();
+    assert_eq!(refus.len(), 1, "{refus:?}");
+    assert!(
+        refus[0].contains(r#"fiche "facade""#)
+            && refus[0].contains("« Fausse »")
+            && refus[0].contains("bois"),
+        "{}",
+        refus[0]
+    );
+    // Rayon vers le bas, de 0,5 m au-dessus de la vitre à 0,4 m dessous. Option fausse : la vitre est un mur.
+    // Option vraie : rien dans l'index, la boîte du panneau est à cette place.
+    let o = [p.obb.centre[0], p.obb.centre[1] + 0.5, p.obb.centre[2]];
+    let bas = [0.0, -1.0, 0.0];
+    let i = m.rayon(o, bas, 0.9, Roles::TOUS).expect("vitre");
+    assert!(
+        (i.t - 0.5).abs() < 1e-9 && i.source == SourceSol::Batiment(id),
+        "{i:?}"
+    );
+    assert!(avec.rayon(o, bas, 0.9, Roles::TOUS).is_none());
+    assert!(
+        p.obb
+            .rayon(o, bas, 0.9)
+            .is_some_and(|(t, _)| (t - 0.49).abs() < 1e-9)
+    );
+    // La vitre refusée, 1 m plus haut, reste un mur dans les deux mondes.
+    let haut = [o[0], o[1] + 1.0, o[2]];
+    for monde in [&m, &avec] {
+        let i = monde.rayon(haut, bas, 0.9, Roles::TOUS).expect("vitre refusée");
+        assert!((i.t - 0.5).abs() < 1e-9, "{i:?}");
+    }
+    let _ = fs::remove_dir_all(&d);
+}
+
 #[test]
 fn correspondances_lues_et_suivies() {
     let mut c = carte_de_test::construire().expect("carte");
