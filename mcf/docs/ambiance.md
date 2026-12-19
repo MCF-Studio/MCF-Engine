@@ -388,3 +388,30 @@ dalles.
 - Essai : exemple `essai_banque` (GLB de la banque hors git, `--mode avant|apres`, `--vue dehors|hall|coffres`).
 - **Reste à faire (E5, plus tard)** : couper la lumière d'une lampe hors de sa pièce. Une lampe sans ombre éclaire
   encore à travers les murs et les dalles.
+
+#### Mesures de l'essai de la banque (2026-12-19, commit 1f1bb8ab9)
+
+Conditions : RTX 3060 Ti, profil dev (dépendances opt 3), 1600 × 900, sans vsync, caméra fixe, 20 s après 5 s de
+chauffe, fenêtre hors écran. 81 points lumineux dans la scène. Captures (hors git) :
+`I:\cargo-cibles\essai-e4\captures\e4-{hall,coffres}-{avant,apres}.png` ; script `I:\cargo-cibles\essai-e4\lancer.sh`.
+
+| Vue | Mode | EV100 | Ombres | GPU total (ms) | dont ombres `auxiliary_views` | dont `main_opaque` | FPS moyen | FPS 1 % bas |
+|---|---|---|---|---|---|---|---|---|
+| hall | avant | 13,8 fixe | 0 | 8,32 | 0,00 | 7,68 | 96,1 | 64,5 |
+| hall | après | 11 (zone) | 4 | 11,11 | 3,83 | 6,72 | 60,0 | 48,1 |
+| hall | après | 11 (zone) | 2 | 10,87 | 1,96 | 8,22 | 77,6 | 58,0 |
+| coffres | avant | 13,8 fixe | 0 | 5,62 | 0,00 | 5,04 | 130,7 | 107,9 |
+| coffres | après | 9,5 (zone) | 4 | 9,85 | 3,70 | 5,62 | 84,8 | 63,8 |
+| coffres | après | 9,5 (zone) | 2 | 7,66 | 1,88 | 5,14 | 103,2 | 74,6 |
+
+- Exposition : à l'écran, le hall et la salle des coffres deviennent lisibles (avant : coffres presque noirs). Coût
+  GPU nul, comme prévu.
+- Ombres : environ **0,95 ms GPU par lampe ponctuelle avec ombre** (6 faces de profondeur) sur la 3060 Ti. 4 ombres
+  = 3,7 à 3,8 ms. C'est le poste le plus cher de l'étape.
+- Le temps CPU du rendu monte de 0,15 à 2,55 ms en mode après (choix des ombres + vues d'ombre).
+- `main_opaque` du hall varie de 6,7 à 8,2 ms d'une mesure à l'autre : bruit de mesure de ± 1 ms, non expliqué.
+- Hall après (4 ombres) : FPS moyen bloqué à 60,0 exactement alors que le GPU prend 11,1 ms. Cause non trouvée
+  (vsync coupé dans l'exemple).
+- Coffres après : la lumière visible est surtout l'ambiante bleue du ciel, pas les lampes. Les ombres des lampes ne
+  sont pas visibles sur la capture. La lumière des lampes sans ombre traverse encore les dalles (reste E5).
+- Avertissement Bevy au démarrage : la liste de clustering passe de 1 024 à 2 048 tranches (81 lampes).
