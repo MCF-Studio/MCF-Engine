@@ -422,12 +422,18 @@ les points 3, 5 et 6 :
   Test demandé : budget à 2, 3 ruptures, aucune pièce perdue, un corps endormi.
   - Conséquence pour `corps.apres_pas` : il reçoit les positions des joueurs (liste donnée par l'appelant ; vide =
     l'ancienneté seule décide, puis l'ordre `(Id, numéro)`).
-  - **Questions posées à Boss, sans réponse le 19/12 à 06 h 30** : (1) un corps endormi « sur place » peut être en
-    l'air, contre la règle « jamais figé en l'air » du point 5 ; proposition : choisir d'abord le plus ancien corps
-    qui a un appui. (2) Corps de valeur non finie, corps tombé sous le monde, corps éveillé plus de 20 s sans
-    appui : le premier plan disait `Retire` ; proposition : endormi à sa dernière pose valide avec appui (gardée
-    par corps ; à défaut, sa pose de naissance), compté. Sans réponse de Boss : coder ces deux propositions et les
-    marquer « à confirmer » dans le compte rendu de l'étape 6.
+  - **Choix du corps à endormir (réponse de Boss, 2026-12-19)** : d'abord le plus ancien corps éveillé **qui a un
+    appui** (sol ou plan du décor). Si aucun corps éveillé n'a d'appui : rien n'est figé en l'air, le budget
+    déborde un court moment (une chute dure peu), jusqu'à une **borne dure de 2 × le budget**. Seulement au-delà
+    de cette borne, le plus ancien est endormi, même en l'air, et le cas est compté. Test demandé : budget à 2,
+    3 corps en chute, aucun corps figé en l'air avant la borne dure.
+  - **Corps perdu (réponse de Boss, 2026-12-19)** : trois cas, un compteur par cas : valeur non finie, corps tombé
+    sous le monde, corps éveillé plus de 20 s sans appui. Chaque corps garde sa **dernière pose valide avec
+    appui** (à défaut : sa pose de naissance). Dans ces trois cas, il est endormi à cette pose. Aucune pièce
+    supprimée. **Condition** : avant de poser le corps, tester si la place est libre (joueur, véhicule), avec le
+    même test que `remettre()` (`place_libre(id, &boite)`, donné par l'appelant). Place occupée : le corps reste
+    éveillé, nouvel essai au pas suivant, pendant 2 s au plus (60 pas). Après ces 2 s, il est posé quand même, et
+    le cas est compté.
 - **Morceau endormi = obstacle des véhicules (Q-E15).** L'enveloppe du `Sol` donne le plan de sa boîte, avec un
   maximum fini : masse × 4 m/s. **Identifiant du plan** : mélange (bijection de SplitMix64) de l'`Id` de l'objet et
   du numéro de la pièce ; le même sur le serveur et sur le client, sans table de numéros. Une collision avec un autre
@@ -726,7 +732,8 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 - **Retour de Boss sur le plan de l'étape 6 (2026-12-19)** : A, B et la preuve « sans rendu » acceptés. Plan validé
   (identifiant SplitMix64, maximum = masse × 4 m/s, 64 corps par véhicule auteur, pose du repère du modèle), avec
   **une correction** : le budget ne supprime jamais une pièce, il endort le corps éveillé le plus ancien (§ 4.3,
-  « Budget »). Deux questions de suite sont posées à Boss (même paragraphe). Boss a vidé
+  « Budget »). Boss a aussi répondu aux deux questions de suite (corps à endormir, corps perdu) : tout est
+  décidé, rien n'est « à confirmer ». Boss a vidé
   `moteur-dev\debug\incremental` : `I:` à 20,8 Go, première passe plus lente pour les crates `mcf_*`.
 - **Outil de build** (hors git) : `G:\cargo-cibles\garde-fable.ps1 -Nom <nom> -Arguments "<arguments de cargo>"`.
   Il refuse si `cargo` ou `rustc` tourne ou sous 5 Go disponibles, lance `cargo` dans `mcf/` avec la cible
