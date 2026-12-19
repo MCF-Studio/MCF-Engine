@@ -787,7 +787,8 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   --all-targets -j 1 -- -D warnings` sans avertissement. **Relecture d'Engine : OK. Confirmé par Boss** : deux listes
   bornées de 8 chocs (cédés, touchés), chacune avec son compteur. Remarque d'Engine, non bloquante, à faire avec le
   premier build de l'étape 6 : renommer `DECOR_CEDE_MAX` en `DECOR_CHOCS_MAX` (la constante sert aux deux listes).
-  **Fait** avec l'étape 6, dans un commit à part pour `mcf_vehicule` (renommage seul, aucun calcul changé).
+  **Fait** avec l'étape 6, dans un commit à part pour `mcf_vehicule` (`3b04ac2a3`, renommage seul, aucun calcul
+  changé). Relecture d'Engine : OK.
 - **Retour de Boss sur le plan de l'étape 6 (2026-12-19)** : A, B et la preuve « sans rendu » acceptés. Plan validé
   (identifiant SplitMix64, maximum = masse × 4 m/s, 64 corps par véhicule auteur, pose du repère du modèle), avec
   **une correction** : le budget ne supprime jamais une pièce, il endort le corps éveillé le plus ancien (§ 4.3,
