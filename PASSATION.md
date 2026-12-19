@@ -4,6 +4,23 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
+## 2026-12-19 (10 h 20) — E10 ÉTAPE 2 : CORRECTIFS FAITS, PROCHAINE ACTION 2b (À LIRE EN PREMIER)
+
+- 05fcafc2a poussé : `lueur.wesl` = densité nulle sous 60 m (pleine à 110 m) au-dessus du sol, corde arrêtée à cette
+  base ; regard vers le bas (y < −0,22) → rien. Planche `I:\cargo-cibles\essai-e10\planche-e10-lueur-r2.png` ;
+  passe transparente 0,08-0,11 ms ; 148 tests, clippy vert. Détail : `mcf/docs/ambiance.md` § « Étape 5, partie 2 ».
+  Compte rendu envoyé à Boss ; attendre son avis sur le dôme (plus petit qu'avant ; `-Eclat x` sans build).
+- Relecture de `reseau.rs` de Fable (1a728eb6b) : faite. Correctif `Recepteur::nommer` codé par Fable. Limite
+  restante (pose de B avant l'état de B, nom repris) : risque très faible ; parade proposée = pas de pose d'un nom
+  avant d'avoir écrit l'état qui le porte ; octet de génération = décision de Boss.
+- Prochaine action : étape 2b, base des nuages éclairée par la ville (`mcf_meteo` : `nuages_marche.wesl`,
+  `nuages_commun.wesl` `ParamsNuages`, `nuages.rs`). Idée : uniforme « lueur » (couleur × allumage, jusqu'à 8
+  zones les plus proches) ajouté à la lumière ambiante de la marche, selon la distance horizontale à la zone et la
+  basse altitude du nuage. Spec courte dans ambiance.md avant le code. Puis : un seul matériau étendu vitre + météo.
+- Créneau : Boss n'a plus à le donner ; alternance par « fini » avec Fable (le prévenir avant, « fini » après
+  fermeture de l'exe). Cible de l'outil camera pour une vue de rue : à chercher (−11 157, 8 000) = bois,
+  (−11 400, 8 000) = eau.
+
 ## 2026-12-19 (10 h 10) — E10 ÉTAPE 2 : HORIZON ACCEPTÉ, VUE DE HAUT REFUSÉE PAR BOSS (À LIRE EN PREMIER)
 
 - Commits poussés : e1d5ef5cd (module pur `mcf_ambiance::lueur`), 709fc2497 (rendu + `mcf_monde::rendu::lueur` /
