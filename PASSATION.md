@@ -4,7 +4,7 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-## 2026-12-19 (11 h 30) — E10 ÉTAPE 2b FAITE (nuages éclairés + réglages du dôme), RETOUR DE BOSS ATTENDU (À LIRE EN PREMIER)
+## 2026-12-19 (11 h 30) — E10 ÉTAPE 2b FAITE ET ACCEPTÉE PAR BOSS ; PROCHAINE ACTION : MATÉRIAU VITRE + MÉTÉO, PUIS CÔNES (À LIRE EN PREMIER)
 
 - Fait : spec et résultats dans `mcf/docs/ambiance.md` § « Étape 5, partie 2b ». `mcf_meteo` : `LueurVilleNuages`,
   `appliquer_lueur`, `ParamsNuages.lueur_*`, `lueur_ville()` dans `nuages_marche.wesl`, `ReglagesNuages::lueur_ville`
@@ -18,7 +18,11 @@
   Centre du bâti d'Alavak ≈ (−11 285, 8 313) : vue de rue = camera cible ce point, 120 m, tangage 3.
 - Relectures de Fable : 5eddf9441 bon ; 8a (90e5f7fc3) glb.rs bon (remarque : modèle dont les seuls -col fixes
   sont ceux d'un panneau) ; collisions.rs / monde.rs / tests.rs pas relus en détail.
-- Prochaine action : retour de Boss sur la planche ; puis un seul matériau étendu vitre + météo (avant l'étape 3).
+- **Retour de Boss : 2b ACCEPTÉE** (bande de rue juste, base des nuages visible, dôme lisible, coût nul). Manque :
+  la vue « rue, temps nuageux » avec le réglage REFAIT → à mettre sur la planche suivante.
+- Prochaine action : un seul matériau étendu vitre + météo, puis étape 3 (cônes de lumière) sur les lampes que
+  l'éditeur pose déjà (table de `lampes.rs`), vue de rue (−11 285, 8 313) sous la pluie (lampadaires de Fable pas
+  encore allumés dans l'éditeur).
 
 ## 2026-12-19 (10 h 20) — E10 ÉTAPE 2 : CORRECTIFS FAITS, PROCHAINE ACTION 2b
 
