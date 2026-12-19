@@ -369,7 +369,8 @@ fn scene_de_chocs(inverse: bool) -> [Vehicule; 3] {
 
 /// Empreinte attendue de [`scene_de_chocs`] (Windows, profil dev de `mcf/`). La CI de mise en prod (Linux) doit
 /// trouver la même valeur ; sinon : feature `libm` de `bevy_math` (décision de Boss, spec § 4).
-const EMPREINTE_SCENE: u64 = 0x681c_4d39_dcf5_56bc;
+/// Changée par E7 (2026-12-19, frottement statique : B est arrêté au départ) ; avant : `0x681c_4d39_dcf5_56bc`.
+const EMPREINTE_SCENE: u64 = 0xfaad_3498_460f_780b;
 
 #[test]
 fn six_cents_pas_avec_chocs_deux_fois_bit_a_bit() {

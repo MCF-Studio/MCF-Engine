@@ -15,6 +15,51 @@ use crate::fiche::Pneu;
 /// presque arrêté aurait des glissements infinis (et tremblerait).
 pub const VITESSE_PLANCHER: f32 = 0.5;
 
+/// Frottement statique (E7, 2026-12-19) : une roue tenue par son frein (rotation nulle) et presque arrêtée
+/// (|vx| sous [`VITESSE_TENUE_FIN`]) donne l'effort longitudinal qui annule la vitesse de la caisse, borné par
+/// l'adhérence `μ Fz` et par le couple du frein. Avant : effort de la courbe selon `vx / VITESSE_PLANCHER`, donc
+/// visqueux, et une voiture au frein à main dérivait (6,2 cm en 60 s sur une pente de 5 %).
+///
+/// Sous [`VITESSE_TENUE_PLEINE`] : effort tenu seul. Entre les deux : passage progressif (smoothstep) vers l'effort
+/// de la courbe, sans saut. Au-dessus : la courbe seule, comme avant (tenue en roulage inchangée).
+pub const VITESSE_TENUE_PLEINE: f32 = 0.15;
+/// Vitesse du contact (m/s) au-dessus de laquelle la roue tenue suit la courbe seule.
+pub const VITESSE_TENUE_FIN: f32 = 0.3;
+
+/// Effort longitudinal (N) d'une roue tenue par son frein : `besoin` (effort qui annule la vitesse de la caisse)
+/// borné par `limite` (≥ 0 : min de `μ Fz` et du couple du frein ramené au contact), mêlé à l'effort de la courbe
+/// `courbe_x` selon la vitesse du contact `vx`. Valeur non finie en entrée : effort de la courbe (comportement
+/// d'avant).
+pub fn effort_tenu(besoin: f32, limite: f32, vx: f32, courbe_x: f32) -> f32 {
+    if !(besoin.is_finite() && limite.is_finite() && vx.is_finite()) {
+        return courbe_x;
+    }
+    let tenu = besoin.clamp(-limite.max(0.0), limite.max(0.0));
+    tenu + (courbe_x - tenu) * part_courbe(vx)
+}
+
+/// Part (0 à 1) de l'effort de la courbe selon la vitesse `v` (m/s) : 0 sous [`VITESSE_TENUE_PLEINE`], 1 à partir
+/// de [`VITESSE_TENUE_FIN`], smoothstep entre les deux. Non finie : 1 (courbe).
+pub fn part_courbe(v: f32) -> f32 {
+    if !v.is_finite() {
+        return 1.0;
+    }
+    let t = ((v.abs() - VITESSE_TENUE_PLEINE) / (VITESSE_TENUE_FIN - VITESSE_TENUE_PLEINE)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Facteur (0 à 1) qui ramène l'effort `(x, y)` d'une roue tenue dans le cercle d'adhérence de rayon `limite`
+/// (les deux composantes dans la même proportion), mêlé à 1 selon [`part_courbe`] : sans saut au seuil, où la
+/// courbe reprend seule (elle a sa propre ellipse). Entrée non finie : 1.
+pub fn reduction_combinee(x: f32, y: f32, limite: f32, v: f32) -> f32 {
+    let norme = ops::hypot(x, y);
+    if !(norme.is_finite() && limite.is_finite()) || norme <= limite.max(0.0) {
+        return 1.0;
+    }
+    let reduit = limite.max(0.0) / norme;
+    reduit + (1.0 - reduit) * part_courbe(v)
+}
+
 /// Adhérence latérale en plus à vitesse de ville (part du pic) : +20 % jusqu'à [`VILLE_PLEIN_M_S`], puis rien à
 /// [`VILLE_FIN_M_S`]. Avant le 2026-12-15 : aucun bonus ; retour d'Aroun : la voiture décroche trop en ville.
 pub const BONUS_LATERAL_VILLE: f32 = 0.2;
@@ -179,6 +224,59 @@ mod tests {
         assert!((lateral(30.0) - c.mu * fz).abs() < 2.0, "route {}", lateral(30.0));
         assert!((facteur_lateral_ville(70.0 / 3.6) - 1.1).abs() < 1e-4);
         assert_eq!(facteur_lateral_ville(f32::NAN), 1.0);
+    }
+
+    #[test]
+    fn effort_tenu_borne_et_sans_saut() {
+        let c = courbe();
+        let fz = 4000.0;
+        let limite = c.mu * fz;
+        // Sous le seuil plein : le besoin, borné par la limite.
+        assert_eq!(effort_tenu(-1500.0, limite, 0.05, 0.0), -1500.0);
+        assert_eq!(effort_tenu(-9000.0, limite, 0.05, 0.0), -limite);
+        assert_eq!(effort_tenu(9000.0, limite, -0.1, 0.0), limite);
+        // Au-dessus du seuil de fin : la courbe seule (roue bloquée).
+        let courbe_x = |vx: f32| c.efforts(fz, vx, 0.0, 0.0, 1.0).x;
+        assert_eq!(effort_tenu(-9000.0, limite, 0.3, courbe_x(0.3)), courbe_x(0.3));
+        // Balayage de 0 à 0,5 m/s, besoin au-delà de l'adhérence (la roue glisse) : aucun saut d'effort.
+        let mut avant = effort_tenu(-9000.0, limite, 0.0, courbe_x(0.0));
+        for k in 1..=500 {
+            let vx = k as f32 * 0.001;
+            let f = effort_tenu(-9000.0, limite, vx, courbe_x(vx));
+            assert!(f.abs() <= limite + 1.0, "{f} N à {vx} m/s");
+            assert!(
+                (f - avant).abs() < 0.02 * limite,
+                "saut de {} N à {vx} m/s",
+                f - avant
+            );
+            avant = f;
+        }
+        // Entrée non finie : courbe.
+        assert_eq!(effort_tenu(f32::NAN, limite, 0.0, 12.0), 12.0);
+        assert_eq!(effort_tenu(-100.0, f32::INFINITY, 0.0, 12.0), 12.0);
+    }
+
+    #[test]
+    fn la_tenue_combinee_reste_dans_le_cercle_d_adherence() {
+        // En diagonale : chaque composante sous la limite, la norme au-dessus (√2 · limite) → ramenée à la limite.
+        let k = reduction_combinee(1000.0, 1000.0, 1000.0, 0.0);
+        assert!(ops::hypot(1000.0 * k, 1000.0 * k) - 1000.0 < 0.01, "facteur {k}");
+        // Dans le cercle : rien.
+        assert_eq!(reduction_combinee(600.0, 700.0, 1000.0, 0.0), 1.0);
+        // Au seuil de fin : la courbe seule, aucune réduction ; entre les deux : sans saut.
+        assert_eq!(reduction_combinee(1000.0, 1000.0, 1000.0, VITESSE_TENUE_FIN), 1.0);
+        let mut avant = reduction_combinee(1000.0, 1000.0, 1000.0, 0.0);
+        for k in 1..=400 {
+            let f = reduction_combinee(1000.0, 1000.0, 1000.0, k as f32 * 0.001);
+            assert!(
+                (f - avant).abs() < 0.01,
+                "saut de {} à {} m/s",
+                f - avant,
+                k as f32 * 0.001
+            );
+            avant = f;
+        }
+        assert_eq!(reduction_combinee(f32::NAN, 0.0, 1000.0, 0.0), 1.0);
     }
 
     #[test]

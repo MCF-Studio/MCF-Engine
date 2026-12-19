@@ -372,3 +372,229 @@ fn virage_au_gaz_sans_patinage() {
         "roue motrice qui patine : {pire:.2} × la vitesse du véhicule"
     );
 }
+
+/// Frottement statique (C-2026-12-19-E7) : frein à main serré, sans aide de maintien, pentes de 5 % et 15 %, avant
+/// vers le haut puis vers le bas. Après 3 s pour se poser : moins de 1 cm en 60 s, et aucune vibration (vitesse
+/// de la caisse sous 1 mm/s et vitesse angulaire sous 0,01 rad/s pendant les 60 s). Avant E7 : 6,2 cm en 60 s à 5 %.
+#[test]
+fn frein_a_main_immobile_en_pente_5_et_15_pourcent() {
+    let mut prefs = Preferences::default();
+    prefs.aides.maintien_arret = false;
+    let c = Commandes {
+        frein_a_main: 1.0,
+        ..Default::default()
+    };
+    for pente_pc in [5.0_f32, 15.0, -5.0, -15.0] {
+        let k = pente_pc / 100.0;
+        let sol = SolHauteur {
+            hauteur: move |_x: f32, z: f32| -k * z,
+            adherence: 1.0,
+        };
+        let mut v = berline();
+        for _ in 0..(3.0 / DT) as usize {
+            v.avancer(DT, c, &prefs, &sol);
+        }
+        let depart = v.centre;
+        let (mut v_max, mut w_max) = (0.0_f32, 0.0_f32);
+        for _ in 0..(60.0 / DT) as usize {
+            v.avancer(DT, c, &prefs, &sol);
+            v_max = v_max.max(v.vitesse.length());
+            w_max = w_max.max(v.vitesse_angulaire.length());
+        }
+        let derive = (v.centre - depart).length();
+        println!(
+            "pente {pente_pc:+} % : dérive {:.3} mm en 60 s, vitesse max {:.4} mm/s, rotation max {:.5} rad/s",
+            derive * 1000.0,
+            v_max * 1000.0,
+            w_max
+        );
+        assert!(derive < 0.01, "pente {pente_pc} % : glissé de {derive} m en 60 s");
+        assert!(
+            v_max < 0.001,
+            "pente {pente_pc} % : vitesse {v_max} m/s (vibration ?)"
+        );
+        assert!(
+            w_max < 0.01,
+            "pente {pente_pc} % : rotation {w_max} rad/s (vibration ?)"
+        );
+    }
+}
+
+/// Au-delà de l'adhérence (pente de 15 %, sol presque sans adhérence), la voiture au frein à main glisse : le
+/// frottement statique est borné par μ Fz, et le passage vers la glissade se fait sans à-coup.
+#[test]
+fn frein_a_main_glisse_au_dela_de_l_adherence() {
+    let mut prefs = Preferences::default();
+    prefs.aides.maintien_arret = false;
+    let c = Commandes {
+        frein_a_main: 1.0,
+        ..Default::default()
+    };
+    let sol = SolHauteur {
+        hauteur: |_x: f32, z: f32| -0.15 * z,
+        adherence: 0.05,
+    };
+    let mut v = berline();
+    let depart = v.centre;
+    let mut avant = v.vitesse;
+    let mut pire_saut: f32 = 0.0;
+    for n in 0..(10.0 / DT) as usize {
+        v.avancer(DT, c, &prefs, &sol);
+        // Accélération horizontale de la caisse le long de la pente (après la pose : 1 s).
+        if n as f32 * DT > 1.0 {
+            pire_saut = pire_saut.max((v.vitesse.z - avant.z).abs() / DT);
+        }
+        avant = v.vitesse;
+    }
+    let parcouru = (v.centre - depart).length();
+    println!("glissade : {parcouru:.2} m en 10 s, accélération max {pire_saut:.2} m/s²");
+    assert!(
+        parcouru > 1.0,
+        "la voiture reste en place ({parcouru} m) sur un sol sans adhérence"
+    );
+    // Pente de 15 % : g sin θ ≈ 1,46 m/s² ; aucune pointe d'effort au-delà.
+    assert!(
+        pire_saut < 2.0,
+        "accélération de {pire_saut} m/s² : saut d'effort"
+    );
+}
+
+/// Mesure (pas de seuil) de la tenue en roulage, pour comparer avant / après E7 : virage au gaz de la démo
+/// (16 s), puis freinage jusqu'à l'arrêt. Le frottement statique ne doit rien changer avant l'arrêt.
+#[test]
+fn mesure_virage_puis_arret() {
+    let sol = SolPlan::default();
+    let mut v = berline();
+    poser(&mut v, &sol);
+    let mut t = 0.0;
+    while t < 16.0 {
+        let c = Commandes {
+            accelerateur: if t < 6.0 { 1.0 } else { 0.4 },
+            direction: if t > 6.0 { 0.35 } else { 0.0 },
+            ..Default::default()
+        };
+        v.avancer(DT, c, &Preferences::default(), &sol);
+        t += DT;
+    }
+    println!(
+        "virage 16 s : centre ({:.4}, {:.4}) m, {:.3} km/h, lacet {:.5} rad/s",
+        v.centre.x,
+        v.centre.z,
+        kmh(&v),
+        v.vitesse_angulaire.y
+    );
+    let mut arret = None;
+    while t < 30.0 {
+        // Pédale relâchée sous 1 km/h : en boîte auto, le frein à l'arrêt passe en marche arrière.
+        let c = Commandes {
+            frein: if arret.is_none() && kmh(&v).abs() > 1.0 {
+                0.6
+            } else {
+                0.0
+            },
+            ..Default::default()
+        };
+        v.avancer(DT, c, &Preferences::default(), &sol);
+        t += DT;
+        if arret.is_none() && v.vitesse.length() < 0.01 {
+            arret = Some(t);
+        }
+    }
+    println!(
+        "freinage : arrêt à {:?} s, centre ({:.4}, {:.4}) m, vitesse finale {:.5} m/s",
+        arret,
+        v.centre.x,
+        v.centre.z,
+        v.vitesse.length()
+    );
+}
+
+/// Tenue latérale (E7, ajout de Boss) : voiture garée en travers d'une pente de 15 % (le sol monte vers +X puis
+/// vers −X), frein à main serré : moins de 1 cm en 60 s, sans vibration. Puis, sol presque sans adhérence : elle
+/// glisse de côté.
+#[test]
+fn en_travers_d_une_pente_de_15_pourcent() {
+    let mut prefs = Preferences::default();
+    prefs.aides.maintien_arret = false;
+    let c = Commandes {
+        frein_a_main: 1.0,
+        ..Default::default()
+    };
+    for (k, adherence) in [(0.15_f32, 1.0_f32), (-0.15, 1.0), (0.15, 0.05)] {
+        let sol = SolHauteur {
+            hauteur: move |x: f32, _z: f32| k * x,
+            adherence,
+        };
+        let mut v = berline();
+        for _ in 0..(3.0 / DT) as usize {
+            v.avancer(DT, c, &prefs, &sol);
+        }
+        let depart = v.centre;
+        let (mut v_max, mut w_max) = (0.0_f32, 0.0_f32);
+        for _ in 0..(60.0 / DT) as usize {
+            v.avancer(DT, c, &prefs, &sol);
+            v_max = v_max.max(v.vitesse.length());
+            w_max = w_max.max(v.vitesse_angulaire.length());
+        }
+        let derive = (v.centre - depart).length();
+        println!(
+            "en travers {:+} %, adhérence {adherence} : dérive {:.3} mm en 60 s, vitesse max {:.4} mm/s, rotation max {:.5} rad/s",
+            k * 100.0,
+            derive * 1000.0,
+            v_max * 1000.0,
+            w_max
+        );
+        if adherence < 0.5 {
+            assert!(
+                derive > 1.0,
+                "aucune glissade de côté ({derive} m) sur un sol sans adhérence"
+            );
+        } else {
+            assert!(derive < 0.01, "en travers {k} : glissé de {derive} m en 60 s");
+            assert!(
+                v_max < 0.001,
+                "en travers {k} : vitesse {v_max} m/s (vibration ?)"
+            );
+            assert!(
+                w_max < 0.01,
+                "en travers {k} : rotation {w_max} rad/s (vibration ?)"
+            );
+        }
+    }
+}
+
+/// Borne combinée (E7, retour de Boss) : voiture en diagonale à 45° sur une pente de 15 %, quatre roues freinées
+/// par l'aide de maintien (même rapport d'effort par roue ; la pédale de frein, en boîte auto à l'arrêt, passe en
+/// marche arrière). Chaque roue doit tenir tan θ = 0,15 de sa charge, soit 0,106 par
+/// composante. Adhérence μ · sol = 0,13 : des bornes séparées tiendraient (0,106 < 0,13), la borne de la norme
+/// (0,15 > 0,13) fait glisser. À 0,20 : elle tient.
+#[test]
+fn en_diagonale_la_borne_porte_sur_la_norme() {
+    let prefs = Preferences::default();
+    let c = Commandes::default();
+    let mu = berline().fiche.pneu.adherence;
+    for (mu_sol, doit_glisser) in [(0.20_f32, false), (0.13, true)] {
+        let sol = SolHauteur {
+            hauteur: |x: f32, z: f32| 0.15 * (x + z) * std::f32::consts::FRAC_1_SQRT_2,
+            adherence: mu_sol / mu,
+        };
+        let mut v = berline();
+        for _ in 0..(3.0 / DT) as usize {
+            v.avancer(DT, c, &prefs, &sol);
+        }
+        let depart = v.centre;
+        for _ in 0..(20.0 / DT) as usize {
+            v.avancer(DT, c, &prefs, &sol);
+        }
+        let derive = (v.centre - depart).length();
+        println!("diagonale, μ · sol = {mu_sol} : {:.3} m en 20 s", derive);
+        if doit_glisser {
+            assert!(
+                derive > 1.0,
+                "μ · sol = {mu_sol} : tient ({derive} m) au-delà de l'adhérence combinée"
+            );
+        } else {
+            assert!(derive < 0.01, "μ · sol = {mu_sol} : glissé de {derive} m");
+        }
+    }
+}

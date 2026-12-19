@@ -15,7 +15,7 @@ use bevy::math::{Mat3, Quat, Vec3, ops};
 use serde::{Deserialize, Serialize};
 
 use crate::fiche::Fiche;
-use crate::pneu::CourbePneu;
+use crate::pneu::{CourbePneu, VITESSE_TENUE_FIN, effort_tenu, reduction_combinee};
 use crate::sol::{Boite, PlanDecor, Sol, plan_boite_contre_boite};
 use crate::transmission::{ModeBoite, TR_MIN, Transmission};
 
@@ -901,6 +901,8 @@ impl Vehicule {
 
         // Freins (couples par roue), puis nouvelles vitesses des roues.
         let mut glissement_motrices = 0.0_f32;
+        // Effort (N, au contact) que le frein peut tenir, pour une roue serrée et arrêtée (frottement statique).
+        let mut capacite_tenue: Vec<Option<f32>> = vec![None; n_roues];
         for i in 0..n_roues {
             let r = &self.roues[i];
             let e = &fiche.essieux[r.essieu];
@@ -910,6 +912,7 @@ impl Vehicule {
                 let essieux_fam = fiche.essieux.iter().filter(|q| q.frein_a_main).count().max(1) as f32;
                 frein_roue += c.frein_a_main * fiche.freins.frein_a_main_n_m / (essieux_fam * sur_essieu);
             }
+            let serree = frein_roue > 0.0;
             frein_roue += self.courbe.roulement * fz[i] * e.rayon_roue_m;
             let moteur_roue = couple_embrayage * demultiplication * parts[i];
             let libre = (bb[i] + h * moteur_roue) / aa[i];
@@ -932,6 +935,10 @@ impl Vehicule {
                 if e.moteur && p.vx.abs() > 1.0 {
                     glissement_motrices = glissement_motrices.max((omega * rr - p.vx) / p.vx.abs());
                 }
+                // Roue serrée que le frein arrête (rotation exactement nulle) : frottement statique possible.
+                if serree && omega == 0.0 && p.vx.abs() < VITESSE_TENUE_FIN {
+                    capacite_tenue[i] = Some((frein_roue - moteur_roue.abs()).max(0.0) / rr);
+                }
             }
             self.roues[i].omega = omega;
         }
@@ -944,6 +951,42 @@ impl Vehicule {
         }
 
         // Efforts des pneus avec la nouvelle rotation, appliqués au point de contact ; suspension au centre de roue.
+        // Roues tenues : effort longitudinal mis de côté, calculé à la fin quand toutes les autres forces sont
+        // connues (voir `pneu::effort_tenu`).
+        struct Tenue {
+            i: usize,
+            avant: Vec3,
+            point: Vec3,
+            vx: f32,
+            fz: f32,
+            limite: f32,
+            courbe_x: f32,
+        }
+        let mut tenues: Vec<Tenue> = Vec::new();
+        // Roues arrêtées (contact et bande de roulement sous la vitesse seuil, freinées ou non) : tenue latérale.
+        struct TenueLaterale {
+            i: usize,
+            droite: Vec3,
+            point: Vec3,
+            v: f32,
+            fz: f32,
+            limite: f32,
+            courbe_y: f32,
+        }
+        let mut laterales: Vec<TenueLaterale> = Vec::new();
+        let sans_gaz = gaz_pied < 0.02;
+        // Effort final (x, y) de chaque roue tenue, pour la borne combinée √(x² + y²) ≤ μ · sol · Fz.
+        struct Combine {
+            avant: Vec3,
+            droite: Vec3,
+            point: Vec3,
+            x: f32,
+            y: f32,
+            limite: f32,
+            v: f32,
+            tenue: bool,
+        }
+        let mut combines: Vec<Option<Combine>> = (0..n_roues).map(|_| None).collect();
         for i in 0..n_roues {
             let r = &mut self.roues[i];
             let e = &fiche.essieux[r.essieu];
@@ -956,7 +999,50 @@ impl Vehicule {
             let rr = e.rayon_roue_m;
             let ef = self.courbe.efforts(fz[i], p.vx, p.vy, r.omega * rr, p.sol);
             r.glissement = ef.glissement;
-            let f = p.avant * ef.x + p.droite * ef.y + haut * fz[i];
+            let x = match capacite_tenue[i] {
+                Some(capacite) if fz[i] > 0.0 => {
+                    tenues.push(Tenue {
+                        i,
+                        avant: p.avant,
+                        point: p.point,
+                        vx: p.vx,
+                        fz: fz[i],
+                        limite: (self.courbe.mu * p.sol * fz[i]).min(capacite),
+                        courbe_x: ef.x,
+                    });
+                    0.0
+                }
+                _ => ef.x,
+            };
+            let v_contact = ops::hypot(p.vx, p.vy);
+            // Sans gaz seulement : au démarrage roues braquées, la tenue latérale (vitesse du centre de masse, sans
+            // le lacet) freinerait l'avance le long des roues avant.
+            if sans_gaz
+                && fz[i] > 0.0
+                && v_contact < VITESSE_TENUE_FIN
+                && (r.omega * rr).abs() < VITESSE_TENUE_FIN
+            {
+                laterales.push(TenueLaterale {
+                    i,
+                    droite: p.droite,
+                    point: p.point,
+                    v: v_contact.max((r.omega * rr).abs()),
+                    fz: fz[i],
+                    limite: self.courbe.mu * p.sol * fz[i],
+                    courbe_y: ef.y,
+                });
+            }
+            combines[i] = Some(Combine {
+                avant: p.avant,
+                droite: p.droite,
+                point: p.point,
+                x,
+                y: ef.y,
+                limite: self.courbe.mu * p.sol * fz[i],
+                v: v_contact.max((r.omega * rr).abs()),
+                tenue: capacite_tenue[i].is_some() && fz[i] > 0.0,
+            });
+            let f = p.avant * x + p.droite * ef.y + haut * fz[i];
             force += f;
             couple += (p.point - self.centre).cross(f);
         }
@@ -997,6 +1083,58 @@ impl Vehicule {
         // Air.
         let v = self.vitesse.length();
         force += -0.5 * RHO_AIR * fiche.aero.scx_m2 * v * self.vitesse;
+
+        // Frottement statique des roues tenues : ensemble, elles donnent l'effort qui annule la vitesse de la caisse
+        // le long de leur axe en un sous-pas (pente, autres efforts compris), partagé selon leur charge et borné
+        // roue par roue. Vitesse du centre de masse, pas du contact : le tangage de la caisse sur ses suspensions
+        // ne fait pas vibrer l'effort. Sans état : rien ne change dans `EtatDynamique`.
+        let charge_tenue: f32 = tenues.iter().map(|t| t.fz).sum();
+        if charge_tenue > 0.0 {
+            let autres = force;
+            for t in &tenues {
+                let besoin = -(fiche.masse_kg * self.vitesse.dot(t.avant) / h + autres.dot(t.avant));
+                let x = effort_tenu(besoin * t.fz / charge_tenue, t.limite, t.vx, t.courbe_x);
+                if let Some(c) = &mut combines[t.i] {
+                    c.x = x;
+                }
+                let f = t.avant * x;
+                force += f;
+                couple += (t.point - self.centre).cross(f);
+            }
+        }
+        // Tenue latérale des roues arrêtées, même règle de côté. L'effort de la courbe est déjà compté (il amortit
+        // le lacet) : on ajoute ce qui manque pour annuler la vitesse latérale du centre de masse, le total de la
+        // roue (courbe + ajout) restant borné par μ · sol · Fz.
+        let charge_laterale: f32 = laterales.iter().map(|t| t.fz).sum();
+        if charge_laterale > 0.0 {
+            let autres = force;
+            for t in &laterales {
+                let manque = -(fiche.masse_kg * self.vitesse.dot(t.droite) / h + autres.dot(t.droite));
+                let total = effort_tenu(
+                    t.courbe_y + manque * t.fz / charge_laterale,
+                    t.limite,
+                    t.v,
+                    t.courbe_y,
+                );
+                if let Some(c) = &mut combines[t.i] {
+                    c.y = total;
+                    c.tenue = true;
+                }
+                let f = t.droite * (total - t.courbe_y);
+                force += f;
+                couple += (t.point - self.centre).cross(f);
+            }
+        }
+        // Borne combinée des roues tenues : en diagonale sur une pente, chaque composante sous μ · sol · Fz ne suffit
+        // pas (la roue tiendrait jusqu'à √2 fois l'adhérence). Les deux composantes baissent dans la même proportion.
+        for c in combines.iter().flatten().filter(|c| c.tenue) {
+            let k = reduction_combinee(c.x, c.y, c.limite, c.v);
+            if k < 1.0 {
+                let f = (c.avant * c.x + c.droite * c.y) * (k - 1.0);
+                force += f;
+                couple += (c.point - self.centre).cross(f);
+            }
+        }
 
         // Intégration du corps.
         self.vitesse += force / fiche.masse_kg * h;

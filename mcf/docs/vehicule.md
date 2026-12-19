@@ -98,7 +98,7 @@ de grandeur, pas des cibles définitives).
 | Client qui triche (vitesse, téléportation, véhicule d'un autre) | Serveur autoritaire ; seules les commandes du conducteur attribué sont lues, bornées à [−1, 1] / rapports existants. |
 | Flot de commandes | Une commande retenue par pas (la dernière) ; le débit est celui du réseau, pas celui du client. |
 | Divergence numérique (explosion, NaN) | Sous-pas, efforts et vitesses bornés, détection de NaN : le véhicule est remis au repos sur place et l'incident journalisé. |
-| Tremblement / glissade à l'arrêt | Mode « arrêt » du pneu (ancrage élastique sous une vitesse seuil) ; test dédié. |
+| Tremblement / glissade à l'arrêt | Frottement statique des roues tenues par le frein (E7, section plus bas) ; tests dédiés. |
 
 Isolation entre clients : un client ne pilote que le véhicule dont le serveur lui a donné le volant ; rien d'un
 véhicule n'est écrit par un autre client.
@@ -108,3 +108,57 @@ véhicule n'est écrit par un autre client.
 Berline de la fiche du jeu, sol plat sec : 0 → 100 km/h en boîte auto 9 s ± 1 ; 100 → 0 km/h en 36 à 40 m ;
 diamètre de braquage 11 à 12 m ; arrêt : vitesse < 1 cm/s sur 10 s, sol plat et pente de 10 % frein à main serré ;
 frein moteur nettement plus fort en rapport court ; aucun NaN ni divergence sur 10 min de conduite aléatoire.
+
+## Frottement statique du pneu (C-2026-12-19-E7)
+
+Constat (main 110da58f0) : `CourbePneu::efforts` calcule le glissement avec `vx / VITESSE_PLANCHER` sous 0,5 m/s.
+À l'arrêt, l'effort est donc visqueux : il faut une vitesse pour tenir la pente. Mesure de Game : 6,2 cm en 60 s
+sur une pente de 5 %, frein à main serré.
+
+Décision :
+- Une roue est **tenue** si son frein est serré (pédale, frein à main ou aide de maintien), si le frein l'arrête
+  (rotation exactement nulle après le pas des freins) et si la vitesse du contact est sous 0,3 m/s.
+- Les roues tenues donnent ensemble l'effort longitudinal qui annule la vitesse du **centre de masse** le long de
+  leur axe en un sous-pas, toutes les autres forces comprises (pesanteur, suspensions, autres pneus, air). L'effort
+  est partagé selon la charge des roues tenues.
+- Chaque roue est bornée par `min(μ · adhérence du sol · Fz, (couple du frein − couple du moteur) / rayon)`.
+  Au-delà, la roue glisse.
+- Passage sans saut : effort tenu seul sous 0,15 m/s, puis smoothstep vers l'effort de la courbe jusqu'à 0,3 m/s
+  (`pneu::effort_tenu`). Au-dessus de 0,3 m/s ou sans frein : la courbe seule, comme avant.
+- Vitesse du centre de masse, pas du contact : le tangage sur les suspensions ne fait pas vibrer l'effort.
+- **Sans état** : `EtatDynamique` ne change pas (protocole du jeu inchangé, rejouer reste au bit près).
+
+- **Tenue latérale** (ajout de Boss) : une roue **arrêtée** (vitesse du contact et de la bande de roulement sous
+  0,3 m/s), freinée ou non, tient aussi de côté, **sans gaz seulement**. L'effort latéral de la courbe reste compté
+  (il amortit le lacet) ; s'y ajoute ce qui manque pour annuler la vitesse latérale du centre de masse, partagé
+  selon la charge. Total de la roue borné par `μ · sol · Fz`, même passage sans saut. Sans gaz seulement : au
+  démarrage roues braquées, cette tenue (sans le lacet) freinerait l'avance le long des roues avant.
+- **Borne combinée** (retour de Boss : bornes séparées refusées, une roue en diagonale tiendrait √2 · μ · Fz) :
+  pour chaque roue tenue, si `√(Fx² + Fy²) > μ · sol · Fz`, les deux composantes baissent dans la même proportion
+  (`pneu::reduction_combinee`), facteur mêlé à 1 par le même smoothstep : sans saut au seuil de 0,3 m/s.
+
+Tests (`tests/ressenti.rs`) : `frein_a_main_immobile_en_pente_5_et_15_pourcent` (avant vers le haut et vers le
+bas, < 1 cm en 60 s, vitesse < 1 mm/s, rotation < 0,01 rad/s), `frein_a_main_glisse_au_dela_de_l_adherence`
+(adhérence 0,05 sur 15 % : glisse, accélération < 2 m/s²), `en_travers_d_une_pente_de_15_pourcent` (< 1 cm en
+60 s dans les deux sens ; glisse à l'adhérence 0,05), `en_diagonale_la_borne_porte_sur_la_norme` (45° sur 15 %,
+quatre roues freinées : tient à μ · sol = 0,20, glisse à 0,13 alors que des bornes séparées tiendraient),
+`pneu::tests::effort_tenu_borne_et_sans_saut`, `pneu::tests::la_tenue_combinee_reste_dans_le_cercle_d_adherence`.
+Mesure avant / après : `mesure_virage_puis_arret` (virage au gaz 16 s, puis freinage à l'arrêt).
+
+Mesures brutes (2026-12-19, profil dev, Windows, berline, pas de 1/64 s) — avant (main 110da58f0) → après :
+
+| Essai | Avant | Après |
+|---|---|---|
+| Frein à main, pente 5 % (avant vers le haut), 60 s | 115,985 mm | 0,001 mm |
+| Frein à main, pente 15 % / −5 % / −15 %, 60 s | (test arrêté au 1er échec) | 0,012 / 0,002 / 0,008 mm |
+| Vitesse max de la caisse à l'arrêt (vibration) | 1,96 mm/s (5 %) | 0,016 à 0,053 mm/s |
+| En travers 15 %, frein à main, 60 s | 197,735 mm | 0,002 mm (+15 %), 0,003 mm (−15 %) |
+| En diagonale 45°, 15 %, μ · sol = 0,20, aide de maintien | 224,5 m en 20 s | 0,000 m |
+| En diagonale, μ · sol = 0,13 (au-delà de l'adhérence combinée) | — | glisse, 212,7 m en 20 s |
+| Frein à main, 15 %, adhérence 0,05 | 60,11 m en 10 s | 59,85 m en 10 s, accélération max 1,25 m/s² |
+| Virage au gaz 16 s : centre / vitesse / lacet | (46,0732 ; −50,9494) m, 64,625 km/h, −0,56838 rad/s | (46,0725 ; −50,9503) m, 64,625 km/h, −0,56839 rad/s |
+| Puis freinage, pédale relâchée sous 1 km/h : arrêt | 18,5625 s, (25,6660 ; −61,3206) m | 18,5625 s, (25,6643 ; −61,3225) m |
+
+Écart du virage (< 1 mm en 16 s) : il vient de la pose à l'arrêt (3 s sans gaz, tenue latérale active) avant le
+départ, pas du roulage. Empreinte de la scène de chocs (`tests/collisions.rs`) changée : B est arrêté au départ.
+
