@@ -948,6 +948,126 @@ sont codés. Ils changent le format du plan : dans les trames du plan plus haut,
 - Chunk rechargé : l'état reçu est appliqué **avant** que le modèle soit visible. Pas de retour à l'intact.
 - Démo `demo_destruction` : rue de nuit, un lampadaire, une vitrine, une voiture, entrées rejouables, `--mesure`.
 
+#### Plan de l'étape 9 (2026-12-19, à valider par Boss)
+
+Aucun build du rendu avant l'accord de Boss sur ce plan. Les points « à vérifier » le sont au début de la
+sous-étape, avant le code ; un écart avec ce plan est écrit ici et remonté.
+
+**Règles.**
+
+1. **Le rendu lit seulement l'état du client** (`Recepteur`) : lignes, poses, effets. Il ne lit jamais la table du
+   serveur, même dans la démo. La démo prouve donc le chemin d'un vrai client.
+2. **Le rendu ne décide rien.** Aucune collision, aucun état, aucun message ne part du module `rendu`.
+3. **Une seule entité par pièce.** La pièce cassée est l'entité du nœud `MORCEAU_<n>` de l'instance posée : la
+   pièce intacte et la pièce cassée ne sont jamais affichées ensemble.
+4. **Pas de retour à l'intact.** L'état connu du client est appliqué dans l'image où les nœuds du modèle
+   apparaissent, avant le premier affichage du modèle.
+5. **Tout est borné** : éclats par effet et en tout, pièces déplacées par image (pièces éveillées seulement),
+   avertissements (un par modèle).
+6. **`mcf_ambiance` n'est pas modifié.** Le module se sert de ses types publics (`LumiereLocale`,
+   `AllumageDeNuit`).
+
+**Découpage : trois commits.**
+
+| Sous-étape | Contenu | Build |
+|---|---|---|
+| 9a | `mcf_monde` : frontières de fusion, identité du décor posé (zone d'Engine, relecture d'Engine) | lourd |
+| 9b | `mcf_destruction`, feature `rendu` : module `rendu` et ses tests sans fenêtre | lourd |
+| 9c | exemple `demo_destruction`, captures, mesures | lourd, puis exe d'essai |
+
+**9a, `mcf_monde`** (deux changements, les plus petits possibles) :
+
+- `rendu/fusion.rs`, `est_frontiere` : les nœuds `MORCEAU_<n>`, `SOCLE` et `SOCK_*` deviennent des frontières.
+  Leurs maillages ne sont plus fusionnés dans l'objet entier : chaque pièce garde son entité. Un modèle sans ces
+  noms : même fusion qu'avant (test). Coût attendu : un modèle cassable a (pièces + socle + reste) × matériaux
+  maillages, au lieu d'un par matériau. Mesuré sur la fixture (entités maillées avant et après).
+- `rendu/bati.rs` : la racine d'un objet du décor porte un composant public `ModeleDecor(pub Id)`, comme
+  `ModeleBatiment(pub Id)` pour un bâtiment. Sans lui, le module `rendu` ne trouve pas l'entité de l'objet `Id`
+  (la table `Id` → entité de `McfBatiPlugin` est privée). Aucun autre changement : `NoeudModele(indice)` existe.
+- Aucun champ en plus dans les types que le jeu construit par littéral.
+
+**9b, `mcf_destruction::rendu`** (feature `rendu` = rendu de Bevy, `mcf_monde/rendu`, `mcf_ambiance/rendu` ;
+fausse par défaut : le serveur ne change pas, la preuve par `cargo tree` est refaite) :
+
+- `McfDestructionRenduPlugin`, et deux ressources que l'hôte remplit : `EtatClient` (le `Recepteur` : le jeu lui
+  donne les trames) et `ModelesCassables` (par modèle : `Definition` déjà validée → nœud de chaque pièce, nœud du
+  socle, socket de lampe). Le module ne lit aucun fichier.
+- **Objet posé** (`ModeleDecor(id)`) : pièce `Libre` → l'entité du nœud suit la pose reçue (pose du monde ramenée au
+  repère du parent) ; pièce `Endormi` → pose finale de l'état ; pièce `Retire` → masquée. Ligne du résumé (sans
+  détail, objet à plus de 300 m) : toutes les pièces masquées, socle seul. Objet remis : poses d'origine du modèle,
+  pièces visibles.
+- **Lissage des poses** : interpolation entre les deux dernières poses reçues, avec 100 ms de retard (3 ticks à
+  30 Hz). Sans pose depuis 250 ms : la pièce reste à la dernière pose (pas d'extrapolation). Le sommeil amène la
+  pièce à sa pose finale en 100 ms.
+- **Lumière** : pour un modèle dont la fiche a `lumiere`, une lumière enfant du nœud `SOCK_LUMIERE`
+  (`LumiereLocale`, `AllumageDeNuit::Lampadaire`). Elle suit la pièce qui la porte. Règle du client au lot 1 :
+  objet cassé = entité de lumière retirée ; objet remis = lumière reposée. À vérifier à l'écran (E12) : aucune
+  ombre fixe du mât après la rupture.
+- **Vitrine** (`ModeleBatiment(batiment)` + `NoeudModele(indice)` → `id_panneau`) : panneau ouvert = nœud du
+  panneau masqué ; remise = visible.
+- **Éclats** : à chaque `EffetChoc` lu (`prendre_effets`), des éclats partent du point du choc. Graine =
+  `graine_effet` (même dessin chez tous les clients). 24 éclats par effet, 192 en vie au plus, 1,5 s de vie,
+  gravité simple, sans collision, un seul maillage et un seul matériau partagés. Système propre au module (aucun
+  changement dans `mcf_ambiance`). Le joueur tardif ne reçoit pas l'effet : aucun éclat.
+- **Son** : pas au lot 1. Le module redonne les `EffetChoc` lus à l'hôte (message Bevy) : le jeu jouera le son.
+- **Modèle rechargé** (chunk sorti puis rentré) : à l'apparition des `NoeudModele` d'une racine, l'état du client
+  est appliqué dans la même image.
+- **Erreur de contenu** : nœud de pièce absent du modèle affiché (modèles différents au serveur et au client) →
+  un avertissement par modèle, l'objet garde ses autres pièces, jamais de panique.
+
+**9c, `demo_destruction`** (exemple de `mcf_destruction`, `required-features = ["rendu"]`) :
+
+- Scène : rue de nuit, sol, la façade d'essai (2 vitrines), le lampadaire d'essai allumé, une berline. Les
+  modèles sont les fixtures générées par le code, écrites dans un dossier temporaire hors du dépôt.
+- **Chemin du jeu** : la démo écrit une carte minuscule dans ce dossier (un lampadaire posé, un bâtiment avec la
+  façade), ouvre un `Monde` (`Options::panneaux_cassables`) et affiche par `McfBatiPlugin`. Serveur et client dans
+  le même processus : pas fixe de 30 Hz, `Vehicule::avancer` contre `SolDestruction` (`Obstacles`, `Vitrines`,
+  `Corps`), `publier`, `Diffusion` ; puis les trames en mémoire vers le `Recepteur` du client, que le rendu lit.
+  À vérifier au début de 9c : coût d'écriture de cette carte par `mcf_carte`. Repli si ce coût est trop grand :
+  la démo pose les deux modèles elle-même, et le chemin `Monde` → `McfBatiPlugin` reste à prouver par Game.
+- Entrées : clavier (comme `demo_vehicule`), ou `--rejeu` : scénario fixe (la voiture casse le lampadaire, recule,
+  puis ouvre une vitrine), le même à chaque lancement. `--tardif` : un second `Recepteur` naît après les chocs ;
+  une touche affiche sa vue (même état, aucun éclat). `--retard <ticks>` : les trames arrivent en retard.
+- `--mesure` : avec `--rejeu`, écrit les chiffres bruts et quitte. CPU du pas du serveur par partie (véhicule,
+  obstacles, corps, diffusion : moyenne et maximum en µs) ; temps d'image moyen et maximal avant le choc, pendant
+  la chute, après le sommeil ; entités maillées et lumières avant et après ; octets par seconde. « Coût GPU » : le
+  temps d'image sans synchronisation verticale, en profil dev, noté comme tel (pas de compteur GPU). Mesure
+  « avant » : la même scène avec les deux familles coupées (`ReglagesDestruction`).
+- Captures réelles (skill `mcf-essai-ecran`, fenêtre en tâche de fond) : rue intacte la nuit ; lampadaire cassé,
+  lumière coupée ; vitrine ouverte avec éclats ; vue du joueur tardif.
+
+**Menaces en plus du § 6.**
+
+| Menace | Parade | Test |
+|---|---|---|
+| Rafale d'effets (8 par tick) : trop d'éclats | 24 par effet, 192 en vie, le reste n'est pas créé | oui |
+| État d'un objet dont le modèle n'est pas affiché, ou nœud absent | rien n'est créé pour lui ; avertissement borné | oui |
+| Pose hostile (trame valide, position lointaine) | le lecteur borne déjà la position (monde) ; le rendu ne fait que déplacer une entité | — |
+| Client modifié qui montre un état faux | sans effet sur le serveur (M8) | — |
+
+**Preuves prévues.** 9a : tests des frontières, fusion inchangée sans les noms. 9b : tests sans fenêtre (monde ECS,
+aucun GPU) : état appliqué dans l'image d'apparition, pièce déplacée, endormie, masquée, remise ; résumé = socle
+seul ; lumière retirée puis reposée ; vitrine masquée ; plafond des éclats ; `cargo tree` sans rendu pour le
+serveur. 9c : captures, sortie brute de `--mesure`, deux lancements de `--rejeu` avec le même état final.
+
+**Builds.** Tous lourds, par `garde-fable.ps1`, `-j 1`, en alternance avec Engine par « fini ». Risque : un jeu de
+features de Bevy qui n'est pas déjà dans `moteur-dev` recompile Bevy (27 min, 7 Go). Parade : compiler avec
+`-p mcf_monde` dans la même commande (features des artefacts présents) ; si « Compiling bevy » paraît, le
+garde-fou arrête et je remonte à Boss. L'exe de la démo est un exe d'essai : « fini » après sa fermeture.
+Disque : `I:` à surveiller (seuil de Boss : 6 Go).
+
+**Pas dans cette étape.** Sons, débris contre les roues (lot 2), état « fissuré », allumage des lampadaires
+livrés depuis leur fiche et déplacement de la table des lampes de l'éditeur (décision 6 : proposé après le
+lot 1, quand les modèles livrés ont une fiche), carte d'Aroun, vrai transport.
+
+**Questions pour Boss.**
+
+1. `ModeleDecor(pub Id)` sur la racine du décor posé (`mcf_monde`, zone d'Engine) : accord ?
+2. Démo par une carte minuscule et `McfBatiPlugin` (chemin du jeu), avec le repli décrit : accord ?
+3. Éclats par un système propre au module, bornes 24 / 192 / 1,5 s : accord ?
+4. Lissage : 100 ms de retard (Q-E6 disait 150 ms) : accord ?
+5. Décision 6 (table des lampes) hors de l'étape 9 : accord ?
+
 ### 4.7 Étapes (un commit chacune)
 
 | N° | Étape | Preuve | Build |
