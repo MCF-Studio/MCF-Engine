@@ -2171,7 +2171,7 @@ mod tests {
             y0,
             empreinte: b.empreinte.clone(),
         };
-        let attendue = jupe(&assise.empreinte, y0, |p| t.hauteur(p)).expect("jupe");
+        let attendue = socle(&assise.empreinte, y0, None, |p| t.hauteur(p), &[]).expect("jupe");
         assert!(attendue.triangles() > 0);
         let assises = BTreeMap::from([(Id(20), assise)]);
         let construire = |m: Option<&Modeles>, a: &BTreeMap<Id, Assise>| {
@@ -2275,7 +2275,7 @@ mod tests {
             y0,
             empreinte: b.empreinte.clone(),
         };
-        let jupe_seule = jupe(&assise.empreinte, y0, |p| t.hauteur(p)).expect("jupe");
+        let jupe_seule = socle(&assise.empreinte, y0, None, |p| t.hauteur(p), &[]).expect("jupe");
         let assises = BTreeMap::from([(Id(20), assise.clone())]);
         let construire = |batiments: &BTreeMap<Id, Batiment>, a: &BTreeMap<Id, Assise>| {
             Collisions::construire(
@@ -2398,7 +2398,7 @@ mod tests {
             y0,
             empreinte: b.empreinte.clone(),
         };
-        let jupe_seule = jupe(&assise.empreinte, y0, |p| t.hauteur(p)).expect("jupe");
+        let jupe_seule = socle(&assise.empreinte, y0, None, |p| t.hauteur(p), &[]).expect("jupe");
         let assises = BTreeMap::from([(Id(20), assise.clone())]);
         let construire = |batiments: &BTreeMap<Id, Batiment>, a: &BTreeMap<Id, Assise>| {
             Collisions::construire(

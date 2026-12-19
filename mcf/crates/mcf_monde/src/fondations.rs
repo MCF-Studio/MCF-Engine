@@ -41,6 +41,12 @@ pub const HAUTEUR_JUPE_MAX_M: f64 = 12.0;
 pub const ECHANTILLONS_JUPE_MAX: usize = 4096;
 /// Hauteur sous laquelle un morceau de jupe est omis (m) : terrain au niveau de la dalle.
 const HAUTEUR_NEGLIGEABLE_M: f64 = 1e-3;
+/// Profondeur du dessus du socle sous la dalle (m) : le sol du modèle posé à `y0` reste devant (aucun scintillement
+/// entre deux faces au même niveau) ; la marche de 2 cm au bord ne se voit pas.
+pub const DESSUS_SOUS_DALLE_M: f64 = 0.02;
+/// Sommets au plus d'une empreinte qui reçoit un dessus ([`socle`]) : la triangulation par oreilles coûte n³ dans
+/// le pire cas (borne contre une carte piégée). Au-delà : aucun dessus.
+pub const SOMMETS_DESSUS_MAX: usize = 256;
 
 /// Jupe d'un bâtiment : murs verticaux en béton, de la dalle jusque sous le terrain, le long de l'empreinte.
 /// Un maillage (sommets séparés par face pour des normales nettes), coordonnées en mètres.
@@ -62,6 +68,32 @@ impl Jupe {
     /// Nombre de triangles.
     pub fn triangles(&self) -> usize {
         self.indices.len() / 3
+    }
+
+    /// Ajoute le dessus du socle (E6 point 4) : face horizontale pleine à `y0 −` [`DESSUS_SOUS_DALLE_M`], sous
+    /// l'empreinte `empreinte` décalée de [`DEBORD_JUPE_M`] (même contour que la jupe et que le haut du talus),
+    /// normale vers le haut. Sans elle, une empreinte plus large que les murs du modèle (débord du toit) laissait
+    /// voir le terrain entre le bord du béton et le mur. Rien si l'empreinte a plus de [`SOMMETS_DESSUS_MAX`]
+    /// sommets ou ne se décale pas.
+    fn dessus(&mut self, empreinte: &[P2], y0: f64) {
+        if empreinte.len() > SOMMETS_DESSUS_MAX {
+            return;
+        }
+        let Some(contour) = decaler(empreinte, DEBORD_JUPE_M) else {
+            return;
+        };
+        let y = y0 - DESSUS_SOUS_DALLE_M;
+        let base = self.positions.len() as u32;
+        for p in &contour {
+            self.positions.push([p[0] as f32, y as f32, p[1] as f32]);
+            self.normales.push([0.0, 1.0, 0.0]);
+            self.uv.push([p[0] as f32, p[1] as f32]);
+        }
+        // `trianguler` rend des triangles d'aire positive dans (x, z) : à l'envers vus de +Y, donc retournés.
+        for [a, b, c] in polygone::trianguler(&contour) {
+            self.indices
+                .extend([base + a as u32, base + c as u32, base + b as u32]);
+        }
     }
 }
 
@@ -731,8 +763,8 @@ pub fn talus_entaille(
 /// Béton sous la dalle d'un bâtiment avec la fondation `fondation` : [`talus_entaille`] si son genre est talus
 /// (entaillé sous les passages `passages` : escaliers et rampes du bâtiment, [`Escaliers::passages`] et
 /// [`Rampes::passages`]), sinon [`jupe`] (aussi pour `None` : assise fournie sans fondation connue ; la jupe ignore
-/// les passages, ses murs verticaux sont au bord de l'empreinte). Une seule entrée pour le rendu du jeu, les
-/// collisions et l'éditeur.
+/// les passages, ses murs verticaux sont au bord de l'empreinte), fermé par un dessus plein sous la dalle (E6
+/// point 4, [`DESSUS_SOUS_DALLE_M`]). Une seule entrée pour le rendu du jeu, les collisions et l'éditeur.
 pub fn socle(
     empreinte: &[P2],
     y0: f64,
@@ -740,10 +772,12 @@ pub fn socle(
     terrain: impl Fn(P2) -> f64,
     passages: &[Passage],
 ) -> Option<Jupe> {
-    match fondation.and_then(Fondation::pente_talus_deg) {
+    let mut j = match fondation.and_then(Fondation::pente_talus_deg) {
         Some(pente) => talus_entaille(empreinte, y0, pente, terrain, passages),
         None => jupe(empreinte, y0, terrain),
-    }
+    }?;
+    j.dessus(empreinte, y0);
+    Some(j)
 }
 
 /// Passages des escaliers puis des rampes d'un bâtiment, pour l'entaille du talus ([`socle`], F5 b).
@@ -1808,12 +1842,21 @@ mod tests {
         assert_eq!(talus(&r, 99.0, 40.0, pente), talus(&r, 99.0, 40.0, pente));
     }
 
+    /// Forme `j` fermée par le dessus, comme [`socle`].
+    fn avec_dessus(j: Option<Jupe>, r: &[P2], y0: f64) -> Option<Jupe> {
+        j.map(|mut j| {
+            j.dessus(r, y0);
+            j
+        })
+    }
+
     #[test]
     fn socle_choisit_jupe_ou_talus() {
         let r = rectangle(20.0, 12.0);
         let jupe_f = Fondation::JUPE;
-        assert_eq!(socle(&r, 98.5, Some(&jupe_f), pente, &[]), jupe(&r, 98.5, pente));
-        assert_eq!(socle(&r, 98.5, None, pente, &[]), jupe(&r, 98.5, pente));
+        let j = avec_dessus(jupe(&r, 98.5, pente), &r, 98.5);
+        assert_eq!(socle(&r, 98.5, Some(&jupe_f), pente, &[]), j);
+        assert_eq!(socle(&r, 98.5, None, pente, &[]), j);
         let talus_f = Fondation {
             genre: mcf_carte::GenreFondation::Talus,
             pente_deg: Some(35.0),
@@ -1821,7 +1864,7 @@ mod tests {
         };
         assert_eq!(
             socle(&r, 98.5, Some(&talus_f), pente, &[]),
-            talus(&r, 98.5, 35.0, pente)
+            avec_dessus(talus(&r, 98.5, 35.0, pente), &r, 98.5)
         );
         // Talus sans pente : 45° par défaut.
         let defaut = Fondation {
@@ -1830,7 +1873,7 @@ mod tests {
         };
         assert_eq!(
             socle(&r, 98.5, Some(&defaut), pente, &[]),
-            talus(&r, 98.5, 45.0, pente)
+            avec_dessus(talus(&r, 98.5, 45.0, pente), &r, 98.5)
         );
     }
 
@@ -2808,7 +2851,7 @@ mod tests {
         assert_eq!(passages(None, None), Vec::new());
         assert_eq!(
             socle(&r, y0, Some(&Fondation::JUPE), pente, &p),
-            jupe(&r, y0, pente)
+            avec_dessus(jupe(&r, y0, pente), &r, y0)
         );
         let talus_f = Fondation {
             genre: mcf_carte::GenreFondation::Talus,
@@ -2817,11 +2860,64 @@ mod tests {
         };
         assert_eq!(
             socle(&r, y0, Some(&talus_f), pente, &p),
-            talus_entaille(&r, y0, 40.0, pente, &p)
+            avec_dessus(talus_entaille(&r, y0, 40.0, pente, &p), &r, y0)
         );
         assert_ne!(
             socle(&r, y0, Some(&talus_f), pente, &p),
-            talus(&r, y0, 40.0, pente)
+            avec_dessus(talus(&r, y0, 40.0, pente), &r, y0)
+        );
+    }
+
+    /// E6 point 4 (capture `texture_manquante.png`) : le dessus du socle couvre toute l'empreinte, jusqu'au bord du
+    /// béton, juste sous la dalle, face vers le haut. Empreinte concave en L : aire du dessus = aire du contour.
+    #[test]
+    fn socle_ferme_par_un_dessus_plein() {
+        let l = vec![
+            [0.0, 0.0],
+            [12.0, 0.0],
+            [12.0, 5.0],
+            [5.0, 5.0],
+            [5.0, 10.0],
+            [0.0, 10.0],
+        ];
+        let y0 = 98.5;
+        let talus_f = Fondation {
+            genre: mcf_carte::GenreFondation::Talus,
+            pente_deg: Some(45.0),
+            ..Fondation::JUPE
+        };
+        for f in [Fondation::JUPE, talus_f] {
+            let s = socle(&l, y0, Some(&f), pente, &[]).expect("socle");
+            let contour = decaler(&l, DEBORD_JUPE_M).expect("contour");
+            let attendu = polygone::aire(&contour);
+            let mut aire = 0.0;
+            let mut vus = 0;
+            for t in s.indices.as_chunks::<3>().0 {
+                let [a, b, c] = t.map(|k| s.positions[k as usize].map(f64::from));
+                let haut = (y0 - DESSUS_SOUS_DALLE_M) as f32 as f64;
+                if [a, b, c].iter().any(|p| (p[1] - haut).abs() > 1e-4) {
+                    continue;
+                }
+                vus += 1;
+                // Normale géométrique (b − a) × (c − a) : composante y positive (face vers le haut).
+                let ny = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+                assert!(ny > 0.0, "dessus à l'envers");
+                assert_eq!(s.normales[t[0] as usize], [0.0, 1.0, 0.0]);
+                aire += 0.5 * ny;
+            }
+            assert_eq!(vus, l.len() - 2, "un triangle par oreille");
+            assert!((aire - attendu).abs() < 1e-3, "aire {aire} ≠ {attendu}");
+        }
+        // Empreinte au-delà de la borne : aucun dessus, socle quand même.
+        let grand: Vec<P2> = (0..SOMMETS_DESSUS_MAX + 1)
+            .map(|k| {
+                let a = k as f64 / (SOMMETS_DESSUS_MAX + 1) as f64 * std::f64::consts::TAU;
+                [10.0 + 8.0 * a.cos(), 10.0 + 8.0 * a.sin()]
+            })
+            .collect();
+        assert_eq!(
+            socle(&grand, y0, Some(&Fondation::JUPE), pente, &[]),
+            jupe(&grand, y0, pente)
         );
     }
 }

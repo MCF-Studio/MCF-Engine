@@ -453,3 +453,16 @@ portes : elles viennent du `.glb` du modèle, lu par `mcf_monde` (`lire_portes_m
 Couloir sur pente montante (sol de rampe à 12 %, terrain final sous le sol de la rampe, murs jusqu'au relief),
 blocs refaits = calcul complet, ordre indifférent, couloir retiré quand `rampes: false`, bornes et entrées non
 finies, collisions = rendu.
+
+## E6 point 4 (2026-12-19) — dessus du socle
+
+- Défaut vu par Aroun (`I:\Aa_MCF_Studio\assets\screen-debug\texture_manquante.png`) : l'empreinte d'un bâtiment
+  modélisé est plus large que les murs du modèle (débord du toit). La jupe et le talus n'avaient que leurs côtés :
+  entre le bord du béton et le mur, on voyait le terrain. Vu de dehors, la face intérieure de la jupe est retirée
+  (face arrière), donc le socle ouvert ressemble à une tranchée : c'est le défaut « jupe et talus inversés » d'E5.
+- Correctif : `socle` ferme la jupe et le talus par un dessus plein (`Jupe::dessus`), sous tout le contour décalé de
+  `DEBORD_JUPE_M`, à `y0 − DESSUS_SOUS_DALLE_M` (2 cm : pas de scintillement avec le sol du modèle posé à `y0`).
+  Même géométrie pour le rendu du jeu, l'éditeur et les collisions (on marche sur le béton, plus sur le terrain).
+- Borne : empreinte de plus de `SOMMETS_DESSUS_MAX` (256) sommets = aucun dessus (triangulation n³ dans le pire cas).
+- Test : `socle_ferme_par_un_dessus_plein` (empreinte en L, jupe et talus : aire couverte = aire du contour, face
+  vers le haut).
