@@ -1633,8 +1633,12 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   la CI (`--workspace`) compile `rendu` par l'unification des features.
 - **Décision de Boss (2026-12-19) : 9a est commitée et poussée avec le test rouge nommé dans le message** (rouge
   sur `main` depuis `c15e099dc`, hors de 9a, correctif d'Engine en cours). **Commit : `3ffd5e584`**, poussé sur
-  `origin/fable/destruction`. Relecture d'Engine demandée sur ce commit, **pas encore reçue**. Le critère « tests
-  de `mcf_monde` verts » est donc tenu à 235 sur 236, par décision de Boss.
+  `origin/fable/destruction`. Le critère « tests de `mcf_monde` verts » est donc tenu à 235 sur 236, par décision
+  de Boss.
+- **Relecture d'Engine de `3ffd5e584` (2026-12-19) : bonne, rien à reprendre.** `glb.rs` : juste, le test couvre les
+  quatre cas. `collisions.rs` : garde **utile, à garder** (un parcours des `cols`, seulement s'il y a des panneaux
+  gardés ; elle protège un `ModeleGlb` construit hors du lecteur). `fusion.rs` : noms exacts, coût connu (un
+  maillage par pièce et par matériau, pour les objets cassables seulement). `bati.rs` : bon.
 - **Correctif de la garde par Engine** (son message du 2026-12-19, commit pas vu par Fable) : dessus du socle, `uv`
   passées en relatif, positions comptées avec la jupe, plafond de `fondations.rs` à 3. Engine tenait le PC à la
   passation de Fable (tests et clippy de `mcf_monde` avec la feature, puis éditeur et capture de nuit).
