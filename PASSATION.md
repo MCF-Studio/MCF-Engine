@@ -4,6 +4,28 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
+## 2026-12-19 (7 h 20) — EXE D'AROUN POSÉ ; C-2026-12-19-E10 étape 1 (fenêtres de nuit) À CODER (À LIRE EN PREMIER)
+
+- Exe de l'éditeur d'Aroun : commit 5a6235049, SHA-256 9A7C1FDB…EDE55C, 19/12 6 h 16 ; ancien gardé sous
+  « MCF Engine avant 5a6235049 E9-lune 2026-12-19-061646.exe ». Compte rendu envoyé à Boss.
+- Relectures de Fable : b46a53e4b OK, cce173a8a OK (avis : deux listes bornées ; Boss tranche).
+- **E10 étape 1, méthode décidée (pas encore de code)** :
+  - Inventaire des vitres (lecture seule) : `I:\cargo-cibles\essai-e10\inventaire-vitres.txt` (script `vitres.py`).
+    1 067 GLB, 101 avec un matériau de vitre (M_Glass, MI_Glass, M_Cite_Windows, verre, BANK_Vitrage…).
+    `buildings\*` : un maillage par fenêtre (18 à 154 primitives). `11_Batiments\*`, `14_Cite\*` : vitres fusionnées
+    (1 à 5 primitives). Banque : 67 grands panneaux (mur-rideau).
+  - Module `mcf_ambiance::fenetres` : `AdopterFenetres` sur la racine d'une scène (comme `AdopterLumieres`). Au
+    chargement (CPU) : maillage de vitre (nom de matériau selon le contrat) découpé en îlots connexes (sommets
+    soudés à 1 mm) → une fenêtre fusionnée n'est jamais coupée ; graine = hash de la position MONDE du centre de
+    l'îlot arrondie à 10 cm (stable, même état sur tous les clients) ; écrite dans la couleur de sommet (ou un
+    attribut). Îlot plus grand qu'un seuil (≈ 4 m) = mur-rideau → grille de cellules dans l'îlot.
+  - Rendu : `ExtendedMaterial<StandardMaterial, VitreDeNuit>` ; fragment : allumée si hash(graine) < part(heure)
+    (forte vers 21 h, faible vers 3 h, nulle le jour, suit `AllumageDeNuit`/`ReglagesAllumage`), couleur 2 700 à
+    6 500 K tirée de la graine, émissif seulement (bloom = halo). Une entité par maillage, comme avant.
+  - Contrat de nommage des vitres pour Game dans ambiance.md + liste des GLB conformes (depuis l'inventaire).
+  - Preuves : tests purs (îlots, graine stable, part selon l'heure), planche avant / après de nuit vue d'Alavak
+    (−11 157, 8 000, 900 m, tangage 18°, lacet 0 ; script `I:\cargo-cibles\essai-e9\lancer.ps1`), mesure GPU par passe.
+
 ## 2026-12-19 (7 h) — CONSIGNE EN COURS : C-2026-12-19-E10 (ville de nuit) + exe d'Aroun d'abord (À LIRE EN PREMIER)
 
 - Ordre : exe de l'éditeur d'Aroun (après le « fini » de Fable, worktree G:\MCF-Engine-exe déjà sur 5a6235049), puis
