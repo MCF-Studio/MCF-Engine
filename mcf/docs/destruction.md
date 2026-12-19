@@ -395,3 +395,16 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 | Mesuré | rien |
 | Théorique | tout le § 4 (architecture, calcul des 34,5 km/h, tailles de message), toutes les cibles du § 8 |
 | Non audité | dépôt du jeu (serveur réel, contrôleur du piéton, protocole), contenu des `.glb` de la bibliothèque, cache d'ombres de Bevy 0.20.1 |
+
+## 11. Passation (session Fable)
+
+- **État au 2026-12-19** : lot 0 commité (`6d4390da3`) et poussé sur `origin/fable/destruction`. Compte rendu et plan
+  envoyés à Boss. Aucune PR ouverte. Aucun build lancé.
+- **Prochaine action** : attendre la réponse de Boss aux 7 points du § 7. Avec son accord : étape 1 du § 4.7.
+- **Pièges** :
+  - ne jamais travailler dans `G:\MCF-Engine` (Engine y est sur `main`) ; le worktree est `G:\cargo-cibles\wt-fable` ;
+  - avant chaque build : `Get-Process cargo,rustc` seul, lire 0, puis `-j 2`, profil dev,
+    `CARGO_TARGET_DIR=I:\cargo-cibles\moteur-dev` ; disque `I:` à 3,7 Go le 19/12 (seuil 5 Go) ;
+  - `PlanDecor` est construit par le jeu : ne pas lui ajouter de champ (le jeu ne compilerait plus) ; passer par une
+    méthode par défaut du trait `Sol` ;
+  - `mcf_ambiance`, `mcf_vegetation`, l'onglet Nature et la carte d'Aroun sont les zones d'autres sessions.
