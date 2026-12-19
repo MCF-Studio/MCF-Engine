@@ -1,10 +1,28 @@
-# Passation — session MCF Engine (dernière mise à jour : 2026-12-19, main 110da58f0)
+# Passation — session MCF Engine (dernière mise à jour : 2026-12-19, main 9407c1160)
 
 > **rust-analyzer** : l'outil LSP ET un `Edit` sur un `.rs` le relancent (5,7 Go chacun, a coupé l'essai de Game et
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-## 2026-12-19 (2 h 30) — E6 FINIE, exe d'Aroun = 110da58f0 ; prochaine action : E7 (pneu), puis E4 (À LIRE EN PREMIER)
+## 2026-12-19 (3 h) — E7 FINIE ET ACCEPTÉE (9407c1160), PC rendu ; E4 EN ATTENTE de Boss (À LIRE EN PREMIER)
+
+- **E7, commit 9407c1160** (poussé, compte rendu envoyé à Boss, « PC libre » envoyé à Boss et Game) : frottement
+  statique sans état (`pneu::effort_tenu`, `part_courbe`, `reduction_combinee` ; branché à la fin de
+  `Vehicule::vitesses`). Tenue longitudinale des roues serrées arrêtées ; tenue latérale des roues arrêtées sans
+  gaz (ajout de Boss) ; borne combinée √(Fx²+Fy²) ≤ μ·sol·Fz (Boss a refusé les bornes séparées). Spec + mesures
+  brutes avant / après : fin de `mcf/docs/vehicule.md`. `EtatDynamique` inchangé.
+- **Empreinte de la scène de chocs** changée par E7 : `EMPREINTE_SCENE = 0xfaad3498460f780b`
+  (`tests/collisions.rs`, avant 0x681c4d39dcf556bc). Boss la vérifie à la prochaine CI de prod (Linux).
+- Commit à épingler pour le jeu : 9407c1160 (Game passe sa borne de 10 cm à 1 cm).
+- **Décision de Boss** : en boîte auto, la pédale de frein à l'arrêt passe en marche arrière. C'est voulu (comme
+  GTA) : ne rien changer. Dans un essai d'arrêt : relâcher la pédale sous 1 km/h ou tenir par l'aide de maintien.
+- Clippy du dépôt : `f32::hypot` interdit, `ops::hypot` (déterminisme libm).
+- Build : 21 min 37 s à -j 2 (cible moteur-dev recompilée), 3,68 Go libres au plus bas.
+- **E4 EN ATTENTE** (Boss) : un autre agent va peut-être travailler sur l'éclairage de nuit (`mcf_ambiance`), zone
+  d'E4. Ne pas commencer E4 avant le message de Boss. Prochaine action = celle que Boss donne. Contenu d'E4 pour
+  mémoire : bloc « 2026-12-18 (17 h 45) ».
+
+## 2026-12-19 (2 h 30) — E6 FINIE, exe d'Aroun = 110da58f0 ; E7 (pneu) suivait
 
 - **Exe d'Aroun** = 110da58f0 (release -j 4, remote), SHA-256 `4AD8359E…6200B38`, ancien gardé (`MCF Engine avant
   110da58f0 E6 2026-12-19-021429.exe`). Commit à épingler pour le jeu donné à Boss : 110da58f0. Signal « PC libre »
