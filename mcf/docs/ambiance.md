@@ -719,4 +719,27 @@ lancement neuf à 0 h 54, trois refaits dans le journal, mini-carte correcte (`e
 - **Rendu** : sphère unité (ico 3) mise à l'échelle (rayon, hauteur, rayon), force dans `MeshTag`, un seul
   matériau partagé (uniforme réécrit quand l'allumage bouge de 0,005). Fragment : corde du rayon de vue dans
   l'ellipsoïde, 8 échantillons d'une densité nulle au bord et au ras du sol ; effacée sous 0,75 × rayon de la
-  caméra (pleine à 1,5 × rayon). Essai : `MCF_LUEUR=0` (avant), `MCF_LUEUR_ECLAT` (défaut 0,4).
+  caméra (pleine à 1,6 × rayon). Essai : `MCF_LUEUR=0` (avant), `MCF_LUEUR_ECLAT` (défaut 1,2).
+- **Faces avant, pas arrière** (1er essai refusé) : une face arrière est cachée par le sol opaque mais pas par l'eau
+  (qui n'écrit pas la profondeur) → bord dur de la lueur sur la ligne de côte. Faces avant : corde de l'entrée (le
+  fragment) à la sortie, coupée au sol (y = 0 local) ; effacée sous 1 rayon (la caméra n'est jamais dedans).
+
+**Essai à l'écran (2026-12-19, éditeur dev, RTX 3060 Ti, 21 h, jour 81)** : la carte n'a que 76 bâtiments, tous à
+Alavak → **une seule zone** (entités maillées 17 698 → 17 699). Captures `I:\cargo-cibles\essai-e10\l*-*.png`,
+planche `essai-e10\planche-e10-lueur.png`.
+
+- Horizon (cible (−11 400, 8 000), 2,5 km, tangage 3°) : éclat 0,4 = voile à peine visible ; **1,2 = dôme orangé
+  doux au-dessus de la ville, sur l'horizon et le bas du ciel, sans bord** → défaut 1,2.
+- Vue d'Alavak (900 m, tangage 18°) à 1,2 : voile orangé sur la ville, plus visible sur l'eau sombre ; sa limite
+  gauche suit un peu la côte (contraste eau sombre / sable), bien plus douce qu'au 1er essai. À juger par Boss.
+- GPU, vue d'Alavak, 3 relevés :
+
+  | 21 h | GPU total | `main_opaque_pass_3d` | `main_transparent_pass_3d` |
+  |---|---|---|---|
+  | avant (`MCF_LUEUR=0`) | 7,41 / 7,57 / 7,54 ms | 4,24 / 4,39 / 4,41 ms | 0,09 / 0,09 / 0,09 ms |
+  | après (éclat 0,4) | 7,45 / 7,63 / 7,34 ms | 4,36 / 4,45 / 4,25 ms | 0,11 / 0,11 / 0,11 ms |
+  | après (éclat 1,2) | 7,59 / 7,54 / 7,70 ms | 4,41 / 4,37 / 4,41 ms | 0,11 / 0,11 / 0,11 ms |
+
+  Coût de la lueur : **+0,02 ms** sur la passe transparente (une zone, en partie à l'écran) ; total dans le bruit
+  (± 0,2 ms). Objectif < 0,1 ms tenu pour cette vue. Non mesuré : ville dense (plusieurs dizaines de zones à
+  l'écran ; la carte n'en a pas encore), jeu (`McfLueurPlugin` compilé, pas essayé à l'écran), build release.

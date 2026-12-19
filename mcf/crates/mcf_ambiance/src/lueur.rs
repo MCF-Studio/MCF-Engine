@@ -216,7 +216,8 @@ mod rendu {
     impl Default for ReglagesLueur {
         fn default() -> Self {
             Self {
-                eclat: 0.4,
+                // Essai du 2026-12-19 (vue d'Alavak) : 0,4 à peine visible sur l'horizon, 1,2 dôme net et doux.
+                eclat: 1.2,
                 dessinees_max: DESSINEES_MAX,
                 pas_allumage: 0.005,
                 pas_camera_m: 50.0,
@@ -259,7 +260,7 @@ mod rendu {
         couleur: Vec4,
     }
 
-    /// Matériau de la lueur (shader `lueur.wesl`) : additif, non éclairé, faces arrière, sans écriture de
+    /// Matériau de la lueur (shader `lueur.wesl`) : additif, non éclairé, faces avant, sans écriture de
     /// profondeur.
     #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
     pub struct MateriauLueur {
@@ -300,8 +301,9 @@ mod rendu {
                     .0
                     .get_layout(&[Mesh::ATTRIBUTE_POSITION.at_shader_location(0)])?,
             ];
-            // Faces arrière : la zone reste visible quand la caméra est dedans (le shader l'efface alors).
-            descriptor.primitive.cull_mode = Some(Face::Front);
+            // Faces avant : une face arrière est cachée par le sol opaque mais pas par l'eau (bord dur sur la côte,
+            // essai du 2026-12-19). La caméra n'est jamais dedans : le shader efface la zone sous un rayon.
+            descriptor.primitive.cull_mode = Some(Face::Back);
             if let Some(profondeur) = descriptor.depth_stencil.as_mut() {
                 profondeur.depth_write_enabled = Some(false);
             }
