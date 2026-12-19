@@ -492,10 +492,16 @@ Zones actives, 2 ombres, option `--carte-ombre` de l'essai. `auxiliary_views` = 
 
   Luminance −42 %. Le voile gris uniforme disparaît. Le reste est la lumière des lampes : B / R monte, donc la
   teinte bleue vient des lampes du GLB (correction de Game, 4 500 K), pas de l'ambiante.
-- Limite de l'essai, non expliquée : dans ces deux captures, les textures des murs ne sont pas chargées (couleur
-  unie). Une capture à 600 images (facteur 1) avait ses textures. Les deux mesures du tableau sont dans le même état,
-  donc comparables entre elles, mais pas avec une vue texturée. Défaut à part, non corrigé ici (chargement des
-  textures de l'essai).
+- Remarque corrigée par C-2026-12-19-E8 : aucune perte de textures au fil du temps. Les captures des coffres à
+  600, 1 200, 1 800 et 3 000 images (`I:\cargo-cibles\essai-e4\e8\coffres-<n>.png`) sont identiques à l'octet près
+  (md5 `3ea1dc89…`), et identiques à `e5d-coffres-amb1.png` et à `e5a-coffres-zones.png` (600 images). Seule autre
+  sortie : `c-600-a.png` = `e5b-coffres-1024.png`, qui diffère d'un seul pixel, d'une valeur de 1. Le journal
+  `journal_textures` (`essai_banque`) donne à chaque seconde, de 1 à 21 s : 12 matériaux à texture de couleur,
+  12 chargées, 0 en attente, 0 en échec, 42 images. Explication probable de la vue unie : 16 des 28 matériaux du GLB
+  n'ont pas de texture, seulement une couleur (`M_BankLimestone`, `M_BankPorcelain`, `M_BankNickel`,
+  `M_BankSerpentine`…). Sous −6 m, ils portent 65 % des sommets (Nickel 37 180, Brass 12 432, Gold 9 488,
+  Limestone 5 152…). Non prouvé : le matériau de chaque mur visible dans la capture. La remarque « une capture à
+  600 images avait ses textures » était fausse.
 
 #### E5 (e) : zones voisines
 

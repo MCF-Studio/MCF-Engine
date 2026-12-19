@@ -4,11 +4,15 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-## 2026-12-19 (5 h 50) — CONSIGNE EN COURS : C-2026-12-19-E8 (textures perdues après un long essai) (À LIRE EN PREMIER)
+## 2026-12-19 (6 h) — C-2026-12-19-E8 FAIT : aucune perte de textures, compte rendu envoyé à Boss (À LIRE EN PREMIER)
 
-- Tâche de Boss : reproduire dans `essai_banque` (captures à 600, 1 200, 1 800, 3 000 images), trouver la cause,
-  corriger ou prouver que c'est un artefact de capture. Critère : cause + preuve, correctif + capture à 3 000 images.
-- Début : `journal_textures` ajouté dans `mcf/crates/mcf_ambiance/examples/essai_banque.rs` (non commité).
+- Captures des coffres à 600 / 1 200 / 1 800 / 3 000 images identiques à l'octet près, et identiques à la capture
+  E5 (d) « 1 800 images sans textures ». Journal : 12/12 textures de couleur chargées de 1 à 21 s. Vue unie =
+  matériaux sans texture du GLB (16 sur 28). Preuves : `mcf/docs/ambiance.md`, fin de E5 (d) ; `I:\cargo-cibles\essai-e4\e8\`.
+- Non commité : `journal_textures` dans `essai_banque.rs` (fmt OK, build sans avertissement, clippy pas lancé :
+  Fable avait la cible). Faire clippy -p mcf_ambiance au prochain créneau, puis commiter.
+- Fable : relire son prochain commit (`budgets` réutilisé, `Sol::impulsion_max_vehicule_ns`).
+- Prochaine action : attendre la consigne suivante de Boss.
 
 ## 2026-12-19 (5 h 40) — E5 d/e/f FAITS (0b039de75), relecture de Fable 4fec30f33 = OK (À LIRE EN PREMIER)
 
