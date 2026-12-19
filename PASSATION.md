@@ -11,7 +11,12 @@
   de l'eau midi / crépuscule / minuit, avant et après. (2) Lune selon la date (phase, déclinaison, lever), latitude
   de la carte ; test à 4 dates (solstices, équinoxes) contre une table de référence, 2° max. Étape 0 : historique
   depuis le 18/12, déjà corrigé ? Critère : tests, mesures avant / après, captures de nuit (eau, lune en été), commit.
-- Aussi : clippy puis commit de `journal_textures` au premier créneau.
+- Étape 0 : capture d'Aroun 18/12 14 h 59, correctif de l'eau c9d956040 à 17 h 04 (écume × part du ciel, reflet
+  ambiant 0,08 la nuit) : la capture montre l'état d'avant. Exe d'Aroun actuel (110da58f0, 19/12 2 h 14) = avec le
+  correctif ; « MCF Engine avant 88905abdd E5 …exe » (18/12 10 h 53) = sans. Mesure avant / après avec ces 2 exes.
+- (2) Lune FAITE : 0458354cc (lune du vrai ciel, `annee_reelle` 2026, 0,044° contre Horizons). Reste : capture de
+  la lune en été dans un éditeur construit avec 0458354cc (build de l'éditeur à demander, jamais avec Fable).
+- journal_textures commité dans 0458354cc.
 
 ## 2026-12-19 (6 h) — C-2026-12-19-E8 FAIT : aucune perte de textures, compte rendu envoyé à Boss (À LIRE EN PREMIER)
 
