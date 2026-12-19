@@ -415,8 +415,19 @@ les points 3, 5 et 6 :
   qui n'a pas bougé a la pose de l'objet. Le rendu applique « pose × placement⁻¹ » au nœud `MORCEAU_<n>`. Pas besoin
   de l'origine du nœud. Un corps se reconstruit depuis (pose, définition, échelle) : reprise après un redémarrage.
 - **Budget (Q-E12)** : 1 024 corps éveillés pour le serveur, 64 par auteur de choc (identifiant du véhicule).
-  Au-delà : la nouvelle pièce est `Retire` (elle part), comptée. Un corps éveillé plus de 20 s : endormi sur place
-  s'il a un appui, sinon `Retire`. Valeur non finie ou corps sous le monde : `Retire`. Jamais de corps figé en l'air.
+  **Décision de Boss (2026-12-19), elle corrige le premier plan** : une pièce n'est **jamais supprimée** par le
+  budget (une pièce qui disparaît sous les yeux d'un joueur est un défaut visible). Au-delà du budget, le corps
+  éveillé **le plus ancien** (à égalité : le plus loin des joueurs) est **endormi sur place** ; il devient un
+  obstacle comme une pièce au repos, et la nouvelle pièce prend sa place. Une pièce part seulement par `remettre()`.
+  Test demandé : budget à 2, 3 ruptures, aucune pièce perdue, un corps endormi.
+  - Conséquence pour `corps.apres_pas` : il reçoit les positions des joueurs (liste donnée par l'appelant ; vide =
+    l'ancienneté seule décide, puis l'ordre `(Id, numéro)`).
+  - **Questions posées à Boss, sans réponse le 19/12 à 06 h 30** : (1) un corps endormi « sur place » peut être en
+    l'air, contre la règle « jamais figé en l'air » du point 5 ; proposition : choisir d'abord le plus ancien corps
+    qui a un appui. (2) Corps de valeur non finie, corps tombé sous le monde, corps éveillé plus de 20 s sans
+    appui : le premier plan disait `Retire` ; proposition : endormi à sa dernière pose valide avec appui (gardée
+    par corps ; à défaut, sa pose de naissance), compté. Sans réponse de Boss : coder ces deux propositions et les
+    marquer « à confirmer » dans le compte rendu de l'étape 6.
 - **Morceau endormi = obstacle des véhicules (Q-E15).** L'enveloppe du `Sol` donne le plan de sa boîte, avec un
   maximum fini : masse × 4 m/s. **Identifiant du plan** : mélange (bijection de SplitMix64) de l'`Id` de l'objet et
   du numéro de la pièce ; le même sur le serveur et sur le client, sans table de numéros. Une collision avec un autre
@@ -429,7 +440,8 @@ les points 3, 5 et 6 :
 - **Limites acceptées au lot 1** : pas de contact entre deux morceaux ; un morceau éveillé ne touche pas les
   véhicules ; les morceaux ne cassent pas d'autres objets.
 - **Preuves** (§ 4.7) : 600 pas deux fois = véhicule, table, corps et publications identiques au bit près ; aucun
-  corps éveillé au repos, pièce endormie posée sur le sol ; budget dépassé = pièce retirée ; morceau endormi poussé
+  corps éveillé au repos, pièce endormie posée sur le sol ; budget à 2 et 3 ruptures = aucune pièce perdue, un corps
+  endormi par le budget (décision de Boss) ; morceau endormi poussé
   par une seconde voiture (elle ne s'arrête pas net, la pièce se réveille puis se rendort) ; pas de double collider ;
   10 000 objets intacts = 0 corps, 0 ligne.
 
@@ -711,6 +723,11 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   --all-targets -j 1 -- -D warnings` sans avertissement. **Relecture d'Engine : OK. Confirmé par Boss** : deux listes
   bornées de 8 chocs (cédés, touchés), chacune avec son compteur. Remarque d'Engine, non bloquante, à faire avec le
   premier build de l'étape 6 : renommer `DECOR_CEDE_MAX` en `DECOR_CHOCS_MAX` (la constante sert aux deux listes).
+- **Retour de Boss sur le plan de l'étape 6 (2026-12-19)** : A, B et la preuve « sans rendu » acceptés. Plan validé
+  (identifiant SplitMix64, maximum = masse × 4 m/s, 64 corps par véhicule auteur, pose du repère du modèle), avec
+  **une correction** : le budget ne supprime jamais une pièce, il endort le corps éveillé le plus ancien (§ 4.3,
+  « Budget »). Deux questions de suite sont posées à Boss (même paragraphe). Boss a vidé
+  `moteur-dev\debug\incremental` : `I:` à 20,8 Go, première passe plus lente pour les crates `mcf_*`.
 - **Outil de build** (hors git) : `G:\cargo-cibles\garde-fable.ps1 -Nom <nom> -Arguments "<arguments de cargo>"`.
   Il refuse si `cargo` ou `rustc` tourne ou sous 5 Go disponibles, lance `cargo` dans `mcf/` avec la cible
   `moteur-dev`, arrête par PID si « Compiling bevy » ou « Dirty bevy » paraît ou sous 3 Go, puis donne le résumé.
