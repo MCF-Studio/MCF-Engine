@@ -321,6 +321,26 @@ Ordre fixé par Boss : étape 2 → vitrine de la place d'Alavak → étape 3.
     / `ville` l'utilisent ; `ny` non (rues éclairées). Limite : les particules ne reçoivent pas ce plancher.
     Reste : planche des 8 heures (`ny --heure 5`, 7, 10, 13, 18, 19.5, 21, 0) et coût GPU au créneau de Boss.
 
+#### C-2026-12-19-E9 (1) : l'eau la nuit (retour d'Aroun du 2026-12-18, capture `water_night.png`)
+
+- Étape 0 : la capture d'Aroun (18/12, 14 h 59) est antérieure au correctif c9d956040 (18/12, 17 h 04 : écume ×
+  part du ciel de jour, reflet ambiant 0,08 la nuit, `mcf_meteo::lumiere_ciel`). Preuve avec deux exes de
+  l'éditeur : « avant » = `MCF Engine avant 88905abdd E5 …exe` (18/12, 10 h 53), « après » = `MCF Engine.exe`
+  (110da58f0, 19/12, 2 h 14). Carte du jeu en lecture seule, 22 mars (jour 81, comme la capture d'Aroun), vue 3D
+  cible (−11 157, 8 000), 900 m, tangage 18°, lacet 0. Captures : `I:\cargo-cibles\essai-e9\{avant,apres}-*.png`.
+- Mesure : luminance relative moyenne (sRGB → linéaire, Rec. 709) de l'image capturée, deux zones fixes de l'image
+  768 × 713 : « large » (60, 130)-(640, 190), « baie » (10, 290)-(170, 400) (`mesurer.py`, même dossier).
+
+  | Heure | Large avant | Large après | Baie avant | Baie après |
+  |---|---|---|---|---|
+  | 12 h | 0,1203 | 0,1195 | 0,0281 | 0,0282 |
+  | 18 h 25 (crépuscule, coucher 18 h 01) | 0,1187 | 0,1127 | 0,1538 | 0,0256 |
+  | 0 h 54 (lune de fiction à +3°, dernier quartier, 52 %) | 0,0534 | 0,0010 | 0,4419 | 0,0001 |
+
+  Le jour ne change pas. Avant : au crépuscule et la nuit, la baie est un champ de points blancs (écume à sa
+  luminance de jour) et le large reflète l'ambiante « nuit lisible » (bleu-gris). Après : l'eau reflète le ciel
+  (rose au crépuscule, noir la nuit sans lune haute). Elle est plus sombre que le sol, éclairé par l'ambiante.
+
 #### C-2026-12-19-E9 (2) : lune du vrai ciel (retour d'Aroun du 2026-12-18 : pas de lune en été)
 
 - Cause : la lune de fiction a une phase fixée par le seul jour du monde (phase 0 au jour 0), et le curseur
