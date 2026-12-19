@@ -10,7 +10,8 @@
 //! - `--mode avant` : comme le jeu au moment de l'essai G2 : exposition fixe EV100 13,8, lampes du glTF sans ombre.
 //! - `--mode apres` : [`ExpositionAdaptative`] (dehors 13,8, bornes 8 à 14, transition 1,5 s) avec deux
 //!   [`ZoneExposition`] (rez-de-chaussée EV100 11, sous-sols EV100 9,5) et [`AdopterLumieres`] sur la banque : ombre
-//!   pour les `--ombres` lampes les plus proches de la caméra (2 par défaut).
+//!   pour les `--ombres` lampes les plus proches de la caméra (2 par défaut), et une [`ZoneLumieres`] par niveau
+//!   (les lampes d'un autre niveau que la caméra sont éteintes : plus de lumière à travers les dalles).
 //! - `--vue dehors|hall|coffres` : pose de la caméra ; `--pose px,py,pz,vx,vy,vz` : pose libre.
 //! - `--entree` : la caméra entre de la rue dans le hall en 8 s (transition de l'exposition visible).
 //! - `--ev <ev100>` : exposition fixe (les deux modes), pour comparer.
@@ -18,6 +19,7 @@
 //!   `batiments/banque_centrale/jeu/banque_centrale_tolosa.glb` (LOD0, textures KTX2).
 //! - Fenêtre : `--largeur`, `--hauteur` (1600 × 900), `--position x,y` (`-4000,0` : hors écran).
 //! - Capture : `MCF_CAPTURE=<chemin.png>` après `MCF_IMAGES` images (600 par défaut), puis fermeture.
+//! - `--lampes` : à 5 s, liste chaque point lumineux (position monde, intensité, zone de lumière).
 //! - `--mesure` (`--duree`, 20 s) : caméra fixe, temps par image et temps GPU par passe (`passes.csv`) dans
 //!   `mcf/bench/results/<date>_banque_<vue>_<mode>/`.
 //!
@@ -34,7 +36,7 @@ use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::window::{PresentMode, WindowResolution};
 use mcf_ambiance::McfAmbiancePlugin;
 use mcf_ambiance::exposition::{EtatExposition, ExpositionAdaptative, ZoneExposition};
-use mcf_ambiance::lumieres::{AdopterLumieres, BudgetOmbres, OMBRES_MAX};
+use mcf_ambiance::lumieres::{AdopterLumieres, BudgetOmbres, EtatZoneLumiere, OMBRES_MAX, ZoneLumieres};
 use mcf_bench::{BenchCamera, BenchPlugin, BenchSettings, CameraKey, CameraPath};
 
 const GLB: &str = "batiments/banque_centrale/jeu/banque_centrale_tolosa.glb";
@@ -65,6 +67,7 @@ struct Args {
     hauteur: u32,
     position: Option<IVec2>,
     mesure: bool,
+    lampes: bool,
     duree: f32,
 }
 
@@ -82,6 +85,7 @@ impl Args {
             hauteur: 900,
             position: None,
             mesure: false,
+            lampes: false,
             duree: 20.0,
         };
         let mut it = std::env::args().skip(1);
@@ -134,6 +138,7 @@ impl Args {
                     a.position = Some(IVec2::new(p[0] as i32, p[1] as i32));
                 }
                 "--mesure" => a.mesure = true,
+                "--lampes" => a.lampes = true,
                 "--duree" => a.duree = nombres(&valeur()?, 1)?[0].clamp(2.0, 600.0),
                 autre => {
                     return Err(format!(
@@ -224,7 +229,7 @@ fn main() -> AppExit {
     }
     app.insert_resource(args)
         .add_systems(Startup, (scene, camera))
-        .add_systems(Update, (capture, journal));
+        .add_systems(Update, (capture, journal, lister_lampes));
     app.run()
 }
 
@@ -255,6 +260,27 @@ fn scene(
                 ZoneExposition {
                     fondu_m: 1.5,
                     ..ZoneExposition::new((max - min) * 0.5, ev100)
+                },
+                Transform::from_translation((min + max) * 0.5),
+            ));
+        }
+        // Une zone de lumières par niveau (C-2026-12-19-E5, a) : les lampes d'un niveau n'éclairent plus à travers
+        // les dalles. Limites 0,3 m sous chaque sol ; lampes du GLB à −8,6 / −7,7 (sous-sol 2), −2,6 / −1,7
+        // (sous-sol 1), 3,4 / 4,9 (rez), 10,4 / 11,9 m (étage).
+        let niveaux = [
+            ("lumières sous-sol 2", EMPRISE_MIN.y, -6.3, false),
+            ("lumières sous-sol 1", -6.3, -0.3, false),
+            ("lumières rez", -0.3, 6.7, true),
+            ("lumières étage", 6.7, EMPRISE_MAX.y, true),
+        ];
+        for (nom, bas, haut, visible_dehors) in niveaux {
+            let min = Vec3::new(EMPRISE_MIN.x, bas, EMPRISE_MIN.z);
+            let max = Vec3::new(EMPRISE_MAX.x, haut, EMPRISE_MAX.z);
+            commandes.spawn((
+                Name::new(nom),
+                ZoneLumieres {
+                    visible_dehors,
+                    ..ZoneLumieres::new((max - min) * 0.5)
                 },
                 Transform::from_translation((min + max) * 0.5),
             ));
@@ -396,11 +422,13 @@ fn journal(
         return;
     }
     *derniere = s;
+    let allumees = points.iter().filter(|p| p.intensity > 0.0).count()
+        + spots.iter().filter(|p| p.intensity > 0.0).count();
     let ombres = points.iter().filter(|p| p.shadow_maps_enabled).count()
         + spots.iter().filter(|p| p.shadow_maps_enabled).count();
     for (t, e, etat) in &cameras {
         info!(
-            "t={s} s caméra=({:.1}, {:.1}, {:.1}) ev100={:.2} cible={} lampes={} (point {}, spot {}) avec ombre={ombres}",
+            "t={s} s caméra=({:.1}, {:.1}, {:.1}) ev100={:.2} cible={} lampes={} (point {}, spot {}) allumées={allumees} avec ombre={ombres}",
             t.translation.x,
             t.translation.y,
             t.translation.z,
@@ -409,6 +437,32 @@ fn journal(
             points.iter().count() + spots.iter().count(),
             points.iter().count(),
             spots.iter().count(),
+        );
+    }
+}
+
+/// `--lampes` : à 5 s, une ligne par point lumineux (position monde, intensité, zone de lumière), triée par hauteur.
+fn lister_lampes(
+    temps: Res<Time>,
+    args: Res<Args>,
+    mut fait: Local<bool>,
+    points: Query<(&PointLight, &GlobalTransform, Option<&EtatZoneLumiere>)>,
+    noms: Query<&Name>,
+) {
+    if !args.lampes || *fait || temps.elapsed_secs() < 5.0 {
+        return;
+    }
+    *fait = true;
+    let mut lignes: Vec<_> = points.iter().collect();
+    lignes.sort_by(|a, b| a.1.translation().y.total_cmp(&b.1.translation().y));
+    for (p, g, z) in lignes {
+        let t = g.translation();
+        let zone = z.and_then(|z| z.zone).map_or("aucune".to_owned(), |e| {
+            noms.get(e).map_or(format!("{e}"), |n| n.to_string())
+        });
+        info!(
+            "lampe ({:.2}, {:.2}, {:.2}) intensité={:.0} zone={zone}",
+            t.x, t.y, t.z, p.intensity
         );
     }
 }

@@ -415,3 +415,30 @@ chauffe, fenêtre hors écran. 81 points lumineux dans la scène. Captures (hors
 - Coffres après : la lumière visible est surtout l'ambiante bleue du ciel, pas les lampes. Les ombres des lampes ne
   sont pas visibles sur la capture. La lumière des lampes sans ombre traverse encore les dalles (reste E5).
 - Avertissement Bevy au démarrage : la liste de clustering passe de 1 024 à 2 048 tranches (81 lampes).
+
+#### E5 (a) : la lumière ne traverse plus les dalles (C-2026-12-19-E5)
+
+- Cause : un point lumineux de Bevy sans ombre éclaire tous les maillages à sa portée. `RenderLayers` filtre la vue
+  et les ombres, pas les maillages éclairés. Les 81 lampes du GLB de la banque n'ont pas de portée (`range` absent =
+  infinie).
+- Mesure : `mcf_ambiance::lumieres::ZoneLumieres` (boîte orientée, priorité, `visible_dehors`). Une `LumiereLocale`
+  dans une zone éclaire seulement si la caméra est dans la même zone. Caméra dehors : seulement les zones
+  `visible_dehors`. Lumière hors zone : toujours. Fondu `FONDU_ZONE_S` = 0,4 s. Une lampe à 0 est cachée (hors des
+  grappes). La zone d'une lampe est recalculée seulement quand la lampe ou une zone bouge.
+- Essai : une zone par niveau (sous-sol 2, sous-sol 1, rez, étage ; limites 0,3 m sous chaque sol). Option
+  `--lampes` : liste des lampes, position, intensité, zone. Toutes les 81 lampes ont la bonne zone (29 / 23 / 18 / 11).
+  Allumées : hall 17 (la 18e = `SOCK_LUMIERE_Secours6`, intensité 0 dans le GLB), coffres 23, dehors 27.
+- Mesures (mêmes conditions, 2 ombres) :
+
+| Vue | GPU total (ms) | `main_opaque` | ombres | FPS moyen | FPS 1 % bas |
+|---|---|---|---|---|---|
+| hall, sans zones | 10,87 | 8,22 | 1,96 | 77,6 | 58,0 |
+| hall, zones | 4,33 | 2,12 | 1,71 | 141,1 | 110,5 |
+| coffres, sans zones | 7,66 | 5,14 | 1,88 | 103,2 | 74,6 |
+| coffres, zones | 4,19 | 2,13 | 1,57 | 146,2 | 107,3 |
+
+- À l'écran (`I:\cargo-cibles\essai-e4\captures\e5a-*-zones.png`) : le hall perd la teinte bleue des autres
+  niveaux. Plus d'avertissement de redimensionnement des grappes.
+- **Reste** : la salle des coffres reste bleue. Cette lumière est l'ambiante du ciel (exposition 9,5), pas une lampe.
+  Proposition : ambiante réduite dans une zone fermée (sonde de lumière ou facteur par zone). Limite des zones : vue
+  d'une zone vers une autre (escalier, porte), les lampes de l'autre zone sont éteintes.
