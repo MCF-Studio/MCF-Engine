@@ -442,3 +442,31 @@ chauffe, fenêtre hors écran. 81 points lumineux dans la scène. Captures (hors
 - **Reste** : la salle des coffres reste bleue. Cette lumière est l'ambiante du ciel (exposition 9,5), pas une lampe.
   Proposition : ambiante réduite dans une zone fermée (sonde de lumière ou facteur par zone). Limite des zones : vue
   d'une zone vers une autre (escalier, porte), les lampes de l'autre zone sont éteintes.
+
+#### E5 (b) : carte d'ombre des points lumineux, 1024 contre 512
+
+Zones actives, 2 ombres, option `--carte-ombre` de l'essai. `auxiliary_views` = ombres des points lumineux.
+
+| Vue | Carte | Ombres moyen (ms) | Ombres p99 | GPU total | FPS moyen |
+|---|---|---|---|---|---|
+| hall | 1024 | 1,72 | 2,22 | 4,64 | 133,9 |
+| hall | 512 | 1,55 | 2,06 | 4,62 | 132,3 |
+| coffres | 1024 | 1,57 | 2,07 | 4,20 | 144,8 |
+| coffres | 512 | 1,45 | 1,95 | 4,08 | 146,5 |
+
+- Gain de 512 : 0,12 à 0,16 ms seulement. Le coût d'une ombre vient du nombre d'objets dessinés dans les 6 faces,
+  pas de la taille de la carte.
+- Captures `e5b-{hall,coffres}-{1024,512}.png` : écart presque nul (hall : 413 pixels, 0,03 %, écart max 12/255 ;
+  coffres : aucun pixel au-dessus de 8/255). Ces vues montrent peu d'ombres de lampes : la qualité n'est pas jugée
+  sur une ombre nette.
+- Conclusion : garder 1024 (défaut de Bevy). Pour baisser le coût des ombres : moins d'objets par face (portée des
+  lampes, objets sans ombre), pas une carte plus petite.
+
+#### E5 (c) : blocage à 60,0 FPS dans le hall
+
+- Mesure d'origine (hall, sans zones, 4 ombres) : 1 200 images en 20 s, temps d'image centrés sur 16,7 ms (cadence
+  60 Hz), alors que le GPU prend 11,1 ms. `focus` = 0, `masquee` = 0.
+- Refaite deux fois avec les mêmes réglages (`--sans-zones --ombres 4`) : 83,5 et 74,2 FPS, pas de cadence à 60 Hz.
+- Cause : non trouvée. Hypothèse non prouvée : cadence imposée à cet instant par l'extérieur (compositeur Windows,
+  autre programme sur le GPU). Le blocage n'est pas dans le code de l'essai (`PresentMode::AutoNoVsync` en mesure).
+  Avec les zones : 141 FPS, plus de blocage.

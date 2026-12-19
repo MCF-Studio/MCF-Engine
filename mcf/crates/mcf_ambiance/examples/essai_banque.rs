@@ -19,6 +19,8 @@
 //!   `batiments/banque_centrale/jeu/banque_centrale_tolosa.glb` (LOD0, textures KTX2).
 //! - Fenêtre : `--largeur`, `--hauteur` (1600 × 900), `--position x,y` (`-4000,0` : hors écran).
 //! - Capture : `MCF_CAPTURE=<chemin.png>` après `MCF_IMAGES` images (600 par défaut), puis fermeture.
+//! - `--sans-zones` : mode après sans les zones de lumière par niveau (comparaison).
+//! - `--carte-ombre <taille>` : taille d'une face de la carte d'ombre des points lumineux (1024 par défaut, Bevy).
 //! - `--lampes` : à 5 s, liste chaque point lumineux (position monde, intensité, zone de lumière).
 //! - `--mesure` (`--duree`, 20 s) : caméra fixe, temps par image et temps GPU par passe (`passes.csv`) dans
 //!   `mcf/bench/results/<date>_banque_<vue>_<mode>/`.
@@ -29,7 +31,7 @@
 use bevy::asset::AssetPlugin;
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::light::{CascadeShadowConfigBuilder, light_consts};
+use bevy::light::{CascadeShadowConfigBuilder, PointLightShadowMap, light_consts};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -68,6 +70,8 @@ struct Args {
     position: Option<IVec2>,
     mesure: bool,
     lampes: bool,
+    sans_zones: bool,
+    carte_ombre: usize,
     duree: f32,
 }
 
@@ -86,6 +90,8 @@ impl Args {
             position: None,
             mesure: false,
             lampes: false,
+            sans_zones: false,
+            carte_ombre: 1024,
             duree: 20.0,
         };
         let mut it = std::env::args().skip(1);
@@ -139,6 +145,10 @@ impl Args {
                 }
                 "--mesure" => a.mesure = true,
                 "--lampes" => a.lampes = true,
+                "--sans-zones" => a.sans_zones = true,
+                "--carte-ombre" => {
+                    a.carte_ombre = nombres(&valeur()?, 1)?[0].clamp(64.0, 4096.0) as usize;
+                }
                 "--duree" => a.duree = nombres(&valeur()?, 1)?[0].clamp(2.0, 600.0),
                 autre => {
                     return Err(format!(
@@ -209,6 +219,9 @@ fn main() -> AppExit {
             }),
     )
     .add_plugins(McfAmbiancePlugin)
+    .insert_resource(PointLightShadowMap {
+        size: args.carte_ombre,
+    })
     .insert_resource(BudgetOmbres {
         max: args.ombres,
         ..default()
@@ -219,6 +232,8 @@ fn main() -> AppExit {
             .note("vue", args.nom_vue())
             .note("mode", args.nom_mode())
             .note("ombres", args.ombres)
+            .note("carte_ombre", args.carte_ombre)
+            .note("zones_lumieres", !args.sans_zones)
             .note("resolution", format!("{}x{}", args.largeur, args.hauteur));
         if let Some(ev) = args.ev100 {
             reglages = reglages.note("ev100_fixe", ev);
@@ -267,13 +282,17 @@ fn scene(
         // Une zone de lumières par niveau (C-2026-12-19-E5, a) : les lampes d'un niveau n'éclairent plus à travers
         // les dalles. Limites 0,3 m sous chaque sol ; lampes du GLB à −8,6 / −7,7 (sous-sol 2), −2,6 / −1,7
         // (sous-sol 1), 3,4 / 4,9 (rez), 10,4 / 11,9 m (étage).
-        let niveaux = [
-            ("lumières sous-sol 2", EMPRISE_MIN.y, -6.3, false),
-            ("lumières sous-sol 1", -6.3, -0.3, false),
-            ("lumières rez", -0.3, 6.7, true),
-            ("lumières étage", 6.7, EMPRISE_MAX.y, true),
-        ];
-        for (nom, bas, haut, visible_dehors) in niveaux {
+        let niveaux = if args.sans_zones {
+            &[][..]
+        } else {
+            &[
+                ("lumières sous-sol 2", EMPRISE_MIN.y, -6.3, false),
+                ("lumières sous-sol 1", -6.3, -0.3, false),
+                ("lumières rez", -0.3, 6.7, true),
+                ("lumières étage", 6.7, EMPRISE_MAX.y, true),
+            ][..]
+        };
+        for &(nom, bas, haut, visible_dehors) in niveaux {
             let min = Vec3::new(EMPRISE_MIN.x, bas, EMPRISE_MIN.z);
             let max = Vec3::new(EMPRISE_MAX.x, haut, EMPRISE_MAX.z);
             commandes.spawn((
