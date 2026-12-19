@@ -1274,8 +1274,20 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   maillage visuel ; (2) épaisseur nulle portée à 0,02 m au lieu d'un refus ; (3) avis de refus hors de `ModeleGlb`
   (`Monde::panneaux_refuses()`) ; (4) octet de génération par pose pour les noms courts (§ 4.5, « Limite qui
   reste »). **À relire par Engine** : le commit 8a. **À faire par Game** : § 4.4, fin des précisions.
-- **Prochaine action** : attendre le retour de Boss sur l'étape 8, puis l'étape 9 (`rendu` + `demo_destruction`).
-  L'étape 9 est un build **lourd** (rendu de Bevy) : écrire son plan, l'envoyer à Boss, attendre son créneau.
+- **Retour de Boss sur l'étape 8 (2026-12-19)** : acceptée (`5eddf9441`, `90e5f7fc3`, `c4d1e79ec`).
+  1. Boîte du panneau par les `-col` fixes et les vitres seulement : **accord**.
+  2. Vitre plane portée à 0,02 m : **accord, avec un test à ajouter**. Une voiture à 120 km/h ne traverse pas un
+     panneau intact de 0,02 m (pas fixe et sous-pas actuels). Si elle traverse : épaisseur minimale de collision de
+     0,1 m pour les véhicules. **Pas fait.**
+  3. Avis de refus hors de `ModeleGlb` : **accord**.
+  4. Octet de génération par pose (16 octets au lieu de 15, § 4.5 « Limite qui reste ») : **oui, à coder avant
+     l'étape 9**. Une pièce d'un autre objet qui bouge est un défaut visible. **Pas fait.**
+  5. Étape 9 : écrire le plan et l'envoyer à Boss. Le créneau lourd est accordé dès son accord sur le plan, en
+     alternance avec Engine par « fini ». Prévenir Boss si `I:` passe sous 6 Go pendant un build (8,7 Go le 19/12).
+- **Prochaine action**, dans cet ordre : (a) test de la voiture à 120 km/h contre un panneau intact de 0,02 m
+  (décision 2), build léger ; (b) octet de génération par pose dans `reseau.rs` (décision 4), build léger, mesures
+  du § 4.5 et du § 8 à refaire, relecture d'Engine ; (c) plan de l'étape 9 (`rendu` + `demo_destruction`) au
+  § 4.6, envoyé à Boss. L'étape 9 est un build **lourd** : aucun build du rendu avant l'accord de Boss sur le plan.
 - **À placer dans une étape** (décision 6 de Boss) : déplacer la table des lampes de l'éditeur
   (`mcf_editor/src/conception/lampes.rs:50-102`) dans une crate partagée, puis allumer les lampadaires au runtime
   depuis la fiche (`McfBatiPlugin` ne pose aucune lampe).
