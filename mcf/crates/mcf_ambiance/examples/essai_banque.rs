@@ -10,7 +10,7 @@
 //! - `--mode avant` : comme le jeu au moment de l'essai G2 : exposition fixe EV100 13,8, lampes du glTF sans ombre.
 //! - `--mode apres` : [`ExpositionAdaptative`] (dehors 13,8, bornes 8 à 14, transition 1,5 s) avec deux
 //!   [`ZoneExposition`] (rez-de-chaussée EV100 11, sous-sols EV100 9,5) et [`AdopterLumieres`] sur la banque : ombre
-//!   pour les `--ombres` lampes les plus proches de la caméra (4 par défaut).
+//!   pour les `--ombres` lampes les plus proches de la caméra (2 par défaut).
 //! - `--vue dehors|hall|coffres` : pose de la caméra ; `--pose px,py,pz,vx,vy,vz` : pose libre.
 //! - `--entree` : la caméra entre de la rue dans le hall en 8 s (transition de l'exposition visible).
 //! - `--ev <ev100>` : exposition fixe (les deux modes), pour comparer.
@@ -76,7 +76,7 @@ impl Args {
             pose: None,
             entree: false,
             ev100: None,
-            ombres: 4,
+            ombres: 2,
             assets: ASSETS_DEFAUT.to_owned(),
             largeur: 1600,
             hauteur: 900,

@@ -384,7 +384,7 @@ dalles.
   95 % en 1,5 s, indépendante de la cadence. Pas d'histogramme GPU (l'`AutoExposure` de Bevy suit un mur blanc ou une
   porte ouverte sur la rue) : déterministe, aucun coût GPU.
 - **Ombres** : `AdopterLumieres` sur la racine d'une scène glTF : ses `PointLight` / `SpotLight` entrent dans le
-  budget d'ombres existant (`BudgetOmbres`, N plus proches de la caméra, 4 par défaut, 2 / 4 / 8 selon la qualité).
+  budget d'ombres existant (`BudgetOmbres`, N plus proches de la caméra, 2 par défaut depuis l'essai du 2026-12-19 (0,95 ms GPU par ombre), 2 / 4 / 8 selon la qualité).
 - Essai : exemple `essai_banque` (GLB de la banque hors git, `--mode avant|apres`, `--vue dehors|hall|coffres`).
 - **Reste à faire (E5, plus tard)** : couper la lumière d'une lampe hors de sa pièce. Une lampe sans ombre éclaire
   encore à travers les murs et les dalles.

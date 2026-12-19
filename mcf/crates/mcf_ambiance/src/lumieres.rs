@@ -214,7 +214,8 @@ pub struct EtatLumiere {
 /// Budget d'ombres des lumières locales candidates (niveau de qualité).
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct BudgetOmbres {
-    /// Lumières candidates avec ombre, au plus (bas 2, moyen 4, haut 8). Borné à [`OMBRES_MAX`].
+    /// Lumières candidates avec ombre, au plus (défaut 2 ; qualité bas 2, moyen 4, haut 8). Borné à [`OMBRES_MAX`].
+    /// Défaut 2 (décision de Boss, essai de la banque E4) : une ombre de point lumineux ≈ 0,95 ms GPU (RTX 3060 Ti).
     pub max: usize,
     /// Avance (m) gardée par une lumière qui a déjà son ombre : pas de bascule quand deux lumières sont à égale
     /// distance (l'ombre qui saute est un défaut visible).
@@ -226,7 +227,7 @@ pub const OMBRES_MAX: usize = 16;
 
 impl Default for BudgetOmbres {
     fn default() -> Self {
-        Self { max: 4, marge_m: 3.0 }
+        Self { max: 2, marge_m: 3.0 }
     }
 }
 
