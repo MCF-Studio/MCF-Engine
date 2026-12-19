@@ -322,6 +322,8 @@ pub enum Selection {
     Riviere(Id),
     /// Une grotte.
     Grotte(Id),
+    /// Un arbre ou un buisson de la nature (tiré par un biome ou posé à la main), déplacé au gizmo (E6, point 3).
+    Plante(Box<mcf_monde::rendu::nature::PlanteVisee>),
 }
 
 /// Ce qu'on fait glisser.
@@ -577,6 +579,9 @@ pub struct Edition {
     pub coup_nature: Option<P2>,
     /// Onglet Nature : plantes affichées par le streaming (toutes couches).
     pub nature_apercu: usize,
+    /// Plantes déplacées depuis la dernière image : (ancienne position, nouvelle position), lues par le flux de la
+    /// nature (effacement tout de suite, chunks à refaire).
+    pub nature_deplacements: Vec<(P2, P2)>,
     /// Onglet Nature : modèles des plantes affichées introuvables, `(identifiant, chemin attendu ou raison)`,
     /// triés. Le panneau les montre : jamais 0 plante sans explication.
     pub nature_manquants: Vec<(String, String)>,
@@ -652,6 +657,7 @@ impl Default for Edition {
             nature_debit: 0.5,
             coup_nature: None,
             nature_apercu: 0,
+            nature_deplacements: Vec::new(),
             nature_manquants: Vec::new(),
             nature_sans_modele: 0,
             nature_flux: nature_flux::BilanNature::default(),

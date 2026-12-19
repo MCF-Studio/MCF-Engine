@@ -66,7 +66,7 @@ impl Categorie {
             Selection::Troncon(_) => Categorie::Routes,
             Selection::Quartier(_) => Categorie::Quartiers,
             Selection::LigneElectrique(_) => Categorie::ReseauElectrique,
-            Selection::Objets(_) => Categorie::Decor,
+            Selection::Objets(_) | Selection::Plante(_) => Categorie::Decor,
             Selection::Marqueur(_) => Categorie::Marqueurs,
             Selection::Riviere(_) | Selection::Grotte(_) => Categorie::Rivieres,
         })

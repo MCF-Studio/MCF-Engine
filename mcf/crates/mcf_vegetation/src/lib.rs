@@ -21,6 +21,7 @@ pub mod neige;
 pub mod obstacles;
 pub mod pinceau;
 pub mod prereglage;
+pub mod retouche;
 pub mod zone;
 
 #[cfg(test)]
@@ -39,6 +40,7 @@ pub use neige::NeigeAltitude;
 pub use obstacles::{Obstacles, Terrain, TerrainPlat, Troncon};
 pub use pinceau::{PinceauDensite, Pinceaux};
 pub use prereglage::{Bosquets, Couche, Espece, Prereglage, Sorte};
+pub use retouche::{CiblePlante, CleTiree, PlantePosee, Retouches};
 pub use zone::{Cellule, Zone, verifier_zones};
 
 /// Version de l'algorithme de placement, écrite dans la carte (`vegetation.json`). Toute modification qui change une seule

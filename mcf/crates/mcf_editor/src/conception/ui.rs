@@ -2192,6 +2192,16 @@ fn inspecteur(
             inspecteur_paysage(ui, projet, edition, pack);
         }
         Selection::Objets(ids) => objets(ui, projet, edition, biblio, &ids),
+        Selection::Plante(visee) => {
+            titre_inspecteur(ui, format!("Plante · {}", visee.plante.modele));
+            let [x, z] = visee.plante.position_m();
+            ui.label(format!("Position : {x:.2} ; {z:.2} m"));
+            ui.label(match visee.cible {
+                mcf_vegetation::CiblePlante::Tiree(_) => "Tirée par un biome.",
+                mcf_vegetation::CiblePlante::Posee(_) => "Déplacée à la main.",
+            });
+            ui.label("Gizmo : déplacer et tourner. Suppr : retirer la plante.");
+        }
         Selection::Rien => {
             theme::etat_vide(
                 ui,

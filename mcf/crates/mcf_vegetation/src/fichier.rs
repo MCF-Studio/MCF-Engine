@@ -17,6 +17,7 @@ use crate::geometrie::Polygone;
 use crate::neige::NeigeAltitude;
 use crate::pinceau::Pinceaux;
 use crate::prereglage::Prereglage;
+use crate::retouche::Retouches;
 use crate::zone::Zone;
 use crate::{ErreurVegetation, MAX_ZONES, VERSION_ALGORITHME};
 
@@ -114,6 +115,9 @@ pub struct VegetationCarte {
     /// Neige d'altitude (rendu du terrain et arrêt des biomes). Absente : pas de neige d'altitude.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub neige: Option<NeigeAltitude>,
+    /// Plantes retirées ou posées à la main (sélection et gizmo de l'éditeur). Absent : aucune retouche.
+    #[serde(default, skip_serializing_if = "Retouches::est_vide")]
+    pub retouches: Retouches,
 }
 
 impl Default for VegetationCarte {
@@ -128,6 +132,7 @@ impl Default for VegetationCarte {
             biomes: BTreeMap::new(),
             densite_globale: 1.0,
             neige: None,
+            retouches: Retouches::default(),
         }
     }
 }
@@ -156,6 +161,7 @@ impl VegetationCarte {
             && self.pinceaux.is_empty()
             && self.biomes.is_empty()
             && self.neige.is_none()
+            && self.retouches.est_vide()
     }
 
     /// Vérifie tout : format, version de l'algorithme, préréglages, zones (bornes, identifiants uniques,
@@ -219,6 +225,7 @@ impl VegetationCarte {
         if let Some(n) = &self.neige {
             n.valider()?;
         }
+        self.retouches.valider()?;
         Ok(())
     }
 

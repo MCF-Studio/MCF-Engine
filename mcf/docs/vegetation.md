@@ -202,3 +202,18 @@ par monde, ADR-013 du jeu). Aucun état de végétation n'est partagé entre mon
 | V5 | herbe GPU (tuiles, densité, vent, écrasement) | mesure ms GPU à 1080p ; capture jour / vent fort |
 | V6 | éditeur : étape Nature (outils, panneau, aperçu, compteurs) | captures ; une forêt de 1 km² posée en moins d'une minute |
 | V7 | jeu : rendu client + collisions serveur (avec Game) | même forêt dans l'éditeur et le jeu ; tronc bloquant, herbe traversable |
+
+## Retouches à la main (E6 point 3, décision d'Engine du 2026-12-19)
+
+Un arbre ou un buisson (pas l'herbe) se sélectionne au clic, au pied, outil Sélection, calque Décor. Le gizmo le
+déplace et le tourne (pas de hauteur ni d'inclinaison : la plante reste au sol). Suppr la retire. Ctrl+Z annule.
+
+Format : champ `retouches` de `vegetation.json` (`mcf_vegetation::retouche`), absent s'il est vide.
+- `retirees` : clés stables des tirages sautés (`biome` par son nom, `strate`, `cellule`, `rang`). Le nom du biome,
+  pas son rang : poser un autre biome ne déplace pas les retraits.
+- `posees` : plantes complètes (modèle, couche, position au cm, rotation, échelle finale, inclinaison, distance de
+  vue), rendues par le chunk de leur position, au sol du relief.
+- Déplacer une plante tirée = un retrait + une plante posée. Redéplacer une plante posée change seulement sa pose.
+- Pas de copie en objet de décor : la plante garde le flux de la nature (lots, niveaux de détail, vent).
+- Bornes : 65 536 retraits, 16 384 plantes posées, identifiants `[a-z0-9_]`, échelle 0,01 à 20, inclinaison
+  ≤ 1 571 mrad. Un exe plus ancien refuse un fichier avec `retouches` (`deny_unknown_fields`).

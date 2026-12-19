@@ -57,9 +57,10 @@ use mcf_carte::relief::Relief;
 use mcf_geo::P2;
 use mcf_meteo::MateriauMeteo;
 use mcf_vegetation::{
-    Boite, Cellule, Couche, Generateur, Instance, Obstacles, PAS_GRILLE_MAX_M, Plante, Polygone,
-    TAILLE_CELLULE_M, Terrain, Troncon, VegetationCarte,
+    Boite, Cellule, CleTiree, Couche, Generateur, Instance, Obstacles, PAS_GRILLE_MAX_M, Plante, PlantePosee,
+    Polygone, TAILLE_CELLULE_M, Terrain, Troncon, VegetationCarte,
     hachage::{combiner, unite},
+    retouche::CiblePlante,
 };
 
 use super::imposteurs::{self, CuissonImposteur, MateriauNormales, McfImposteursPlugin, PieceCuisson};
@@ -384,12 +385,19 @@ fn cellules_du_chunk(k: Chunk) -> impl Iterator<Item = Cellule> {
     })
 }
 
-/// Chunks de la couche où une plante peut pousser (cellules peintes et voisines).
+/// Chunks de la couche où une plante peut pousser (cellules peintes et voisines, plantes posées à la main).
 pub fn chunks_peints(v: &VegetationCarte, couche: CoucheFlux) -> HashSet<Chunk> {
+    let posees = v
+        .retouches
+        .posees
+        .iter()
+        .filter(|p| CoucheFlux::de(p.couche) == couche)
+        .map(PlantePosee::cellule);
     v.strates()
         .iter()
         .filter(|s| CoucheFlux::de(s.prereglage.couche) == couche)
         .flat_map(|s| s.densite.cellules())
+        .chain(posees)
         .map(chunk_de_cellule)
         .collect()
 }
@@ -596,6 +604,19 @@ pub fn transform_instance(i: &Instance, plante: &Plante) -> Transform {
         .with_scale(Vec3::splat(plante.echelle_base() * i.echelle()))
 }
 
+/// Pose d'une plante posée à la main : au sol du relief, rotation puis inclinaison, échelle finale.
+pub fn transform_posee(p: &PlantePosee, terrain: &dyn Terrain) -> Transform {
+    let [x, z] = p.position_m();
+    let tour = std::f32::consts::TAU / 65_536.0;
+    let lacet = Quat::from_rotation_y(p.rotation_rad());
+    let direction = f32::from(p.inclinaison_direction) * tour;
+    let (sin, cos) = bevy::math::ops::sin_cos(direction);
+    let penche = Quat::from_axis_angle(Vec3::new(cos, 0.0, sin), f32::from(p.inclinaison_mrad) / 1000.0);
+    Transform::from_xyz(x, terrain.altitude(x, z), z)
+        .with_rotation(penche * lacet)
+        .with_scale(Vec3::splat(p.echelle()))
+}
+
 /// Données de la carte lues par les tâches de génération (copie : la carte change pendant le calcul).
 pub struct Instantane {
     /// Végétation peinte (biomes, densités, neige).
@@ -650,11 +671,15 @@ pub fn plantes_du_chunk(
             continue;
         };
         let g = g.avec_neige(s.neige);
+        let retirees = v.retouches.retirees_de(s.biome, s.rang_strate);
         for c in cellules_du_chunk(k) {
             if !s.densite.touche(c) {
                 continue;
             }
             for i in g.generer_cellule(c).0 {
+                if retirees.contains(&(i.id.cellule, i.id.rang)) {
+                    continue;
+                }
                 let Some(plante) = strate.plantes.get(i.catalogue as usize) else {
                     continue;
                 };
@@ -669,7 +694,123 @@ pub fn plantes_du_chunk(
             }
         }
     }
+    for p in &v.retouches.posees {
+        if CoucheFlux::de(p.couche) != couche || chunk_de_cellule(p.cellule()) != k {
+            continue;
+        }
+        if plantes.len() >= plafond {
+            return (plantes, true);
+        }
+        plantes.push(PlanteTiree {
+            modele: p.modele.clone(),
+            transform: transform_posee(p, &terrain),
+            distance_m: p.distance_m as f32,
+        });
+    }
     (plantes, false)
+}
+
+/// Plante visée par un clic : sa cible (tirée ou posée) et ses données de plante posée (identifiant 0 pour une plante
+/// tirée : la retouche lui en donne un).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanteVisee {
+    /// Plante tirée ou posée.
+    pub cible: CiblePlante,
+    /// Données (pose, modèle, échelle).
+    pub plante: PlantePosee,
+}
+
+/// Arbre ou buisson (tiré par un biome ou posé à la main) dont le pied est le plus près de `p`, à moins de `rayon`
+/// mètres. L'herbe ne se sélectionne pas (touffes trop petites et trop nombreuses).
+pub fn plante_proche(inst: &Instantane, p: P2, rayon: f64) -> Option<PlanteVisee> {
+    if !(rayon.is_finite() && rayon > 0.0 && p.iter().all(|v| v.is_finite())) {
+        return None;
+    }
+    let v = &inst.vegetation;
+    let terrain = TerrainCarte(&inst.relief);
+    let r2 = rayon * rayon;
+    let ecart2 = |x: f32, z: f32| (f64::from(x) - p[0]).powi(2) + (f64::from(z) - p[1]).powi(2);
+    let mut meilleure: Option<(f64, PlanteVisee)> = None;
+    let mut garder = |d2: f64, visee: PlanteVisee| {
+        if d2 <= r2 && meilleure.as_ref().is_none_or(|(m, _)| d2 < *m) {
+            meilleure = Some((d2, visee));
+        }
+    };
+    let boite = Boite {
+        min: [(p[0] - rayon) as f32, (p[1] - rayon) as f32],
+        max: [(p[0] + rayon) as f32, (p[1] + rayon) as f32],
+    };
+    for s in v.strates() {
+        if s.prereglage.couche == Couche::Herbe {
+            continue;
+        }
+        let Some(strate) = v
+            .biomes
+            .get(s.biome)
+            .and_then(|b| b.biome.strates.get(s.rang_strate))
+        else {
+            continue;
+        };
+        let Ok(g) = Generateur::peint(
+            s.id_zone,
+            s.graine,
+            v.densite_globale,
+            s.densite,
+            &s.prereglage,
+            &inst.obstacles,
+            &terrain,
+        ) else {
+            continue;
+        };
+        let g = g.avec_neige(s.neige);
+        let retirees = v.retouches.retirees_de(s.biome, s.rang_strate);
+        for c in mcf_vegetation::zone::cellules_de(boite) {
+            if !s.densite.touche(c) {
+                continue;
+            }
+            for i in g.generer_cellule(c).0 {
+                if retirees.contains(&(i.id.cellule, i.id.rang)) {
+                    continue;
+                }
+                let (Some(plante), Some(cle)) = (
+                    strate.plantes.get(i.catalogue as usize),
+                    CleTiree::de(s.biome, s.rang_strate, &i.id),
+                ) else {
+                    continue;
+                };
+                let [x, _, z] = i.position_m();
+                let posee = PlantePosee::depuis_instance(
+                    0,
+                    &i,
+                    &plante.modele,
+                    s.prereglage.couche,
+                    plante.echelle_base(),
+                    plante.distance_m,
+                );
+                garder(
+                    ecart2(x, z),
+                    PlanteVisee {
+                        cible: CiblePlante::Tiree(cle),
+                        plante: posee,
+                    },
+                );
+            }
+        }
+    }
+    for q in &v.retouches.posees {
+        if q.couche == Couche::Herbe {
+            continue;
+        }
+        let [x, z] = q.position_m();
+        garder(
+            ecart2(x, z),
+            PlanteVisee {
+                cible: CiblePlante::Posee(q.id),
+                plante: q.clone(),
+            },
+        );
+    }
+    meilleure.map(|(_, visee)| visee)
 }
 
 /// Demi-diagonale d'un chunk (m) : écart le plus grand, au sol, d'une plante au centre de son chunk.
@@ -2473,6 +2614,129 @@ mod tests {
         assert!(e.1 > 1_000, "carte d'essai trop pauvre : {} plantes", e.1);
         assert_eq!(e, empreinte_essai(), "tirage non déterministe");
         assert_eq!(e, EMPREINTE_AVANT_N5, "le tirage a changé depuis l'éditeur");
+    }
+
+    /// Toutes les plantes d'une couche de la carte, chunk par chunk.
+    fn plantes_couche(inst: &Instantane, c: CoucheFlux) -> Vec<(Chunk, PlanteTiree)> {
+        let mut chunks: Vec<Chunk> = chunks_peints(&inst.vegetation, c).into_iter().collect();
+        chunks.sort_unstable();
+        chunks
+            .into_iter()
+            .flat_map(|k| {
+                plantes_du_chunk(inst, c, k, usize::MAX)
+                    .0
+                    .into_iter()
+                    .map(move |p| (k, p))
+            })
+            .collect()
+    }
+
+    /// E6 point 3 : un arbre tiré, visé au pied puis déplacé dans un autre chunk et tourné, quitte son chunk et
+    /// apparaît dans l'autre, même modèle, même échelle, au sol ; aucune autre plante ne change ; la retouche
+    /// survit à l'écriture JSON ; la plante posée se vise et se redéplace.
+    #[test]
+    fn arbre_tire_deplace_au_gizmo() {
+        let mut inst = instantane_essai();
+        let avant = plantes_couche(&inst, CoucheFlux::Arbres);
+        assert!(avant.len() > 10, "pas assez d'arbres : {}", avant.len());
+        let (k0, arbre) = avant[avant.len() / 2].clone();
+        let pied = [
+            f64::from(arbre.transform.translation.x),
+            f64::from(arbre.transform.translation.z),
+        ];
+        let visee = plante_proche(&inst, pied, 0.05).expect("arbre visé au pied");
+        assert!(matches!(visee.cible, CiblePlante::Tiree(_)), "{visee:?}");
+        assert_eq!(visee.plante.modele, arbre.modele);
+        assert!(plante_proche(&inst, [pied[0] + 0.5, pied[1]], 0.05).is_none_or(|v| v != visee));
+        // Déplacé de 140 m vers +X (autre chunk de 128 m) et tourné d'un quart de tour.
+        let cible = [pied[0] as f32 + 140.0, pied[1] as f32];
+        let mut v = inst.vegetation.clone();
+        let rotation = visee.plante.rotation_rad() + std::f32::consts::FRAC_PI_2;
+        let id = v
+            .retouches
+            .deplacer(&visee.cible, &visee.plante, cible, rotation)
+            .expect("déplacement");
+        v.valider().expect("végétation valide après retouche");
+        let json = serde_json::to_string(&v).expect("JSON");
+        let relue: VegetationCarte = serde_json::from_str(&json).expect("relecture");
+        assert_eq!(relue.retouches, v.retouches, "retouches perdues à l'écriture");
+        inst.vegetation = v;
+        let apres = plantes_couche(&inst, CoucheFlux::Arbres);
+        assert_eq!(apres.len(), avant.len(), "une plante de trop ou de moins");
+        let proche = |l: &[(Chunk, PlanteTiree)], x: f32, z: f32| {
+            l.iter()
+                .filter(|(_, p)| {
+                    (p.transform.translation.x - x).abs() < 0.02
+                        && (p.transform.translation.z - z).abs() < 0.02
+                })
+                .count()
+        };
+        let (ax, az) = (arbre.transform.translation.x, arbre.transform.translation.z);
+        assert_eq!(
+            proche(&apres, ax, az),
+            proche(&avant, ax, az) - 1,
+            "l'arbre reste à sa place"
+        );
+        let (k1, deplace) = apres
+            .iter()
+            .find(|(_, p)| {
+                (p.transform.translation.x - cible[0]).abs() < 0.02
+                    && (p.transform.translation.z - cible[1]).abs() < 0.02
+            })
+            .cloned()
+            .expect("arbre à sa nouvelle place");
+        assert_ne!(k1, k0, "le test doit changer de chunk");
+        assert_eq!(
+            k1,
+            chunk_de_cellule(inst.vegetation.retouches.posee(id).expect("posée").cellule())
+        );
+        assert_eq!(deplace.modele, arbre.modele);
+        assert!(
+            (deplace.transform.scale.x - arbre.transform.scale.x).abs() < 1e-3,
+            "échelle changée"
+        );
+        let sol = TerrainCarte(&inst.relief).altitude(cible[0], cible[1]);
+        assert!((deplace.transform.translation.y - sol).abs() < 1e-4, "pas au sol");
+        assert!(
+            deplace.transform.rotation.angle_between(arbre.transform.rotation) > 1.0,
+            "pas tourné"
+        );
+        // Toutes les autres plantes sont identiques.
+        let autres = |l: &[(Chunk, PlanteTiree)], sauf: [f32; 2]| -> Vec<[u32; 3]> {
+            let mut v: Vec<[u32; 3]> = l
+                .iter()
+                .map(|(_, p)| p.transform.translation)
+                .filter(|t| (t.x - sauf[0]).abs() >= 0.02 || (t.z - sauf[1]).abs() >= 0.02)
+                .map(|t| [t.x.to_bits(), t.y.to_bits(), t.z.to_bits()])
+                .collect();
+            v.sort_unstable();
+            v
+        };
+        assert_eq!(
+            autres(&avant, [ax, az]).len(),
+            avant.len() - proche(&avant, ax, az)
+        );
+        assert_eq!(
+            autres(&avant, [ax, az]),
+            autres(&apres, [ax, az])
+                .into_iter()
+                .filter(|t| {
+                    (f32::from_bits(t[0]) - cible[0]).abs() >= 0.02
+                        || (f32::from_bits(t[2]) - cible[1]).abs() >= 0.02
+                })
+                .collect::<Vec<_>>()
+        );
+        // La plante posée se vise et se redéplace sans nouvelle retouche.
+        let encore =
+            plante_proche(&inst, [f64::from(cible[0]), f64::from(cible[1])], 0.05).expect("posée visée");
+        assert_eq!(encore.cible, CiblePlante::Posee(id));
+        let mut v = inst.vegetation.clone();
+        let id2 = v
+            .retouches
+            .deplacer(&encore.cible, &encore.plante, [cible[0], cible[1] + 3.0], 0.0)
+            .expect("second déplacement");
+        assert_eq!(id2, id);
+        assert_eq!((v.retouches.posees.len(), v.retouches.retirees.len()), (1, 1));
     }
 
     /// Le plugin démarre avec `MinimalPlugins` + `AssetPlugin` (sans glTF ni rendu) sans panique : tirage et

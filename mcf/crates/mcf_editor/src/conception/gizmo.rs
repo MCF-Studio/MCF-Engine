@@ -33,6 +33,8 @@ const ANNEAU: f32 = 1.25;
 const ANNEAU_INCLINAISON: f32 = 1.0;
 /// Tolérance de clic (pixels).
 const TOLERANCE_PX: f32 = 9.0;
+/// Rayon (m) du cercle qui marque le pied d'une plante sélectionnée.
+const RAYON_PIED_PLANTE_M: f32 = 1.2;
 /// Cran de rotation par défaut (degrés).
 pub const CRAN_DEG: f64 = 5.0;
 /// Cran de hauteur par défaut (m).
@@ -310,7 +312,21 @@ pub fn pivot(projet: &Projet, ids: &[mcf_carte::Id]) -> Option<P2> {
 
 /// La sélection porte-t-elle un gizmo (bâtiments ou objets de décor) ?
 pub fn transformable(selection: &Selection) -> bool {
-    matches!(selection, Selection::Batiments(_) | Selection::Objets(_))
+    matches!(
+        selection,
+        Selection::Batiments(_) | Selection::Objets(_) | Selection::Plante(_)
+    )
+}
+
+/// Position au sol (X, Z) et rotation (radians, autour de Y) d'une plante après la transformation `t` du gizmo. Une
+/// plante reste au sol : hauteur et inclinaisons du gizmo ne la touchent pas.
+pub fn plante_transformee(p: &mcf_vegetation::PlantePosee, t: &Transformation) -> ([f32; 2], f32) {
+    let [x, z] = p.position_m();
+    let q = tourner([f64::from(x), f64::from(z)], t.pivot, t.cap_deg);
+    (
+        [(q[0] + t.delta[0]) as f32, (q[1] + t.delta[1]) as f32],
+        p.rotation_rad() + t.cap_deg.to_radians() as f32,
+    )
 }
 
 /// Le gizmo est-il affiché et saisissable avec cet outil ? Sélection : toujours ; Lotir : bâtiments seulement (un
@@ -333,9 +349,23 @@ struct Repere {
     pivot: P2,
     dy: f64,
     rotation: Option<Quat>,
+    /// Une plante : pas de flèche Y, un cercle jaune à son pied.
+    plante: bool,
 }
 
 fn repere(projet: &Projet, selection: &Selection, t: Option<&Transformation>) -> Option<Repere> {
+    if let Selection::Plante(visee) = selection {
+        let (p, _) = match t {
+            Some(t) => plante_transformee(&visee.plante, t),
+            None => (visee.plante.position_m(), 0.0),
+        };
+        return Some(Repere {
+            pivot: [f64::from(p[0]), f64::from(p[1])],
+            dy: 0.0,
+            rotation: None,
+            plante: true,
+        });
+    }
     // (centre, décalage vertical, rotation du modèle) de chaque élément, transformation d'aperçu appliquée.
     let elements: Vec<(P2, f64, Option<Quat>)> = match selection {
         Selection::Batiments(ids) => ids
@@ -384,6 +414,7 @@ fn repere(projet: &Projet, selection: &Selection, t: Option<&Transformation>) ->
         pivot: [somme[0] / n as f64, somme[1] / n as f64],
         dy,
         rotation,
+        plante: false,
     })
 }
 
@@ -425,8 +456,10 @@ fn anneau(c: Vec3, r: f32, axe: Vec3) -> impl Iterator<Item = Vec3> {
 struct Formes {
     c: Vec3,
     l: f32,
-    /// Flèche Y et anneaux d'inclinaison montrés (3D seulement).
+    /// Flèche Y et anneaux d'inclinaison montrés (3D seulement, pas pour une plante).
     vertical: bool,
+    /// Cercle jaune au pied d'une plante.
+    plante: bool,
     /// Axes des anneaux d'inclinaison (axes X et Z du modèle), un seul bâtiment modélisé.
     inclinaison: Option<(Vec3, Vec3)>,
 }
@@ -434,7 +467,7 @@ struct Formes {
 fn formes(vue: Vue, cam: &Camera, gt: &GlobalTransform, projet: &mut Projet, r: &Repere) -> Option<Formes> {
     let c = centre(vue, projet, r.pivot, r.dy);
     let l = echelle(cam, gt, c)?;
-    let vertical = vue == Vue::Perspective;
+    let vertical = vue == Vue::Perspective && !r.plante;
     let inclinaison = r
         .rotation
         .filter(|_| vertical)
@@ -444,6 +477,7 @@ fn formes(vue: Vue, cam: &Camera, gt: &GlobalTransform, projet: &mut Projet, r: 
         l,
         vertical,
         inclinaison,
+        plante: r.plante,
     })
 }
 
@@ -608,6 +642,12 @@ fn dessiner(
                     g.linestrip(
                         anneau(c, r, az),
                         clair(Poignee::Roulis, bleu.with_alpha(0.85)),
+                    );
+                }
+                if f.plante {
+                    g.linestrip(
+                        anneau(c, RAYON_PIED_PLANTE_M, Vec3::Y),
+                        Color::srgb(1.0, 0.9, 0.2),
                     );
                 }
                 if let Some((a, b)) = rayons {

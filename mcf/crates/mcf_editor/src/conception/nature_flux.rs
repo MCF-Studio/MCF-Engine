@@ -28,6 +28,9 @@ use super::{
 const PAUSE_GESTE_S: f32 = 0.25;
 /// Tâches de génération en vol au plus dans l'éditeur (le jeu : `mcf_monde::rendu::nature::TACHES_EN_VOL`).
 const TACHES_EN_VOL: usize = 2;
+/// Rayon (m) vidé tout de suite au pied d'une plante déplacée : la plante seule, pas ses voisines (espacement d'au
+/// moins 1 m entre deux arbres).
+const RAYON_PLANTE_DEPLACEE_M: f64 = 0.3;
 
 /// Coups de pinceau `(centre, rayon)` depuis le dernier instantané (notés par `nature::appliquer_coup`).
 #[derive(Resource, Default)]
@@ -76,9 +79,16 @@ fn fournir(
     mut coups: ResMut<CoupsNature>,
     mut source: ResMut<SourceNature>,
     mut catalogue: ResMut<CatalogueNature>,
+    mut edition: ResMut<Edition>,
     mut vu: Local<Option<(u64, u64)>>,
     mut dernier: Local<f32>,
 ) {
+    // Plante déplacée au gizmo : elle quitte l'écran à cette image ; les chunks de départ et d'arrivée sont refaits.
+    for (avant, apres) in std::mem::take(&mut edition.nature_deplacements) {
+        source.effacer_tout_de_suite(avant, RAYON_PLANTE_DEPLACEE_M);
+        coups.0.push((avant, 1.0));
+        coups.0.push((apres, 1.0));
+    }
     let r = projet.carte.revisions;
     let cle = (
         r.vegetation,
@@ -92,7 +102,8 @@ fn fournir(
     *vu = Some(cle);
     *dernier = maintenant;
     let projet = &mut *projet;
-    let instantane = if projet.carte.vegetation.biomes.is_empty() {
+    let v = &projet.carte.vegetation;
+    let instantane = if v.biomes.is_empty() && v.retouches.posees.is_empty() {
         None
     } else {
         let obstacles = obstacles_de_carte(&mut projet.carte);

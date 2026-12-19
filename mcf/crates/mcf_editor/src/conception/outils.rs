@@ -360,6 +360,26 @@ pub fn supprimer(projet: &mut Projet, edition: &mut Edition) {
             }
             Ok(format!("{n} bâtiment(s) supprimé(s)."))
         }),
+        Selection::Plante(visee) => {
+            let mut v = projet.carte.vegetation.clone();
+            match &visee.cible {
+                mcf_vegetation::CiblePlante::Posee(id) => v.retouches.posees.retain(|q| q.id != *id),
+                mcf_vegetation::CiblePlante::Tiree(cle) => {
+                    v.retouches.retirees.insert(cle.clone());
+                }
+            }
+            let [x, z] = visee.plante.position_m();
+            let p = [f64::from(x), f64::from(z)];
+            if v.retouches.retirees.len() > mcf_vegetation::retouche::MAX_RETIREES {
+                Err("trop de plantes retirées dans la carte".to_string())
+            } else {
+                edition.nature_deplacements.push((p, p));
+                projet
+                    .carte
+                    .remplacer_vegetation(v)
+                    .map(|()| "Plante supprimée.".to_string())
+            }
+        }
         Selection::Objets(ids) => projet
             .carte
             .supprimer_objets(ids)
@@ -519,6 +539,7 @@ fn souris(
     // Glisser en cours : curseur à l'écran et point visé au sol à l'image précédente, tels quels (mouvement fin).
     mut brut: Local<(Option<Vec2>, Option<P2>)>,
     mut index: ResMut<super::accroche::IndexAccroche>,
+    nature: Res<mcf_monde::rendu::nature::SourceNature>,
 ) {
     // À bord, les clics règlent la promenade, pas le document de carte sous la mer.
     if edition.promenade && edition.navigation {
@@ -627,7 +648,11 @@ fn souris(
                 journal_selection(geste, debut, &projet, &edition);
                 return;
             }
-            appliquer_glisse(&mut projet, &edition, g, alt);
+            if matches!(edition.selection, Selection::Plante(_)) {
+                deplacer_plante(&mut projet, &mut edition, g, alt);
+            } else {
+                appliquer_glisse(&mut projet, &edition, g, alt);
+            }
             // Un tronçon retracé (croisements) change d'identifiant : on ne garde pas une sélection vers le vide.
             nettoyer_selection(&projet, &mut edition);
             return;
@@ -724,14 +749,32 @@ fn souris(
     // Maj+clic : sélectionner depuis n'importe quel outil.
     let viseur = camera.zip(curseur).map(|((_, cam, gt), c)| (cam, gt, c));
     if appui && maj && edition.outil != Outil::Selection {
-        selectionner(&mut projet, &mut edition, p, bat, viseur, false, filtre);
+        selectionner(
+            &mut projet,
+            &mut edition,
+            p,
+            bat,
+            viseur,
+            false,
+            filtre,
+            nature.instantane(),
+        );
         journal_selection("clic", debut, &projet, &edition);
         return;
     }
     match edition.outil {
         Outil::Selection => {
             if appui {
-                selectionner(&mut projet, &mut edition, p, bat, viseur, ctrl, filtre);
+                selectionner(
+                    &mut projet,
+                    &mut edition,
+                    p,
+                    bat,
+                    viseur,
+                    ctrl,
+                    filtre,
+                    nature.instantane(),
+                );
                 journal_selection("clic", debut, &projet, &edition);
             }
         }
@@ -973,7 +1016,16 @@ fn souris(
             if appui {
                 // Un clic sur un bâtiment le sélectionne (pour le déplacer) au lieu de tout relotir.
                 if bat.is_some() {
-                    selectionner(&mut projet, &mut edition, p, bat, viseur, ctrl, filtre);
+                    selectionner(
+                        &mut projet,
+                        &mut edition,
+                        p,
+                        bat,
+                        viseur,
+                        ctrl,
+                        filtre,
+                        nature.instantane(),
+                    );
                     return;
                 }
                 match quartier_en(&mut projet.carte, p) {
@@ -1012,9 +1064,14 @@ fn journal_selection(geste: &str, debut: std::time::Instant, projet: &Projet, ed
     );
 }
 
+/// Distance au sol (m) au-delà de laquelle un clic ne prend pas une plante : dans une forêt, un clic hors des troncs
+/// garde le rectangle de sélection.
+const MARGE_PLANTE_MAX_M: f64 = 3.0;
+
 /// Clic de sélection. `viseur` (caméra, transformée, curseur) permet d'attraper les poignées du tronçon
 /// sélectionné ; `ctrl` : ajoute / retire (bâtiments), insère / supprime un point (tronçon sélectionné). `filtre` :
 /// catégories sélectionnables (calques) ; les poignées et les points suivent la catégorie de leur objet.
+#[allow(clippy::too_many_arguments)]
 fn selectionner(
     projet: &mut Projet,
     edition: &mut Edition,
@@ -1023,6 +1080,7 @@ fn selectionner(
     viseur: Option<(&Camera, &GlobalTransform, Vec2)>,
     ctrl: bool,
     filtre: Filtre,
+    nature: Option<&mcf_monde::rendu::nature::Instantane>,
 ) {
     // Curseur à l'écran au départ d'un glisser (seuil de mouvement, `Glisse::bouge`).
     let px = viseur.map_or(Vec2::ZERO, |(.., c)| c);
@@ -1199,6 +1257,21 @@ fn selectionner(
             edition.selection = Selection::Objets(ids);
             edition.glisse = Some(Glisse::nouveau(p, px, CibleGlisse::Objets));
         }
+        suivre_selection(edition);
+        return;
+    }
+    // 2 bis. Arbre ou buisson de la nature (E6, point 3) : clic au pied, sans Ctrl (une plante à la fois).
+    if !ctrl
+        && filtre.ok(Categorie::Decor)
+        && let Some(nature) = nature
+        && let Some(visee) =
+            mcf_monde::rendu::nature::plante_proche(nature, p, marge_objet.min(MARGE_PLANTE_MAX_M))
+    {
+        projet.info(format!(
+            "Plante sélectionnée : {} (gizmo pour la déplacer).",
+            visee.plante.modele
+        ));
+        edition.selection = Selection::Plante(Box::new(visee));
         suivre_selection(edition);
         return;
     }
@@ -1547,6 +1620,10 @@ fn points_deplaces(carte: &Carte, selection: &Selection) -> Vec<P2> {
             .filter(|o| !o.verrou)
             .map(|o| o.position)
             .collect(),
+        Selection::Plante(visee) => {
+            let [x, z] = visee.plante.position_m();
+            vec![[f64::from(x), f64::from(z)]]
+        }
         _ => Vec::new(),
     }
 }
@@ -1577,7 +1654,7 @@ fn suivre_selection(edition: &mut Edition) {
         (Selection::Quartier(_), _) => Etape::Quartiers,
         (Selection::Grotte(_), Etape::Reseau) => Etape::Reseau,
         (Selection::Riviere(_) | Selection::Grotte(_), _) => Etape::Eau,
-        (Selection::Objets(_) | Selection::Marqueur(_) | Selection::Rien, e) => e,
+        (Selection::Objets(_) | Selection::Plante(_) | Selection::Marqueur(_) | Selection::Rien, e) => e,
     };
     if cible != edition.etape || edition.outil != Outil::Selection {
         edition.etape = cible;
@@ -1671,6 +1748,40 @@ fn suivre_curseur(
         ];
         brut.1 = Some(p);
     }
+}
+
+/// Fin d'un geste du gizmo sur une plante : position et rotation écrites dans les retouches de la végétation (une
+/// étape d'historique). Une plante tirée devient une plante retirée plus une plante posée, qui reste sélectionnée.
+fn deplacer_plante(projet: &mut Projet, edition: &mut Edition, g: Glisse, alt: bool) {
+    let Selection::Plante(visee) = &edition.selection else {
+        return;
+    };
+    let Some(t) = super::gizmo::transformation(&g, &edition.aimant, alt).filter(|t| !t.est_nulle()) else {
+        return;
+    };
+    let avant = visee.plante.position_m();
+    let (p, rotation) = super::gizmo::plante_transformee(&visee.plante, &t);
+    let mut v = projet.carte.vegetation.clone();
+    let id = match v.retouches.deplacer(&visee.cible, &visee.plante, p, rotation) {
+        Ok(id) => id,
+        Err(e) => {
+            projet.echec(format!("Plante non déplacée : {e}."));
+            return;
+        }
+    };
+    let Some(plante) = v.retouches.posee(id).cloned() else {
+        return;
+    };
+    let r = projet.carte.remplacer_vegetation(v);
+    if r.is_ok() {
+        let point = |q: [f32; 2]| [f64::from(q[0]), f64::from(q[1])];
+        edition.nature_deplacements.push((point(avant), point(p)));
+        edition.selection = Selection::Plante(Box::new(mcf_monde::rendu::nature::PlanteVisee {
+            cible: mcf_vegetation::CiblePlante::Posee(id),
+            plante,
+        }));
+    }
+    projet.resultat(r, |()| "Plante déplacée.".to_string());
 }
 
 fn appliquer_glisse(projet: &mut Projet, edition: &Edition, g: Glisse, alt: bool) {
@@ -2109,8 +2220,20 @@ pub(super) fn nettoyer_selection(projet: &Projet, edition: &mut Edition) {
         {
             Selection::Quartier(i)
         }
+        Selection::Plante(visee) if plante_existe(&c.vegetation.retouches, &visee.cible) => {
+            Selection::Plante(visee)
+        }
         _ => Selection::Rien,
     };
+}
+
+/// La plante désignée existe-t-elle encore (annulation, suppression) ? Une plante tirée existe tant qu'elle n'est
+/// pas retirée.
+fn plante_existe(retouches: &mcf_vegetation::Retouches, cible: &mcf_vegetation::CiblePlante) -> bool {
+    match cible {
+        mcf_vegetation::CiblePlante::Posee(id) => retouches.posee(*id).is_some(),
+        mcf_vegetation::CiblePlante::Tiree(cle) => !retouches.retirees.contains(cle),
+    }
 }
 
 /// Couleur des repères de la peinture du sol : celle du revêtement dans le Plan, rouge pour la gomme.
@@ -2569,9 +2692,10 @@ fn dessiner(
                 dessus.linestrip(drape(terrain, &poly, true, 0.6), jaune);
             }
         }
-        // Objets de décor : dessinés par `decor` ; paysage : plus haut.
+        // Objets de décor : dessinés par `decor` ; plante : cercle du gizmo ; paysage : plus haut.
         Selection::Rien
         | Selection::Objets(_)
+        | Selection::Plante(_)
         | Selection::Marqueur(_)
         | Selection::Riviere(_)
         | Selection::Grotte(_) => {}
