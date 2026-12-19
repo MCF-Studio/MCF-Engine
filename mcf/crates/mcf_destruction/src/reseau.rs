@@ -52,17 +52,21 @@
 //!   DebutBalayage = 2
 //!   FinBalayage   = 3
 //!   Etat          = 4, id (u64), generation (u16), revision (u16), cellule (2 × i16), etat (u8),
-//!                   si cassé : nombre de pièces (1 à 32), puis par pièce, numéros croissants :
-//!                   numero (u8), code (u8 : 0 libre, 1 endormi, 2 retiré), pose quantifiée si endormi
+//!                   si cassé : origine de l'objet (x et z en mètres dans la cellule, 2 × u8 ; y en mètres, i16),
+//!                   nom court de l'objet (u16 ; 0xFFFF : aucun),
+//!                   nombre de pièces (1 à 32), puis par pièce, numéros croissants : numero (u8),
+//!                   code (u8 : 0 libre, 1 endormi, 2 retiré, 3 endormi en position absolue), pose si endormi
 //!   Resumes       = 5, cellule (2 × i16), nombre (u8), puis par objet : id (u64), generation (u16), etat (u8)
-//! Poses  : par pose : id (u64), generation (u16), numero (u8), pose quantifiée
+//! Poses  : par pose : nom court de l'objet (u16, donné par son état), numero (u8 ; bit 7 : position absolue),
+//!          pose quantifiée
 //! Effets : par effet : id (u64), generation (u16), point du choc (3 × i32, mm), impulsion (f32)
-//! Pose quantifiée (18 octets) : position 3 × i32 en millimètres ; rotation sur 6 octets, « 3 plus petites
+//! Pose quantifiée : position en millimètres, relative à l'origine de l'objet (3 × i16, ± 32,767 m, 12 octets
+//!   avec la rotation) ou absolue au-delà (3 × i32, 18 octets) ; rotation sur 6 octets, « 3 plus petites
 //!   composantes » (2 bits pour la plus grande, 3 × 15 bits)
 //! ```
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     f64::consts::SQRT_2,
     mem,
     ops::Bound::{Excluded, Unbounded},
@@ -129,8 +133,13 @@ const OP_ETAT: u8 = 4;
 const OP_RESUMES: u8 = 5;
 
 const PIECE_LIBRE: u8 = 0;
+/// Pièce endormie, position relative à l'origine de l'objet.
 const PIECE_ENDORMIE: u8 = 1;
 const PIECE_RETIREE: u8 = 2;
+/// Pièce endormie, position absolue (à plus de 32 m de l'origine de l'objet).
+const PIECE_ENDORMIE_ABSOLUE: u8 = 3;
+/// Bit de l'octet du numéro, dans la trame des poses : la position est absolue.
+const POSE_ABSOLUE: u8 = 0x80;
 
 const RESUME_CASSE: u8 = 1;
 const RESUME_RETIRE: u8 = 2;
@@ -139,8 +148,10 @@ const RESUME_RETIRE: u8 = 2;
 const ENTETE: usize = 7;
 /// Place du nombre dans l'en-tête.
 const PLACE_NOMBRE: usize = 6;
-/// Taille d'une pose dans la trame des poses.
-const TAILLE_POSE: usize = 29;
+/// Plus grande taille d'une pose dans la trame des poses (position absolue). Position relative : 15 octets.
+const TAILLE_POSE: usize = 21;
+/// Nom court absent : les poses de l'objet ne sont pas envoyées.
+const SANS_NOM: u16 = u16::MAX;
 /// Taille d'un effet dans la trame des effets.
 const TAILLE_EFFET: usize = 26;
 /// Taille d'un objet dans une opération `Resumes`.
@@ -419,22 +430,98 @@ fn ecrire_position(sortie: &mut Vec<u8>, position: [i32; 3]) {
     }
 }
 
-/// Écrit une pose quantifiée. `false` : pose non quantifiable, rien n'est écrit.
-fn ecrire_pose(sortie: &mut Vec<u8>, pose: &PoseMorceau) -> bool {
-    let (Some(position), Some(rotation)) = (
-        quantifier_position(pose.position),
-        quantifier_rotation(pose.rotation),
-    ) else {
-        return false;
+/// Position quantifiée d'une pose, au millimètre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PositionQ {
+    /// Écart à l'origine de l'objet : 3 × i16, ± 32,767 m.
+    Relative([i16; 3]),
+    /// Position du monde : 3 × i32.
+    Absolue([i32; 3]),
+}
+
+/// Pose quantifiée : 12 octets (position relative) ou 18 octets (position absolue).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PoseQ {
+    position: PositionQ,
+    /// Rotation sur 47 bits.
+    rotation: u64,
+}
+
+/// Origine des positions relatives d'un objet (mm) : un point entier proche de l'objet, le même pour le serveur
+/// et le client. `x` et `z` : mètres dans la cellule (0 à 99). `y` : mètres.
+fn origine_mm(cellule: Cellule, x: u8, z: u8, y: i16) -> [i64; 3] {
+    [
+        (i64::from(cellule.x) * 100 + i64::from(x)) * 1_000,
+        i64::from(y) * 1_000,
+        (i64::from(cellule.z) * 100 + i64::from(z)) * 1_000,
+    ]
+}
+
+/// Origine de l'objet de cette ligne, pour la trame : le centre de sa boîte intacte, ramené au mètre. Rend
+/// (`x`, `z`, `y`) de [`origine_mm`].
+fn origine_de(ligne: &Ligne, cellule: Cellule) -> (u8, u8, i16) {
+    let centre = ligne.boite_intacte.centre;
+    let dans_cellule =
+        |v: f64, indice: i16| (v.floor() - f64::from(indice) * CELLULE_M).clamp(0.0, 99.0) as u8;
+    let y = centre[1].round().clamp(f64::from(i16::MIN), f64::from(i16::MAX));
+    (
+        dans_cellule(centre[0], cellule.x),
+        dans_cellule(centre[2], cellule.z),
+        y as i16,
+    )
+}
+
+/// Quantifie une pose. La position est relative à `origine` si l'écart tient sur 16 bits (± 32,767 m), sinon
+/// elle est absolue. `None` : pose non quantifiable.
+fn quantifier_pose(pose: &PoseMorceau, origine: [i64; 3]) -> Option<PoseQ> {
+    let absolue = quantifier_position(pose.position)?;
+    let rotation = quantifier_rotation(pose.rotation)?;
+    let mut relative = [0_i16; 3];
+    let mut tient = true;
+    for ((ecart, a), o) in relative.iter_mut().zip(absolue).zip(origine) {
+        match i16::try_from(i64::from(a) - o) {
+            Ok(valeur) => *ecart = valeur,
+            Err(_) => tient = false,
+        }
+    }
+    let position = if tient {
+        PositionQ::Relative(relative)
+    } else {
+        PositionQ::Absolue(absolue)
     };
-    ecrire_position(sortie, position);
-    sortie.extend_from_slice(&rotation.to_le_bytes()[..6]);
-    true
+    Some(PoseQ { position, rotation })
+}
+
+/// Écrit une pose quantifiée : 12 ou 18 octets.
+fn ecrire_pose(sortie: &mut Vec<u8>, pose: &PoseQ) {
+    match pose.position {
+        PositionQ::Relative(ecart) => {
+            for x in ecart {
+                sortie.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        PositionQ::Absolue(position) => ecrire_position(sortie, position),
+    }
+    sortie.extend_from_slice(&pose.rotation.to_le_bytes()[..6]);
+}
+
+/// Position du monde (m) d'une position quantifiée.
+fn position_monde(position: PositionQ, origine: [i64; 3]) -> [f64; 3] {
+    match position {
+        PositionQ::Relative(ecart) => {
+            let mut monde = [0.0; 3];
+            for ((m, e), o) in monde.iter_mut().zip(ecart).zip(origine) {
+                *m = (o + i64::from(e)) as f64 / 1_000.0;
+            }
+            monde
+        }
+        PositionQ::Absolue(q) => position_de(q),
+    }
 }
 
 /// Écrit l'opération `Etat` de l'objet `id` : son état dans la table, maintenant. `false` : état non
-/// descriptible ; l'appelant retire ce qui est écrit.
-fn ecrire_etat(sortie: &mut Vec<u8>, id: Id, cellule: Cellule, table: &TableEtats) -> bool {
+/// descriptible ; l'appelant retire ce qui est écrit. `nom` : nom court de l'objet ([`Repere::nom`]).
+fn ecrire_etat(sortie: &mut Vec<u8>, id: Id, cellule: Cellule, nom: Option<u16>, table: &TableEtats) -> bool {
     let version = table.version(id);
     sortie.push(OP_ETAT);
     sortie.extend_from_slice(&id.0.to_le_bytes());
@@ -446,6 +533,12 @@ fn ecrire_etat(sortie: &mut Vec<u8>, id: Id, cellule: Cellule, table: &TableEtat
         return true;
     };
     sortie.push(EtatObjet::Casse.code());
+    let (x, z, y) = origine_de(ligne, cellule);
+    sortie.push(x);
+    sortie.push(z);
+    sortie.extend_from_slice(&y.to_le_bytes());
+    sortie.extend_from_slice(&nom.unwrap_or(SANS_NOM).to_le_bytes());
+    let origine = origine_mm(cellule, x, z, y);
     let nombre = ligne.morceaux.len();
     if nombre == 0 || nombre > MORCEAUX_MAX {
         return false;
@@ -456,10 +549,14 @@ fn ecrire_etat(sortie: &mut Vec<u8>, id: Id, cellule: Cellule, table: &TableEtat
         match etat {
             EtatMorceau::Libre => sortie.push(PIECE_LIBRE),
             EtatMorceau::Endormi(pose) => {
-                sortie.push(PIECE_ENDORMIE);
-                if !ecrire_pose(sortie, pose) {
+                let Some(pose) = quantifier_pose(pose, origine) else {
                     return false;
-                }
+                };
+                sortie.push(match pose.position {
+                    PositionQ::Relative(_) => PIECE_ENDORMIE,
+                    PositionQ::Absolue(_) => PIECE_ENDORMIE_ABSOLUE,
+                });
+                ecrire_pose(sortie, &pose);
             }
             EtatMorceau::Retire => sortie.push(PIECE_RETIREE),
         }
@@ -525,13 +622,26 @@ impl Lecteur<'_> {
         Ok(position_de(q))
     }
 
-    fn pose(&mut self) -> Result<PoseMorceau, ErreurTrame> {
-        let position = self.position()?;
+    /// Pose quantifiée : position relative (3 × i16) ou absolue (3 × i32), puis rotation.
+    fn pose(&mut self, relative: bool) -> Result<(PositionQ, [f32; 4]), ErreurTrame> {
+        let position = if relative {
+            let mut ecart = [0; 3];
+            for x in &mut ecart {
+                *x = i16::from_le_bytes(self.prendre()?);
+            }
+            PositionQ::Relative(ecart)
+        } else {
+            let mut q = [0; 3];
+            for x in &mut q {
+                *x = i32::from_le_bytes(self.prendre()?);
+            }
+            PositionQ::Absolue(q)
+        };
         let six = self.prendre::<6>()?;
         let mut huit = [0; 8];
         huit[..6].copy_from_slice(&six);
         let rotation = rotation_de(u64::from_le_bytes(huit)).ok_or(ErreurTrame::Valeur("rotation"))?;
-        Ok(PoseMorceau { position, rotation })
+        Ok((position, rotation))
     }
 
     fn numero(&mut self) -> Result<u8, ErreurTrame> {
@@ -576,6 +686,10 @@ struct EtatRecu {
     id: Id,
     version: Version,
     cellule: Cellule,
+    /// Origine des positions relatives de l'objet (mm). Objet intact : zéro.
+    origine: [i64; 3],
+    /// Nom court de l'objet dans la trame des poses.
+    nom: Option<u16>,
     /// Nombre de pièces. 0 : objet intact.
     nombre: usize,
     pieces: [(u8, EtatMorceau); MORCEAUX_MAX],
@@ -615,6 +729,8 @@ fn lire_etat(lecteur: &mut Lecteur<'_>) -> Result<EtatRecu, ErreurTrame> {
         id,
         version,
         cellule,
+        origine: [0; 3],
+        nom: None,
         nombre: 0,
         pieces: [(0, EtatMorceau::Libre); MORCEAUX_MAX],
     };
@@ -625,6 +741,14 @@ fn lire_etat(lecteur: &mut Lecteur<'_>) -> Result<EtatRecu, ErreurTrame> {
             }
         }
         EtatObjet::Casse => {
+            let (x, z) = (lecteur.u8()?, lecteur.u8()?);
+            let y = i16::from_le_bytes(lecteur.prendre()?);
+            if x > 99 || z > 99 {
+                return Err(ErreurTrame::Valeur("origine de l'objet"));
+            }
+            recu.origine = origine_mm(cellule, x, z, y);
+            let nom = lecteur.u16()?;
+            recu.nom = (nom != SANS_NOM).then_some(nom);
             let nombre = usize::from(lecteur.u8()?);
             if nombre == 0 || nombre > MORCEAUX_MAX {
                 return Err(ErreurTrame::Nombre("pièces d'un objet"));
@@ -639,7 +763,13 @@ fn lire_etat(lecteur: &mut Lecteur<'_>) -> Result<EtatRecu, ErreurTrame> {
                 let code = lecteur.u8()?;
                 let etat = match code {
                     PIECE_LIBRE => EtatMorceau::Libre,
-                    PIECE_ENDORMIE => EtatMorceau::Endormi(lecteur.pose()?),
+                    PIECE_ENDORMIE | PIECE_ENDORMIE_ABSOLUE => {
+                        let (position, rotation) = lecteur.pose(code == PIECE_ENDORMIE)?;
+                        EtatMorceau::Endormi(PoseMorceau {
+                            position: position_monde(position, recu.origine),
+                            rotation,
+                        })
+                    }
                     PIECE_RETIREE => EtatMorceau::Retire,
                     valeur => {
                         return Err(ErreurTrame::Code {
@@ -756,6 +886,10 @@ pub struct LigneClient {
     /// Pièces détachées, triées par numéro. Vide pour un objet de la zone du résumé.
     pub morceaux: BTreeMap<u8, EtatMorceau>,
     poses: BTreeMap<u8, PoseLibre>,
+    /// Origine des positions relatives des poses de l'objet (mm).
+    origine: [i64; 3],
+    /// Nom court de l'objet dans la trame des poses, donné par son dernier état complet.
+    nom: Option<u16>,
     /// Tick de la trame du dernier état appliqué.
     tick_etat: u32,
     /// Marque du balayage : la ligne attend sa confirmation.
@@ -817,6 +951,9 @@ pub struct Recepteur {
     /// Cellule du client et rayon du résumé, annoncés par le serveur.
     zone: Option<(Cellule, u8)>,
     lignes: BTreeMap<Id, LigneClient>,
+    /// Objet de chaque nom court reçu. Une entrée peut être périmée : la ligne garde son nom, et les deux
+    /// doivent s'accorder ([`Recepteur::appliquer_pose`]). 65 535 entrées au plus (taille du nom).
+    noms: BTreeMap<u16, Id>,
     /// Marques des objets remis : génération de la table à la remise, cellule.
     intacts: BTreeMap<Id, (u16, Cellule)>,
     effets: Vec<EffetChoc>,
@@ -1084,9 +1221,16 @@ impl Recepteur {
                 }
             };
             if !accepte {
-                // Le même état une seconde fois confirme la ligne pour le balayage.
+                // Le même état une seconde fois confirme la ligne pour le balayage. Il peut porter un autre nom
+                // court (diffusion reprise depuis la table) : le nom ne fait pas partie de l'état, le plus récent vaut.
                 if !intact && ligne.version() == Some(etat.version) {
                     ligne.douteuse = false;
+                    if ligne.nom != etat.nom && !tick_plus_recent(ligne.tick_etat, tick) {
+                        ligne.nom = etat.nom;
+                        if let Some(nom) = etat.nom {
+                            self.noms.insert(nom, etat.id);
+                        }
+                    }
                 }
                 return false;
             }
@@ -1147,10 +1291,15 @@ impl Recepteur {
                 retire,
                 morceaux,
                 poses,
+                origine: etat.origine,
+                nom: etat.nom,
                 tick_etat: tick,
                 douteuse: false,
             },
         );
+        if let Some(nom) = etat.nom {
+            self.noms.insert(nom, etat.id);
+        }
         self.noter(etat.id);
         true
     }
@@ -1198,6 +1347,8 @@ impl Recepteur {
                 retire,
                 morceaux: BTreeMap::new(),
                 poses: BTreeMap::new(),
+                origine: [0; 3],
+                nom: None,
                 tick_etat: tick,
                 douteuse: false,
             },
@@ -1211,31 +1362,21 @@ impl Recepteur {
         if nombre == 0 || nombre > POSES_PAR_TICK {
             return Err(ErreurTrame::Nombre("poses"));
         }
-        if octets.len() != ENTETE + nombre * TAILLE_POSE {
-            return Err(ErreurTrame::Taille(octets.len()));
-        }
-        let vide = (
-            Id(0),
-            0_u16,
-            0_u8,
-            PoseMorceau {
-                position: [0.0; 3],
-                rotation: [0.0, 0.0, 0.0, 1.0],
-            },
-        );
+        let vide = (0_u16, 0_u8, PositionQ::Absolue([0; 3]), [0.0_f32, 0.0, 0.0, 1.0]);
         let mut poses = [vide; POSES_PAR_TICK];
         for pose in poses.iter_mut().take(nombre) {
-            *pose = (
-                Id(lecteur.u64()?),
-                lecteur.u16()?,
-                lecteur.numero()?,
-                lecteur.pose()?,
-            );
+            let (nom, octet) = (lecteur.u16()?, lecteur.u8()?);
+            let numero = octet & !POSE_ABSOLUE;
+            if usize::from(numero) > MORCEAUX_MAX {
+                return Err(ErreurTrame::Valeur("numéro de pièce"));
+            }
+            let (position, rotation) = lecteur.pose(octet & POSE_ABSOLUE == 0)?;
+            *pose = (nom, numero, position, rotation);
         }
         lecteur.fin()?;
         let mut recu = Recu::default();
-        for &(id, generation, numero, pose) in &poses[..nombre] {
-            if self.appliquer_pose(id, generation, numero, pose, tick) {
+        for &(nom, numero, position, rotation) in &poses[..nombre] {
+            if self.appliquer_pose(nom, numero, position, rotation, tick) {
                 recu.appliques += 1;
                 plus(&mut self.compteurs.poses_appliquees);
             } else {
@@ -1246,13 +1387,21 @@ impl Recepteur {
         Ok(recu)
     }
 
-    /// Applique la pose d'une pièce libre. `false` : ligne inconnue, autre génération, pièce qui n'est pas
-    /// libre, pose plus ancienne que le dernier état de la ligne ou que la dernière pose de la pièce.
-    fn appliquer_pose(&mut self, id: Id, generation: u16, numero: u8, pose: PoseMorceau, tick: u32) -> bool {
-        let Some(ligne) = self.lignes.get_mut(&id) else {
+    /// Applique la pose d'une pièce libre. `false` : nom court inconnu ou qui n'est plus celui de la ligne, ligne
+    /// sans détail, pièce qui n'est pas libre, pose plus ancienne que le dernier état de la ligne ou que la
+    /// dernière pose de la pièce. Le nom court vaut pour une seule vie de l'objet (identifiant et génération).
+    fn appliquer_pose(
+        &mut self,
+        nom: u16,
+        numero: u8,
+        position: PositionQ,
+        rotation: [f32; 4],
+        tick: u32,
+    ) -> bool {
+        let Some(ligne) = self.noms.get(&nom).and_then(|id| self.lignes.get_mut(id)) else {
             return false;
         };
-        if ligne.generation != generation
+        if ligne.nom != Some(nom)
             || ligne.revision.is_none()
             || ligne.morceaux.get(&numero) != Some(&EtatMorceau::Libre)
             || tick_plus_recent(ligne.tick_etat, tick)
@@ -1263,6 +1412,10 @@ impl Recepteur {
         if connue.is_some_and(|t| !tick_plus_recent(tick, t)) {
             return false;
         }
+        let pose = PoseMorceau {
+            position: position_monde(position, ligne.origine),
+            rotation,
+        };
         ligne.poses.insert(
             numero,
             PoseLibre {
@@ -1391,6 +1544,36 @@ struct Repere {
     cellule: Cellule,
     generation: u16,
     retire: bool,
+    /// Nom court de cette vie de l'objet (identifiant et génération) dans la trame des poses. `None` : plus de
+    /// nom libre (anomalie : la table a moins de lignes que de noms).
+    nom: Option<u16>,
+}
+
+/// Noms courts des objets cassés : 0 à 65 534. Un nom rendu est repris le plus tard possible (file), pour qu'un
+/// client en retard ne le lise pas pour un autre objet.
+#[derive(Debug, Clone, Default)]
+struct NomsCourts {
+    /// Premier nom jamais donné.
+    suivant: u16,
+    /// Noms rendus, du plus ancien au plus récent. Au plus 65 535.
+    rendus: VecDeque<u16>,
+}
+
+impl NomsCourts {
+    fn prendre(&mut self) -> Option<u16> {
+        if self.suivant < SANS_NOM {
+            self.suivant += 1;
+            Some(self.suivant - 1)
+        } else {
+            self.rendus.pop_front()
+        }
+    }
+
+    fn rendre(&mut self, nom: Option<u16>) {
+        if let Some(nom) = nom {
+            self.rendus.push_back(nom);
+        }
+    }
 }
 
 /// Parcours des lignes d'une cellule pour un client.
@@ -1438,6 +1621,7 @@ pub struct Diffusion {
     clients: BTreeMap<IdClient, Abonne>,
     /// Objets cassés connus de la diffusion.
     objets: BTreeMap<Id, Repere>,
+    noms: NomsCourts,
     /// Objets cassés de chaque cellule.
     cellules: BTreeMap<Cellule, BTreeSet<Id>>,
     /// Tick du dernier pas.
@@ -1447,7 +1631,7 @@ pub struct Diffusion {
     /// Effets du pas, triés par cellule.
     effets: Vec<(Cellule, EffetChoc)>,
     /// Poses du pas, triées par cellule, objet et pièce.
-    poses: Vec<(Cellule, Id, u8, PoseMorceau)>,
+    poses: Vec<(Cellule, Id, u8, PoseMorceau, u16)>,
     tampon_cellules: Vec<Cellule>,
     tampon_indices: Vec<usize>,
     compteurs: CompteursDiffusion,
@@ -1493,6 +1677,7 @@ impl Diffusion {
             rayon: rayon_cellules.clamp(RAYON_PROCHE, RAYON_RESUME_MAX),
             clients: BTreeMap::new(),
             objets: BTreeMap::new(),
+            noms: NomsCourts::default(),
             cellules: BTreeMap::new(),
             tick: 0,
             changements: Vec::new(),
@@ -1637,6 +1822,9 @@ impl Diffusion {
     /// Reconstruit la diffusion depuis la table (table rechargée) : tous les clients reçoivent de nouveau
     /// l'état de leur zone, avec un balayage.
     pub fn reprendre(&mut self, table: &TableEtats) {
+        for repere in self.objets.values() {
+            self.noms.rendre(repere.nom);
+        }
         self.objets.clear();
         self.cellules.clear();
         for (id, ligne) in table.lignes() {
@@ -1654,6 +1842,7 @@ impl Diffusion {
         let Some(ligne) = ligne else {
             // Ligne supprimée : l'objet est revenu à l'état de la carte.
             let avant = avant?;
+            self.noms.rendre(avant.nom);
             self.objets.remove(&id);
             self.sortir_de_cellule(id, avant.cellule);
             return Some((avant.cellule, true));
@@ -1662,10 +1851,23 @@ impl Diffusion {
             plus(&mut self.compteurs.anomalies);
             return None;
         };
+        // Le nom court vaut pour une vie de l'objet : une autre génération prend un autre nom.
+        let nom = match avant {
+            Some(avant) if avant.generation == ligne.generation => avant.nom,
+            _ => {
+                self.noms.rendre(avant.and_then(|a| a.nom));
+                let nom = self.noms.prendre();
+                if nom.is_none() {
+                    plus(&mut self.compteurs.anomalies);
+                }
+                nom
+            }
+        };
         let apres = Repere {
             cellule,
             generation: ligne.generation,
             retire: tout_retire(ligne),
+            nom,
         };
         if let Some(avant) = avant.filter(|a| a.cellule != cellule) {
             self.sortir_de_cellule(id, avant.cellule);
@@ -1763,10 +1965,14 @@ impl Diffusion {
                 plus(&mut self.compteurs.poses_perdues);
                 continue;
             }
-            self.poses.push((repere.cellule, id, numero, pose));
+            // Sans nom court, le client ne peut pas lire la pose : elle n'est pas envoyée.
+            let Some(nom) = repere.nom else {
+                continue;
+            };
+            self.poses.push((repere.cellule, id, numero, pose, nom));
         }
         self.poses
-            .sort_by_key(|&(cellule, id, numero, _)| (cellule, id, numero));
+            .sort_by_key(|&(cellule, id, numero, _, _)| (cellule, id, numero));
     }
 
     /// Écrit les trames du client pour le dernier pas ([`Diffusion::apres_pas`]). Une trame vide n'est pas à
@@ -1783,6 +1989,7 @@ impl Diffusion {
         let Self {
             rayon,
             clients,
+            objets: reperes,
             cellules,
             tick,
             effets,
@@ -1847,7 +2054,7 @@ impl Diffusion {
                         plein = true;
                         break;
                     }
-                    if !ecrire_etat(f, id, cellule, table) {
+                    if !ecrire_etat(f, id, cellule, reperes.get(&id).and_then(|r| r.nom), table) {
                         f.truncate(debut);
                         plus(&mut compteurs.anomalies);
                         abonne.file.pop_first();
@@ -1895,7 +2102,7 @@ impl Diffusion {
                                 break;
                             }
                             let debut = f.len();
-                            if ecrire_etat(f, id, cellule, table) {
+                            if ecrire_etat(f, id, cellule, reperes.get(&id).and_then(|r| r.nom), table) {
                                 if f.len() > TRAME_MAX {
                                     f.truncate(debut);
                                     trame_pleine = true;
@@ -1993,20 +2200,24 @@ impl Diffusion {
             ecrire_entete(f, TYPE_POSES, *tick);
             let mut ecrites = 0_u8;
             for k in 0..nombre.min(POSES_PAR_TICK) {
-                let (_, id, numero, pose) = &poses[tampon_indices[(depart + k) % nombre]];
+                let (cellule, id, numero, pose, nom) = &poses[tampon_indices[(depart + k) % nombre]];
                 abonne.curseur_poses = Some((*id, *numero));
-                let (Some(objet), debut) = (table.ligne(*id), f.len()) else {
+                let Some(objet) = table.ligne(*id) else {
                     continue;
                 };
-                f.extend_from_slice(&id.0.to_le_bytes());
-                f.extend_from_slice(&objet.generation.to_le_bytes());
-                f.push(*numero);
-                if ecrire_pose(f, pose) {
-                    ecrites += 1;
-                } else {
-                    f.truncate(debut);
+                // La même origine que dans l'état de l'objet : le client la connaît.
+                let (x, z, y) = origine_de(objet, *cellule);
+                let Some(pose) = quantifier_pose(pose, origine_mm(*cellule, x, z, y)) else {
                     plus(&mut compteurs.anomalies);
-                }
+                    continue;
+                };
+                f.extend_from_slice(&nom.to_le_bytes());
+                f.push(match pose.position {
+                    PositionQ::Relative(_) => *numero,
+                    PositionQ::Absolue(_) => *numero | POSE_ABSOLUE,
+                });
+                ecrire_pose(f, &pose);
+                ecrites += 1;
             }
             if ecrites == 0 {
                 f.clear();
@@ -2066,6 +2277,8 @@ mod tests {
 
     /// Numéro de la pièce du lampadaire d'essai (`MORCEAU_1`).
     const MAT: u8 = 1;
+    /// Taille d'une pose en position relative, dans la trame des poses.
+    const POSE_RELATIVE: usize = 15;
     /// Écart toléré d'une position lue (m) : un demi-millimètre, et l'arrondi.
     const ECART_POSITION_M: f64 = 0.000_501;
     /// Écart toléré d'une rotation lue (rad).
@@ -2338,14 +2551,28 @@ mod tests {
             });
         }
         for essai in &essais {
-            let mut octets = Vec::new();
-            assert!(ecrire_pose(&mut octets, essai));
-            assert_eq!(octets.len(), 18);
-            let lue = Lecteur { octets: &octets }.pose().unwrap();
-            let norme: f32 = lue.rotation.iter().map(|x| x * x).sum();
-            assert!((norme - 1.0).abs() < 1e-5, "rotation lue non unitaire : {norme}");
-            pire_position = pire_position.max(ecart_position(essai, &lue));
-            pire_rotation = pire_rotation.max(ecart_rotation(essai, &lue));
+            // Deux origines : le centre du monde (position absolue, sauf près du centre), puis un point à moins
+            // de 1 m de la pose (position relative).
+            let proche = essai.position.map(|x| x.floor() as i64 * 1_000);
+            for (origine, relative_attendue) in [([0; 3], None), (proche, Some(true))] {
+                let quantifiee = quantifier_pose(essai, origine).unwrap();
+                let relative = matches!(quantifiee.position, PositionQ::Relative(_));
+                assert!(relative_attendue.is_none_or(|attendue| attendue == relative));
+                let mut octets = Vec::new();
+                ecrire_pose(&mut octets, &quantifiee);
+                assert_eq!(octets.len(), if relative { 12 } else { 18 });
+                let mut lecteur = Lecteur { octets: &octets };
+                let (position, rotation) = lecteur.pose(relative).unwrap();
+                lecteur.fin().unwrap();
+                let lue = PoseMorceau {
+                    position: position_monde(position, origine),
+                    rotation,
+                };
+                let norme: f32 = lue.rotation.iter().map(|x| x * x).sum();
+                assert!((norme - 1.0).abs() < 1e-5, "rotation lue non unitaire : {norme}");
+                pire_position = pire_position.max(ecart_position(essai, &lue));
+                pire_rotation = pire_rotation.max(ecart_rotation(essai, &lue));
+            }
         }
         println!(
             "quantification : {} poses, écart maximal {:.4} mm et {:.6} rad ({:.2} mm au bout d'un mât de 7,7 m)",
@@ -2358,7 +2585,6 @@ mod tests {
         assert!(pire_rotation <= ECART_ROTATION_RAD);
 
         // Valeurs refusées à l'écriture.
-        let mut octets = Vec::new();
         for mauvaise in [
             pose(f64::NAN, 0.0, 0.0, 0.0),
             pose(f64::INFINITY, 0.0, 0.0, 0.0),
@@ -2372,8 +2598,7 @@ mod tests {
                 rotation: [f32::NAN, 0.0, 0.0, 1.0],
             },
         ] {
-            assert!(!ecrire_pose(&mut octets, &mauvaise));
-            assert!(octets.is_empty(), "rien n'est écrit pour une pose refusée");
+            assert_eq!(quantifier_pose(&mauvaise, [0; 3]), None);
         }
         // Valeurs refusées à la lecture : bit en trop, composantes d'un quaternion qui n'est pas unitaire.
         assert_eq!(rotation_de(1 << 47), None);
@@ -2398,7 +2623,7 @@ mod tests {
         banc.avancer(&[]);
         let rupture = banc.trames_de(1);
         let rupture_loin = banc.trames_de(2);
-        assert_eq!(rupture.fiable.len(), ENTETE + 21);
+        assert_eq!(rupture.fiable.len(), ENTETE + 27);
         assert_eq!(rupture.effets.len(), ENTETE + TAILLE_EFFET);
         assert_eq!(rupture_loin.fiable.len(), ENTETE + ENTETE_RESUMES + TAILLE_RESUME);
         assert!(rupture_loin.effets.is_empty() && rupture_loin.poses.is_empty());
@@ -2406,7 +2631,7 @@ mod tests {
         banc.avancer(&[(Id(42), MAT, pose(20.5, 3.0, 20.0, 0.4))]);
         let vol = banc.trames_de(1);
         assert!(vol.fiable.is_empty() && vol.effets.is_empty());
-        assert_eq!(vol.poses.len(), ENTETE + TAILLE_POSE);
+        assert_eq!(vol.poses.len(), ENTETE + POSE_RELATIVE);
         assert!(
             banc.trames_de(2).is_empty(),
             "aucune pose pour un client lointain"
@@ -2427,7 +2652,7 @@ mod tests {
         assert_eq!(remise.fiable.len(), ENTETE + 18);
         assert_eq!(banc.trames_de(2).fiable.len(), ENTETE + 18);
 
-        // Plus grand état : 32 pièces endormies. Écrit à la main, lu par le client.
+        // Plus grand état : 32 pièces endormies à plus de 32 m de l'objet. Écrit à la main, lu par le client.
         let mut maximum = Vec::new();
         ecrire_entete(&mut maximum, TYPE_FIABLE, 9);
         maximum[PLACE_NOMBRE] = 1;
@@ -2437,13 +2662,17 @@ mod tests {
         maximum.extend_from_slice(&7_u16.to_le_bytes());
         ecrire_cellule(&mut maximum, Cellule { x: 0, z: 0 });
         maximum.push(EtatObjet::Casse.code());
+        maximum.extend_from_slice(&[0, 0, 0, 0]);
+        maximum.extend_from_slice(&SANS_NOM.to_le_bytes());
         maximum.push(32);
         for numero in 1..=32_u8 {
             maximum.push(numero);
-            maximum.push(PIECE_ENDORMIE);
-            assert!(ecrire_pose(&mut maximum, &pose(f64::from(numero), 0.2, 5.0, 0.1)));
+            maximum.push(PIECE_ENDORMIE_ABSOLUE);
+            let loin = quantifier_pose(&pose(40.0 + f64::from(numero), 0.2, 5.0, 0.1), [0; 3]).unwrap();
+            assert!(matches!(loin.position, PositionQ::Absolue(_)));
+            ecrire_pose(&mut maximum, &loin);
         }
-        assert_eq!(maximum.len(), ENTETE + 659);
+        assert_eq!(maximum.len(), ENTETE + 665);
         assert!(maximum.len() <= TRAME_MAX);
         assert_eq!(proche.recevoir(&maximum).unwrap().appliques, 1);
         assert_eq!(proche.ligne(Id(77)).unwrap().morceaux.len(), 32);
@@ -2459,13 +2688,17 @@ mod tests {
             sommeil.fiable.len(),
             remise.fiable.len()
         );
-        println!("  trame fiable, 32 pièces endormies : {}", maximum.len());
+        println!(
+            "  trame fiable, 32 pièces endormies en position absolue : {}",
+            maximum.len()
+        );
         println!(
             "  trame fiable, résumé d'un objet lointain : {} ({TAILLE_RESUME} par objet de plus dans la cellule)",
             rupture_loin.fiable.len()
         );
         println!(
-            "  trame de 1 pose : {} ({TAILLE_POSE} par pose) ; trame de 1 effet : {} ({TAILLE_EFFET} par effet)",
+            "  trame de 1 pose : {} ({POSE_RELATIVE} par pose, {TAILLE_POSE} en position absolue) ; trame de 1 effet : {} \
+             ({TAILLE_EFFET} par effet)",
             vol.poses.len(),
             rupture.effets.len()
         );
@@ -3231,6 +3464,149 @@ mod tests {
         let mut modifies = r.prendre_modifies();
         modifies.objets.retain(|id| id.0 != 1);
         assert_eq!(modifies.objets, [Id(2), Id(3)]);
+    }
+
+    #[test]
+    fn position_relative_et_repli_absolu() {
+        let mut banc = Banc::new();
+        let mut r = Recepteur::new();
+        banc.client(1, 10.0, 10.0);
+        // Lampadaire en (20, 20), centre de la boîte à 4 m : origine (20, 4, 20).
+        banc.casser(42, 20.0, 20.0);
+        banc.pas(&[], &mut [(1, &mut r)]);
+        let origine = origine_mm(Cellule { x: 0, z: 0 }, 20, 20, 4);
+        assert_eq!(r.ligne(Id(42)).unwrap().origine, origine);
+
+        // Pièce à 30 m de l'objet : position relative, 15 octets, même précision.
+        let pres = pose(49.5, 6.25, -9.123, 0.4);
+        banc.avancer(&[(Id(42), MAT, pres)]);
+        let trames = banc.trames_de(1);
+        assert_eq!(trames.poses.len(), ENTETE + POSE_RELATIVE);
+        assert_eq!(r.recevoir(&trames.poses).unwrap().appliques, 1);
+        assert!(poses_proches(&r.pose(Id(42), MAT).unwrap(), &pres));
+
+        // Pièce à 40 m : repli en position absolue, 21 octets.
+        let loin = pose(60.0, 6.25, 20.0, 0.4);
+        banc.avancer(&[(Id(42), MAT, loin)]);
+        let trames = banc.trames_de(1);
+        assert_eq!(trames.poses.len(), ENTETE + TAILLE_POSE);
+        assert_eq!(r.recevoir(&trames.poses).unwrap().appliques, 1);
+        assert!(poses_proches(&r.pose(Id(42), MAT).unwrap(), &loin));
+
+        // Limites exactes : ± 32,767 m et − 32,768 m tiennent ; un millimètre de plus : absolu.
+        for (x, relative) in [(52.767, true), (52.768, false), (-12.768, true), (-12.769, false)] {
+            let quantifiee = quantifier_pose(&pose(x, 4.0, 20.0, 0.0), origine).unwrap();
+            assert_eq!(
+                matches!(quantifiee.position, PositionQ::Relative(_)),
+                relative,
+                "x = {x}"
+            );
+        }
+
+        // Pose finale à 55 m : état en position absolue (45 octets). Puis à 10 m : position relative (39).
+        banc.changer(42, EtatMorceau::Endormi(pose(75.0, 0.15, 20.0, 1.2)));
+        banc.avancer(&[]);
+        let trames = banc.trames_de(1);
+        assert_eq!(trames.fiable.len(), ENTETE + 45);
+        r.recevoir(&trames.fiable).unwrap();
+        verifier_accord(&r, &banc.table, 10.0, 10.0, RAYON_RESUME);
+        banc.changer(42, EtatMorceau::Libre);
+        banc.changer(42, EtatMorceau::Endormi(pose(30.0, 0.15, 21.0, 1.2)));
+        banc.avancer(&[]);
+        let trames = banc.trames_de(1);
+        assert_eq!(trames.fiable.len(), ENTETE + 39);
+        r.recevoir(&trames.fiable).unwrap();
+        verifier_accord(&r, &banc.table, 10.0, 10.0, RAYON_RESUME);
+
+        // Mesure : 20 pièces éveillées près de leur objet, un client proche.
+        let mut vol = Vec::new();
+        for i in 0..20_u32 {
+            let (x, z) = (15.0 + 40.0 * f64::from(i % 5), 15.0 + 40.0 * f64::from(i / 5));
+            banc.casser(u64::from(i) + 100, x, z);
+            vol.push((Id(u64::from(i) + 100), MAT, pose(x + 2.5, 1.8, z - 1.2, 0.7)));
+        }
+        while r.len() < 21 {
+            banc.pas(&[], &mut [(1, &mut r)]);
+        }
+        banc.avancer(&vol);
+        let trames = banc.trames_de(1);
+        assert_eq!(trames.poses.len(), ENTETE + 20 * POSE_RELATIVE);
+        assert_eq!(r.recevoir(&trames.poses).unwrap().appliques, 20);
+        println!(
+            "20 pièces éveillées de 20 objets, nom court et position relative : {} octets par tick, {} octets/s à 30 Hz \
+             (position absolue : {} ; avant les deux leviers : {})",
+            trames.poses.len(),
+            trames.poses.len() * 30,
+            (ENTETE + 20 * TAILLE_POSE) * 30,
+            (ENTETE + 20 * 29) * 30
+        );
+    }
+
+    #[test]
+    fn nom_court_d_une_seule_vie() {
+        let mut banc = Banc::new();
+        let mut r = Recepteur::new();
+        banc.client(1, 10.0, 10.0);
+        banc.casser(42, 20.0, 20.0);
+        banc.casser(43, 30.0, 20.0);
+        banc.pas(&[], &mut [(1, &mut r)]);
+        let nom_42 = r.ligne(Id(42)).unwrap().nom.unwrap();
+        let nom_43 = r.ligne(Id(43)).unwrap().nom.unwrap();
+        assert_ne!(nom_42, nom_43);
+
+        // Une pose de l'objet 42, gardée pour un rejeu.
+        let vol = pose(21.0, 3.0, 20.5, 0.3);
+        banc.avancer(&[(Id(42), MAT, vol)]);
+        let ancienne = banc.trames_de(1).poses;
+        assert_eq!(r.recevoir(&ancienne).unwrap().appliques, 1);
+
+        // Remise puis nouvelle rupture : autre génération, autre nom. L'ancien nom n'est pas repris tout de suite.
+        banc.remettre(42);
+        banc.pas(&[], &mut [(1, &mut r)]);
+        assert!(r.ligne(Id(42)).is_none());
+        banc.casser(42, 20.0, 20.0);
+        banc.pas(&[], &mut [(1, &mut r)]);
+        let nouveau = r.ligne(Id(42)).unwrap().nom.unwrap();
+        assert!(nouveau != nom_42 && nouveau != nom_43);
+        // La pose de l'ancienne vie, rejouée : son nom ne mène plus à une ligne qui le porte. Ignorée.
+        let recu = r.recevoir(&ancienne).unwrap();
+        assert_eq!((recu.appliques, recu.ignores), (0, 1));
+        assert_eq!(r.pose(Id(42), MAT), None);
+
+        // Nom inconnu du client (pose arrivée avant l'état de son objet) : ignorée, sans erreur.
+        banc.casser(44, 40.0, 20.0);
+        banc.avancer(&[(Id(44), MAT, pose(41.0, 3.0, 20.0, 0.1))]);
+        let trames = banc.trames_de(1);
+        let recu = r.recevoir(&trames.poses).unwrap();
+        assert_eq!((recu.appliques, recu.ignores), (0, 1));
+        r.recevoir(&trames.fiable).unwrap();
+        // La même trame, encore : l'état est là, mais son tick n'est pas plus ancien que la pose. Appliquée.
+        assert_eq!(r.recevoir(&trames.poses).unwrap().appliques, 1);
+
+        // Les noms rendus reviennent après tous les noms neufs : 65 535 noms, jamais deux objets vivants de même nom.
+        let mut noms = NomsCourts::default();
+        let premier = noms.prendre().unwrap();
+        noms.rendre(Some(premier));
+        let mut vus = BTreeSet::from([premier]);
+        for _ in 1..usize::from(SANS_NOM) {
+            let nom = noms.prendre().unwrap();
+            assert!(nom != SANS_NOM && vus.insert(nom), "nom {nom} donné deux fois");
+        }
+        assert_eq!(noms.prendre(), Some(premier), "le nom rendu revient en dernier");
+        assert_eq!(noms.prendre(), None, "plus de nom libre");
+
+        // Reprise depuis la table : les objets changent de nom, les clients reçoivent les nouveaux noms.
+        banc.diffusion.reprendre(&banc.table);
+        for _ in 0..4 {
+            banc.pas(&[], &mut [(1, &mut r)]);
+        }
+        let apres = r.ligne(Id(42)).unwrap().nom.unwrap();
+        assert_ne!(apres, nouveau);
+        let vol = pose(22.0, 2.0, 20.5, 0.6);
+        banc.avancer(&[(Id(42), MAT, vol)]);
+        let trames = banc.trames_de(1);
+        assert_eq!(r.recevoir(&trames.poses).unwrap().appliques, 1);
+        assert!(poses_proches(&r.pose(Id(42), MAT).unwrap(), &vol));
     }
 
     #[test]

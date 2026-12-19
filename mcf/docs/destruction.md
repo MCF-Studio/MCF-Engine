@@ -756,35 +756,38 @@ Preuves prévues (tests en mémoire, `reseau.rs`, sans transport) :
   n'a pas leurs poses : un mât couché à 400 m n'est pas affiché. À juger à l'écran à l'étape 9.
 
 **Mesures de l'étape 7 (2026-12-19, tests de `reseau.rs`, en mémoire, sans transport)** — brutes. Les octets sont
-ceux des trames du module ; l'enveloppe du protocole du jeu (lightyear, UDP) n'est pas comptée.
+ceux des trames du module ; l'enveloppe du protocole du jeu (lightyear, UDP) n'est pas comptée. Les valeurs sont
+celles du format final, après les deux leviers de débit (plus bas : « Retour de Boss sur l'étape 7 »). Entre
+parenthèses : la valeur du premier format (commit `de6beb4e9`), quand elle a changé.
 
 | Message | Octets |
 |---|---|
 | En-tête de chaque trame (type, version, tick, nombre) | 7 |
 | `Demande` du client | 2 |
 | Trame fiable, `Zone` seule | 13 (7 + 6) |
-| Trame fiable, lampadaire cassé, pièce libre | 28 (7 + 21) |
-| Trame fiable, lampadaire, pièce endormie | 46 (7 + 39) |
+| Trame fiable, lampadaire cassé, pièce libre | 34 (7 + 27) (avant : 28) |
+| Trame fiable, lampadaire, pièce endormie | 46 (7 + 39) ; 52 si la pièce est à plus de 32 m de l'objet |
 | Trame fiable, objet remis (intact) | 25 (7 + 18) |
-| Trame fiable, objet de 32 pièces endormies (le plus grand état) | 666 (7 + 659) |
+| Trame fiable, objet de 32 pièces endormies à plus de 32 m (le plus grand état) | 672 (7 + 665) (avant : 666) |
 | Trame fiable, résumé d'un objet lointain | 24 (7 + 6 + 11) ; 11 par objet de plus dans la même cellule |
-| Trame de poses, 1 pose | 36 (7 + 29 par pose) ; 32 poses : 935 |
+| Trame de poses, 1 pose | 22 (7 + 15 par pose) (avant : 36, 29 par pose) ; 32 poses : 487 ; 21 par pose si la pièce est à plus de 32 m de l'objet |
 | Trame d'effets, 1 effet | 33 (7 + 26 par effet) ; 8 effets : 215 |
 
 | Essai | Résultat |
 |---|---|
-| Scénario d'un lampadaire, 152 ticks (rupture, 119 poses de chute, sommeil), client proche | 4 404 octets : 87 fiables (zone, rupture, sommeil), 4 284 de poses, 33 d'effet. Deux clients proches : mêmes octets |
+| Scénario d'un lampadaire, 152 ticks (rupture, 119 poses de chute, sommeil), client proche | 2 744 octets : 93 fiables (zone, rupture, sommeil), 2 618 de poses, 33 d'effet (avant : 4 404, dont 4 284 de poses). Deux clients proches : mêmes octets |
 | Même scénario, client à 600 m | 37 octets (zone 13, résumé 24) ; 0 pose, 0 effet ; le sommeil ne donne aucun octet |
 | Client à 5 km | 0 octet après sa trame de zone |
-| Reconnexion (2 objets cassés, 1 pièce en vol) | 109 octets au premier pas : l'état de la zone et la pose, 0 effet passé |
-| Joueur tardif, même monde | 73 octets fiables, 36 de poses, 0 effet |
-| 500 ruptures au même tick, 1 client proche | état complet en 32 ticks (16 états par tick) ; 10 737 octets fiables ; plus grande trame 343 octets ; file au plus 484 identifiants ; 8 effets envoyés (215 octets), 492 perdus et comptés |
-| 2 000 ruptures en 2 pas dans la zone de 1 km (file pleine, 1 débordement) | état complet en 32 ticks ; 27 165 octets fiables ; aucun objet connu ne repasse par l'intact ; 4 remises et 1 rupture pendant le parcours : état final égal à la table |
+| Reconnexion (2 objets cassés, 1 pièce en vol) | 101 octets au premier pas (avant : 109) : l'état de la zone et la pose, 0 effet passé |
+| Joueur tardif, même monde | 79 octets fiables, 22 de poses, 0 effet (avant : 73 et 36) |
+| 500 ruptures au même tick, 1 client proche | état complet en 32 ticks (16 états par tick) ; 13 737 octets fiables (avant : 10 737) ; plus grande trame 439 octets (avant : 343) ; file au plus 484 identifiants ; 8 effets envoyés (215 octets), 492 perdus et comptés |
+| 2 000 ruptures en 2 pas dans la zone de 1 km (file pleine, 1 débordement) | état complet en 32 ticks ; 27 861 octets fiables (avant : 27 165) ; aucun objet connu ne repasse par l'intact ; 4 remises et 1 rupture pendant le parcours : état final égal à la table |
 | 100 pièces éveillées dans la zone proche | 32 poses par tick, chaque pièce a sa pose en 4 ticks |
 | Quantification, 20 003 poses (monde de ± 16 km) | écart maximal 0,5000 mm et 0,000 131 rad (1,01 mm au bout d'un mât de 7,7 m) |
 | Génération de la table de 65 530 à 14 (rebouclage), 20 vies d'un objet | 0 état ignoré, client égal à la table à chaque pas |
-| 100 000 trames hostiles (graine fixe : hasard, en-tête valide + hasard, trame valide abîmée, trame coupée) | client : 88 131 refusées (erreur rendue, comptée, état inchangé), 11 869 valides (trames abîmées qui restent bien formées), 0 panique, toutes les bornes tenues ; serveur : 100 000 refusées, table inchangée |
+| 100 000 trames hostiles (graine fixe : hasard, en-tête valide + hasard, trame valide abîmée, trame coupée) | client : 88 704 refusées (erreur rendue, comptée, état inchangé), 11 296 valides (trames abîmées qui restent bien formées), 0 panique, toutes les bornes tenues ; serveur : 100 000 refusées, table inchangée |
 | Demandes en rafale, 10 par tick pendant 300 ticks | 3 acceptées (ticks 10, 160, 310), 3 000 refus comptés |
+| 20 pièces éveillées de 20 objets, près de leur objet, 1 client proche | 307 octets par tick (7 + 20 × 15), 9 210 octets/s à 30 Hz (avant : 587 et 17 610 ; −47,7 %) |
 
 Limites des mesures, à connaître :
 
@@ -812,6 +815,37 @@ signe rien et ne chiffre rien. Avant de porter les trames, Game doit vérifier, 
   module font le reste.
 
 Sans ces trois points, les parades M7, M9 et M18 du § 6 ne tiennent pas contre un attaquant placé sur le chemin.
+
+**Retour de Boss sur l'étape 7 (2026-12-19) et leviers de débit.** Étape acceptée. Boss juge le débit des poses
+trop haut pour 60 à 80 joueurs dans une rue (17 610 octets/s par client pour 20 pièces éveillées). Deux leviers
+sont codés. Ils changent le format du plan : dans les trames du plan plus haut, lire `Etat` et `Pose` comme ci-dessous.
+
+- **Position relative à l'objet.** L'état d'un objet cassé porte son **origine** : 4 octets (x et z en mètres dans
+  la cellule, y en mètres). C'est le centre de sa boîte intacte, ramené au mètre. Une position est écrite en écart
+  à cette origine, au millimètre, sur 3 × i16 (± 32,767 m) : 6 octets au lieu de 12. Au-delà, repli en position
+  absolue (3 × i32) : code de pièce 3 dans l'état, bit 7 de l'octet du numéro dans la trame des poses. La précision
+  ne change pas (0,5 mm au plus).
+- **Nom court.** L'état d'un objet cassé porte un nom de 2 octets (0 à 65 534). La trame des poses écrit ce nom
+  à la place de l'identifiant et de la génération : 2 octets au lieu de 10. Le serveur donne un nom par **vie** de
+  l'objet (identifiant et génération) : une remise puis une rupture donnent un autre nom. Un nom rendu est repris
+  après tous les autres (file) : avec 20 000 lignes au plus, il faut au moins 45 535 ruptures avant sa reprise.
+  Le client garde le nom dans la ligne, et une table du nom vers l'objet (65 535 entrées au plus). Il applique une
+  pose seulement si le nom mène à une ligne qui porte ce nom, connue en détail, avec les règles de tick d'avant.
+  Nom inconnu ou périmé : pose ignorée et comptée, sans erreur.
+- Pose : nom (2), numéro (1), position (6), rotation (6) = **15 octets** (avant : 29). État cassé : + 6 octets
+  (origine et nom), pose d'une pièce endormie − 6.
+- **Choix écarté** : la table de correspondance en tête de la trame des poses (proposition de Boss). Elle ne gagne
+  rien quand chaque objet a une seule pièce éveillée, ce qui est le cas du lampadaire : 10 octets par objet et
+  14 par pose = 24, contre 23. Le nom donné une fois par l'état, sur le canal fiable, gagne dans tous les cas.
+- **Défaut trouvé par le test et corrigé** : après `Diffusion::reprendre` (table rechargée), les objets changent de
+  nom, mais le client refusait l'état de même version, donc le nouveau nom. Les poses étaient alors ignorées.
+  Maintenant, un état de même version, pas plus ancien, donne son nom à la ligne.
+- **Coût** : un état de plus sur le serveur (file des noms, 128 Ko au plus) et sur le client (table des noms).
+  Les états sont plus gros de 6 octets : une inondation de 500 ruptures passe de 10 737 à 13 737 octets fiables.
+- **Limite** : si la trame fiable d'un client a plus de 45 535 ruptures de retard, une pose peut bouger un instant
+  la pièce d'un autre objet chez ce client. Le serveur n'est pas touché, et l'état suivant corrige. Non essayé.
+- Levier **non codé**, en attente de l'essai avec un vrai transport (étape 10) : poses un tick sur deux.
+- Version du protocole : toujours 1. Le premier format n'a servi à aucun client.
 
 ### 4.6 Rendu (feature `rendu`)
 
@@ -936,8 +970,8 @@ Rien n'est mesuré dans ce lot. Les cibles sont des hypothèses de départ, à c
 | Corps libre réveillé, par pas | à établir (64 et 1 024 corps) | banc sans rendu | non mesuré |
 | 10 000 objets intacts au repos | 0 corps éveillé, 0 ligne de table, 0 octet réseau | test | non mesuré |
 | 1, 10, 50 ruptures en une seconde | files bornées, retour au repos | test + banc | non mesuré |
-| Octets par `EtatObjetReseau` | ≤ 32 octets (lampadaire à un morceau) | test de `reseau.rs` | **mesuré (étape 7)** : 21 octets, pièce libre ; 39 octets, pièce endormie (cible dépassée de 7 : position au millimètre sur 12 octets, rotation sur 6) ; 7 octets d'en-tête par trame en plus |
-| Octets par seconde et par client, 20 morceaux réveillés | à établir (mandat : 9 600 octets/s en hypothèse) | test | **calculé** depuis les tailles mesurées (étape 7) : 7 + 20 × 29 = 587 octets par tick, 17 610 octets/s à 30 Hz, sans l'enveloppe du transport. Au-dessus de l'hypothèse. Leviers, non codés : poses un tick sur deux, position relative à l'objet |
+| Octets par `EtatObjetReseau` | ≤ 32 octets (lampadaire à un morceau) | test de `reseau.rs` | **mesuré (étape 7)** : 27 octets, pièce libre ; 39 octets, pièce endormie (cible dépassée de 7, accepté par Boss : origine 4, nom court 2, position 6, rotation 6) ; 7 octets d'en-tête par trame en plus |
+| Octets par seconde et par client, 20 morceaux réveillés | à établir (mandat : 9 600 octets/s en hypothèse) | test | **mesuré** (étape 7, test `position_relative_et_repli_absolu`) : 307 octets par tick, 9 210 octets/s à 30 Hz, sans l'enveloppe du transport. Sous l'hypothèse. Premier format : 17 610. Levier restant, non codé : poses un tick sur deux |
 | Mémoire par ligne de table | à établir (× 20 000) | test | non mesuré |
 | Coût GPU des effets de casse, rue de nuit | ≤ 1 ms (mandat § 11) | `demo_destruction --mesure` | non mesuré |
 | Quartier intact, avant / après le lot 1 | pas de hausse mesurable | `demo_destruction --mesure` | non mesuré |
@@ -966,7 +1000,7 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 | Niveau | Contenu |
 |---|---|
 | Fait | cartographie par lecture du code, chemin du lampadaire, écarts, plan, permissions, menaces |
-| Exécuté | lot 1, étapes 1 à 7 : 112 tests de `mcf_destruction` (27 fiche, 24 définition, 16 état, 12 obstacles, 16 corps, 17 réseau), 89 tests de `mcf_vehicule` (51 avec `--lib`). Étape 2 : 12 tests `glb::` de `mcf_monde` et clippy de `mcf_monde`, exécutés le 2026-12-19. **Pas exécuté** : `mcf_destruction` compilée sans le rendu de Bevy depuis l'étape 5 (§ 11, pièges) |
+| Exécuté | lot 1, étapes 1 à 7 : 114 tests de `mcf_destruction` (27 fiche, 24 définition, 16 état, 12 obstacles, 16 corps, 19 réseau), 89 tests de `mcf_vehicule` (51 avec `--lib`). Étape 2 : 12 tests `glb::` de `mcf_monde` et clippy de `mcf_monde`, exécutés le 2026-12-19. **Pas exécuté** : `mcf_destruction` compilée sans le rendu de Bevy depuis l'étape 5 (§ 11, pièges) |
 | Mesuré | étape 4 (`vehicule-collisions.md` § 10) : 1 400 kg à 50 km/h contre un poteau de 6 000 N·s → 32,43 km/h après le pas de la rupture (calcul du § 4.2 : 34,5 km/h, sans le frein moteur d'avant le choc). Étape 5 (§ 4.2, tableau) : les mêmes chiffres par le module `obstacles`, choc à cheval sur deux pas, table pleine. Étape 6 (§ 4.3, « Mesures de l'étape 6 ») : chute et sommeil du mât, pièce poussée, budget, corps perdu, sur un sol plan. Étape 7 (§ 4.5, « Mesures de l'étape 7 ») : octets par message et par scénario, quantification, 100 000 trames hostiles ; en mémoire, sans transport |
 | Théorique | le § 4 non couvert par une mesure (architecture, calcul des 34,5 km/h), les cibles du § 8 sans mention « mesuré » |
 | Non audité | dépôt du jeu (serveur réel, contrôleur du piéton, protocole), contenu des `.glb` de la bibliothèque, cache d'ombres de Bevy 0.20.1 |
@@ -1118,7 +1152,7 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
   mesures au § 4.5. Sans lightyear ni `serde` : trames d'octets, lecteur écrit à la main. Aucune dépendance neuve,
   aucun changement dans `mcf_vehicule` ni `mcf_monde`. Les deux ajouts de Boss sont faits : résumé lointain
   (1 km par défaut, 11 octets par objet) et test de 100 000 trames hostiles. Preuves :
-  `cargo test -p mcf_destruction -p mcf_vehicule --lib -j 1` = 112 + 51 tests verts (17 tests de `reseau`) ;
+  `cargo test -p mcf_destruction -p mcf_vehicule --lib -j 1` = 114 + 51 tests verts (19 tests de `reseau`) ;
   `cargo fmt --check` ; `cargo clippy -p mcf_destruction -p mcf_vehicule --all-targets -j 1 -- -D warnings` sans
   avertissement. Critère du § 4.7 : 2 clients, reconnexion et joueur tardif en mémoire ; octets par message
   mesurés. **Pas fait** : essai avec un vrai transport (perte, retard), chaîne véhicule → `corps` → `reseau` d'un
@@ -1127,9 +1161,18 @@ ni émissif ; `-col` et morceaux non vérifiés dans ce lot).
 - **Incident du 2026-12-19 (étape 7)** : le premier build de tests a été coupé par le gardien de mémoire. Cause
   extérieure : l'éditeur d'essai d'Engine est monté à 4,8 Go pendant le build. Boss a accordé une relance, éditeur
   fermé : 20 s, mémoire minimale 7 207 Mo.
-- **Prochaine action** : attendre le retour de Boss sur l'étape 7. Ensuite étape 8 du § 4.7 (vitrine, décision 1
-  du § 7.1) : écrire d'abord le plan (panneau cassable, `Monde::panneaux()`), l'envoyer à Boss. Elle change
-  `mcf_monde` : build **lourd**, créneau de Boss obligatoire avant tout test ou clippy de `mcf_monde`.
+- **Retour de Boss sur l'étape 7** (2026-12-19) : acceptée. Deux leviers de débit codés à sa demande (position
+  relative, nom court) : 9 210 octets/s pour 20 pièces éveillées, au lieu de 17 610 (§ 4.5). Exigence
+  d'authentification du transport écrite pour Game (§ 4.5).
+- **Étape 8, plan validé par Boss** (§ 4.4, « Plan de l'étape 8 ») : voie A, champ `panneaux` dans `ModeleGlb`.
+  **Choix d'Engine pour l'option** : champ `pub panneaux_cassables: bool` dans `Options` de
+  `mcf_monde/src/monde.rs` (déjà `Default` et `non_exhaustive`), faux par défaut. La lecture remplit `panneaux`
+  seulement si l'option est vraie ; sinon les maillages restent dans `cols`. `From<Vec<MaillageCol>>` et le
+  `Ok(ModeleGlb { … })` de `lire_modele` sont à mettre à jour. Test demandé par Engine : même `.glb`, option
+  fausse = aucun panneau et mêmes `cols` qu'avant ; option vraie = panneaux remplis.
+- **Prochaine action** : coder l'étape 8. Le build de `mcf_monde` est **lourd** : attendre le créneau de Boss
+  (il le donne quand Engine a fini sa planche de la lueur). Sans créneau : écrire le code et la fixture, ne rien
+  compiler de `mcf_monde`.
 - **À placer dans une étape** (décision 6 de Boss) : déplacer la table des lampes de l'éditeur
   (`mcf_editor/src/conception/lampes.rs:50-102`) dans une crate partagée, puis allumer les lampadaires au runtime
   depuis la fiche (`McfBatiPlugin` ne pose aucune lampe).
