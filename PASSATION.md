@@ -4,6 +4,17 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
+## 2026-12-19 (7 h) — CONSIGNE EN COURS : C-2026-12-19-E10 (ville de nuit) + exe d'Aroun d'abord (À LIRE EN PREMIER)
+
+- Ordre : exe de l'éditeur d'Aroun (après le « fini » de Fable, worktree G:\MCF-Engine-exe déjà sur 5a6235049), puis
+  (1) fenêtres éclairées : une graine par maillage de vitre (grille seulement pour un mur-rideau), jamais une
+  fenêtre coupée ; graine stable pour tous les clients ; contrat de nommage des vitres pour Game dans ambiance.md +
+  liste des GLB de la bibliothèque conformes (lecture seule). (2) Lueur de la ville (fichier de zones non fiable :
+  lecture stricte et bornée). (2b) Base des nuages éclairée par la ville dans mcf_meteo (si la mesure du 2 est
+  bonne). (3) Cônes volumétriques : bas = aucun, budget 4, mesure GPU.
+- Chaque étape : planche avant / après de nuit sur la vue d'Alavak (−11 157, 8 000, 900 m, tangage 18°) + mesure GPU
+  par passe.
+
 ## 2026-12-19 (6 h 45) — EN COURS : suite de E9 (Boss) : exe de l'éditeur d'Aroun, puis 3 propositions « ambiance » (À LIRE EN PREMIER)
 
 - E9 acceptée. (1) Exe de l'éditeur d'Aroun sur main ≥ c053d70ef, § 6 du skill chef (worktree G:\MCF-Engine-exe,
