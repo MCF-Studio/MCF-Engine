@@ -603,3 +603,41 @@ Coût : un passage de l'outil de validation de Game ; côté moteur, un lecteur 
 instance, &fichier)` (zones enfants de l'instance : elles suivent sa position, sa rotation et son échelle).
 `voisines` est le seul champ facultatif (absent = aucune). **Reste côté Game** : l'outil qui écrit
 `<modele>.zones.json` à la validation, et l'appel à `poser_zones` au chargement d'une instance.
+
+### Étape 5 : ville de nuit, fenêtres éclairées (C-2026-12-19-E10, étape 1)
+
+Module `mcf_ambiance::fenetres` (doc du module = référence). Poser `AdopterFenetres` sur la racine de la scène d'un
+**bâtiment** (jamais d'un prop ni d'un personnage). Chaque vitre arrivée sous elle passe au matériau `MateriauVitre`
+(matériau d'origine + allumage de nuit). Aucune lumière ajoutée : émissif seulement, le bloom fait le halo.
+
+- **Îlots** : au chargement (CPU, une fois par maillage), le maillage de vitre est découpé en îlots connexes
+  (sommets soudés à 1 mm). Une fenêtre fusionnée avec d'autres dans un même maillage n'est jamais coupée. Le numéro
+  d'îlot est écrit dans `UV_1` (`x` = numéro, `y` = 1 si mur-rideau). Un `UV_1` d'origine est remplacé.
+- **Mur-rideau** : îlot dont la boîte a un côté de plus de 4 m. Découpé dans le shader en cellules monde de
+  1,6 × 3,2 × 1,6 m (une travée sur un étage).
+- **Graine** : origine monde de l'instance (arrondie à 10 cm) mêlée au numéro d'îlot. Écart avec la méthode de la
+  passation (centre monde de l'îlot) : même stabilité, mais le maillage reste partagé entre les instances d'un même
+  bâtiment (pas de copie par instance). Même placement = même graine sur tous les clients, sans réseau.
+- **Part allumée** : profil horaire (≈ 0,62 à 21 h, ≈ 0,07 à 4 h, réveil vers 6-7 h) multiplié par l'obscurité
+  (soleil de +4° à −6°). Nulle de jour. Une fenêtre est allumée si son tirage du jour est sous la part : la ville
+  s'éteint fenêtre par fenêtre, et ce ne sont pas les mêmes fenêtres chaque nuit.
+- **Couleur** : 2 700 K le plus souvent (≈ 70 % entre 2 700 et 4 000 K), rarement 6 500 K ; force 0,6 à 1.
+  Luminance réglable (`ReglagesFenetres::luminance`, 40 par défaut, à régler sur la planche de nuit).
+- **Coût** : aucune entité ni aucun matériau en plus par fenêtre (un matériau de vitre par matériau d'origine) ;
+  les matériaux sont réécrits seulement quand la part change de 0,005 ou plus (quelques fois par minute de jeu).
+
+**Contrat de nommage des vitres (pour Game)** : le **nom du matériau** décide (casse ignorée, suffixe Blender
+`.007` ignoré). Nom conseillé pour un nouvel asset : `MCF_Fenetre` (ou `MCF_Fenetre_<variante>`). Reconnus aussi
+(assets existants) : un nom qui contient `fenetre`, `glass`, `vitre`, `vitrage` ou `windows`, ou le nom `verre`
+seul. Refusés : `verre_noir`, `verre_fume`, `M_Window_Frame` (cadre), panneaux (`M_ATMPanel`, `M_NoisePanel`).
+Une vitre = un matériau à part, appliqué seulement aux faces de verre (pas au cadre). Une fenêtre = une surface
+connexe ; deux fenêtres ne partagent aucun sommet.
+
+**Bâtiments conformes** (inventaire du 2026-12-19, 1 067 GLB lus, `I:\cargo-cibles\essai-e10\inventaire-vitres.txt`) :
+- `11_Batiments\*` (9 GLB : banque centrale, usine, deux fermes, station-service, maisons A, B, C, supérette) et
+  `15_Garage\Garage\Workshop_Garage.glb` : `M_Glass`, vitres fusionnées en 1 à 4 primitives.
+- `14_Cite\*` (barre, commerces, tour) : `M_Cite_Windows` et `M_Glass`.
+- `buildings\*` (caserne, commissariat, hôpital, hôtel d'affaires, immeubles grand / moyen / petit, tour
+  d'appartements, tour de bureaux) : `MI_Glass`, un maillage par fenêtre (2 à 154 primitives).
+- `buildings\MCF\banque_centrale_tolosa` : `BANK_Vitrage.007`, 67 grands panneaux (mur-rideau).
+- `buildings\Panics\maison_plein_pied`, `maison_surelevee` : `verre`.
