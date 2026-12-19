@@ -4,7 +4,20 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-## 2026-12-19 (3 h) — E7 FINIE ET ACCEPTÉE (9407c1160), PC rendu ; E4 EN ATTENTE de Boss (À LIRE EN PREMIER)
+## 2026-12-19 (3 h 40) — E4 : essai de la banque FAIT (67baf502e), décision de Boss attendue (À LIRE EN PREMIER)
+
+- Boss a relancé E4 (la session Fable fait la destruction du décor, pas l'éclairage ; `mcf_ambiance` = Engine).
+- **Mesures + captures** : commit **67baf502e**, tableau à la fin de la section E4 de `mcf/docs/ambiance.md`.
+  Captures et script hors git : `I:\cargo-cibles\essai-e4\` (`lancer.sh`, `captures\`, journaux).
+  Résumé : exposition OK (coût nul) ; ombre d'un point lumineux ≈ 0,95 ms GPU (3060 Ti), 4 ombres = 3,8 ms ;
+  hall après bloqué à 60,0 FPS (cause non trouvée) ; coffres = surtout ambiante bleue, lampes traversent les dalles (E5).
+- **Proposé à Boss** : budget par défaut 2 ombres au lieu de 4, ou carte d'ombre plus petite. Attendre sa décision.
+- Fable (worktree `G:\cargo-cibles\wt-fable`, branche `fable/destruction`) : répondre à ses questions sur le code ;
+  relire ses PR (une par lot) ; Boss fusionne.
+- Build : `-j 2` imposé par Boss (G5 de Game coupé 2 fois par le gardien de mémoire). Relever la mémoire libre
+  pendant le build. Build essai_banque : 2 min, 4 170 Mo libres au plus bas. **I: = 4,5 Go libres.**
+
+## 2026-12-19 (3 h) — E7 FINIE ET ACCEPTÉE (9407c1160), PC rendu ; E4 EN ATTENTE de Boss
 
 - **E7, commit 9407c1160** (poussé, compte rendu envoyé à Boss, « PC libre » envoyé à Boss et Game) : frottement
   statique sans état (`pneu::effort_tenu`, `part_courbe`, `reduction_combinee` ; branché à la fin de
