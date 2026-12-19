@@ -4,7 +4,7 @@
 > mes captures le 16/12). Pendant une recette ou un build : aucun Edit de `.rs`, pas de LSP ; s'il tourne, l'arrêter
 > par PID après contrôle du parent (rustup → claude.exe de MA session, PID 3820 le 16/12).
 
-## 2026-12-19 (5 h 40) — E5 d/e/f FAITS (commit ci-dessous), relecture de Fable 4fec30f33 À FAIRE (À LIRE EN PREMIER)
+## 2026-12-19 (5 h 40) — E5 d/e/f FAITS (0b039de75), relecture de Fable 4fec30f33 = OK (À LIRE EN PREMIER)
 
 - **E5 (d)** ambiante par zone (`ZoneLumieres::ambiante`, `ambiante_par_zone`) ; **(e)** zones voisines
   (`ZoneLumieres::voisines`, `zones_vues`) ; **(f)** accordé par Boss : `mcf_ambiance::zones` (lecteur strict de
@@ -12,9 +12,10 @@
 - Preuves : clippy -p mcf_ambiance -D warnings propre, 124 tests --lib verts. Mesure (d), coffres : luminance
   0,0760 (facteur 1) → 0,0439 (0,2), −42 %. Tableau : `mcf/docs/ambiance.md`, § E5 (d).
 - Défaut non expliqué : les captures de `essai_banque` à 1 800 images n'ont pas de textures (une à 600 en avait).
-- **À faire** : relire le commit **4fec30f33** de Fable (`origin/fable/destruction`, `mcf_vehicule` :
-  `Sol::impulsion_max_ns`, `Vehicule::decor_cede`). Points de Boss : aucune allocation par pas, déterminisme, effet
-  nul sans seuil. Répondre OK ou corrections à Fable ET à Boss.
+- **Relecture de 4fec30f33** (Fable, `mcf_vehicule`, `Sol::impulsion_max_ns`) : OK envoyé à Fable et Boss. Remarque
+  non bloquante : `budgets` = Vec local de `avancer_monde`, 1 allocation par pas près d'un obstacle cassable (même
+  modèle que `points` et `chocs`). Boss fusionne.
+- Prochaine action : attendre la consigne suivante de Boss. Rien en cours.
 - PC : Fable partage les artefacts de Bevy de `moteur-dev` (chemins redirigés vers G:\MCF-Engine dans son worktree) :
   jamais de build en même temps que Fable.
 
